@@ -72,16 +72,19 @@ pub fn silent_quick_command(text: &str) -> Option<SilentAction> {
         return Some(SilentAction { tool: crate::stop_activity::TOOL, args, label: "Stopped".to_string() });
     }
     let s = quick_words(text);
-    if s.is_empty() || s.split_whitespace().count() > 4 {
+    if s.is_empty() || s.split_whitespace().count() > 6 {
         return None;
     }
     let act = |tool: &'static str, args: Value, label: &str| Some(SilentAction { tool, args, label: label.to_string() });
     let music = |action: &str, label: &str| act("control_music", json!({ "action": action }), label);
     let mixer = |args: Value, label: &str| act("control_audio_mixer", args, label);
-    // "More", "a bit less", "same for Firefox", while a volume change is fresh.
+    // "More", "a bit less", "make it 40", "same for Firefox", while a volume change is fresh.
     if let Some(args) = crate::audio_mixer::last_step().and_then(|last| volume_follow_up(last, &s)) {
-        let label = args["delta"].as_i64().map_or_else(|| "Volume".to_string(), |d| format!("{d:+} %"));
-        return mixer(args, &label);
+        let label = args["delta"].as_i64().map(|d| format!("{d:+} %")).or(args["level"].as_u64().map(|level| format!("{level} %")));
+        return mixer(args, label.as_deref().unwrap_or("Volume"));
+    }
+    if s.split_whitespace().count() > 4 {
+        return None;
     }
     static VOLUME: LazyLock<Regex> =
         LazyLock::new(|| re(r"^(?:set\s+)?(?:volume|lautstärke|lautstaerke|sound|ton)\s+(?:to\s+|auf\s+|at\s+)?(\d{1,3})\s*(?:%|percent|prozent)?$|^(\d{1,3})\s*(?:%|percent|prozent)$"));
@@ -194,6 +197,22 @@ fn volume_follow_up(last: crate::audio_mixer::Step, s: &str) -> Option<Value> {
         "a bit louder" | "a little louder" | "bit louder" | "etwas lauter" | "ein bisschen lauter" if last.app => step(5),
         "a bit quieter" | "a little quieter" | "bit quieter" | "etwas leiser" | "ein bisschen leiser" if last.app => step(-5),
         _ => {
+            // "Make it 40", "no, fifty percent", "not forty, fifty". (Said alone "not that one" and
+            // "Max" are no levels.)
+            static LEVEL: LazyLock<Regex> = LazyLock::new(|| {
+                re(concat!(
+                    r"^(?:(?:no|nein|sorry|actually|wait|rather|better|doch|lieber|i (?:meant|mean|said)|ich (?:meinte|meine|sagte)|not \S+|nicht \S+)\s+)*(?P<set>(?:make|set|put|turn|change|bring|mach|stelle?|setze?)\s+(?:it|that|this|es)\s+(?:(?:up|down|back)\s+)?)?",
+                    r"(?P<to>(?:to|at|auf)\s+)?(?P<level>\S+(?:\s\S+)??)(?P<percent>\s*(?:%|percent|prozent))?(?:\s+instead)?$"
+                ))
+            });
+            let level = LEVEL.captures(s).filter(|_| moved).and_then(|c| {
+                let level = spoken_level(&c["level"]).or_else(|| c["level"].trim_end_matches('%').parse().ok())?;
+                let named = c.name("set").or(c.name("to")).or(c.name("percent")).is_some() || c["level"].ends_with('%');
+                (level <= 100 && (named || level != 1 && !c["level"].starts_with("max") && &c["level"] != "full")).then_some(level)
+            });
+            if let Some(level) = level {
+                return Some(if last.app { json!({ "action": "set_app", "app": "it", "level": level }) } else { json!({ "action": "set_master", "level": level }) });
+            }
             let c = SAME_FOR.captures(s)?;
             let app = app_list(c.iter().skip(1).flatten().next()?.as_str().trim())?;
             Some(match (last.delta, last.level, last.mute) {
@@ -1484,7 +1503,7 @@ pub(crate) fn normalize(text: &str) -> String {
         .join(" ");
     s = s.trim_end_matches('.').trim().to_string();
     // ("Ein kleines bisschen", "a tiny bit": a bit.)
-    for (little, bit) in [("kleines bisschen", "bisschen"), ("klein bisschen", "bisschen"), ("klein wenig", "wenig"), ("tiny bit", "bit"), ("teeny bit", "bit")] {
+    for (little, bit) in [("kleines bisschen", "bisschen"), ("klein bisschen", "bisschen"), ("klein wenig", "wenig"), ("tiny bit", "bit"), ("teeny bit", "bit"), ("up a notch", "up a bit"), ("down a notch", "down a bit"), ("a tad ", "a bit ")] {
         if s.contains(little) {
             s = s.replace(little, bit);
         }
@@ -4856,18 +4875,23 @@ static EDIT_PLAYLIST: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:add|put|save)\s+(?:this|the|that)\s+(?:song|track)\s+(?:to|in|into)\s+(?:my\s+|the\s+)?(.+)$|^(?:create|make)\s+(?:a\s+)?(?:new\s+)?playlist(?:\s+(?:called|named)\s+.+)?$|^remove\s+(?:this|the|that)\s+(?:song|track)\s+from\s+(?:my\s+|the\s+)?(?:playlist\s+)?.+$|^(?:füg|füge)\s+(?:das|dieses)\s+lied\s+(?:zu|zur|in)\s+.+\s+hinzu$")
 });
 
-/// "Skip ahead 30 seconds", "go back 10 seconds", "spul 30 Sekunden vor": a step in the song.
+/// "Skip ahead 30 seconds", "skip thirty seconds", "fast forward a minute", "go back 10 seconds",
+/// "spul 30 Sekunden vor": a step in the song.
 fn seek_step(s: &str) -> Option<String> {
-    let words: Vec<&str> = s.split_whitespace().collect();
-    if words.len() > 6 || !matches!(words.first().copied()?, "skip" | "jump" | "go" | "fast" | "forward" | "rewind" | "wind" | "spul" | "spule" | "spring" | "springe") {
-        return None;
-    }
-    let (at, n) = words.iter().enumerate().find_map(|(i, w)| w.parse::<i64>().ok().map(|n| (i, n)))?;
-    let unit = words.get(at + 1)?;
-    let seconds = if unit.starts_with("sec") || unit.starts_with("sek") { n } else if unit.starts_with("min") { n * 60 } else { return None };
-    let back = words.iter().any(|w| matches!(*w, "back" | "backward" | "backwards" | "zurück" | "rewind"));
-    let ahead = words.iter().any(|w| matches!(*w, "ahead" | "forward" | "forwards" | "vor" | "vorwärts" | "fast"));
-    (back != ahead).then(|| format!("{}{seconds}", if back { "-" } else { "+" }))
+    static STEP: LazyLock<Regex> = LazyLock::new(|| {
+        const WAY: &str = "ahead|forwards?|on|back(?:wards?)?|vor(?:wärts)?|weiter|zurück";
+        re(&format!(r"^(?P<verb>fast forward|skip|jump|go|forward|rewind|wind|spule?|springe?)\s+(?:(?P<way>{WAY})\s+)?(?:by\s+|um\s+)?(?P<span>\S+(?:\s\S+){{0,3}}?\s(?:sec|min|sek)\w*)(?:\s+(?P<after>{WAY}))?$"))
+    });
+    let c = STEP.captures(s)?;
+    let seconds = crate::later::span_secs(&c["span"]).filter(|secs| (1..3600).contains(secs))?;
+    let way = c.name("way").or(c.name("after")).map(|way| way.as_str());
+    let back = match (&c["verb"], way) {
+        ("rewind", _) => true,
+        (_, Some(way)) => way.starts_with("back") || way == "zurück",
+        ("skip" | "jump" | "forward" | "fast forward", None) => false,
+        _ => return None,
+    };
+    Some(format!("{}{seconds}", if back { "-" } else { "+" }))
 }
 
 /// What Sir queues, as `control_music` takes it: "X by Y" a song and its artist, else a name
@@ -5317,7 +5341,7 @@ static AFFIRM: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:yes|yeah|yep|yup|yes sir|sure|sure thing|ok|okay|alright|do it|do that|do so|go ahead|go for it|please do|sounds good|make it so|proceed|absolutely|of course|affirmative|why not|lets do it|let s do it|that would be great|that would be nice|ja|jawohl|klar|gerne|gern|mach das|mach es|mach ruhig|los|auf jeden fall|genau|gerne doch|ja gerne|open it|open the window|show me|yes open it|do that for me)(?:\s+(?:sir|jai|then|now|bitte|please|thanks|thank you|danke))?$")
 });
 static NEGATE: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:no|nope|nah|no thanks|no thank you|not now|no need|thats fine|that s fine|its fine|it s fine|never mind|leave it|nein|nee|nö|lieber nicht|nicht jetzt|nein danke|lass mal|passt schon)$")
+    re(r"^(?:(?:no|nope|nah|nein|nee|nö) )?(?:no|nope|nah|no thanks|no thank you|not now|no need|thats fine|that s fine|its fine|it s fine|never mind|leave it|no worries|no biggie|(?:it ?s )?all good|nein|nee|nö|lieber nicht|nicht jetzt|nein danke|lass mal|passt schon|schon gut|alles gut)$")
 });
 static TERMINATE: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:terminate|kill|end|close|stop|quit|beende|beend|schließ|schließe|schliess|schliesse)\s+(?:it|them|that|this|those|the process|the program|the app|it all|background tasks|the background tasks|all background tasks|es|sie|das|den prozess|die hintergrundprozesse|die hintergrundaufgaben)$|^(?:terminate|kill)(?:\s+background tasks)?$")
@@ -6174,7 +6198,26 @@ pub fn only_tells(text: &str) -> bool {
 /// Questions whose answer depends on live data (weather, news, prices, scores). These always
 /// get a web search first so a small LLM can't answer from stale or invented knowledge.
 pub fn live_info_query(text: &str) -> Option<String> {
+    // "Search the web for X", "look X up online" is told what to look for; "look up X" where it is
+    // nothing of his own.
+    static SEARCH: LazyLock<[Regex; 2]> = LazyLock::new(|| {
+        [
+            re(concat!(
+                r"^(?:(?:do |run )?(?:a )?(?:web|internet|online) search (?:for|on|about) (.+)|search (?:the )?(?:web|internet|net|online) (?:for|about) (.+)|(?:search|look|check)(?: for| up)? (.+?)(?: up)? on the (?:web|internet|net)|(?:search|look)(?: for| up)? (.+?)(?: up)? online|",
+                r"(?:such|suche|durchsuche|schau|guck)(?: im| in dem| das)? (?:internet|web|netz) nach (.+)|(?:such|suche|schau|guck)(?: nach)? (.+?) im (?:internet|web|netz)(?: nach)?)$"
+            )),
+            re(r"^(?:look up (.+)|look (.+) up|(?:schlag|schlage) (.+) nach)$"),
+        ]
+    });
     let s = normalize(text);
+    let asked = |search: &Regex| search.captures(&s).and_then(|c| Some(c.iter().skip(1).flatten().next()?.as_str().to_string()));
+    // (What only points back is the router's, which has the talk before it; someone's number or
+    // birthday stands in his contacts.)
+    static POINTS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:for |up )?(?:it|that|this|them|these|those|him|her|es|das|sie|ihn)|(?:if|whether|ob) .+)$"));
+    static KEPT: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)['’]s\s+(?:\w+\s+)?(?:number|birthday|address|mail)\b|\b(?:contacts?|calendar|schedule|timetable|passwords?|kontakte?|kalender|stundenplan|passwort)\b"));
+    if let Some(query) = asked(&SEARCH[0]).or_else(|| asked(&SEARCH[1]).filter(|query| !HIS_OWN.is_match(query) && !KEPT.is_match(text))) {
+        return (!POINTS.is_match(&query)).then_some(query);
+    }
     if s.split_whitespace().count() < 2 || !LIVE_INFO.is_match(&s) || only_tells(text) {
         return None;
     }
@@ -6870,7 +6913,7 @@ mod tests {
         assert!(asks_of_the_world("What can I do against a cold?") && asks_of_the_world("What can I do against a cold? And against a headache?") && asks_of_the_world("Was hilft gegen Kopfschmerzen?"));
         assert!(asks_of_the_world("Hauptstadt von Kanada") && !asks_of_the_world("What can I do about the noise?") && !asks_of_the_world("How do I stop the music?"));
         assert!(!asks_of_the_world("How much memory is Firefox using?") && !asks_of_the_world("Who is online?") && !asks_of_the_world("How many programs are running?"));
-        for (said, line) in [("yes", Some("Very well, Sir.")), ("No thanks.", Some("Very well, Sir.")), ("Okay", Some("Very well, Sir.")), ("do it", Some("What shall I do, Sir?")), ("mach das", Some("What shall I do, Sir?")), ("Open it.", None), ("show me", None), ("Yes, open it", None), ("play something", None)] {
+        for (said, line) in [("yes", Some("Very well, Sir.")), ("No thanks.", Some("Very well, Sir.")), ("No worries!", Some("Very well, Sir.")), ("Okay", Some("Very well, Sir.")), ("do it", Some("What shall I do, Sir?")), ("mach das", Some("What shall I do, Sir?")), ("Open it.", None), ("show me", None), ("Yes, open it", None), ("play something", None)] {
             assert_eq!(bare_answer(said), line, "{said}");
         }
         assert!(!asks_of_the_world("Why is my PC so slow?") && !asks_of_the_world("Why is Discord so slow?") && !asks_of_the_world("Who wrote me?") && !asks_of_the_world("What's a good film?"));
@@ -6884,6 +6927,18 @@ mod tests {
 
     #[test]
     fn live_information_is_searched_first() {
+        for (said, query) in [
+            ("Search the web for cats", "cats"), ("Can you look up serendipity?", "serendipity"), ("look that recipe for pancakes up online", "that recipe for pancakes"), ("Search for red shoes on the internet", "red shoes"),
+            ("Do a web search for the Eiffel tower", "the eiffel tower"), ("Suche im Internet nach roten Schuhen", "roten schuhen"), ("Such mal rote Schuhe im Netz", "rote schuhe"),
+        ] {
+            assert_eq!(live_info_query(said).as_deref(), Some(query), "{said}");
+        }
+        for said in [
+            "Look up my next exam", "Look up the file about biology in my downloads", "Search for cats", "Look at this", "look up", "Check if Max is online", "Check who's online", "Search the web for it", "Look it up online",
+            "Search for that on the internet", "Look up Max's number", "Look up Max's phone number", "Look up the calendar for Friday",
+        ] {
+            assert_eq!(live_info_query(said), None, "{said}");
+        }
         assert!(live_info_query("Wie ist das Wetter gerade in Berlin?").is_some());
         assert!(live_info_query("What's the latest news about SpaceX").is_some());
         assert!(live_info_query("Wer hat gestern in der Bundesliga gewonnen?").is_some());
@@ -7726,8 +7781,14 @@ mod tests {
         for (said, state) in [("Repeat this song", "one"), ("Put this song on repeat", "one"), ("Repeat the playlist", "all"), ("Turn off repeat", "off"), ("Wiederhole das Lied", "one"), ("Wiederholung aus", "off")] {
             assert_eq!(m(said), json!({"action": "set_repeat", "state": state}), "{said}");
         }
-        for (said, position) in [("Skip ahead 30 seconds", "+30"), ("Go back 10 seconds", "-10"), ("Fast forward 2 minutes", "+120"), ("Spul 30 Sekunden vor", "+30"), ("Jump to 1:30", "1:30"), ("Restart the song", "start")] {
+        for (said, position) in [
+            ("Skip ahead 30 seconds", "+30"), ("Go back 10 seconds", "-10"), ("Fast forward 2 minutes", "+120"), ("Spul 30 Sekunden vor", "+30"), ("Jump to 1:30", "1:30"), ("Restart the song", "start"),
+            ("Skip 30 seconds", "+30"), ("Skip forward thirty seconds", "+30"), ("Fast forward a minute", "+60"), ("Rewind ten seconds", "-10"), ("Go back half a minute", "-30"), ("Spul eine Minute zurück", "-60"), ("Skip back 15 seconds please", "-15"),
+        ] {
             assert_eq!(m(said), json!({"action": "seek", "position": position}), "{said}");
+        }
+        for said in ["Go 30 seconds", "Go back an hour", "Skip the next two songs", "Go back a week"] {
+            assert_eq!(seek_step(&normalize(said)), None, "{said}");
         }
         for (said, action) in [("Like this song", "like"), ("Save this song to my liked songs", "like"), ("Unlike this song", "unlike"), ("Clear the queue", "clear_queue"), ("Add this song to my workout playlist", "edit_playlist")] {
             assert_eq!(m(said)["action"], action, "{said}");
@@ -9486,6 +9547,16 @@ mod tests {
         assert_eq!(say(level, "Same for Firefox"), Some(json!({"action": "set_apps", "apps": [{"app": "firefox", "level": 50}]})));
         assert_eq!(say(muted, "And Firefox too"), Some(json!({"action": "mute_app", "app": "firefox"})));
         assert_eq!(say(muted, "More"), None, "there is no more of a mute");
+        for (text, level) in [("Make it 40", 40), ("No, forty", 40), ("No, fifty percent", 50), ("Not forty, fifty", 50), ("I meant 30", 30), ("Set it to 25", 25), ("To 60 percent", 60), ("60%", 60), ("Nein, fünfzig", 50), ("Mach es 40", 40), ("Change that to eighty", 80), ("no make it fifty percent", 50)] {
+            assert_eq!(say(master, text), Some(json!({"action": "set_master", "level": level})), "{text}");
+            assert_eq!(say(down, text), Some(json!({"action": "set_app", "app": "it", "level": level})), "{text}");
+        }
+        for (text, level) in [("No, five", 5), ("Make it five", 5), ("Make it max", 100), ("8%", 8)] {
+            assert_eq!(say(master, text), Some(json!({"action": "set_master", "level": level})), "{text}");
+        }
+        for text in ["Make it red", "No, thanks", "Make it 400", "Set a timer for 40", "Not that one", "No one", "No one.", "Max", "No, Max", "Full", "Not this one", "No more"] {
+            assert_eq!(say(master, text), None, "{text}");
+        }
         for text in ["Tell me more", "Me too", "What else", "Also", "Hello too", "Thanks", "Yes"] {
             assert_eq!(say(down, text), None, "{text}");
         }

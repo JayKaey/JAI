@@ -274,7 +274,7 @@ pub fn gather(db: &str, log: &str) -> Vec<Kept> {
     let (backup_days, backup_mb) = crate::backups::kept();
     vec![
         Kept { what: "Your voice print", detail: capitalised(&crate::speaker_id::known_in_words(db).replace("I have ", "").replace("I know your voice ", "")), delete: (crate::speaker_id::known(db).is_some() || crate::speaker_id::set_aside()).then_some("voice_print") },
-        Kept { what: "Clips of your voice", detail: format!("{} ({clips_mb:.1} MB), the newest {} stay; \"stop keeping my voice clips\" ends it", plural(clips, "clip", "clips"), crate::voice_clips::KEPT), delete: (clips > 0).then_some("voice_clips") },
+        Kept { what: "Clips of your voice", detail: format!("{} ({clips_mb:.1} MB), the newest {} stay", plural(clips, "clip", "clips"), crate::voice_clips::KEPT), delete: (clips > 0).then_some("voice_clips") },
         Kept { what: "Guests' voices", detail: if guests.is_empty() { "none".to_string() } else { guests.iter().map(|g| g.name.clone()).collect::<Vec<_>>().join(", ") }, delete: (!guests.is_empty()).then_some("guests") },
         Kept {
             what: "What I learnt of your words",
@@ -285,7 +285,7 @@ pub fn gather(db: &str, log: &str) -> Vec<Kept> {
         Kept { what: "Snippets", detail: plural(n("snippet"), "snippet", "snippets"), delete: (n("snippet") > 0).then_some("snippet") },
         Kept { what: "Rules", detail: plural(n("rule"), "rule", "rules"), delete: (n("rule") > 0).then_some("rule") },
         // (A layout is a saved workspace: deleted by name, "delete the study layout".)
-        Kept { what: "Desk layouts", detail: format!("{}; \"delete the … layout\" removes one", plural(n("layout"), "layout", "layouts")), delete: None },
+        Kept { what: "Desk layouts", detail: plural(n("layout"), "layout", "layouts"), delete: None },
         Kept { what: "Typed lines", detail: format!("{} the console recalls with the arrow keys", plural(typed, "line", "lines")), delete: (typed > 0).then_some("console") },
         Kept { what: "Notifications", detail: format!("{} of the last twelve hours", plural(notes, "note", "notes")), delete: (notes > 0).then_some("notifications") },
         Kept { what: "Window places", detail: format!("where {} stood", plural(n("place"), "block", "blocks")), delete: (n("place") > 0).then_some("place") },

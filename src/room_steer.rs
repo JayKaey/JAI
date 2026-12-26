@@ -26,6 +26,8 @@ const GLANCE: Duration = Duration::from_millis(200);
 const AFTER: u64 = 1200;
 /// While a gesture asks for his other hand, it is looked for this often: in every third picture.
 const OTHER: u64 = 90;
+/// For so long a webcam that sends no picture leaves the PC in Sir's hand.
+const STOPS: Duration = Duration::from_millis(2500);
 /// While his hands have no say, he looks this often whether they have one again.
 const ASIDE: Duration = Duration::from_millis(150);
 /// The webcam stays quick for so long after a hand: one that is told something else every few
@@ -122,7 +124,10 @@ impl Fingers {
             return Ok(ASIDE);
         }
         let Some(frame) = session.next(desk, self.taken, &self.rt) else {
-            self.aside();
+            // (A webcam that stops for a moment, on a PC with its hands full, is a hand out of sight.)
+            if !self.remote.follows() || self.taken.is_none_or(|at| at.elapsed() > STOPS) {
+                self.aside();
+            }
             return Ok(ASIDE);
         };
         let began = Instant::now();

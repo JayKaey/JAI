@@ -226,6 +226,8 @@ fn guess(order: &[String], tool: &str, args: &Value) -> Option<(String, Vec<&'st
         ("manage_finances_and_goals", "add_expense" | "add_income" | "set_goal" | "add_to_goal") => (format!("note {} in your finances", action.replace('_', " ").replace("add ", "an ").replace("set ", "a ")), own(&["spent", "paid", "bought", "cost", "expense", "income", "earned", "goal", "euro", "money", "budget", "saving", "ausgegeben", "bezahlt", "gekauft", "geld", "sparziel", "einnahme", "ausgabe"])),
         ("manage_price_sniper", "add") => (format!("watch the price of {}", quoted(&["search_query"], "that")), own(&["price", "deal", "watch", "track", "sniper", "alert", "preis", "angebot", "cheaper", "billiger"])),
         ("configure_productivity_service", "enable" | "disable") => (format!("{action} the {} integration", text(&["service_name"])), own(&["enable", "disable", "connect", "disconnect", "integration", "turn on", "turn off", "switch on", "switch off", "aktivier", "deaktivier", "verbind", "trenn"])),
+        // ("Do that again" took back his list, 2026-12-26.)
+        ("undo_last_action", _) => ("take back the last change".to_string(), own(&["undo", "undone", "back", "revert", "reverse", "restore", "rückgängig", "zurück"])),
         // --------------------------------------------- what closes, and what deletes ----
         ("close_application", _) if !crate::focus::is_pronoun(&text(&["app_name", "name", "app"])) => {
             let app = text(&["app_name", "name", "app"]);
@@ -464,6 +466,14 @@ pub(crate) fn risk_line(tool: &str, args: &Value) -> Option<String> {
     // (An appointment nobody has named yet: there is none, or he is asked which of them.)
     if !destroys || matches!(tool, "remove_widget" | "github_installer") || tool == "modify_or_delete_calendar_event" && name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case("next")) {
         return None;
+    }
+    if tool == "whenever_rule" {
+        // (Not before he has said which: the tool asks him that.)
+        return match crate::kit_notes::rules_to_go(args)?.as_slice() {
+            [] => None,
+            [(_, when, then)] => Some(format!("That deletes the rule '{then} {}', Sir. Shall I delete it?", when.words())),
+            rules => Some(format!("That deletes {} rules, Sir, and I keep no copy. Shall I delete them?", rules.len())),
+        };
     }
     Some(match name {
         // (One appointment comes back with "undo that", a series of them does not.)

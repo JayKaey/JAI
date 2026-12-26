@@ -905,7 +905,7 @@ pub fn when_of(line: &str) -> Option<When> {
 
 static RULE_LIST: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:list|show)\s+(?:me\s+)?(?:my\s+|the\s+|all\s+)?rules$|^what\s+rules\s+(?:do\s+(?:i|you)\s+have|are\s+there)$|^(?:zeig\s+(?:mir\s+)?)?meine\s+regeln$"));
 static RULE_REMOVE: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:delete|remove|forget|drop)\s+(?:the\s+|my\s+)?rule\s+(?:number\s+)?(?P<n>\d+)$|^(?:delete|remove|forget|drop)\s+(?:the\s+|my\s+)?rule\s+(?:about|for|with)\s+(?P<about>.+)$|^(?:delete|remove|forget)\s+(?P<all>all)\s+(?:my\s+)?rules$|^lösche?\s+regel\s+(?P<n2>\d+)$")
+    re(r"^(?:delete|remove|forget|drop)\s+(?:the\s+|my\s+)?rule\s+(?:number\s+)?(?:the\s+)?(?P<n>\d+|one|two|three|four|five|first|second|third|fourth|fifth|last)(?:\s+(?:one|rule))?$|^(?:delete|remove|forget|drop)\s+(?:the\s+|my\s+)?(?P<nth>first|second|third|fourth|fifth|last)\s+rule$|^(?:delete|remove|forget|drop)\s+(?:the\s+|my\s+)?rule\s+(?:about|for|with)\s+(?P<about>.+)$|^(?:delete|remove|forget)\s+(?P<all>all)\s+(?:my\s+)?rules$|^lösche?\s+regel\s+(?P<n2>\d+)$|^(?:(?:delete|remove|forget|drop|cancel)\s+(?:that|this|the)\s+rule|lösche?\s+(?:die|diese)\s+regel)$")
 });
 static RULE_WHEN: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:whenever|every\s+time|each\s+time|when|as\s+soon\s+as|immer\s+wenn|jedes\s+mal\s+wenn|sobald|wenn)\s+(.+)$"));
 static RULE_IF: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:if|falls)\s+(.+)$"));
@@ -1073,9 +1073,13 @@ pub fn rule_command(s: &str) -> Option<Value> {
         if c.name("all").is_some() {
             return Some(json!({"action": "remove", "all": true}));
         }
-        return Some(match c.name("n").or(c.name("n2")) {
-            Some(n) => json!({"action": "remove", "number": n.as_str().parse::<u64>().ok()?}),
-            None => json!({"action": "remove", "about": c.name("about")?.as_str().trim()}),
+        return Some(match c.name("n").or(c.name("nth")).or(c.name("n2")).map(|n| n.as_str()) {
+            Some("last") => json!({"action": "remove", "last": true}),
+            Some(n) => {
+                const NTH: [&str; 10] = ["one", "two", "three", "four", "five", "first", "second", "third", "fourth", "fifth"];
+                json!({"action": "remove", "number": n.parse().ok().or_else(|| Some(NTH.iter().position(|nth| *nth == n)? as u64 % 5 + 1))?})
+            }
+            None => json!({"action": "remove", "about": c.name("about").map_or("", |about| about.as_str().trim())}),
         });
     }
     // "Always tell me that, even when you're not listening": the message rule he has just made.
@@ -1105,13 +1109,33 @@ pub(crate) fn drop_rule(key: &str) {
     refresh_rules_card();
 }
 
+/// The rules a removal takes. None: "delete that rule", and there are several.
+pub(crate) fn rules_to_go(args: &Value) -> Option<Vec<(String, When, String)>> {
+    let mut all = rules();
+    if args["all"] == true {
+        return Some(all);
+    }
+    if args["last"] == true {
+        return Some(all.pop().into_iter().collect());
+    }
+    if let Some(n) = args["number"].as_u64() {
+        return Some(all.into_iter().nth((n as usize).wrapping_sub(1)).into_iter().collect());
+    }
+    let about = args["about"].as_str().unwrap_or("").to_lowercase();
+    if about.is_empty() && all.len() > 1 {
+        return None;
+    }
+    all.retain(|(_, when, then)| when.words().to_lowercase().contains(&about) || then.to_lowercase().contains(&about));
+    Some(all)
+}
+
 fn rules_text() -> String {
     let all = rules();
     if all.is_empty() {
         return "No rules yet.".to_string();
     }
     let lines: Vec<String> = all.iter().enumerate().map(|(k, (_, when, then))| format!("{}.  {}\n    → {then}", k + 1, capitalised(&when.words()))).collect();
-    format!("{}\n\n\"Delete rule 2\" removes one.", lines.join("\n\n"))
+    lines.join("\n\n")
 }
 
 pub(crate) fn capitalised(text: &str) -> String {
@@ -1144,16 +1168,9 @@ pub fn rule(args: &Value) -> Result<String, String> {
             Ok(say(format!("Rule kept: {} → {then}", when.words()), format!("Understood, Sir. {}, I'll {will}{always}.", capitalised(&when.words()))))
         }
         "remove" => {
-            let all = rules();
-            let gone: Vec<&(String, When, String)> = if args["all"] == true {
-                all.iter().collect()
-            } else if args["last"] == true {
-                all.last().into_iter().collect()
-            } else if let Some(n) = args["number"].as_u64() {
-                all.get((n as usize).wrapping_sub(1)).into_iter().collect()
-            } else {
-                let about = args["about"].as_str().unwrap_or("").to_lowercase();
-                all.iter().filter(|(_, when, then)| !about.is_empty() && (when.words().to_lowercase().contains(&about) || then.to_lowercase().contains(&about))).collect()
+            let Some(gone) = rules_to_go(args) else {
+                crate::kit::show_text(RULES, "Rules // whenever … then …", &rules_text(), [500.0, 380.0]);
+                return crate::missing::run(&json!({"question": "Which one, Sir?", "orders": ["delete rule {}", "delete the rule about {}"], "tool": "whenever_rule"}));
             };
             if gone.is_empty() {
                 return Err("I have no such rule, Sir.".to_string());
@@ -1805,6 +1822,11 @@ mod tests {
         assert_eq!(rule_command("list my rules"), Some(json!({"action": "list"})));
         assert_eq!(rule_command("delete rule 2"), Some(json!({"action": "remove", "number": 2})));
         assert_eq!(rule_command("delete the rule about discord"), Some(json!({"action": "remove", "about": "discord"})));
+        assert_eq!(rule_command("delete that rule"), Some(json!({"action": "remove", "about": ""})));
+        // (Its question is answered by place, too: "the first one", "two", "the last".)
+        for (said, which) in [("delete rule the first one", json!({"action": "remove", "number": 1})), ("delete rule two", json!({"action": "remove", "number": 2})), ("delete the third rule", json!({"action": "remove", "number": 3})), ("delete rule the last one", json!({"action": "remove", "last": true}))] {
+            assert_eq!(rule_command(said), Some(which), "{said}");
+        }
         // Kept, fired by what starts and closes and by the clock, and removed.
         rule(&json!({"action": "add", "when": {"kind": "starts", "app": "discord"}, "then": "open the mixer"})).unwrap();
         rule(&json!({"action": "add", "when": {"kind": "closes", "app": "spotify"}, "then": "night mode"})).unwrap();
@@ -1816,6 +1838,11 @@ mod tests {
         assert!(fired(&[], &[], Some((7, 31)), &[]).is_empty() && fired(&["discordptb".into()], &[], None, &[]).len() == 1);
         assert!(is_app("minecraft", "javaw") && is_app("Discord", "discord") && !is_app("discord", "disk"));
         assert!(rule(&json!({"action": "list"})).unwrap().contains("1.  Whenever discord starts"));
+        // ("Delete that rule" with several of them: which one, before whether.)
+        let risk = |args: Value| crate::ask_first::risk_line("whenever_rule", &args);
+        assert!(rules_to_go(&json!({"about": ""})).is_none() && risk(json!({"action": "remove", "about": ""})).is_none());
+        assert_eq!(risk(json!({"action": "remove", "number": 1})).unwrap(), "That deletes the rule 'open the mixer whenever discord starts', Sir. Shall I delete it?");
+        assert!(risk(json!({"action": "remove", "all": true})).unwrap().starts_with("That deletes 3 rules") && risk(json!({"action": "remove", "number": 9})).is_none());
         assert!(rule(&json!({"action": "remove", "number": 1})).is_ok());
         assert!(rule(&json!({"action": "remove", "about": "calendar"})).is_ok());
         assert_eq!(rules().len(), 1);

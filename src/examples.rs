@@ -638,7 +638,7 @@ fn leans(text: &str) -> bool {
     let words = crate::ear::words(text);
     // ("What time is it", "is it going to rain", "I like it when …": that is nothing named before.)
     let empty = |before: &str| matches!(before, "is" | "was" | "will" | "does" | "did" | "has" | "can" | "could" | "would" | "should" | "when" | "if" | "how" | "that" | "ist" | "wird" | "wie" | "ob" | "wenn");
-    words.iter().any(|w| matches!(w.as_str(), "them" | "him" | "her" | "ihn" | "ihm" | "ihnen")) || words.windows(2).any(|w| matches!(w[1].as_str(), "it" | "es") && !empty(&w[0]))
+    words.iter().any(|w| matches!(w.as_str(), "them" | "him" | "her" | "ihn" | "ihm" | "ihnen" | "again" | "nochmal")) || words.windows(2).any(|w| matches!(w[1].as_str(), "it" | "es") && !empty(&w[0]))
 }
 
 /// The model worked out what Sir meant and it was carried out: from now on that sentence is

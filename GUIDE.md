@@ -2806,6 +2806,7 @@ Small helpers with no model and no network, in English and German:
 | "What's my uptime", "how long has my PC been on" | how long, and since when |
 | "How much memory is Firefox using", "how much CPU is Discord using" | what that one program takes: its true share of the memory, and of the processor |
 | "What did I just ask you", "was habe ich gerade gesagt" | the last thing he heard from you, word for word |
+| "Type hello world", "type good morning and press enter", "tippe Hallo Welt ein" | these very words, typed into the window you are in; "type my address" types the snippet of that name |
 | "What lists do I have", "make a list called Packing", "add milk and eggs to my grocery list", "is milk on my list", "how many things are on it", "take off the last one", "do I have a packing list" | lists of any name; the grocery list is the shopping list, a task list the to-do list, and with no name the checklist is meant |
 | "What's on my shopping list", "read me the to-do list", "what did I note yesterday" | what is still open on it; that day's notes |
 | "What did I just download", "was habe ich gerade heruntergeladen" | the newest file in your downloads and how old it is; he offers to open it |
@@ -2855,7 +2856,18 @@ with the calculator, sunrise and sunset with the sun order. The clipboard is Kli
   timer, an appointment and an order put off, for two minutes and until you speak of something else;
   thanks end nothing. An hour without its half is the one nearer to the old one. "Undo that" brings back
   a cancelled or moved alarm, reminder or appointment as it stood. By name it works at any time: "move
-  my reminder to call Max to five", "change the timer to fifteen minutes".
+  my reminder to call Max to five", "change the timer to fifteen minutes". The alarm, reminder or
+  timer you only ask after counts as well: "when's my alarm?" and then "make it eight".
+- **Any order, put right in a word** (`corrections.rs`). "No, Firefox", "I meant Hamburg", "Spanish
+  instead", "not fifty, eighty", "the right one": his last order again with that one thing changed,
+  within two minutes and as long as nothing else was said. He does it only where the new sentence is
+  read, without the language model, as the same order with just that changed; else the model answers
+  as before. "And Discord too", "the same for Firefox" goes on with something else, "make it 40" after
+  "volume up", "a bit darker" after a brightness and "too far" after a scroll go on from there, "do that again" does it
+  once more, and after "wrong one" he asks "Which one, Sir?". What would be left beside the right one
+  (a window of his, a note, a lamp that was not meant) is taken back first; a program he opened stays
+  open. Messages, the calendar and the PC's power are never put right this way. With "answer only to
+  his name" on, his name belongs before it.
 - **What an order lacks.** "Set a timer", "wake me up tomorrow", "remind me to call Max", "send Max a
   message", "take a note": he asks for the one thing that is missing ("For how long, Sir?"), and
   your next words within twenty seconds complete the order, with his name or without. "Never mind",

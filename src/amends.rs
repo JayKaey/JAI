@@ -18,16 +18,18 @@ const STILL: Duration = Duration::from_secs(120);
 /// What an order set.
 #[derive(Debug, Clone, PartialEq)]
 enum Set {
-    /// An entry of the calendar, by its own id, its name, and whether he only asked about it.
-    Entry(String, String, bool),
+    /// An entry of the calendar, by its own id, and its name.
+    Entry(String, String),
     /// An alarm, by when it rings next, and whether it does again after that.
     Alarm(NaiveDateTime, bool),
     /// A reminder, by its number.
     Reminder(i64),
-    /// A timer, by its widget's id.
+    /// A timer, by its widget's id (one he only asked about by its name; "": the one that runs).
     Timer(String),
     /// An order put off (`later` knows the last one).
     Order,
+    /// One of these that he only asked about.
+    Asked(Box<Set>),
 }
 
 /// What an order set, the seconds of the unit it was said in ("in ten minutes": 60; None: by the
@@ -46,7 +48,8 @@ fn keep(set: Set, unit: Option<i64>) {
 
 /// The appointment an order was about. `asked`: he was only told of it.
 pub fn entry(e: &crate::calendar_client::CalEvent, asked: bool) {
-    keep(Set::Entry(e.uid.clone(), e.title.clone(), asked), None);
+    let entry = Set::Entry(e.uid.clone(), e.title.clone());
+    keep(if asked { Set::Asked(Box::new(entry)) } else { entry }, None);
 }
 
 /// He goes on to something else.
@@ -69,6 +72,22 @@ pub fn note(tool: &str, args: &Value, output: &str, said: &str) {
         before.1 = before.0.take();
     }
     let action = args["action"].as_str().unwrap_or("set");
+    // (What he only asked about: his next alarm, the one reminder there is, the timer set before.)
+    static NEXT: LazyLock<Regex> = LazyLock::new(|| re(r"^\w+ (\d\d\.\d\d\.) (\d\d:\d\d)(?: .*)?\((once)?"));
+    static ONE: LazyLock<Regex> = LazyLock::new(|| re(r"^#(\d+) [^\n]*$"));
+    let asked = match (tool, action) {
+        ("set_smart_morning_alarm", "list") => NEXT.captures(output).and_then(|c| Some(Set::Alarm(rings(&format!("({}) at {}", &c[1], &c[2]))?, c.get(3).is_none()))),
+        ("reminders", "list" | "show" | "next") => ONE.captures(output.trim()).and_then(|c| c[1].parse().ok()).map(Set::Reminder),
+        ("timer_left", _) => {
+            let last = before.0.clone().map(|(set, ..)| if let Set::Asked(set) = set { *set } else { set }).filter(|set| args["name"].is_null() && matches!(set, Set::Timer(_)));
+            Some(last.unwrap_or_else(|| Set::Timer(args["name"].as_str().unwrap_or("").to_lowercase())))
+        }
+        _ => None,
+    };
+    if let Some(set) = asked {
+        let unit = matches!(set, Set::Timer(_)).then_some(60);
+        return keep(Set::Asked(Box::new(set)), unit);
+    }
     let set = match tool {
         "set_smart_morning_alarm" if matches!(action, "set" | "add" | "create" | "move" | "change") => rings(output).map(|at| Set::Alarm(at, args["repeat"].as_str().is_some_and(|again| !matches!(again, "" | "once" | "none")))),
         "reminders" => NUMBER.captures(output).and_then(|c| c[1].parse().ok()).map(Set::Reminder),
@@ -116,13 +135,13 @@ pub fn goes_on(text: &str, widgets: &[DynamicWidgetSpec], reminders: &[Reminder]
 fn amended(set: &Set, unit: Option<i64>, text: &str, widgets: &[DynamicWidgetSpec], reminders: &[Reminder]) -> Option<Intent> {
     static BEFORE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:and|please|und|bitte)[,\s]+)*(?P<remind>remind\s+me\s+.+?\s+before)(?:\s+(?:it|that))?$"));
     let said = text.trim().trim_end_matches(['.', '!', '?']);
-    if let (Set::Entry(_, title, _), Some(c)) = (set, BEFORE.captures(said)) {
-        return crate::intents::parse(&format!("{} the {title}", &c["remind"]));
-    }
     // ("Never mind" after a question lets go of the question, not of the appointment.)
     static LETS_GO: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:never\s*mind|forget|vergiss)\b"));
-    if matches!(set, Set::Entry(.., true)) && LETS_GO.is_match(said) {
-        return None;
+    if let Set::Asked(set) = set {
+        return if LETS_GO.is_match(said) { None } else { amended(set, unit, text, widgets, reminders) };
+    }
+    if let (Set::Entry(_, title), Some(c)) = (set, BEFORE.captures(said)) {
+        return crate::intents::parse(&format!("{} the {title}", &c["remind"]));
     }
     let change = change(said)?;
     let now = Local::now().naive_local();
@@ -161,8 +180,9 @@ fn amended(set: &Set, unit: Option<i64>, text: &str, widgets: &[DynamicWidgetSpe
             tool("reminders", json!({ "action": "move", "id": id.to_string(), "due_ms": due.timestamp_millis() }))
         }
         Set::Timer(id) => {
-            let runs = |w: &&DynamicWidgetSpec| w.id == *id && matches!(w.kind, WidgetKind::CountdownOrStopwatch { mode: TimerMode::Countdown, .. });
-            widgets.iter().find(runs)?;
+            let runs = || widgets.iter().filter(|w| matches!(w.kind, WidgetKind::CountdownOrStopwatch { mode: TimerMode::Countdown, .. }));
+            let named: Vec<_> = runs().filter(|w| w.title.to_lowercase().contains(id.as_str())).collect();
+            let id = &runs().find(|w| w.id == *id).or(if let [one] = named[..] { Some(one) } else { None })?.id;
             match &change {
                 Change::Off => tool("remove_widget", json!({ "id": id })),
                 Change::By(secs) => tool("create_or_update_widget", json!({ "id": id, "add_seconds": secs })),
@@ -176,6 +196,7 @@ fn amended(set: &Set, unit: Option<i64>, text: &str, widgets: &[DynamicWidgetSpe
             let new = to(due.naive_local(), true)?;
             tool(crate::later::TOOL, json!({ "action": "set", "order": order, "at": new.format("%H:%M").to_string(), "day": new.date().to_string(), "instead": key }))
         }
+        Set::Asked(_) => None,
     }
 }
 
@@ -189,16 +210,35 @@ enum Change {
     Off,
 }
 
+/// His words without what only puts something right ("no, …", "I meant …", "… instead", "not eight,
+/// nine"), whether there was any of that, and what he says is wrong.
+pub(crate) fn righted(said: &str) -> (String, bool, Option<String>) {
+    static LEAD: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:and|und|then|also|please|bitte|ok|okay|well|oh|ach|uh|hm+|jai)\b[\s,.!]*|um,\s*|(?:can|could|would)\s+you\s+|let(?:['’]?s|\s+us)\s+)"));
+    // (He puts it right.)
+    static RIGHTS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:let(?:['’]?s|\s+us)\s+say|no|nope|actually|sorry|wait|rather|better|i\s+(?:mean|meant|said)|on\s+second\s+thoughts?|nein|doch|eigentlich|warte|besser|lieber|ich\s+(?:meine|meinte|sagte))\b[\s,.!]*"));
+    static TAIL: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)[\s,]+(?:(?P<instead>instead|rather|stattdessen|lieber)|please|then|bitte|thanks|thank\s+you|danke|sir|jai)$"));
+    static NOT: LazyLock<[Regex; 2]> = LazyLock::new(|| [re(r"(?i)^(?:not|nicht)\s+(?P<wrong>.+?)(?:,\s*(?:but\s+|sondern\s+)?|\s+(?:but|sondern)\s+)(?P<right>.+)$"), re(r"(?i)^(?P<right>.+?),?\s+(?:and\s+|und\s+)?(?:not|nicht)\s+(?P<wrong>.+)$")]);
+
+    let (mut said, mut rights) = (said.trim().to_string(), false);
+    while let Some(rest) = RIGHTS.find(&said).inspect(|_| rights = true).or_else(|| LEAD.find(&said)).map(|lead| said[lead.end()..].trim().to_string()) {
+        said = rest;
+    }
+    while let Some((tail, instead)) = TAIL.captures(&said).and_then(|c| Some((c.get(0)?.start(), c.name("instead").is_some()))) {
+        said.truncate(tail);
+        rights |= instead;
+    }
+    let not = NOT.iter().find_map(|not| not.captures(&said)).map(|c| (c["right"].trim().to_string(), c["wrong"].trim().to_string()));
+    match not {
+        Some((right, wrong)) => (right, true, Some(wrong)),
+        None => (said, rights, None),
+    }
+}
+
 /// "Make it eight", "no, at ten", "nine instead", "not eight, nine", "push it back by an hour", "ten
 /// minutes earlier", "cancel it". The time is read by what is changed: eight o'clock, or eight minutes.
 fn change(said: &str) -> Option<Change> {
     const IT: &str = r"(?:it|that|this|es|ihn|das|sie)";
     const VERB: &str = r"(?:make|set|change|move|push|put|bring|shift|pull|reschedule|mach|stelle?|ändere?|verschiebe?|verlege?)";
-    static LEAD: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:and|und|then|also|please|bitte|ok|okay|well|oh|ach|uh|hm+|jai)\b[\s,.!]*|um,\s*|(?:can|could|would)\s+you\s+|let(?:['’]?s|\s+us)\s+)"));
-    // (He puts it right.)
-    static RIGHTS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:let(?:['’]?s|\s+us)\s+say|no|nope|actually|sorry|wait|rather|better|i\s+(?:mean|meant|said)|on\s+second\s+thoughts?|nein|doch|eigentlich|warte|besser|lieber|ich\s+(?:meine|meinte|sagte))\b[\s,.!]*"));
-    static TAIL: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)[\s,]+(?:(?P<instead>instead|rather|stattdessen|lieber)|please|then|bitte|thanks|thank\s+you|danke|sir|jai)$"));
-    static NOT: LazyLock<[Regex; 2]> = LazyLock::new(|| [re(r"(?i)^(?:not|nicht)\s+.+?(?:,\s*(?:but\s+|sondern\s+)?|\s+(?:but|sondern)\s+)(.+)$"), re(r"(?i)^(.+?),?\s+(?:and\s+|und\s+)?(?:not|nicht)\s+.+$")]);
     static OFF: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)^(?:(?:cancel|delete|remove|drop|scrap|forget(?:\s+about)?|erase|scratch|lösche?|streiche?|vergiss)\s+{IT}(?:\s+again|\s+wieder)?|call\s+{IT}\s+off|never\s*mind(?:\s+{IT})?)$")));
     static MORE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:more|mehr)\s+(seconds?|minutes?|mins?|hours?|sekunden?|minuten?|stunden?)$"));
     static BY: LazyLock<Regex> = LazyLock::new(|| {
@@ -210,17 +250,7 @@ fn change(said: &str) -> Option<Change> {
     static TO: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)^{VERB}\s+{IT}(?:\s+(?:back|forward|up))?\s+(?:(?:to|at|for|on|until|till|auf|um|zu|am|in)\s+)?(.+)$")));
     static AT: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:at|um|on|am|for|für|to|auf)\s+(.+)$"));
 
-    let (mut said, mut rights) = (said.trim().to_string(), false);
-    while let Some(rest) = RIGHTS.find(&said).inspect(|_| rights = true).or_else(|| LEAD.find(&said)).map(|lead| said[lead.end()..].trim().to_string()) {
-        said = rest;
-    }
-    while let Some((tail, instead)) = TAIL.captures(&said).and_then(|c| Some((c.get(0)?.start(), c.name("instead").is_some()))) {
-        said.truncate(tail);
-        rights |= instead;
-    }
-    if let Some(meant) = NOT.iter().find_map(|not| Some(not.captures(&said)?[1].trim().to_string())) {
-        (said, rights) = (meant, true);
-    }
+    let (said, rights, _) = righted(said);
     if OFF.is_match(&said) {
         return Some(Change::Off);
     }
@@ -246,7 +276,7 @@ fn change(said: &str) -> Option<Change> {
 }
 
 /// "Fifteen", "20". (Not "max", which is a hundred to a volume and somebody's name here.)
-fn number(word: &str) -> Option<i64> {
+pub(crate) fn number(word: &str) -> Option<i64> {
     let level = || crate::intents::spoken_level(word).filter(|_| !["max", "maximum", "full", "half", "halb"].contains(&word)).map(|n| n as i64);
     word.parse().ok().or_else(level)
 }
@@ -405,6 +435,13 @@ mod tests {
         }
         assert_eq!(of(&timer, Some(60), "cancel that", &widgets, &[]), Some(("remove_widget", json!({ "id": "timer_600" }))));
         assert_eq!(of(&timer, Some(60), "make it fifteen", &[], &[]), None, "it is gone");
+        // ("How long is left?", "How long is left on the pizza timer?")
+        let asked = |name: &str| Set::Asked(Box::new(Set::Timer(name.into())));
+        let six = |id: &str| Some(("create_or_update_widget", json!({ "id": id, "set_seconds": 360 })));
+        assert_eq!((of(&asked(""), Some(60), "make it six", &widgets, &[]), of(&asked(""), Some(60), "never mind", &widgets, &[])), (six("timer_600"), None));
+        engine.create_or_update(&json!({ "id": "timer_pizza", "type": "CountdownOrStopwatch", "title": "Pizza timer", "mode": "countdown", "duration_secs": 300.0, "running": true })).unwrap();
+        let two = engine.widgets();
+        assert_eq!((of(&asked(""), Some(60), "make it six", &two, &[]), of(&asked("pizza"), Some(60), "make it six", &two, &[])), (None, six("timer_pizza")));
         assert_eq!(of(&timer, Some(60), "at ten", &widgets, &[]), None, "an hour is no timer's");
         for said in ELSE {
             assert_eq!(of(&timer, Some(60), said, &widgets, &[]), None, "{said}");
@@ -413,8 +450,8 @@ mod tests {
 
     #[test]
     fn right_after_an_appointment_it_is_that_one() {
-        let dentist = Set::Entry("uid-1".into(), "Dentist appointment".into(), false);
-        let asked = Set::Entry("uid-1".into(), "Dentist appointment".into(), true);
+        let dentist = Set::Entry("uid-1".into(), "Dentist appointment".into());
+        let asked = Set::Asked(Box::new(dentist.clone()));
         assert_eq!((of(&asked, None, "Never mind", &[], &[]), of(&asked, None, "cancel it", &[], &[]).is_some()), (None, true));
         for (said, key, want) in [
             ("Push it back to four", "new_time", json!("at 4:00")),
@@ -470,7 +507,17 @@ mod tests {
         assert_eq!(set("set_smart_morning_alarm", json!({ "action": "set", "wake_time": "07:30" }), "Alarm: tomorrow (26.12.) at 07:30", "wake me up at half past seven"), Some((Set::Alarm(at(7, 30), false), None)));
         assert_eq!(set("set_smart_morning_alarm", json!({ "action": "set", "wake_time": "07:30", "repeat": "daily" }), "Alarm: tomorrow (26.12.) at 07:30, daily", "wake me every day at half past seven"), Some((Set::Alarm(at(7, 30), true), None)));
         assert_eq!(set("set_smart_morning_alarm", json!({ "action": "move", "wake_time": "08:00" }), "Alarm moved from 07:30 to 08:00 (26.12.).", "make it eight"), Some((Set::Alarm(at(8, 0), false), None)));
-        assert_eq!(set("set_smart_morning_alarm", json!({ "action": "list" }), "Sat 26.12. at 07:30", "when is my alarm"), None);
+        let asked = |set: Set| Set::Asked(Box::new(set));
+        assert_eq!(set("set_smart_morning_alarm", json!({ "action": "list" }), "Sat 26.12. 07:30 (once)\nSun 27.12. 09:00 (daily)\nSpoken: Your next alarm is Saturday at 07:30, Sir.", "when is my alarm"), Some((asked(Set::Alarm(at(7, 30), false)), None)));
+        assert_eq!(set("set_smart_morning_alarm", json!({ "action": "list" }), "Sat 26.12. 07:30 \"call Max\" (daily)", "when is my alarm"), Some((asked(Set::Alarm(at(7, 30), true)), None)));
+        assert_eq!(set("set_smart_morning_alarm", json!({ "action": "list" }), "No alarms are set.", "when is my alarm"), None);
+        assert_eq!(set("reminders", json!({ "action": "list" }), "#12 today at 17:00 (in 3 hours): call Max", "what reminders do I have"), Some((asked(Set::Reminder(12)), None)));
+        assert_eq!(set("reminders", json!({ "action": "list" }), "#12 today at 17:00 (in 3 hours): call Max\n#13 today at 18:00 (in 4 hours): eat", "what reminders do I have"), None, "which one?");
+        // "Set a timer for ten minutes", "how long is left?", "make it six".
+        note("create_or_update_widget", &json!({ "mode": "countdown" }), "Created widget 'timer_600' (…)", "set a timer for ten minutes");
+        assert!(goes_on("How long is left?", &[], &[]).is_none());
+        note("timer_left", &json!({}), "ten minutes left on the timer, Sir.", "How long is left?");
+        assert_eq!(LAST.lock().unwrap().clone().map(|(set, unit, _)| (set, unit)), Some((asked(Set::Timer("timer_600".into())), Some(60))));
         assert_eq!(set("reminders", json!({ "action": "set" }), "Reminder #12 set at 14:20 (in 10 minutes): call Max", "remind me in ten minutes to call Max"), Some((Set::Reminder(12), Some(60))));
         assert_eq!(set("reminders", json!({ "action": "cancel" }), "Cancelled 1 reminder(s): call Max", "cancel it"), None);
         assert_eq!(set("create_or_update_widget", json!({ "mode": "countdown" }), "Created widget 'timer_600' (…)", "set a timer for ten minutes"), Some((Set::Timer("timer_600".into()), Some(60))));

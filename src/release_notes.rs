@@ -16,7 +16,7 @@ pub fn spoken() -> String {
         line.push(' ');
         line.push_str(what);
     }
-    line.push_str(" \"Show the changes\" lists them all.");
+    line.push_str(" Shall I show the changes?");
     line
 }
 
@@ -34,6 +34,6 @@ mod tests {
         }
         assert!(RELEASES[1].entries.iter().all(|e| !line.contains(e.what)), "an older day's news: {line}");
         assert!(line.split_whitespace().count() < 120, "short enough to hear: {line}");
-        assert!(crate::changes::command("show the changes").is_some(), "the line it ends on opens the list");
+        assert!(crate::intents::offered_action(&line).is_some(), "a yes to the question it ends on opens the list");
     }
 }

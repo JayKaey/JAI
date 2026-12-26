@@ -1069,6 +1069,30 @@ impl Brain {
             }
             None => text,
         };
+        // "No, Firefox", "and Discord too", "do that again" after any order: that order, put right,
+        // gone on with or done once more (`corrections`).
+        // (A yes, a no or a thanks is none of it, and leaves that order the last one.)
+        let answers = crate::amends::only_thanks(&text) || intents::bare_answer(&text).is_some() || crate::ask_first::would_answer(&text) || crate::workshop::would_answer(&text);
+        let (text, at_hand) = match (his_turn && at_hand.is_none() && !answers).then(|| crate::corrections::taken_up(&text)).flatten() {
+            Some(meant) => {
+                if let crate::corrections::Meant::Order(_, Some((tool, args))) | crate::corrections::Meant::Ask(_, Some((tool, args))) = &meant {
+                    self.inner.tools.execute(tool, args).await;
+                }
+                match meant {
+                    crate::corrections::Meant::Order(order, _) => {
+                        info!("[MEANT] '{text}': the last order anew, '{order}'");
+                        (order, at_hand)
+                    }
+                    crate::corrections::Meant::Ask(args, _) => (text, Some(Intent::Tool { name: crate::missing::TOOL, args })),
+                    crate::corrections::Meant::Call(name, args) => (text, Some(Intent::Tool { name, args })),
+                    crate::corrections::Meant::Say(line) => (text, Some(Intent::Answer(line.into()))),
+                }
+            }
+            None => (text, at_hand),
+        };
+        // "Type lock my screen": his very words, whatever they would be as an order.
+        let to_type = || crate::kit_typing::snippet_command(&intents::normalize_phrase(&text), &text).filter(|args| args["action"] == "type");
+        let at_hand = at_hand.or_else(|| his_turn.then(to_type).flatten().map(|args| Intent::Tool { name: "type_snippet", args }));
         // His yes to "Shall I build a tool for it?" (he asks before forging one: the owner,
         // 2026-11-21): a tool forged for the order he could not carry out.
         let text = match self.tool_wanted(&text).await {
@@ -1086,6 +1110,9 @@ impl Brain {
             }
             None => text,
         };
+        if his_turn && !answers {
+            crate::corrections::began(&text);
+        }
         // "Did you mean: create a protocol called 'no think', Sir?" (`ask_first`): yes carries
         // the call out, no drops it. Anything else dropped it just now, and is this turn's
         // order as it stands.
@@ -1172,6 +1199,9 @@ impl Brain {
                 Err(why) => why,
             })
         } else if let Some((words, into)) = crate::translate::parse(&text) {
+            if kept {
+                crate::corrections::note(crate::corrections::TRANSLATED, &json!({ "words": words, "into": into }), true);
+            }
             // "Translate good morning into Japanese": one bare request, nothing else in it.
             Some(match one_shot(&self.inner.llm, &crate::translate::instruction(into), &words, 200).await {
                 Some(translation) => {
@@ -1963,6 +1993,8 @@ impl Brain {
             crate::did_you_mean::dismiss();
             crate::amends::forget();
             crate::lists::forget();
+            crate::corrections::began(&text);
+            crate::corrections::note(action.tool, &action.args, true);
             self.inner.tools.memory.log_turn("user", req.text.trim());
         }
         info!("[REFLEX] '{text}' → {} {} ({stage}, routed in {routed_us} µs, {} ms after it arrived)", action.tool, action.args, req.started.elapsed().as_millis());
@@ -2686,6 +2718,9 @@ impl Brain {
     fn after_tool(&self, outcome: &ToolOutcome, st: &mut TurnState<'_>) {
         st.last_tool = Some((outcome.tool.clone(), outcome.output.clone()));
         st.grounding.note_tool(&outcome.tool);
+        if self.inner.tools.caller.is_sir() {
+            crate::corrections::note(&outcome.tool, &outcome.args, outcome.success);
+        }
         if outcome.success && self.inner.tools.caller.is_sir() {
             crate::lists::note(&outcome.tool, &outcome.args);
             crate::amends::note(&outcome.tool, &outcome.args, &outcome.output, &st.req.text);
@@ -2811,6 +2846,10 @@ impl Brain {
 
     /// Canned in-character confirmations for fast-path commands (None = act silently).
     fn acknowledge(&self, tool: &str, args: &Value, outcome: &ToolOutcome) -> Option<String> {
+        self.confirmed(tool, args, outcome).map(large_the)
+    }
+
+    fn confirmed(&self, tool: &str, args: &Value, outcome: &ToolOutcome) -> Option<String> {
         let action = args["action"].as_str().unwrap_or("");
         let app_raw = args["app_name"].as_str().or(args["target_window"].as_str()).unwrap_or("");
         let app = if app_raw.starts_with("http") { "that".to_string() } else { crate::apps::display_name(app_raw) };
@@ -4790,6 +4829,11 @@ pub(crate) fn another_way_knowing(text: &str, parsed: Option<&Option<Intent>>) -
 /// Whether this thread is in the middle of reading a sentence another way (`another_way`).
 pub(crate) fn rewording() -> bool {
     REWORDING.with(std::cell::Cell::get)
+}
+
+/// "Done, Sir. The calculator is on the left.": such a name may begin a sentence.
+fn large_the(line: String) -> String {
+    if line.starts_with("the ") { line.replacen('t', "T", 1) } else { line.replace(". the ", ". The ") }
 }
 
 fn static_route_tool(name: &str) -> Option<&'static str> {

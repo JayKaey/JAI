@@ -505,9 +505,31 @@ pub fn snippet_command(s: &str, original: &str) -> Option<Value> {
         return Some(json!({"action": "save", "name": c.name("name")?.as_str().trim(), "text": c.name("text")?.as_str()}));
     }
     // "Type my address": only what is a snippet of his (anything else is not this order).
-    let c = SNIPPET_TYPE.captures(s)?;
-    let name = c.get(1).or(c.get(2))?.as_str().trim();
-    crate::kit::get(SNIPPET, &snippet_key(name)).map(|_| json!({"action": "type", "name": name}))
+    let name = SNIPPET_TYPE.captures(s).and_then(|c| Some(c.get(1).or(c.get(2))?.as_str().trim().to_string()));
+    name.filter(|name| crate::kit::get(SNIPPET, &snippet_key(name)).is_some()).map(|name| json!({"action": "type", "name": name})).or_else(|| words_to_type(original))
+}
+
+/// "Type hello world", "tippe: bis gleich und drück Enter", "can you type hello, please?": these
+/// very words. ("Type it", "type my address" name something else.)
+pub(crate) fn words_to_type(original: &str) -> Option<Value> {
+    static WORDS: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"(?i)^\s*(?:(?:jai|jay|please|bitte|(?P<asked>(?:can|could|would)\s+you|kannst\s+du))[,.]?\s+)*(?:type|tippe?)\b(?:\s+(?:in|out)\b)?(?P<colon>\s*:)?\s*[,]?\s*(?:[\x22“„](?P<quote>.+)[\x22”“]|(?P<text>.+?))",
+            r"(?P<enter>(?:[,.;!?]\s+|\s+(?:and|then|und|dann)\s+)(?:(?:and|then|und|dann)\s+)*(?:press|hit|drücke?)\s+(?:enter|return)[.!?]*)?(?:\s+ein)?(?P<please>,?\s+(?:please|bitte)[.!?]*)?[\s.]*$"
+        ))
+    });
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"(?i)^(?:it|this|that|these|those|them|something|anything|nothing|everything|what\w*|the|my|your|his|her|our|an?|some|of|faster|slower|again|louder|with|for|to|on|like|in|as|down|up|es|das|dies\w*|etwas|was|den|die|der|dem|meine?\w*|deine?\w*|einen?|eine[rmn]?|schneller|langsamer|nochmal|mit|für|auf)\b")
+    });
+    let c = WORDS.captures(original)?;
+    let quote = c.name("quote");
+    let text = quote.or(c.name("text"))?;
+    // (A "please" with no comma before it that ends a longer text is the text's.)
+    let please = c.name("please").filter(|please| quote.is_none() && c.name("enter").is_none() && !please.as_str().starts_with(',') && text.as_str().split_whitespace().count() > 3);
+    let text = please.map_or(text.as_str(), |please| &original[text.start()..please.end()]).trim().trim_end_matches('.').trim_end();
+    let text = if c.name("asked").is_some() { text.trim_end_matches('?') } else { text };
+    let meant = c.name("colon").is_some() || quote.is_some() || !NAMED.is_match(text);
+    (meant && !text.is_empty()).then(|| if c.name("enter").is_some() { json!({"action": "type", "text": text, "enter": true}) } else { json!({"action": "type", "text": text}) })
 }
 
 pub async fn snippet(ctx: &ToolContext, args: &Value) -> Result<String, String> {
@@ -540,11 +562,16 @@ pub async fn snippet(ctx: &ToolContext, args: &Value) -> Result<String, String> 
             Ok(say(format!("Snippet \"{name}\" {} ({} characters).", if replaced { "replaced" } else { "kept" }, text.chars().count()), "Kept, Sir."))
         }
         "type" => {
-            let kept = crate::kit::get(SNIPPET, &snippet_key(name)).ok_or_else(|| format!("I have no snippet called \"{name}\", Sir."))?;
-            let text = kept["text"].as_str().unwrap_or("").to_string();
+            let text = match args["text"].as_str() {
+                Some(words) => words.to_string(),
+                None => crate::kit::get(SNIPPET, &snippet_key(name)).ok_or_else(|| format!("I have no snippet called \"{name}\", Sir."))?["text"].as_str().unwrap_or("").to_string(),
+            };
             to_his_app(ctx).await?;
             let n = type_out(text).await?;
-            Ok(say(format!("Typed \"{name}\" ({n} characters)."), "Typed, Sir."))
+            if args["enter"] == true {
+                press(Key::Enter, 1).await?;
+            }
+            Ok(say(format!("Typed {} ({n} characters).", if name.is_empty() { "your words".to_string() } else { format!("\"{name}\"") }), "Typed, Sir."))
         }
         other => Err(format!("I do not know what to do with a snippet: '{other}'.")),
     }
@@ -654,6 +681,21 @@ mod tests {
         assert_eq!(snippet_command("type my address", "x"), Some(json!({"action": "type", "name": "address"})));
         assert_eq!(snippet_command("tippe meine address ein", "x"), Some(json!({"action": "type", "name": "address"})));
         assert_eq!(snippet_command("type hello world", "x"), None, "no snippet of that name");
+        let typed = |said: &str| snippet_command(&plain(said), said).map(|args| (args["text"].as_str().unwrap_or("").to_string(), args["enter"] == true));
+        for (said, text, enter) in [
+            ("Type hello world", "hello world", false), ("Jay, type Hello World.", "Hello World", false), ("Type salt and pepper", "salt and pepper", false), ("type good morning and press enter", "good morning", true),
+            ("Type: the quick brown fox", "the quick brown fox", false), ("Type “my house”.", "my house", false), ("Type how are you?", "how are you?", false), ("Tippe bis gleich und drück Enter", "bis gleich", true), ("Tippe hallo ein", "hallo", false),
+            ("Can you type hello, please?", "hello", false), ("type hello world please", "hello world", false), ("Type can you open the big door please", "can you open the big door please", false), ("Could you type good night?", "good night", false),
+            ("Type good morning. Press enter.", "good morning", true), ("type good morning, press enter", "good morning", true), ("type good morning, and then press enter, please", "good morning", true), ("Type he said \"yes\"", "he said \"yes\"", false),
+            ("type \"see you\" and hit return", "see you", true), ("Type lock my screen", "lock my screen", false), ("Type good night!", "good night!", false),
+        ] {
+            assert_eq!(typed(said), Some((text.to_string(), enter)), "{said}");
+            assert!(crate::compound_planner::plan(said, &crate::intent_engine::ReflexContext::live()).is_none(), "{said}");
+        }
+        for said in ["Type it again", "type faster", "Type my number", "type what I say", "type the clipboard", "type a message to Max", "Which type is it", "typewriter", "type"] {
+            assert_eq!(typed(said).filter(|(text, _)| !text.is_empty()), None, "{said}");
+        }
+        assert!(crate::compound_planner::plan("open Discord and type hello", &crate::intent_engine::ReflexContext::live()).is_none(), "into which window?");
         assert_eq!(snippet_command("list my snippets", "x"), Some(json!({"action": "list"})));
         assert_eq!(snippet_command("delete the snippet address", "x"), Some(json!({"action": "delete", "name": "address"})));
     }

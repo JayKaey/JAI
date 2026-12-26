@@ -57,6 +57,7 @@ mod config;
 mod contacts;
 mod context;
 mod context_graph;
+mod corrections;
 mod countdowns;
 mod countries;
 mod crash_guard;

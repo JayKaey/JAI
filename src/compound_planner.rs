@@ -153,6 +153,8 @@ pub(crate) fn needs_confirmation(tool: &str) -> bool {
 /// what looks it up answers, or nothing does here.
 fn resolve(clause: &str, ctx: &ReflexContext) -> Option<Resolved> {
     match resolve_any(clause, ctx)? {
+        // (What is typed goes to the window in front, and beside another order that may be any.)
+        Resolved::Call("type_snippet", args) if args["text"].is_string() => None,
         Resolved::Call(tool, args) if intents::beyond_the_question(clause, tool, &args) => match intents::parse(clause)? {
             Intent::Tool { name, args } if !intents::beyond_the_question(clause, name, &args) => Some(Resolved::Call(name, args)),
             _ => None,
@@ -259,8 +261,8 @@ pub fn plan(text: &str, ctx: &ReflexContext) -> Option<Plan> {
     // (A protocol in one sentence holds orders, and is none to carry out now; "mute and deafen
     // me in Discord" is one button there, and no mute of the PC.)
     // ("I give up, what is it?" is one answer to his riddle, and "every day at 7 open Discord and
-    // play music" is one rule: the music played at once, 2026-12-25.)
-    if clauses(text).len() < 2 || crate::conditions::command(text).is_some() || crate::call_mode::command(text).is_some() || crate::light_talk::would_answer(text) || one_rule(text) {
+    // play music" is one rule: the music played at once, 2026-12-25. All of "type salt and pepper" is typed.)
+    if clauses(text).len() < 2 || crate::conditions::command(text).is_some() || crate::call_mode::command(text).is_some() || crate::light_talk::would_answer(text) || crate::kit_typing::words_to_type(text).is_some() || one_rule(text) {
         return None;
     }
     // JAI's own words spelt right first, as a single command gets them ("close your car").

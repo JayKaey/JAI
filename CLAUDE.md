@@ -61,7 +61,7 @@ The owner uses the PC while tests run. Put test windows on `--monitor 2` and nev
 **Routing.** `brain.rs` `Brain::run_turn` hands a request to the LLM only if no deterministic route claims it. The order, roughly:
 1. Instant reflexes (stop, mute, next).
 2. `typos` normalisation.
-3. `ear` and `did_you_mean` corrections.
+3. `ear` and `did_you_mean` corrections, then what hangs on the order before it: `missing` (the word he asked for), `amends` (what it set), `lists`, `corrections` (any other order put right: "no, Firefox").
 4. `ways` rewording to an order's canonical wording (`brain::another_way`).
 5. `later`.
 6. Tool Forge triggers.

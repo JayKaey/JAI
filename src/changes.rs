@@ -91,6 +91,22 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 /// Every change, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        date: "2026-12-26",
+        name: "A word is enough to put an order right",
+        entries: &[
+            new("“No, Firefox”", "Any order is put right in a word: “no, Megadeth”, “I meant Hamburg”, “Spanish instead”.", "corrections"),
+            better_see("“Make it 40”", "After “volume up” or “brighter” the figure alone will do. Before, he had to think about it.", "corrections"),
+            better_see("“And Discord too”", "The same once more with something else: a program, a lamp, a town, a language.", "corrections"),
+            better_see("“Do that again”", "Your last order once more, just as you said it. “Wrong one” makes him ask which.", "corrections"),
+            better_see("“When's my alarm?” – “Make it eight”", "The alarm, timer or reminder you ask after is the one you change next.", "right_after"),
+            better_see("“Type hello world”", "He types these very words into the window you are in, with Enter if you say so.", "snippets"),
+            better("“Look up …”, “look it up”", "He starts looking at once, and “it” is the question you asked just before."),
+            fixed("“Skip thirty seconds”", "Without “ahead”, or with the figure in words, he had to think about it. Now he simply skips."),
+            fixed("“Delete that rule”", "He knew none of that name. Now the only rule goes, and of several he asks which."),
+            fixed("Your hand keeps its hold", "When the webcam stopped for a moment, the hand let go of your PC. Now it holds on."),
+        ],
+    },
+    Release {
         date: "2026-12-25",
         name: "Hand signs of your own, and hands that hold what they take",
         entries: &[
@@ -1766,6 +1782,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         know: "An hour without its half is the one nearer to the old one: a dinner at seven made eight is at eight in the evening. An appointment goes only after your yes, and \"undo that\" brings back what he changed last.",
     },
     Explanation {
+        id: "corrections",
+        title: "An order put right in a word",
+        what: "Say only what was wrong: \"no, Firefox\", \"I meant Hamburg\", \"make it 40\", \"the right one\". He takes your last order, puts that in its place and carries it out. \"And Discord too\" does the same with something else, \"a bit darker\" goes on from there, \"do that again\" does it once more, and after \"wrong one\" he asks which you meant.",
+        say: &["Jay, turn on the kitchen light.", "Jay, play some jazz.", "Jay, what's the weather in Stuttgart?", "Jay, translate good morning to French."],
+        know: "It goes for your last order, for two minutes, and only where he is sure what the new one is. A lamp he switched on by mistake goes off again, a window of his that was not meant closes. With \"answer only to his name\" on, his name belongs before it: \"Jay, no, Firefox\".",
+    },
+    Explanation {
         id: "orders_by_day",
         title: "An order for another day",
         what: "Any order he can carry out may wait for a day and an hour, or come again on days of the week. Without its hour he asks for it instead of doing it at once.",
@@ -3149,7 +3172,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "snippets",
         title: "Snippets",
-        what: "Pieces of text you need again and again (an address, a greeting, a link) under a name. He types them into the app in front.",
+        what: "Pieces of text you need again and again (an address, a greeting, a link) under a name. He types them into the app in front. Words you need only once he types as you say them: \"type hello world\", \"type good morning and press enter\".",
         say: &["save my clipboard as snippet address", "save the snippet greeting: Kind regards, ...", "type my address", "list my snippets   ·   delete the snippet address"],
         know: "Copy the text and save the clipboard: that keeps every letter as it is. Do not keep passwords here.",
     },

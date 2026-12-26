@@ -101,7 +101,7 @@ const HOURS_DE: &str = "eins|ein|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zeh
 /// hours and 10 minutes", "in half an hour", "in einer halben Stunde", "in anderthalb Stunden".
 static SPAN: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
-        r"^in (?:(?P<half>half an hour|a half hour|einer halben stunde)|(?P<quarter>a quarter of an hour|a quarter hour|einer viertelstunde|einer viertel stunde)|(?P<three>three quarters of an hour|einer dreiviertelstunde)|(?P<onehalf>anderthalb|eineinhalb) (?P<u0>stunden|minuten)|(?P<nh>{NUMBER}) and a half (?P<uh>minutes|hours)|(?P<ne>zwei|drei|vier|fünf)einhalb (?P<ue>stunden|minuten)|(?P<n>{NUMBER}) (?P<u>{UNIT})(?: (?:and|und) (?:(?P<ahalf>a half)|(?P<n2>{NUMBER}) (?P<u2>seconds?|secs?|minutes?|mins?|sekunden?|minuten?)))?)$"
+        r"^in (?:(?P<half>half an hour|a half hour|half a minute|einer halben (?:stunde|minute))|(?P<quarter>a quarter of an hour|a quarter hour|einer viertelstunde|einer viertel stunde)|(?P<three>three quarters of an hour|einer dreiviertelstunde)|(?P<onehalf>anderthalb|eineinhalb) (?P<u0>stunden|minuten)|(?P<nh>{NUMBER}) and a half (?P<uh>minutes|hours)|(?P<ne>zwei|drei|vier|fünf)einhalb (?P<ue>stunden|minuten)|(?P<n>{NUMBER}) (?P<u>{UNIT})(?: (?:and|und) (?:(?P<ahalf>a half)|(?P<n2>{NUMBER}) (?P<u2>seconds?|secs?|minutes?|mins?|sekunden?|minuten?)))?)$"
     ))
 });
 /// A day that is named: "on Sunday", "next Monday evening", "on December 31st", "am Sonntag".
@@ -179,7 +179,7 @@ fn when_of(words: &str) -> Option<(When, Tongue)> {
         let german_unit = |u: &str| matches!(u, "sekunde" | "sekunden" | "minuten" | "stunde" | "stunden");
         let english_unit = |u: &str| !german_unit(u) && u != "minute";
         let (secs, tongue) = if let Some(half) = of("half") {
-            (1800, if half.starts_with("einer") { Tongue::German } else { Tongue::English })
+            (if half.ends_with("minute") { 30 } else { 1800 }, if half.starts_with("einer") { Tongue::German } else { Tongue::English })
         } else if let Some(quarter) = of("quarter") {
             (900, if quarter.starts_with("einer") { Tongue::German } else { Tongue::English })
         } else if let Some(three) = of("three") {
