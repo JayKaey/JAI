@@ -2247,6 +2247,14 @@ the camera: at twenty centimetres it fills half the picture, and in the middle o
 nine signs of ten. Near an edge, where part of the hand is cut off, it is two of three. A hand on its
 way down says nothing, though it closes to a fist as it goes.
 
+The pointer does not run after your finger: it goes where your finger is about to be. A picture is
+old by the time he has read it, so from the last third of a second he foresees the next tenth. A
+moment later he sees where your finger really went, and learns from how far off he was. The longer
+you steer, the better he knows how you move. A finger that rests stays calm, and one that bends to a
+pinch takes the pointer nowhere. What he learns are numbers on this PC, and should they ever make him
+worse than he was at first, he begins anew. How far off he is of late stands on the page of the
+gestures, under **Where you point**.
+
 Your mouse comes first: move it, and the hand lets go at once. Raise your palm again to go on.
 “Turn off gestures” and “turn on gestures” switch it (“Schalte die Gestensteuerung aus”). It rests
 beside a game. With others in the room, only your own hands count.
@@ -2258,7 +2266,8 @@ what lies about your finger belongs to. A finger that slips over an edge takes n
 one that points a little beside a window still means it. While you carry a window, a frame shows
 where it will stand once you open your fingers:
 
-- Opened in a quick movement, they throw it: it flies to the next screen on that way.
+- Opened in a quick movement, they throw it: it flies to the next screen on that way. (Not in the
+  first moment: a hand that flies on from a click did not mean to take the window.)
 - At the side of a screen it takes that half, near a corner that quarter, at the top the whole
   screen. An upright screen is halved into top and bottom.
 - A window that filled its screen fills the other one as well. Pulled loose, it has its own size

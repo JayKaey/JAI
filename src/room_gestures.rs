@@ -330,6 +330,9 @@ pub enum Act {
     Move(Vec2),
     /// The pointer stands there on the desktop.
     Point(Vec2),
+    /// The next of these two, for a window that is carried: it is so far ahead of the finger, and
+    /// goes so far for a hand's length.
+    Carries { ahead: Vec2, hand: f32 },
     /// Sir pointed along `line`, and clicked at the place that he meant by it.
     Learn { line: Vec2, at: Vec2 },
     /// The pointer's button goes down or up.
@@ -387,6 +390,8 @@ pub struct Seen {
 pub struct Points {
     pub line: Vec2,
     pub to: Vec2,
+    /// How far on it goes until the pointer is there.
+    pub ahead: Vec2,
     pub hand: f32,
     /// Sir has shown him his screens. Until then the place is a guess, and only the way from one
     /// to the next counts.
@@ -612,7 +617,7 @@ fn way_of(way: &[Vec2]) -> Way {
 /// The One Euro filter: calm while the hand is still, close behind it when it is quick (50 ms
 /// at half a hand a second, 17 at two). What is left of its trembling moves nothing.
 #[derive(Default)]
-struct Steady {
+pub(super) struct Steady {
     at: Option<(u64, Vec2)>,
     speed: Vec2,
     rest: Vec2,
@@ -624,7 +629,7 @@ const TREMBLES: f32 = 0.004;
 impl Steady {
     /// Where the hand is, and how fast it moves (hands a second). `hand`: how long it is, in
     /// what the places are measured by.
-    fn step(&mut self, now: u64, to: Vec2, hand: f32) -> (Vec2, f32) {
+    pub(super) fn step(&mut self, now: u64, to: Vec2, hand: f32) -> (Vec2, f32) {
         let Some((then, before)) = self.at else {
             (self.at, self.rest) = (Some((now, to)), to);
             return (to, 0.);
@@ -646,11 +651,11 @@ impl Steady {
 /// finger does, and farther with a quick one, as a mouse does.
 #[derive(Default)]
 struct Aimed {
-    steady: Steady,
     known: bool,
-    /// Where the hand has it, and where it stands.
-    place: Vec2,
+    /// Where the hand has it, and where it stands: there, and so far on.
+    place: Option<Vec2>,
     at: Option<Vec2>,
+    ahead: Vec2,
     seen: u64,
     /// The quick way it is on: where that began.
     quick: Option<Vec2>,
@@ -670,29 +675,36 @@ const BENDS: u64 = 110;
 const SLOW: f32 = 300.;
 
 impl Aimed {
-    /// It goes there, or so far.
-    fn goes(&mut self, to: Vec2) -> Act {
-        let before = self.at.replace(to).unwrap_or(to);
-        if self.known { Act::Point(to) } else { Act::Move(to - before) }
+    fn stands(&self) -> Option<Vec2> {
+        self.at.map(|at| at + self.ahead)
+    }
+
+    /// It goes there and so far on, if it isn't there.
+    fn goes(&mut self, at: Vec2, ahead: Vec2) -> Option<Act> {
+        let before = self.stands();
+        (self.at, self.ahead) = (Some(at), ahead);
+        let to = at + ahead;
+        (before != Some(to)).then(|| if self.known { Act::Point(to) } else { Act::Move(to - before.unwrap_or(to)) })
     }
 
     /// Where the pointer goes, if it does. `stands`: it is to stay, whatever the hand does.
-    fn step(&mut self, now: u64, Points { line, to, hand, known }: Points, stands: bool) -> Option<Act> {
+    fn step(&mut self, now: u64, Points { line, to, ahead, hand, known }: Points, stands: bool) -> Option<Act> {
         let gone = now.saturating_sub(std::mem::replace(&mut self.seen, now));
         if gone > RESTED {
-            self.steady = Steady::default();
+            self.place = None;
         }
         if known != self.known || !known && gone > RESTED {
             (self.known, self.at) = (known, None);
         }
-        let first = self.steady.at.is_none();
-        let place = self.steady.step(now, to, hand).0;
-        let by = if first { Vec2::ZERO } else { place - self.place };
-        self.place = place;
+        // (What is left of its trembling moves nothing.)
+        let (off, still) = (to - self.place.unwrap_or(to), TREMBLES * hand);
+        let by = off * (1. - still / off.length().max(still));
+        let place = to - off + by;
+        self.place = Some(place);
         // (In hands a second, as the hand moves in the air.)
         let speed = by.length() / hand / (gone as f32 / 1000.).clamp(0.005, 0.2);
         let Some(at) = self.at.filter(|at| gone <= 1000 || (place - *at).length() < hand / 4.) else {
-            return Some(self.goes(place)).filter(|_| known);
+            return self.goes(place, Vec2::ZERO).filter(|_| known);
         };
         if speed > 1. {
             self.quick = self.quick.or(Some(place - by));
@@ -704,19 +716,23 @@ impl Aimed {
             return None;
         }
         let (slow, quick) = ((SLOW / hand).min(1.), ((speed - 0.3) / 1.2).clamp(0., 1.));
-        let along = at + by * (slow + (1. - slow) * quick);
-        let goes = if known { along + (place - along) * quick * (1. - (-(gone as f32) / 120.).exp()) } else { along + by * ((speed - 1.5) / 3.5).clamp(0., 1.) };
+        let far = slow + (1. - slow) * quick + if known { 0. } else { ((speed - 1.5) / 3.5).clamp(0., 1.) };
+        let along = at + by * far;
+        let goes = if known { along + (place - along) * quick * (1. - (-(gone as f32) / 120.).exp()) } else { along };
+        // (What he foresees adds up to nothing: once the finger stops, the pointer is where it
+        // would be without.)
+        let ahead = ahead * far;
         self.past.retain(|(then, _)| now - then <= 500);
-        self.past.push((now, goes));
-        (goes != at).then(|| self.goes(goes))
+        self.past.push((now, goes + ahead));
+        self.goes(goes, ahead)
     }
 
     /// Back to where it stood before the finger bent to a pinch that began then, if that was
     /// elsewhere.
     fn back(&mut self, then: u64) -> Option<Act> {
         let (_, before) = *self.past.iter().rev().find(|(at, _)| at + BENDS <= then).or(self.past.first())?;
-        let went = self.at.is_some_and(|at| (at - before).length() > 10.);
-        went.then(|| self.goes(before))
+        let went = self.stands().is_some_and(|at| (at - before).length() > 10.);
+        if went { self.goes(before, Vec2::ZERO) } else { None }
     }
 }
 
@@ -1158,7 +1174,7 @@ impl Control {
     pub fn changes_hands(&mut self) {
         self.hands.swap(0, 1);
         (self.quiet, self.fell) = (true, None);
-        self.aimed.steady = Steady::default();
+        self.aimed.place = None;
     }
 
     /// `other`: Sir's second hand. `speaking`: J.A.I. is talking. `now` in milliseconds.
@@ -1345,7 +1361,7 @@ impl Control {
         self.waiting = None;
         let mut deed = self.moves.all[which].does.clone();
         if matches!(deed, Deed::Click | Deed::RightClick) {
-            if let (Some((_, line)), Some(at)) = (self.aimed.ended.take().filter(|(ended, _)| self.aimed.known && now - ended <= 4000), self.aimed.at) {
+            if let (Some((_, line)), Some(at)) = (self.aimed.ended.take().filter(|(ended, _)| self.aimed.known && now - ended <= 4000), self.aimed.stands()) {
                 acts.push(Act::Learn { line, at });
             }
         }
@@ -1354,7 +1370,7 @@ impl Control {
             // two itself. A hand may take its time.)
             const PAIRS: u64 = if cfg!(windows) { 500 } else { 400 };
             // (Two of them at one place.)
-            let at = self.aimed.at.unwrap_or_default();
+            let at = self.aimed.stands().unwrap_or_default();
             let since = self.clicked.replace((now, at)).filter(|(_, before)| (at - *before).length() < 60.).map(|(then, _)| now - then);
             if since.is_some_and(|since| since <= 900) {
                 self.clicked = None;
@@ -1557,7 +1573,7 @@ impl Control {
     fn begin(&mut self, now: u64, which: usize, hand: &Seen, acts: &mut Vec<Act>) {
         if let Some(Points { to, .. }) = hand.aim.filter(|aim| aim.known && !self.pointed && self.moves.all[which].does == Deed::Window) {
             // (The window he reaches for, not the one in use.)
-            self.aimed = Aimed { known: true, at: Some(to), place: to, seen: now, ..Aimed::default() };
+            self.aimed = Aimed { known: true, at: Some(to), seen: now, ..Aimed::default() };
             self.pointed = true;
             acts.push(Act::Point(to));
         }
@@ -1607,6 +1623,9 @@ impl Control {
             }
             if let Some(went) = hand.aim.and_then(|aim| self.aimed.step(now, aim, self.calm.is_some() || stands)) {
                 self.pointed = true;
+                if let Some(aim) = hand.aim.filter(|_| *does == Deed::Window) {
+                    acts.push(Act::Carries { ahead: self.aimed.ahead, hand: aim.hand });
+                }
                 acts.push(went);
             }
             return;
@@ -1927,7 +1946,7 @@ mod tests {
         let (gap, second) = (far(matches!(sign, Some(Sign::Ok | Sign::Pinch))), far(sign == Some(Sign::PinchMiddle)));
         let says = sign.map(Sign::certain).unwrap_or_default();
         // (He was not shown his screens.)
-        let aim = Some(Points { line: at / 10., to: at * 7., hand: 700., known: false });
+        let aim = Some(Points { line: at / 10., to: at * 7., ahead: Vec2::ZERO, hand: 700., known: false });
         let closed = [says[Sign::Ok as usize] + says[Sign::Pinch as usize], says[Sign::PinchMiddle as usize]];
         let tips = at - vec2(0., if matches!(sign, Some(Sign::Palm | Sign::Four)) { 150. } else { 60. });
         Seen { says, gap, second, closed, palm: at, knuckles: at, tip: at, tips, size: 100., raised: says[Sign::Palm as usize], closing: false, aim }
@@ -1999,7 +2018,7 @@ mod tests {
 
     /// What the acts come to, without the pointer's way.
     fn done(acts: Vec<Act>) -> Vec<Act> {
-        acts.into_iter().filter(|act| !matches!(act, Act::Move(_))).collect()
+        acts.into_iter().filter(|act| !matches!(act, Act::Move(_) | Act::Carries { .. })).collect()
     }
 
     fn way(acts: &[Act]) -> Vec2 {
@@ -2236,7 +2255,7 @@ mod tests {
     /// A hand that points at a place of the desktop, once he knows where Sir's screens are. (Its
     /// line is a thousandth of it here.)
     fn points_at(sign: Sign, to: Vec2, closing: bool) -> Option<Seen> {
-        Some(Seen { closing, aim: Some(Points { line: to / 1000., to, hand: 800., known: true }), ..seen(Some(sign), to.x / 8., to.y / 8.) })
+        Some(Seen { closing, aim: Some(Points { line: to / 1000., to, ahead: Vec2::ZERO, hand: 800., known: true }), ..seen(Some(sign), to.x / 8., to.y / 8.) })
     }
 
     /// However far a hand's way goes on the desktop, one that is held up trembles the pointer by
@@ -2244,7 +2263,7 @@ mod tests {
     #[test]
     fn the_pointer_is_as_calm_and_as_quick_for_a_hand_right_before_the_camera() {
         for hand in [250., 330., 800., 2000.] {
-            let at = |sign: Sign, to: Vec2| Some(Seen { aim: Some(Points { line: to / 1000., to, hand, known: true }), ..seen(Some(sign), to.x / hand * 100., to.y / hand * 100.) });
+            let at = |sign: Sign, to: Vec2| Some(Seen { aim: Some(Points { line: to / 1000., to, ahead: Vec2::ZERO, hand, known: true }), ..seen(Some(sign), to.x / hand * 100., to.y / hand * 100.) });
             let mut player = held();
             let (first, there) = (vec2(400., 300.), vec2(400. + hand * 1.5, 300. + hand * 0.5));
             player.plays(500, |_| at(Sign::Point, first));
@@ -2276,8 +2295,8 @@ mod tests {
         let begins = places(&player.plays(300, |t| points_at(Sign::Point, first + vec2((t * 90.).sin(), (t * 70.).cos()) * 3., false)));
         assert!(!begins.is_empty() && begins.iter().all(|at| (*at - first).length() < 12.), "{begins:?}");
         // A quick way ends where he points, within a third of a second.
-        player.plays(330, |t| points_at(Sign::Point, first + (there - first) * t, false));
-        let ended = *places(&player.plays(330, |_| points_at(Sign::Point, there, false))).last().unwrap();
+        let quick = [player.plays(330, |t| points_at(Sign::Point, first + (there - first) * t, false)), player.plays(330, |_| points_at(Sign::Point, there, false))].concat();
+        let ended = *places(&quick).last().unwrap();
         assert!((ended - there).length() < 60., "{ended:?}");
         let ended = places(&player.plays(700, |_| points_at(Sign::Point, there, false))).last().map_or(ended, |at| *at);
         // A slow one goes on from there, and finer than the finger.
@@ -2295,6 +2314,32 @@ mod tests {
         // A second click there teaches him nothing new.
         let again = [player.plays(600, |_| points_at(Sign::Point, chosen, false)), player.plays(200, |_| points_at(Sign::Pinch, chosen, true)), player.plays(200, |_| points_at(Sign::Point, chosen, false))].concat();
         assert_eq!(again.into_iter().filter(|act| !matches!(act, Act::Point(_))).collect::<Vec<_>>(), [Act::Does(Deed::Click)]);
+    }
+
+    /// What he foresees takes the pointer on ahead, and once the finger stands it is where it
+    /// would be without.
+    #[test]
+    fn what_he_foresees_leaves_nothing_behind() {
+        for known in [true, false] {
+            let ends = [false, true].map(|foresees| {
+                let (mut aimed, mut at, mut most) = (Aimed::default(), Vec2::ZERO, 0f32);
+                // (To and fro, each time at another speed, and a rest.)
+                for look in 0..200u64 {
+                    let place = |look: f32| vec2(900. + 500. * (look / 9. + look * look / 3000.).sin() * (1. - look / 150.).max(0.), 600.);
+                    let (to, then) = (place(look as f32), place(look as f32 + 2.7));
+                    let ahead = if foresees { then - to } else { Vec2::ZERO };
+                    match aimed.step(1000 + 33 * look, Points { line: Vec2::ZERO, to, ahead, hand: 700., known }, false) {
+                        Some(Act::Point(to)) => at = to,
+                        Some(Act::Move(by)) => at += by,
+                        _ => {}
+                    }
+                    most = most.max(aimed.ahead.length());
+                }
+                assert!((most > 60.) == foresees, "{most}");
+                at
+            });
+            assert!((ends[0] - ends[1]).length() < 0.5, "{ends:?}");
+        }
     }
 
     #[test]
@@ -2546,7 +2591,7 @@ mod tests {
         // From there it goes on as always.
         assert!(way(&player.goes(300, Sign::Point, (700., 300.), (800., 300.))).x > 100.);
         // So it is where he knows the screens, and the other finger points somewhere else.
-        let points = |x: f32| move |_: f32| Some(Seen { aim: Some(Points { line: Vec2::ZERO, to: vec2(x, 500.), hand: 700., known: true }), ..seen(Some(Sign::Point), x, 0.) });
+        let points = |x: f32| move |_: f32| Some(Seen { aim: Some(Points { line: Vec2::ZERO, to: vec2(x, 500.), ahead: Vec2::ZERO, hand: 700., known: true }), ..seen(Some(Sign::Point), x, 0.) });
         let mut player = held();
         assert_eq!(player.plays(400, points(400.)).last(), Some(&Act::Point(vec2(400., 500.))));
         player.control.changes_hands();

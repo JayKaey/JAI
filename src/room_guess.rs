@@ -99,13 +99,15 @@ impl Meant {
 
 /// A window that fills its monitor is really carried once the pointer has gone this far.
 pub(super) const STIRS: f32 = 24.;
-/// Fingers that open while the window goes this fast (points a second), and hardly slower than it
-/// went before, have thrown it: a hand that puts it somewhere slows down first. (On films of Sir's
-/// hand it carries a window at 700 to 2900, and lets go of it below 700.)
-const THROWN: f32 = 2600.;
+/// Fingers that open while the finger goes this fast (hands a second), and hardly slower than it
+/// went before, have thrown the window: a hand that puts it somewhere slows down first.
+const THROWN: f32 = 5.;
 const HARDLY: f32 = 0.7;
+/// It is really carried by then. (A hand that goes on from a click opens its fingers on the way,
+/// and one that is seen closed in passing opens them sooner still: on Sir's films in 0.3 s.)
+const CARRIED: Duration = Duration::from_millis(400);
 /// No hand goes that fast: it was seen somewhere else for a moment.
-const LEAPS: f32 = 12_000.;
+const LEAPS: f32 = 22.;
 /// How fast it goes is how far it came in so long.
 const SPAN: Duration = Duration::from_millis(66);
 /// The fingers open within this time, and the pointer stands meanwhile.
@@ -153,12 +155,12 @@ fn speed(way: &Way, until: Instant) -> Vec2 {
     from.map_or(Vec2::ZERO, |(then, from)| (at - *from) / last.duration_since(*then).as_secs_f32().max(0.03))
 }
 
-/// Which way he has thrown what he carried, if he has.
-fn thrown(way: &Way, now: Instant) -> Option<Vec2> {
-    let last = way.back().map(|(last, _)| *last).filter(|last| now.duration_since(*last) < OPENING)?;
+/// Which way he has thrown what he carried, if he has. (A hand is so long.)
+fn thrown(way: &Way, hand: f32, now: Instant) -> Option<Vec2> {
+    let last = way.back().map(|(last, _)| *last).filter(|last| now.duration_since(*last) < OPENING && last.duration_since(way[0].0) >= CARRIED)?;
     let goes = speed(way, last);
     let went = (1..=5).filter_map(|n| last.checked_sub(SPAN * n)).map(|then| speed(way, then).length()).fold(0., f32::max);
-    (THROWN.max(HARDLY * went)..LEAPS).contains(&goes.length()).then_some(goes)
+    ((THROWN * hand).max(HARDLY * went)..LEAPS * hand).contains(&goes.length()).then_some(goes)
 }
 
 /// The screen a throw comes to: the nearest one on that way.
@@ -247,16 +249,22 @@ struct Held {
     from: Option<String>,
     /// The other windows it may come to stand beside.
     others: Vec<[i32; 4]>,
-    /// Where the pointer went of late, and where it was first.
+    /// Where the finger went of late, and where it was first. (The pointer goes on ahead of it. By
+    /// that alone nothing is thrown.)
     way: Way,
     first: Option<Vec2>,
+    ahead: Vec2,
+    /// So long a hand is on this screen.
+    hand: f32,
     usual: Vec<Usual>,
     /// He had only just put it somewhere: that was the wrong guess, so now none is made.
     again: bool,
 }
 
 impl Held {
+    /// The pointer stands there.
     fn goes(&mut self, now: Instant, at: Vec2) {
+        let at = at - self.ahead;
         self.first.get_or_insert(at);
         // (It stands as the fingers open: what counts is how it went before.)
         if self.way.back().is_some_and(|(_, was)| *was == at) {
@@ -287,9 +295,9 @@ impl Held {
         if self.sized {
             return fitted(rect, on(middle(rect))?.work, &self.others);
         }
-        let &(_, at) = self.way.back()?;
+        let at = self.way.back()?.1 + self.ahead;
         let here = on(at)?;
-        if let Some(on) = thrown(&self.way, now).filter(|_| opens).and_then(|way| next(here, at, way, screens)) {
+        if let Some(on) = thrown(&self.way, self.hand, now).filter(|_| opens).and_then(|way| next(here, at, way, screens)) {
             return Some(self.sent(on));
         }
         let (fills, usual) = self.known(here);
@@ -462,11 +470,13 @@ impl Guess {
         }
     }
 
-    /// The pointer has come to `at`, and the window in his hand to `stands`.
-    pub fn goes(&mut self, at: Vec2, stands: Option<[i32; 4]>) {
+    /// The pointer has come to `at`, so far ahead of the finger, where a hand is so long, and the
+    /// window in his hand to `stands`.
+    pub fn goes(&mut self, at: Vec2, ahead: Vec2, hand: f32, stands: Option<[i32; 4]>) {
         let now = Instant::now();
         if let Some(held) = &mut self.held {
             held.pane.rect = stands.unwrap_or(held.pane.rect);
+            (held.ahead, held.hand) = (ahead, hand);
             held.goes(now, at);
         }
         if self.looked.is_none_or(|then| now.duration_since(then) >= Duration::from_millis(30)) {
@@ -511,7 +521,7 @@ impl Guess {
         let covers = |a: [i32; 4], b: [i32; 4]| a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3];
         let beside: Vec<[i32; 4]> = self.panes.iter().filter(|other| other.handle != pane.handle).map(|other| other.rect).collect();
         let others = beside.iter().enumerate().filter(|(n, rect)| !beside[..*n].iter().any(|above| covers(*above, **rect))).map(|(_, rect)| *rect).collect();
-        self.held = Some(Held { usual: usual(name(&pane)), was: pane.rect, sized: !carry, from, others, way: Way::new(), first: at, again, pane: pane.clone() });
+        self.held = Some(Held { usual: usual(name(&pane)), was: pane.rect, sized: !carry, from, others, way: Way::new(), first: at, ahead: Vec2::ZERO, hand: 0., again, pane: pane.clone() });
         show(None);
         Some(pane)
     }
@@ -549,8 +559,8 @@ impl Guess {
         let (now, mut held) = (Instant::now(), self.held.take()?);
         held.pane.rect = stands.unwrap_or(held.pane.rect);
         let goal = held.goal(now, true, &screens()).filter(|_| moves().guess);
-        let fast = held.way.back().map_or(0., |(last, _)| speed(&held.way, *last).length());
-        tracing::info!("[camera] Sir's hand let go of a window at {fast:.0} points a second: {}", goal.as_ref().map_or("it stays".into(), |goal| format!("{:?}", goal.part)));
+        let fast = held.way.back().map_or(0., |(last, _)| speed(&held.way, *last).length()) / held.hand.max(1.);
+        tracing::info!("[camera] Sir's hand let go of a window at {fast:.1} hands a second: {}", goal.as_ref().map_or("it stays".into(), |goal| format!("{:?}", goal.part)));
         if held.stirred() {
             held.pane.fills = goal.as_ref().is_some_and(|goal| goal.part == Part::Whole);
             held.pane.rect = goal.as_ref().map_or(held.pane.rect, |goal| goal.rect);
@@ -582,7 +592,7 @@ mod tests {
     }
 
     fn held(pane: Found) -> Held {
-        Held { was: pane.rect, pane, sized: false, from: Some("main".into()), others: Vec::new(), way: Way::new(), first: None, usual: Vec::new(), again: false }
+        Held { was: pane.rect, pane, sized: false, from: Some("main".into()), others: Vec::new(), way: Way::new(), first: None, ahead: Vec2::ZERO, hand: 400., usual: Vec::new(), again: false }
     }
 
     /// He carries it `by` so far, evenly within so many milliseconds, from a place over it, and
@@ -678,37 +688,42 @@ mod tests {
         // Put down: it is where he let go of it.
         assert_eq!(carried(window(), [2100., 640.], [300., 0.], 700, 0), None);
         // Thrown: it is on the screen it flew to, in its own size, in the middle.
-        assert_eq!(carried(window(), [2100., 640.], [700., 0.], 200, 80), Some(Goal { rect: [4520, 657, 5320, 1157], part: Part::Own }));
-        assert_eq!(carried(window(), [2100., 640.], [-700., 20.], 200, 80).map(|goal| goal.rect), Some([140, 710, 940, 1210]));
-        // Farther than a hand can go: he was seen in another place for a moment.
-        assert_eq!(carried(window(), [2100., 640.], [-400., 0.], 40, 0).map(|goal| goal.rect), Some([140, 710, 940, 1210]));
-        assert_eq!(carried(window(), [2100., 640.], [-500., 0.], 35, 0), None);
+        assert_eq!(carried(window(), [2100., 640.], [1200., 0.], 400, 80), Some(Goal { rect: [4520, 657, 5320, 1157], part: Part::Own }));
+        assert_eq!(carried(window(), [2300., 640.], [-1200., 20.], 400, 80).map(|goal| goal.rect), Some([140, 710, 940, 1210]));
         // No screen lies that way; and what has rested was not thrown.
-        assert_eq!(carried(window(), [2100., 640.], [20., 500.], 150, 80).map(|goal| goal.rect), Some([2020, 1083, 2820, 1583]));
-        assert_eq!(carried(window(), [2100., 640.], [700., 0.], 200, 500), None);
-        // It stands while the fingers open.
-        let (mut opens, began) = (window(), Instant::now());
-        let at = |ms: u64| (began + Duration::from_millis(ms), Vec2::new(2100. + 3.5 * ms.min(200) as f32, 640.));
-        [0, 33, 66, 100, 133, 166, 200, 300, 330].map(at).into_iter().for_each(|(now, at)| opens.goes(now, at));
-        assert_eq!(part_of(opens.goal(began + Duration::from_millis(340), true, &three())), Some(Part::Own));
-        // Nor what he slowed down before he opened his fingers.
-        let mut slows = window();
+        assert_eq!(carried(window(), [2100., 640.], [20., 900.], 400, 80).map(|goal| goal.rect), Some([2020, 1083, 2820, 1583]));
+        assert_eq!(carried(window(), [2100., 640.], [1200., 0.], 400, 500).map(|goal| goal.rect), Some([2840, 600, 3640, 1100]));
+        // Nor what he had only just taken: his hand went on from a click.
+        assert_eq!(carried(window(), [2100., 640.], [800., 0.], 270, 0), None);
         let began = Instant::now();
-        for (n, x) in [0., 200., 400., 600., 760., 850., 890., 905.].into_iter().enumerate() {
-            slows.goes(began + Duration::from_millis(n as u64 * 33), Vec2::new(2100. + x, 640.));
-        }
-        assert_eq!(part_of(slows.goal(began + Duration::from_millis(300), true, &three())), None);
+        let goes = |mut held: Held, way: &[(f32, f32)]| {
+            for (n, (x, ahead)) in way.iter().enumerate() {
+                held.ahead.x = *ahead;
+                held.goes(began + Duration::from_millis(n as u64 * 33), Vec2::new(2100. + x + ahead, 640.));
+            }
+            held
+        };
+        let lets_go = |way: &[(f32, f32)]| part_of(goes(window(), way).goal(began + Duration::from_millis(33 * way.len() as u64), true, &three()));
+        // It stands while the fingers open.
+        let evenly: Vec<(f32, f32)> = (0..20).map(|n| (90. * n.min(14) as f32, 0.)).collect();
+        assert_eq!(lets_go(&evenly), Some(Part::Own));
+        // Farther than a hand can go: he was seen in another place for a moment.
+        let leaps = |by: f32| lets_go(&(0..16).map(|n: u32| (n as f32 + by * n.saturating_sub(13) as f32, 0.)).collect::<Vec<_>>());
+        assert_eq!((leaps(250.), leaps(350.)), (Some(Part::Own), None));
+        // He slowed down before he opened his fingers.
+        assert_eq!(lets_go(&[0., 100., 200., 300., 400., 500., 600., 700., 800., 900., 1000., 1060., 1090., 1100.].map(|x| (x, 0.))), None);
+        // Only the pointer leapt, on ahead of the finger.
+        let leads: Vec<(f32, f32)> = (0..16).map(|n: u32| (40. * n as f32, 120. * n.saturating_sub(13) as f32)).collect();
+        assert_eq!(lets_go(&leads), None);
         // While he still holds it he is not shown a throw.
-        let mut flies = window();
-        (0..20).for_each(|n| flies.goes(began + Duration::from_millis(n * 5), Vec2::new(2100. + 15. * n as f32, 640.)));
-        assert_eq!(flies.goal(began + Duration::from_millis(100), false, &three()), None);
+        assert_eq!(goes(window(), &evenly).goal(began + Duration::from_millis(660), false, &three()), None);
     }
 
     #[test]
     fn a_window_that_filled_its_screen_fills_the_next() {
         let whole = || held(Found { fills: true, ..pane(1, [1080, 187, 3640, 1583]) });
         assert_eq!(carried(whole(), [2000., 300.], [2500., 200.], 900, 0), Some(Goal { rect: [3640, 187, 6200, 1627], part: Part::Whole }));
-        assert_eq!(part_of(carried(whole(), [2000., 300.], [800., 0.], 200, 60)), WHOLE);
+        assert_eq!(part_of(carried(whole(), [2000., 300.], [1200., 0.], 400, 60)), WHOLE);
         // On its own screen it only came loose; and hardly moved, it is as it was, like any other.
         assert_eq!(carried(held(pane(1, [2000, 188, 2800, 700])), [2100., 190.], [10., 0.], 300, 0), None);
         assert_eq!(part_of(carried(whole(), [2000., 600.], [300., 100.], 700, 0)).filter(|part| *part != Part::Own), None);
@@ -762,18 +777,19 @@ mod tests {
         assert_eq!((all.len(), all[0].at, all[0].times > 1.5), (2, Some([400, 143, 1370, 743]), true));
         let window = |again| Held { usual: all.clone(), again, ..held(pane(1, [2000, 600, 3000, 1200])) };
         assert_eq!(carried(window(false), [2100., 640.], [2100., -200.], 900, 0).map(|goal| goal.rect), Some([4040, 330, 5010, 930]));
-        assert_eq!(carried(window(false), [2100., 640.], [700., 0.], 200, 60).map(|goal| goal.rect), Some([4040, 330, 5010, 930]));
+        assert_eq!(carried(window(false), [2100., 640.], [1200., 0.], 400, 60).map(|goal| goal.rect), Some([4040, 330, 5010, 930]));
         // (That screen has become smaller since: it is still wholly on it.)
         let mut screens = three();
         (screens[2].rect, screens[2].work) = ([3640, 187, 4920, 907], [3640, 187, 4920, 907]);
         let mut thrown = window(false);
-        for ms in (0..=200).step_by(5) {
-            thrown.goes(Instant::now() + Duration::from_millis(ms), Vec2::new(2100. + 3.5 * ms as f32, 640.));
+        let began = Instant::now();
+        for ms in (0..=400).step_by(5) {
+            thrown.goes(began + Duration::from_millis(ms), Vec2::new(2100. + 3. * ms as f32, 640.));
         }
-        assert_eq!(thrown.goal(Instant::now() + Duration::from_millis(260), true, &screens).map(|goal| goal.rect), Some([3950, 307, 4920, 907]));
+        assert_eq!(thrown.goal(began + Duration::from_millis(460), true, &screens).map(|goal| goal.rect), Some([3950, 307, 4920, 907]));
         // Far from it he wants something else; and right after a wrong guess there is none.
         assert_eq!(carried(window(false), [2100., 640.], [3100., 400.], 900, 0).map(|goal| goal.rect), Some([5100, 1027, 6100, 1627]));
-        assert_eq!(carried(window(true), [2100., 640.], [700., 0.], 200, 60), None);
+        assert_eq!(carried(window(true), [2100., 640.], [1200., 0.], 400, 60), None);
         // A new place takes over after a few times.
         for _ in 0..4 {
             all = learnt(all, "right", None);

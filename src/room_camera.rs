@@ -8,6 +8,8 @@ mod aim;
 mod events;
 #[path = "room_eyes.rs"]
 mod eyes;
+#[path = "room_foresee.rs"]
+mod foresee;
 #[path = "room_gestures.rs"]
 mod gestures;
 #[path = "room_grip.rs"]
@@ -53,7 +55,9 @@ pub use events::{Event, Reading};
 pub use gestures::{points, Deed, Gesture, Moves, Step, Way, MOST};
 pub use guess::mark as guessed;
 pub use hands::{Hand, Shape, Sign};
-pub use remote::{holds_view, is_new_sign, keep as keep_moves, moves, ring, scaled, screens_known, stays, takes_hold, taught, teach, to_edit, Doing, Edit, Taught};
+#[cfg(test)]
+pub use remote::FORESAW;
+pub use remote::{foresees, holds_view, is_new_sign, keep as keep_moves, moves, ring, scaled, screens_known, stays, takes_hold, taught, teach, to_edit, Doing, Edit, Taught};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{

@@ -94,6 +94,10 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-26",
         name: "A word is enough to put an order right",
         entries: &[
+            new("He foresees where you point", "The pointer goes where your finger is about to be, and every miss teaches him.", "hand_foresight"),
+            fixed("Your finger below the screen", "Pointing just under it threw the pointer to the screen beside it and back. Now it stays."),
+            fixed("One misread picture moves nothing", "The pointer could leap to your other hand and back. Now that hand has to do the work first."),
+            fixed("Windows fly off no more", "A hand that went on from a click could throw a window. Now only one you carry is thrown."),
             new("A swipe clears the way", "Swing your open hand aside: the window there flies to the next screen, or out of sight.", "hand_swipe"),
             new("A swipe turns the page", "Swing it up or down, and the page goes on by a screenful, as on a phone.", "hand_swipe"),
             better_see("Pinches he reads surely", "He weighs several looks: far fewer clicks you didn't mean, and more of yours count.", "hand_control"),
@@ -1950,6 +1954,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "Once you tell him to listen to your call, he hears the others through what Discord plays, never your microphone. A friend who says his name gets an answer that you and the call hear: the time, the weather of a town, a sum, a joke, a question about the world. What would do something on your PC he puts to you first, and only your own yes does it. Your messages, your day and where you are he tells nobody.",
         say: &["Jay, listen to my Discord call.", "Jay, talk to my friends.", "Jay, what did they just say?", "Jay, stop listening to the call."],
         know: "“Talk to my friends” lets the call hear everything he says; “be quiet in the call” lets him only listen. On Linux his voice goes straight into what Discord records, beside your microphone, and your sound routing stays as it is. What he heard he keeps in memory for half an hour, never in a file. He listens only when you ask, and forgets it all when you stop him.",
+    },
+    Explanation {
+        id: "hand_foresight",
+        title: "He foresees where your finger goes",
+        what: "A camera's picture is old by the time he has read it, so a pointer that follows it is always behind. He looks ahead instead: from the last moves of your finger he tells where it will be when the pointer gets there, and sends it there. The windows you carry come along. A moment later he sees where your finger really went, and learns from how far off he was. So he gets to know how you move.",
+        say: &["Jay, turn on gestures.", "Jay, edit my gestures.", "Jay, do you see my hand?"],
+        know: "A finger that rests stays calm, and one that bends to a pinch takes the pointer nowhere. What he learns are numbers on this PC, never a picture. If it ever makes him worse than he was at first, he forgets it and begins anew. How far off he is of late stands on the page of the gestures, under Where you point.",
     },
     Explanation {
         id: "hand_swipe",

@@ -405,10 +405,11 @@ impl Tally {
         let signs: Vec<String> = signs.iter().take(5).filter(|(n, _)| *n > 0).map(|(n, sign)| format!("{sign} {:.0}", 100. * *n as f32 / seen)).collect();
         let lasted = |looks: u32| if looks > 0 { format!(", {:.1} s", looks as f32 / rate) } else { String::new() };
         let did: String = t.did.iter().map(|(deed, times, looks)| format!("; {deed} {times} times{}", lasted(*looks))).collect();
+        let ahead = super::foresees().map_or(String::new(), |(looks, off)| format!("; foreseen {off:.2?} cm off after {looks} looks (he, he at first, nothing foreseen)"));
         tracing::info!(
             "[camera] In numbers: {:.1} s, {} pictures ({:.0} a second, the longest wait {} ms, {} over 80), the hand in {:.0} of 100 (in {:.0} others alone), lost {} times; a look {:.0} ms, {:.0} ms behind the picture; the palm at {:.2} to {:.2} across and {:.2} to {:.2} down, {:.0} to {:.0} points large, mostly {:.0}; it goes {:.3}, {:.3} and {:.2} of its length a picture (in 25, 50 and 90 of 100), {} times more than all of it; signs of 100: {}; {face}",
             t.long as f32 / 1000., t.looks, rate, t.most, t.late, share, 100. * t.others as f32 / n, t.lost, t.took / n, t.behind / n,
-            t.where_.min.x, t.where_.max.x, t.where_.min.y, t.where_.max.y, sizes[0], sizes[2], sizes[1], ways[0], ways[1], ways[2], t.ways.iter().filter(|way| **way > 1.).count(), signs.join(", ") + &did
+            t.where_.min.x, t.where_.max.x, t.where_.min.y, t.where_.max.y, sizes[0], sizes[2], sizes[1], ways[0], ways[1], ways[2], t.ways.iter().filter(|way| **way > 1.).count(), signs.join(", ") + &did + &ahead
         );
     }
 }

@@ -8,6 +8,7 @@ use crate::win32 as desk;
 
 use super::{
     aim::{Aim, Finger, Posture, Reach, Rings, Shown, Turn, View},
+    foresee::{Foresight, Learnt},
     gestures::{common, points, Act, Control, Deed, Lesson, Moves, Points, Seen, Step, Way},
     grip::Grip,
     guess::{Guess, Sent},
@@ -117,6 +118,10 @@ fn view(size: bool) -> Result<Option<InHand>, ()> {
 // ------------------------------------------------------------------------- his gestures ----
 
 const KEPT: &str = "hand_control";
+/// How Sir's finger moves, as far as he has learnt it (`room_foresee::Learnt`), and what there is
+/// to say about it: from how many ways, and how far off he is.
+const FORESEES: &str = "foresees";
+pub static FORESAW: Mutex<Option<(u64, [f32; 3])>> = Mutex::new(None);
 /// What he was shown of the screens, in centimetres (`Aim`).
 const SCREENS: &str = "desk";
 static MOVES: Mutex<Option<Arc<Moves>>> = Mutex::new(None);
@@ -256,6 +261,13 @@ pub fn screens_known() -> Option<(usize, usize, String)> {
     known(|(aim, _)| (aim.knows().0 > 0).then(|| (aim.knows().0, aim.knows().1, aim.day.clone())))
 }
 
+/// How many looks at a moving finger taught him where it goes next, and how far off he is by the
+/// time the pointer gets there (centimetres): he of late, he as he was at first, and one who
+/// foresees nothing.
+pub fn foresees() -> Option<(u64, [f32; 3])> {
+    lock(&FORESAW).map(|(looks, off)| (looks, off.map(|off| off * PALM)))
+}
+
 fn keep_known(now: Known) -> Result<(), String> {
     crate::kit::put(KEPT, SCREENS, &serde_json::json!(now.0))?;
     crate::kit::put(KEPT, "view", &serde_json::json!(now.1))?;
@@ -316,7 +328,11 @@ pub(super) struct Remote {
     place: Option<(Pos2, f32, Option<Pos2>)>,
     placed: u64,
     still: Still,
+    /// Since when his other hand has been doing the work.
+    works: Option<u64>,
     finger: Finger,
+    /// How long after its picture a hand is read (milliseconds).
+    late: f32,
     /// His hand moved the pointer, and nobody has shown him the screens.
     guessed: bool,
     /// What his hands did in one stroke (a click, a swipe) since somebody counted it.
@@ -444,9 +460,9 @@ fn rests(hand: &Hand) -> bool {
 /// one. A hand nearer to someone else is theirs, unless it steers already: it may hide his own
 /// face. One as low as `floor` is at work on the desk. `held`: that one has hold already.
 /// `lies`: how long a hand has been lying where it is. `gone`: how long the one that steers has
-/// been out of sight. `busy`: it carries something.
+/// been out of sight. `turns`: his other one takes over if it does the work.
 #[allow(clippy::too_many_arguments)]
-fn his<'a>(look: &Look, hands: &'a [Hand], sir: Option<usize>, before: Option<(Pos2, f32, Option<Pos2>)>, held: bool, floor: f32, start: Sign, lies: &dyn Fn(&Hand) -> u64, gone: u64, busy: bool) -> [Option<&'a Hand>; 2] {
+fn his<'a>(look: &Look, hands: &'a [Hand], sir: Option<usize>, before: Option<(Pos2, f32, Option<Pos2>)>, held: bool, floor: f32, start: Sign, lies: &dyn Fn(&Hand) -> u64, gone: u64, turns: bool) -> [Option<&'a Hand>; 2] {
     let whose = |hand: &Hand| {
         let far = |i: &usize| {
             let person = &look.people[*i];
@@ -485,7 +501,7 @@ fn his<'a>(look: &Look, hands: &'a [Hand], sir: Option<usize>, before: Option<(P
     // (While that one lies on the desk his other hand does the work: raised, higher up or nearer
     // to the camera.)
     let main = match main {
-        Some(one) if held && !busy && lies(one) > 700 => {
+        Some(one) if held && turns && lies(one) > 700 => {
             let works = |hand: &Hand| lies(hand) < 300 && hand.sure > 0.7 && (raised(hand) || !rests(hand) && (hand.scale > one.scale * 1.25 || hand.palm().y < one.palm().y - hand.scale * 4.));
             high().filter(|hand| mine(hand) && works(hand)).max_by(|a, b| -> Order { larger(a, b) }).or(main)
         }
@@ -525,7 +541,9 @@ impl Remote {
             tracing::warn!("[camera] The hand steers nothing: {e}");
         }
         *lock(&STANDS) = Stands::default();
-        Self { session, tools, control: Control::default(), place: None, placed: 0, still: Still::default(), finger: Finger::default(), guessed: false, struck: Vec::new(), quick }
+        let learnt = crate::kit::get(KEPT, FORESEES).and_then(|kept| serde_json::from_value::<Learnt>(kept).ok());
+        *lock(&FORESAW) = learnt.as_ref().map(|learnt| (learnt.ways, learnt.off));
+        Self { session, tools, control: Control::default(), place: None, placed: 0, still: Still::default(), works: None, finger: Finger::new(Foresight::of(learnt)), late: 15., guessed: false, struck: Vec::new(), quick }
     }
 
     /// A hand steers, or shows him something.
@@ -563,6 +581,14 @@ impl Remote {
 
     /// Sir's hands among those of the picture taken at `at`: the one that steers, and his other one.
     pub fn his<'a>(&self, at: u64, look: &Look, hands: &'a [Hand], sir: Option<usize>) -> [Option<&'a Hand>; 2] {
+        // (A hand that works in one look only was read wrong: the pointer would leap to it and
+        // back.)
+        const WORKS: u64 = 130;
+        self.hands(at, look, hands, sir, self.works.is_some_and(|since| at.saturating_sub(since) >= WORKS))
+    }
+
+    /// `turns`: his other hand takes over if it does the work.
+    fn hands<'a>(&self, at: u64, look: &Look, hands: &'a [Hand], sir: Option<usize>, turns: bool) -> [Option<&'a Hand>; 2] {
         // (As low as his chest. One that points already may go lower: down there is the lower
         // edge of his screens.)
         let floor = if self.follows() { deep(look, sir, 3.4, 1.) } else { deep(look, sir, 2.2, 0.8) };
@@ -570,8 +596,9 @@ impl Remote {
         // that was lost for half a second is three of its lengths off, and one in ten is six.)
         let reach = STEP + at.saturating_sub(self.placed) as f32 / 125.;
         let (before, start) = (self.place.filter(|_| self.pending()).map(|(at, _, beside)| (at, reach, beside)), moves().start);
-        let busy = self.control.does().is_some_and(|does| !matches!(does, Deed::Pointer));
-        let found = his(look, hands, sir, before, self.held(), floor, start, &|hand| self.still.long(at, hand), at.saturating_sub(self.placed), busy);
+        // (One that carries something goes on with it.)
+        let turns = turns && self.control.does().is_none_or(|does| matches!(does, Deed::Pointer));
+        let found = his(look, hands, sir, before, self.held(), floor, start, &|hand| self.still.long(at, hand), at.saturating_sub(self.placed), turns);
         if before.is_none() && self.control.held() { back(found, start) } else { found }
     }
 
@@ -584,6 +611,8 @@ impl Remote {
         }
         let moves = moves();
         let [hand, other] = self.his(at, look, hands, sir);
+        let works = self.hands(at, look, hands, sir, true)[0].zip(hand).is_some_and(|(works, hand)| !std::ptr::eq(works, hand));
+        self.works = works.then(|| self.works.unwrap_or(at));
         self.still.look(at, hands);
         // (No hand goes that far from one look to the next. One that points at the camera is
         // short in the picture.)
@@ -620,16 +649,19 @@ impl Remote {
         }
         if let (Some(seen), Some(stands), true) = (seen.as_mut(), stands, self.control.held()) {
             seen.closing = self.finger.closing;
+            self.late += (self.session.now().saturating_sub(at).min(75) as f32 - self.late) * 0.05;
+            let [is, ahead] = self.finger.goes(at, CAMERA + self.late + (EVERY * STEPS.into()).as_millis() as f32);
             let screens = monitors::recent();
             seen.aim = known(|(aim, _)| aim.map(&screens)).zip(monitors::primary(&screens)).map(|(map, main)| {
                 let (line, mut reach) = (map.line(stands), lock(&REACH));
                 reach.follow(at, self.finger.reach(&map, main, look.size, turn), map.free(line));
-                Points { line, to: map.at(line, &reach), hand: (PALM * map.far(line) * reach.times().max_elem()).max(1.), known: true }
+                let to = map.at(line + is, &mut reach);
+                Points { line, to, ahead: map.at(line + is + ahead, &mut reach) - to, hand: (PALM * map.far(line) * reach.times().max_elem()).max(1.), known: true }
             });
             // (He was not shown them yet: the pointer goes as far as Sir's finger would have it.)
             seen.aim = seen.aim.or_else(|| {
                 let by = monitors::primary(&screens)?.width() as f32 / WAY * moves.speed;
-                Some(Points { line: stands.finger(), to: stands.finger() * by, hand: PALM * by, known: false })
+                Some(Points { line: stands.finger(), to: (stands.finger() + is) * by, ahead: ahead * by, hand: PALM * by, known: false })
             });
         }
         let mut acts = self.control.learn(at, &moves);
@@ -699,6 +731,7 @@ impl Remote {
                 if !on {
                     HELD.store(false, Ordering::Release);
                     lock(&self.session.data).doing = None;
+                    self.keeps();
                     crate::gui::refresh();
                     self.offers();
                 }
@@ -712,6 +745,15 @@ impl Remote {
             if !crate::platform::hands_off() {
                 let _ = self.quick.send(act);
             }
+        }
+    }
+
+    /// What he learnt of how Sir's finger moves is there the next day.
+    fn keeps(&self) {
+        let Some(learnt) = self.finger.foresight.learnt() else { return };
+        *lock(&FORESAW) = Some((learnt.ways, learnt.off));
+        if !crate::platform::hands_off() {
+            let _ = crate::kit::put(KEPT, FORESEES, &serde_json::json!(learnt));
         }
     }
 
@@ -744,43 +786,19 @@ fn note(session: &Session, what: &str) {
 
 // ------------------------------------------------------------- the pointer and the windows ----
 
-/// A picture tells where the hand was. While it is quick the pointer goes on ahead, to where it
-/// must be by now: on films of people pointing it is 45 ms behind the hand so, 70 without, and
-/// trembles no more.
-#[derive(Default)]
-struct Ahead {
-    /// The last way: when, and how fast that was (points a second).
-    last: Option<(Instant, Vec2)>,
-    /// How far ahead the pointer is.
-    by: Vec2,
-}
-
-/// So long a way ahead (seconds), a share of it at these speeds: none for a slow hand, all of it
-/// for a quick one.
-const AHEAD: f32 = 0.055;
-const QUICK: std::ops::RangeInclusive<f32> = 400.0..=2000.0;
-
-impl Ahead {
-    /// The hand went on by so much. Returns how much further ahead than before the pointer goes.
-    fn step(&mut self, by: Vec2, now: Instant) -> Vec2 {
-        let gone = self.last.map_or(1., |(then, _)| now.duration_since(then).as_secs_f32()).max(0.01);
-        let speed = by / gone;
-        let before = self.last.replace((now, speed)).map_or(Vec2::ZERO, |(_, speed)| if gone < 0.12 { speed } else { Vec2::ZERO });
-        // (The slower of two ways counts, less when it slows down and less when it turns: it
-        // stops where the hand stops.)
-        let (fast, was) = (speed.length().max(1.), before.length().max(1.));
-        let goes_on = speed * (was / fast).min(1.) * (fast / was).min(1.) * (speed.dot(before) / (fast * was)).max(0.);
-        let by = goes_on * AHEAD * eframe::egui::remap_clamp(goes_on.length(), QUICK, 0.0..=1.0);
-        by - std::mem::replace(&mut self.by, by)
-    }
-}
+/// So long a picture is under way before he has it (milliseconds). The hand has moved on by then,
+/// and does while it is read and while the pointer takes its steps: he foresees that much
+/// (`room_foresee`).
+const CAMERA: f32 = 40.;
 
 /// What the hand does to the pointer and to windows. Everything else goes on to `slow`.
 fn steer(note: &dyn Fn(&str), acts: &mpsc::Receiver<Act>, slow: &UnboundedSender<Act>) {
     let (mut grip, mut guess) = (Grip::default(), Guess::default());
-    let (mut way, mut steps, mut ahead) = (Vec2::ZERO, 0, Ahead::default());
-    // (Where the pointer stands, once he put it there, and where the hand has it.)
-    let (mut stands, mut hand): (Option<Vec2>, Vec2) = (None, Vec2::ZERO);
+    let (mut way, mut steps) = (Vec2::ZERO, 0);
+    // (So far the pointer is ahead of the finger, and will be after its steps. So long is a hand.)
+    let (mut ahead, mut long) = ([Vec2::ZERO; 2], 0.);
+    // (Where the pointer stands, once he put it there.)
+    let mut stands: Option<Vec2> = None;
     let mut pushes = false;
     let mut held: Option<InHand> = None;
     let mut rolls = 0f32;
@@ -797,31 +815,31 @@ fn steer(note: &dyn Fn(&str), acts: &mpsc::Receiver<Act>, slow: &UnboundedSender
         let act = match next {
             Ok(Act::Move(by)) => {
                 if stands.take().is_some() {
-                    (way, ahead) = (Vec2::ZERO, Ahead::default());
+                    way = Vec2::ZERO;
                 }
                 if !std::mem::replace(&mut pushes, true) {
                     that::begins();
                 }
-                (way, steps) = (way + by + ahead.step(by, Instant::now()), STEPS);
+                (way, steps) = (way + by, STEPS);
                 None
             }
             Ok(Act::Point(to)) => {
                 if let Some(at) = stands {
-                    ahead.step(to - hand, Instant::now());
-                    (way, steps) = (to + ahead.by - at, STEPS);
+                    (way, steps) = (to - at, STEPS);
                 } else {
                     // (The first time it is there at once.)
                     that::went(None);
-                    (way, steps, ahead, stands) = (Vec2::ZERO, 1, Ahead::default(), Some(to));
+                    (way, steps, stands) = (Vec2::ZERO, 1, Some(to));
                 }
-                hand = to;
                 None
             }
+            Ok(Act::Carries { ahead: by, hand }) => {
+                (ahead[1], long) = (by, hand);
+                continue;
+            }
             Ok(act) => {
-                // (Where it happens is where the hand is by now, no further. What he lets go of
-                // stays where he sees it.)
-                let over = if act == Act::Drop { Vec2::ZERO } else { std::mem::take(&mut ahead.by) };
-                (way, steps) = (way - over, if over == Vec2::ZERO { steps.min(1) } else { 1 });
+                // (What is left of the way is gone at once.)
+                steps = steps.min(1);
                 Some(act)
             }
             Err(RecvTimeoutError::Timeout) => {
@@ -840,6 +858,7 @@ fn steer(note: &dyn Fn(&str), acts: &mpsc::Receiver<Act>, slow: &UnboundedSender
         if steps > 0 {
             // (Whole points. What is left of one goes with the next way.)
             let by = (way / f32::from(steps)).round();
+            ahead[0] += (ahead[1] - ahead[0]) / f32::from(steps);
             (way, steps) = (way - by, steps - 1);
             let went = match &mut stands {
                 Some(at) => {
@@ -863,7 +882,8 @@ fn steer(note: &dyn Fn(&str), acts: &mpsc::Receiver<Act>, slow: &UnboundedSender
         let at = stands.map(|at| at / scale()).or_else(that::here);
         let Some(act) = act else {
             if let Some(at) = at {
-                guess.goes(at, grip.stands());
+                let by = if stands.is_some() { scale() } else { 1. };
+                guess.goes(at, ahead[0] / by, long / by, grip.stands());
             }
             continue;
         };
@@ -912,7 +932,7 @@ fn steer(note: &dyn Fn(&str), acts: &mpsc::Receiver<Act>, slow: &UnboundedSender
                 }
             }
             Act::Hold(on) => {
-                (stands, pushes) = (None, false);
+                (stands, pushes, ahead) = (None, false, [Vec2::ZERO; 2]);
                 if *on {
                     that::forget();
                     grip.ready();
@@ -1126,27 +1146,6 @@ mod tests {
         Person { rect: Rect::from_center_size(pos2(x, 400.), vec2(200., 500.)), score: 0.9, face: Some(Rect::from_center_size(pos2(x, 200.), vec2(80., 100.))), eyes: None, print: Vec::new(), body: None }
     }
 
-    #[test]
-    fn the_pointer_runs_ahead_of_a_quick_hand_and_stops_where_it_stops() {
-        let start = Instant::now();
-        // Thirty pictures a second: how far the pointer is ahead after each way.
-        let runs = |ways: &[Vec2]| {
-            let mut ahead = Ahead::default();
-            let mut at = Vec2::ZERO;
-            ways.iter().enumerate().map(|(i, by)| { at += *by + ahead.step(*by, start + Duration::from_millis(33 * i as u64)); (at - ways[..=i].iter().fold(Vec2::ZERO, |sum, by| sum + *by), ahead.by) }).map(|(off, by)| { assert!((off - by).length() < 0.1); by }).collect::<Vec<_>>()
-        };
-        let quick = vec2(66., 0.);
-        let by = runs(&[quick, quick, quick, quick, quick * 0.5, Vec2::ZERO, Vec2::ZERO]);
-        assert!(by[0] == Vec2::ZERO && (by[3].x - 2000. * AHEAD).abs() < 5., "{by:?}");
-        assert!(by[4].x < by[3].x / 4. && by[5] == Vec2::ZERO, "it slows down, and stops: {by:?}");
-        // Back the way it came: not on.
-        assert_eq!(runs(&[quick, quick, -quick])[2], Vec2::ZERO);
-        // A slow hand, and one that was away for a moment, has the pointer where it is.
-        assert!(runs(&[vec2(12., 0.); 9]).iter().all(|by| *by == Vec2::ZERO));
-        let mut ahead = Ahead::default();
-        ahead.step(quick, start);
-        assert_eq!(ahead.step(quick * 6., start + Duration::from_millis(200)), Vec2::ZERO);
-    }
 
     fn hand(at: Pos2, size: f32) -> Hand {
         let mut points = [at; 21];
@@ -1163,7 +1162,7 @@ mod tests {
         let look = Look { size: vec2(1280., 720.), people: vec![person(300.), person(900.)], ..Look::default() };
         let mut hands = [hand(pos2(1000., 300.), 80.), hand(pos2(420., 300.), 60.), hand(pos2(200., 320.), 50.)];
         let x = |found: [Option<&Hand>; 2]| found.map(|hand| hand.map(|h| h.points[0].x));
-        let his = |look: &Look, hands: &[Hand], sir, before| x(super::his(look, hands, sir, before, true, 600., Sign::Palm, &|_| 0, 0, false));
+        let his = |look: &Look, hands: &[Hand], sir, before| x(super::his(look, hands, sir, before, true, 600., Sign::Palm, &|_| 0, 0, true));
         // The visitor's hand is larger, and stays the visitor's.
         assert_eq!(his(&look, &hands, Some(0), None), [Some(420.), Some(200.)]);
         assert_eq!(his(&look, &hands, Some(1), None), [Some(1000.), None]);
@@ -1253,7 +1252,7 @@ mod tests {
         assert_eq!([(1000., 400.), (1000., 700.)].map(|(x, y)| held_up(&look, None, &hand(x, y, 30., Sign::Pinch))), [true, false]);
         let his = |hands: &[Hand], before: (f32, f32), gone: u64, busy: bool| {
             let before = Some((pos2(before.0, before.1), STEP + gone as f32 / 125., None));
-            x(super::his(&look, hands, None, before, true, 720., Sign::Palm, &|hand| still.long(3000, hand), gone, busy))
+            x(super::his(&look, hands, None, before, true, 720., Sign::Palm, &|hand| still.long(3000, hand), gone, !busy))
         };
         // The one that steers is out of sight: the other does not take its place, now or later.
         for gone in [0, 300, 900] {
@@ -1270,7 +1269,7 @@ mod tests {
         let points = hand(760., 640., 13., Sign::Point);
         assert_eq!(his(&[points, types], (760., 640.), 0, false), [Some(760.), Some(1000.)]);
         // Lost for longer than a second: one that lies there is not the one that comes back.
-        let back = |hands: &[Hand]| x(super::his(&look, hands, None, None, true, 720., Sign::Palm, &|hand| still.long(3000, hand), 1500, false));
+        let back = |hands: &[Hand]| x(super::his(&look, hands, None, None, true, 720., Sign::Palm, &|hand| still.long(3000, hand), 1500, true));
         assert_eq!(back(&[lying.clone()]), [None, None]);
         assert_eq!(back(&both), [Some(620.), Some(760.)]);
     }

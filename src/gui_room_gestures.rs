@@ -447,6 +447,9 @@ fn where_he_points(ui: &mut Ui) -> Option<Value> {
             }
             (None, None) => "The pointer goes as far as your hand goes. Show me your screens once, and it goes where your fingertip is, on every one of them.".into(),
         });
+        if let Some((looks, [now, first, without])) = camera::foresees() {
+            ui.label(format!("I look ahead to where your finger is about to be, and every miss teaches me. After {looks} looks at your moving finger I am {now:.1} cm off. I began at {first:.1} cm, and without looking ahead it would be {without:.1} cm."));
+        }
         ui.horizontal_wrapped(|ui| {
             if ring.is_some() {
                 if hud::key(ui, "Stop").clicked() {
@@ -779,6 +782,7 @@ mod tests {
     #[test]
     fn snapshot_every_gesture_can_be_edited() {
         let _look = crate::holo_theme::look_for_pictures();
+        *camera::FORESAW.lock().unwrap() = Some((5317, [0.117, 0.127, 0.151]));
         let mut moves = Moves::default();
         let both = Step { hand: Sign::Fist, other: Some(Sign::Palm), way: Way::Still };
         moves.all.insert(0, Gesture { steps: vec![Step::new(Sign::Fist, Way::Still), Step::new(Sign::Two, Way::Right), Step::new(Sign::Point, heart()), both], does: Deed::Order("open spotify and play my playlist".into()) });
@@ -796,7 +800,7 @@ mod tests {
             stage.raster(&frame).save(&format!("room_gestures_{name}"));
             assert_eq!(visual::clipped_text(&frame), Vec::<String>::new(), "{name}");
             assert_eq!(visual::text_over_text(&frame), Vec::<String>::new(), "{name}");
-            for words in ["New gesture", "Carry a window", "Pointer speed", if open.is_some() { "Add a step" } else { "Click a gesture" }] {
+            for words in ["New gesture", "Carry a window", "Pointer speed", "After 5317 looks", if open.is_some() { "Add a step" } else { "Click a gesture" }] {
                 assert!(!frame.find_text(words).is_empty(), "{words} in {name}");
             }
             // Only looked at: nothing of it was changed.

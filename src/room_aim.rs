@@ -5,6 +5,7 @@
 //! (`Rings`), and every click after it teaches him a little more (`Aim::learn`). A camera that is
 //! knocked shows the room behind him elsewhere in its picture: by that he knows how it was
 //! turned, and goes on as before (`View`).
+use super::foresee::Foresight;
 use super::hands::{Hand, PALM};
 use crate::monitors::Monitor;
 use eframe::egui::{pos2, vec2, Pos2, Rect, Vec2};
@@ -99,14 +100,22 @@ pub struct Finger {
     tip: Vec2,
     seen: u64,
     pub closing: bool,
+    /// The last look (centimetres): where the roots of his fingers are, where the finger is
+    /// read, and where it counts.
+    last: [Vec2; 3],
+    pub foresight: Foresight,
 }
 
 impl Finger {
+    pub fn new(foresight: Foresight) -> Self {
+        Self { foresight, ..Self::default() }
+    }
+
     /// `eyes`: as the last look found them. `size`: how large the picture is.
     pub fn look(&mut self, now: u64, hand: &Hand, eyes: Option<Eyes>, size: Vec2, turn: Turn) -> Posture {
         let dt = now.saturating_sub(self.seen) as f32;
         if dt > 1000. {
-            *self = Self { eyes: self.eyes, ..Self::default() };
+            *self = Self { eyes: self.eyes, foresight: std::mem::take(&mut self.foresight), ..Self::default() };
         }
         let slow = |time: f32| 1. - (-dt / time).exp();
         self.seen = now;
@@ -142,7 +151,17 @@ impl Finger {
         self.closing = closing;
         self.tips.retain(|(at, _)| now - at <= 400);
         self.tips.push((now, to));
-        self.stands(roots + self.tip, size, turn)
+        let stands = self.stands(roots + self.tip, size, turn);
+        self.last = [self.stands(roots, size, turn).finger, self.stands(roots + to, size, turn).finger, stands.finger];
+        stands
+    }
+
+    /// How far his finger is in the picture of `now` from where it counts, and how far on it goes
+    /// until the pointer gets there, so many milliseconds later (centimetres).
+    pub fn goes(&mut self, now: u64, late: f32) -> [Vec2; 2] {
+        let [roots, reads, counts] = self.last.map(|at| at / PALM);
+        let [is, goes] = self.foresight.step(now, roots, reads - roots, self.closing.then_some(counts - roots), late);
+        [(is - counts) * PALM, goes * PALM]
     }
 
     /// Where a finger is that stands there in the picture.
@@ -218,11 +237,13 @@ pub struct Reach {
     all: [f32; 4],
     run: [f32; 4],
     at: u64,
+    /// The screen the pointer is on.
+    stands: Option<Rect>,
 }
 
 impl Reach {
     const ONE: Rect = Rect { min: Pos2::ZERO, max: pos2(1., 1.) };
-    pub const NONE: Self = Self { main: Self::ONE, sees: Self::ONE, gets: [1.; 4], all: [1.; 4], run: [0.; 4], at: 0 };
+    pub const NONE: Self = Self { main: Self::ONE, sees: Self::ONE, gets: [1.; 4], all: [1.; 4], run: [0.; 4], at: 0, stands: None };
     /// So long the pointer takes from the edge of the main screen to that of the last one, and
     /// back (ms).
     const RUNS: f32 = 900.;
@@ -265,8 +286,8 @@ impl Reach {
     /// The finger is at `at`, by what he was shown.
     pub fn follow(&mut self, now: u64, new: Self, at: Vec2) {
         let gone = now.saturating_sub(self.at);
-        let (gone, run) = if gone > 1000 || new.main != self.main { (0, new.run) } else { (gone, self.run) };
-        *self = Self { run, at: now, ..new };
+        let (gone, run, stands) = if gone > 1000 || new.main != self.main { (0, new.run, None) } else { (gone, self.run, self.stands) };
+        *self = Self { run, at: now, stands, ..new };
         // The pointer runs on where the main screen ends and the finger can go no farther, and
         // comes back once it stands on the main screen again: there it is where he points. (Up
         // and down only beside the main screen: nothing stands above it or below.)
@@ -581,8 +602,8 @@ impl Map {
     }
 
     /// Where on the screens the line ends, or the place on them nearest to it.
-    pub fn at(&self, line: Vec2, reach: &Reach) -> Vec2 {
-        self.within(reach.on(self.free(line)))
+    pub fn at(&self, line: Vec2, reach: &mut Reach) -> Vec2 {
+        self.within(reach.on(self.free(line)), &mut reach.stands)
     }
 
     /// `ends`: as far as the camera sees his finger to the left and up, and to the right and down.
@@ -602,10 +623,15 @@ impl Map {
         Reach { gets, all: std::array::from_fn(|i| (needs[i] / gets[i].max(1.)).clamp(1., 5.)), ..reach }
     }
 
-    /// The same place, or the one on a screen nearest to it.
-    pub fn within(&self, at: Vec2) -> Vec2 {
+    /// The same place, or the one on a screen nearest to it. The pointer stays on the screen it
+    /// `stands` on until another one is clearly nearer: a finger below them all would throw it to
+    /// and fro.
+    fn within(&self, at: Vec2, stands: &mut Option<Rect>) -> Vec2 {
         let on = |screen: &Rect| screen.shrink(1.).clamp(at.to_pos2()).to_vec2();
-        self.screens.iter().map(on).min_by(|a, b| (*a - at).length_sq().total_cmp(&(*b - at).length_sq())).unwrap_or(at)
+        let far = |screen: &Rect| (on(screen) - at).length() * if *stands == Some(*screen) { 0.75 } else { 1. };
+        let nearest = self.screens.iter().min_by(|a, b| far(a).total_cmp(&far(b))).copied();
+        *stands = nearest;
+        nearest.map_or(at, |screen| on(&screen))
     }
 }
 
@@ -884,7 +910,7 @@ mod tests {
             for screen in &screens()[..n] {
                 for i in 0..81 {
                     let at = rect(screen).lerp_inside(vec2((i % 9) as f32 / 8., (i / 9) as f32 / 8.)).to_vec2();
-                    off.push((map.at(map.line(self.points(at)), &Reach::NONE) - at).length());
+                    off.push((map.at(map.line(self.points(at)), &mut Reach::NONE.clone()) - at).length());
                 }
             }
             off.sort_unstable_by(f32::total_cmp);
@@ -1145,7 +1171,7 @@ mod tests {
                 now += 33;
                 reach.follow(now, new, free(at));
             }
-            (map.at(map.line(stands(at)), &reach), reach)
+            (map.at(map.line(stands(at)), &mut reach), reach)
         };
         // On the main screen the pointer goes where he points, and just before an edge a little
         // ahead: it gets there though the finger does not.
@@ -1187,7 +1213,7 @@ mod tests {
                     let way = i as f32 / 60.;
                     reach.follow(now + i * 33, new, map.free(stands(pos2(640., 300.).lerp(pos2(x, y), way.min(1.)))));
                 }
-                let gets = map.at(stands(pos2(x, y)), &reach);
+                let gets = map.at(stands(pos2(x, y)), &mut reach);
                 assert!((gets - corner).length() < 60. || !rect(main).contains(gets.to_pos2()), "{near}: {corner:?} {gets:?} {reach:?}");
             }
         }

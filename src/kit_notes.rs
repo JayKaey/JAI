@@ -311,7 +311,7 @@ pub fn place(args: &Value) -> Result<String, String> {
         Some((v, at)) => {
             let said = v["said"].as_str().unwrap_or("").to_string();
             let when = when_said(&at, chrono::Local::now().naive_local());
-            Ok(say(format!("{said} (you told me {when})"), format!("You said {said}, Sir. That was {when}.")))
+            Ok(say(format!("You said {said}. That was {when}."), format!("You said {said}, Sir. That was {when}.")))
         }
         None => Ok(say(format!("You haven't told me where {thing} is."), format!("You haven't told me where you put {thing}, Sir."))),
     }
