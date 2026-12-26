@@ -788,10 +788,7 @@ impl ToolContext {
                 Some(target) => match self.memory.delete(target) {
                     Ok(DeleteOutcome::Deleted(v)) => {
                         memories_changed = true;
-                        Ok(format!(
-                            "Deleted memory: {}",
-                            v.iter().map(|m| format!("{} ({})", m.key, m.value)).collect::<Vec<_>>().join(", ")
-                        ))
+                        Ok(v.iter().map(|m| format!("Deleted memory '{}' [{}, {}]: {}", m.key, m.category, m.importance, m.value)).collect::<Vec<_>>().join("\n"))
                     }
                     Ok(DeleteOutcome::Ambiguous(v)) => Err(format!(
                         "Several memories match '{target}' ({}); ask Sir which one to forget.",
@@ -1295,7 +1292,7 @@ impl ToolContext {
             self.focus.note_own_thing(OwnThing::Widget(quoted(said).to_string()));
         }
         if name == "configure_interface" {
-            for key in ["core_view", "feature_lab", "theme_studio", "mixer_view", "text_console"] {
+            for key in ["core_view", "feature_lab", "theme_studio", "mixer_view", "text_console", "history"] {
                 match args.get(key).and_then(Value::as_bool) {
                     Some(true) => self.focus.note_own_thing(OwnThing::View(key.to_string())),
                     Some(false) => self.focus.forget_own_thing(&OwnThing::View(key.to_string())),
@@ -1515,6 +1512,9 @@ impl ToolContext {
             }
             if let Some(open) = bool_arg(args, "text_console") {
                 gui::set_text_console(open);
+            }
+            if let Some(open) = bool_arg(args, "history") {
+                gui::show_history(open);
             }
             if let Some(open) = bool_arg(args, "core_view") {
                 gui::core_command(crate::holo_mind::CoreCommand::Open(open));

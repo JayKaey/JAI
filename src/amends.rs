@@ -137,9 +137,21 @@ fn amended(set: &Set, unit: Option<i64>, text: &str, widgets: &[DynamicWidgetSpe
     let said = text.trim().trim_end_matches(['.', '!', '?']);
     // ("Never mind" after a question lets go of the question, not of the appointment.)
     static LETS_GO: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:never\s*mind|forget|vergiss)\b"));
+    // ("Delete that reminder", "move this alarm to eight": "it", where that is what was set.)
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:that|this|diese[nrs]?)\s+(?:(reminder|erinnerung)|(alarm|wecker)|(timer)|(appointment|event|meeting|entry|termin))\b"));
+    let named = NAMED.captures(said);
     if let Set::Asked(set) = set {
-        return if LETS_GO.is_match(said) { None } else { amended(set, unit, text, widgets, reminders) };
+        return if named.is_none() && LETS_GO.is_match(said) { None } else { amended(set, unit, text, widgets, reminders) };
     }
+    let kind = match set {
+        Set::Reminder(_) => 1,
+        Set::Alarm(..) => 2,
+        Set::Timer(_) => 3,
+        Set::Entry(..) => 4,
+        _ => 0,
+    };
+    let its = named.filter(|c| kind > 0 && c.get(kind).is_some()).map(|c| said.replacen(&c[0], "it", 1));
+    let said = its.as_deref().unwrap_or(said);
     if let (Set::Entry(_, title), Some(c)) = (set, BEFORE.captures(said)) {
         return crate::intents::parse(&format!("{} the {title}", &c["remind"]));
     }
@@ -415,6 +427,10 @@ mod tests {
         assert_eq!(args["due_ms"], json!(Local.from_local_datetime(&nine.date().and_hms_opt(17, 0, 0).unwrap()).earliest().unwrap().timestamp_millis()), "five o'clock");
         assert_eq!(of(&Set::Reminder(7), Some(60), "Sorry, one second", &[], &reminders), None);
         assert_eq!(of(&Set::Reminder(7), None, "forget it", &[], &reminders), Some(("reminders", json!({ "action": "cancel", "id": "7" }))));
+        for said in ["Delete that reminder.", "cancel this reminder", "forget that reminder", "Lösche diese Erinnerung"] {
+            assert_eq!(of(&Set::Reminder(7), None, said, &[], &reminders), Some(("reminders", json!({ "action": "cancel", "id": "7" }))), "{said}");
+        }
+        assert_eq!(of(&Set::Reminder(7), None, "delete that alarm", &[], &reminders), None, "it set a reminder, no alarm");
         assert_eq!(of(&Set::Reminder(8), None, "at ten", &[], &reminders), None, "gone already");
         for said in ELSE {
             assert_eq!(of(&Set::Reminder(7), None, said, &[], &reminders), None, "{said}");

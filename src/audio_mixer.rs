@@ -941,7 +941,7 @@ async fn com<R: Send + 'static>(f: impl FnOnce() -> Result<R, String> + Send + '
 }
 
 #[cfg(target_os = "linux")]
-pub use imp::{new_stream_on, own_streams};
+pub use imp::{new_stream_on, own_streams, Set};
 
 /// PipeWire's PulseAudio layer through `pactl`: its sink inputs are the apps' sessions.
 #[cfg(not(windows))]
@@ -1154,23 +1154,39 @@ mod imp {
             .filter(|(id, name, now)| pick(id, name, *now))
             .map(|(id, ..)| id.to_string())
             .collect();
-        let done = at_once(&picked, |id| pactl(&["set-sink-mute", id, mute_arg(muted)]));
-        Ok(picked.into_iter().zip(done).filter(|(_, done)| done.is_ok()).map(|(id, _)| id).collect())
+        let done = set_sinks(picked.iter().map(|id| (id.clone(), Set::Mute(muted))).collect());
+        Ok(picked.into_iter().zip(done).filter(|(_, done)| *done).map(|(id, _)| id).collect())
     }
 
     /// Sets the level (0-1) of each output by its sink name; its mute stays as it is.
     pub fn set_output_levels(levels: &[(String, f32)]) -> Result<(), String> {
-        at_once(levels, |(id, level)| pactl(&["set-sink-volume", id, &format!("{:.0}%", level.clamp(0.0, 1.0) * 100.0)])).into_iter().try_for_each(|done| done.map(|_| ()))
+        let done = set_sinks(levels.iter().map(|(id, level)| (id.clone(), Set::Level(*level))).collect());
+        if done.contains(&false) { Err("an output kept its level".into()) } else { Ok(()) }
     }
 
-    /// `pactl` for every output at the same time: one after the other, the twenty of an audio
-    /// router took a second.
-    fn at_once<T: Sync>(outputs: &[T], call: impl Fn(&T) -> Result<String, String> + Sync) -> Vec<Result<String, String>> {
-        let call = &call;
-        std::thread::scope(|s| {
-            let calls: Vec<_> = outputs.iter().map(|output| s.spawn(move || call(output))).collect();
-            calls.into_iter().map(|c| c.join().unwrap_or_else(|_| Err("pactl: the call broke off".into()))).collect()
-        })
+    /// What is set on an output.
+    pub enum Set {
+        Mute(bool),
+        Level(f32),
+    }
+
+    /// Sets outputs, by their sink names, all in one breath: whether each took it. (A `pactl` for
+    /// each took a quarter of a second for the twenty of an audio router, five times over while a
+    /// mute fades, and the server turned some of so many away: Sir's PC, 2026-12-26.)
+    fn set_sinks(changes: Vec<(String, Set)>) -> Vec<bool> {
+        #[cfg(target_os = "linux")]
+        match crate::sound_events::set(&changes) {
+            Ok(done) => {
+                known().changed();
+                return done;
+            }
+            Err(e) => tracing::debug!("[MIXER] The sound server took nothing at once, so each by itself: {e}"),
+        }
+        let one = |(id, set): &(String, Set)| match set {
+            Set::Mute(muted) => pactl(&["set-sink-mute", id, mute_arg(*muted)]),
+            Set::Level(level) => pactl(&["set-sink-volume", id, &format!("{:.0}%", level.clamp(0.0, 1.0) * 100.0)]),
+        };
+        changes.iter().map(|change| one(change).is_ok()).collect()
     }
 
     fn device_name(devices: &[Value], index: u64) -> Option<String> {
@@ -2266,6 +2282,15 @@ async fn sessions_of(app: &str) -> Result<Vec<AppSession>, String> {
         wanted = game_sessions(&sessions);
     }
     Ok(sessions.into_iter().filter(|s| session_matches(s, &wanted)).collect())
+}
+
+/// Whether a program is muted in the mixer.
+pub async fn app_muted(app: &str) -> Result<bool, String> {
+    let all = sessions_of(app).await?;
+    if all.is_empty() {
+        return Err(format!("{} is not playing any audio right now, Sir.", spoken(app)));
+    }
+    Ok(all.iter().all(|s| s.muted))
 }
 
 /// "Make Firefox as loud as Discord", "make it quieter than Discord": `app` goes to the level the
@@ -3477,6 +3502,32 @@ mod tests {
             assert!((0.0..=1.0).contains(&master));
             assert!(apps.iter().all(|a| !a.name.is_empty() && (0.0..=1.0).contains(&a.level)));
         }
+    }
+
+    /// `JAI_PRIVATE_SOUND=1` beside a sound server of the test's own with a score of outputs
+    /// (never Sir's: they are all muted and turned down).
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore]
+    fn a_score_of_outputs_is_set_in_one_breath() {
+        if std::env::var_os("JAI_PRIVATE_SOUND").is_none() {
+            return;
+        }
+        let outputs = || {
+            imp::known().changed();
+            imp::outputs().unwrap()
+        };
+        let all = outputs().len();
+        assert!(all > 20, "{all} outputs");
+        for (muted, level) in [(true, 0.0), (false, 0.4), (true, 1.0), (false, 1.0)] {
+            let began = std::time::Instant::now();
+            assert_eq!(imp::outputs_mute(muted, &|_, _, now| now != muted).unwrap().len(), all);
+            let (mutes, began) = (began.elapsed(), std::time::Instant::now());
+            imp::set_output_levels(&outputs().into_iter().map(|d| (d.id, level)).collect::<Vec<_>>()).unwrap();
+            println!("{all} outputs: muted {muted} in {} ms, at {level} in {} ms", mutes.as_millis(), began.elapsed().as_millis());
+            assert!(outputs().iter().all(|d| d.muted == muted && (d.level - level).abs() < 0.01), "{muted} {level}");
+        }
+        assert_eq!(crate::sound_events::set(&[("nowhere".to_string(), Set::Mute(true))]).unwrap(), [false]);
     }
 
     /// The machine's output devices as the mixer sees them (nothing is changed, no sound):

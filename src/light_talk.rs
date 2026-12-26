@@ -206,6 +206,35 @@ pub fn small(said: &str) -> Option<String> {
     Some(line.replace("{hello}", crate::briefing::greeting(chrono::Timelike::hour(&chrono::Local::now()))).replace("{version}", crate::fleet::VERSION))
 }
 
+/// "Say good night", "say dinner is ready", "say hello to Max": those very words. (What he is to find the
+/// words for, "say something nice", is none of it, nor "say it in French".)
+pub fn said_aloud(said: &str) -> Option<String> {
+    static SAY: LazyLock<Regex> = LazyLock::new(|| re(r#"(?i)^(?:(?:please|now|just|then|can you|could you|jai|jay)[, ]+)*say[,:]? ["'“„]?(?P<line>.+?)["'”“]?(?:,? please)?[.!?]*$"#));
+    static OTHER: LazyLock<Regex> =
+        LazyLock::new(|| re(r"(?i)^(?:some(?:thing)?|any(?:thing)?|nothing|no more|it|that|this|these|those|what|why|how|when|where|who|whether|if|a|an|one|your|my name|more|less|again)\b|\b(?:again|louder|quieter|slower|faster|voice|accent)$"));
+    static TO: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?P<what>hello|hi|hey|good \p{L}+|goodbye|bye|thank you|thanks|sorry|congratulations|merry christmas|happy [\p{L} ]+?) to (?P<who>.+)$"));
+    static ALL: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:every(?:one|body)|all(?: of (?:them|you|us))?|them|us|you all|(?:all )?(?:my|the|our) (?:friends|guys|others|class|chat|team|viewers))$"));
+    static GREETS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:hello|hi|good (?:morning|afternoon|evening|night|day)|goodbye|bye|thank you|thanks|welcome(?: back| home)?|yes|no|sorry|merry christmas|happy (?:birthday|new year))$"));
+    if said.len() > 300 {
+        return None;
+    }
+    let line = SAY.captures(said.trim())?["line"].to_string();
+    if OTHER.is_match(&line) || line.rsplit_once(" in ").is_some_and(|(_, tongue)| crate::translate::language(tongue).is_some()) {
+        return None;
+    }
+    let first_up = |s: &str| s.chars().take(1).flat_map(char::to_uppercase).chain(s.chars().skip(1)).collect::<String>();
+    let joins = |word: &str| matches!(word, "and" | "und");
+    let line = match TO.captures(&line) {
+        Some(c) if ALL.is_match(&c["who"]) => format!("{}, everyone", &c["what"]),
+        // ("Hello to my mum": he does not call her that.)
+        Some(c) if c["who"].split(' ').filter(|word| !joins(word)).count() > 3 || matches!(c["who"].split(' ').next(), Some("my" | "the" | "your" | "our" | "him" | "her" | "his")) => c["what"].to_string(),
+        Some(c) => format!("{}, {}", &c["what"], c["who"].split(' ').map(|word| if joins(word) { word.to_string() } else { first_up(word) }).collect::<Vec<_>>().join(" ")),
+        None if GREETS.is_match(&line) => format!("{line}, Sir"),
+        None => line,
+    };
+    Some(format!("{}.", first_up(&line)))
+}
+
 /// A guess at the riddle he asked, or "" for "I give up".
 fn guess(s: &str) -> Option<String> {
     // ("I give up, what is it?", "no idea, tell me".)
@@ -318,6 +347,26 @@ mod tests {
         }
         for line in JOKES.iter().chain(FACTS).chain(RIDDLES.iter().map(|(riddle, ..)| riddle)) {
             assert!(line.len() <= 130 && line.ends_with(['.', '?']), "{line}");
+        }
+    }
+
+    #[test]
+    fn what_he_shall_say_is_said_word_for_word() {
+        for (said, line) in [
+            ("Say good night.", "Good night, Sir."),
+            ("say hello", "Hello, Sir."),
+            ("Please say \"dinner is ready\"", "Dinner is ready."),
+            ("say I'm late, hurry up!", "I'm late, hurry up."),
+            ("Say hello to Max", "Hello, Max."),
+            ("Say hello to Max and Tim", "Hello, Max and Tim."),
+            ("say hi to my friends", "Hi, everyone."),
+            ("Say hello to my mum", "Hello."),
+            ("say cheese", "Cheese."),
+        ] {
+            assert_eq!(said_aloud(said).as_deref(), Some(line), "{said}");
+        }
+        for other in ["say something", "say something funny", "say that again", "say it louder", "say good evening in French", "say my name", "what did you say", "say when", "they say he is good"] {
+            assert_eq!(said_aloud(other), None, "{other}");
         }
     }
 

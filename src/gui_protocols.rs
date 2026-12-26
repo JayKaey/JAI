@@ -62,11 +62,13 @@ enum Adding {
 /// What a protocol can ask for besides its start: its key, what is typed for it (nothing when
 /// empty), and the keys that add it with the condition each makes ("{}" is what is typed).
 type Asked = (&'static str, &'static str, &'static [(&'static str, &'static str)]);
-const IFS: [Asked; 7] = [
+const IFS: [Asked; 9] = [
     ("I SAY", "party time", &[("RIGHT AFTER IT", "I say {}")]),
     ("MUSIC", "", &[("PLAYS", "music is playing"), ("DOES NOT PLAY", "no music is playing")]),
     ("A GAME", "", &[("RUNS", "a game is running"), ("DOES NOT RUN", "no game is running")]),
     ("A PROGRAM", "Discord", &[("IS OPEN", "{} is open"), ("IS CLOSED", "{} is closed")]),
+    ("A CALL", "", &[("RUNS", "I am in a call"), ("DOES NOT RUN", "I am not in a call")]),
+    ("A SWITCH", "party lyrics", &[("IS ON", "{} is on"), ("IS OFF", "{} is off")]),
     ("A TIME", "18:00 to 23:00", &[("BETWEEN THESE", "{}")]),
     ("A DAY", "", &[("ON WEEKDAYS", "on weekdays"), ("AT THE WEEKEND", "at the weekend")]),
     ("CAMERA", "", &[("HEADSET ON", "my headset is on"), ("HEADSET OFF", "my headset is off"), ("STANDING", "I am standing"), ("SITTING", "I am sitting")]),

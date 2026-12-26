@@ -634,8 +634,13 @@ pub fn continues_read(text: &str) -> bool {
 
 /// "Push it back to four", "tell her I am late": who and what that is only the talk before it says,
 /// and the model, which sees the sentence alone, guesses ("window: show", 2026-12-25).
-fn leans(text: &str) -> bool {
+pub(crate) fn leans(text: &str) -> bool {
     let words = crate::ear::words(text);
+    // ("Turn it on if …", "toggle …", "…, otherwise …": how things stand picks the order, each time anew.)
+    let asks = |before: &[String]| before.iter().rev().take(2).any(|w| matches!(w.as_str(), "check" | "see" | "know" | "look" | "ask" | "tell" | "find" | "out" | "sure" | "test"));
+    if words.iter().enumerate().any(|(at, w)| matches!(w.as_str(), "toggle" | "unless" | "otherwise" | "falls") || matches!(w.as_str(), "if" | "wenn") && !asks(&words[..at])) {
+        return true;
+    }
     // ("What time is it", "is it going to rain", "I like it when …": that is nothing named before.)
     let empty = |before: &str| matches!(before, "is" | "was" | "will" | "does" | "did" | "has" | "can" | "could" | "would" | "should" | "when" | "if" | "how" | "that" | "ist" | "wird" | "wie" | "ob" | "wenn");
     words.iter().any(|w| matches!(w.as_str(), "them" | "him" | "her" | "ihn" | "ihm" | "ihnen" | "again" | "nochmal")) || words.windows(2).any(|w| matches!(w[1].as_str(), "it" | "es") && !empty(&w[0]))

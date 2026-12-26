@@ -230,8 +230,9 @@ static QUIET_NIGHT: LazyLock<Regex> = LazyLock::new(|| {
     re(r"\b(?:be\s+)?(?:quiet|silent)\s+(?:at|during the|in the)\s+night\b|\bnachts\s+(?:leise|still|ruhig|stumm)|\bquiet at night\b")
 });
 static QUIET_FULLSCREEN: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"(?:\bmute (?:yourself|your voice)|(?:^(?:(?:jai|please|from now on|just|also|and|then|ok|okay|hey) )*|\b(?:you|please|jai|you to) )(?:be|stay|keep|remain) (?:quiet|silent|mute|muted)|^(?:(?:please|jai) )*(?:mute|quiet|silent) (?:when|while|whenever|during|if|in))\b.*\b(?:full ?screen|gaming|playing|games?|watching)\b|\b(?:sei|bleib|bleibe|dich)(?: bitte)? (?:leise|still|stumm|ruhig)\b.*\b(?:vollbild|spiele|zocke|zocken)\b")
+    re(r"(?:\bmute (?:yourself|your voice)|(?:^(?:(?:jai|please|from now on|just|also|and|then|ok|okay|hey) )*|\b(?:you|please|jai|you to) )(?:(?:be|stay|keep|remain) (?:quiet|silent|mute|muted)|(?:don ?t|do not|stop) (?:talk|speak)(?:ing)?)|^(?:(?:please|jai) )*(?:mute|quiet|silent) (?:when|while|whenever|during|if|in))\b.*\b(?:full ?screen|gaming|playing|games?|watching)\b|^(?:(?:please|jai|from now on|and|ok|okay|hey) )*(?:when|while|whenever|if)\b.*\b(?:full ?screen|gaming|playing|games?|watching)\b.*\b(?:(?:be|stay|keep|remain) (?:quiet|silent|mute|muted)|mute (?:yourself|your voice)|(?:don ?t|do not) (?:talk|speak))$|\b(?:sei|bleib|bleibe|dich)(?: bitte)? (?:leise|still|stumm|ruhig)\b.*\b(?:vollbild|spiele|zocke|zocken)\b")
 });
+static MUSIC: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:music|musik|songs?|tracks?|spotify|sonora|radio|lieder|lied)\b"));
 static EXPLICIT_ONLY: LazyLock<Regex> = LazyLock::new(|| {
     re(r"\bonly\s+(?:speak|talk|answer out loud|read)\b.*\bwhen\s+i\s+(?:explicitly\s+)?(?:ask|tell)\b|\bonly when (?:explicitly )?asked\b|\bnur\s+(?:sprechen|reden)\s+wenn\s+ich\s+(?:dich\s+)?(?:frage|darum bitte|es sage)")
 });
@@ -265,7 +266,8 @@ pub fn parse_command(text: &str) -> Option<VoiceResponseMode> {
     if QUIET_NIGHT.is_match(&s) {
         return custom(Condition::QuietAtNight);
     }
-    if QUIET_FULLSCREEN.is_match(&s) {
+    // (Music that plays is no game or film. "Mute if a game is running" is the sound, now: `toggles`.)
+    if QUIET_FULLSCREEN.is_match(&s) && !MUSIC.is_match(&s) && crate::toggles::choice(text).is_none() {
         return custom(Condition::MuteWhenFullscreen);
     }
     if EXPLICIT_ONLY.is_match(&s) {
@@ -493,6 +495,12 @@ mod tests {
         assert_eq!(p("Mute yourself when I'm gaming in fullscreen"), Some(CustomCondition("mute_when_fullscreen_app_active".into())));
         for said in ["Please be quiet while I'm watching a film", "mute when I'm playing", "I want you to stay silent when I'm in a game", "Sei leise wenn ich zocke", "From now on, be quiet while I'm gaming", "Okay, just stay silent while I'm watching a film"] {
             assert_eq!(p(said), Some(CustomCondition("mute_when_fullscreen_app_active".into())), "{said}");
+        }
+        for said in ["When I'm gaming, be quiet", "if a game is running, stay silent", "Be quiet if a game is running", "mute yourself if I'm playing a game", "Don't talk if I'm playing a game"] {
+            assert_eq!(p(said), Some(CustomCondition("mute_when_fullscreen_app_active".into())), "{said}");
+        }
+        for said in ["mute if music is playing", "mute if a game is running", "be quiet while music is playing", "don't talk so much", "stop talking"] {
+            assert_eq!(p(said), None, "{said}");
         }
         assert_eq!(p("Speak to me only when it's important"), Some(CustomCondition("only_on_alerts".into())));
         assert_eq!([p("always reply in text"), p("from now on always answer by voice")], [Some(TextOnly), Some(AlwaysSpeak)]);

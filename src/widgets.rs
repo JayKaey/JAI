@@ -1152,6 +1152,10 @@ impl WidgetEngine {
             .map(|w| w.id.clone())
     }
 
+    pub fn has(&self, name: &str) -> bool {
+        self.resolve_id(name).is_some()
+    }
+
     /// The latest widget of the kind Sir named: "the timer", "the note", "the checklist".
     fn of_kind(&self, word: &str) -> Option<String> {
         let word = word.trim().to_lowercase();

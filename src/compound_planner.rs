@@ -261,8 +261,9 @@ pub fn plan(text: &str, ctx: &ReflexContext) -> Option<Plan> {
     // (A protocol in one sentence holds orders, and is none to carry out now; "mute and deafen
     // me in Discord" is one button there, and no mute of the PC.)
     // ("I give up, what is it?" is one answer to his riddle, and "every day at 7 open Discord and
-    // play music" is one rule: the music played at once, 2026-12-25. All of "type salt and pepper" is typed.)
-    if clauses(text).len() < 2 || crate::conditions::command(text).is_some() || crate::call_mode::command(text).is_some() || crate::light_talk::would_answer(text) || crate::kit_typing::words_to_type(text).is_some() || one_rule(text) {
+    // play music" is one rule: the music played at once, 2026-12-25. All of "type salt and pepper" is typed.
+    // Of "mute me if I'm unmuted and unmute me if I'm muted" only one half is carried out: `toggles`.)
+    if clauses(text).len() < 2 || crate::toggles::choice(text).is_some() || crate::conditions::command(text).is_some() || crate::call_mode::command(text).is_some() || crate::light_talk::would_answer(text) || crate::kit_typing::words_to_type(text).is_some() || one_rule(text) {
         return None;
     }
     // JAI's own words spelt right first, as a single command gets them ("close your car").
@@ -326,9 +327,10 @@ fn only_stops(clause: &str, ctx: &ReflexContext) -> bool {
     matches!(resolve(clause, ctx), Some(Resolved::Call(tool, args)) if tool == "stop_activity" || tool == "control_music" && matches!(args["action"].as_str(), Some("pause" | "stop" | "stop_all")))
 }
 
-/// What he can tell at once ("what time is it?"), as a call like the others.
+/// What he can tell at once ("what time is it?") and what he shall say himself ("say hello to
+/// Max"), as a call like the others.
 fn told(clause: &str) -> Option<Resolved> {
-    let line = crate::brain::told_at_once(&intents::parse(clause)?)?;
+    let line = intents::parse(clause).and_then(|intent| crate::brain::told_at_once(&intent)).or_else(|| crate::light_talk::said_aloud(clause))?;
     Some(Resolved::Call(crate::kit_quick::TOOL, json!({ "action": "tell", "line": line })))
 }
 
@@ -445,7 +447,8 @@ mod tests {
         let both = calls("What's the weather and what time is it?").expect("two questions");
         assert!(both.len() == 2 && both[0].0 == "get_precise_location_weather" && both[1].0 == "quick_helper" && both[1].1.starts_with("It's "), "{both:?}");
         assert!(calls("Pause the music and tell me what 12 times 12 is").expect("an order and a sum")[1].1.contains("144"));
-        for one in ["Set a timer for one minute and 30 seconds", "What time is it and why do you ask", "Tell me a story and what time it is there"] {
+        assert_eq!(calls("Say hello to Max and open Firefox").expect("words and an order")[0], (crate::kit_quick::TOOL, "Hello, Max.".to_string()));
+        for one in ["Set a timer for one minute and 30 seconds", "What time is it and why do you ask", "Tell me a story and what time it is there", "Say hello and goodbye"] {
             assert_eq!(calls(one), None, "{one}");
         }
     }

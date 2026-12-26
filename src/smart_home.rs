@@ -618,6 +618,15 @@ pub async fn run(vault: &Vault, args: &Value) -> Result<String, String> {
     execute(&Home::load(vault), args).await
 }
 
+/// Whether what an order switches on is on (of several lamps: any of them).
+pub async fn is_on(vault: &Vault, args: &Value) -> Result<bool, String> {
+    if guarded() {
+        return Err(crate::tools::NOT_CARRIED_OUT.into());
+    }
+    let told = execute(&Home::load(vault), &json!({ "action": "status", "target": args["target"] })).await?;
+    Ok(told.contains(" is on"))
+}
+
 fn article(s: &str) -> &str {
     match s.split_once(' ') {
         Some(("the" | "my" | "den" | "die" | "das" | "der" | "meine" | "mein" | "meinen", rest)) => rest,

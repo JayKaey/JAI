@@ -348,8 +348,8 @@ pub fn command(s: &str) -> Option<Value> {
         re(&format!(
             concat!(
                 r"{lead}(?:(?:draw(?:ing)?|write|writing|paint(?:ing)?|scribble|sketch|doodle|mark)\s+(?:(?:something|stuff|things|a bit)\s+)?(?:on|over|across|onto)\s+{the}{screen}",
-                r"|(?:annotate|draw over|mark up)\s+{the}{screen}|(?:open|get|give me|hand me|show me|use|take(?: out)?|öffne|gib mir|nimm|zeig mir|i need|ich brauche)\s+{the}(?:licht|laser|leucht|light |laser |screen |drawing )(?:pen|stift)",
-                r"|{the}(?:light|laser|screen) ?pen|{the}(?:licht|laser|leucht)stift",
+                r"|(?:annotate|draw over|mark up)\s+{the}{screen}|(?:open|get|give me|hand me|show me|use|take(?: out)?|turn on|switch on|öffne|gib mir|nimm|zeig mir|i need|ich brauche)\s+{the}(?:licht|laser|leucht|light |laser |screen |drawing )(?:pen|stift)",
+                r"|(?:(?:turn|switch)\s+)?{the}(?:light|laser|screen) ?pen(?: on)?|{the}(?:licht|laser|leucht)stift(?: an)?",
                 r"|(?:etwas\s+)?(?:auf|über)\s+{the}{screen}\s+(?:zeichnen|malen|schreiben|kritzeln))(?:\s+(?:in|with|mit|using)\s+(?P<colour>.+?))?{end}"
             ),
             lead = LEAD, the = THE, screen = SCREEN, end = END
@@ -380,7 +380,7 @@ pub fn command(s: &str) -> Option<Value> {
             (action, re(&format!("{LEAD}(?:{pattern}){END}")))
         };
         vec![
-            all("stop", r"(?:stop|finish|quit|end|im done|i am done|im finished|done|enough)\s+(?:with\s+)?{the}(?:drawing|painting|scribbling|sketching|annotating)|(?:put|leg|pack|tu)\s+{the}{pen}\s+(?:away|down|weg)|put (?:away|down) {the}{pen}|(?:close|drop|schlie(?:ß|ss)e?)\s+{the}(?:light |laser |screen |licht|laser)(?:pen|stift)|hör auf zu (?:zeichnen|malen|kritzeln)|{the}{pen} weg|fertig (?:gezeichnet|gemalt|mit (?:dem )?(?:zeichnen|malen))"),
+            all("stop", r"(?:stop|finish|quit|end|im done|i am done|im finished|done|enough)\s+(?:with\s+)?{the}(?:drawing|painting|scribbling|sketching|annotating)|(?:put|leg|pack|tu)\s+{the}{pen}\s+(?:away|down|weg)|put (?:away|down) {the}{pen}|(?:close|drop|stop|turn off|switch off|hide|schlie(?:ß|ss)e?)\s+{the}(?:light |laser |screen |licht|laser)(?:pen|stift)|(?:(?:turn|switch)\s+)?{the}(?:light |laser |screen |licht|laser)(?:pen|stift) (?:off|aus)|hör auf zu (?:zeichnen|malen|kritzeln)|{the}{pen} weg|fertig (?:gezeichnet|gemalt|mit (?:dem )?(?:zeichnen|malen))"),
             all("clear", r"(?:clear|wipe|erase|delete|remove|get rid of|rub out|lösche?|entferne?|wische?|radiere?)\s+(?:(?:off|away|out|up)\s+)?{the}{drawing}(?:\s+(?:off|away|out|weg|aus|from|vom|von))?(?:\s+{the}{screen})?|{the}{drawing}\s+(?:weg|löschen|entfernen)"),
             all("undo", r"(?:undo|take back|remove|erase|delete|lösche?|entferne?)\s+{the}(?:last|letzten?|letzte[srn]?)\s+(?:line|stroke|mark|strich|linie)|nimm {the}letzte[nr]? (?:strich|linie) zurück|{the}letzte[rn]? (?:strich|linie) (?:weg|zurück)"),
             all("keep", r"(?:keep|leave)\s+{the}{drawing}(?:\s+(?:up|there|here|on|standing|visible|where it is))*(?:\s+{the}{screen})?|(?:lass|behalte?)\s+{the}{drawing}(?:\s+(?:stehen|da|hier|drauf))*"),
@@ -573,6 +573,11 @@ mod tests {
             ("stop drawing", "stop", None),
             ("im done drawing", "stop", None),
             ("put the pen away", "stop", None),
+            ("turn on the light pen", "start", None),
+            ("turn the light pen on", "start", None),
+            ("stop the light pen", "stop", None),
+            ("turn the light pen off", "stop", None),
+            ("light pen off", "stop", None),
             ("hör auf zu zeichnen", "stop", None),
             ("clear the drawing", "clear", None),
             ("wipe my drawings off the screen", "clear", None),

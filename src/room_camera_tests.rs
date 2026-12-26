@@ -20,6 +20,11 @@ fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and
         ("Mach ein Foto von mir", "photo", ""),
         ("Mach mal ein Selfie in fünf Sekunden", "photo", ""),
         ("Fotografier mich mal", "photo", ""),
+        ("Let's play rock, paper, scissors!", "game", ""),
+        ("Jay, do you want to play a round of rock paper scissors with me?", "game", ""),
+        ("Rock, paper, scissors", "game", ""),
+        ("Spielen wir Schere, Stein, Papier?", "game", ""),
+        ("Lass uns noch eine Runde Schere Stein Papier spielen", "game", ""),
         ("Watch the room", "watch", ""),
         ("You can observe me again", "watch", ""),
         ("Beobachte das Zimmer", "watch", ""),
@@ -337,6 +342,8 @@ fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and
         "monitor my cpu",
         "did anyone win while i was playing",
         "change the sign to open",
+        "how do you play rock paper scissors",
+        "who invented rock paper scissors",
     ] {
         assert!(command(&crate::intents::normalize_phrase(text)).is_none(), "{text}: {:?}", command(&crate::intents::normalize_phrase(text)));
     }
@@ -783,7 +790,7 @@ const EMPTY: Reading = Reading { present: Some(false), standing: None, wearing: 
 async fn room_camera_departure_can_select_a_protocol_by_the_last_headset_reading() {
     let protocol = conditions::protocol_of("Whenever I leave the room, only if my headset is off, pause the music, turn off the desk lamp").unwrap();
     for wearing in [Some(false), Some(true), None] {
-        let (ordinary, selected) = conditions::due(vec!["fallback".into()], vec![protocol.clone()], Reading { wearing, ..EMPTY }).await;
+        let (ordinary, selected) = conditions::due(None, vec!["fallback".into()], vec![protocol.clone()], Reading { wearing, ..EMPTY }).await;
         assert_eq!(ordinary.is_empty(), wearing == Some(false));
         assert_eq!(selected.len(), usize::from(wearing == Some(false)));
     }

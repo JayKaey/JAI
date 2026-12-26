@@ -82,9 +82,9 @@ pub fn holds() -> bool {
 }
 
 /// Sets Sir's own mute and deafen in the running Discord (`{"mute": true}`, `{"deaf": false}`);
-/// whether he is muted and whether he is deafened then.
+/// whether he is muted and whether he is deafened then. (`{}`: he only asks how it stands.)
 pub async fn set(vault: &Vault, change: &Value) -> Result<(bool, bool), String> {
-    const SET: &str = "SET_VOICE_SETTINGS";
+    let order = if change.as_object().is_some_and(serde_json::Map::is_empty) { "GET_VOICE_SETTINGS" } else { "SET_VOICE_SETTINGS" };
     static LINK: tokio::sync::Mutex<Option<Link>> = tokio::sync::Mutex::const_new(None);
     let stands = |now: &Value| {
         let (muted, deaf) = (now["mute"] == true, now["deaf"] == true);
@@ -94,7 +94,7 @@ pub async fn set(vault: &Vault, change: &Value) -> Result<(bool, bool), String> 
     let mut held = LINK.lock().await;
     // (Discord may have been started anew since: then he signs in again.)
     if let Some(link) = held.as_mut() {
-        if let Ok(now) = link.ask(SET, change.clone(), QUICK).await {
+        if let Ok(now) = link.ask(order, change.clone(), QUICK).await {
             return Ok(stands(&now));
         }
     }
@@ -105,7 +105,7 @@ pub async fn set(vault: &Vault, change: &Value) -> Result<(bool, bool), String> 
         keep(vault, &app)?;
     }
     let mut link = entered?;
-    let now = link.ask(SET, change.clone(), QUICK).await.map_err(|no| format!("Discord didn't take it, Sir: {}", no.why))?;
+    let now = link.ask(order, change.clone(), QUICK).await.map_err(|no| format!("Discord didn't take it, Sir: {}", no.why))?;
     info!("[DISCORD] Signed in to the running Discord: its own mute and deafen");
     *held = Some(link);
     Ok(stands(&now))
@@ -304,7 +304,7 @@ mod tests {
                             "HELLO" => ("READY", json!({ "v": 1 })),
                             "AUTHENTICATE" if said["args"]["access_token"] == "fresh" => ("", json!({ "expires": "later" })),
                             "AUTHORIZE" => ("", json!({ "code": "c0de" })),
-                            "SET_VOICE_SETTINGS" => {
+                            "SET_VOICE_SETTINGS" | "GET_VOICE_SETTINGS" => {
                                 for (what, on) in said["args"].as_object().unwrap() {
                                     voice[what] = on.clone();
                                 }

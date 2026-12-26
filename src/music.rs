@@ -2707,6 +2707,13 @@ pub async fn is_playing() -> bool {
     all.iter().any(|s| s.playing && (player(s) || !all.iter().any(player)))
 }
 
+/// How a switch of Sonora's stands ("shuffle", "repeat").
+pub async fn switched(name: &str) -> Result<bool, String> {
+    let now = pipe(crate::sonora::playback("current-track"), crate::sonora::QUICK).await.map_err(|_| "Sonora isn't running, Sir.")?;
+    let value = &now["current"][name];
+    Ok(value == true || value.as_str().is_some_and(|mode| mode != "off"))
+}
+
 /// What plays now: for a song the music player's, for a film whatever else plays; else the other.
 pub(crate) async fn playing_now(song: bool) -> Option<NowPlaying> {
     let all: Vec<NowPlaying> = sessions().await.into_iter().filter(|s| s.playing && !s.title.trim().is_empty()).collect();

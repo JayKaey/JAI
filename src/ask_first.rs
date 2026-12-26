@@ -464,7 +464,8 @@ pub(crate) fn risk_line(tool: &str, args: &Value) -> Option<String> {
     let destroys = if action.is_empty() { word(tool) } else { word(&action) };
     // (The installer asks by itself, and by the program's name.)
     // (An appointment nobody has named yet: there is none, or he is asked which of them.)
-    if !destroys || matches!(tool, "remove_widget" | "github_installer") || tool == "modify_or_delete_calendar_event" && name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case("next")) {
+    // (A fact is known again by "undo that".)
+    if !destroys || matches!(tool, "remove_widget" | "github_installer" | "delete_memory") || tool == "modify_or_delete_calendar_event" && name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case("next")) {
         return None;
     }
     if tool == "whenever_rule" {

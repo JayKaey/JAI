@@ -273,6 +273,20 @@ fn meant<'a>(recorders: &'a [AppSession], app: &str, muted_in: &[String], is_gam
     }
 }
 
+/// Whether Sir is muted (deafened) where this order would mute (deafen) him.
+pub async fn stands(vault: &crate::vault::Vault, args: &Value) -> Result<bool, String> {
+    let (app, deaf) = (args["app"].as_str().unwrap_or("").to_lowercase(), args["deaf"].is_boolean());
+    let recorders = mixer::recorders().await.unwrap_or_default();
+    let programs = meant(&recorders, &app, &[], crate::vram_guard::is_game_process);
+    if (deaf || discords(&app, &programs.iter().map(|s| s.name.clone()).collect::<Vec<_>>())) && discord_rpc::linked(vault) {
+        // (Nothing changed: he is only asked how it stands.)
+        if let Ok((muted, deafened)) = discord_rpc::set(vault, &json!({})).await {
+            return Ok(if deaf { deafened } else { muted });
+        }
+    }
+    programs.iter().map(|s| s.muted).reduce(|all, one| all && one).ok_or_else(|| "No call is using your microphone, Sir.".into())
+}
+
 /// Whether an order for `app` ("": where he is) is Discord's, given the `programs` it would silence.
 fn discords(app: &str, programs: &[String]) -> bool {
     let discord = |name: &str| name.to_lowercase().contains("discord");

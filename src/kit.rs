@@ -142,6 +142,7 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::printing::command(s, original).map(|a| (crate::printing::TOOL, a)))
         .or_else(|| crate::esp32::command(s, original).map(|a| (crate::esp32::TOOL, a)))
         .or_else(|| crate::smart_home::command(s).map(|a| (crate::smart_home::TOOL, a)))
+        .or_else(|| crate::kit_notes::kept_where(s).map(|a| ("put_away", a)))
         .or_else(|| crate::room_camera::command(s).map(|a| (crate::room_camera::TOOL, a)))
         .or_else(|| crate::loans::command(s).map(|a| (crate::loans::TOOL, a)))
         .or_else(|| crate::unit_price::command(original).map(|a| (crate::unit_price::TOOL, a)))
@@ -339,11 +340,13 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == crate::printing::TOOL && crate::printing::only_looks(action))
             || (name == crate::esp32::TOOL && crate::esp32::only_looks(action))
             || (matches!(name, crate::smart_home::TOOL | crate::room_camera::TOOL) && action == "setup")
-            || (name == crate::room_camera::TOOL && matches!(action, "describe" | "recall" | "fingers" | "holding" | "look" | "people" | "history" | "gesture_list" | "hand"))
+            || (name == crate::room_camera::TOOL && (matches!(action, "describe" | "recall" | "fingers" | "holding" | "look" | "people" | "history" | "gesture_list" | "hand") || action == "game" && args["score"] == true))
             || (name == crate::party_lyrics::TOOL && action == "export_status")
             || (name == crate::loans::TOOL && action == "history")
             || (name == crate::target_practice::TOOL && action == "best")
-            || matches!(name, crate::unit_price::TOOL | crate::docs::TOOL | crate::frames::TOOL | crate::states::TOOL | crate::missing::TOOL | crate::light_talk::TOOL)
+            || matches!(name, crate::unit_price::TOOL | crate::docs::TOOL | crate::frames::TOOL | crate::missing::TOOL | crate::light_talk::TOOL)
+            // (An order that looks first how things stand is one all the same: `toggles`.)
+            || (name == crate::states::TOOL && args["choose"].is_null())
             || (name == crate::chess::TOOL && matches!(action, "hint" | "turn" | "elo" | "review" | "stands" | "opening" | "puzzle" | "solution" | "puzzle_rating"))
             || (name == crate::kit_quick::TOOL && crate::kit_quick::only_looks(args))
             || (name == crate::whatsapp_media::TOOL && matches!(action, "show" | "read"))
@@ -590,6 +593,7 @@ mod tests {
         assert!(TOOLS.iter().all(|t| is_tool(t)) && !is_tool("open_application"));
         assert!(only_looks("notebook", &json!({"action": "show"})) && !only_looks("notebook", &json!({"action": "add", "text": "x"})));
         assert!(only_looks("sleep_timer", &json!({"action": "status"})) && !only_looks("sleep_timer", &json!({"action": "set", "minutes": 30})));
+        assert!(only_looks("room_camera", &json!({"action": "game", "score": true})) && !only_looks("room_camera", &json!({"action": "game"})));
         assert!(stays_inside("notebook", &json!({"action": "add"})) && !stays_inside("press_keys", &json!({"keys": "next_tab"})) && !stays_inside("monitor_brightness", &json!({"level": 40})));
     }
 }

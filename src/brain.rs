@@ -1113,6 +1113,20 @@ impl Brain {
         if his_turn && !answers {
             crate::corrections::began(&text);
         }
+        // "Toggle mute", "if I'm unmuted, mute, if I'm muted, unmute": the order that how things
+        // stand picks is what Sir said, from here on (`toggles`).
+        let picks = his_turn && !answers && at_hand.is_none() && self.inner.tools.stark.macros.match_trigger(&text).is_none() && crate::protocols::his_phrase(&text).is_none();
+        let (text, at_hand) = match if picks { crate::toggles::settled(&self.inner.tools, &text).await } else { None } {
+            Some(Ok(order)) => {
+                info!("[NLU] '{text}': as things stand, '{order}'");
+                match crate::toggles::his_ears(&order) {
+                    Some(line) => (text, Some(Intent::Answer(line))),
+                    None => (order, at_hand),
+                }
+            }
+            Some(Err(line)) => (text, Some(Intent::Answer(line))),
+            None => (text, at_hand),
+        };
         // "Did you mean: create a protocol called 'no think', Sir?" (`ask_first`): yes carries
         // the call out, no drops it. Anything else dropped it just now, and is this turn's
         // order as it stands.
@@ -1513,6 +1527,9 @@ impl Brain {
             None
         } else if let Some(intent) = self.answer_to_offer(&text).await {
             Some(intent)
+        } else if let Some(told) = (sir && !dry).then(|| crate::facts::first(&text, &self.inner.tools.memory)).flatten() {
+            self.inner.tools.focus.clear_offer();
+            Some(told)
         } else if let Some(route) = self.offered_route(&text).await.or_else(|| crate::features::route_text(&text)).or_else(|| integration_router::route_text(&text))
             // (Whatever else the words are comes first: "when is Easter?".)
             .or_else(|| self.inner.tools.pim.asked_by_name(&text).filter(|_| intents::parse(&text).is_none()))
@@ -1553,7 +1570,7 @@ impl Brain {
                 .or_else(|| crate::simulation_lab::voice_adjust(&stark.simlab, &text).map(|args| Intent::Tool { name: "adjust_simulation", args }))
                 .or_else(|| crate::context_graph::messaging_command(&text, &stark.graph))
                 .or_else(|| intents::parse(&text))
-
+                .or_else(|| (sir && !dry).then(|| crate::facts::read(&text, &self.inner.tools.memory)).flatten())
                 // "What's up? Can you change the interface to red?": the one command among small talk.
                 .or_else(|| intents::parse_sentences(&text))
                 // "Now this opens your settings.": a misheard wake word in front of a HUD command.
@@ -1566,7 +1583,13 @@ impl Brain {
                     info!("[EXAMPLES] '{text}' is an order learnt from Sir: {name} {args}");
                     Some(Intent::Tool { name: crate::ask_first::lasting_name(&name), args })
                 })
-                .or_else(|| idle.filter(|_| !taught()).map(Intent::Answer));
+                .or_else(|| idle.filter(|_| !taught()).map(Intent::Answer))
+                // ("Say good night"; "toggle <what he can't>"; "what's my locker code?", never told.)
+                .or_else(|| (sir && !taught()).then(|| crate::light_talk::said_aloud(&text).map(Intent::Answer).or_else(|| crate::toggles::unknown(&text))).flatten())
+                .or_else(|| {
+                    let account = || crate::accounts::admin(&self.inner.tools.config.read(|c| c.memory_db_path.clone())).map(|account| account.name);
+                    (sir && !dry && !taught()).then(|| crate::facts::unknown(&text, &self.inner.tools.memory, account)).flatten().map(Intent::Answer)
+                });
             // "I want this racket to stop": in words no rule reads, and it can only mean one order.
             let meant = (read.is_none() && !dry && !taught()).then(|| crate::meaning::order(&text)).flatten().and_then(|order| self.as_meant(&text, &order, events));
             match meant {
@@ -1950,8 +1973,9 @@ impl Brain {
         }
         // An order with a delay is the full turn's too: "pause in five minutes" is no pause now.
         // So are his answer to a question that waits, a sentence about what he just did and an
-        // order for another PC ("mute Max's PC" mutes Max's), or his microphone in a call.
-        if before_the_sound(&text).is_some() || crate::later::route(&text).is_some() || crate::ask_first::would_answer(&text) || crate::workshop::would_answer(&text) || crate::did_you_mean::would_answer(&text) || crate::missing::would_answer(&text) || crate::missing::let_go(&text) || crate::just_did::follow_up(&text).is_some() || crate::fleet::command(&text).is_some() || crate::phone_link::command(&text, crate::phone_link::app_turn()).is_some() {
+        // order for another PC ("mute Max's PC" mutes Max's), or his microphone in a call, or one that
+        // looks first ("mute if music is playing").
+        if before_the_sound(&text).is_some() || crate::toggles::choice(&text).is_some() || crate::later::route(&text).is_some() || crate::ask_first::would_answer(&text) || crate::workshop::would_answer(&text) || crate::did_you_mean::would_answer(&text) || crate::missing::would_answer(&text) || crate::missing::let_go(&text) || crate::just_did::follow_up(&text).is_some() || crate::fleet::command(&text).is_some() || crate::phone_link::command(&text, crate::phone_link::app_turn()).is_some() {
             return false;
         }
         let routed = crate::intent_engine::route(&text, &ctx);
@@ -2633,7 +2657,7 @@ impl Brain {
                 continue;
             }
             // (What he was asked is answered; "Done, Sir." says nothing about the calendar.)
-            let line = if matches!(*name, crate::youtube::TOOL | crate::situations::TOOL) || outcome.success && crate::hyper_cortex::is_read_only(name, args) && (outcome.output.contains("\nSpoken: ") || crate::location_engine::is_tool(name)) {
+            let line = if matches!(*name, crate::youtube::TOOL | crate::situations::TOOL) || outcome.success && (*name == crate::kit_quick::TOOL || crate::hyper_cortex::is_read_only(name, args)) && (outcome.output.contains("\nSpoken: ") || crate::location_engine::is_tool(name)) {
                 Some(self.read_verbatim(name, &outcome.output).1)
             } else {
                 self.acknowledge(name, args, &outcome)
@@ -2918,6 +2942,8 @@ impl Brain {
                     _ => format!("Right away, Sir. Your PC stats are live in a new window{on}."),
                 })
             }
+            "remember_fact" => crate::facts::noted(args, out),
+            "delete_memory" => Some("Consider it forgotten, Sir.".into()),
             "update_native_window" => Some(if args.get("add_content").is_some() {
                 "Done, Sir. It's in the window now.".into()
             } else if args.get("monitor").is_some() {
@@ -4550,6 +4576,10 @@ fn fast_before_the_parser(text: &str) -> Option<Fast> {
     if let Some(args) = crate::later::route(text) {
         return tool(crate::later::TOOL, args);
     }
+    // "Toggle mute", "if I'm unmuted, mute, if I'm muted, unmute": how things stand picks the order.
+    if let Some(args) = crate::toggles::command(text) {
+        return tool(crate::states::TOOL, args);
+    }
     // The phone ("call Max on my phone", "flashlight on" said into the phone app): before every
     // router that would carry it out on this PC.
     if let Some((name, args)) = crate::phone_link::command(text, crate::phone_link::app_turn()) {
@@ -5331,7 +5361,7 @@ fn visible_change(tool: &str, args: &Value, output: &str) -> Option<VisibleChang
             && !output.starts_with("Started ") && !output.contains(" installed here."),
         "open_website" => args["target_or_query"].as_str().is_none_or(str::is_empty),
         "configure_interface" => args.as_object().is_some_and(|o| o.len() == 1 && o.keys().any(|key| matches!(key.as_str(),
-            "mixer_view" | "feature_lab" | "theme_studio" | "core_view" | "text_console" | "open_settings"))),
+            "mixer_view" | "feature_lab" | "theme_studio" | "core_view" | "text_console" | "history" | "open_settings"))),
         "window_management" | "arrange_jai_window" => matches!(action, "minimize" | "maximize" | "restore" | "snap_left" | "snap_right" | "resize" | "move"),
         _ => false,
     };

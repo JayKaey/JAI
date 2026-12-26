@@ -260,6 +260,13 @@ pub async fn find(query: &str) -> String {
     }
 }
 
+/// Whether the setting an order sets (`run`'s arguments) stands as the order would have it.
+pub async fn stands(args: &Value) -> Result<bool, String> {
+    let r = here(args["id"].as_str().unwrap_or(""))?;
+    let now = read(r).await?;
+    Ok(shown(r, &now) == shown(r, &value_for(r, &args["value"], &now)?))
+}
+
 /// Sets a setting found with `find` (`value`: one of its words, a number, "+" or "-").
 pub async fn set(id: &str, value: &Value) -> Result<String, String> {
     set_as(id, value, false).await

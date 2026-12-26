@@ -224,6 +224,14 @@ pub fn find_windows(target: &WindowTarget) -> Result<Vec<crate::win32::WindowInf
     Ok(chosen)
 }
 
+/// Whether a window of this program stands on the screen (one that is minimised does not).
+#[cfg(windows)]
+pub async fn shown(program: &str) -> bool {
+    let target = WindowTarget::Named(program.to_string());
+    let seen = move || find_windows(&target).is_ok_and(|all| all.iter().any(|w| crate::win32::window_state(w.hwnd).is_some_and(|(_, _, minimised)| !minimised)));
+    crate::win32::call(seen).await.unwrap_or(false)
+}
+
 /// What JAI says when no window is what `target` means.
 fn none_open(target: &WindowTarget) -> String {
     match target {
@@ -308,6 +316,14 @@ fn capitalize(s: &str) -> String {
 
 #[cfg(not(windows))]
 pub use linux::{kde_front, kde_windows, to_front};
+
+/// Whether a window of this program stands on the screen (one that is minimised does not).
+#[cfg(not(windows))]
+pub async fn shown(program: &str) -> bool {
+    let target = WindowTarget::Named(program.to_string());
+    let seen = move || kde_windows(&target).is_ok_and(|all| all.iter().any(|w| !w.is(crate::plasma::state::MINIMIZED)));
+    tokio::task::spawn_blocking(seen).await.unwrap_or(false)
+}
 
 #[cfg(not(windows))]
 mod linux {

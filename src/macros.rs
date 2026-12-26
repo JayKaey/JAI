@@ -33,6 +33,10 @@ fn normalize(s: &str) -> String {
 
 /// "open X, then start Y and play Z" → the separate steps.
 pub fn split_steps(text: &str) -> Vec<String> {
+    // ("If I'm muted, unmute, otherwise mute" is one step.)
+    if crate::toggles::choice(text).is_some() {
+        return vec![text.trim().to_string()];
+    }
     let mut out = Vec::new();
     let mut s = text.replace('\n', ";");
     for sep in [" and then ", ", then ", " then ", " danach ", ", dann ", " und dann ", " dann "] {

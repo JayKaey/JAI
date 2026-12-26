@@ -10,7 +10,7 @@ use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
 use tracing::{info, warn};
 
@@ -894,6 +894,13 @@ struct Inner {
     /// What his last order cancelled or moved, as it was (and the words of those for when he is
     /// back): "undo that" brings it back.
     before: Mutex<(Vec<Reminder>, Vec<String>)>,
+    /// The one he has just set, moved or reminded Sir of: "that reminder".
+    told: Mutex<Option<(i64, Instant)>>,
+}
+
+/// "Delete that reminder", "lösche diese Erinnerung".
+fn points(target: &str) -> bool {
+    matches!(target.trim().to_lowercase().as_str(), "that" | "this" | "it" | "that one" | "this one" | "diese" | "den" | "die")
 }
 
 #[derive(Clone)]
@@ -934,7 +941,7 @@ impl ReminderStore {
         let (alerts, _) = broadcast::channel(16);
         let next = items.iter().map(|r| r.id).max().unwrap_or(0) + 1;
         Self {
-            inner: Arc::new(Inner { conn: conn.map(Mutex::new), items: RwLock::new(items), alerts, widgets, next_id: Mutex::new(next), before: Mutex::default() }),
+            inner: Arc::new(Inner { conn: conn.map(Mutex::new), items: RwLock::new(items), alerts, widgets, next_id: Mutex::new(next), before: Mutex::default(), told: Mutex::default() }),
         }
     }
 
@@ -1033,7 +1040,12 @@ impl ReminderStore {
         items
     }
 
-    /// By id, "all", "last"/"next", or words of the text (or, for a repeating one, its days).
+    fn told_of(&self, id: i64) {
+        *self.inner.told.lock().unwrap_or_else(|e| e.into_inner()) = Some((id, Instant::now()));
+    }
+
+    /// By id, "all", "last"/"next", "that" (the one just told of, or the only one), or words of the
+    /// text (or, for a repeating one, its days).
     fn meant(&self, target: &str) -> Vec<Reminder> {
         let items = self.list();
         let t = target.trim().to_lowercase();
@@ -1041,7 +1053,11 @@ impl ReminderStore {
             items
         } else if t == "next" || t == "first" {
             items.into_iter().take(1).collect()
-        } else if t == "last" || t == "latest" {
+        } else if points(&t) {
+            let told = self.inner.told.lock().unwrap_or_else(|e| e.into_inner()).filter(|(_, at)| at.elapsed() < Duration::from_secs(1800));
+            let only = items.len() == 1;
+            items.into_iter().filter(|r| told.map_or(only, |(id, _)| r.id == id)).collect()
+        } else if matches!(t.as_str(), "last" | "latest") {
             items.into_iter().max_by_key(|r| r.id).into_iter().collect()
         } else if let Ok(id) = t.trim_start_matches('#').parse::<i64>() {
             items.into_iter().filter(|r| r.id == id).collect()
@@ -1093,6 +1109,7 @@ impl ReminderStore {
         let due = next_of(repeat, now).filter(|_| repeat != 0).unwrap_or(due);
         let when = if repeat == 0 { spoken_when(due, now) } else { format!("{} at {}", repeats(repeat), due.format("%H:%M")) };
         self.reschedule(r.id, due.timestamp_millis(), repeat);
+        self.told_of(r.id);
         *self.inner.before.lock().unwrap_or_else(|e| e.into_inner()) = (vec![r.clone()], Vec::new());
         info!("[REMIND] #{} '{}' moved to {}", r.id, r.text, due.format("%Y-%m-%d %H:%M"));
         Ok(format!("Reminder #{} moved to {when}: {}\nSpoken: Very good, Sir. I'll remind you {when} instead.", r.id, r.text))
@@ -1144,6 +1161,7 @@ impl ReminderStore {
                         }
                     }
                     for r in due {
+                        store.told_of(r.id);
                         let missed = r.due_ms < started.timestamp_millis() - 60_000;
                         let what = addressed_to_sir(r.text.trim_end_matches('.'));
                         let message = if missed {
@@ -1192,9 +1210,11 @@ impl ReminderStore {
                 // "repeat": it goes off at `due`'s time of day on those days, or on its date.
                 if let Some(code) = code_of(&args["repeat"], due) {
                     let r = self.add_repeating(text, next_of(code, now).unwrap_or(due), code);
+                    self.told_of(r.id);
                     return Ok(format!("Reminder #{} set {} at {}: {}", r.id, repeats(code), due.format("%H:%M"), r.text));
                 }
                 let r = self.add(text, due);
+                self.told_of(r.id);
                 Ok(format!("Reminder #{} set {} (in {}): {}", r.id, spoken_when(due, now), spoken_in(due, now), r.text))
             }
             // "Remind me to call Max when I'm back": said once he is back (`due_when_back`).
@@ -1212,6 +1232,9 @@ impl ReminderStore {
                 let back = if args.get("day").is_some() || action == "next" { Vec::new() } else { back_list() };
                 if items.is_empty() && back.is_empty() {
                     return Ok("No reminders are pending.".into());
+                }
+                if let [only] = items.as_slice() {
+                    self.told_of(only.id);
                 }
                 Ok(items
                     .iter()
@@ -1253,7 +1276,14 @@ impl ReminderStore {
                         removed.push(text);
                     }
                 }
-                if removed.is_empty() {
+                if removed.is_empty() && points(target) {
+                    let texts: Vec<String> = self.list().into_iter().take(4).map(|r| r.text).collect();
+                    if texts.is_empty() || self.inner.told.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|(_, at)| at.elapsed() < Duration::from_secs(1800)) {
+                        return Ok("It is gone already.\nSpoken: That one is gone already, Sir.".into());
+                    }
+                    let which = format!("Which one, Sir: {}?", texts.join("; "));
+                    crate::missing::run(&json!({ "question": which, "orders": ["cancel the reminder about {}", "delete the {} reminder"], "tool": "reminders" }))
+                } else if removed.is_empty() {
                     Err(format!("No reminder matches '{target}'."))
                 } else {
                     Ok(format!("Cancelled {} reminder(s): {}", removed.len(), removed.join("; ")))
@@ -1650,6 +1680,7 @@ mod tests {
         store.tool(&json!({"action": "set", "text": "put the bins out", "at": "18:00", "repeat": "monday"})).unwrap();
         assert!(store.tool(&json!({"action": "move", "id": "bins", "at": "Tuesday"})).unwrap().contains("every Tuesday at 18:00"));
         // Cancelled by mistake.
+        assert_eq!(store.meant("that").first().map(|r| r.id), store.list().iter().map(|r| r.id).max(), "the one he set last");
         assert_eq!(store.cancel("all").len(), 3);
         store.tool(&json!({"action": "bring_back"})).unwrap();
         let mut back: Vec<_> = store.list().into_iter().map(|r| (r.text, r.repeat != 0)).collect();
@@ -1687,6 +1718,24 @@ mod tests {
         let said = tokio::time::timeout(Duration::from_secs(3), heard.recv()).await.unwrap().unwrap();
         assert!(said.contains("while I was offline") && said.contains("feed the cat"), "{said}");
         assert!(store.list().is_empty());
+    }
+
+    #[test]
+    fn that_reminder_is_the_one_he_has_just_told_of() {
+        let store = ReminderStore::in_memory();
+        let cancel = || store.tool(&json!({ "action": "cancel", "id": "that" })).unwrap();
+        let hour = Local::now() + ChronoDuration::hours(1);
+        store.add("feed the cat", hour);
+        assert!(cancel().contains("feed the cat"), "the only one");
+        assert!(cancel().contains("gone already"));
+        let first = store.add("water the plants", hour);
+        store.add("call Max", hour + ChronoDuration::hours(1));
+        assert!(cancel().contains("Which one"), "two, and none was told of");
+        assert_eq!(store.list().len(), 2);
+        store.told_of(first.id);
+        assert!(cancel().contains("water the plants"), "not the one set last");
+        assert!(cancel().contains("gone already"), "and the other one stays");
+        assert_eq!(store.list().len(), 1);
     }
 
     #[test]

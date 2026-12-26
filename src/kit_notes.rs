@@ -212,6 +212,13 @@ static WHERE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static WHERE_IS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:where\s+(?:is|are|s)|wheres|wo\s+(?:ist|sind|liegt|liegen))\s+(?:my|mein|meine)\s+(?P<a>.+)$"));
 
+/// "Where is my bike?", of a thing whose place he told: that place, unless the camera has seen it since.
+pub fn kept_where(s: &str) -> Option<Value> {
+    let asked = place_command(s).filter(|a| a["action"] == "where")?;
+    let (_, at) = kept_place(asked["thing"].as_str()?)?;
+    (!crate::room_camera::seen_since(s, &at)).then_some(asked)
+}
+
 /// The thing as it is kept: without a plural "s" a question may drop or add.
 fn thing_key(thing: &str) -> String {
     let thing = thing.trim().to_lowercase();
@@ -224,6 +231,16 @@ fn kept_place(thing: &str) -> Option<(Value, String)> {
     let kept = crate::kit::list(PLACE);
     let like = |k: &str| k.contains(&key) || key.contains(k);
     kept.iter().rev().find(|(k, _, _)| *k == key).or_else(|| kept.iter().rev().find(|(k, _, _)| like(k))).map(|(_, v, at)| (v.clone(), at.clone()))
+}
+
+/// Every thing he told the place of, with his words for it ("your keys are in the kitchen").
+pub fn kept_places() -> Vec<(String, String)> {
+    crate::kit::list(PLACE).into_iter().filter_map(|(thing, v, _)| Some((thing, v["said"].as_str()?.to_string()))).collect()
+}
+
+/// "Where did I put the spare key", of a thing that has no place here.
+pub fn nowhere_kept(s: &str) -> bool {
+    WHERE.captures(s.trim_end_matches(['?', '.', '!'])).and_then(|c| c.name("a").or(c.name("b"))).is_some_and(|thing| kept_place(thing.as_str().trim()).is_none())
 }
 
 /// "My keys are in the top drawer", "I put the charger behind the TV", "ich habe den Schlüssel
@@ -284,6 +301,11 @@ pub fn place(args: &Value) -> Result<String, String> {
         let said = args["said"].as_str().unwrap_or(thing);
         crate::kit::put(PLACE, &thing_key(thing), &json!({"said": said}))?;
         return Ok(say(format!("Kept: {said}."), if args["german"] == true { "Gemerkt, Sir." } else { "Noted, Sir." }));
+    }
+    if args["action"] == "forget" {
+        let (key, said) = kept_places().into_iter().find(|(key, _)| *key == thing_key(thing)).ok_or("You haven't told me where that is, Sir.")?;
+        crate::kit::remove(PLACE, &key);
+        return Ok(say(format!("Forgotten: {said}."), "Forgotten, Sir."));
     }
     match kept_place(thing) {
         Some((v, at)) => {
@@ -1289,7 +1311,7 @@ pub async fn wrote(tools: &crate::tools::ToolContext, m: &crate::whatsapp_client
     let orders: Vec<String> = rules().into_iter().filter(|(_, when, _)| from(when)).map(|(_, _, then)| then).collect();
     // (None that waits for words of his: he does not know of the message yet.)
     let protocols: Vec<crate::protocols::Protocol> = tools.protocols.list().into_iter().filter(|p| !crate::conditions::waits_for_words(p) && p.when.iter().any(|line| when_of(line).is_some_and(|when| from(&when)))).collect();
-    let (orders, protocols) = crate::conditions::due(orders, protocols, crate::room_camera::reading()).await;
+    let (orders, protocols) = crate::conditions::due(Some(tools), orders, protocols, crate::room_camera::reading()).await;
     if orders.is_empty() && protocols.is_empty() {
         return false;
     }
@@ -1361,7 +1383,7 @@ async fn set_off(tools: &crate::tools::ToolContext, when: &When) -> bool {
         When::Sees(crate::room_camera::Event::Leave(wearing)) => crate::room_camera::Reading { present: Some(false), wearing: *wearing, standing: None },
         _ => crate::room_camera::reading(),
     };
-    let (orders, protocols) = crate::conditions::due(orders, protocols, view).await;
+    let (orders, protocols) = crate::conditions::due(Some(tools), orders, protocols, view).await;
     let any = !orders.is_empty() || !protocols.is_empty();
     let words = when.words();
     for then in orders {

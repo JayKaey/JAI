@@ -180,7 +180,7 @@ pub fn way_back(tool: &str, args: &Value, said: &str, before: &Snapshot, after: 
     // What the window shows but the settings do not hold.
     if tool == "configure_interface" {
         // (And the requests of the moment: tonight's night mode, subtitles, lyrics, guests.)
-        for key in ["core_view", "feature_lab", "theme_studio", "mixer_view", "text_console", "night_now", "subtitles", "lyrics", "voice_guest"] {
+        for key in ["core_view", "feature_lab", "theme_studio", "mixer_view", "text_console", "history", "night_now", "subtitles", "lyrics", "voice_guest"] {
             if let Some(on) = args.get(key).and_then(Value::as_bool) {
                 step.calls.push(("configure_interface", json!({ key: !on })));
                 if step.done.is_empty() {
@@ -295,7 +295,13 @@ pub fn way_back(tool: &str, args: &Value, said: &str, before: &Snapshot, after: 
             }
         }
         // A fact he stored or corrected (2026-11-08: "Call me Earth." became the user_title).
-        ("remember_fact", _) => {
+        ("put_away", "forget") => {
+            if let Some(place) = said.strip_prefix("Forgotten: ").and_then(|rest| rest.lines().next()) {
+                step.calls.push(("put_away", json!({ "action": "put", "thing": args["thing"], "said": place.trim_end_matches('.') })));
+                step.done = "I know where it is again";
+            }
+        }
+        ("remember_fact" | "delete_memory", _) => {
             if let Some(call) = memory_way_back(said) {
                 step.calls.push(call);
                 step.done = "your memory is as it was";
@@ -306,13 +312,19 @@ pub fn way_back(tool: &str, args: &Value, said: &str, before: &Snapshot, after: 
     step.takes_something_back().then_some(step)
 }
 
-/// The call that takes a `remember_fact` result back: a new fact is deleted, a corrected one gets
-/// its old value (and kind) again. None for anything else ("Kept memory …" changed nothing).
+/// The call that takes a change of his memory back: a new fact is deleted, a corrected one gets its
+/// old value (and kind) again, a forgotten one is known again. None for anything else ("Kept memory
+/// …" changed nothing).
 fn memory_way_back(said: &str) -> Option<(&'static str, Value)> {
     let line = said.lines().next()?.trim();
     if let Some(rest) = line.strip_prefix("Stored memory '") {
         let key = rest.split('\'').next().filter(|k| !k.is_empty())?;
         return Some(("delete_memory", json!({ "id_or_key": key })));
+    }
+    if let Some((key, rest)) = line.strip_prefix("Deleted memory '").and_then(|rest| rest.split_once("' [")) {
+        let (kind, value) = rest.split_once("]: ")?;
+        let (category, importance) = kind.split_once(", ")?;
+        return Some(("remember_fact", json!({ "key": key, "value": value, "category": category, "importance": importance.parse::<i64>().ok()?, "restore": true })));
     }
     let rest = line.strip_prefix("Updated memory '")?;
     let (key, rest) = rest.split_once('\'')?;

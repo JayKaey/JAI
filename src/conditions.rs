@@ -38,6 +38,11 @@ pub enum If {
     Weekend(bool),
     Headset(bool),
     Standing(bool),
+    /// In a voice call, or in none.
+    Call(bool),
+    /// Something of his that is switched ("the light is on", "I'm muted"), as he said it: it stands
+    /// as the order `by` would have it, or not (`toggles::state_of`).
+    Stands { what: String, line: String, by: String, yes: bool },
 }
 
 /// The minute of the day in "18 30", "6 pm".
@@ -71,6 +76,7 @@ pub fn if_of(line: &str) -> Option<If> {
     static WEEKEND: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:at |on |am )?(?:the |a )?(?:weekends?|wochenende)$"));
     static OPEN: LazyLock<Regex> = LazyLock::new(|| re(r"^(.+?) (?:is |ist )?(not |isnt |nicht )?(?:open|running|offen|läuft)$"));
     static CLOSED: LazyLock<Regex> = LazyLock::new(|| re(r"^(.+?) (?:is |ist )?(?:closed|geschlossen)$"));
+    static CALL: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:im|i am) (not )?(?:in|on) (?:a|any|the|my) (?:\w+ )?call$|^ich (nicht )?(?:im|in einem) (?:\w+ ?)?(?:call|anruf|gespräch) bin$"));
     let said = crate::ear::words(line).join(" ");
     let s = LEAD.replace(&said, "");
     match s.as_ref() {
@@ -95,6 +101,12 @@ pub fn if_of(line: &str) -> Option<If> {
         let at = clock(&c[2])?;
         return Some(if matches!(&c[1], "after" | "nach") { If::Between(at, 24 * 60) } else { If::Between(0, at) });
     }
+    if let Some(c) = CALL.captures(&s) {
+        return Some(If::Call(c.get(1).or(c.get(2)).is_none()));
+    }
+    if let Some(state) = crate::toggles::state_of(&s) {
+        return Some(state);
+    }
     let program = |app: &str| app.split(' ').count() <= 3 && !matches!(app, "it" | "this" | "that" | "i");
     if let Some(c) = OPEN.captures(&s).filter(|c| program(&c[1])) {
         return Some(If::Open(c[1].to_string(), c.get(2).is_none()));
@@ -118,22 +130,42 @@ impl If {
             If::Weekend(false) => "on weekdays".into(),
             If::Headset(on) => format!("my headset is {}", if *on { "on" } else { "off" }),
             If::Standing(up) => format!("I am {}", if *up { "standing" } else { "sitting" }),
+            If::Call(on) => format!("I am {}in a call", if *on { "" } else { "not " }),
+            If::Stands { line, .. } => line.clone(),
         }
     }
 
-    /// Whether it holds now (his words are waited for: `due`).
-    async fn holds(&self, view: crate::room_camera::Reading) -> bool {
+    /// The other way round ("unless"). None: his words have none.
+    pub fn not(self) -> Option<If> {
+        Some(match self {
+            If::Says(_) => return None,
+            If::Music(on) => If::Music(!on),
+            If::Game(on) => If::Game(!on),
+            If::Open(app, open) => If::Open(app, !open),
+            If::Between(from, to) => If::Between(to, from),
+            If::Weekend(yes) => If::Weekend(!yes),
+            If::Headset(on) => If::Headset(!on),
+            If::Standing(up) => If::Standing(!up),
+            If::Call(on) => If::Call(!on),
+            If::Stands { what, line, by, yes } => If::Stands { what, line, by, yes: !yes },
+        })
+    }
+
+    /// Whether it holds now (his words are waited for: `due`). `ctx`: what reads how things stand.
+    pub(crate) async fn holds(&self, ctx: Option<&crate::tools::ToolContext>, view: crate::room_camera::Reading) -> Result<bool, String> {
         let now = chrono::Local::now();
-        match self {
+        Ok(match self {
             If::Says(_) => true,
             If::Music(on) => crate::music::is_playing().await == *on,
             If::Game(on) => crate::vram_guard::game_now().is_some() == *on,
-            If::Open(app, open) => crate::apps::is_running(app).await == *open,
+            If::Open(app, open) => (crate::own_windows::open(app) || crate::apps::is_running(app).await) == *open,
             If::Between(from, to) => within(now.hour() * 60 + now.minute(), *from, *to),
             If::Weekend(yes) => (now.weekday().num_days_from_monday() >= 5) == *yes,
             If::Headset(on) => view.wearing == Some(*on),
             If::Standing(up) => view.standing == Some(*up),
-        }
+            If::Call(on) => crate::call_mode::in_call() == *on,
+            If::Stands { by, yes, .. } => crate::states::stands(ctx.ok_or("I can't tell how that stands, Sir.")?, by).await? == *yes,
+        })
     }
 }
 
@@ -169,14 +201,14 @@ fn chosen(ready: Vec<Protocol>, said: Option<&str>) -> Vec<Protocol> {
 /// Of what one thing sets off (his rules' orders, his protocols) what runs now. A rule asks for
 /// nothing, so a protocol that asks for something takes its place. Where one waits for words of
 /// his, he has a moment to say them.
-pub async fn due(rules: Vec<String>, protocols: Vec<Protocol>, view: crate::room_camera::Reading) -> (Vec<String>, Vec<Protocol>) {
+pub async fn due(ctx: Option<&crate::tools::ToolContext>, rules: Vec<String>, protocols: Vec<Protocol>, view: crate::room_camera::Reading) -> (Vec<String>, Vec<Protocol>) {
     let since = Instant::now();
     let mut ready = Vec::new();
     for p in protocols {
         let mut holds = true;
         for line in &p.only_if {
             holds = holds && match if_of(line) {
-                Some(condition) => condition.holds(view).await,
+                Some(condition) => condition.holds(ctx, view).await.unwrap_or(false),
                 None => false,
             };
         }
@@ -282,7 +314,7 @@ static AGAIN: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Conditions joined by "and".
-fn conditions(words: &str) -> Option<Vec<String>> {
+pub(crate) fn conditions(words: &str) -> Option<Vec<String>> {
     let split = JOINT.find_iter(words).find_map(|m| Some([conditions(&words[..m.start()])?, conditions(&words[m.end()..])?].concat()));
     split.or_else(|| if_of(words).map(|c| vec![c.line()]))
 }
@@ -314,7 +346,8 @@ fn known(order: &str) -> bool {
 fn steps(piece: &str) -> Vec<Step> {
     static AND: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\s+(?:and\s+then|and|then|und\s+dann|und|dann)\s+"));
     let parts: Vec<&str> = AND.split(piece).collect();
-    let whole = parts.len() == 1 || !parts.iter().all(|part| known(part));
+    // ("Mute me if I'm unmuted and unmute me if I'm muted" is one order.)
+    let whole = parts.len() == 1 || crate::toggles::choice(piece).is_some() || !parts.iter().all(|part| known(part));
     (if whole { vec![piece] } else { parts }).into_iter().filter_map(Step::of_line).collect()
 }
 
@@ -336,6 +369,10 @@ pub fn protocol_of(said: &str) -> Option<Protocol> {
         return None;
     }
     let first = pieces.remove(0);
+    // ("…, if I'm muted, unmute, otherwise mute": one order that looks how things stand.)
+    if let Some((_, order)) = said.split_once(first).map(|(lead, rest)| (lead, rest.trim_start_matches([',', ';', ' ']))).filter(|(_, rest)| crate::toggles::several(rest)) {
+        pieces = vec![order];
+    }
     let alone = pieces.first().is_none_or(|next| AGAIN.is_match(&JOINS.replace(next, "")));
     let ordered = || gaps(first).filter(|(_, tail)| !AND.is_match(tail)).find_map(|(head, tail)| start(head).filter(|_| known(tail)).map(|found| (found, tail)));
     let mut p = match alone.then(ordered).flatten() {

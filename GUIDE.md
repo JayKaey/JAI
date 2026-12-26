@@ -142,6 +142,26 @@ eight-core desktop processor while a game ran beside it: the right tool, or righ
 seventeen; eight of the twelve calls written were right in every argument; two to three and a
 half seconds for a new order, none for a learnt one.
 
+### Orders that look first
+
+"Toggle" looks how a thing stands and does the other: "toggle mute", "toggle party lyrics", "toggle
+the kitchen light", "turn dark mode on or off", "schalte den Ton um". It works with everything he can
+switch and read back: the sound, one program's sound, your own mute in a call and in Discord, his ears,
+lamps and plugs, desktop settings, shuffle and repeat, focus mode, party lyrics, hand control, full
+screen and his windows. Another program is minimised and comes back, he never closes it.
+
+"If" does the same with orders of yours: "if I'm unmuted, mute, if I'm muted, unmute", "if the music is
+playing, pause it, otherwise play it", "turn on the desk lamp unless a game is running", "wenn ich im
+Call bin, mach die Musik leiser, sonst lauter". What may stand behind "if": whatever can be toggled ("the
+light is on", "I'm muted"), music, a game, a call, a program that is open, the time and the day, your
+headset and whether you stand (these two while the camera watches), and several of them joined by "and".
+He looks once, at that moment, and then carries out the one that fits; if none does he says so and leaves
+it. If he can't tell how the thing stands, he says that and does nothing.
+
+"Whenever" stays a rule that waits for something to happen. Both kinds work wherever an order does: said
+or typed, as what a gesture does, as a step of a protocol, and as a command of your own ("when I say
+quiet please, if the music is playing, pause it, otherwise mute").
+
 The model is Qwen3.5 2B in 4 bits (one file of 1.3 GB) on llama.cpp's server, which he starts
 hidden on a port of its own and stops with himself. It runs on the processor alone: about
 2.3 GB of memory, no video memory. `primary_model` in `jai_config.json` names another GGUF
@@ -635,7 +655,8 @@ WhatsApp message ("Mom messages me"), a program starting or closing, a time of d
 PC ("whenever Max plays Minecraft", "whenever Max's PC comes online"), each added with its ADD
 key; "engage the gaming protocol" always works. 02 ONLY IF, all of its lines: words you say right
 after the start ("I say something" is any words), music playing or not, a game running or not, a
-program open or closed, posture, headset state, a time of day, weekdays or the weekend. So one start does different
+program open or closed, a call or none, a switch that is on or off ("party lyrics is on", "I'm muted"),
+posture, headset state, a time of day, weekdays or the weekend. So one start does different
 things: two claps play music, two claps and "party time" open your party. Of the protocols that
 start sets off, the one that asks for most runs in place of the others; after a clap he waits two
 seconds for the words (a message waits for none). Naming a protocol, its phrase and RUN NOW ask
@@ -2161,6 +2182,7 @@ learnt from them, no picture.
 | “Do you see my hand?”, “Why don't my gestures work?” | How well he sees it, how it went when it last steered, or what stands in the way. |
 | “What can you see?” | The people and the things in view. |
 | “Take a photo of me”, “Take a selfie in ten seconds” | You see yourself as in a mirror while he counts down, three seconds if you name none. He keeps the clearest of six pictures in Pictures/JAI and shows it. “Another one” takes the next. |
+| “Let's play rock, paper, scissors”, “another round”, “what's the score?” | He counts aloud, you show your hand on “shoot”, and he says who has won. His own is chosen before he looks at yours. |
 | “When did I leave?”, “How long was I away?”, “How long have I been sitting?” | By the clock. |
 | “Was anyone in my room?”, “What did I show you?”, “What did you see today?” | From what he noted. |
 | “Remember my face”, “Remember this person as Max”, “Forget Max's face” | He tells you from others by name. |
@@ -2848,6 +2870,25 @@ month (right to about a day), and the next full or new moon is worked out to a f
 is counted as six, five or four cycles of ninety minutes plus a quarter of an hour to fall
 asleep; a bedtime with no am or pm is the evening. Days until a date and unit conversions stay
 with the calculator, sunrise and sunset with the sun order. The clipboard is Klipper on KDE.
+
+### What you tell him to remember
+
+| Say | He does |
+|---|---|
+| "Remember that my bike lock code is 4711", "keep in mind that Max is allergic to nuts", "my favourite colour is yellow" | keeps it at once and says it back, so that you hear a word he took wrongly |
+| "What's the code of my bike lock", "what is Max allergic to", "do you know where the spare key is" | the answer, in your own words |
+| "What do you know about Max", "what do you know about me" | what he was told, four things at a time |
+| "Remember that my bike lock code is 4712" | the new one takes the old one's place |
+| "Forget the bike lock code" | it is gone; "undo that" brings it back |
+| "What's my locker code", when you never told him | he says so and makes nothing up |
+
+No model takes part in it (`facts.rs`): he answers only where a kept fact holds every word you ask
+about, and leaves every other question to the rest of him. A birthday, a place you put something and
+a thing you lent go to the lists that already keep them; "where is my bike?" is answered from there,
+unless the camera has seen it since. What only passes ("tomorrow", "next week")
+is no fact but an appointment or a reminder. The facts lie in his database on this PC, in plain text,
+and only you can ask for them, never a friend in a call. German sentences, and longer ones, still
+take the language model a few seconds.
 
 ## Reminders, habits and your day
 

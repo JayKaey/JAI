@@ -294,8 +294,35 @@ fn photo(s: &str) -> Option<Value> {
     Some(args)
 }
 
+/// "Let's play rock, paper, scissors"; "another round" and "what's the score?" right after one.
+fn game(s: &str) -> Option<Value> {
+    static PLAY: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?:hey|ok|okay|come on|so|and|now|please|jai|jay|komm|los|und|jetzt|bitte) )*(?:(?:lets|let s|let us|(?:can|could|shall|will) (?:we|you)|(?:do you |would you |i )?(?:want to|like to|d like to)|id like to|wanna|lass uns|(?:wollen|können|spielen) wir|ich (?:will|möchte)|willst du) )?",
+            r"(?:(?:play|have|start|try|spiel|spiele|a|an|another|one|one more|some|eine|noch eine|mal|round|game|match|runde|of|mit dir|gegen dich|mit mir|gegen mich) )*",
+            r"(?:(?:rock|stone) paper (?:and )?scissors?|paper scissors (?:and )?(?:rock|stone)|scissors paper (?:and )?(?:rock|stone)|schere stein (?:und )?papier|stein schere (?:und )?papier|schnick schnack schnuck|roshambo)",
+            r"(?: (?:with|against) (?:me|you)| (?:mit|gegen) (?:mir|mich|dir|dich)| again| now| please| spielen| jai| jay| bitte)*$"
+        ))
+    });
+    if PLAY.is_match(s) {
+        return Some(json!({ "action": "game" }));
+    }
+    if !super::game::just_played() {
+        return None;
+    }
+    let s = s.trim_end_matches(" please").trim_end_matches(" jai");
+    match s {
+        "another round" | "one more round" | "next round" | "play again" | "lets play again" | "rematch" | "i want a rematch" | "best of three" | "noch eine runde" | "revanche" | "nächste runde" => Some(json!({ "action": "game" })),
+        "whats the score" | "what is the score" | "the score" | "who is winning" | "whos winning" | "whos ahead" | "who is ahead" | "wie stehts" | "wie steht es" => Some(json!({ "action": "game", "score": true })),
+        _ => None,
+    }
+}
+
 /// Orders to watch, to stop, to share the camera, to follow hands and to learn faces.
 fn order(s: &str) -> Option<Value> {
+    if let Some(args) = game(s) {
+        return Some(args);
+    }
     if let Some(args) = photo(s) {
         return Some(args);
     }

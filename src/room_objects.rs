@@ -161,6 +161,11 @@ impl Objects {
         }
     }
 
+    /// When it was last seen, in seconds.
+    pub fn seen(&self, label: &str) -> Option<i64> {
+        self.last.get(label).map(|place| place.time)
+    }
+
     pub fn recall(&self, label: &str) -> String {
         if let Some(p) = self.last.get(label) {
             if let Some(at) = DateTime::<Utc>::from_timestamp(p.time, 0) {

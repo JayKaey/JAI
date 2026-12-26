@@ -211,7 +211,7 @@ pub async fn stop(scope: Scope) -> String {
         return line.clone();
     }
     let going = going().await;
-    if going.speaking {
+    if going.speaking || crate::room_camera::plays_a_round() {
         crate::speech_gate::hush();
     }
     let reading = decide(scope, &going);

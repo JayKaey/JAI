@@ -1046,6 +1046,16 @@ pub fn plain_question(text: &str) -> Option<Value> {
     static HERE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r" (?:(?:in|for|around|near|at) (?:my|this|our) (?:area|town|city|region|neighbou?rhood|place|location|home)|around here|near me|nearby|where i (?:live|am)|at home|over here)\b").expect("here"));
     // (An hour in words is no place: "will it rain at one pm?".)
     let s = HERE.replace_all(&crate::intents::normalize_phrase(&crate::listening_lock::hours_in_figures(text)).replace("out there", "outside"), "").into_owned();
+    // ("Tell me if it rains tomorrow" asks what "will it rain tomorrow?" does.)
+    static TELLS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:(?:can|could|will) you )?(?:tell me|let me know|do you know|check|see|find out) (?:if|whether) ").expect("tells"));
+    const TURNED: [(&str, &str); 14] = [
+        ("it rains ", "will it rain "), ("it snows ", "will it snow "), ("it will be ", "will it be "), ("it will ", "will it "), ("itll ", "will it "), ("it is ", "is it "), ("its ", "is it "),
+        ("there will be ", "will there be "), ("there is ", "is there "), ("theres ", "is there "), ("i need ", "do i need "), ("i should ", "should i "), ("the sun will ", "will the sun "), ("we will ", "will we "),
+    ];
+    let s = match TELLS.find(&s).map(|m| &s[m.end()..]) {
+        Some(what) => TURNED.iter().find_map(|(told, asked)| what.strip_prefix(told).map(|rest| format!("{asked}{rest}")))?,
+        None => s,
+    };
     // (Without a word more it is the PC's.)
     if matches!(s.as_str(), "whats the temperature" | "what is the temperature") {
         return None;
@@ -1768,6 +1778,8 @@ mod tests {
             ("Wie wird das Wetter morgen?", ["weather", "tomorrow", ""]),
             ("Will it rain this evening?", ["rain", "", "evening"]),
             ("Is it going to rain tomorrow afternoon?", ["rain", "tomorrow", "afternoon"]),
+            ("Tell me if it rains tomorrow", ["rain", "tomorrow", ""]),
+            ("Let me know whether it's going to snow tomorrow.", ["snow", "tomorrow", ""]),
             ("Is it going to snow tonight?", ["snow", "today", "tonight"]),
             ("How cold is it outside right now?", ["temperature", "", ""]),
             ("Wie kalt ist es draußen?", ["temperature", "", ""]),

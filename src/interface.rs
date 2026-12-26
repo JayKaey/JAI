@@ -1118,6 +1118,9 @@ pub fn configure(current: &InterfaceSettings, args: &Value) -> Result<Configured
     if let Some(open) = bool_arg(args, "text_console") {
         done.push(format!("text console {}", if open { "open" } else { "closed" }));
     }
+    if let Some(open) = bool_arg(args, "history") {
+        done.push(format!("history {}", if open { "open" } else { "closed" }));
+    }
     if let Some(open) = bool_arg(args, "core_view") {
         done.push(format!("core view {}", if open { "open" } else { "closed" }));
     }
@@ -1318,6 +1321,9 @@ pub fn spoken_ack(args: &Value, now: &InterfaceSettings) -> String {
     }
     if let Some(open) = flag("text_console") {
         return if open { "The text console is open, Sir." } else { "Console closed, Sir." }.into();
+    }
+    if let Some(open) = flag("history") {
+        return if open { "Our conversation so far, Sir." } else { "History closed, Sir." }.into();
     }
     if flag("reset") == Some(true) {
         return "Very good, Sir. The interface is back to its factory look.".into();
@@ -1798,6 +1804,7 @@ pub fn tool_definition() -> Value {
             "core_kind": {"type": "string", "enum": ["mind", "brain", "files", "rings"], "description": "What the core view shows ('show me your brain')."},
             "core_spin": {"type": "string", "enum": ["faster", "slower", "stop"]},
             "text_console": {"type": "boolean", "description": "The slide-out text console."},
+            "history": {"type": "boolean", "description": "The history: the conversation so far and the saved reports."},
             "frameless": {"type": "boolean", "description": "true hides the title bar."},
             "animations": {"type": "boolean"},
             "display_finish": {"type": "boolean", "description": "scan lines and film grain over the HUD"},
@@ -1824,7 +1831,7 @@ mod tests {
     #[test]
     fn a_window_opened_is_said_to_be_open_and_nothing_more() {
         let now = InterfaceSettings::default();
-        for key in ["open_settings", "core_view", "feature_lab", "theme_studio", "mixer_view", "text_console", "show_board", "background_window", "protocol_window", "hotkeys_window", "settings_panel", "desk_clock"] {
+        for key in ["open_settings", "core_view", "feature_lab", "theme_studio", "mixer_view", "text_console", "history", "show_board", "background_window", "protocol_window", "hotkeys_window", "settings_panel", "desk_clock"] {
             let line = spoken_ack(&json!({ key: true }), &now);
             assert!(line.ends_with(", Sir.") && !line.contains(". "), "{key}: {line}");
         }

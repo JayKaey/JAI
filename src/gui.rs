@@ -508,6 +508,18 @@ pub fn set_text_console(open: bool) {
     request_repaint();
 }
 
+/// "Open the history": 1 = open, 2 = close, on the HUD's next frame.
+static HISTORY_REQUEST: AtomicU8 = AtomicU8::new(0);
+
+/// Opens the conversation so far with the saved reports, or closes it.
+pub fn show_history(open: bool) {
+    HISTORY_REQUEST.store(if open { 1 } else { 2 }, Ordering::Release);
+    if open {
+        show();
+    }
+    request_repaint();
+}
+
 /// His windows on call (Sir's key for it, "show your windows"): every window of his comes in
 /// front of the other programs' windows, in their own order, and none takes the keyboard. How
 /// many there are. (The board itself and the corner orb are not among them.)
@@ -5477,6 +5489,9 @@ impl HudApp {
             self.find_open = true;
             self.find_bar(ctx);
         }
+        if let request @ (1 | 2) = HISTORY_REQUEST.swap(0, Ordering::AcqRel) {
+            self.open_history(request == 1);
+        }
         if self.history_open {
             self.history_overlay(ctx, m);
         }
@@ -5709,13 +5724,7 @@ impl HudApp {
             Some("features") => features_view::toggle(),
             Some("changes") => crate::changes::toggle(),
             Some("reboot") if !rebooting => crate::llm_reboot::reboot_from_button(&self.rt),
-            Some("history") => {
-                self.history_open = !self.history_open;
-                if self.history_open {
-                    let db = self.app.config().read(|c| c.memory_db_path.clone());
-                    self.history_reports = crate::hud_board::list_reports(&db, 12);
-                }
-            }
+            Some("history") => self.open_history(!self.history_open),
             Some("view") => ui.memory_mut(|mem| mem.toggle_popup(view_id)),
             Some("clear") => {
                 // Silent: the blocks collapse and the emblem folds home (no speech, no flush).
@@ -6515,6 +6524,14 @@ impl HudApp {
         // 2026-11-12: a widget in the column under a block that opened in the same corner.)
         self.system_column_rect = Some(column.response.rect);
         true
+    }
+
+    fn open_history(&mut self, open: bool) {
+        self.history_open = open;
+        if open {
+            let db = self.app.config().read(|c| c.memory_db_path.clone());
+            self.history_reports = crate::hud_board::list_reports(&db, 12);
+        }
     }
 
     /// `[ HISTORY ]`: saved reports (click to put one on the board) and the conversation.

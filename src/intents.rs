@@ -3856,6 +3856,10 @@ static HUD_RESET: LazyLock<Regex> = LazyLock::new(|| {
 static HUD_CONSOLE: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(open|show|bring up|pull up|pop up|open up|close|hide|shut)\s+(?:me\s+)?(?:(?:in|up)\s+)?(?:(?:the|your|my|a)\s+)?(?:text\s+(?:interface|console|input|field|box|chat|window)|(?:command\s+)?console|chat\s+(?:box|console))$|^(öffne|oeffne|zeig|zeige|schließ|schließe|schliess|schliesse)\s+(?:mir\s+)?(?:die\s+|deine\s+)?(?:text\s?konsole|konsole|texteingabe|textfeld)$|^(?:text\s?konsole|konsole|textfeld)\s+(öffnen|oeffnen|zeigen|schließen|schliessen)$")
 });
+/// "Open the history", "show me our conversation", "zeig mir den Verlauf": what was said, and the reports.
+static HUD_HISTORY: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:open(?: up)?|show|bring up|pull up|display)\s+(?:me\s+)?(?:(?:(?:the|your|our)\s+)?(?:chat\s+|talk\s+|conversation\s+)?history|(?:our|the)\s+(?:last\s+)?(?:conversation|chat)(?:\s+so\s+far)?)$|^(?:öffne|oeffne|zeig|zeige)\s+(?:mir\s+)?(?:den|unseren|deinen)\s+(?:chat|gesprächs)?verlauf$")
+});
 /// "Show me your core", "open your core", "hide core", "core view", "Zeig mir deinen Kern" /
 /// "close your core" (Whisper's "close your car" is repaired to this by `typos::core_homophones`).
 static HUD_CORE: LazyLock<Regex> = LazyLock::new(|| {
@@ -4113,6 +4117,9 @@ fn interface_command(s: &str) -> Option<Value> {
         let verb = capture(&c)?;
         let close = ["close", "hide", "shut", "schließ", "schliess"].iter().any(|v| verb.starts_with(v));
         return Some(json!({ "text_console": !close }));
+    }
+    if HUD_HISTORY.is_match(s) {
+        return Some(json!({ "history": true }));
     }
     // "Show me the simpler version of your core": his files as points (Sir, 2026-11-26).
     if let Some(kind) = HUD_CORE_KIND.captures(s).or_else(|| HUD_BRAIN.captures(s)).and_then(|c| c.iter().skip(1).flatten().next()).and_then(|w| crate::holo_mind::CoreKind::of_word(w.as_str())) {
@@ -8202,6 +8209,9 @@ mod tests {
     #[test]
     fn text_console_and_windowed_mode_by_voice() {
         let open = Some(("configure_interface", json!({"text_console": true})));
+        for said in ["Open the history", "show me our conversation", "Show me the chat history.", "Zeig mir den Verlauf"] {
+            assert_eq!(tool(said), Some(("configure_interface", json!({"history": true}))), "{said}");
+        }
         let close = Some(("configure_interface", json!({"text_console": false})));
         for text in ["Open text interface", "JAI, open the text interface.", "Show the text console", "Pop up the text field", "Textkonsole öffnen"] {
             assert_eq!(tool(text), open, "{text}");

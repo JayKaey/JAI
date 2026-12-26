@@ -63,6 +63,11 @@ pub fn hush() {
     HUSHED.store(Local::now().timestamp(), Ordering::Release);
 }
 
+/// When that was last: what goes on by itself sees by it that it shall not.
+pub fn hushed_at() -> i64 {
+    HUSHED.load(Ordering::Acquire)
+}
+
 /// Whether he said what he had held within the last minute.
 pub fn just_told() -> bool {
     Local::now().timestamp() - TOLD.load(Ordering::Acquire) < 60

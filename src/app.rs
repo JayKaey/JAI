@@ -1647,7 +1647,10 @@ impl Jai {
         let app = self.clone();
         tokio::spawn(async move {
             info!("[MACRO] Running '{name}' ({} steps{})", steps.len(), if quiet { ", quietly" } else { "" });
-            app.wait_idle(Duration::from_secs(30)).await;
+            // (A gesture's order runs at once where he is doing nothing.)
+            if app.busy() {
+                app.wait_idle(Duration::from_secs(30)).await;
+            }
             for (i, step) in steps.iter().enumerate() {
                 info!("[MACRO] '{name}' step {}/{}: {step}", i + 1, steps.len());
                 app.emit(HudEvent::Transcript { text: step.clone(), language: "macro".into(), source: format!("macro {name}"), wake_word: None, stt_ms: 0, audio_ms: 0 });
@@ -2684,6 +2687,10 @@ impl Jai {
         // (A typed slip is the same command; the routes behind this one read it right anyway.)
         let typed = crate::typos::normalize_user_input_typos(text);
         let text = typed.as_str();
+        // ("Mute my mic if music is playing" looks first how things stand.)
+        if crate::toggles::choice(text).is_some() {
+            return Admission::Turn;
+        }
         let ctx = ReflexContext::live();
         if let Some(plan) = crate::compound_planner::plan(text, &ctx).filter(|p| p.privacy.is_some()) {
             return Admission::Compound { privacy: plan.privacy, rest: plan.rest() };
@@ -3631,6 +3638,9 @@ mod tests {
             assert!(matches!(Jai::admit(said), Admission::Privacy(LockCommand::Until(_, 0))), "{said}: {:?}", Jai::admit(said));
         }
         for said in ["How long until you listen again?", "When will you listen again?", "Wann hörst du wieder zu?", "Is my mic off?", "Hör dem Lehrer nicht zu"] {
+            assert_eq!(Jai::admit(said), Admission::Turn, "{said}");
+        }
+        for said in ["mute my mic if music is playing", "toggle my mic", "stop listening unless I'm in a call"] {
             assert_eq!(Jai::admit(said), Admission::Turn, "{said}");
         }
     }
