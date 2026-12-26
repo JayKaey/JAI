@@ -34,6 +34,8 @@ mod remote;
 mod steer;
 #[path = "room_tapo.rs"]
 mod tapo;
+#[path = "room_targets.rs"]
+mod targets;
 #[path = "room_that.rs"]
 mod that;
 #[path = "room_tracks.rs"]
@@ -58,6 +60,7 @@ pub use hands::{Hand, Shape, Sign};
 #[cfg(test)]
 pub use remote::FORESAW;
 pub use remote::{foresees, holds_view, is_new_sign, keep as keep_moves, moves, ring, scaled, screens_known, stays, takes_hold, taught, teach, to_edit, Doing, Edit, Taught};
+pub use targets::{controls_wanted, drawn};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{

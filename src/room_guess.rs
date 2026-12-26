@@ -3,7 +3,7 @@
 //! 2026-12-25: "JAI guesses what i am trying to do or where i am moving a window or what window i
 //! want to move or so that everything is just way smoother and faster".) Where he puts the windows
 //! of a program is remembered, on this PC alone.
-use super::{grip::screens, lock, remote::{moves, scale}, that::Found};
+use super::{grip::screens, lock, remote::{moves, scale}, targets::Clicks, that::Found};
 use crate::{monitors::Monitor, own_windows};
 use eframe::egui::Vec2;
 use serde_json::{json, Value};
@@ -11,12 +11,12 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-fn within([l, t, r, b]: [i32; 4], at: Vec2) -> bool {
+pub(super) fn within([l, t, r, b]: [i32; 4], at: Vec2) -> bool {
     (l as f32..r as f32).contains(&at.x) && (t as f32..b as f32).contains(&at.y)
 }
 
 /// How far a place is from a window or a screen.
-fn off([l, t, r, b]: [i32; 4], at: Vec2) -> f32 {
+pub(super) fn off([l, t, r, b]: [i32; 4], at: Vec2) -> f32 {
     (at - at.clamp(Vec2::new(l as f32, t as f32), Vec2::new((r - 1).max(l) as f32, (b - 1).max(t) as f32))).length()
 }
 
@@ -339,7 +339,7 @@ impl Held {
 const KEPT: &str = "hand_places";
 
 /// Whose place it is: a program's, or one of his own windows'.
-fn name(pane: &Found) -> &str {
+pub(super) fn name(pane: &Found) -> &str {
     if pane.his { &pane.title } else { &pane.program }
 }
 
@@ -437,12 +437,13 @@ pub(super) struct Guess {
     put: Option<(Instant, Found, bool)>,
     /// What he swiped out of the way since the hand took hold, the last one last.
     swept: Vec<Swept>,
+    clicks: Clicks,
 }
 
 impl Guess {
     /// The hand has taken hold of the PC: what stands on the screens stands there of his will.
     pub fn begins(&mut self) {
-        *self = Self::default();
+        *self = Self { clicks: Clicks::read(), ..Self::default() };
         std::thread::spawn(|| super::that::panes().iter().filter(|pane| !pane.stays).for_each(learn));
     }
 
@@ -450,7 +451,13 @@ impl Guess {
     pub fn ends(&mut self) {
         self.keep();
         self.held = None;
+        self.clicks.ends();
         show(None);
+    }
+
+    /// He has clicked there, on the windows as they were when the pointer came.
+    pub fn clicks(&mut self, at: Vec2) {
+        self.clicks.clicked(Instant::now(), at, &self.panes, &screens());
     }
 
     /// It shows where a window goes that he has just let go of.
@@ -498,6 +505,7 @@ impl Guess {
         if !self.flies(now) {
             show(meant.map(|pane| Mark { rect: pane.rect, goes: false }));
         }
+        self.clicks.look(now, Some(at), &self.panes, &screens());
     }
 
     /// The window he takes: the one he has `pointed` at, else the one in use.
@@ -521,6 +529,7 @@ impl Guess {
         let covers = |a: [i32; 4], b: [i32; 4]| a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3];
         let beside: Vec<[i32; 4]> = self.panes.iter().filter(|other| other.handle != pane.handle).map(|other| other.rect).collect();
         let others = beside.iter().enumerate().filter(|(n, rect)| !beside[..*n].iter().any(|above| covers(*above, **rect))).map(|(_, rect)| *rect).collect();
+        self.clicks.look(now, None, &[], &[]);
         self.held = Some(Held { usual: usual(name(&pane)), was: pane.rect, sized: !carry, from, others, way: Way::new(), first: at, ahead: Vec2::ZERO, hand: 0., again, pane: pane.clone() });
         show(None);
         Some(pane)

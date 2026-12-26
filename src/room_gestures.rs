@@ -4,7 +4,7 @@
 //! both. Taking the hand down lets go. Only a state machine over what each look saw: it knows no
 //! camera and no PC, so a test can play it a hand.
 use super::hands::{surest, Hand, Learning, Says, Shape, Sign};
-use eframe::egui::{vec2, Pos2, Vec2};
+use eframe::egui::{vec2, Pos2, Rect, Vec2};
 use serde::{Deserialize, Serialize};
 use std::{cmp::Reverse, sync::Arc};
 
@@ -225,6 +225,8 @@ pub struct Moves {
     pub speed: f32,
     /// A window he lets go of glides to where it was going.
     pub guess: bool,
+    /// What he may be about to click draws the pointer.
+    pub draws: bool,
     /// The signs of his own he has shown him.
     pub shapes: Vec<Shape>,
     /// It knows of the open hand's swipes (`with_swipes`).
@@ -258,6 +260,7 @@ impl Default for Moves {
             ],
             speed: 1.,
             guess: true,
+            draws: true,
             shapes: Vec::new(),
             swipes: true,
         }
@@ -614,6 +617,40 @@ fn way_of(way: &[Vec2]) -> Way {
     Way::Drawn(shape(way))
 }
 
+/// Something he may be about to click: where it is, and from how far off it draws the pointer
+/// (points of the desktop). `sure`: J.A.I. knows all there is to click about there, so a click
+/// beside it is meant for it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Target {
+    pub rect: Rect,
+    pub reach: f32,
+    pub sure: bool,
+}
+
+impl Target {
+    /// Where a pointer goes that is drawn to it from there.
+    fn into(&self, at: Vec2) -> Vec2 {
+        let edge = self.rect.size() / 2.;
+        self.rect.shrink2(edge.min(vec2(6., 6.))).clamp(at.to_pos2()).to_vec2()
+    }
+
+    /// It is the one that stood there a look ago.
+    fn is(&self, rect: Rect) -> bool {
+        self.rect.center().distance(rect.center()) < 12.
+    }
+
+    /// What draws a pointer that is there the most. (`left`: he took it away from that.)
+    pub(super) fn nearest(all: &[Self], at: Vec2, left: Option<Rect>) -> Option<&Self> {
+        let far = |target: &Self| target.rect.distance_to_pos(at.to_pos2()) / target.reach.max(1.);
+        let draws = |target: &&Self| far(target) == 0. || far(target) < 1. && !left.is_some_and(|left| target.is(left));
+        all.iter().filter(draws).min_by(|a, b| far(a).total_cmp(&far(b)))
+    }
+}
+
+/// A pointer that stands on something to click is off it once the finger has gone so far, in the
+/// hand's lengths that a slow pointer goes by (`SLOW`).
+const LEAVES: f32 = 0.05;
+
 /// The One Euro filter: calm while the hand is still, close behind it when it is quick (50 ms
 /// at half a hand a second, 17 at two). What is left of its trembling moves nothing.
 #[derive(Default)]
@@ -663,6 +700,12 @@ struct Aimed {
     ended: Option<(u64, Vec2)>,
     /// Where it stood of late.
     past: Vec<(u64, Vec2)>,
+    /// What it stands on, how far the finger has pushed it against its side since, and whether it
+    /// was drawn there and has clicked nothing yet. And what it was taken off.
+    on: Option<(Rect, Vec2, bool)>,
+    left: Option<Rect>,
+    /// What came of drawing it, for the log.
+    drew: Vec<&'static str>,
 }
 
 /// A finger bends for so long before it touches the thumb (milliseconds), and takes the pointer
@@ -687,8 +730,54 @@ impl Aimed {
         (before != Some(to)).then(|| if self.known { Act::Point(to) } else { Act::Move(to - before.unwrap_or(to)) })
     }
 
+    /// The pointer comes to `at`, the finger going `by` at `speed`: where it goes slowly beside
+    /// what he may be about to click it is drawn there, and there it stays until the finger has
+    /// gone so far on that it `leaves`.
+    fn drawn(&mut self, near: &[Target], at: Vec2, by: Vec2, speed: f32, gone: u64, leaves: f32) -> Vec2 {
+        self.left = self.left.filter(|left| left.expand(100.).contains(at.to_pos2()));
+        let on = self.on.take().and_then(|(on, pushed, drawn)| Some((near.iter().find(|target| target.is(on))?.rect, pushed, drawn)));
+        if let Some((on, pushed, drawn)) = on {
+            let stays = on.shrink(1.).clamp(at.to_pos2()).to_vec2();
+            // (One who creeps on in small steps pushes too. Only one who goes back in does not.)
+            let pushed = if at == stays && by != Vec2::ZERO { Vec2::ZERO } else { pushed + at - stays };
+            if speed > 0.7 && at != stays || pushed.length() > leaves {
+                self.left = Some(on);
+                self.drew.extend(drawn.then_some("drawn for nothing"));
+                return stays + pushed;
+            }
+            self.on = Some((on, pushed, drawn));
+            return stays;
+        }
+        let Some(target) = Target::nearest(near, at, self.left).filter(|_| speed < 0.7) else { return at };
+        if target.rect.contains(at.to_pos2()) {
+            self.on = Some((target.rect, Vec2::ZERO, false));
+            return at;
+        }
+        let into = target.into(at) - at;
+        if speed > 0.25 && by.dot(into) < 0. {
+            return at;
+        }
+        let to = at + into * (1. - (-(gone as f32) / 60.).exp()) * ((0.7 - speed) / 0.4).min(1.);
+        if target.rect.contains(to.to_pos2()) {
+            self.on = Some((target.rect, Vec2::ZERO, true));
+            self.drew.push("drawn to a button");
+        }
+        to
+    }
+
+    /// A click beside what he is about to click is meant for it.
+    fn meets(&mut self, near: &[Target]) -> Option<Act> {
+        if let Some((.., drawn)) = &mut self.on {
+            *drawn = false;
+        }
+        let at = self.stands()?;
+        let to = Target::nearest(near, at, self.left).filter(|target| target.sure && !target.rect.contains(at.to_pos2()))?.into(at);
+        self.goes(to, Vec2::ZERO)
+    }
+
     /// Where the pointer goes, if it does. `stands`: it is to stay, whatever the hand does.
-    fn step(&mut self, now: u64, Points { line, to, ahead, hand, known }: Points, stands: bool) -> Option<Act> {
+    /// `near`: what he may be about to click.
+    fn step(&mut self, now: u64, Points { line, to, ahead, hand, known }: Points, stands: bool, near: &[Target]) -> Option<Act> {
         let gone = now.saturating_sub(std::mem::replace(&mut self.seen, now));
         if gone > RESTED {
             self.place = None;
@@ -721,7 +810,11 @@ impl Aimed {
         let goes = if known { along + (place - along) * quick * (1. - (-(gone as f32) / 120.).exp()) } else { along };
         // (What he foresees adds up to nothing: once the finger stops, the pointer is where it
         // would be without.)
-        let ahead = ahead * far;
+        let mut ahead = ahead * far;
+        let goes = self.drawn(near, goes, by, speed, gone, LEAVES * hand * slow);
+        if self.on.is_some() {
+            ahead = Vec2::ZERO;
+        }
         self.past.retain(|(then, _)| now - then <= 500);
         self.past.push((now, goes + ahead));
         self.goes(goes, ahead)
@@ -731,6 +824,8 @@ impl Aimed {
     /// elsewhere.
     fn back(&mut self, then: u64) -> Option<Act> {
         let (_, before) = *self.past.iter().rev().find(|(at, _)| at + BENDS <= then).or(self.past.first())?;
+        // (It was no more than the bending finger that took it off there.)
+        self.left = self.left.filter(|left| !left.contains(before.to_pos2()));
         let went = self.stands().is_some_and(|at| (at - before).length() > 10.);
         if went { self.goes(before, Vec2::ZERO) } else { None }
     }
@@ -1098,6 +1193,8 @@ pub struct Control {
     /// The hand moved the pointer since it took hold.
     pointed: bool,
     aimed: Aimed,
+    /// What he may be about to click, about where the pointer is.
+    pub near: Vec<Target>,
     clicked: Option<(u64, Vec2)>,
     /// After a click the pointer stands until then, unless the hand goes on from there.
     calm: Option<(u64, Vec2)>,
@@ -1111,6 +1208,18 @@ impl Control {
     /// What the PC does along with the hand.
     pub fn does(&self) -> Option<&Deed> {
         self.going.as_ref().map(|going| &self.moves.all[going.which].does)
+    }
+
+    /// Where the pointer stands for him. As long as he knows no screens that is somewhere else
+    /// than on the desktop.
+    pub fn stands(&self) -> Option<Vec2> {
+        self.aimed.stands()
+    }
+
+    /// How often the pointer was drawn to something since he asked last, and how often for
+    /// nothing.
+    pub fn drew(&mut self) -> impl Iterator<Item = &'static str> + '_ {
+        self.aimed.drew.drain(..)
     }
 
     /// Whether both hands do it.
@@ -1361,6 +1470,7 @@ impl Control {
         self.waiting = None;
         let mut deed = self.moves.all[which].does.clone();
         if matches!(deed, Deed::Click | Deed::RightClick) {
+            acts.extend(self.aimed.meets(&self.near));
             if let (Some((_, line)), Some(at)) = (self.aimed.ended.take().filter(|(ended, _)| self.aimed.known && now - ended <= 4000), self.aimed.stands()) {
                 acts.push(Act::Learn { line, at });
             }
@@ -1534,7 +1644,7 @@ impl Control {
         let Some(mut going) = self.going.take() else {
             // (The pointer waits for what a pinch turns out to be, and goes on from there.)
             if let Some(aim) = hand.aim.filter(|_| self.hands[0].shown.is_some_and(pinches)) {
-                self.aimed.step(now, aim, true);
+                self.aimed.step(now, aim, true, &[]);
             }
             return;
         };
@@ -1621,7 +1731,9 @@ impl Control {
             if self.calm.is_some_and(|(until, at)| now >= until || (self.hands[0].at[KNUCKLES] - at).length() > 0.15) {
                 self.calm = None;
             }
-            if let Some(went) = hand.aim.and_then(|aim| self.aimed.step(now, aim, self.calm.is_some() || stands)) {
+            // (What he drags goes where he takes it.)
+            let near = if *does == Deed::Pointer { &self.near[..] } else { &[] };
+            if let Some(went) = hand.aim.and_then(|aim| self.aimed.step(now, aim, self.calm.is_some() || stands, near)) {
                 self.pointed = true;
                 if let Some(aim) = hand.aim.filter(|_| *does == Deed::Window) {
                     acts.push(Act::Carries { ahead: self.aimed.ahead, hand: aim.hand });
@@ -2328,7 +2440,7 @@ mod tests {
                     let place = |look: f32| vec2(900. + 500. * (look / 9. + look * look / 3000.).sin() * (1. - look / 150.).max(0.), 600.);
                     let (to, then) = (place(look as f32), place(look as f32 + 2.7));
                     let ahead = if foresees { then - to } else { Vec2::ZERO };
-                    match aimed.step(1000 + 33 * look, Points { line: Vec2::ZERO, to, ahead, hand: 700., known }, false) {
+                    match aimed.step(1000 + 33 * look, Points { line: Vec2::ZERO, to, ahead, hand: 700., known }, false, &[]) {
                         Some(Act::Point(to)) => at = to,
                         Some(Act::Move(by)) => at += by,
                         _ => {}
@@ -2339,6 +2451,166 @@ mod tests {
                 at
             });
             assert!((ends[0] - ends[1]).length() < 0.5, "{ends:?}");
+        }
+    }
+
+    /// A button of that size there.
+    fn button(x: f32, y: f32, width: f32, height: f32) -> Target {
+        Target { rect: Rect::from_center_size(vec2(x, y).to_pos2(), vec2(width, height)), reach: 60., sure: true }
+    }
+
+    /// Beside a button a pointer that slows down goes there by itself, stays on it while the
+    /// finger trembles or drifts, and leaves it with a finger that goes on. Away from there it is
+    /// not drawn back, and in a quick hand's way lies no button.
+    #[test]
+    fn a_button_draws_the_pointer() {
+        let near = [button(1000., 500., 30., 24.), button(1000., 700., 200., 30.)];
+        let inside = |n: usize, at: Vec2| near[n].rect.contains(at.to_pos2());
+        let mut aimed = Aimed::default();
+        let mut now = 1000;
+        let mut goes = |aimed: &mut Aimed, to: Vec2| {
+            now += 33;
+            aimed.step(now, Points { line: Vec2::ZERO, to, ahead: Vec2::ZERO, hand: 750., known: true }, false, &near);
+            aimed.stands().unwrap()
+        };
+        // (It comes to rest 25 points beside it.)
+        let there = vec2(1040., 510.);
+        let ends = (0..30).map(|n| goes(&mut aimed, there - vec2(600., 0.) * (1. - n as f32 / 12.).max(0.).powi(2))).collect::<Vec<_>>();
+        assert!(ends.iter().skip(20).all(|at| inside(0, *at)), "{ends:?}");
+        // It trembles, and drifts a little.
+        for n in 0..60 {
+            let at = goes(&mut aimed, there + vec2((n as f32 * 1.7).sin(), (n as f32 * 2.3).cos()) * 6. + vec2(0., n as f32 * 0.4));
+            assert!(inside(0, at), "{n}: {at:?}");
+        }
+        // It goes on, slowly: off it, and not back again though it stands beside it.
+        let on = there + vec2(120., 24.);
+        let mut last = Vec2::ZERO;
+        for n in 0..60 {
+            last = goes(&mut aimed, there + vec2(120., 24.) * (n as f32 / 30.).min(1.));
+        }
+        assert!(!inside(0, last) && last.x > 1020., "{last:?}");
+        // It creeps on, with a rest after every small step: off it as well.
+        let mut creeps = Aimed::default();
+        (0..30).for_each(|_| last = goes(&mut creeps, there - vec2(20., 0.)));
+        assert!(inside(0, last), "{last:?}");
+        (0..90).for_each(|n| last = goes(&mut creeps, there + vec2((n / 3) as f32 * 5. - 20., 0.)));
+        assert!(!inside(0, last) && last.x > 1020., "{last:?}");
+        // A quick way over both of them bends to neither.
+        let from = goes(&mut aimed, on);
+        let way = (0..12).map(|n| goes(&mut aimed, vec2(1000. + 14. * (n as f32 - 6.), 300. + 60. * n as f32))).collect::<Vec<_>>();
+        assert!(way.windows(2).skip(3).all(|two| two[1].y - two[0].y > 30.), "{from:?} {way:?}");
+        assert_eq!(aimed.drew, ["drawn to a button", "drawn for nothing"]);
+    }
+
+    /// A click a little beside a button is a click on it. Where there is none it stays where it
+    /// is, and so it does where something he does not know may stand.
+    #[test]
+    fn a_click_beside_a_button_is_meant_for_it() {
+        for (off, sure, meets) in [(30., true, true), (-30., true, true), (90., true, false), (30., false, false)] {
+            let there = vec2(800. + 15. + off, 400.);
+            let mut player = held();
+            player.plays(400, |_| points_at(Sign::Point, there, false));
+            player.control.near = vec![Target { sure, ..button(800., 400., 30., 24.) }];
+            // (The finger bends at once, before the pointer was drawn anywhere.)
+            let acts = player.plays(170, |_| Some(Seen { closed: [0.95, 0.], ..points_at(Sign::Pinch, there, true).unwrap() }));
+            let acts = [acts, player.plays(400, |_| points_at(Sign::Point, there, false))].concat();
+            let clicks = acts.iter().position(|act| *act == Act::Does(Deed::Click)).unwrap_or_else(|| panic!("{off}: {acts:?}"));
+            let last = places(&acts[..clicks]).last().map_or(there, |at| *at);
+            assert_eq!(player.control.near[0].rect.contains(last.to_pos2()), meets, "{off}: {last:?}");
+        }
+    }
+
+    /// One who points as people do: a quick way that ends somewhat beside it, a look, a finer way
+    /// from there, until he sees the pointer on it, and a pinch. How long that takes him
+    /// (milliseconds), and on how many looks.
+    fn reaches(near: &[Target], to: Rect, from: Vec2, dice: &mut dyn FnMut() -> f32) -> (u64, usize) {
+        let mut aimed = Aimed::default();
+        // (He does not point quite where the pointer is.)
+        let off = vec2(dice(), dice()) * 60.;
+        let (mut finger, mut now, mut looks) = (from, 0u64, 0);
+        let mut past: Vec<(u64, Vec2)> = Vec::new();
+        let mut look = |now: u64, finger: Vec2, dice: &mut dyn FnMut() -> f32| {
+            let shakes = vec2(dice(), dice()) * 3.;
+            aimed.step(5000 + now, Points { line: Vec2::ZERO, to: finger + off + shakes, ahead: Vec2::ZERO, hand: 750., known: true }, false, near);
+            past.push((now, aimed.stands().unwrap()));
+            // (What he sees is the place it had a fifth of a second ago.)
+            past.iter().rev().find(|(at, _)| at + 200 <= now).unwrap_or(&past[0]).1
+        };
+        let mut sees = look(0, finger, dice);
+        while looks < 12 {
+            let error = to.center().to_vec2() - sees;
+            // (A slow pointer goes less far than the finger. He knows about how much.)
+            let by = error / eframe::egui::remap_clamp(error.length(), 60.0..=250., 0.45..=1.) * (1. + 0.12 * dice()) + vec2(dice(), dice()) * (4. + error.length() * 0.04);
+            let long = (200. + 100. * (1. + by.length() / 100.).log2()) as u64;
+            let began = now;
+            while now < began + long {
+                now += 33;
+                let t = ((now - began) as f32 / long as f32).min(1.);
+                sees = look(now, finger + by * t * t * t * (10. - 15. * t + 6. * t * t), dice);
+            }
+            finger += by;
+            looks += 1;
+            // He sees where it came to stand.
+            let stood = now;
+            while now < stood + 330 {
+                now += 33;
+                sees = look(now, finger, dice);
+            }
+            if to.contains(sees.to_pos2()) {
+                break;
+            }
+        }
+        (now, looks)
+    }
+
+    /// Whoever clicks a button gets there sooner when it draws the pointer, also with others all
+    /// round it.
+    #[test]
+    fn buttons_are_reached_sooner() {
+        let mut state = 7u32;
+        let mut dice = || {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 8) as f32 / (1 << 23) as f32 - 1.
+        };
+        for (size, apart) in [(vec2(24., 24.), 0.), (vec2(100., 26.), 0.), (vec2(24., 24.), 40.), (vec2(100., 26.), 34.), (vec2(140., 30.), 110.)] {
+            let mut took = [Vec::new(), Vec::new()];
+            for _ in 0..300 {
+                let from = vec2(1200., 700.) + vec2(dice(), dice()) * vec2(1000., 600.);
+                let to = vec2(1200., 700.) + vec2(dice(), dice()) * 200.;
+                let rows = if apart > 0. { -2..=2 } else { 0..=0 };
+                let near = rows.map(|n| button(to.x, to.y + n as f32 * apart, size.x, size.y)).collect::<Vec<_>>();
+                let of = near[near.len() / 2].rect;
+                for (took, near) in took.iter_mut().zip([&[][..], &near[..]]) {
+                    took.push(reaches(near, of, from, &mut dice));
+                }
+            }
+            let of = |took: &mut Vec<(u64, usize)>| {
+                took.sort();
+                (took[took.len() / 2].0, took[took.len() * 9 / 10].0, took.iter().map(|(_, looks)| looks).sum::<usize>() as f32 / took.len() as f32)
+            };
+            let [without, with] = &mut took;
+            let (without, with) = (of(without), of(with));
+            println!("{size:?} every {apart}: {without:?} -> {with:?}");
+            assert!(with.0 < without.0 && with.1 <= without.1, "{size:?}: {without:?} {with:?}");
+        }
+        // Something he does not know, right beside a button that he does.
+        for (size, beside) in [(vec2(24., 24.), vec2(40., 0.)), (vec2(24., 24.), vec2(0., 30.)), (vec2(60., 26.), vec2(-55., 20.)), (vec2(24., 24.), vec2(70., 0.))] {
+            let mut took = [Vec::new(), Vec::new()];
+            for _ in 0..300 {
+                let from = vec2(1200., 700.) + vec2(dice(), dice()) * vec2(1000., 600.);
+                let to = vec2(1200., 700.) + vec2(dice(), dice()) * 200.;
+                let near = [button(to.x + beside.x, to.y + beside.y, 20., 20.)];
+                for (took, near) in took.iter_mut().zip([&[][..], &near[..]]) {
+                    took.push(reaches(near, Rect::from_center_size(to.to_pos2(), size), from, &mut dice));
+                }
+            }
+            let of = |took: &mut Vec<(u64, usize)>| {
+                took.sort();
+                (took[took.len() / 2].0, took[took.len() * 9 / 10].0, took.iter().map(|(_, looks)| looks).sum::<usize>() as f32 / took.len() as f32)
+            };
+            let [without, with] = &mut took;
+            let (without, with) = (of(without), of(with));
+            println!("{size:?} beside {beside:?}: {without:?} -> {with:?}");
         }
     }
 

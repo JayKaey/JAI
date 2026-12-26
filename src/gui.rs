@@ -4688,6 +4688,12 @@ impl HudApp {
         configure_style(&cc.egui_ctx, app.config().read(|c| c.interface.font_scale));
         crate::theme_store::attach_database(&app.config().read(|c| c.memory_db_path.clone()));
         *lock(&SHARED.ctx) = Some(cc.egui_ctx.clone());
+        // (A hand that points beside a button of his is drawn to it.)
+        cc.egui_ctx.on_end_pass("controls", Arc::new(|ctx| {
+            if let Some(title) = crate::room_camera::controls_wanted().then(|| own_title(ctx, ctx.viewport_id())).flatten() {
+                crate::room_camera::drawn(ctx, &title);
+            }
+        }));
         let hwnd = native_window(cc);
         if hwnd != 0 {
             #[cfg(windows)]

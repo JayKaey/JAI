@@ -664,8 +664,20 @@ impl Remote {
                 Some(Points { line: stands.finger(), to: (stands.finger() + is) * by, ahead: ahead * by, hand: PALM * by, known: false })
             });
         }
+        self.control.near.clone_from(&lock(&super::targets::NEAR));
+        if seen.as_ref().and_then(|seen| seen.aim).is_some_and(|aim| !aim.known) {
+            match self.control.stands().zip(that::here()) {
+                // (Its ways count in KWin's points.)
+                Some((stands, here)) => self.control.near.iter_mut().for_each(|target| {
+                    target.rect = (target.rect / scale()).translate(stands - here);
+                    target.reach /= scale();
+                }),
+                None => self.control.near.clear(),
+            }
+        }
         let mut acts = self.control.learn(at, &moves);
         acts.extend(self.control.update(at, seen, second, speaking));
+        self.struck.extend(self.control.drew());
         self.guessed |= acts.iter().any(|act| matches!(act, Act::Move(_)));
         self.carry(acts);
         if let Some(hand) = hand.filter(|_| self.control.held()) {
@@ -968,13 +980,17 @@ fn steer(note: &dyn Fn(&str), acts: &mpsc::Receiver<Act>, slow: &UnboundedSender
             }
             Act::Does(deed) if clicks(deed) => {
                 note(deed.name());
-                click(*deed == Deed::RightClick).and_then(|_| {
+                let done = click(*deed == Deed::RightClick).and_then(|_| {
                     if *deed == Deed::DoubleClick {
                         std::thread::sleep(Duration::from_millis(60));
                         return click(false);
                     }
                     Ok(())
-                })
+                });
+                if let Some(at) = at {
+                    guess.clicks(at);
+                }
+                done
             }
             act => slow.send(act.clone()).map_err(|e| e.to_string()),
         };

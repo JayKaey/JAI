@@ -94,6 +94,8 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-26",
         name: "A word is enough to put an order right",
         entries: &[
+            new("Buttons meet the pointer", "Slow down beside one and the pointer is drawn onto it. He learns which you use.", "hand_buttons"),
+            new("He knows what you click next", "What you mostly click after the last thing draws the pointer from twice as far.", "hand_buttons"),
             new("He foresees where you point", "The pointer goes where your finger is about to be, and every miss teaches him.", "hand_foresight"),
             fixed("Your finger below the screen", "Pointing just under it threw the pointer to the screen beside it and back. Now it stays."),
             fixed("One misread picture moves nothing", "The pointer could leap to your other hand and back. Now that hand has to do the work first."),
@@ -1961,6 +1963,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "A camera's picture is old by the time he has read it, so a pointer that follows it is always behind. He looks ahead instead: from the last moves of your finger he tells where it will be when the pointer gets there, and sends it there. The windows you carry come along. A moment later he sees where your finger really went, and learns from how far off he was. So he gets to know how you move.",
         say: &["Jay, turn on gestures.", "Jay, edit my gestures.", "Jay, do you see my hand?"],
         know: "A finger that rests stays calm, and one that bends to a pinch takes the pointer nowhere. What he learns are numbers on this PC, never a picture. If it ever makes him worse than he was at first, he forgets it and begins anew. How far off he is of late stands on the page of the gestures, under Where you point.",
+    },
+    Explanation {
+        id: "hand_buttons",
+        title: "He knows what you are about to click",
+        what: "While your hand steers, the pointer is drawn onto what you are about to click as soon as your finger slows down beside it, and it stays there while your hand trembles. In his own windows he knows every button. In other programs and on the taskbar he learns: where you have clicked twice, he expects you again. And he remembers what you click one after another, so the next one draws the pointer from twice as far.",
+        say: &["Jay, turn on gestures.", "Jay, edit my gestures.", "Jay, do you see my hand?"],
+        know: "Move on and the pointer comes along, and he doesn't pull it back. What it only passes draws it less and less. In his own windows a click just beside a button counts for it. He keeps places, not what stands there: which program, how far from its edges, how often, on this PC alone. The switch is on the page of the gestures: Draw the pointer to buttons.",
     },
     Explanation {
         id: "hand_swipe",

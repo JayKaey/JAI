@@ -2281,6 +2281,21 @@ where it will stand once you open your fingers:
 If he guessed wrong, take the window again right away: this time it stays exactly where you put it. “Guess where
 a window goes” on the page of the gestures switches this off.
 
+### What you are about to click
+
+Buttons are small, and a finger in the air is not. So the pointer is drawn onto what you are about to
+click as soon as your finger slows down beside it, and it stays there while your hand trembles. In his
+own windows he knows every button. In other programs and on the taskbar he learns: where you have
+clicked twice he expects you again, wherever the window stands by then and however large it is. The
+buttons of a title bar he expects in all windows. And he remembers what you click one after another:
+what mostly comes next draws the pointer from twice as far.
+
+Move on and the pointer comes along, and he doesn't pull it back to what you left. In his own windows
+a click just beside a button counts for it; elsewhere he can't know what else stands there, so a click
+stays where you make it. What you only pass draws the pointer less and less. He keeps places, not what
+stands there: which program, how far from its edges and how often, on this PC alone. “Draw the pointer
+to buttons” on the page of the gestures switches this off.
+
 ### Holograms in your hand
 
 Point at something he draws and pinch, and you hold that instead of its window: it turns as your hand
