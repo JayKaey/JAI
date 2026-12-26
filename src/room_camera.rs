@@ -20,6 +20,8 @@ mod hands;
 mod log;
 #[path = "room_objects.rs"]
 mod objects;
+#[path = "room_photo.rs"]
+pub mod photo;
 #[path = "room_reads.rs"]
 mod reads;
 #[path = "room_remote.rs"]
@@ -329,6 +331,8 @@ struct Live {
     here: Option<u64>,
     doing: Option<Doing>,
     news: VecDeque<News>,
+    /// When he takes the photo Sir gets ready for.
+    photo: Option<Instant>,
 }
 
 impl Live {
@@ -354,6 +358,7 @@ impl Live {
             here: None,
             doing: None,
             news: VecDeque::new(),
+            photo: None,
         }
     }
 
@@ -844,6 +849,8 @@ pub struct Preview {
     pub plays_on: bool,
     pub doing: Option<Doing>,
     pub news: Vec<News>,
+    /// The photo to come, and the camera that takes it.
+    pub photo: Option<(usize, Instant)>,
 }
 
 /// What the window shows. Asking keeps the pictures coming.
@@ -902,6 +909,7 @@ pub fn preview() -> Option<Preview> {
         plays_on: live.plays_on.load(Ordering::Acquire),
         doing: data.doing.clone(),
         news: data.news.iter().cloned().collect(),
+        photo: data.photo.map(|at| (live.desk(), at)),
     })
 }
 
@@ -924,12 +932,13 @@ pub fn reading() -> Reading {
 
 pub fn definition() -> Value {
     json!({"type":"function","function":{"name":TOOL,
-        "description":"His eyes: the webcam and a Tapo camera in the room. watch: observe Sir all the time without a window, until stop. fingers: count the fingers he holds up. holding: say what he has in his hand or holds up. look: answer a question about what the camera shows (what is he doing, wearing). people: is he alone, who is here, is he sitting or standing, is his headset on. describe: what can you see. history: when did he leave, how long was he away, who was in the room, what did he show. gestures: control the PC with his hands, on or off. gesture_list: see and edit all his hand gestures. hand: how well his hand is seen, why hand control or a gesture does not work. teach_gesture: a hand gesture of his own (make a fist, swipe left, draw a shape) gives an order; without gesture he shows it. calibrate: learn where his screens are, so his finger points at the right place (uncalibrate: forget it). videos: pause a video while he is out of the room, on or off. learn / unlearn: remember or forget a face. share: let Discord use the camera at the same time. Locate opens the clearest live view and highlights an object. Recall its last known location. Never request credentials.",
+        "description":"His eyes: the webcam and a Tapo camera in the room. watch: observe Sir all the time without a window, until stop. fingers: count the fingers he holds up. holding: say what he has in his hand or holds up. look: answer a question about what the camera shows (what is he doing, wearing). people: is he alone, who is here, is he sitting or standing, is his headset on. describe: what can you see. history: when did he leave, how long was he away, who was in the room, what did he show. photo: take a photo or selfie of him with the webcam and keep it. gestures: control the PC with his hands, on or off. gesture_list: see and edit all his hand gestures. hand: how well his hand is seen, why hand control or a gesture does not work. teach_gesture: a hand gesture of his own (make a fist, swipe left, draw a shape) gives an order; without gesture he shows it. calibrate: learn where his screens are, so his finger points at the right place (uncalibrate: forget it). videos: pause a video while he is out of the room, on or off. learn / unlearn: remember or forget a face. share: let Discord use the camera at the same time. Locate opens the clearest live view and highlights an object. Recall its last known location. Never request credentials.",
         "parameters":{"type":"object","required":["action"],"additionalProperties":false,"properties":{
-            "action":{"type":"string","enum":["setup","watch","preview","hide","status","describe","people","fingers","holding","look","history","gestures","gesture_list","hand","teach_gesture","calibrate","uncalibrate","videos","learn","unlearn","share","aim","follow","find","locate","recall","clear_locations","forget","manual","stop"]},
+            "action":{"type":"string","enum":["setup","watch","preview","hide","status","describe","people","fingers","holding","look","history","photo","gestures","gesture_list","hand","teach_gesture","calibrate","uncalibrate","videos","learn","unlearn","share","aim","follow","find","locate","recall","clear_locations","forget","manual","stop"]},
             "overview":{"type":"boolean","description":"Show both views together in preview."},
             "on":{"type":"boolean","description":"gestures, videos, calibrate: on or off."},
             "question":{"type":"string","description":"look: the question, in English."},
+            "seconds":{"type":"integer","description":"photo: how long he has to get ready."},
             "gesture":{"type":"string","description":"teach_gesture: what his hands do, as he said it: I make a fist, I swipe left with two fingers."},
             "order":{"type":"string","description":"teach_gesture: what it does, in his words: open spotify, right click, scroll, nothing."},
             "target":{"type":"string","description":"A direction, me, a learned name, a numbered person or a common object. history: left, away, sitting, visitors, shown or today."}
@@ -1479,6 +1488,7 @@ pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
             });
         }
         "hand" => return Ok(hand().await),
+        "photo" => return photo::take(tools, args["seconds"].as_u64().unwrap_or(3)).await,
         "calibrate" => {
             if !crate::gui::windows_supported() {
                 return Err("I learn that at the PC, Sir.".into());

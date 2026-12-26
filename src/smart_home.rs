@@ -625,16 +625,29 @@ fn article(s: &str) -> &str {
     }
 }
 
+/// What is switched on and off, and never opened or closed.
+static SWITCHED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:\b(?:lights?|lamps?|plugs?|sockets?|outlets?|fans?)|licht(?:er)?|lampen?|beleuchtung|steckdosen?|\bstecker|ventilator)(?:$| (?:in|im|on|auf|am) )").unwrap());
+
+/// "Hallo, ich möchte das Licht im Flur ausschalten": what is said around it is no name.
+fn bare(s: &str) -> &str {
+    static AROUND: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:(?:hallo|hello|hey|hi|bitte|please|mal|doch|jetzt|now|give me|ich (?:möchte|will|würde gerne?)|i (?:want|would like|need)(?: you)? to|(?:kannst|könntest|würdest) du|(?:can|could|would) you) )+").unwrap()
+    });
+    let s = s.trim();
+    AROUND.find(s).map_or(s, |around| &s[around.end()..])
+}
+
 /// "Lights in the kitchen" and "kitchen lights" address the same selection.
 /// A custom name without a device noun needs the explicit "smart home" prefix.
 fn target(raw: &str, explicit: bool) -> Option<String> {
-    let raw = article(raw.trim());
+    let raw = article(bare(raw));
+    // (Nor is a time one: "um neun Uhr das Licht ausschalten" is not for now.)
     if raw.is_empty()
-        || raw.split(' ').any(|w| matches!(w, "and" | "und" | "or" | "oder" | "then" | "dann" | "if" | "wenn" | "not" | "nicht" | "dont" | "never" | "kein" | "keine"))
+        || raw.split(' ').any(|w| matches!(w, "uhr" | "oclock" | "minutes" | "minuten" | "hours" | "stunden" | "and" | "und" | "or" | "oder" | "then" | "dann" | "if" | "wenn" | "not" | "nicht" | "dont" | "never" | "kein" | "keine"))
     {
         return None;
     }
-    let (room, noun) = [" in der ", " in ", " im "].into_iter().find_map(|in_room| raw.split_once(in_room)).map_or(("", raw), |(noun, room)| (article(room), noun));
+    let (room, noun) = [" in der ", " in dem ", " in ", " im ", " auf der ", " auf dem ", " am ", " on the "].into_iter().find_map(|in_room| raw.split_once(in_room)).map_or(("", raw), |(noun, room)| (article(room), noun));
     if !explicit {
         if ["edge light", "randlicht", "night light", "nightlight", "nachtlicht", "night mode", "keyboard", "tastatur", "monitor", "screen", "gpu", "cpu", "processor", "prozessor", "graphics card", "grafikkarte", "case fan", "pc fan", "flashlight"]
             .iter()
@@ -649,7 +662,7 @@ fn target(raw: &str, explicit: bool) -> Option<String> {
         }
         static DEVICE: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(
-            r"(?:\b(?:lights?|lamps?|(?:led |light )?strip|plugs?|switch(?:es)?|sockets?|outlets?|fans?|thermostat|blinds?|curtains?|sensors?|temperature|humidity)|licht(?:er)?|lampen?|steckdose|schalter|ventilator|heizung|rollos?|rolll?aden|jalousien?|sensor|temperatur|luftfeuchtigkeit)$"
+            r"(?:\b(?:lights?|lamps?|(?:led |light )?strip|plugs?|switch(?:es)?|sockets?|outlets?|fans?|thermostat|blinds?|curtains?|sensors?|temperature|humidity)|licht(?:er)?|lampen?|steckdose|stecker|beleuchtung|schalter|ventilator|heizung|rollos?|rolll?aden|jalousien?|sensor|temperatur|luftfeuchtigkeit)$"
         ).unwrap()
         });
         if !DEVICE.is_match(noun) {
@@ -662,7 +675,7 @@ fn target(raw: &str, explicit: bool) -> Option<String> {
 /// The kit passes normalized English or German. Keep instructions, questions
 /// and unrelated PC settings distinct even before a hub is configured.
 pub fn command(s: &str) -> Option<Value> {
-    let s = s.strip_prefix("jay ").unwrap_or(s);
+    let s = bare(s.strip_prefix("jay ").unwrap_or(s));
     static HUB: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
         r"^(?:open |show |configure |set up |connect (?:to )?|öffne |oeffne |zeig(?:e)? (?:mir )?|verbinde (?:dich mit )?)?(?:the |my |mein |das )?(?:smart[ -]?home|home ?assistant)(?: (?:setup|settings|einstellungen|einrichten))?$"
@@ -683,7 +696,12 @@ pub fn command(s: &str) -> Option<Value> {
     let prefixed = ["smart home ", "smarthome ", "smart-home ", "home assistant "].into_iter().find_map(|h| s.strip_prefix(h));
     let (s, explicit) = (prefixed.unwrap_or(s), prefixed.is_some());
     let (verb, rest) = s.split_once(' ')?;
-    let call = |action: &str, name: &str| Some(json!({"action":action,"target":target(name, explicit)?}));
+    // ("Turn off the kitchen": its lights.)
+    static ROOM: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:living ?room|bed ?room|dining ?room|kids ?room|kitchen|bath ?room|hallway|basement|(?:wohn|schlaf|ess|kinder|arbeits|gäste|bade)zimmer|bad|küche|flur|keller)$").unwrap()
+    });
+    let lights = |action: &str, name: &str| (matches!(action, "on" | "off") && ROOM.is_match(article(name))).then(|| format!("{} lights", article(name)));
+    let call = |action: &str, name: &str| Some(json!({"action":action,"target":target(name, explicit).or_else(|| lights(action, name))?}));
     let power = |value: &str| match value {
         "on" | "an" | "ein" => Some("on"),
         "off" | "aus" => Some("off"),
@@ -698,6 +716,10 @@ pub fn command(s: &str) -> Option<Value> {
                 return None;
             }
             if !explicit && matches!(article(rest), "temperature" | "humidity" | "temperatur" | "luftfeuchtigkeit") {
+                return None;
+            }
+            // ("Wie ist draußen die Temperatur" is the weather's.)
+            if !explicit && rest.split(' ').any(|w| matches!(w, "outside" | "outdoors" | "draußen" | "draussen")) && ["temperature", "temperatur", "humidity", "luftfeuchtigkeit"].iter().any(|what| rest.contains(what)) {
                 return None;
             }
             let name = rest.rsplit_once(' ').filter(|(_, v)| power(v).is_some() || matches!(*v, "open" | "closed" | "auf" | "zu")).map_or(rest, |(n, _)| n);
@@ -728,6 +750,10 @@ pub fn command(s: &str) -> Option<Value> {
             }
         }
         "open" | "close" | "stop" | "öffne" | "oeffne" | "schließe" | "schliesse" | "stoppe" => {
+            // (What has a switch and no leaf is switched: "aktiviere das Licht" is read as "öffne".)
+            if SWITCHED.is_match(rest) {
+                return call(if matches!(verb, "open" | "öffne" | "oeffne") { "on" } else { "off" }, rest);
+            }
             return call(
                 match verb {
                     "open" | "öffne" | "oeffne" => "open",
@@ -739,15 +765,25 @@ pub fn command(s: &str) -> Option<Value> {
         }
         "activate" | "run" | "aktiviere" | "starte" => {
             let name = article(rest);
+            if SWITCHED.is_match(rest) || ROOM.is_match(name) {
+                return call("on", rest);
+            }
             let scene = name.strip_prefix("scene ").or_else(|| name.strip_prefix("szene ")).or_else(|| name.strip_suffix(" scene")).or_else(|| name.strip_suffix(" szene"))?;
             return Some(json!({"action":"activate","target":target(scene, true)?}));
         }
+        "deactivate" | "disable" | "deaktiviere" => return call("off", rest),
         "set" | "make" | "dim" | "dimm" | "dimme" | "stell" | "stelle" | "setz" | "setze" => {}
         _ if !matches!(verb, "i" | "he" | "she" | "it" | "they" | "we" | "you" | "keep" | "leave" | "did" | "should" | "why" | "how" | "ich" | "wir" | "lass") => {
             let (name, state) = s.rsplit_once(' ')?;
             if name.split_whitespace().count() > 4 || name.split_whitespace().any(|w| matches!(w, "is" | "are" | "was" | "ist" | "sind" | "turn" | "switch")) {
                 return None;
             }
+            // ("Esszimmer ausschalten".)
+            let state = match state {
+                "einschalten" | "anschalten" | "anmachen" => "on",
+                "ausschalten" | "abschalten" | "ausmachen" => "off",
+                _ => state,
+            };
             return call(power(state)?, name);
         }
         _ => return None,

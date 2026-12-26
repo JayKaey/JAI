@@ -918,8 +918,23 @@ static WEATHER_HERE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(weather|wetter|forecast|vorhersage|rain|raining|regen|regnet|temperature|temperatur|degrees outside|wind|windy|umbrella|regenschirm|jacket|jacke|cold outside|kalt draußen|warm outside)\b").expect("valid weather regex")
 });
 static NEARBY: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(nearest|nearby|closest|near me|around here|in der nähe|nächste|naechste|where am i|wo bin ich|how far (?:is it )?(?:to|from here)|wie weit (?:ist es )?(?:nach|bis|zu)|route to|directions to)\b").expect("valid nearby regex")
+    Regex::new(r"(?i)\b(nearest|nearby|closest|near me|around here|in der nähe|where am i|wo bin ich|how far (?:is it )?(?:to|from here)|wie weit (?:ist es )?(?:nach|bis|zu)|route to|directions to)\b").expect("valid nearby regex")
 });
+
+/// Whether it is about a place near him ("die nächste Tankstelle"; "die nächste Veranstaltung" is
+/// one of time).
+fn near_him(text: &str) -> bool {
+    static NEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:nächste|naechste)\s+(\p{L}+)").expect("valid next regex"));
+    const IN_TIME: &[&str] = &[
+        "veranstaltung", "termin", "ereignis", "event", "aktivit", "erinnerung", "folge", "episode", "aufnahme", "woche", "feiertag", "montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonnabend", "sonntag",
+        "monat", "jahr", "stunde", "minute", "song", "titel", "track", "stück", "prüfung", "klausur", "klassenarbeit", "arbeit", "arbeitstag", "schultag", "aufgabe", "hausaufgabe", "unterricht", "nachricht", "mail", "alarm", "wecker", "schritt", "frage", "level", "meeting",
+        "besprechung", "geburtstag", "ferien", "urlaub", "ausgabe", "staffel", "version", "generation", "kapitel", "sitzung", "seite", "party", "konzert", "sendung", "zug", "abfahrt", "verbindung", "reise", "update", "schaltjahr", "vollmond", "neumond",
+        "sonnenfinsternis", "mondfinsternis", "wahl", "bundestagswahl", "landtagswahl", "runde", "pause", "vorstellung", "lesung",
+    ];
+    // ("Aktivitäten", "Prüfungen"; the "Wochenmarkt", the "Arbeitsamt" are places.)
+    let timely = |thing: &str| IN_TIME.iter().any(|word| thing.strip_prefix(word).is_some_and(|end| matches!(end, "" | "e" | "s" | "n" | "en" | "es" | "er" | "ität" | "itäten"))) || matches!(thing, "mal" | "tag" | "tage" | "lied" | "spiel" | "bus" | "bahn" | "wm" | "em");
+    NEARBY.is_match(text) || NEXT.captures(text).is_some_and(|c| !timely(&c[1].to_lowercase()))
+}
 
 /// The day a question about the weather names, as the weather tool takes it.
 fn day_asked(lower: &str) -> Option<String> {
@@ -932,8 +947,8 @@ fn day_asked(lower: &str) -> Option<String> {
 }
 
 /// What may stand round a question about the weather that asks for nothing else.
-const WHEN_ASKED: [&str; 71] = [
-    "two", "three", "four", "five", "3", "5", "7", "week", "days", "coming", "few", "couple", "of", "rest", "whole", "all", "out", "woche", "tage", "nächsten", "diese", "kommende",
+const WHEN_ASKED: [&str; 73] = [
+    "two", "three", "four", "five", "3", "5", "7", "week", "days", "coming", "few", "couple", "of", "rest", "whole", "all", "out", "woche", "tage", "nächste", "nächsten", "diese", "kommende", "kommenden",
     "like", "outside", "here", "right", "now", "currently", "at", "the", "moment", "later", "on", "for", "this", "next", "morning", "afternoon", "evening", "today", "tonight", "tomorrow", "weekend",
     "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "draußen", "hier", "gerade", "jetzt", "später", "heute", "morgen", "früh", "am", "für", "vormittag", "nachmittag",
     "abend", "wochenende", "montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonntag",
@@ -952,7 +967,9 @@ fn elsewhere(text: &str, s: &str) -> Option<(String, String)> {
         let after = &words[at + 1..];
         // (Up to where only a time follows: "Frankfurt am Main" is one name, "Rome tomorrow" is not.
         // German goes on behind it: "wird es in Berlin regnen", "brauche ich in Berlin eine Jacke".)
-        const GOES_ON: [&str; 13] = ["ein", "eine", "einen", "meine", "meinen", "regnen", "schneien", "anziehen", "kalt", "warm", "heiß", "windig", "stürmisch"];
+        const GOES_ON: [&str; 21] = [
+            "ein", "eine", "einen", "meine", "meinen", "regnen", "schneien", "anziehen", "kalt", "warm", "heiß", "windig", "stürmisch", "haben", "sehen", "wissen", "hören", "werden", "sein", "geben", "anzeigen",
+        ];
         let goes_on = (1..after.len()).find(|i| GOES_ON.contains(&after[*i])).unwrap_or(after.len());
         let long = (0..goes_on).find(|from| after[*from..goes_on].iter().all(|w| WHEN_ASKED.contains(w) || *w == "in")).unwrap_or(goes_on);
         let place = after[..long].join(" ");
@@ -1003,7 +1020,7 @@ pub fn plain_question(text: &str) -> Option<Value> {
     static ASKED: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
         let when = WHEN_ASKED.join("|");
         // (<wann>: German puts the time in the middle.)
-        const SOON: &str = r"(?: (?:heute|morgen|jetzt|gerade)(?: (?:früh|abend|vormittag|nachmittag))?| am (?:wochenende|abend|nachmittag|\w+tag))?";
+        const SOON: &str = r"(?: (?:heute|morgen|jetzt|gerade)(?: (?:früh|abend|vormittag|nachmittag))?| am (?:wochenende|abend|nachmittag|\w+tag)| (?:diese|nächste|kommende) woche)?";
         let asks = |said: &str| Regex::new(&format!("^(?:(?:and|so|hey|okay|ok|und) )?(?:{})(?: (?:in the|{when}))*$", said.replace("<wann>", SOON))).expect("a question about the weather");
         vec![
             (asks(r"(?:whats|what is|hows|how is|tell me|give me|check) (?:the |my |todays |tomorrows )?(?:weather(?: forecast| report)?|forecast)|(?:how|what) will the weather be|(?:how|what)(?: is|s) the weather (?:going to|gonna) be|(?:the )?weather(?: forecast)?|(?:wie ist|wie wird|wies) (?:denn )?(?:das )?wetter|wetter"), "weather"),
@@ -1014,7 +1031,7 @@ pub fn plain_question(text: &str) -> Option<Value> {
             (asks(r"(?:is it|will it be|is it going to be) (?:very |really )?(?:foggy|misty)|(?:is there|will there be) (?:any )?fog|(?:ist|wird) es<wann> neblig|gibt es<wann> nebel"), "foggy"),
             (asks(r"(?:will there be|is there going to be|is there|are there|are there going to be) (?:a |an |any )?(?:thunder ?storms?|storms?|thunder|lightning)(?: coming)?|(?:is|are) (?:a |any |the )?(?:thunder ?storms?|storms?) (?:coming|likely|expected|forecast)|(?:is it going to|will it) (?:storm|thunder)|(?:gibt es|kommt|kommen|gibts)<wann> (?:ein |eine |einen )?(?:gewitter|sturm|unwetter)"), "storm"),
             (asks(r"(?:whats|what is|how high is|hows) the uv(?: index| level)?|(?:do|should|will|must) i (?:need|wear|use|put on|take|bring)(?: to (?:wear|use|put on|take|bring))? (?:some |my |any )?(?:sun ?screen|sun ?cream|sun ?glasses|sun ?block|sun ?lotion)(?: on)?|how strong is the sun|brauche ich<wann> (?:eine |meine )?(?:sonnencreme|sonnenbrille)|wie (?:hoch|stark) ist (?:der uv index|die sonne)"), "uv"),
-            (asks(r"(?:will it|is it going to|is it gonna) rain|will it be (?:a )?rainy(?: day)?|is it raining|will it be raining|wird es<wann> regnen|regnet es"), "rain"),
+            (asks(r"(?:will it|is it going to|is it gonna) rain|will it be (?:a )?rainy(?: day)?|is it raining|will it be raining|(?:is|will) there (?:be |going to be )?(?:any |some )?rain(?: coming)?(?: in the forecast)?|(?:will|do) we (?:get|have) (?:any |some )?rain|(?:wird|soll) es<wann> regnen|regnet es|gibt es<wann> regen|ist<wann> regen (?:in der vorhersage|vorhergesagt|angesagt|gemeldet)"), "rain"),
             (asks(r"(?:will it|is it going to|is it gonna) snow|is it snowing|wird es<wann> schneien|schneit es"), "snow"),
             (asks(r"will it (?:be|get) (?:(?:over|under|above|below|more than|less than|(?:hotter|warmer|colder|cooler) than) )?(?:minus )?\d+ degrees|(?:whats|what is|what will) the temperature(?: be)?|(?:whats|what is|what will) (?:the |todays |tomorrows )?(?:high|low|highest temperature|lowest temperature|high temperature|low temperature)(?: be)?|(?:what|how many) degrees? (?:is it|will it be)|wie ?viel grad (?:ist|hat|wird|sind) es|how (?:cold|warm|hot|chilly) (?:is it|will it be|is it going to be|does it get|will it get)|(?:is it|will it be|is it going to be) (?:very |really |that )?(?:cold|warm|hot|chilly|freezing)|wie (?:kalt|warm|heiß) (?:ist|wird) es|(?:ist|wird) es<wann> (?:kalt|warm|heiß)"), "temperature"),
             (asks(r"(?:how strong |what |whats |how )is the wind(?: speed)?|(?:is it|will it be|is it going to be|how) (?:very |really |that )?(?:windy|stormy)(?: is it| will it be| is it going to be)?|(?:ist|wird) es<wann> (?:windig|stürmisch)|wie windig (?:ist|wird) es"), "wind"),
@@ -1055,7 +1072,7 @@ pub fn plain_question(text: &str) -> Option<Value> {
     let weekday = s.split(' ').filter(|word| word.len() >= 6).find_map(crate::pim::weekday_named);
     if s.contains("weekend") || s.contains("wochenende") {
         args["day"] = json!("weekend");
-    } else if s.contains("next week") || s.contains("nächste woche") || s.contains("nächsten woche") {
+    } else if s.contains("next week") || ["nächste woche", "nächsten woche", "kommende woche", "kommenden woche"].iter().any(|week| s.contains(week)) {
         let today = Local::now().date_naive();
         let monday = today + ChronoDuration::days(7 - i64::from(today.weekday().num_days_from_monday()));
         args["day"] = json!(weekday.map_or("next week".to_string(), |day| (monday + ChronoDuration::days(i64::from(day.num_days_from_monday()))).to_string()));
@@ -1370,7 +1387,7 @@ pub fn upfront(text: &str) -> Option<(&'static str, Value)> {
         }
         return Some(("check_ride_and_commute_status", args));
     }
-    if NEARBY.is_match(text) {
+    if near_him(text) {
         return Some(("find_nearby_places_or_route", json!({ "query": text.trim().trim_end_matches(['?', '.', '!']) })));
     }
     // "CPU temperature" is the Guardian's, not the weather.
@@ -1736,6 +1753,9 @@ mod tests {
     #[test]
     fn location_questions_go_to_the_right_tool() {
         assert_eq!(upfront("How is the weather for riding my motorcycle right now and later today?").map(|t| t.0), Some("check_ride_and_commute_status"));
+        // ("Nächste" is as often one of time.)
+        assert!(["Wo ist die nächste Tankstelle?", "Wie komme ich hier zu einer Apotheke in der Nähe?", "Wo ist der nächste Wochenmarkt?"].iter().all(|said| near_him(said)));
+        assert!(["Was ist die nächste Veranstaltung?", "Lösche die nächste Erinnerung", "Wann kommt die nächste Folge?", "nächste", "Bis zum nächste Mal"].iter().all(|said| !near_him(said)));
         // (2026-12-24: every weather question waited for the model, though the numbers say it.)
         let tense = |said: &str| plain_question(said).unwrap()["tense"].as_str().unwrap_or("").to_string();
         assert_eq!(["Is it raining?", "Regnet es?", "Is it raining today?", "How hot will it be today?", "Wie warm wird es?", "How cold is it?", "Will it rain?"].map(tense), ["now", "now", "", "later", "later", "", ""]);
@@ -1764,6 +1784,10 @@ mod tests {
             ("Give me the 7 day forecast", ["weather", "week", ""]),
             ("What's the weather like for the next few days?", ["weather", "week", ""]),
             ("Will it rain next week?", ["rain", "next week", ""]),
+            ("Is there rain in the forecast for next week?", ["rain", "next week", ""]),
+            ("Will there be any rain tomorrow?", ["rain", "tomorrow", ""]),
+            ("Gibt es nächste Woche Regen?", ["rain", "next week", ""]),
+            ("Wie wird das Wetter nächste Woche?", ["weather", "next week", ""]),
             ("Wie wird das Wetter diese Woche?", ["weather", "week", ""]),
             ("What's it like outside?", ["weather", "", ""]),
             ("How is it outside today?", ["weather", "today", ""]),

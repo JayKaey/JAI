@@ -12,6 +12,14 @@ fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and
     for (words, action, target) in [
         ("Jay, open room camera.", "setup", ""),
         ("Start watching", "watch", ""),
+        ("Take a photo", "photo", ""),
+        ("Can you take a picture of me?", "photo", ""),
+        ("Take a selfie in ten seconds.", "photo", ""),
+        ("Take another photo with the webcam", "photo", ""),
+        ("Take my picture, please.", "photo", ""),
+        ("Mach ein Foto von mir", "photo", ""),
+        ("Mach mal ein Selfie in fünf Sekunden", "photo", ""),
+        ("Fotografier mich mal", "photo", ""),
         ("Watch the room", "watch", ""),
         ("You can observe me again", "watch", ""),
         ("Beobachte das Zimmer", "watch", ""),
@@ -940,6 +948,7 @@ fn view(marks: Vec<Mark>, reading: Reading) -> Preview {
         overview: false,
         views: [None, Some(View { image: None, marks, hands: Vec::new(), look: Default::default(), sir: None, status: "Live".into() })],
         highlight: None,
+        photo: None,
         info: String::new(),
         mode: String::new(),
         reading,
@@ -1221,4 +1230,35 @@ pub(crate) fn seen_in(models: &Path, picture: &Path) -> Preview {
     let part = hand.or_else(|| v.look.people.first().map(|p| p.rect.expand2(p.rect.size() * 0.15))).unwrap_or(whole).intersect(whole);
     println!("{}: fingers {fingers:?}; {} {:.0} {:.0} {:.0} {:.0}, {:?}. {}", picture.file_stem().unwrap().to_string_lossy(), if hand.is_some() { "hand" } else { "person" }, part.left(), part.top(), part.width(), part.height(), held(&things, part, hand.is_some()).map(|t| (t.name, t.score)), describe(&seen));
     seen
+}
+
+/// The finer finder comes along beside the watching and takes over (`JAI_VISION`: the models with
+/// its file; `JAI_PICTURES`: public pictures).
+#[test]
+#[ignore = "needs his real models and pictures"]
+fn room_camera_the_finer_finder_takes_over() {
+    let folder = |key: &str| std::path::PathBuf::from(std::env::var(key).unwrap());
+    let mut engine = vision::Engine::load(&folder("JAI_VISION")).unwrap();
+    let pictures: Vec<_> = std::fs::read_dir(folder("JAI_PICTURES")).unwrap().flatten().map(|file| (file.file_name(), image::open(file.path()).unwrap().into_rgb8())).collect();
+    let mut looks = || {
+        let began = Instant::now();
+        let seen: Vec<Vec<String>> = pictures
+            .iter()
+            .map(|(_, picture)| {
+                let image = ColorImage::from_rgb([picture.width() as usize, picture.height() as usize], picture);
+                let whole = Rect::from_min_size(Pos2::ZERO, vec2(image.width() as f32, image.height() as f32));
+                engine.things(&image, whole, vision::WIDE).unwrap().iter().map(|thing| format!("{} {:.2}", thing.name, thing.score)).collect()
+            })
+            .collect();
+        (seen, began.elapsed() / pictures.len() as u32)
+    };
+    let (before, quick) = looks();
+    std::thread::sleep(Duration::from_secs(5));
+    let (after, fine) = looks();
+    for ((name, _), (before, after)) in pictures.iter().zip(before.iter().zip(&after)) {
+        println!("{}\n  before: {}\n  after:  {}", name.to_string_lossy(), before.join(", "), after.join(", "));
+    }
+    let all = |seen: &[Vec<String>]| seen.iter().map(Vec::len).sum::<usize>();
+    println!("{} things in {quick:?} a picture, then {} in {fine:?}", all(&before), all(&after));
+    assert!(before != after, "it has not taken over");
 }

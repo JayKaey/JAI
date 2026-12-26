@@ -745,15 +745,22 @@ pub fn answer_dates(text: &str, today: chrono::NaiveDate) -> Option<String> {
     }
     let c = WEEKDAY.captures(&lower)?;
     let phrase = c.iter().skip(1).flatten().next()?.as_str();
+    let falls = |date: chrono::NaiveDate| {
+        let weekday = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][date.weekday().num_days_from_monday() as usize];
+        format!("{} {} a {weekday}, Sir.", capitalise(&spoken_date(date, today)), if date < today { "was" } else { "is" })
+    };
+    // ("On what day does Christmas fall this year?", the day after it too: that one.)
+    let of_a_year = [(" this year", 0), (" dieses jahr", 0), (" next year", 1), (" nächstes jahr", 1), (" last year", -1), (" letztes jahr", -1)].iter().find(|(said, _)| lower.contains(said)).and_then(|(said, years)| crate::sums::feast(phrase.trim().trim_end_matches(said), today.year() + years));
+    if let Some((_, date)) = of_a_year {
+        return Some(falls(date));
+    }
     // ("What day is it today" is the date's own question.)
-    if !ordinal_digits(phrase).chars().any(|ch| ch.is_ascii_digit()) && crate::sums::feast(phrase.trim().trim_end_matches(" this year").trim_end_matches(" dieses jahr"), today.year()).is_none() && !matches!(phrase.trim(), "tomorrow" | "morgen" | "yesterday" | "gestern") {
+    if !ordinal_digits(phrase).chars().any(|ch| ch.is_ascii_digit()) && !named(phrase) && !matches!(phrase.trim(), "tomorrow" | "morgen" | "yesterday" | "gestern") {
         return None;
     }
     // ("What day is Halloween?", asked in December: the next one's.)
     let next = named(phrase) && !lower.contains(" was ") && !lower.contains(" war ");
-    let (date, _) = parse_date(phrase, today, next.then_some(today))?;
-    let weekday = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][date.weekday().num_days_from_monday() as usize];
-    Some(format!("{} {} a {weekday}, Sir.", capitalise(&spoken_date(date, today)), if date < today { "was" } else { "is" }))
+    parse_date(phrase, today, next.then_some(today)).map(|(date, _)| falls(date))
 }
 
 fn capitalise(s: &str) -> String {
@@ -1073,6 +1080,9 @@ mod tests {
         assert_eq!(ask("What day of the week is the 24th of December?").unwrap(), "The 24th of December is a Thursday, Sir.");
         assert_eq!(ask("Which weekday was 2026-01-01?").unwrap(), "The 1st of January was a Thursday, Sir.");
         assert_eq!(ask("What day of the week is Halloween?").unwrap(), "The 31st of October 2027 is a Sunday, Sir.", "the next one");
+        // (That year's, also once it is over: on the 26th of December it was 2027's.)
+        assert_eq!(answer_dates("On what day does Christmas fall this year?", chrono::NaiveDate::from_ymd_opt(2026, 12, 26).unwrap()).unwrap(), "The 25th of December was a Friday, Sir.");
+        assert_eq!(ask("Auf welchen Wochentag fällt Weihnachten nächstes Jahr?").unwrap(), "The 25th of December 2027 is a Saturday, Sir.");
         assert_eq!(ask("Is the 24th of December a Thursday?").unwrap(), "Yes, Sir: the 24th of December is a Thursday.");
         assert_eq!(ask("Is the 22nd a Wednesday?").unwrap(), "No, Sir: the 22nd of November is a Sunday.");
         let christmas = |said: &str| answer_dates(said, chrono::NaiveDate::from_ymd_opt(2026, 12, 25).unwrap()).unwrap();

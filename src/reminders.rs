@@ -626,7 +626,7 @@ fn clean_message(rest: &str, original: &str) -> String {
     }
 
     for _ in 0..3 {
-        for prefix in ["to ", "that ", "about ", "of ", "an ", "daran, ", "daran ", "dass ", "zu ", "please ", "bitte ", "me to ", "mich an ", "mich "] {
+        for prefix in ["to ", "that ", "about ", "of ", "an ", "ans ", "daran, ", "daran ", "dass ", "zu ", "please ", "bitte ", "me to ", "mich an ", "mich "] {
             if let Some(r) = s.strip_prefix(prefix) {
                 s = r.trim().to_string();
             }

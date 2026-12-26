@@ -5,6 +5,7 @@
 //! of it. (With no hand in the picture he looks along with the helper.) Once found, it is read in
 //! every picture as well.
 use super::{
+    gestures::Deed,
     hands::{surest, Sign},
     lock,
     remote::{self, Remote},
@@ -24,7 +25,8 @@ use tokio::runtime::Handle;
 /// so long he looks for a hand where something moved.
 const GLANCE: Duration = Duration::from_millis(200);
 const AFTER: u64 = 1200;
-/// While a gesture asks for his other hand, it is looked for this often: in every third picture.
+/// While there is a gesture for both, his other hand is looked for this often: in every third
+/// picture, and in every one while the first hand does its part.
 const OTHER: u64 = 90;
 /// For so long a webcam that sends no picture leaves the PC in Sir's hand.
 const STOPS: Duration = Duration::from_millis(2500);
@@ -185,7 +187,7 @@ impl Fingers {
         let seen = steers.is_some();
         self.remote.see(at, &look, &hands, sir, speaking);
         let behind = frame.at.elapsed();
-        let both = seen && hands.len() < 2 && self.remote.wants_both() && at.saturating_sub(self.sought) >= OTHER;
+        let both = seen && hands.len() < 2 && self.remote.wants_both() && at.saturating_sub(self.sought) >= if self.remote.waits_for_both() { 0 } else { OTHER };
         if follows && !alone && !self.seeking && (!seen || both) {
             if both {
                 self.sought = at;
@@ -201,6 +203,7 @@ impl Fingers {
             let gone = after.map_or(0, |after| frame.at.duration_since(after).as_millis() as u64);
             self.tally.others += u32::from(!seen && !hands.is_empty());
             self.tally.add(gone, began.elapsed(), behind, steers, &look, sir, size);
+            self.tally.does(self.remote.does());
         } else {
             self.tally.told();
         }
@@ -315,13 +318,17 @@ struct Tally {
     /// How often he read which sign. The last: none.
     signs: [u32; Sign::ALL.len() + 1],
     face: Option<Rect>,
+    /// What the PC did along with his hands: how often, and in how many pictures. And which of
+    /// that it does now.
+    did: Vec<(String, u32, u32)>,
+    does: Option<usize>,
 }
 
 impl Default for Tally {
     fn default() -> Self {
         Self {
             looks: 0, seen: 0, until: 0, others: 0, lost: 0, here: false, long: 0, most: 0, late: 0, took: 0., behind: 0., where_: Rect::NOTHING,
-            sizes: Vec::new(), ways: Vec::new(), palm: None, signs: Default::default(), face: None,
+            sizes: Vec::new(), ways: Vec::new(), palm: None, signs: Default::default(), face: None, did: Vec::new(), does: None,
         }
     }
 }
@@ -357,6 +364,20 @@ impl Tally {
         self.face = sir.and_then(|i| look.people[i].face).map(|face| Rect::from_min_max((face.min.to_vec2() / size).to_pos2(), (face.max.to_vec2() / size).to_pos2())).or(self.face);
     }
 
+    fn does(&mut self, does: Option<(&Deed, bool)>) {
+        let name = does.filter(|(deed, _)| **deed != Deed::Pointer).map(|(deed, both)| format!("{}{}", deed.name(), if both { " by both hands" } else { "" }));
+        let now = name.map(|name| {
+            self.did.iter().position(|(before, ..)| *before == name).unwrap_or_else(|| {
+                self.did.push((name, 0, 0));
+                self.did.len() - 1
+            })
+        });
+        if let Some(i) = now {
+            (self.did[i].1, self.did[i].2) = (self.did[i].1 + u32::from(self.does != now), self.did[i].2 + 1);
+        }
+        self.does = now;
+    }
+
     /// It is over: one line about it.
     fn told(&mut self) {
         let mut t = std::mem::take(self);
@@ -373,10 +394,11 @@ impl Tally {
         let mut signs: Vec<(u32, String)> = t.signs.iter().enumerate().map(|(i, n)| (*n, Sign::ALL.get(i).map_or("none".into(), |sign| format!("{sign:?}")))).collect();
         signs.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
         let signs: Vec<String> = signs.iter().take(5).filter(|(n, _)| *n > 0).map(|(n, sign)| format!("{sign} {:.0}", 100. * *n as f32 / seen)).collect();
+        let did: String = t.did.iter().map(|(deed, times, looks)| format!("; {deed} {times} times, {:.1} s", *looks as f32 / rate)).collect();
         tracing::info!(
             "[camera] In numbers: {:.1} s, {} pictures ({:.0} a second, the longest wait {} ms, {} over 80), the hand in {:.0} of 100 (in {:.0} others alone), lost {} times; a look {:.0} ms, {:.0} ms behind the picture; the palm at {:.2} to {:.2} across and {:.2} to {:.2} down, {:.0} to {:.0} points large, mostly {:.0}; it goes {:.3}, {:.3} and {:.2} of its length a picture (in 25, 50 and 90 of 100), {} times more than all of it; signs of 100: {}; {face}",
             t.long as f32 / 1000., t.looks, rate, t.most, t.late, share, 100. * t.others as f32 / n, t.lost, t.took / n, t.behind / n,
-            t.where_.min.x, t.where_.max.x, t.where_.min.y, t.where_.max.y, sizes[0], sizes[2], sizes[1], ways[0], ways[1], ways[2], t.ways.iter().filter(|way| **way > 1.).count(), signs.join(", ")
+            t.where_.min.x, t.where_.max.x, t.where_.min.y, t.where_.max.y, sizes[0], sizes[2], sizes[1], ways[0], ways[1], ways[2], t.ways.iter().filter(|way| **way > 1.).count(), signs.join(", ") + &did
         );
     }
 }

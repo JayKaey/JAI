@@ -2720,6 +2720,9 @@ impl Brain {
         st.grounding.note_tool(&outcome.tool);
         if self.inner.tools.caller.is_sir() {
             crate::corrections::note(&outcome.tool, &outcome.args, outcome.success);
+            if outcome.tool != "room_camera" {
+                crate::room_camera::photo::over();
+            }
         }
         if outcome.success && self.inner.tools.caller.is_sir() {
             crate::lists::note(&outcome.tool, &outcome.args);

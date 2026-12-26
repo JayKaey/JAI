@@ -148,6 +148,12 @@ pub async fn known_fact(question: &str) -> Known {
     Known::Lines
 }
 
+/// A question as the engines read it: "whats the capital of Australia" found WhatsApp.
+fn spelled(query: &str) -> String {
+    const SHORT: [(&str, &str); 7] = [("whats ", "what is "), ("whos ", "who is "), ("wheres ", "where is "), ("whens ", "when is "), ("hows ", "how is "), ("whys ", "why is "), ("whatre ", "what are ")];
+    SHORT.iter().find_map(|(short, long)| query.get(..short.len()).filter(|head| head.eq_ignore_ascii_case(short)).map(|_| format!("{long}{}", &query[short.len()..]))).unwrap_or_else(|| query.into())
+}
+
 pub async fn search(query: &str) -> Result<String, String> {
     let _searching = SEARCHING.engage();
     let query = query
@@ -170,7 +176,7 @@ pub async fn search(query: &str) -> Result<String, String> {
     // and the engines get "weather berlin" (live 2026-11-26 the whole question found WhatsApp).
     let place = weather_location(query);
     let wants_weather = place.is_some();
-    let asked = place.filter(|place| !place.is_empty()).map_or_else(|| query.to_string(), |place| format!("weather {place}"));
+    let asked = place.filter(|place| !place.is_empty()).map_or_else(|| spelled(query), |place| format!("weather {place}"));
     let wiki_lookup = async {
         if wants_weather {
             None
@@ -861,6 +867,13 @@ mod tests {
             let begun = std::time::Instant::now();
             let (wiki, ddg, bing) = (crate::wikipedia::answers(ask).await, duckduckgo(ask).await, bing(ask).await);
             println!("* {ask}: {} ms\n  wiki {wiki:?}\n  ddg {:?}\n  bing {:?}", begun.elapsed().as_millis(), ddg.map(|r| on_topic(ask, r)), bing.map(|r| on_topic(ask, r)));
+        }
+    }
+
+    #[test]
+    fn a_question_is_spelled_out_for_the_engines() {
+        for (said, asked) in [("whats the capital of Australia", "what is the capital of Australia"), ("Whos the mayor of Berlin", "who is the mayor of Berlin"), ("WhatsApp for Linux", "WhatsApp for Linux"), ("über uns", "über uns")] {
+            assert_eq!(spelled(said), asked);
         }
     }
 

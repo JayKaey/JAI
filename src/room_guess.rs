@@ -104,6 +104,8 @@ pub(super) const STIRS: f32 = 24.;
 /// hand it carries a window at 700 to 2900, and lets go of it below 700.)
 const THROWN: f32 = 2600.;
 const HARDLY: f32 = 0.7;
+/// No hand goes that fast: it was seen somewhere else for a moment.
+const LEAPS: f32 = 12_000.;
 /// How fast it goes is how far it came in so long.
 const SPAN: Duration = Duration::from_millis(66);
 /// The fingers open within this time, and the pointer stands meanwhile.
@@ -156,7 +158,7 @@ fn thrown(way: &Way, now: Instant) -> Option<Vec2> {
     let last = way.back().map(|(last, _)| *last).filter(|last| now.duration_since(*last) < OPENING)?;
     let goes = speed(way, last);
     let went = (1..=5).filter_map(|n| last.checked_sub(SPAN * n)).map(|then| speed(way, then).length()).fold(0., f32::max);
-    (goes.length() > THROWN.max(HARDLY * went)).then_some(goes)
+    (THROWN.max(HARDLY * went)..LEAPS).contains(&goes.length()).then_some(goes)
 }
 
 /// The screen a throw comes to: the nearest one on that way.
@@ -577,6 +579,9 @@ mod tests {
         // Thrown: it is on the screen it flew to, in its own size, in the middle.
         assert_eq!(carried(window(), [2100., 640.], [700., 0.], 200, 80), Some(Goal { rect: [4520, 657, 5320, 1157], part: Part::Own }));
         assert_eq!(carried(window(), [2100., 640.], [-700., 20.], 200, 80).map(|goal| goal.rect), Some([140, 710, 940, 1210]));
+        // Farther than a hand can go: he was seen in another place for a moment.
+        assert_eq!(carried(window(), [2100., 640.], [-400., 0.], 40, 0).map(|goal| goal.rect), Some([140, 710, 940, 1210]));
+        assert_eq!(carried(window(), [2100., 640.], [-500., 0.], 35, 0), None);
         // No screen lies that way; and what has rested was not thrown.
         assert_eq!(carried(window(), [2100., 640.], [20., 500.], 150, 80).map(|goal| goal.rect), Some([2020, 1083, 2820, 1583]));
         assert_eq!(carried(window(), [2100., 640.], [700., 0.], 200, 500), None);

@@ -22,9 +22,15 @@ fn grown([l, t, r, b]: [i32; 4], by: f32, room: [i32; 4]) -> [i32; 4] {
     [l, t, r, b]
 }
 
-/// The room a whole window has where this one stands.
-fn room([l, t, r, b]: [i32; 4]) -> Option<[i32; 4]> {
-    screens().into_iter().find(|m| m.contains((l + r) / 2, (t + b) / 2)).map(|m| m.work)
+/// The room a whole window has where this one stands. (One that was pushed half off the screens
+/// has its middle on none of them: the nearest counts.)
+fn room(rect: [i32; 4]) -> Option<[i32; 4]> {
+    nearest(screens(), rect)
+}
+
+fn nearest(screens: Vec<crate::monitors::Monitor>, [l, t, r, b]: [i32; 4]) -> Option<[i32; 4]> {
+    let (x, y) = ((l + r) / 2, (t + b) / 2);
+    screens.into_iter().min_by_key(|m| (x - x.clamp(m.rect[0], m.rect[2] - 1)).abs() + (y - y.clamp(m.rect[1], m.rect[3] - 1)).abs()).map(|m| m.work)
 }
 
 #[cfg(windows)]
@@ -92,8 +98,8 @@ mod on_kde {
         pub(super) fn puts(&mut self, now: Instant, at: Vec2) {
             self.from = Some(Vec2::ZERO);
             self.put.push_back((now, at));
-            // (KWin may be a moment behind.)
-            while now.duration_since(self.put[0].0) > Duration::from_secs(1) {
+            // (KWin may be a moment behind, on a loaded PC more than one.)
+            while now.duration_since(self.put[0].0) > Duration::from_secs(3) {
                 self.put.pop_front();
             }
         }
@@ -115,8 +121,8 @@ mod on_kde {
                 return false;
             }
             let Some(from) = self.from else {
-                // (Known again once he has left it alone for a moment.)
-                self.from = (now.duration_since(when) > Duration::from_millis(60)).then_some(at - last);
+                // (Known again once he has left it alone so long that KWin has caught up.)
+                self.from = (now.duration_since(when) > Duration::from_millis(300)).then_some(at - last);
                 return false;
             };
             let off = self.put.iter().map(|(_, put)| at - *put - from).min_by(|a, b| a.length_sq().total_cmp(&b.length_sq())).unwrap_or_default();
@@ -587,6 +593,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_window_half_off_the_screens_has_the_nearest_ones_room() {
+        let one = |index, rect: [i32; 4], bar: i32| crate::monitors::Monitor { index, name: String::new(), rect, work: [rect[0], rect[1], rect[2], rect[3] - bar], primary: index == 1 };
+        let screens = || vec![one(1, [1080, 187, 3640, 1627], 44), one(2, [0, 0, 1080, 1920], 0)];
+        assert_eq!(nearest(screens(), [2000, 600, 2800, 1100]), Some([1080, 187, 3640, 1583]));
+        assert_eq!(nearest(screens(), [3500, 600, 4300, 1100]), Some([1080, 187, 3640, 1583]));
+        assert_eq!(nearest(screens(), [2000, 1500, 2800, 2100]), Some([1080, 187, 3640, 1583]));
+        assert_eq!(nearest(screens(), [-700, 600, 300, 1100]), Some([0, 0, 1080, 1920]));
+        assert_eq!(nearest(Vec::new(), [0, 0, 1, 1]), None);
+    }
+
+    #[test]
     fn a_window_grows_about_its_middle_and_stays_on_its_monitor() {
         // Half as large again, about its middle.
         assert_eq!(side(400, 800, 1.5, 320, 0, 1920), (300, 900));
@@ -641,10 +658,18 @@ mod tests {
         let by = Vec2::new(4., -2.);
         for n in 0..100u16 {
             mouse.goes(at(u64::from(n) * 5), by);
-            let still = u64::from(n) * 5 + if n == 50 { 80 } else { 0 };
+            let still = u64::from(n) * 5 + if n == 50 { 320 } else { 0 };
             assert!(!mouse.seen(at(still), Vec2::new(500., 900.) + by * f32::from(n), false), "{n}");
         }
-        assert!((0..20u16).any(|n| mouse.seen(at(600 + u64::from(n) * 8), Vec2::new(896., 702. + f32::from(n) * 5.), false)));
+        assert!((0..20u16).any(|n| mouse.seen(at(900 + u64::from(n) * 8), Vec2::new(896., 702. + f32::from(n) * 5.), false)));
+        // (A loaded KWin is 100 ms behind his last push: that is not the mouse.)
+        let mut mouse = Mouse::NEW;
+        for n in 0..60u16 {
+            if n < 20 {
+                mouse.goes(at(u64::from(n) * 10), by * 10.);
+            }
+            assert!(n < 10 || !mouse.seen(at(u64::from(n) * 10), Vec2::new(500., 900.) + by * 10. * f32::from((n - 10).min(19)), false), "{n}");
+        }
     }
 
     /// On a hidden KWin of two monitors (1920x1080 each, side by side) with two windows of 600x400

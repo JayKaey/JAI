@@ -263,8 +263,42 @@ fn where_he_points(said: &Said) -> Option<Value> {
     })
 }
 
+/// "Take a photo of me in five seconds": how long he has to get ready.
+fn photo(s: &str) -> Option<Value> {
+    // ("Another one", right after a photo.)
+    if super::photo::just_taken() && matches!(s, "another one" | "another" | "one more" | "take another one" | "take another" | "take one more" | "noch eins" | "mach noch eins" | "noch ein foto") {
+        return Some(json!({ "action": "photo" }));
+    }
+    static PHOTO: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?:can|could|would) you |please |quickly |just |and |lets |let us |now )*(?:(?:take|snap|shoot|make|get|grab) (?:me |us )?(?P<my>a|an|another|one more|one|my|our)(?: quick| nice| new| good)* (?:(?P<sure>selfie|photo|photograph|webcam photo|webcam picture)|(?P<maybe>picture|pic|snapshot))|(?P<verb>photograph))",
+            r"(?P<me> (?:of )?(?:me|us|myself|ourselves|my face|my outfit))?(?P<by> (?:with|by|through|using|from|on) (?:my |the |your )?(?:webcam|web cam|camera))?(?: in (?P<in>\S+(?: \S+)? seconds?))?(?: please| now)*$",
+        ))
+    });
+    static FOTO: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?:kannst|könntest) du |bitte |mal |jetzt |und )*(?:(?:mach|mache|schieß|schieße|knips|knipse|nimm)(?: mir| uns| mal| bitte| schnell| jetzt)* (?P<my>ein|noch ein|noch eins|eins)(?: neues| schnelles| kurzes)* (?:(?P<sure>selfie|foto|photo)|(?P<maybe>bild))|(?P<verb>fotografier|fotografiere|knips|knipse))",
+            r"(?P<me> (?:von )?(?:mir|uns|mich|meinem gesicht))?(?P<by> (?:mit|über) (?:der |meiner |deiner )?(?:webcam|kamera))?(?: in (?P<in>\S+(?: \S+)? sekunden?))?(?: auf| machen| bitte| mal| jetzt)*$",
+        ))
+    });
+    let c = PHOTO.captures(s).or_else(|| FOTO.captures(s))?;
+    // (A picture may be one he is to paint, or one of the screen.)
+    let his = c.name("me").is_some() || c.name("by").is_some() || c.name("my").is_some_and(|m| matches!(m.as_str(), "my" | "our"));
+    if c.name("sure").is_none() && !his {
+        return None;
+    }
+    let mut args = json!({ "action": "photo" });
+    if let Some(seconds) = c.name("in").and_then(|m| crate::later::span_secs(m.as_str())) {
+        args["seconds"] = json!(seconds);
+    }
+    Some(args)
+}
+
 /// Orders to watch, to stop, to share the camera, to follow hands and to learn faces.
 fn order(s: &str) -> Option<Value> {
+    if let Some(args) = photo(s) {
+        return Some(args);
+    }
     let said = Said::of(s);
     let does = |action: &str| Some(json!({ "action": action }));
     if unwatched(&said) {

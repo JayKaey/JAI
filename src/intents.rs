@@ -110,7 +110,7 @@ pub fn silent_quick_command(text: &str) -> Option<SilentAction> {
         | "mach weiter" | "weiter machen" | "weiterspielen" => {
             music("resume", "Playing")
         }
-        "next" | "skip" | "next song" | "next track" | "skip song" | "skip it" | "nächster" | "nächstes" | "nächster song" | "nächstes lied" | "naechster" => {
+        "next" | "skip" | "next song" | "next track" | "skip song" | "skip it" | "nächster" | "nächstes" | "nächste" | "nächster song" | "nächstes lied" | "naechster" => {
             music("next_track", "Next")
         }
         "previous" | "back" | "previous song" | "previous track" | "last song" | "zurück" | "vorheriges" | "vorheriges lied" | "go back" => {
@@ -1087,7 +1087,7 @@ static BRIEFING: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:good morning|morning|guten morgen|moin|brief me|briefing|daily briefing|morning briefing|evening briefing|executive briefing|morning report|daily report|give me (?:a|my|the) (?:morning |evening |daily |executive )?(?:briefing|rundown|daily update|update)|update me on my day|brief me on my day|what(?:s| is) on (?:today|my agenda|the agenda|for today)|whats the plan for today|was steht heute an|tagesbriefing|gib mir (?:ein|mein) briefing|lagebericht)$")
 });
 static CANCEL_REMINDERS: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:cancel|delete|remove|clear)\s+(?:all\s+)?(?:of\s+)?(?:my\s+|the\s+)?reminders?(?:\s+(?:about|for|to)\s+(.+))?$|^(?:cancel|delete|remove|clear|drop)\s+(?:my\s+|the\s+)?(next|last|latest)\s+reminder$|^(?:lösche|lösch|entferne)\s+(?:alle\s+)?(?:meine\s+)?erinnerung(?:en)?$")
+    re(r"^(?:cancel|delete|remove|clear)\s+(?:all\s+)?(?:of\s+)?(?:my\s+|the\s+)?reminders?(?:\s+(?:about|for|to)\s+(.+))?$|^(?:cancel|delete|remove|clear|drop)\s+(?:my\s+|the\s+)?(next|last|latest)\s+reminder$|^(?:lösche|lösch|entferne|streiche)\s+(?:alle\s+|die\s+)?(?:meine\s+)?(?:(nächste|letzte)\s+)?erinnerung(?:en)?$")
 });
 /// "Set a timer for ten minutes", "an hour and a half timer", "Pizzatimer auf eine Viertelstunde",
 /// "timer 5 minutes for the pasta": how long is read by `span_in`, which has to take all of it.
@@ -1369,7 +1369,7 @@ fn assistant_command(s: &str, original: &str) -> Option<Intent> {
         return tool("reminders", day.map_or_else(|| json!({ "action": action }), |day| json!({ "action": action, "day": day })));
     }
     if let Some(c) = CANCEL_REMINDERS.captures(s) {
-        let target = capture(&c).map(str::to_string).unwrap_or_else(|| if s.contains("all") || s.contains("alle") || s.ends_with('s') || s.ends_with("en") { "all".into() } else { "next".into() });
+        let target = capture(&c).map(|which| match which { "nächste" => "next", "letzte" => "last", which => which }.to_string()).unwrap_or_else(|| if s.contains("all") || s.contains("alle") || s.ends_with('s') || s.ends_with("en") { "all".into() } else { "next".into() });
         return tool("reminders", json!({ "action": "cancel", "id": target }));
     }
     if let Some(words) = crate::reminders::cancel_words(s) {
@@ -3778,7 +3778,7 @@ static PLAY_PAUSE: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(play|pause|resume|play music|pause music|pause the music|resume music|play pause|musik pausieren|musik pause|pausieren|pausiere|musik weiter|musik fortsetzen|fortsetzen|abspielen|spiel weiter)$")
 });
 static NEXT: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(next|next (?:track|song|one)|play (?:the )?next(?: track| song| one)?|skip|skip (?:this |that |the )?(?:song|track|one)|nächster titel|nächstes lied|nächster song|nächstes|überspringen|lied überspringen|überspring (?:das|dieses) lied|spiele? (?:das |den )?nächsten? (?:lied|song|titel))$")
+    re(r"^(next|next (?:track|song|one)|play (?:the )?next(?: track| song| one)?|skip|skip (?:this |that |the )?(?:song|track|one)|nächster titel|nächstes lied|nächster song|nächste[rs]?|überspringen|lied überspringen|überspring (?:das|dieses) lied|spiele? (?:das |den )?nächsten? (?:lied|song|titel))$")
 });
 static PREVIOUS: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(previous|previous track|previous song|last song|go back a song|play (?:the )?(?:previous|last) (?:track|song|one)(?: again| once more)?|letzter titel|vorheriger titel|vorheriges lied|voriges lied|zurück|spiele? (?:das |den )?(?:letzte|vorherige|vorige)n? (?:lied|song|titel)(?: nochmal| noch mal| noch einmal)?)$")
@@ -6218,7 +6218,12 @@ pub fn live_info_query(text: &str) -> Option<String> {
     if let Some(query) = asked(&SEARCH[0]).or_else(|| asked(&SEARCH[1]).filter(|query| !HIS_OWN.is_match(query) && !KEPT.is_match(text))) {
         return (!POINTS.is_match(&query)).then_some(query);
     }
-    if s.split_whitespace().count() < 2 || !LIVE_INFO.is_match(&s) || only_tells(text) {
+    // (His own messages are no news of the world.)
+    static HIS_NEWS: LazyLock<Regex> = LazyLock::new(|| re(concat!(
+        r"\b(?:unread|(?:un)?gelesene\w*) (?:\w+ )?(?:news|nachrichten|neuigkeiten)\b|\bmeine[nr]? (?:(?:neue\w*|letzte\w*) )*nachrichten\b|",
+        r"\b(?:my|mein\w*) (?:whatsapp|facebook|instagram|insta|discord|telegram|signal|steam|twitter|teams|slack|snapchat|tiktok|reddit) ?(?:\w+ )?(?:news|nachrichten|neuigkeiten)\b"
+    )));
+    if s.split_whitespace().count() < 2 || !LIVE_INFO.is_match(&s) || only_tells(text) || HIS_NEWS.is_match(&s) {
         return None;
     }
     Some(text.trim().trim_end_matches(['?', '.', '!']).trim().to_string())
@@ -6946,6 +6951,9 @@ mod tests {
         assert!(live_info_query("Tell me a joke").is_none());
         assert!(live_info_query("Weather").is_none(), "too vague on its own");
         assert!(live_info_query("What's the temperature in Berlin?").is_some());
+        // (His own messages are no news of the world.)
+        assert!(live_info_query("Archiviere meine gelesenen Nachrichten").is_none() && live_info_query("Lies meine Facebook Neuigkeiten").is_none() && live_info_query("Was gibt es Neues in den Nachrichten?").is_some());
+        assert!(live_info_query("Show me my local news").is_some() && live_info_query("Zeig mir meine lokalen Nachrichten").is_some());
         // What he only tells is looked up nowhere; an order or a wish is.
         for told in ["The weather was so nice yesterday.", "It rained all day yesterday.", "We had snow in Berlin last weekend.", "Last year's weather was terrible for my tomatoes.", "Gestern hat es den ganzen Tag geregnet.", "I left my jacket at school.", "My umbrella is broken.", "I love riding my motorcycle.", "The news these days is so depressing.", "Yeah, it rained yesterday, so what.", "Don't check the news, I'm not in the mood."] {
             assert!(only_tells(told) && live_info_query(told).is_none(), "{told}");

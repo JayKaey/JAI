@@ -402,16 +402,28 @@ impl Still {
     }
 
     /// Whether it joins what his other hand does: one that has been lying there for so long
-    /// (milliseconds) does not, whatever its fingers seem to show, unless it has part in it already.
-    fn joins(&self, now: u64, hand: &Hand, part: bool) -> bool {
+    /// (milliseconds) does not, whatever its fingers seem to show, unless it has part in it
+    /// already or is held `up`.
+    fn joins(&self, now: u64, hand: &Hand, part: bool, up: bool) -> bool {
         const LAIN: u64 = 3000;
-        part || self.long(now, hand) < LAIN
+        part || up || self.long(now, hand) < LAIN
     }
 
     /// How long this hand has been lying where it is (milliseconds).
     fn long(&self, now: u64, hand: &Hand) -> u64 {
         self.near(hand).map(|i| &self.0[i]).filter(|spot| spot.at.distance(hand.palm()) <= hand.scale * Self::LIES).map_or(0, |spot| now.saturating_sub(spot.since))
     }
+}
+
+/// How far down a hand may be: so many faces below Sir's own, or that share of the picture.
+fn deep(look: &Look, sir: Option<usize>, faces: f32, share: f32) -> f32 {
+    sir.and_then(|i| look.people.get(i)?.face).map_or(look.size.y * share, |face| face.bottom() + face.height() * faces)
+}
+
+/// A hand held up where nothing carries it: not in his lap, not on the desk, not at his face.
+fn held_up(look: &Look, sir: Option<usize>, hand: &Hand) -> bool {
+    let faces = || look.people.iter().filter_map(|person| person.face);
+    hand.palm().y < deep(look, sir, 1.2, 0.7) && !faces().any(|face| face.center().distance(hand.palm()) < face.height() * 1.2)
 }
 
 /// A hand that tells nothing: at his chin, on his knee.
@@ -528,6 +540,16 @@ impl Remote {
         self.control.wants_both() || teaching() && ring().is_none()
     }
 
+    /// The one hand does its part of a gesture for both.
+    pub fn waits_for_both(&self) -> bool {
+        self.control.waits_for_both()
+    }
+
+    /// What the PC does along with his hands, and whether it takes both.
+    pub fn does(&self) -> Option<(&Deed, bool)> {
+        self.control.does().map(|deed| (deed, self.control.both()))
+    }
+
     /// Where the hand that steers was last, and how large it was there.
     pub fn place(&self) -> Option<(Pos2, f32)> {
         self.place.filter(|_| self.pending()).map(|(at, size, _)| (at, size))
@@ -537,8 +559,7 @@ impl Remote {
     pub fn his<'a>(&self, at: u64, look: &Look, hands: &'a [Hand], sir: Option<usize>) -> [Option<&'a Hand>; 2] {
         // (As low as his chest. One that points already may go lower: down there is the lower
         // edge of his screens.)
-        let deep = if self.follows() { 3.4 } else { 2.2 };
-        let floor = sir.and_then(|i| look.people.get(i)?.face).map_or(look.size.y * if self.follows() { 1. } else { 0.8 }, |face| face.bottom() + face.height() * deep);
+        let floor = if self.follows() { deep(look, sir, 3.4, 1.) } else { deep(look, sir, 2.2, 0.8) };
         // (The longer it was out of sight, the further it has come: on film every second hand
         // that was lost for half a second is three of its lengths off, and one in ten is six.)
         let reach = STEP + at.saturating_sub(self.placed) as f32 / 125.;
@@ -570,7 +591,7 @@ impl Remote {
             None if at.saturating_sub(self.placed) > 1000 => self.place = None,
             None => {}
         }
-        let second = other.filter(|hand| self.still.joins(at, hand, self.control.both() || teaching())).map(Seen::of);
+        let second = other.filter(|hand| self.still.joins(at, hand, self.control.both() || teaching(), held_up(look, sir, hand))).map(Seen::of);
         let mut seen = hand.map(Seen::of);
         let rings = ring().is_some();
         // (The day he is shown them is the one everything after it is held against.)
@@ -1181,8 +1202,10 @@ mod tests {
         }
         assert!(still.long(3000, &lying) > 2900 && still.long(3000, &hand(597., 400., 30., Sign::Point)) < 900);
         // One that has been lying there joins nothing the other one does, if it has no part in it
-        // already. One that comes to it does.
-        assert!(!still.joins(3100, &lying, false) && still.joins(3100, &lying, true) && still.joins(3100, &hand(597., 400., 30., Sign::Pinch), false));
+        // already. One that comes to it does, and one that is held up.
+        assert!(!still.joins(3100, &lying, false, false) && still.joins(3100, &lying, true, false) && still.joins(3100, &lying, false, true));
+        assert!(still.joins(3100, &hand(597., 400., 30., Sign::Pinch), false, false));
+        assert_eq!([(1000., 400.), (1000., 700.)].map(|(x, y)| held_up(&look, None, &hand(x, y, 30., Sign::Pinch))), [true, false]);
         let his = |hands: &[Hand], before: (f32, f32), gone: u64, busy: bool| {
             let before = Some((pos2(before.0, before.1), STEP + gone as f32 / 125., None));
             x(super::his(&look, hands, None, before, true, 720., Sign::Palm, &|hand| still.long(3000, hand), gone, busy))

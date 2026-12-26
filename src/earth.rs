@@ -4825,7 +4825,10 @@ pub(crate) fn pointing(name: &str) -> bool {
 
 /// "From here", "from me": from his home.
 pub fn means_me(name: &str) -> bool {
-    matches!(name.trim().to_lowercase().as_str(), "here" | "me" | "us" | "my location" | "where i am" | "hier" | "mir" | "mich" | "uns")
+    static ME: LazyLock<crate::pattern::Regex> = LazyLock::new(|| {
+        crate::pattern::re(r"(?i)^(?:(?:right )?here|me|us|where i am(?: now| right now)?|hier|mir|mich|uns|(?:(?:my|our|mein\w*|unser\w*) (?:(?:current|present|aktuell|jetzig|derzeitig|momentan)\w* )?|(?:the )?current |(?:aktuell|jetzig|derzeitig)\w* )(?:location|position|standort))$")
+    });
+    ME.is_match(name.trim())
 }
 
 /// The place the map shows: its marker, else the far end of the line measured ("how far is
@@ -6470,6 +6473,7 @@ mod tests {
         let out = rt.block_on(run(&json!({"view": "earth", "action": "show_time", "place": "there"}))).unwrap();
         assert!(out.ends_with("Spoken: I can't reach the time zones right now, Sir; Tokyo is on the map."), "{out}");
         assert!(pointing("Dort") && !pointing("Theresa") && means_me("hier") && !means_me("Herne"));
+        assert!(means_me("My Current Location") && means_me("Meinem derzeitigen Standort") && means_me("where I am right now") && !means_me("My Place") && !means_me("Mexico"));
         // ("How far is Tokyo?", then "what time is it there?": the far end of the line, kept.)
         let _ = rt.block_on(run(&json!({"view": "earth", "action": "show_distance", "to": "here"})));
         let out = rt.block_on(run(&json!({"view": "earth", "action": "show_time", "place": "there"}))).unwrap();

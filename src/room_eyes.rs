@@ -33,18 +33,23 @@ struct Eyes {
 static EYES: Mutex<Option<Eyes>> = Mutex::const_new(None);
 
 pub(super) fn there(dir: &Path) -> bool {
-    std::fs::metadata(dir.join(SIGHT.1)).is_ok_and(|file| file.len() == SIGHT.2)
+    is_here(dir, &SIGHT)
 }
 
-/// Fetches the picture part in the background, where it is not here yet.
+fn is_here(dir: &Path, model: &super::vision::Model) -> bool {
+    std::fs::metadata(dir.join(model.1)).is_ok_and(|file| file.len() == model.2)
+}
+
+/// Fetches the picture part and the finer finder of things in the background, where they are not
+/// here yet.
 pub(super) fn fetch(dir: &Path) {
     static FETCHING: AtomicBool = AtomicBool::new(false);
-    if there(dir) || FETCHING.swap(true, Ordering::AcqRel) {
+    if there(dir) && is_here(dir, &super::vision::FINER) || FETCHING.swap(true, Ordering::AcqRel) {
         return;
     }
     let dir = dir.to_path_buf();
     tokio::spawn(async move {
-        if let Err(e) = super::vision::fetch(&dir, &[SIGHT], "His picture model", &|_| {}).await {
+        if let Err(e) = super::vision::fetch(&dir, &[SIGHT, super::vision::FINER], "His picture model", &|_| {}).await {
             tracing::warn!("[camera] {e}");
         }
         FETCHING.store(false, Ordering::Release);

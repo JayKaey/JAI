@@ -1557,6 +1557,22 @@ fn everyday() -> Vec<Way> {
         )
         .asks(),
         shape(
+            "clear my calendar for {text}",
+            &[
+                r"(?:leere?|lösche?)(?: mir| mal| bitte)* (?:meinen |den )?kalender (?:für |am |von |an )(?:den )?(?P<text>.+?)",
+                r"(?:mache?|räume?)(?: mir| mal| bitte)* (?:meinen |den )?kalender (?:für |am |von |an )(?:den )?(?P<text>.+?) (?:frei|leer)",
+            ],
+        ),
+        shape(
+            "clear my calendar",
+            &[
+                r"(?:leere?|lösche?)(?: mir| mal| bitte)* (?:meinen |den )?(?:ganzen |gesamten )?kalender(?: komplett| ganz)?",
+                r"(?:mache?|räume?)(?: mir| mal| bitte)* (?:meinen |den )?(?:ganzen |gesamten )?kalender(?: komplett| ganz)? (?:frei|leer)",
+                r"(?:lösche?|entferne?|streiche?)(?: mir| mal| bitte)* (?:alle |sämtliche )(?:meine )?(?:termine|events|veranstaltungen|ereignisse|kalendereinträge)(?: (?:aus|von|in|auf) (?:meinem |dem )?kalender)?",
+                r"(?:lösche?|entferne?|streiche?)(?: mir| mal| bitte)* (?:alle |sämtliche )(?:meine )?einträge (?:aus|von|in|auf) (?:meinem |dem )?kalender",
+            ],
+        ),
+        shape(
             "undo that",
             &[
                 r"(?:undo|revert|reverse|take back|roll back|rollback|un do)(?: that| it| this| the last (?:thing|action|change|one|step)| what you (?:just )?did| your last (?:action|change|step)| that last (?:thing|one|action|change))?(?: again)?",
@@ -2569,6 +2585,8 @@ mod tests {
         let _dock = crate::hud_dock::test_lock();
         let _kit = crate::kit::test_lock();
         for said in [
+            "räum meinen kalender für samstag auf",
+            "lösche alle einträge",
             "we took so many notes in class today",
             "my teacher dictated the whole text",
             "the brightness of oled screens is insane",
@@ -2627,6 +2645,11 @@ mod tests {
             ("please stop typing what i say", "stop dictating"),
             ("kannst du mal meine Notizen aufmachen", "show my notes"),
             ("mach das Hochkant-Dashboard aus", "portrait dashboard off"),
+            ("Mach meinen Kalender für Samstag frei", "clear my calendar for Samstag"),
+            ("leere meinen Kalender für morgen", "clear my calendar for morgen"),
+            ("Lösche alle Events von meinem Kalender", "clear my calendar"),
+            ("Entferne alle Termine aus meinem Kalender", "clear my calendar"),
+            ("Räum meinen Kalender für Samstag frei", "clear my calendar for Samstag"),
             ("starte das Diktat", "start dictating"),
             ("forget Tom's voice", "forget toms voice"),
             ("this is my buddy Tom, please learn his voice", "this is my friend tom remember his voice"),

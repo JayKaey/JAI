@@ -219,7 +219,7 @@ impl Hand {
         let (first, last) = (points[5] - points[0], points[17] - points[0]);
         let measures = measures(&points, solid, right, picture);
         let place = SPACE.place(&measures);
-        let (mut says, mut open) = says(&measures);
+        let (mut says, mut open) = says(&measures, &place);
         let shapes = SHAPES.read().unwrap_or_else(|e| e.into_inner());
         if let Some((sign, sure)) = own(&place, &shapes) {
             says.iter_mut().for_each(|says| *says *= 1. - sure);
@@ -401,8 +401,8 @@ fn together(taught: &Says16, his: &Says16, seen: u32) -> Says16 {
 }
 
 /// What a hand's measures say, sign by sign, and `Hand::open`.
-fn says(measures: &[f32; MEASURES]) -> (Says, f32) {
-    let (says, open) = nets(measures);
+fn says(measures: &[f32; MEASURES], place: &Place) -> (Says, f32) {
+    let (says, open) = nets(measures, place);
     // (The nets know nothing of Sir's own signs.)
     let mut all = [0.; Sign::ALL.len() + 1];
     all[..TAUGHT].copy_from_slice(&says[..TAUGHT]);
@@ -410,11 +410,12 @@ fn says(measures: &[f32; MEASURES]) -> (Says, f32) {
     (all, open)
 }
 
-fn nets(measures: &[f32; MEASURES]) -> (Says16, f32) {
+fn nets(measures: &[f32; MEASURES], place: &Place) -> (Says16, f32) {
     let taught: Says16 = average(&NETS, measures);
     let open = taught[Sign::Palm as usize] + taught[Sign::Four as usize];
     let own = OWN.read().unwrap_or_else(|e| e.into_inner());
-    let Some(Own { signs, closed, seen }) = &*own else { return (taught, open) };
+    let Some((own, knows)) = own.as_ref().map(|own| (own, own.knows(place))).filter(|(_, knows)| *knows > 0.) else { return (taught, open) };
+    let Own { signs, closed, seen, .. } = own;
     let mut says = together(&taught, &average(signs, measures), *seen);
     // (Whether the thumb touches the first finger is what is most often asked of a hand: nets of
     // their own say it, for every sign but those with a bent first finger.)
@@ -428,6 +429,7 @@ fn nets(measures: &[f32; MEASURES]) -> (Says16, f32) {
         let part = (before + rest) / (more + less);
         says.iter_mut().enumerate().filter(|(i, _)| !bent(*i)).for_each(|(i, says)| *says *= part * if pinch(i) { touches } else { apart });
     }
+    says.iter_mut().zip(taught).for_each(|(says, taught)| *says = taught + (*says - taught) * knows);
     let his = says[Sign::Palm as usize] + says[Sign::Four as usize];
     (says, his.clamp(open, 2. * open))
 }
@@ -441,6 +443,21 @@ struct Own {
     closed: Vec<Net>,
     /// The signs they were taught: a bit for each.
     seen: u32,
+    /// Where the shapes they were taught lie, as far as they differ.
+    shown: Vec<Place>,
+}
+
+/// A shape so near to one they were shown his own nets know, and one that far from all of them not
+/// at all: there the taught ones have the say. (On the film he had not learnt from, nine in ten
+/// looks at what he had been shown lie within 60. Both hands closed in Sir's own way lay at 80, and
+/// his own nets were sure that nothing touched.)
+const KNOWN: std::ops::RangeInclusive<f32> = 40.0..=70.0;
+
+impl Own {
+    fn knows(&self, place: &Place) -> f32 {
+        let near = self.shown.iter().map(|shown| off(shown, place)).min_by(f32::total_cmp);
+        near.map_or(1., |near| eframe::egui::remap_clamp(near, KNOWN, 1.0..=0.0))
+    }
 }
 
 static OWN: RwLock<Option<Own>> = RwLock::new(None);
@@ -451,10 +468,12 @@ const OWNS: f32 = 3.;
 pub fn learnt(file: Option<&Path>) -> bool {
     let own = file.and_then(|file| std::fs::read(file).ok()).and_then(|bytes| {
         let numbers = numbers(&bytes);
-        let (count, nets) = numbers.split_first()?;
-        let (signs, closed) = nets.split_at_checked(*count as usize * Net::numbers(TAUGHT + 1))?;
+        let (count, rest) = numbers.split_first()?;
+        // (A count under 0: first come the shapes they were shown, and how many those are.)
+        let (shown, nets) = if *count < 0. { rest.split_first().and_then(|(many, rest)| rest.split_at_checked(*many as usize * 24))? } else { (&[][..], rest) };
+        let (signs, closed) = nets.split_at_checked(count.abs() as usize * Net::numbers(TAUGHT + 1))?;
         let seen = closed.chunks_exact(Net::numbers(3)).remainder().first().map_or(u32::MAX, |seen| *seen as u32);
-        let own = Own { signs: Net::all(signs, TAUGHT + 1), closed: Net::all(closed, 3), seen };
+        let own = Own { signs: Net::all(signs, TAUGHT + 1), closed: Net::all(closed, 3), seen, shown: shown.as_chunks().0.to_vec() };
         (numbers.iter().all(|v| v.is_finite()) && !own.signs.is_empty() && !own.closed.is_empty()).then_some(own)
     });
     let there = own.is_some();
@@ -654,6 +673,20 @@ impl Learning {
 mod tests {
     use super::*;
 
+    #[test]
+    fn sirs_own_nets_have_no_say_in_shapes_they_were_never_shown() {
+        let own = Own { signs: Vec::new(), closed: Vec::new(), seen: 0, shown: vec![[0.; 24]] };
+        let at = |off: f32| {
+            let mut place = [0.; 24];
+            place[0] = off.sqrt();
+            own.knows(&place)
+        };
+        assert_eq!([at(0.), at(39.), at(71.), at(200.)], [1., 1., 0., 0.]);
+        assert!((0.4..0.6).contains(&at(55.)));
+        // A file of an older version does not tell what they were shown: they have their say.
+        assert_eq!(Own { shown: Vec::new(), ..own }.knows(&[9.; 24]), 1.);
+    }
+
     /// A sign of Sir's own is a place among all shapes that he held for a moment, away from
     /// every one that he brings along.
     #[test]
@@ -689,7 +722,7 @@ mod tests {
     /// The nets name the signs he brings along, and none of Sir's own.
     #[test]
     fn what_the_nets_say_leaves_sirs_own_signs_out() {
-        let (says, _) = says(&[0.; MEASURES]);
+        let (says, _) = says(&[0.; MEASURES], &[0.; 24]);
         assert!((says.iter().sum::<f32>() - 1.).abs() < 0.01);
         assert!(Sign::own().iter().all(|sign| sign.is_own() && says[*sign as usize] == 0.));
         assert!(Sign::ALL.iter().enumerate().all(|(i, sign)| *sign as usize == i) && !Sign::taught().iter().any(|sign| sign.is_own()));

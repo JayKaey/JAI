@@ -2119,11 +2119,15 @@ about the watching. Its three switches are watching with the window closed, hand
 pausing your video when you leave.
 
 Everything is worked out on this PC, on one core of the processor. Pictures stay in its memory:
-none is kept and none is sent. The first start downloads about 113 MB of models
+none is sent, and none is kept but a photo you ask for. The first start downloads about 113 MB of models
 ([OpenCV's](https://huggingface.co/opencv), [RTMPose's hand finder](https://huggingface.co/Tau-J/RTMPose),
 [MediaPipe's larger hand reader](https://huggingface.co/madihoang0310/rfy-hand-landmarker-full-onnx)
 and [D-FINE](https://huggingface.co/onnx-community/dfine_s_obj365-ONNX)) and checks them. The larger
-hand reader is used where one look takes it less than 16 ms, else the small one. While nothing
+hand reader is used where one look takes it less than 14 ms, else the small one. Where he watches
+for good he also fetches [a finer finder of things](https://huggingface.co/onnx-community/dfine_l_obj365-ONNX)
+(126 MB): on 520 public pictures it found a third more of the small ones. He opens it beside the
+watching where 6 GB of memory are free and no game runs, and goes on with it if one look takes it
+less than 1.2 seconds. While nothing
 moves he looks every five seconds, else about twice a second; beside a game about once a second.
 He never uses the graphics card for it. Which sign a hand shows he learnt from the pictures of
 [HaGRID](https://github.com/hukenovs/hagrid) (its own licence, after CC BY-SA 4.0) and
@@ -2156,6 +2160,7 @@ learnt from them, no picture.
 | “Am I alone?”, “Can you see me?”, “Am I wearing my headset?” | Who is there, and how he sees you. |
 | “Do you see my hand?”, “Why don't my gestures work?” | How well he sees it, how it went when it last steered, or what stands in the way. |
 | “What can you see?” | The people and the things in view. |
+| “Take a photo of me”, “Take a selfie in ten seconds” | You see yourself as in a mirror while he counts down, three seconds if you name none. He keeps the clearest of six pictures in Pictures/JAI and shows it. “Another one” takes the next. |
 | “When did I leave?”, “How long was I away?”, “How long have I been sitting?” | By the clock. |
 | “Was anyone in my room?”, “What did I show you?”, “What did you see today?” | From what he noted. |
 | “Remember my face”, “Remember this person as Max”, “Forget Max's face” | He tells you from others by name. |
@@ -2692,7 +2697,9 @@ Beside a game J.A.I. gives way without going quiet. Behind a fullscreen game his
 frames a second at most and only the small orb moves, by itself; seen on another monitor he draws
 at most 30. While a game runs, talk near the microphone, and in a Discord call he listens to, is
 first heard by the small Whisper model on the processor (`stt.rs`, the scout), in standby too, where
-the others are not loaded at all. Only what may be meant for him, a sentence with something like
+the others are not loaded at all. A sentence is taken in once: whether it is English or German is told
+from the same reading its words are written from, where it was read again for the other language
+before (every third time in a talk that mixes both). Only what may be meant for him, a sentence with something like
 his name in it or the answer to a question of his, goes to the large model on the graphics card, so
 orders are understood as well as without a game. A plain order the small model heard clearly, in which
 no name, title or number has to be told from another like it ("what time is it?", "pause", "cancel the

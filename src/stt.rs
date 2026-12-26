@@ -7,13 +7,14 @@
 //!
 //! Latency measures:
 //! * one persistent `WhisperState` (no ~400 MB allocation per utterance),
-//! * one encoder pass per clip (`whisper_fast_decode`, 2026-11-09): the clip is decoded greedily
-//!   (temperature 0, one decoder) in the language of the last clip, and the language is read
-//!   from the same pass — the start-of-transcript step that also gives the no-speech
-//!   probability. Only a change of language (German after English) or a very unsure sentence
-//!   (mean log-probability under -0.8, or the decoder repeating itself) is decoded a second
-//!   time, then with the beam search. Before, every clip paid a separate language-detection
-//!   encode (~30 % of the time) and every sentence the beam search,
+//! * one encoder pass per clip (`whisper_fast_decode`, 2026-11-09): the start-of-transcript step
+//!   over it tells the language and the no-speech probability, then the clip is decoded greedily
+//!   in that language (`written`, 2026-12-26: whisper.cpp's own call wants the language before it
+//!   encodes, so a German sentence after an English one was heard twice, two clips of five while
+//!   Sir played with friends). Only a very unsure sentence (mean log-probability under -0.8, or
+//!   the decoder repeating itself) is decoded a second time, then with the beam search. Before,
+//!   every clip paid a separate language-detection encode (~30 % of the time) and every sentence
+//!   the beam search,
 //! * `no_context`, `single_segment`, `no_timestamps`,
 //! * the encoder window (`audio_ctx`) scaled to the clip — `(secs / 30 × 1500) + 64` frames,
 //!   at least 128, and 96 for a one-word reflex ("mute", "stop") — instead of a padded 30 s
@@ -96,7 +97,7 @@ thread_local! {
     static NOT_FOR_THE_LOG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Transcript {
     pub text: String,
     pub language: String,
@@ -569,7 +570,8 @@ struct WhisperEngine {
     detect_state: Option<WhisperState>,
     /// The language the next clip is decoded in first: the last one Whisper was sure of.
     prior: &'static str,
-    _ctx: WhisperContext,
+    ctx: WhisperContext,
+    silenced: Silenced,
     path: String,
     /// It runs on the graphics card.
     gpu: bool,
@@ -773,7 +775,7 @@ impl WhisperEngine {
             t0.elapsed().as_millis()
         );
         let prior = first_language(&settings.languages);
-        Some(Self { state, detect_state, prior, _ctx: ctx, path, gpu })
+        Some(Self { state, detect_state, prior, silenced: Silenced::of(&ctx), ctx, path, gpu })
     }
 }
 
@@ -1011,16 +1013,7 @@ fn use_beam(spoken: usize, beam_size: i32) -> bool {
 /// One whisper.cpp pass over `audio` (encoder and decoder) with `prompt`. `beam`: the beam search
 /// (`s.beam_size`) instead of one greedy decoder.
 #[allow(clippy::too_many_arguments)]
-fn run_full(
-    state: &mut WhisperState,
-    audio: &[f32],
-    s: &Settings,
-    prompt: &str,
-    language: Option<&str>,
-    audio_ctx: Option<i32>,
-    beam: bool,
-    called_off: Option<&Arc<AtomicBool>>,
-) -> Result<Decoded, String> {
+fn params_for<'a>(audio: &[f32], s: &Settings, prompt: &str, language: Option<&'a str>, audio_ctx: Option<i32>, beam: bool) -> FullParams<'a, 'a> {
     let strategy = if beam && s.beam_size > 1 {
         SamplingStrategy::BeamSearch { beam_size: s.beam_size, patience: BEAM_PATIENCE }
     } else {
@@ -1059,6 +1052,20 @@ fn run_full(
         None if s.dynamic_ctx => params.set_audio_ctx(audio_ctx_for(audio.len(), if words_over_room_db(audio) < NOISY_ROOM_DB { s.min_ctx.max(NOISY_MIN_CTX) } else { s.min_ctx })),
         None => {}
     }
+    params
+}
+
+fn run_full(
+    state: &mut WhisperState,
+    audio: &[f32],
+    s: &Settings,
+    prompt: &str,
+    language: Option<&str>,
+    audio_ctx: Option<i32>,
+    beam: bool,
+    called_off: Option<&Arc<AtomicBool>>,
+) -> Result<Decoded, String> {
+    let mut params = params_for(audio, s, prompt, language, audio_ctx, beam);
     // SAFETY: the callback only reads the flag, and the caller's `Arc` keeps it alive until
     // `full` below has returned (the parameters do not outlive that call).
     unsafe {
@@ -1092,51 +1099,22 @@ fn run_full(
 /// A clip of what the PC plays, for the live subtitles: decoded in whatever language is spoken
 /// (or translated into English), without the commands' prompt, as many segments as it has.
 fn subtitle_pass(engine: &mut WhisperEngine, pcm: &[f32], translate: bool, s: &Settings, called_off: Option<&Arc<AtomicBool>>) -> Result<Transcript, String> {
+    // (The last sliver of a memo: he would make up a word for it.)
+    if pcm.len() < 1600 {
+        return Ok(Transcript::default());
+    }
     let started = Instant::now();
-    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-    params.set_n_threads(s.threads);
-    params.set_language(Some("auto"));
-    params.set_translate(translate);
-    params.set_no_context(true);
-    params.set_single_segment(false);
-    params.set_no_timestamps(true);
-    params.set_temperature(0.0);
-    params.set_temperature_inc(0.0);
-    params.set_suppress_blank(true);
-    params.set_suppress_nst(true);
-    params.set_no_speech_thold(0.6);
-    params.set_print_special(false);
-    params.set_print_progress(false);
-    params.set_print_realtime(false);
-    params.set_print_timestamps(false);
-    if s.dynamic_ctx && !s.whole_window {
-        params.set_audio_ctx(audio_ctx_for(pcm.len(), s.min_ctx));
+    let off = || called_off.is_some_and(|flag| flag.load(Ordering::Relaxed)) || overtaken();
+    let ctx = s.dynamic_ctx.then(|| audio_ctx_for(pcm.len(), s.min_ctx));
+    let step = encoded(&mut engine.state, pcm, params_for(pcm, s, "", Some("en"), ctx, false), s, &off)?;
+    let (language, no_speech) = step.map_or(("en", 0.0), |step| (step.spoken, step.no_speech));
+    let Decoded { mut text, avg_logprob } = written(engine, s, "", language, translate, usize::MAX, &off)?;
+    if no_speech > 0.6 && avg_logprob < -1.0 {
+        text.clear();
     }
-    if let Some(flag) = called_off {
-        // SAFETY: the callback only reads the flag, and the caller's `Arc` keeps it alive until
-        // `full` below has returned (the parameters do not outlive that call).
-        unsafe {
-            params.set_abort_callback(Some(called_off_callback));
-            params.set_abort_callback_user_data(Arc::as_ptr(flag) as *mut std::ffi::c_void);
-        }
-    }
-    let state = &mut engine.state;
-    let decoded = state.full(params, pcm);
-    if called_off.is_some_and(|flag| flag.load(Ordering::Relaxed)) || decoded.is_err() && overtaken() {
-        return Err(CALLED_OFF.into());
-    }
-    decoded.map_err(|e| format!("whisper failed: {e}"))?;
-    let mut text = String::new();
-    for seg in (0..state.full_n_segments()).filter_map(|i| state.get_segment(i)) {
-        if let Ok(words) = seg.to_str_lossy() {
-            text.push_str(words.trim());
-            text.push(' ');
-        }
-    }
-    let language = whisper_rs::get_lang_str(state.full_lang_id_from_state()).unwrap_or("").to_string();
     Ok(Transcript {
-        text: text.trim().to_string(),
-        language,
+        text,
+        language: language.to_string(),
         language_prob: 0.0,
         stt_ms: started.elapsed().as_millis() as u64,
         audio_ms: pcm.len() as u64 / 16,
@@ -1155,6 +1133,8 @@ struct SotStep {
     /// The allowed languages with Whisper's probability for each: the softmax over the language
     /// tokens, exactly whisper.cpp's `whisper_lang_auto_detect` — without its separate encode.
     languages: Vec<(&'static str, f32)>,
+    /// The likeliest of all the languages he knows, allowed or not.
+    spoken: &'static str,
 }
 
 fn sot_step(state: &mut WhisperState, s: &Settings) -> Option<SotStep> {
@@ -1179,7 +1159,8 @@ fn sot_step(state: &mut WhisperState, s: &Settings) -> Option<SotStep> {
             Some((name, p))
         })
         .collect();
-    Some(SotStep { no_speech, languages })
+    let spoken = all.iter().position(|l| *l == lmax).and_then(|id| whisper_rs::get_lang_str(id as i32)).unwrap_or("en");
+    Some(SotStep { no_speech, languages, spoken })
 }
 
 /// A sentence decoded this unsurely (mean token log-probability) is decoded once more with the
@@ -1237,31 +1218,108 @@ struct Heard {
     passes: u8,
 }
 
-/// One encoder pass for most clips: greedy in the language of the last clip; the language and
-/// the no-speech probability come from the same pass. A change of language is decoded again in
-/// the language heard, an unsure or looping sentence once more with the beam search.
+/// What a model never writes into a transcript, as whisper.cpp leaves it out under `suppress_nst`
+/// and `suppress_blank`: control tokens, timestamps, brackets and other marks for no speech.
+struct Silenced {
+    ever: Vec<usize>,
+    /// At the first word also a blank and the end.
+    first: Vec<usize>,
+}
+
+impl Silenced {
+    fn of(ctx: &WhisperContext) -> Self {
+        // whisper.cpp's `non_speech_tokens`.
+        const NO_SPEECH: [&str; 54] = [
+            "\"", "#", "(", ")", "*", "+", "/", ":", ";", "<", "=", ">", "@", "[", "\\", "]", "^", "_", "`", "{", "|", "}", "~", "「", "」", "『", "』", "<<", ">>", "<<<", ">>>", "--", "---", "-(", "-[", "('", "(\"", "((", "))", "(((", ")))", "[[", "]]",
+            "{{", "}}", "\u{266a}\u{266a}", "\u{266a}\u{266a}\u{266a}", "\u{2669}", "\u{266a}", "\u{266b}", "\u{266c}", "\u{266d}", "\u{266e}", "\u{266f}",
+        ];
+        let words: std::collections::HashMap<&[u8], usize> = (0..ctx.n_vocab()).filter_map(|id| Some((ctx.token_to_bytes(id).ok()?, id as usize))).collect();
+        let of = |text: &str| words.get(text.as_bytes()).copied();
+        let control = [ctx.token_not(), ctx.token_sot(), ctx.token_nosp(), ctx.token_solm(), ctx.token_translate(), ctx.token_transcribe(), ctx.token_prev()];
+        let languages = (0..=whisper_rs::get_lang_max_id()).map(|id| ctx.token_lang(id));
+        let ever: Vec<usize> = (ctx.token_beg()..ctx.n_vocab()).chain(control).chain(languages).map(|id| id as usize).chain(NO_SPEECH.iter().flat_map(|mark| [of(mark), of(&format!(" {mark}"))]).flatten()).chain(of(" -")).chain(of(" '")).collect();
+        let first = ever.iter().copied().chain([ctx.token_eot() as usize]).chain(of(" ")).collect();
+        Self { ever, first }
+    }
+}
+
+/// The likeliest token but for the silenced ones, and its log-probability among the rest.
+fn likeliest(logits: &[f32], silenced: &[usize]) -> (usize, f32) {
+    let mut left = logits.to_vec();
+    silenced.iter().filter(|id| **id < left.len()).copied().collect::<Vec<_>>().into_iter().for_each(|id| left[id] = f32::NEG_INFINITY);
+    let (best, max) = left.iter().copied().enumerate().fold((0, f32::NEG_INFINITY), |best, (id, l)| if l > best.1 { (id, l) } else { best });
+    (best, -left.iter().map(|l| (l - max).exp()).sum::<f32>().ln())
+}
+
+/// The words over the encoder output in the state, the likeliest token each time: what
+/// `whisper_full` writes with the settings of `params_for`, to the letter and with the same
+/// certainty (`the_words_are_whisper_fulls`), only that the language may be asked for first.
+fn written(engine: &mut WhisperEngine, s: &Settings, prompt: &str, language: &str, translate: bool, most: usize, off: &dyn Fn() -> bool) -> Result<Decoded, String> {
+    // (As whisper.cpp shares the decoder's 448 places: 224 for what came before, 220 for the words.)
+    const TOLD: usize = 223;
+    const LONGEST: usize = 220;
+    let WhisperEngine { state, ctx, silenced, .. } = engine;
+    let threads = s.threads.max(1) as usize;
+    let failed = |e: whisper_rs::WhisperError| format!("whisper failed: {e}");
+    let mut told: Vec<WhisperTokenId> = Vec::new();
+    if !prompt.is_empty() {
+        let words = ctx.tokenize(prompt, 1024).map_err(failed)?;
+        told.push(ctx.token_prev());
+        told.extend(&words[words.len().saturating_sub(TOLD)..]);
+    }
+    told.push(s.sot);
+    if ctx.is_multilingual() {
+        told.extend([ctx.token_lang(whisper_rs::get_lang_id(language).unwrap_or(0)), if translate { ctx.token_translate() } else { ctx.token_transcribe() }]);
+    }
+    state.decode(&told, 0, threads).map_err(failed)?;
+    // (Alone, since `get_logits` gives the first token's of a batch.)
+    state.decode(&[ctx.token_not()], told.len(), threads).map_err(failed)?;
+    let (mut words, mut logprob, mut tokens) = (Vec::new(), 0.0f32, 0usize);
+    while tokens <= most.min(LONGEST - 1) {
+        if off() {
+            return Err(CALLED_OFF.into());
+        }
+        let (token, sure) = likeliest(state.get_logits().map_err(failed)?, if tokens == 0 { &silenced.first } else { &silenced.ever });
+        if token as WhisperTokenId >= s.eot {
+            break;
+        }
+        words.extend_from_slice(ctx.token_to_bytes(token as WhisperTokenId).map_err(failed)?);
+        logprob += sure;
+        tokens += 1;
+        state.decode(&[token as WhisperTokenId], told.len() + tokens, threads).map_err(failed)?;
+    }
+    Ok(Decoded { text: String::from_utf8_lossy(&words).trim().to_string(), avg_logprob: if tokens > 0 { logprob / tokens as f32 } else { 0.0 } })
+}
+
+/// The clip through the encoder, once, and what the first step over it tells.
+fn encoded(state: &mut WhisperState, audio: &[f32], mut params: FullParams, s: &Settings, off: &dyn Fn() -> bool) -> Result<Option<SotStep>, String> {
+    // (Of the first 100 ms alone `full` makes nothing: it has taken in the whole clip's spectrum
+    // and the encoder's window by then, and ends.)
+    params.set_duration_ms(100);
+    state.full(params, audio).map_err(|e| format!("whisper failed: {e}"))?;
+    state.encode(0, s.threads.max(1) as usize).map_err(|e| format!("whisper failed: {e}"))?;
+    if off() {
+        return Err(CALLED_OFF.into());
+    }
+    Ok(sot_step(state, s))
+}
+
+/// One encoder pass for most clips: the language and the no-speech probability are asked for
+/// first, then the words are written in that language. An unsure or looping sentence is heard once
+/// more with the beam search.
 fn one_pass(engine: &mut WhisperEngine, audio: &[f32], spoken: usize, ctx: Option<i32>, s: &Settings, prompt: &str, called_off: Option<&Arc<AtomicBool>>) -> Result<Heard, String> {
-    let state = &mut engine.state;
+    let off = || called_off.is_some_and(|flag| flag.load(Ordering::Relaxed)) || overtaken();
     let first = if s.languages.len() > 1 { engine.prior } else { first_language(&s.languages) };
-    let mut decoded = run_full(state, audio, s, prompt, Some(first), ctx, false, called_off)?;
-    let step = sot_step(state, s);
-    let no_speech = if decoded.text.is_empty() { 0.0 } else { step.as_ref().map_or(0.0, |st| st.no_speech) };
+    let step = encoded(&mut engine.state, audio, params_for(audio, s, "", Some(first), ctx, false), s, &off)?;
     // (Unknown when the start-of-transcript step failed: neither sure nor ruled out.)
     let (mut language, mut language_prob, mut passes) = (first, if s.languages.len() > 1 { 0.5 } else { 1.0 }, 1u8);
-    if s.languages.len() > 1 {
-        if let Some((heard, p)) = step.as_ref().and_then(|st| pick_language(&st.languages)) {
-            language_prob = p;
-            engine.prior = heard;
-            if heard != first {
-                info!("[STT] Heard {heard} (p={p:.2}) where {first} was expected: decoding again");
-                decoded = run_full(state, audio, s, prompt, Some(heard), ctx, false, called_off)?;
-                language = heard;
-                passes += 1;
-            }
-        }
+    if let Some((heard, p)) = step.as_ref().filter(|_| s.languages.len() > 1).and_then(|st| pick_language(&st.languages)) {
+        (language, language_prob, engine.prior) = (heard, p, heard);
     }
+    let mut decoded = written(engine, s, prompt, language, false, max_tokens_for(audio.len()) as usize, &off)?;
+    let no_speech = if decoded.text.is_empty() { 0.0 } else { step.as_ref().map_or(0.0, |st| st.no_speech) };
     if wants_beam(&decoded, spoken, s) {
-        let beam = run_full(state, audio, s, prompt, Some(language), ctx, true, called_off)?;
+        let beam = run_full(&mut engine.state, audio, s, prompt, Some(language), ctx, true, called_off)?;
         passes += 1;
         let take = !beam.text.is_empty()
             && match (loops(&beam.text), loops(&decoded.text)) {
@@ -2076,6 +2134,53 @@ mod tests {
         assert_eq!(first_language(&["de".to_string(), "en".to_string()]), "en");
         assert_eq!(first_language(&["de".to_string()]), "de");
         assert_eq!(first_language(&[]), "en");
+    }
+
+    #[test]
+    fn the_likeliest_token_but_for_the_silenced_ones() {
+        let (token, sure) = likeliest(&[1.0, 5.0, 3.0, 3.0], &[1]);
+        assert_eq!(token, 2, "the first of two alike");
+        assert!((sure - -(2.0f32 + (-2.0f32).exp()).ln()).abs() < 1e-6, "{sure}");
+        assert_eq!(likeliest(&[0.0, 0.0, 9.0], &[7, 2]).0, 0, "a place beyond the list silences nothing");
+        assert_eq!(likeliest(&[-3.0, 40.0], &[]), (1, 0.0));
+    }
+
+    /// The real model writes by `written` what it writes by `whisper_full`, as surely:
+    /// `JAI_CLIPS=<folder of 16 kHz mono 16-bit WAVs> [JAI_EAR=<model>] [JAI_CARD=1] cargo test
+    /// --release the_words_are_whisper_fulls -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn the_words_are_whisper_fulls() {
+        let Ok(folder) = std::env::var("JAI_CLIPS") else { return };
+        let cfg = JaiConfig::load();
+        let model = std::env::var("JAI_EAR").unwrap_or_else(|_| cfg.whisper_model_path.clone());
+        let mut s = Settings { threads: 4, prompt: cfg.whisper_initial_prompt.clone(), fast: true, ..settings(1, &["en", "de"]) };
+        let mut engine = WhisperEngine::load(&[model], false, std::env::var("JAI_CARD").is_ok(), &mut s).expect("the model");
+        let prompt = s.prompt.clone();
+        let (mut clips, mut other, mut took) = (0, Vec::new(), [Duration::ZERO; 2]);
+        let mut files: Vec<_> = std::fs::read_dir(folder).expect("the folder").flatten().map(|f| f.path()).filter(|f| f.extension().is_some_and(|e| e == "wav")).collect();
+        files.sort();
+        for file in files {
+            let bytes = std::fs::read(&file).expect("readable WAV");
+            let data = bytes.windows(4).position(|w| w == b"data").expect("a data chunk") + 8;
+            let pcm: Vec<f32> = bytes[data..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
+            let Some(audio) = preprocess(&pcm) else { continue };
+            for language in ["en", "de"] {
+                let at = Instant::now();
+                let full = run_full(&mut engine.state, &audio, &s, &prompt, Some(language), None, false, None).expect("whisper_full");
+                let between = Instant::now();
+                encoded(&mut engine.state, &audio, params_for(&audio, &s, "", Some(language), None, false), &s, &|| false).expect("encoded");
+                let own = written(&mut engine, &s, &prompt, language, false, max_tokens_for(audio.len()) as usize, &|| false).expect("written");
+                took[0] += between - at;
+                took[1] += between.elapsed();
+                clips += 1;
+                if own.text != full.text || (own.avg_logprob - full.avg_logprob).abs() > 1e-3 {
+                    other.push(format!("{} {language}: {:.4} '{}' / {:.4} '{}'", file.display(), full.avg_logprob, full.text, own.avg_logprob, own.text));
+                }
+            }
+        }
+        println!("{clips} decodes, {} other: whisper_full {:?}, written {:?} each", other.len(), took[0] / clips, took[1] / clips);
+        assert!(clips > 0 && other.is_empty(), "{}", other.join("\n"));
     }
 
     /// Repro (stt_bench, 2026-11-09): the greedy decoder said short orders twice.

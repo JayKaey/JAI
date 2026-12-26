@@ -459,6 +459,8 @@ fn against(known: &Known, text: &str, near: &Near) -> Option<&'static str> {
         Some("a name or a number of its own")
     } else if let Some(what) = unlike(known, text, near) {
         Some(what)
+    } else if known.orders[near.order].looks && another_deed(known, text, near) {
+        Some("a deed")
     } else if no != denies(&near.wording) && (no || known.wordings(near.order).all(denies)) {
         Some("a no")
     } else if says(&said, MORE) && !says(&wording, MORE) && !AFTER_THIS.is_match(&said.join(" ")) {
@@ -472,6 +474,18 @@ fn against(known: &Known, text: &str, near: &Near) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// Whether he wants something done, and none of the wordings of what only looks has that deed
+/// ("delete all events from my calendar" is no look at it).
+fn another_deed(known: &Known, text: &str, near: &Near) -> bool {
+    const DEEDS: &str = "delete remove erase cancel clear add insert create set make put send reply forward write compose call dial play book reserve buy rename move archive mark save schedule start \
+        lösche lösch löschen entferne entfernen streiche streichen leere leeren füge hinzufügen trag trage eintragen erstelle erstellen stelle stell stellen setze setz schick schicke schicken sende senden antworte antworten \
+        schreib schreibe schreiben verfasse verfassen ruf rufe anrufen spiel spiele spielen abspielen buche buchen reserviere reservieren kaufe kaufen ändere ändern verschiebe verschieben archiviere archivieren markiere markieren \
+        speichere speichern plane planen starte starten";
+    let said = crate::ear::words(&crate::ways::bare(&crate::intents::normalize_phrase(text)));
+    let deed = |w: &String| DEEDS.split_whitespace().any(|deed| deed == w.as_str()) && !known.wordings(near.order).any(|own| crate::ear::words(own).contains(w));
+    said.first().into_iter().chain(said.last()).any(deed)
 }
 
 /// Whether an order found by its meaning is carried out unasked: it only looks, stays inside

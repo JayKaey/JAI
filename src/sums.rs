@@ -323,6 +323,32 @@ fn on(date: NaiveDate, today: NaiveDate) -> String {
     }
 }
 
+/// "When is the next public holiday?", "is tomorrow a holiday?": the nine kept in all of Germany,
+/// and those of some of its states.
+fn day_off(said: &str, today: NaiveDate) -> Option<String> {
+    static NEXT: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:(?:when|what|which|wann|was|welcher)(?:['’]?s| is| ist)? |tell me )?(?:the |der )?(?:next|coming|upcoming|nächster?|kommender?) (?:public |bank |national |legal |gesetzlicher? )?(?:holiday|feiertag)(?: in germany| in deutschland)?$")
+    });
+    static ONE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:is|ist) (today|tomorrow|heute|morgen) (?:an? |ein )?(?:public |bank |national |legal |gesetzlicher )?(?:holiday|feiertag)(?: today| tomorrow| in germany| in deutschland)?$"));
+    const EVERYWHERE: [&str; 9] = ["new years day", "good friday", "easter monday", "labour day", "ascension day", "whit monday", "german unity day", "christmas day", "boxing day"];
+    let on_day = |names: &[&str], date: NaiveDate| names.iter().filter_map(|name| feast(name, date.year())).find(|(_, day)| *day == date);
+    let next = |from: NaiveDate| from.iter_days().find_map(|date| on_day(&EVERYWHERE, date));
+    if NEXT.is_match(said) {
+        let (name, date) = next(today)?;
+        return Some(format!("The next public holiday in all of Germany is {name}, {}, Sir.", on(date, today)));
+    }
+    let c = ONE.captures(said)?;
+    let day = if matches!(&c[1], "today" | "heute") { today } else { today.succ_opt()? };
+    if let Some((name, _)) = on_day(&EVERYWHERE, day) {
+        return Some(format!("Yes, Sir. It is {name}."));
+    }
+    if let Some((name, _)) = on_day(&["epiphany", "corpus christi", "reformation day", "all saints day"], day) {
+        return Some(format!("In some states, Sir. It is {name}."));
+    }
+    let (name, date) = next(day)?;
+    Some(format!("No, Sir. The next one in all of Germany is {name}, {}.", on(date, today)))
+}
+
 /// What today is, and where a weekday falls: "what month is it?", "is it Friday?", "when is the next
 /// Friday the 13th?", "how many Saturdays are in March?".
 fn of_today(said: &str, today: NaiveDate) -> Option<String> {
@@ -440,6 +466,9 @@ fn when(said: &str, today: NaiveDate) -> Option<String> {
         "last year" | "letztes jahr" => Some(today.year() - 1),
         _ => said.trim_start_matches("in ").parse().ok(),
     };
+    if let Some(line) = day_off(said, today) {
+        return Some(line);
+    }
     let next_leap = || (today.year()..).find(|year| leap(*year) && (*year > today.year() || today.month() < 3));
     if LEAP.is_match(said) {
         let next = next_leap()?;
@@ -492,7 +521,9 @@ fn when(said: &str, today: NaiveDate) -> Option<String> {
     let (name, date) = date;
     let mut letters = name.chars();
     let name: String = letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default();
-    Some(format!("{name} {} {}, Sir.", if date < today { "was" } else { "is" }, on(date, today)))
+    // ("On what weekday is Christmas?", asked the day after.)
+    let weekday = if (date - today).num_days().abs() < 2 && ["day", "tag"].iter().any(|day| said.split(' ').any(|word| word.ends_with(day))) { format!(", a {}", date.format("%A")) } else { String::new() };
+    Some(format!("{name} {} {}{weekday}, Sir.", if date < today { "was" } else { "is" }, on(date, today)))
 }
 
 #[cfg(test)]
@@ -567,6 +598,20 @@ mod tests {
         for other in ["is it over", "is it Friday's list", "how many days do I have", "what year was the moon landing", "is it real"] {
             assert_eq!(answer(other, today), None, "{other}");
         }
+    }
+
+    #[test]
+    fn the_next_day_off_is_one_of_all_of_germany() {
+        let on = |date: NaiveDate, said: &str| answer(said, date).unwrap_or_else(|| panic!("{said}"));
+        for said in ["When is the next public holiday?", "Wann ist der nächste Feiertag?", "What's the next bank holiday in Germany?"] {
+            assert_eq!(on(day(2026, 12, 27), said), "The next public holiday in all of Germany is New Year's Day, on Friday, the 1st of January 2027, Sir.", "{said}");
+        }
+        assert_eq!(on(day(2026, 12, 25), "Is tomorrow a public holiday?"), "Yes, Sir. It is Boxing Day.");
+        assert_eq!(on(day(2027, 1, 5), "Ist morgen ein Feiertag?"), "In some states, Sir. It is Epiphany.");
+        assert_eq!(on(day(2027, 2, 3), "is today a holiday"), "No, Sir. The next one in all of Germany is Good Friday, on Friday, the 26th of March.");
+        // (His own time off is no public one.)
+        assert_eq!(answer("When is my next holiday?", day(2026, 12, 27)), None);
+        assert_eq!(on(day(2026, 12, 26), "On what weekday is Christmas this year?"), "Christmas was yesterday, a Friday, Sir.");
     }
 
     #[test]

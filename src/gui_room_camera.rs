@@ -49,6 +49,8 @@ struct Panel {
 struct Screen {
     texture: Option<(Arc<ColorImage>, TextureHandle)>,
     lines: Vec<Pos2>,
+    /// The seconds left before the photo.
+    photo: Option<f32>,
 }
 
 impl Panel {
@@ -309,7 +311,13 @@ impl Panel {
 
     fn pictures(&mut self, ui: &mut Ui, preview: &camera::Preview) {
         let highlight = |side: usize| preview.highlight.as_ref().and_then(|(at, target)| (side == *at).then_some(target.as_str()));
-        if let Some((side, _)) = preview.highlight.as_ref().filter(|_| !preview.overview) {
+        if let Some((side, at)) = preview.photo {
+            if let Some(view) = &preview.views[side] {
+                self.screens[side].photo = Some(at.saturating_duration_since(Instant::now()).as_secs_f32());
+                self.screens[side].picture(ui, side, view, None, preview.reading);
+                self.screens[side].photo = None;
+            }
+        } else if let Some((side, _)) = preview.highlight.as_ref().filter(|_| !preview.overview) {
             if let Some(view) = &preview.views[*side] {
                 self.screens[*side].picture(ui, *side, view, highlight(*side), preview.reading);
             }
@@ -454,6 +462,13 @@ impl Screen {
             let unit = Rect::from_min_max(pos2(0., 0.), pos2(1., 1.));
             let p = ui.painter().with_clip_rect(dst.intersect(ui.clip_rect()));
             let transform = egui::emath::RectTransform::from_to(unit, dst);
+            if let Some(left) = self.photo {
+                // (Himself as in a mirror, and nothing drawn over him.)
+                p.image(tex.id(), dst, Rect::from_min_max(pos2(1., 0.), pos2(0., 1.)), Color32::WHITE);
+                holo::corner_ticks(&p, dst.shrink(5.), 14., holo::a(theme.ink(), 0.8));
+                countdown(&p, dst, left);
+                return;
+            }
             if let Some(target) = highlight {
                 p.image(tex.id(), dst, unit, Color32::WHITE);
                 let mut n = 0;
@@ -599,6 +614,22 @@ impl Screen {
             label(p, dst, &n, t.accent(), taken, |size| vec![wrist + vec2(-size.x / 2., 10.)]);
         }
     }
+}
+
+/// The seconds left before the photo, in a ring that runs out with each of them; then the flash.
+fn countdown(p: &Painter, dst: Rect, left: f32) {
+    let t = holo::theme();
+    if left <= 0. {
+        p.rect_filled(dst, 0., holo::a(t.ink(), 0.85));
+        return;
+    }
+    let (at, wide) = (dst.center(), dst.height() * 0.2);
+    p.circle_filled(at, wide * 1.25, holo::a(t.void(), 0.5));
+    p.circle_stroke(at, wide, (1., holo::a(t.ink(), 0.5)));
+    let mut light = Light::new(p);
+    light.arc(at, wide, -TAU / 4., TAU * (left - left.ceil() + 1.) - TAU / 4., 3., holo::lit(t.hot(), 1.));
+    light.paint(p);
+    holo::text(p, at, Align2::CENTER_CENTER, Face::Figure, &format!("{}", left.ceil()), wide, t.ink());
 }
 
 /// Enlarge a small object in the unused opposite corner. Crop and destination
@@ -929,6 +960,7 @@ mod tests {
         Preview {
             views,
             highlight: None,
+            photo: None,
             overview: false,
             info: "Watching".into(),
             mode: "Watching you".into(),
@@ -1076,6 +1108,25 @@ mod tests {
             assert_eq!(visual::clipped_text(&frame), Vec::<String>::new(), "{name}");
             assert_eq!(visual::text_over_text(&frame), Vec::<String>::new(), "{name}");
         }
+    }
+
+    /// Before a photo: a second to go, the figure and its ring, and the flash.
+    #[test]
+    fn snapshot_the_count_before_a_photo() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let size = vec2(420., 236.);
+        let mut stage = Stage::new(vec2(3. * size.x, size.y));
+        let frame = stage.frames(2, &mut |ctx| {
+            let p = ctx.layer_painter(egui::LayerId::background());
+            for (i, left) in [2.7, 0.35, 0.].into_iter().enumerate() {
+                let r = Rect::from_min_size(pos2(i as f32 * size.x, 0.), size).shrink(6.);
+                p.rect_filled(r, 0., Color32::from_gray(96));
+                countdown(&p, r, left);
+            }
+        });
+        stage.raster(&frame).save("room_photo");
+        assert_eq!(visual::clipped_text(&frame), Vec::<String>::new());
+        assert!(!frame.find_text("3").is_empty() && !frame.find_text("1").is_empty());
     }
 
     /// The ring he points at: as it stands there, half closed, and the last one, nearly closed.

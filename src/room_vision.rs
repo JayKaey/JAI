@@ -76,6 +76,14 @@ const MODELS: [Model; 9] = [
         "df3a290ce352688c66a9783a77b0567966abbfddee4673bac90e0e035cbf3aa2",
     ),
 ];
+/// D-FINE-L finds a third more of the small things than its little brother, for twice the work and
+/// 150 MB more. (Measured on 520 public pictures.)
+pub(super) const FINER: Model = (
+    "onnx-community/dfine_l_obj365-ONNX/resolve/32323e9a0c74b22803a2ad5b315a8fed61801e6a/onnx/model.onnx",
+    "dfine_l_obj365.onnx",
+    125936360,
+    "cd0dfa92a2e0e2ab3d4a7c2e6252ebc094aa77b67f2f9dc1a010dd350a9a2f3e",
+);
 /// The net in the last but one of them, which comes packed.
 const PACKED: &str = "20230831/rtmdet_onnx/rtmdet_nano_8xb32-300e_hand-267f9c8f/end2end.onnx";
 
@@ -288,6 +296,8 @@ pub(super) struct Engine {
     identity: Session,
     pose: Session,
     things: Session,
+    /// The finer finder of things, once it is open and quick enough here.
+    finer: std::sync::mpsc::Receiver<Session>,
     /// (The thread that follows Sir's hand reads with them as well.)
     pub(super) hands: Arc<HandNets>,
 }
@@ -612,10 +622,40 @@ fn keeps_up(net: ort::Result<Session>) -> bool {
     best.as_millis() < 14
 }
 
+/// A net as he opens each of them: it works on one core and keeps no memory for its own.
+fn builder() -> ort::Result<ort::session::builder::SessionBuilder> {
+    Ok(crate::config::lean(Session::builder(crate::config::ort_env()?)?).with_intra_threads(1).unwrap_or_else(|e| e.recover()))
+}
+
+/// The finer finder of things, where the PC has the room and the time for it: opened beside the
+/// watching, which has long begun with the smaller one.
+fn finer(file: std::path::PathBuf) -> std::sync::mpsc::Receiver<Session> {
+    let there = file.is_file();
+    let (ready, finer) = std::sync::mpsc::channel();
+    let open = move || {
+        crate::platform::lower_thread_priority();
+        let Ok(mut net) = builder().and_then(|mut b| b.commit_from_file(file)) else { return };
+        let picture = ColorImage::new([64, 36], Color32::GRAY);
+        let mut look = || {
+            let began = worked();
+            things_by(&mut net, &picture, Rect::from_min_size(Pos2::ZERO, vec2(64., 36.)), WIDE).is_ok().then(|| worked() - began)
+        };
+        let Some(best) = [look(), look()].into_iter().flatten().min() else { return };
+        tracing::info!("[camera] The finer finder of things takes {} ms a look", best.as_millis());
+        // (The pace of the looks follows their cost, so it stays the same share of one core. On a
+        // busy PC a look takes half as long again.)
+        if best.as_millis() < 1200 {
+            let _ = ready.send(net);
+        }
+    };
+    if there && !crate::hud_feel::game_on_screen() && crate::vram_guard::free_memory() > 6 << 30 {
+        let _ = std::thread::Builder::new().name("jai-finder".into()).spawn(open);
+    }
+    finer
+}
+
 impl Engine {
     pub(super) fn load(dir: &Path) -> ort::Result<Self> {
-        let env = crate::config::ort_env()?;
-        let builder = || -> ort::Result<_> { Ok(crate::config::lean(Session::builder(env)?).with_intra_threads(1).unwrap_or_else(|e| e.recover())) };
         let open = |i: usize| -> ort::Result<Session> { builder()?.commit_from_file(dir.join(MODELS[i].1)) };
         let packed = std::fs::read(dir.join(MODELS[7].1)).unwrap_or_default();
         let whole = crate::docs::zip_entry(&packed, PACKED).map(|net| builder()?.commit_from_memory(&net)).transpose()?;
@@ -625,7 +665,7 @@ impl Engine {
         if !cfg!(test) && super::hands::learnt(Some(&dir.join("my_hands.bin"))) {
             tracing::info!("[camera] He knows Sir's own hands");
         }
-        Ok(Self { people: open(0)?, faces: open(1)?, identity: open(2)?, pose: open(3)?, things: open(6)?, hands: Arc::new(hands) })
+        Ok(Self { people: open(0)?, faces: open(1)?, identity: open(2)?, pose: open(3)?, things: open(6)?, finer: finer(dir.join(FINER.1)), hands: Arc::new(hands) })
     }
 
     /// The faces alone, while a hand steers: they take less than the time to the next picture.
@@ -710,45 +750,52 @@ impl Engine {
     }
 
     /// The things in this part of the picture.
-    pub(super) fn things(&mut self, image: &ColorImage, part: Rect, [w, h]: [usize; 2]) -> ort::Result<Vec<Thing>> {
-        let mut input = vec![0.; w * h * 3];
-        let step = part.size() / vec2(w as f32, h as f32);
-        for y in 0..h {
-            for x in 0..w {
-                let colour = pixel(image, part.min + vec2(x as f32 + 0.5, y as f32 + 0.5) * step - vec2(0.5, 0.5));
-                for (k, v) in colour.into_iter().enumerate() {
-                    input[k * w * h + y * w + x] = v / 255.;
-                }
-            }
+    pub(super) fn things(&mut self, image: &ColorImage, part: Rect, size: [usize; 2]) -> ort::Result<Vec<Thing>> {
+        if let Ok(finer) = self.finer.try_recv() {
+            self.things = finer;
         }
-        let out = self.things.run(ort::inputs![Tensor::from_array(([1, 3, h, w], input))?])?;
-        let (scores, boxes) = (tensor(&out, 0)?, tensor(&out, 1)?);
-        let kinds = THINGS.len();
-        let mut found: Vec<Thing> = Vec::new();
-        for (scores, at) in scores.chunks_exact(kinds).zip(boxes.chunks_exact(4)) {
-            let Some((kind, score)) = scores.iter().enumerate().skip(1).max_by(|a, b| a.1.total_cmp(b.1)) else { continue };
-            let score = sigmoid(*score);
-            if score > 0.3 {
-                let rect = Rect::from_center_size(part.min + vec2(at[0], at[1]) * part.size(), vec2(at[2], at[3]) * part.size());
-                found.push(Thing { name: THINGS[kind][0], rect: rect.intersect(part), score });
-            }
-        }
-        found.sort_unstable_by(|a, b| b.score.total_cmp(&a.score));
-        let mut kept: Vec<Thing> = Vec::new();
-        for thing in found {
-            // (The same thing under a second name, or twice, or a part of it: one cup of a
-            // headset. Someone behind someone else is no part of them.)
-            let same = |k: &Thing| {
-                let both = k.rect.intersect(thing.rect);
-                let part = both.is_positive() && both.area() > 0.75 * k.rect.area().min(thing.rect.area());
-                overlap(k.rect, thing.rect) > if k.name == thing.name { 0.5 } else { 0.8 } || part && k.name == thing.name && thing.name != PERSON
-            };
-            if thing.rect.is_positive() && !kept.iter().any(same) {
-                kept.push(thing);
-            }
-        }
-        Ok(kept)
+        things_by(&mut self.things, image, part, size)
     }
+}
+
+fn things_by(net: &mut Session, image: &ColorImage, part: Rect, [w, h]: [usize; 2]) -> ort::Result<Vec<Thing>> {
+    let mut input = vec![0.; w * h * 3];
+    let step = part.size() / vec2(w as f32, h as f32);
+    for y in 0..h {
+        for x in 0..w {
+            let colour = pixel(image, part.min + vec2(x as f32 + 0.5, y as f32 + 0.5) * step - vec2(0.5, 0.5));
+            for (k, v) in colour.into_iter().enumerate() {
+                input[k * w * h + y * w + x] = v / 255.;
+            }
+        }
+    }
+    let out = net.run(ort::inputs![Tensor::from_array(([1, 3, h, w], input))?])?;
+    let (scores, boxes) = (tensor(&out, 0)?, tensor(&out, 1)?);
+    let kinds = THINGS.len();
+    let mut found: Vec<Thing> = Vec::new();
+    for (scores, at) in scores.chunks_exact(kinds).zip(boxes.chunks_exact(4)) {
+        let Some((kind, score)) = scores.iter().enumerate().skip(1).max_by(|a, b| a.1.total_cmp(b.1)) else { continue };
+        let score = sigmoid(*score);
+        if score > 0.3 {
+            let rect = Rect::from_center_size(part.min + vec2(at[0], at[1]) * part.size(), vec2(at[2], at[3]) * part.size());
+            found.push(Thing { name: THINGS[kind][0], rect: rect.intersect(part), score });
+        }
+    }
+    found.sort_unstable_by(|a, b| b.score.total_cmp(&a.score));
+    let mut kept: Vec<Thing> = Vec::new();
+    for thing in found {
+        // (The same thing under a second name, or twice, or a part of it: one cup of a
+        // headset. Someone behind someone else is no part of them.)
+        let same = |k: &Thing| {
+            let both = k.rect.intersect(thing.rect);
+            let part = both.is_positive() && both.area() > 0.75 * k.rect.area().min(thing.rect.area());
+            overlap(k.rect, thing.rect) > if k.name == thing.name { 0.5 } else { 0.8 } || part && k.name == thing.name && thing.name != PERSON
+        };
+        if thing.rect.is_positive() && !kept.iter().any(same) {
+            kept.push(thing);
+        }
+    }
+    Ok(kept)
 }
 
 /// How a hand is looked for: by its palm (9 ms for a place), or by all of it (10 ms and up to

@@ -31,6 +31,15 @@ fn smart_home_orders_reach_the_right_tool_in_both_languages() {
         ("Close the bedroom blinds", json!({"action":"close","target":"bedroom blinds"})),
         ("Activate the movie night scene", json!({"action":"activate","target":"movie night"})),
         ("Smart home turn off Aurora", json!({"action":"off","target":"aurora"})),
+        ("Turn off the lights on the terrace", json!({"action":"off","target":"terrace lights"})),
+        ("Mach die Lichter auf der Terrasse aus", json!({"action":"off","target":"terrasse lichter"})),
+        ("Esszimmer ausschalten", json!({"action":"off","target":"esszimmer lights"})),
+        ("Turn off the kitchen", json!({"action":"off","target":"kitchen lights"})),
+        ("Mach den Stecker aus", json!({"action":"off","target":"stecker"})),
+        ("Is the outside light on?", json!({"action":"status","target":"outside light"})),
+        ("Kannst du das Licht einschalten?", json!({"action":"on","target":"licht"})),
+        ("Aktiviere die Steckdose", json!({"action":"on","target":"steckdose"})),
+        ("Deactivate the kitchen light", json!({"action":"off","target":"kitchen light"})),
     ] {
         assert_eq!(crate::phrasings::route(words), Some((TOOL.into(), expected)), "{words}");
     }
@@ -49,6 +58,9 @@ fn smart_home_never_guesses_a_change_or_claims_pc_controls() {
         "randlicht an",
         "set monitor brightness to 60%",
         "turn off the pc fan",
+        "wie ist draußen die temperatur",
+        "disable shuffle",
+        "deactivate the night light",
         "open firefox",
         "set volume to 22",
         "leave the lamp on",
@@ -284,4 +296,17 @@ async fn smart_home_keeps_dry_runs_off_the_network_and_rejects_redirects() {
     assert_eq!(server.await.unwrap().len(), 2);
     let blocked = Home::connection(&[], Kind::Shelly, "203.0.113.1", "").unwrap();
     assert!(blocked.client().await.err().unwrap().contains("private"));
+}
+
+#[test]
+fn what_is_said_around_a_device_is_no_part_of_its_name() {
+    for (said, action, target) in [
+        ("hallo ich möchte das licht ausschalten", "off", "licht"),
+        ("ich möchte meinen stecker ausschalten", "off", "stecker"),
+        ("give me das licht im flur einschalten", "on", "flur licht"),
+        ("turn off please the kitchen lights", "off", "kitchen lights"),
+    ] {
+        assert_eq!(command(said), Some(json!({ "action": action, "target": target })), "{said}");
+    }
+    assert_eq!(command("um neun uhr das licht im schlafzimmer ausschalten"), None);
 }

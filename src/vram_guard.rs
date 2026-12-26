@@ -577,7 +577,7 @@ async fn watchdog(controls: Arc<AudioControls>, config: VramGuardConfig, may_sta
 }
 
 /// The memory the PC has free (bytes).
-fn free_memory() -> u64 {
+pub(crate) fn free_memory() -> u64 {
     let mut system = sysinfo::System::new();
     system.refresh_memory();
     system.available_memory()
