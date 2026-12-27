@@ -1,6 +1,6 @@
 [package]
 name = "jai"
-version = "3.75.0"
+version = "3.76.0"
 edition = "2021"
 rust-version = "1.89"
 authors = ["Stark Industries <jai@stark.local>"]
@@ -169,6 +169,9 @@ windows = { version = "0.54", features = [
     "Devices_Geolocation",
     # WinRT: Wi-Fi, Bluetooth and airplane mode switched ("turn off the Wi-Fi").
     "Devices_Radios",
+    # What charge a Bluetooth device has told ("how much battery does my headset have").
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Properties",
     # WinRT: the system media session (what is playing, play/pause/skip per app).
     "Foundation",
     "Foundation_Collections",
