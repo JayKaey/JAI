@@ -208,18 +208,24 @@ pub(crate) fn as_digits(s: &str) -> String {
         })
     }
     let spelled = |word: &str| word.starts_with(char::is_alphabetic);
+    // ("I have five and eat two. How many …": the stop is no part of the number, and ends it.)
+    fn bare(word: &str) -> (&str, &str) {
+        let bare = word.trim_end_matches([',', '.', ';', ':', '!', '?']);
+        if bare.starts_with(char::is_alphabetic) { (bare, &word[bare.len()..]) } else { (word, "") }
+    }
     // What a unit may still follow: "twenty", "fifty".
     let tens = |word: &str, n: f64| if spelled(word) && (20.0..100.0).contains(&n) && n % 10. == 0. { 10. } else { 0. };
     let mut words = s
         .split_whitespace()
         .flat_map(|word| match word.split_once('-') {
-            Some((a, b)) if spelled(a) && spelled(b) && number(a).is_some() && (number(b).is_some() || scale(b).is_some()) => vec![a, b],
+            Some((a, b)) if spelled(a) && spelled(b) && number(a).is_some() && (number(bare(b).0).is_some() || scale(bare(b).0).is_some()) => vec![a, b],
             _ => vec![word],
         })
         .peekable();
     let mut out: Vec<String> = Vec::new();
     while let Some(word) = words.next() {
-        let one = matches!(word, "a" | "an" | "ein" | "eine") && words.peek().is_some_and(|next| scale(next).is_some());
+        let (word, mut stop) = bare(word);
+        let one = matches!(word, "a" | "an" | "ein" | "eine") && words.peek().is_some_and(|next| scale(bare(next).0).is_some());
         // What its thousands and millions make, what came after them, and the most that may
         // still follow (`last` is the smallest thousand or million so far).
         let (mut whole, mut rest, mut room, mut last) = match (scale(word), number(word)) {
@@ -228,12 +234,12 @@ pub(crate) fn as_digits(s: &str) -> String {
             _ if one => (0., 1., 0., f64::MAX),
             (_, Some(n)) => (0., n, tens(word, n), f64::MAX),
             _ => {
-                out.push(word.to_string());
+                out.push(format!("{word}{stop}"));
                 continue;
             }
         };
         let mut parts = 1;
-        while let Some(next) = words.peek().copied() {
+        while let Some((next, mut after)) = words.peek().copied().filter(|_| stop.is_empty()).map(bare) {
             if let Some(by) = scale(next) {
                 if rest <= 0. || rest >= if by == 1e2 { 1e2 } else { 1e3 } || (by > 1e2 && by >= last) {
                     break;
@@ -242,7 +248,12 @@ pub(crate) fn as_digits(s: &str) -> String {
                 room = by;
             } else {
                 let and = room >= 1e2 && matches!(next, "and" | "und");
-                let Some((next, n)) = (if and { words.clone().nth(1) } else { Some(next) }).and_then(|w| Some((w, number(w)?))) else { break };
+                let Some((next, n)) = (if and { words.clone().nth(1).map(bare) } else { Some((next, after)) }).and_then(|(w, stop)| {
+                    after = stop;
+                    Some((w, number(w)?))
+                }) else {
+                    break;
+                };
                 if n < 1. || n >= room || (room == 10. && !spelled(next)) {
                     break;
                 }
@@ -254,8 +265,9 @@ pub(crate) fn as_digits(s: &str) -> String {
             }
             words.next();
             parts += 1;
+            stop = after;
         }
-        out.push(if parts == 1 && !spelled(word) { word.to_string() } else { format_number(whole + rest) });
+        out.push(if parts == 1 && !spelled(word) { word.to_string() } else { format!("{}{stop}", format_number(whole + rest)) });
     }
     out.join(" ")
 }
@@ -1074,6 +1086,7 @@ mod tests {
             assert!((value - comes).abs() < 1e-6, "{said}: {value}");
         }
         assert_eq!(as_digits("five and three or a mile in feet"), "5 and 3 or a mile in feet");
+        assert_eq!(as_digits("i have twenty-five, eat two. then a hundred, two more: one hundred and five!"), "i have 25, eat 2. then 100, 2 more: 105!");
         assert!(answer_conversion("5 million meters in kilometers").unwrap().contains("5000 kilometres"));
         assert!(answer_math("5 7 plus 2").is_none());
     }

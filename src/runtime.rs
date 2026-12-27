@@ -48,11 +48,14 @@ pub const SLOT_SIDE: u32 = 2;
 const SLOTS: u32 = 3;
 /// How long the engine may take to load the model (a cold disk reads 1.3 GB slowly).
 const LOAD_WINDOW: Duration = Duration::from_secs(120);
-/// The stock models as they were when they were chosen (the voice brain's and the Workshop's
+/// How long the leading engine may take to its first words; then his own answers.
+const LEADER_WINDOW: Duration = Duration::from_secs(20);
+/// The stock models as they were when they were chosen (the voice brain's two and the Workshop's
 /// two): the revision of its repository each is fetched at, and the file's SHA-256. What does
 /// not match is thrown away: whoever holds a repository tomorrow sends nothing JAI would load.
 const PINNED: &[(&str, &str, &str)] = &[
     (crate::config::PRIMARY_MODEL, "f6d5376be1edb4d416d56da11e5397a961aca8ae", "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223"),
+    (crate::config::LARGER_MODEL, "e87f176479d0855a907a41277aca2f8ee7a09523", "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"),
     (crate::config::WORKSHOP_MODEL, "0f80fb29e615e72e1361b5db2436ff7980a7043f", "fff248f2de2483c2c2a363c697cf8aec5f245baabdabf06679d3eb9f7824d7b8"),
     (crate::config::WORKSHOP_SMALL_MODEL, "64b0493d34a5ca4c1b4ad67bb99b41d74b4f07d6", "14963c6830ae8287ad42a53c0fd87ca9fc67a8de8da1d18e3a076a348e96a32f"),
 ];
@@ -137,6 +140,8 @@ pub struct EngineStatus {
 
 pub struct LlmRuntime {
     url: String,
+    /// The engine that answers in this one's place (`larger_mind`).
+    leader: Mutex<Option<Arc<LlmRuntime>>>,
     port: u16,
     /// The engine's program; `None` when the runtime folder holds none.
     engine: Option<PathBuf>,
@@ -165,10 +170,18 @@ impl LlmRuntime {
 
     /// Starts an engine as `profile` says, in the background.
     pub fn start_with(cfg: &JaiConfig, profile: Profile) -> Arc<Self> {
+        let runtime = Arc::new(Self::new(cfg, profile));
+        let supervisor = Arc::clone(&runtime);
+        tokio::spawn(async move { supervisor.supervise().await });
+        runtime
+    }
+
+    fn new(cfg: &JaiConfig, profile: Profile) -> Self {
         let port = free_port(profile.port);
         let (status, _) = watch::channel(EngineStatus { phase: Phase::Starting, detail: "starting the language engine…".into() });
-        let runtime = Arc::new(Self {
+        Self {
             url: format!("http://127.0.0.1:{port}"),
+            leader: Mutex::new(None),
             port,
             engine: engine_binary(&profile.engine_dir).map(|p| absolute(&p)),
             models_dir: absolute(&profile.models_dir),
@@ -188,14 +201,69 @@ impl LlmRuntime {
                 .no_proxy()
                 .build()
                 .unwrap_or_else(|_| reqwest::Client::new()),
-        });
-        let supervisor = Arc::clone(&runtime);
-        tokio::spawn(async move { supervisor.supervise().await });
-        runtime
+        }
     }
 
+    /// This engine's own address (`post` sends to the one that leads).
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    /// The engine that answers in this one's place, if one does.
+    pub fn leader(&self) -> Option<Arc<LlmRuntime>> {
+        self.leader.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// From now on `leader` answers in this one's place (none: it answers itself).
+    pub fn led_by(&self, leader: Option<Arc<LlmRuntime>>) {
+        let now = leader.is_some();
+        let was = std::mem::replace(&mut *self.leader.lock().unwrap_or_else(|e| e.into_inner()), leader);
+        if was.is_some() != now {
+            info!("[LLM] '{}' answers from here on", self.answers_with());
+            if self.status().phase == Phase::Ready {
+                self.set_status(Phase::Ready, self.ready_detail());
+            }
+        }
+    }
+
+    /// The model that answers now, by its file's name.
+    pub fn answers_with(&self) -> String {
+        model_file(&self.leader().map_or_else(|| self.model(), |leader| leader.model())).trim_end_matches(".gguf").to_string()
+    }
+
+    /// Sends one request to the engine that leads, else to this one. A leader that does not take
+    /// it loses the lead, and this one gets the request.
+    pub async fn post(&self, client: &reqwest::Client, body: &Value, timeout: Option<Duration>) -> reqwest::Result<reqwest::Response> {
+        let send = |url: &str| {
+            let mut request = client.post(format!("{url}/v1/chat/completions")).json(body);
+            if let Some(limit) = timeout {
+                request = request.timeout(limit);
+            }
+            request.send()
+        };
+        if let Some(leader) = self.leader() {
+            let why = match tokio::time::timeout(timeout.unwrap_or(LEADER_WINDOW), send(leader.url())).await {
+                Ok(Ok(resp)) if resp.status().is_success() => return Ok(resp),
+                Ok(Ok(resp)) => format!("HTTP {}", resp.status()),
+                Ok(Err(e)) => e.to_string(),
+                Err(_) => "no answer in time".into(),
+            };
+            warn!("[LLM] The leading engine did not take a request ({why}): his own does");
+            self.led_by(None);
+        }
+        send(&self.url).await
+    }
+
+    /// Whether it works on a request.
+    pub async fn is_writing(&self) -> bool {
+        let slots = self.client.get(format!("{}/slots", self.url)).timeout(Duration::from_secs(1)).send().await;
+        let Ok(slots) = slots else { return false };
+        slots.json::<Value>().await.is_ok_and(|slots| slots.as_array().is_some_and(|slots| slots.iter().any(|slot| slot["is_processing"] == true)))
+    }
+
+    /// Whether it was told to end (he quits).
+    pub fn stopped(&self) -> bool {
+        self.stopping.load(Ordering::Acquire)
     }
 
     /// The model in use, as the settings name it.
@@ -216,7 +284,7 @@ impl LlmRuntime {
     }
 
     fn ready_detail(&self) -> String {
-        format!("built-in engine · {} · {}", model_file(&self.model()).trim_end_matches(".gguf"), self.profile.place)
+        format!("built-in engine · {} · {}", self.answers_with(), self.leader().map_or(self.profile.place, |leader| leader.profile.place))
     }
 
     /// Ok once the engine can serve requests. Waits while it is starting; fails fast while a
@@ -371,6 +439,10 @@ impl LlmRuntime {
         let mut last_report = Instant::now();
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.map_err(|e| format!("the download stopped ({e}); it goes on from there at the next start"))?;
+            // (A game started: the line is its own, and the next engine goes on with this file.)
+            if self.stopped() {
+                return Err("stopped".into());
+            }
             file.write_all(&chunk).map_err(|e| format!("{}: {e}", part.display()))?;
             done += chunk.len() as u64;
             if let Some(total) = total.filter(|t| *t > 0 && last_report.elapsed() > Duration::from_secs(2)) {
@@ -496,7 +568,7 @@ impl LlmRuntime {
 
     /// The reply to one request as it stands.
     pub async fn answer(&self, body: &Value, timeout: Duration) -> Result<String, String> {
-        let resp = self.client.post(format!("{}/v1/chat/completions", self.url)).json(body).timeout(timeout).send().await.map_err(|e| e.to_string())?;
+        let resp = self.post(&self.client, body, Some(timeout)).await.map_err(|e| e.to_string())?;
         if !resp.status().is_success() {
             let status = resp.status();
             return Err(format!("HTTP {status}: {}", resp.text().await.unwrap_or_default().chars().take(300).collect::<String>()));
@@ -712,6 +784,32 @@ mod tests {
         // (The S21 FE as it reports itself, then what 4, 8 and 12 GB phones report.)
         assert!(phone_lacks_room(5_493_784 * 1024) && phone_lacks_room(3_800_000_000));
         assert!(!phone_lacks_room(7_700_000 * 1024) && !phone_lacks_room(11_500_000 * 1024));
+    }
+
+    /// The larger model answers while it leads; what it does not take, his own answers.
+    #[tokio::test]
+    async fn a_leader_that_takes_no_request_loses_the_lead() {
+        use crate::llm_reboot::tests::fake_engine;
+        let at = |url: String| {
+            let cfg = JaiConfig::default();
+            let mut engine = LlmRuntime::new(&cfg, Profile::voice(&cfg));
+            engine.url = url;
+            Arc::new(engine)
+        };
+        let ((own, took), (larger, seen), (sick, refused)) = (fake_engine(true).await, fake_engine(true).await, fake_engine(false).await);
+        let count = |log: &Arc<Mutex<Vec<(String, Value)>>>| log.lock().unwrap().len();
+        let (own, client) = (at(own), reqwest::Client::builder().no_proxy().build().unwrap());
+        own.led_by(Some(at(larger)));
+        assert!(own.post(&client, &json!({ "max_tokens": 1 }), None).await.unwrap().status().is_success());
+        assert_eq!((count(&seen), count(&took), own.leader().is_some()), (1, 0, true));
+        // (It fails, then it is gone: the same request is answered both times.)
+        for gone in [at(sick), at("http://127.0.0.1:9".into())] {
+            let before = count(&took);
+            own.led_by(Some(gone));
+            assert!(own.post(&client, &json!({ "max_tokens": 1 }), Some(Duration::from_secs(5))).await.unwrap().status().is_success());
+            assert_eq!((count(&took) - before, own.leader().is_some()), (1, false));
+        }
+        assert_eq!(count(&refused), 1);
     }
 
     #[test]

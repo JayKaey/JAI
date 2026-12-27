@@ -3034,20 +3034,16 @@ async fn compose(job: u64, query: &str, llm: Option<Arc<crate::runtime::LlmRunti
         Some(doc) => format!("{}{doc}", REFINE_ASK.replace("{q}", query)),
         None => query.to_string(),
     };
-    let resp = http()
-        .post(format!("{}/v1/chat/completions", llm.url()))
-        .json(&json!({
-            "messages": [{ "role": "system", "content": COMPOSE_PROMPT }, { "role": "user", "content": ask }],
-            "response_format": { "type": "json_object" },
-            "stream": true,
-            "max_tokens": if refine { 4000 } else { 2200 },
-            "temperature": 0.35,
-            "cache_prompt": true,
-            "id_slot": crate::runtime::SLOT_SIDE,
-        }))
-        .timeout(if refine { COMPOSE_TIMEOUT * 3 } else { COMPOSE_TIMEOUT })
-        .send()
-        .await;
+    let body = json!({
+        "messages": [{ "role": "system", "content": COMPOSE_PROMPT }, { "role": "user", "content": ask }],
+        "response_format": { "type": "json_object" },
+        "stream": true,
+        "max_tokens": if refine { 4000 } else { 2200 },
+        "temperature": 0.35,
+        "cache_prompt": true,
+        "id_slot": crate::runtime::SLOT_SIDE,
+    });
+    let resp = llm.post(http(), &body, Some(if refine { COMPOSE_TIMEOUT * 3 } else { COMPOSE_TIMEOUT })).await;
     let resp = match resp {
         Ok(r) if r.status().is_success() => r,
         Ok(r) => return fallback(&format!("the language engine answered {}", r.status())),

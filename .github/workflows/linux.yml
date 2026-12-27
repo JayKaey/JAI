@@ -69,6 +69,9 @@ jobs:
     env:
       RUSTFLAGS: "-D warnings"
       JAI_REAL_PLASMA: "1"
+      # (One unit with LTO took all the memory of the machine, and the compiler was killed; 2026-12-27.)
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - name: The README's packages, KWin, XWayland and a terminal
         run: |

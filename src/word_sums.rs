@@ -62,6 +62,8 @@ pub struct Asked {
     numbers: Vec<String>,
     /// "I eat one": a one that counts (not that of "what does one cost?" or "the old one").
     one: bool,
+    /// No times of day in it, which are no numbers to reckon with.
+    plain: bool,
 }
 
 /// The figures that stand by themselves (not those of "9800X3D", "9:40", "RTX5070"), and where.
@@ -123,23 +125,25 @@ pub fn asked(text: &str) -> Option<Asked> {
     });
     static TOGETHER: LazyLock<Regex> = LazyLock::new(|| re(r"\bzu (zweit|dritt|viert|fünft|sechst|siebt|acht)\b"));
     let said = TOGETHER.replace(&said, |c: &regex::Captures| format!("zu {}", 2 + ["zweit", "dritt", "viert", "fünft", "sechst", "siebt", "acht"].iter().position(|n| *n == &c[1]).unwrap_or(0))).into_owned();
-    // ("I sleep from 23 to 7": times of day, not numbers of anything.)
+    // ("I sleep from 23 to 7": times of day, not numbers of anything. Five eggs in the same pot
+    // take no longer than one.)
     static CLOCK: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"\b(?:sle(?:ep|pt)|work|open|school|shift|stay|schlaf|schlief|arbeit|offen|geöffnet|schule|schicht)\w*\b.*\b(?:from|von) \d{1,2} (?:to|until|till|bis) \d{1,2}\b")
+        re(r"\b(?:sle(?:ep|pt)|work|open|school|shift|stay|schlaf|schlief|arbeit|offen|geöffnet|schule|schicht)\w*\b.*\b(?:from|von) \d{1,2} (?:to|until|till|bis) \d{1,2}\b|\b(?:(?:half past|quarter (?:past|to)|viertel (?:vor|nach)) (?:\d{1,2}|noon|midnight|mitternacht)|o'?clock|halb \d|\d{1,2} uhr)\b|\bsame (?:pot|pan|oven|time)\b|\bgleichzeitig\b|\b(?:selben|gleichen) (?:topf|ofen|zeit)\b")
     });
     let one = ONE.is_match(&said);
     // ("What's open on the left one?")
-    if said.split_whitespace().count() > 60 || !ASKS.is_match(&said.replace("the left", "there")) || YEAR.is_match(&said) || KEPT.is_match(&said) || OTHER.is_match(&said) || CLOCK.is_match(&said) {
+    if said.split_whitespace().count() > 60 || !ASKS.is_match(&said.replace("the left", "there")) || YEAR.is_match(&said) || KEPT.is_match(&said) || OTHER.is_match(&said) {
         return None;
     }
     let kinds = |pattern: &Regex, of: usize| pattern.captures_iter(&said).filter_map(|c| (1..=of).find(|k| c.get(*k).is_some())).collect::<std::collections::HashSet<_>>().len();
     if kinds(&MONEY, 8) >= 2 {
         return None;
     }
+    let plain = !CLOCK.is_match(&said);
     let numbers: Vec<String> = numbers(&said).into_iter().map(|(_, n)| n.to_string()).collect();
 
     let given = numbers.iter().filter(|n| *n != "1").count();
-    (given >= 2 || (given == 1 && (kinds(&SPAN, 7) >= 2 || PART.is_match(&said)))).then(|| Asked { question: format!("{said}?"), numbers, one })
+    (given >= 2 || (given == 1 && (kinds(&SPAN, 7) >= 2 || PART.is_match(&said)))).then(|| Asked { question: format!("{said}?"), numbers, one, plain })
 }
 
 /// Whether it is told as a story: what is given stands before the question ("I bought 3 shirts at
@@ -157,9 +161,11 @@ pub fn told(text: &str) -> bool {
 /// takes seven seconds here, and no question waits for that).
 static READ: AtomicBool = AtomicBool::new(false);
 
-/// The engine reads the examples, once.
-pub async fn learn(llm: &crate::runtime::LlmRuntime) {
-    READ.store(llm.answer(&request("good day?"), Duration::from_secs(120)).await.is_ok(), Ordering::Release);
+/// The engine reads the examples, once. (A larger one that fails at it takes nothing from his own.)
+pub async fn learn(llm: &crate::runtime::LlmRuntime) -> bool {
+    let read = llm.answer(&request("good day?"), Duration::from_secs(120)).await.is_ok();
+    READ.fetch_or(read, Ordering::AcqRel);
+    read
 }
 
 /// The engine was started afresh.
@@ -179,19 +185,66 @@ fn request(question: &str) -> Value {
     })
 }
 
+/// What came of a story.
+pub enum Sum {
+    /// Worked out, as he says it.
+    Told(String),
+    /// It holds a sum, but none to be trusted: what the conversation makes of it is right less
+    /// than every second time (measured), and he says that he is not certain.
+    Doubted,
+    /// The model finds nothing to reckon.
+    Nothing,
+}
+
 impl Asked {
-    /// The sum of a story, worked out; None when there is none, or when it can't be trusted.
-    pub async fn work_out(&self, llm: &crate::runtime::LlmRuntime) -> Option<String> {
-        if !READ.load(Ordering::Acquire) {
-            return None;
+    /// The sum of a story, worked out.
+    pub async fn work_out(&self, llm: &crate::runtime::LlmRuntime) -> Sum {
+        if !self.plain {
+            return if told(&self.question) { Sum::Doubted } else { Sum::Nothing };
+        }
+        // (Right after a start the examples are still being read, which takes the processor seven
+        // seconds; should nobody read them, this request does. The conversation would be there
+        // sooner, and wrong.)
+        let started = std::time::Instant::now();
+        while !READ.load(Ordering::Acquire) && started.elapsed() < Duration::from_secs(12) {
+            tokio::time::sleep(Duration::from_millis(200)).await;
         }
         let mut body = request(&self.question);
         body["grammar"] = json!(self.grammar());
-        let started = std::time::Instant::now();
-        let reply = llm.answer(&body, Duration::from_secs(8)).await.ok()?;
-        let line = self.read(&reply);
+        let patience = Duration::from_secs(if READ.load(Ordering::Acquire) { 8 } else { 20 });
+        let Ok(mut reply) = llm.answer(&body, patience).await else { return Sum::Doubted };
+        let mut line = self.read(&reply);
+        if let Some(again) = self.again(body, &reply).filter(|_| line.is_none()) {
+            tracing::debug!("[SUM] '{reply}': he looks again");
+            reply = llm.answer(&again, Duration::from_secs(8)).await.unwrap_or(reply);
+            line = self.read_again(&reply);
+        }
         tracing::info!("[SUM] '{reply}' in {} ms: {}", started.elapsed().as_millis(), if line.is_some() { "worked out" } else { "not told" });
-        line
+        match line {
+            Some(line) => Sum::Told(line),
+            None if reply.trim() == "none" => Sum::Nothing,
+            None => Sum::Doubted,
+        }
+    }
+
+    /// The same question once more, with what is missing in the sum it wrote: a small model puts
+    /// every fourth of its slips right that way.
+    fn again(&self, mut body: Value, reply: &str) -> Option<Value> {
+        let sum = reply.split_once('=')?.0;
+        let used: Vec<&str> = sum.split(|c: char| !c.is_ascii_digit() && c != '.').collect();
+        let missing: Vec<&str> = self.numbers.iter().map(String::as_str).filter(|n| (*n != "1" || self.one) && !used.contains(n)).collect();
+        let what = if missing.is_empty() { "Wrong.".into() } else { format!("Wrong: the {} is missing.", missing.join(" and the ")) };
+        let messages = body["messages"].as_array_mut()?;
+        messages.push(json!({ "role": "assistant", "content": reply }));
+        messages.push(json!({ "role": "user", "content": format!("{what} Read it again.") }));
+        Some(body)
+    }
+
+    /// What is told of the second look. (Told that a number is missing, it likes to multiply by it: a
+    /// product it did not see at once is a guess; four of four were wrong.)
+    fn read_again(&self, reply: &str) -> Option<String> {
+        let sum = reply.split_once('=')?.0.trim().trim_end_matches(" / 1");
+        sum.contains(['+', '-', '/']).then(|| self.read(reply)).flatten()
     }
 
     /// "none", or a sum of the story's own numbers and the well-known ones, its result behind it.
@@ -209,7 +262,7 @@ impl Asked {
     /// Whether the question itself speaks of what `unit` measures: a number of it has it, or it
     /// asks for it.
     fn speaks_of(&self, unit: &str) -> bool {
-        static WORD: LazyLock<Regex> = LazyLock::new(|| re(r"\d ?([a-zäöüß²°]{1,2})\b|([a-zäöüß]{3,})"));
+        static WORD: LazyLock<Regex> = LazyLock::new(|| re(r"\d ?([a-zäöüß²°]{1,2})\b|/ ?(h|min|s)\b|([a-zäöüß]{3,})"));
         static AGE: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:old|older|young|younger|age|alt|älter|jünger)\b"));
         // (A room of 4 by 5 metres has square metres.)
         let unit = unit.strip_prefix("square ").or(unit.strip_prefix("cubic ")).unwrap_or(unit);
@@ -217,7 +270,7 @@ impl Asked {
         match unit {
             _ if unit.len() > 3 && self.question.contains(unit) => true,
             "percent" | "prozent" => ["percent", "prozent", "%"].iter().any(|word| self.question.contains(word)),
-            _ if crate::calc::is_unit(unit) => (AGE.is_match(&self.question) && same("years")) || WORD.captures_iter(&self.question).filter_map(|c| c.get(1).or(c.get(2))).any(|word| same(word.as_str())),
+            _ if crate::calc::is_unit(unit) => (AGE.is_match(&self.question) && same("years")) || WORD.captures_iter(&self.question).filter_map(|c| c.get(1).or(c.get(2)).or(c.get(3))).any(|word| same(word.as_str())),
             _ => true,
         }
     }
@@ -236,9 +289,9 @@ impl Asked {
         (steps.iter().all(|n| self.numbers.iter().any(|m| m == n)) && units.all(|other| alike(other, own))).then_some(own)
     }
 
-    /// Whether `n` counts those who share: "4 friends", "we are 6", "zu 4".
+    /// Whether `n` counts those who share: "4 friends", "we are 6", "a team of 3", "zu 4".
     fn share(&self, n: &str) -> bool {
-        static WE: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:we are|we're|zu|wir sind|sind wir) (\d+)\b"));
+        static WE: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:we are|we're|zu|wir sind|sind wir|(?:team|group|crew|family|gruppe|mannschaft|familie) (?:of|von|aus|mit)) (\d+)\b"));
         BEINGS.is_match(self.noun(n)) || WE.captures_iter(&self.question).any(|c| &c[1] == n)
     }
 
@@ -320,6 +373,36 @@ impl Asked {
         (PERCENT.is_match(main) && !told && less != more).then(|| format!("({high} - {low}) / {} * 100", if less { high } else { low }))
     }
 
+    /// "Of 30 questions I had 24 right. How many percent is that?"
+    fn percent_of(&self, at: usize, main: &str) -> Option<String> {
+        static ASKED: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:how many percent|what percentage|how much percent|wie ?viele? prozent) (?:is|are|was|were|ist|sind|war|waren) (?:that|it|this|das|es)\??$"));
+        static WHOLE: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:of|von) (?:the |my |our |den |meinen |unseren )?(\d+(?:\.\d+)?)\b"));
+        let [a, b] = &self.numbers[..] else { return None };
+        let whole = &WHOLE.captures(&self.question[..at]).filter(|_| ASKED.is_match(main))?[1];
+        let part = if a == whole { b } else { a };
+        (part.parse::<f64>().ok()? <= whole.parse::<f64>().ok()?).then(|| format!("{part} / {whole} * 100"))
+    }
+
+    /// How many folders of 8 centimetres fit on a shelf of 180: the long one by the short one.
+    /// ("How many kilos still fit?" asks for the rest.)
+    fn fits(&self, main: &str) -> Option<String> {
+        static FITS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:how many|wie ?viele?) (?:(?:whole |full |ganze |volle )?([a-zäöüß]+)\b.*)?\b(?:fit|fits|passen|passt)\b"));
+        static REST: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:more|still|left|noch|mehr)\b"));
+        let ([a, b], Some(c)) = (&self.numbers[..], FITS.captures(main).filter(|_| !REST.is_match(main))) else { return None };
+        if c.get(1).is_some_and(|counted| crate::calc::convert(1., counted.as_str(), self.noun(a)).is_ok()) {
+            return None;
+        }
+        let by = crate::calc::convert(1., self.noun(a), self.noun(b)).ok()?.0;
+        let (long, short) = (a.parse::<f64>().ok()?, b.parse::<f64>().ok()?);
+        let times = |by: f64| if by == 1. { String::new() } else { format!(" * {by}") };
+        if by >= 1. && long * by >= short {
+            Some(format!("{a}{} / {b}", times(by)))
+        } else {
+            let back = crate::calc::convert(1., self.noun(b), self.noun(a)).ok()?.0;
+            (back >= 1. && short * back >= long).then(|| format!("{b}{} / {a}", times(back)))
+        }
+    }
+
     /// "A bus comes every 20 minutes, how many come in 3 hours?"
     fn how_often(&self, at: usize) -> Option<String> {
         static EVERY: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:every|alle) (\d+(?:\.\d+)?) ([a-zäöüß]+)\b"));
@@ -387,7 +470,7 @@ impl Asked {
         if !numbers(question).iter().any(|(_, m)| m == c) {
             return None;
         }
-        let like = |n: &str| if noun(c).is_empty() { !alike(noun(n), wanted) } else { alike(noun(n), noun(c)) };
+        let like = |n: &str| if noun(c).is_empty() { !alike(noun(n), wanted) } else { alike(noun(n), noun(c)) || (self.share(n) && self.share(c)) };
         let (a, b) = match (like(p), like(q)) {
             (true, false) => (*q, *p),
             (false, true) => (*p, *q),
@@ -401,7 +484,7 @@ impl Asked {
         let takes = || TAKES.captures_iter(story).any(|t| t.get(1).map_or_else(|| (&t[3], &t[4]) == (a, b), |n| (n.as_str(), &t[2]) == (b, a)));
         match (noun(a).is_empty(), time && !takes(), shares) {
             (false, false, [false, false]) => Some(format!("{a} * {c} / {b}")),
-            (false, true, [false, false]) | (false, false, [true, true]) if BEINGS.is_match(noun(b)) => Some(format!("{a} * {b} / {c}")),
+            (false, true, [false, false]) | (false, false, [true, true]) if self.share(b) => Some(format!("{a} * {b} / {c}")),
             _ => None,
         }
     }
@@ -473,6 +556,8 @@ impl Asked {
         // ("… if I have to keep 10 euros?" asks nothing.)
         static SIDE: LazyLock<Regex> = LazyLock::new(|| re(r" (?:if|when|because|wenn|falls|weil)\b"));
         static NEEDS: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:need\w*|requir\w*|necessary|have to|has to|must|should|(?:it|that|this) take|brauch\w*|benötig\w*|nötig|notwendig|muss|müssen|dauer\w*)\b"));
+        // ("How long until …?", "how many weeks until …?": what it still takes.)
+        static UNTIL: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(how long|wie lange)|(?:how many|wie ?viele?) (?:days|nights|weeks|months|times|rides|tage|nächte|wochen|monate|mal|fahrten))\b.*\b(?:until|before|bis)\b"));
         static BUYS: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:buy|order|kauf\w*|bestell\w*)\b"));
         static CAN: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:can|could|whole|full|fits?|afford|get (?:for|with|me)|kann|können|ganze|volle|passen|passt|(?:bekomm|krieg)\w* (?:ich|wir|man) (?:für|mit))\b"));
         static BELOW: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:degrees?|temperature|account|balance|score|grad|temperatur|konto|kontostand|punktestand)\b"));
@@ -493,7 +578,11 @@ impl Asked {
         let wanted = WANTED.captures(asks).and_then(|c| c.get(1).or(c.get(2))).map_or("", |m| m.as_str());
         let main = &asks[..SIDE.find(asks).map_or(asks.len(), |m| m.start())];
         // ("How many boxes do I need?" is one more for the rest, "how many can I buy?" is not.)
-        let up = NEEDS.is_match(main) || !CAN.is_match(main);
+        let until = UNTIL.captures(main);
+        // ("How many rides can I take before the money is gone?", but "how many weeks until I can afford it?")
+        let can = CAN.is_match(until.as_ref().map_or(main, |c| &main[..c.get(0).map_or(0, |m| m.end())]));
+        let needs = until.is_some() && !can || NEEDS.is_match(main);
+        let up = needs || !can;
         let (sum, result) = reply.split_once('=')?;
         let (sum, result) = (sum.trim(), RESULT.captures(result)?);
         let (sum, raised) = sum.strip_prefix("ceil(").and_then(|rest| rest.strip_suffix(')')).map_or((sum, false), |inner| (inner, up));
@@ -503,8 +592,8 @@ impl Asked {
         static BY_ONE: LazyLock<Regex> = LazyLock::new(|| re(r" [*/] 1( |\)|$)"));
         let sum = &*BY_ONE.replace_all(sum, "$1");
         let turned = (self.by_the_rate(sum, at, wanted))
-            .or_else(|| self.percent_between(at, main).map(|sum| (sum, "percent".into())))
-            .or_else(|| self.how_often(at).or_else(|| self.in_proportion(sum, at)).or_else(|| self.of_a_whole(sum, at, main)).map(|sum| (sum, String::new())))
+            .or_else(|| self.percent_between(at, main).or_else(|| self.percent_of(at, main)).map(|sum| (sum, "percent".into())))
+            .or_else(|| self.how_often(at).or_else(|| self.fits(main)).or_else(|| self.in_proportion(sum, at)).or_else(|| self.of_a_whole(sum, at, main)).map(|sum| (sum, String::new())))
             .filter(|(turned, _)| reckon(turned) != reckon(sum));
         let (sum, own_unit) = turned.as_ref().map_or((sum, ""), |(sum, unit)| (sum.as_str(), unit.as_str()));
         let used: Vec<f64> = sum.split(|c: char| !c.is_ascii_digit() && c != '.').filter_map(|n| n.parse().ok()).collect();
@@ -547,7 +636,12 @@ impl Asked {
         let slip = (value - own.abs()).abs() > 0.15 * value + 0.02 && (own < 1. || own != value.floor());
         let doubted = !understood && (slip || (own < 0. && worked > 0.));
         let unasked = |(n, why): &(f64, Regex)| used.contains(n) && !why.is_match(said) && !self.numbers.iter().filter_map(|m| m.parse::<f64>().ok()).any(|m| m == *n || changed(m).any(|m| m == *n));
-        if by_itself || times_so_many || doubted || WHY.iter().any(unasked) || self.numbers.iter().any(|n| missing(&n)) {
+        // (Of "10 hours" and "40 percent" it is not the 40 that a part is taken from.)
+        static PERCENT: LazyLock<Regex> = LazyLock::new(|| re(r"(\d+(?:\.\d+)?) ?(?:%|percent\b|prozent\b)"));
+        let of_the_percent = sum.contains("/ 100") && matches!(steps.get(1), Some(&"-" | &"+")) && PERCENT.captures_iter(said).any(|c| &c[1] == steps[0]) && self.numbers.iter().filter(|n| *n == steps[0]).count() < 2;
+        // ("8 / 20 * 2 = 0.8 packs": a pack of 8 was divided by the people, not what is needed.)
+        let less_than_one = needs && worked < 1. && !wanted.is_empty() && !crate::calc::is_unit(wanted) && !is_money(wanted) && steps.len() > 3 && steps.windows(2).any(|step| step[0] == "/" && self.share(step[1]));
+        if by_itself || times_so_many || doubted || of_the_percent || less_than_one || WHY.iter().any(unasked) || self.numbers.iter().any(|n| missing(&n)) {
             return None;
         }
         let unit = if own_unit.is_empty() { result[2].trim().to_lowercase() } else { own_unit.to_string() };
@@ -565,7 +659,7 @@ impl Asked {
             words += ", rounded up";
         }
         // ("How many days do I need?": when it takes a part of the fifth, it is five.)
-        let days = up && NEEDS.is_match(main) && matches!(wanted, "days" | "nights" | "weeks" | "months" | "tage" | "nächte" | "wochen" | "monate");
+        let days = needs && matches!(if until.is_some_and(|c| c.get(1).is_some()) { unit.as_str() } else { wanted }, "day" | "week" | "month" | "tag" | "woche" | "monat" | "days" | "nights" | "weeks" | "months" | "tage" | "nächte" | "wochen" | "monate");
         let measured = |unit: &str| (crate::calc::is_unit(unit) && !days) || matches!(unit, "percent" | "prozent") || is_money(unit);
         let (value, unit) = match crate::calc::convert(value, &unit, wanted) {
             // (Hours were asked for and it reckoned in minutes; euros, and it reckoned in cents.)
@@ -578,7 +672,7 @@ impl Asked {
                 (value / 100., "euros".into())
             }
             // (No one buys 3.6 boxes, and what is left of a rope is no whole piece.)
-            _ if value.fract() > 1e-6 && (up || value > 1.) && !shares(main) && !wanted.is_empty() && !measured(wanted) && !measured(&unit) && (NEEDS.is_match(main) || BUYS.is_match(main) || CAN.is_match(main)) => {
+            _ if value.fract() > 1e-6 && (up || value > 1.) && !shares(main) && (days || !wanted.is_empty()) && !measured(wanted) && !measured(&unit) && (needs || BUYS.is_match(main) || CAN.is_match(main)) => {
                 words += if up { ", rounded up" } else { ", rounded down" };
                 (if up { value.ceil() } else { value.floor() }, unit)
             }
@@ -682,6 +776,7 @@ mod tests {
     #[test]
     fn a_story_with_its_numbers_is_a_sum_and_a_question_about_the_world_is_none() {
         for story in [
+            "I have five apples and eat two. How many are left?",
             "I have 50 euros and buy two games for 12.50 each. What's left?",
             "I have three apples, eat one and buy four more. How many have I got?",
             "There are 28 pupils in my class and a quarter of them are ill. How many are ill?",
@@ -697,7 +792,7 @@ mod tests {
             assert!(asked(single).is_some() && !told(single), "{single}");
         }
         for other in ["How old was Einstein in 1905?", "How long was the war from 1939 to 1945?", "How long is it from 9:40 to 13:15?", "How many moons does Jupiter have?", "I have three apples.", "Set a timer for ten minutes and one for five.", "What's on tomorrow?", "How long does a 9800X3D last?", "I spent 12 euros on lunch and 30 on petrol. How much have I spent this month?", "My PC has 31 GB of RAM and 16 cores. What's using it?", "I have 2 eggs and 3 tomatoes. What can I cook?", "I have 3 monitors with 2 windows on each. What's open on the left one?", "I set a 10 minute timer and a 30 minute one. How long is left on each?", "I have 2 bitcoin and 3 ethereum. How much is that in euros?", "I have 50 dollars and 20 pounds. How much is that in euros?", "It was minus 4 degrees and dropped by 9. How cold is it now?"] {
-            assert!(asked(other).is_none(), "{other}");
+            assert!(asked(other).is_none_or(|asked| !asked.plain) && !told(other), "{other}");
         }
         assert!(!told("What do I have at 3 and at 5?"));
     }
@@ -756,8 +851,25 @@ mod tests {
             let said = asked(story).map(|asked| (ASKS.find_iter(&asked.question).last().unwrap().start(), asked));
             assert_eq!(said.and_then(|(at, asked)| asked.by_the_rate(sum, at, "")), None, "{story}");
         }
-        assert!(asked("I sleep from 23 to 7 and my brother sleeps 2 hours longer. How long does he sleep?").is_none());
+        // (No plain sum, and still no expense and no appointment.)
+        for story in [
+            "I sleep from 23 to 7 and my brother sleeps 2 hours longer. How long does he sleep?",
+            "I paid 12 euros at half past six for two pizzas. How much was one?",
+            "I bought 2 tickets at 11 euros for the film at 20 o'clock. What did they cost?",
+            "Ich arbeite von 8 bis halb fünf und bekomme 12 Euro die Stunde. Was verdiene ich?",
+        ] {
+            assert!(super::told(story) && !asked(story).unwrap().plain, "{story}");
+        }
         assert_eq!(told("My room is 4.5 metres long and 3 metres wide. How big is it?", "4.5 * 3 = 13.5 square metres").as_deref(), Some("13.5 square metres, Sir: 4.5 times 3."));
+        assert!(!asked("An egg takes 7 minutes. How long do 5 eggs take in the same pot?").unwrap().plain);
+        // What he left out he is told, and asked again; that there is no sum in it stands.
+        let cards = asked("We are 5 friends and order 2 pizzas with 10 slices each. How many slices does each get?").unwrap();
+        let again = cards.again(request(&cards.question), "10 / 5 = 2 slices").unwrap();
+        assert_eq!((again["messages"][2]["content"].as_str(), again["messages"][3]["content"].as_str()), (Some("10 / 5 = 2 slices"), Some("Wrong: the 2 is missing. Read it again.")));
+        assert!(cards.again(request(&cards.question), "none").is_none());
+        let fence = asked("How many metres is a fence around a garden of 12 by 8 metres?").unwrap();
+        assert!(fence.read("8 * 12 = 96 metres").is_some() && fence.read_again("8 * 12 = 96 metres").is_none());
+        assert_eq!(fence.read_again("2 * (12 + 8) = 40 metres"), fence.read("2 * (12 + 8) = 40 metres"));
         // (A unit out of the air is a guess: nothing here is measured in metres, or in percent.)
         assert_eq!(told("The tower has 1665 steps and 3 floors. How tall is it?", "1665 / 3 = 555 metres"), None);
         assert_eq!(told("A cake has 12 pieces and we ate a quarter. How many are left?", "12 / 4 * 100 = 300 percent"), None);
@@ -802,6 +914,15 @@ mod tests {
             ("I read 20 pages in 30 minutes. How many hours do I need for 120 pages?", "120 / 20 * 30 = 180 hours", "3 hours, Sir: 120 divided by 20 times 30 minutes."),
             ("Ein Lied dauert 3 Minuten und 45 Sekunden. Wie lange dauern 4 Lieder?", "225 / 2 * 4 = 450 seconds", "15 minutes, Sir: 225 times 4."),
             ("I get 12 euros an hour and work 7 hours and 30 minutes. How much do I earn?", "12 * 7.5 = 90 euros", "90 euros, Sir: 12 times 7.5."),
+            ("Wir fahren 270 km mit 90 km/h. Wie lange dauert das?", "270 / 90 = 3 hours", "3 hours, Sir: 270 divided by 90."),
+            ("I save 15 euros a week. How long until I have 200 euros?", "200 / 15 * 7 = 93.33 weeks", "14 weeks, Sir: 200 divided by 15, rounded up."),
+            ("A day ticket is 7 euros and a single ride 1.60. How many rides until the day ticket pays off?", "7 / 1.60 = 4.375 rides", "5 rides, Sir: 7 divided by 1.60, rounded up."),
+            ("Von 40 Fragen waren 30 richtig. Wie viel Prozent sind das?", "40 / 30 * 100 = 133 percent", "75 percent, Sir: 30 divided by 40 times 100."),
+            ("Ein Regal ist 120 cm breit und ein Ordner 7 cm. Wie viele Ordner passen hinein?", "7 / 120 = 0.0583", "17, Sir: 120 divided by 7, rounded down."),
+            ("My bag holds 20 kg and I already packed 5 kg. How many kg still fit?", "20 - 5 = 15 kg", "15 kilograms, Sir: 20 minus 5."),
+            ("Ich habe 50 Euro. Wie viele Karten zu 9 Euro kann ich bis Freitag kaufen?", "50 / 9 = 5.56 Karten", "5, Sir: 50 divided by 9, rounded down."),
+            ("I have 60 euros and give a quarter to my sister. How much do I have left?", "60 - 60 / 4 = 45 euros", "45 euros, Sir: 60 minus 60 divided by 4."),
+            ("A series has episodes of 45 minutes. How many fit into 3 hours?", "45 / 3 = 15 episodes", "4 episodes, Sir: 3 times 60 divided by 45."),
             ("The bus comes every 20 minutes. How many buses come in 3 hours?", "20 * 60 / 20 = 60 buses", "9 buses, Sir: 3 times 60 divided by 20."),
             ("A tram leaves every 12 minutes. How many leave in an hour?", "12 / 60 = 0.2 trams", "5 trams, Sir: 1 times 60 divided by 12."),
             ("A 10 metre rope is cut into pieces of 80 centimetres. How many whole pieces do I get?", "1000 / 80 = 12.5 pieces", "12 pieces, Sir: 1000 divided by 80, rounded down."),
@@ -863,11 +984,24 @@ mod tests {
         }
         assert_eq!(told("One litre of paint covers 8 square metres. How much paint do I need for a room of 60?", "100 / 8 * 60 = 750 litres").as_deref(), None);
         assert_eq!(told("I read 20 pages an evening. How long do I need for 120 pages?", "120 / 20 * 60 = 360"), None, "sixty out of the air");
+        assert_eq!(told("My battery lasts 10 hours and is at 40 percent. How many hours do I have left?", "40 - 40 * 10 / 100 = 36 hours"), None, "a part of the percentage");
+        for (story, reply, starts) in [
+            ("I have 20 euros and spend 20 percent of it. What is left?", "20 - 20 * 20 / 100 = 16 euros", "16 euros, Sir"),
+            ("I have 20 euros and a ride costs 3. How many rides can I take before the money is gone?", "20 / 3 = 6 rides", "6 rides, Sir"),
+            ("A bike costs 150 euros and I save 20 a week. How many weeks until I can afford it?", "150 / 20 = 7.5 weeks", "8 weeks, Sir"),
+            ("A pack has 10 sausages. We are 3 and everyone eats 2. How many packs do we need?", "3 * 2 / 10 = 0.6 packs", "1"),
+        ] {
+            let line = told(story, reply);
+            assert!(line.as_deref().is_some_and(|line| line.starts_with(starts)), "{story}: {line:?}");
+        }
+        let packs = "Eine Packung hat 8 Würstchen und wir sind 20 Leute. Jeder isst 2. Wie viele Packungen brauchen wir?";
+        assert_eq!((told(packs, "8 / 20 * 2 = 0.8 packs"), told(packs, "20 * 2 / 8 = 5 packs").as_deref()), (None, Some("5, Sir: 20 times 2 divided by 8.")));
         // (More people, less time; more people, a smaller share.)
         for (story, sum, by_rule) in [
             ("3 people need 6 hours to paint a flat. How long do 2 people need?", "6 / 3 * 2", Some("6 * 3 / 2")),
             ("A bag of food lasts 3 cats 8 days. How long does it last 4 cats?", "8 / 3 * 4", Some("8 * 3 / 4")),
             ("With 4 people each of us pays 30 euros. What does each of us pay with 6 people?", "30 / 4 * 6", Some("30 * 4 / 6")),
+            ("A team of 3 needs 8 hours for a job. How long would 4 people need?", "8 / 3 * 4", Some("8 * 3 / 4")),
             ("My barber needs 90 minutes for 3 people. How long does he need for 5 people?", "90 / 5 * 3", Some("90 * 5 / 3")),
             ("Each of our 4 people pays 30 euros. How much do 6 people pay?", "30 / 4 * 6", None),
             ("The film has 120 minutes and 3 parts. How long are 2 parts?", "120 / 3 * 2", None),
@@ -892,7 +1026,7 @@ mod tests {
         let (stories, examples) = (read("JAI_STORIES"), read("JAI_SUMS"));
         for line in stories.as_deref().unwrap_or(include_str!("../tests/fixtures/word_sums.tsv")).lines() {
             let (story, want) = line.split_once('\t').expect("a story and its number");
-            let Some(asked) = asked(story) else {
+            let Some(asked) = asked(story).filter(|asked| asked.plain) else {
                 none += usize::from(want != "none");
                 continue;
             };
@@ -902,10 +1036,17 @@ mod tests {
                 body["messages"][0]["content"] = json!(examples);
             }
             let started = std::time::Instant::now();
-            let reply: Value = client.post(format!("{url}/v1/chat/completions")).json(&body).send().await.unwrap().json().await.unwrap();
+            let ask = |body: Value| {
+                let request = client.post(format!("{url}/v1/chat/completions")).json(&body);
+                async move { request.send().await.unwrap().json::<Value>().await.unwrap()["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string() }
+            };
+            let mut reply = ask(body.clone()).await;
+            let mut said = asked.read(&reply);
+            if let Some(again) = asked.again(body, &reply).filter(|_| said.is_none()) {
+                reply = format!("{reply}, then {}", ask(again).await);
+                said = asked.read_again(reply.rsplit(", then ").next().unwrap());
+            }
             ms += started.elapsed().as_millis();
-            let reply = reply["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string();
-            let said = asked.read(&reply);
             // ("2 hours and 5 minutes" is 125 or 2.08, "80 cents" 80 or 0.80.)
             let got = said.as_ref().map(|line| line.replace("Minus ", "-").replace("A loss of ", "-").split(", Sir").next().unwrap_or_default().replace(',', ""));
             let got = got.map(|line| {

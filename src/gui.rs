@@ -3806,7 +3806,7 @@ impl HudApp {
             row(ui, "First token", ms(token));
             row(ui, "First audio", ms(audio));
             if let Some(cfg) = &m.cfg {
-                row(ui, "Language model", &cfg.model);
+                row(ui, "Language model", crate::larger_mind::answering().unwrap_or_else(|| cfg.model.clone()));
                 let mode = if cfg.voice_muted { "muted".to_string() } else { cfg.response_mode.display() };
                 row(ui, "Replies", mode);
                 row(ui, "Follow-up window", format!("{} s after each answer", cfg.window_secs));

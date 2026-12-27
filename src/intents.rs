@@ -300,7 +300,8 @@ fn third_person_to_imperative(clause: &str) -> String {
 /// view and media tools count (`MISHEARD_SAFE_TOOLS`).
 pub fn parse_misheard(text: &str) -> Option<Intent> {
     let words: Vec<&str> = text.split_whitespace().collect();
-    if words.len() < 3 || words.len() > 14 {
+    // (A plain question about the world was heard well: "what should I do on a rainy Sunday?".)
+    if words.len() < 3 || words.len() > 14 || asks_of_the_world(text) {
         return None;
     }
     let mut candidates: Vec<String> = Vec::new();
@@ -6371,8 +6372,21 @@ pub fn asks_of_the_world(text: &str) -> bool {
             r"erkältung|schnupfen|husten|fieber|grippe|\w*schmerzen|\w*weh|übelkeit|schluckauf|sonnenbrand|muskelkater|\w*krämpfe|allergie|kater|pickel|\w*stiche?)\b"
         ))
     });
+    // Advice: "how do I get better at chess?" was answered with whose move it is.
+    static ADVICE: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:and |so |und )?(?:how (?:do|can|could|should) (?:i|you|we|one) (?:(?:get|become|be|feel|sleep) (?:better|good|faster|fit|fitter|stronger|smarter|taller|healthier|happier)|stay (?:awake|fit|calm|healthy|focused)|improve my|practi[sc]e|learn|study|become|make (?:new |more )?friends)\b",
+            r"|what (?:should|can|could|shall) (?:i|we|you|one) do (?:on an? |when i ?m |if i ?m )",
+            r"|wie (?:werde|kann|könnte|soll|lerne|verbessere|bleibe) (?:ich|man|wir) .*\b(?:besser|verbessern|schneller|lernen|üben|fit|fitter|wach|freunde)\b",
+            r"|was (?:kann|könnte|soll|sollte|mache|machen) (?:ich|man|wir) an einem )"
+        ))
+    });
+    // (What he can look into himself is no such question.)
+    static THE_PC: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"\b(?:pc|computer|rechner|laptop|wlan|wi ?fi|internet|netzwerk|network|fenster|windows?|bildschirme?|monitore?s?|screens?|browser|mikrofon|microphone|mic|kamera|camera|webcam|stimme|voice|programme?|apps?|drucker|printer|headset|with you|mit dir)\b")
+    });
     // (Nor about a program: "why is Discord so slow?".)
-    !raw_words(text).split(' ').any(crate::kit_notes::known_app) && (fact_asked(text).is_some() || COOKED.is_match(&raw_words(text)) || REMEDY.is_match(&raw_words(text)) || WHY.is_match(text.trim()) && !HIS_OWN.is_match(&raw_words(text)) && !only_tells(text))
+    ADVICE.is_match(&raw_words(text)) && !THE_PC.is_match(&raw_words(text)) || !raw_words(text).split(' ').any(crate::kit_notes::known_app) && (fact_asked(text).is_some() || COOKED.is_match(&raw_words(text)) || REMEDY.is_match(&raw_words(text)) || WHY.is_match(text.trim()) && !HIS_OWN.is_match(&raw_words(text)) && !only_tells(text))
 }
 
 /// A question of common knowledge whose answer is a figure, a date or a name ("how tall is the
@@ -7038,6 +7052,12 @@ mod tests {
         assert!(asks_of_the_world("Why is the sky blue?") && asks_of_the_world("Und warum ist der Himmel abends rot?") && asks_of_the_world("Wer hat Faust geschrieben?"));
         assert!(asks_of_the_world("What can I cook with rice and eggs?") && asks_of_the_world("How fast is light?") && !asks_of_the_world("What can I make louder?"));
         assert!(asks_of_the_world("What can I do against a cold?") && asks_of_the_world("What can I do against a cold? And against a headache?") && asks_of_the_world("Was hilft gegen Kopfschmerzen?"));
+        for advice in ["How do I get better at chess?", "How can I get better at Minecraft?", "How do I improve my English?", "What should I do on a rainy Sunday?", "What should I do when I'm bored?", "Wie werde ich besser im Schach?", "Was kann man an einem verregneten Sonntag machen?"] {
+            assert!(asks_of_the_world(advice) && parse(advice).is_none() && parse_misheard(advice).is_none(), "{advice}");
+        }
+        for his in ["How do I get rid of the orb?", "How do I turn on the camera?", "What should I do today?", "Was machen wir am Montag?", "How can I make the window bigger?", "Wie kann ich meinen PC schneller machen?", "Wie kann ich mein WLAN verbessern?"] {
+            assert!(!asks_of_the_world(his), "{his}");
+        }
         assert!(asks_of_the_world("Hauptstadt von Kanada") && !asks_of_the_world("What can I do about the noise?") && !asks_of_the_world("How do I stop the music?"));
         assert!(!asks_of_the_world("How much memory is Firefox using?") && !asks_of_the_world("Who is online?") && !asks_of_the_world("How many programs are running?"));
         for (said, line) in [("yes", Some("Very well, Sir.")), ("No thanks.", Some("Very well, Sir.")), ("No worries!", Some("Very well, Sir.")), ("Okay", Some("Very well, Sir.")), ("do it", Some("What shall I do, Sir?")), ("mach das", Some("What shall I do, Sir?")), ("Open it.", None), ("show me", None), ("Yes, open it", None), ("play something", None)] {

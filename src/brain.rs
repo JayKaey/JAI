@@ -578,9 +578,29 @@ struct TurnState<'a> {
     figures: crate::hyper_cortex::FigureCheck,
     /// What he asks, whole, where his words hang on the question before.
     whole: Option<String>,
+    /// How far `spoken` only leads up to an answer ("Let me check, Sir. As far as I know:").
+    prefaced: usize,
 }
 
+/// What goes before an answer of the model's, and is none by itself.
+const FROM_MEMORY: &str = "I can't look that up just now, Sir. As far as I know:";
+const DOUBTED: &str = "I'm not certain of this one, Sir.";
+
 impl TurnState<'_> {
+    /// Whether anything was said to what he asked.
+    fn answered(&self) -> bool {
+        !self.spoken[self.prefaced..].trim().is_empty()
+    }
+
+    /// Says what goes before an answer and is none by itself.
+    fn preface(&mut self, text: &str) {
+        let answered = self.answered();
+        self.say(text);
+        if !answered {
+            self.prefaced = self.spoken.len();
+        }
+    }
+
     /// A new model round: fresh filters, its opening judged again.
     fn begin_round(&mut self) {
         self.meta = MetaStreamFilter::new();
@@ -641,7 +661,7 @@ impl TurnState<'_> {
     /// "One moment, Sir." masks latency in speech; in a silent turn it would only be clutter.
     fn filler(&mut self, text: &str) {
         if self.voice.speaks() {
-            self.say(text);
+            self.preface(text);
         }
     }
 
@@ -760,9 +780,6 @@ impl Brain {
         &self.inner.llm
     }
 
-    fn url(&self, path: &str) -> String {
-        format!("{}{path}", self.inner.llm.url())
-    }
 
     pub async fn clear_history(&self) {
         {
@@ -952,33 +969,54 @@ impl Brain {
         let started = Instant::now();
         LOADING.store(true, Ordering::Release);
         crate::gui::refresh();
+        let read = self.read_prompts(self.inner.llm.url(), &cfg, &system).await;
+        LOADING.store(false, Ordering::Release);
+        if read {
+            self.inner.primed_hash.store(hash, Ordering::Release);
+            crate::startup_sequence::up(3);
+            info!("[LLM] '{}' has read both prompts ({} ms)", crate::runtime::model_file(&cfg.primary_model), started.elapsed().as_millis());
+            // (The larger model, where one answers in its place, must know them as they are now.)
+            if let Some(leader) = self.inner.llm.leader() {
+                self.read_prompts(leader.url(), &cfg, &system).await;
+            }
+            // (Last, and nothing waits for it: how a sum is written down.)
+            crate::word_sums::learn(&self.inner.llm).await;
+        }
+    }
+
+    /// Whether the engine has read both prompts and nothing has changed them since.
+    pub fn has_read_its_prompts(&self) -> bool {
+        self.inner.primed_hash.load(Ordering::Acquire) != 0
+    }
+
+    /// An engine that is to answer in place of his own reads all of that first.
+    pub async fn introduce(&self, engine: &LlmRuntime) -> bool {
+        let cfg = self.inner.config.snapshot();
+        self.read_prompts(engine.url(), &cfg, &Self::system_prompt(&cfg)).await && crate::word_sums::learn(engine).await
+    }
+
+    /// The engine at `url` reads both prompts.
+    async fn read_prompts(&self, url: &str, cfg: &JaiConfig, system: &str) -> bool {
         // (One token each: the prompt is read and nothing is said.)
-        let mut talk = Self::talk_request(&cfg, vec![json!({ "role": "system", "content": system }), json!({ "role": "user", "content": "Good day." })], 1);
+        let mut talk = Self::talk_request(cfg, vec![json!({ "role": "system", "content": system }), json!({ "role": "user", "content": "Good day." })], 1);
         talk["stream"] = json!(false);
         let mut route = Self::router_request("TOOLS\n\nEXAMPLES\n\nNOW\nSir: Good day.", &[]);
         route["max_tokens"] = json!(1);
         let mut read = true;
         for body in [route, talk] {
-            read &= match self.inner.client.post(self.url("/v1/chat/completions")).json(&body).timeout(Duration::from_secs(120)).send().await {
+            read &= match self.inner.client.post(format!("{url}/v1/chat/completions")).json(&body).timeout(Duration::from_secs(120)).send().await {
                 Ok(resp) if resp.status().is_success() => true,
                 Ok(resp) => {
                     warn!("[LLM] The warm-up returned HTTP {}", resp.status());
                     false
                 }
                 Err(e) => {
-                    warn!("[LLM] The language engine is not reachable at {} ({e})", self.inner.llm.url());
+                    warn!("[LLM] The language engine is not reachable at {url} ({e})");
                     false
                 }
             };
         }
-        LOADING.store(false, Ordering::Release);
-        if read {
-            self.inner.primed_hash.store(hash, Ordering::Release);
-            crate::startup_sequence::up(3);
-            info!("[LLM] '{}' has read both prompts ({} ms)", crate::runtime::model_file(&cfg.primary_model), started.elapsed().as_millis());
-            // (Last, and nothing waits for it: how a sum is written down.)
-            crate::word_sums::learn(&self.inner.llm).await;
-        }
+        read
     }
 
     /// The conversation so far: the newest turns that fit the model's window.
@@ -1259,6 +1297,7 @@ impl Brain {
             events,
             splitter: ClauseSplitter::new(),
             spoken: String::new(),
+            prefaced: 0,
             first_token: false,
             voice: req.voice,
             acted: false,
@@ -1755,13 +1794,16 @@ impl Brain {
                 };
                 // A sum in words the calculator does not read: the model writes it down, and the
                 // calculator works it out (`word_sums`).
+                use crate::word_sums::Sum;
                 let sum = match crate::word_sums::asked(asked).filter(|_| routed.is_none() && (story || upfront.is_none())) {
                     Some(sum) => tokio::select! {
-                        _ = req.cancel.cancelled() => None,
-                        line = sum.work_out(&self.inner.llm) => line,
+                        _ = req.cancel.cancelled() => Sum::Nothing,
+                        sum = sum.work_out(&self.inner.llm) => sum,
                     },
-                    None => None,
+                    None => Sum::Nothing,
                 };
+                let doubted = matches!(sum, Sum::Doubted);
+                let sum = if let Sum::Told(line) = sum { Some(line) } else { None };
                 // What a small model tells wrongly from memory is looked up, where the answer is
                 // there in a moment.
                 let live = routed.is_none() && upfront.as_ref().is_some_and(|(tool, _)| *tool == "web_search");
@@ -1823,7 +1865,7 @@ impl Brain {
                             // Not to be looked up: he answers from what he knows, and says so.
                             Some(outcome) if kind == "web_search" && !outcome.success => {
                                 report(&outcome, st.events);
-                                st.say("I can't look that up just now, Sir. As far as I know:");
+                                st.preface(FROM_MEMORY);
                                 // (Looked up it was: the model answers, and no tool is asked again.)
                                 st.last_tool = (!verbatim).then(|| (outcome.tool.clone(), String::new()));
                             }
@@ -1846,6 +1888,9 @@ impl Brain {
                     model_used = "instant".to_string();
                     interrupted = req.cancel.is_cancelled();
                 } else {
+                    if doubted {
+                        st.preface(DOUBTED);
+                    }
                     let (model, was_interrupted) = self.llm_loop(&cfg, &text, history_mark, &mut st).await;
                     model_used = model;
                     interrupted = was_interrupted;
@@ -1875,7 +1920,7 @@ impl Brain {
         }
         // Every answered turn says something: a silent command acted (its badge shows it), but a
         // question never ends in silence.
-        if !interrupted && !st.acted && !st.hushed && st.spoken.trim().is_empty() && !req.cancel.is_cancelled() && !crate::live_self_tester::dry() {
+        if !interrupted && !st.acted && !st.hushed && !st.answered() && !req.cancel.is_cancelled() && !crate::live_self_tester::dry() {
             warn!("[TURN] '{text}' produced no reply; answering with the fallback line");
             st.say(&empty_reply_line(&text));
         }
@@ -3355,7 +3400,7 @@ impl Brain {
         let body = Self::router_request(&brief.message, &brief.tools);
         let answer = tokio::select! {
             _ = st.req.cancel.cancelled() => return None,
-            r = self.inner.client.post(self.url("/v1/chat/completions")).json(&body).timeout(Duration::from_secs(45)).send() => r,
+            r = self.inner.llm.post(&self.inner.client, &body, Some(Duration::from_secs(45))) => r,
         };
         let answer: Value = match answer {
             Ok(resp) if resp.status().is_success() => resp.json().await.unwrap_or_default(),
@@ -3429,7 +3474,7 @@ impl Brain {
         let piece = intents::makes_up(request);
         let gear = if piece { crate::intent_engine::ReasoningGear::Deep } else { crate::intent_engine::reasoning_gear(request) };
         info!("[GEAR] {gear:?} for '{}'", crate::crash_guard::clip(request, 60));
-        let model = crate::runtime::model_file(&cfg.primary_model).trim_end_matches(".gguf").to_string();
+        let mut model = self.inner.llm.answers_with();
         if let Err(status) = self.inner.llm.wait_ready(COLD_START_WINDOW).await {
             warn!("[LLM] Language engine not ready: {}", status.detail);
             let _ = st.events.send(BrainEvent::Error { error: format!("Language engine: {}", status.detail) });
@@ -3548,7 +3593,7 @@ impl Brain {
                         }
                     }
                     st.begin_round();
-                    self.stream_round(cfg, &model, messages, &tools, gear, st).await
+                    self.stream_round(cfg, &mut model, messages, &tools, gear, st).await
                 }
             };
             match result {
@@ -3620,7 +3665,7 @@ impl Brain {
                         }
                         self.keep_word(request, st).await;
                         // Every sentence was a claim no tool backed: one honest line instead.
-                        if st.spoken.trim().is_empty() && !st.grounding.dropped().is_empty() && !st.req.cancel.is_cancelled() {
+                        if !st.answered() && !st.grounding.dropped().is_empty() && !st.req.cancel.is_cancelled() {
                             let line = if st.acted { "Done, Sir." } else { crate::intent_engine::GROUNDED_FALLBACK };
                             st.say(line);
                             self.inner.history.lock().await.push(json!({ "role": "assistant", "content": line }));
@@ -3875,7 +3920,7 @@ impl Brain {
     /// One round of the conversation: the model's answer, streamed through the output filters
     /// to the chat and the voice. `tools`: every tool's schema, to know a call it wrote as text
     /// by its name (it is shown none).
-    async fn stream_round(&self, cfg: &JaiConfig, model: &str, messages: Vec<Value>, tools: &[Value], gear: crate::intent_engine::ReasoningGear, st: &mut TurnState<'_>) -> Result<Round, BrainError> {
+    async fn stream_round(&self, cfg: &JaiConfig, model: &mut String, messages: Vec<Value>, tools: &[Value], gear: crate::intent_engine::ReasoningGear, st: &mut TurnState<'_>) -> Result<Round, BrainError> {
         use crate::intent_engine::{ReasoningGear, DEEP_TOKENS, REFLEX_TOKENS};
         // Reflex: a short budget. Deep: room for a full answer.
         let max_tokens = match gear {
@@ -3901,8 +3946,10 @@ impl Brain {
         let resp = tokio::select! {
             _ = cancel.cancelled() => return Err(BrainError::Cancelled),
             _ = tokio::time::sleep_until(deadline) => return Err(BrainError::FirstTokenTimeout(COLD_START_WINDOW.as_secs())),
-            r = self.inner.client.post(self.url("/v1/chat/completions")).json(&payload).send() => r?,
+            r = self.inner.llm.post(&self.inner.client, &payload, None) => r?,
         };
+        // (Whichever took it: the leading one may just have left.)
+        *model = self.inner.llm.answers_with();
         let status = resp.status();
         if !status.is_success() {
             let body = resp.text().await.unwrap_or_default();
@@ -4161,7 +4208,7 @@ impl Brain {
         let mut payload = Self::talk_request(&cfg, messages, cfg.max_reply_tokens);
         payload["stream"] = json!(true);
         let sent = Instant::now();
-        let resp = self.inner.client.post(self.url("/v1/chat/completions")).json(&payload).send().await.map_err(|e| e.to_string())?;
+        let resp = self.inner.llm.post(&self.inner.client, &payload, None).await.map_err(|e| e.to_string())?;
         if !resp.status().is_success() {
             return Err(format!("HTTP {}", resp.status()));
         }

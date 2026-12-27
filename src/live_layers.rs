@@ -780,6 +780,11 @@ fn weather_for_date(s: &str) -> Option<(&'static str, Value)> {
     if has(&["cpu", "gpu", "pc ", "computer", "rechner", "processor", "prozessor", "graphics card", "grafikkarte", "room", "zimmer", "server", "laptop", "fridge", "kühlschrank", "oven", "ofen"]) {
         return None;
     }
+    // ("What should I do on a rainy Sunday?" asks for ideas.)
+    static IDEAS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:what (?:should|can|could|shall|would|do) (?:i|we|you|one|people) do\b|was (?:mache|machen) (?:ich|man|wir)\b|was (?:kann|können|könnte|soll|sollen) (?:ich|man|wir)\b.*\b(?:machen|tun|unternehmen)\b)"));
+    if IDEAS.is_match(s) {
+        return None;
+    }
     let today = Local::now().date_naive();
     let when = wh::parse_when(s, today)?;
     let (from, to) = when.span();
@@ -1097,6 +1102,9 @@ mod tests {
         assert_eq!(said("Will it rain in Berlin in the next 30 minutes?"), Some(("check_rain_nowcast", json!({"minutes": 30, "place": "Berlin"}))));
         assert_eq!(said("When will it start raining?"), Some(("check_rain_nowcast", json!({"minutes": 60}))));
         assert_eq!(said("What was the weather in Berlin on 3 May 2020?"), Some(("get_weather_for_date", json!({"date": "2020-05-03", "place": "Berlin"}))));
+        for ideas in ["What should I do on a rainy Sunday?", "What can we do on Saturday if it rains?", "Was kann man an einem verregneten Sonntag machen?"] {
+            assert_eq!(said(ideas), None, "{ideas}");
+        }
         assert_eq!(said("Wie war das Wetter am 3. Mai 2020 in Berlin?"), Some(("get_weather_for_date", json!({"date": "2020-05-03", "place": "Berlin"}))));
         let (name, args) = said("How cold was it last January here?").unwrap();
         assert_eq!((name, args["focus"].as_str(), args.get("place")), ("get_weather_for_date", Some("cold"), None));

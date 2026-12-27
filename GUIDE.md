@@ -47,6 +47,8 @@ The models and runtimes are too large for git and are not in this repository:
 - `models\llm\`: the language model, one file (`Qwen3.5-2B-Q4_K_M.gguf`, 1.3 GB), fetched from
   Hugging Face at the first start and checked by its SHA-256. He answers on the processor: no
   graphics card is needed, and the model takes about 2.3 GB of RAM.
+  A larger one for the graphics card (`Qwen3.5-4B-Q4_K_M.gguf`, 2.7 GB) is fetched only when you
+  switch it on (see "How he understands you").
 - Instant Replay ("clip that") records the screen only once its rolling buffer is
   switched on in the Integrations window.
 - `runtime\llama` and `runtime\espeak-ng`: when they are missing, `tools\package.ps1` fetches
@@ -172,6 +174,25 @@ seven to generate the answer. Other models and thread limits keep their own sett
 On the same desktop, Kokoro with automatic CPU threads limits how long its workers spin
 between operations to 50 microseconds. The worker count and speech model stay the same.
 While the processor is busy with something else he thinks more slowly.
+
+**A larger model on the graphics card.** Off at first: Settings → TOOLS → Larger language model, or
+"Use the larger language model". Qwen3.5 4B, twice the size, then answers from the card whenever
+nothing else needs it. The small one stays loaded on the processor and takes over at once when a
+game starts, a call begins, the Workshop works, he stands by or the card's memory runs short; the
+larger one finishes its sentence, for six seconds at most, and leaves the card. It comes back by
+itself, a few seconds after the card is free (4.7 GB of it), and reads his prompts before it answers
+anything; the very first time the card's driver builds its programs for most of a minute, and the
+small one answers meanwhile. "Which language model are you using?" tells you who answers now, "Use
+the small model again" ends it.
+
+| Measured on an RTX 3060 Ti | Small, processor | Larger, card |
+|---|---|---|
+| Little stories with numbers (100 new ones), right and wrong | 82 and 7 | 90 and 2 |
+| The right tool for a freely worded order (of 20) | 16 | 17 |
+| A whole answer | 2 s | 0.7 s |
+| Memory | 2.3 GB | 3 GB of the card and 2 GB more |
+| Power while it writes | the processor's | about 200 W, at rest none |
+| Pictures of a light desktop in time, at 180 a second | all | all, also while it writes |
 
 ## Who he listens to
 
@@ -2987,9 +3008,11 @@ Small helpers with no model and no network, in English and German:
 | "What time is it in five hours", "what is 2 hours 45 minutes before 7 am", "how long is it from 9:40 to 13:15", "a film starts at 20:15 and runs 142 minutes, when does it end", "when do I have to leave to be there at 8 if it takes 45 minutes" | times of day, added up; two times without am or pm are the nearest pair |
 | "How long does it take to drive 120 km at 80 km/h", "how fast is 90 km in 45 minutes", "how long does a 50 GB download take at 100 megabits" | a way, a speed and a time: two of them make the third |
 | "Which is bigger, 9.9 or 9.11", "how many letters are in banana", "how many r's are in strawberry", "spell lemon backwards", "what comes after Q" | figures and letters, counted instead of guessed |
-| "I have 50 euros and buy two games for 12.50 each, what's left", "a bus holds 52 people, how many buses do 180 people need" | the language model writes the sum, with the numbers of the story and no others; the calculator works it out and he tells both. A sum that leaves a number out, or that comes to something else than the model expected, is not told: he then answers as in any talk |
+| "I have 50 euros and buy two games for 12.50 each, what's left", "a bus holds 52 people, how many buses do 180 people need" | the language model writes the sum, with the numbers of the story and no others; the calculator works it out and he tells both. A sum that leaves a number out, or that comes to something else than the model expected, is worked out a second time; where the doubt stays he says that he isn't certain, and answers as in any talk |
 | "What are the factors of 12", "is 84 divisible by 7", "what is the remainder of 17 divided by 5", "prime factors of 84" | worked out |
+| "How do I get better at chess", "what should I cook tonight", "what do I do on a rainy Sunday" | advice from the language model, never an order to one of his tools |
 | "When is Easter", "when does winter start", "when do the clocks change", "how many days does February have", "wann ist Muttertag" | the calendar's own days; moving feasts as they are kept in Germany |
+| "Use the larger language model", "which language model are you using", "switch back to the small model" | the larger model on the graphics card, on or off, and who answers now (see "How he understands you") |
 | "How long does it take to drive from Berlin to Munich", "how long is the drive to Hamburg" | the way by road and its time without traffic (asks OpenStreetMap and OSRM) |
 | "255 in hex", "0xff in decimal", "37 in binary" | a programmer's calculator |
 | "2026 in Roman numerals", "what is MMXXVI in numbers" | Roman numerals both ways, 1 to 3999 |

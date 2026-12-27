@@ -95,6 +95,11 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-27",
         name: "Flick a window away, and nod to him",
         entries: &[
+            new("A larger mind on your graphics card", "Smarter answers in under a second, while no game or call runs. Off until you want it.", "larger_mind"),
+            better_see("He says when he isn't sure", "A sum he doubts he works out twice. Where the doubt stays, he says so before he answers.", "word_sums"),
+            fixed("“It's 2 hours long and starts at 8 pm”", "Asked when it ends, he could say 16:00. Now it is 22:00, however you put it."),
+            fixed("“How do I get better at chess?”", "He told the position on your board, and for a rainy Sunday the weather. Now you get advice."),
+            fixed("“I have five apples and eat two.”", "A number in words before a full stop was overlooked. Now it counts like any other."),
             new("Little stories with numbers", "“I have 50 euros and buy two games for 12.50 each, what's left?” He tells you the sum, too.", "word_sums"),
             fixed("“I bought 3 shirts at 12 euros…”", "Asked what they cost, he noted 12 euros as spent. Now he works it out."),
             new("Times of day, worked out", "“How long is it from 9:40 to 13:15?”, “what time is it in five hours?”: exact, and at once.", "clock_sums"),
@@ -1912,6 +1917,17 @@ pub const EXPLANATIONS: &[Explanation] = &[
         know: "\"It\" is the list you spoke of last. A list goes only by its own name, and \"bring back my windows\" returns one that was cleared by mistake.",
     },
     Explanation {
+        id: "larger_mind",
+        title: "A larger mind on your graphics card",
+        what: "While no game and no call runs, a language model twice the size of his usual one answers from the graphics card. When a game starts, you join a call or his Workshop needs the card, it leaves within seconds and the small one on the processor goes on without a pause.",
+        say: &[
+            "Jay, use the larger language model.",
+            "Jay, which language model are you using?",
+            "Jay, switch back to the small model.",
+        ],
+        know: "It is off as he comes: its file is 2.7 GB, and it takes about 3 GB of the card's memory while it is there. On an RTX 3060 Ti an answer took 0.7 seconds instead of 2. It knows more and works things out better, and still gets some wrong. The switch is in his settings under Tools.",
+    },
+    Explanation {
         id: "word_sums",
         title: "Little stories with numbers",
         what: "Tell him what you have, buy, need or save and ask what it comes to. His language model only writes the sum down, the calculator works it out, and he tells you both, so you see how he got there.",
@@ -1921,7 +1937,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
             "Jay, if I save 50 euros a month, how much do I have after a year?",
             "Jay, there are 28 pupils in my class and a quarter of them are ill, how many are ill?",
         ],
-        know: "Tried on 47 new questions he got 37 right and 2 wrong; the other 8 he wasn't sure of and answered without the calculator, as before. Without it his language model has little more than half right. Stories of more than two steps are the hardest.",
+        know: "Tried on a hundred new stories he got 82 right and 7 wrong, with the larger language model 90 and 2. A sum he doubts he works out a second time; where the doubt stays he says so, and answers without the calculator. Without it his language model has little more than half right. Stories of more than two steps are the hardest.",
     },
     Explanation {
         id: "clock_sums",

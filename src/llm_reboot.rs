@@ -153,6 +153,8 @@ pub async fn reboot(trigger: Trigger) -> Result<CycleReport, String> {
     }
     ctx.brain.clear_history().await;
     crate::vram_guard::touch();
+    // (The larger model comes back by itself, started afresh too.)
+    crate::larger_mind::step_aside().await;
     let client = reqwest::Client::builder().no_proxy().connect_timeout(Duration::from_secs(2)).build().map_err(|e| e.to_string())?;
     let llm = Arc::clone(&ctx.llm);
     let url = llm.url().to_string();
@@ -207,13 +209,13 @@ pub async fn run_tool() -> Result<String, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     /// A fake language engine: answers every request with `{}` (or 503 when `healthy` is
     /// false) and records (path, body).
-    async fn fake_engine(healthy: bool) -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
+    pub(crate) async fn fake_engine(healthy: bool) -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let seen = Arc::new(Mutex::new(Vec::new()));

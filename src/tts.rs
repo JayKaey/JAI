@@ -409,6 +409,17 @@ impl MetaStreamFilter {
         if !self.mood_read && !self.started {
             let head = self.held.trim_start();
             if !head.is_empty() && !head.starts_with('[') {
+                // (The larger model leaves the brackets out at times: "calm You could …".)
+                let word = head.split(char::is_whitespace).next().unwrap_or_default();
+                let rest = head[word.len()..].trim_start();
+                match jai_voice_dsp::Mood::NAMED.iter().copied().find(|(name, _)| name.starts_with(word)) {
+                    Some(_) if rest.is_empty() => return String::new(),
+                    Some((name, mood)) if name == word && rest.starts_with(char::is_uppercase) => {
+                        self.mood = Some(mood);
+                        self.held = rest.to_string();
+                    }
+                    _ => {}
+                }
                 self.mood_read = true;
             } else if let Some(end) = head.find(']') {
                 (self.mood, self.mood_read) = (jai_voice_dsp::Mood::named(&head[1..end]), true);
@@ -3519,6 +3530,16 @@ mod tests {
             }
             shown.push_str(&filter.flush());
             assert_eq!((shown.as_str(), mood), ("Good news, Sir: it passed.", Some(jai_voice_dsp::Mood::BRIGHT)), "{size} at a time");
+        }
+        // The word without its brackets, before a sentence of its own.
+        for size in [1, 3, 40] {
+            for (raw, shown, mood) in [("calm You could bake them.", "You could bake them.", Some(jai_voice_dsp::Mood::PLAIN)), ("warm milk helps.", "warm milk helps.", None), ("calm", "calm", None)] {
+                let mut filter = MetaStreamFilter::new();
+                let mut out: String = raw.chars().collect::<Vec<char>>().chunks(size).map(|piece| filter.push(&piece.iter().collect::<String>())).collect();
+                let heard = filter.take_mood();
+                out.push_str(&filter.flush());
+                assert_eq!((out.as_str(), heard), (shown, mood), "{raw}, {size} at a time");
+            }
         }
         for (raw, shown) in [("Done, Sir. [warm]", "Done, Sir."), ("[Answered as asked] Done.", "Done.")] {
             let mut filter = MetaStreamFilter::new();

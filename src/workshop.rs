@@ -133,7 +133,7 @@ fn place_for(game: bool, card_free_mb: Option<u64>, keep_working: bool, on_card:
 
 /// What the PC is busy with that the Workshop gives way to: a game, or a call (a screen shared
 /// in Discord needs the card's mapping room; 2026-12-10 the driver ran out of it and froze).
-fn busy() -> Option<&'static str> {
+pub(crate) fn busy() -> Option<&'static str> {
     if crate::vram_guard::game_now().is_some() {
         Some("GAME")
     } else {
@@ -211,6 +211,8 @@ async fn ensure_engine(cfg: &JaiConfig, model: &str, fresh: bool) -> Result<(Arc
         pause_for(busy.unwrap_or("GAME"));
         return Err("a game or a call runs".into());
     }
+    // (The card is the Workshop's while it works: his larger model goes first, or it looks full.)
+    crate::larger_mind::step_aside().await;
     let on_card = lock(&ENGINE).as_ref().is_some_and(|r| r.model == model && r.place == Place::Card);
     let want = place_for(game, crate::stt::card().map(|c| c.1), keep_working, on_card);
     if let Some(running) = lock(&ENGINE).as_ref().filter(|r| r.model == model && (r.place == want || (!fresh && r.place == Place::Processor))) {

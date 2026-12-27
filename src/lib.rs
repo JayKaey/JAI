@@ -220,6 +220,7 @@ mod itslearning_bw_sso;
 mod interface;
 mod jai_voice_dsp;
 mod kit;
+mod larger_mind;
 mod finish_together;
 mod loans;
 mod unit_price;
@@ -1589,6 +1590,8 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
                 startup_sequence::up(0);
                 warm.prime().await;
             }
+            // (An engine that comes up later is one, too.)
+            larger_mind::watch(warm).await;
         });
     }
     // Regex compilation for the fast path / speech filters, off the critical path.
@@ -1653,6 +1656,7 @@ async fn shutdown_sequence(app: app::Jai, store: ConfigStore, llm: Arc<runtime::
     // The engine first: systemd ends it with him, and one that had gone while he still gave
     // Plasma its wallpapers back counted as stopped unexpectedly and was started again.
     llm.shutdown();
+    larger_mind::end();
     app.announce_shutdown();
     room_camera::end();
     gui::remember_placement(&store);

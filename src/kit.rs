@@ -80,6 +80,7 @@ pub const TOOLS: &[&str] = &[
     crate::eject::TOOL,
     crate::qr_read::TOOL,
     crate::processor_share::TOOL,
+    crate::larger_mind::TOOL,
     crate::printer_link::TOOL,
     crate::target_practice::TOOL,
     crate::light_pen::TOOL,
@@ -226,6 +227,7 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::eject::command(s).map(|a| (crate::eject::TOOL, a)))
         .or_else(|| crate::qr_read::command(s).map(|a| (crate::qr_read::TOOL, a)))
         .or_else(|| crate::processor_share::command(s).map(|a| (crate::processor_share::TOOL, a)))
+        .or_else(|| crate::larger_mind::command(s).map(|a| (crate::larger_mind::TOOL, a)))
         // ("Is <any switch of his> on?")
         .or_else(|| crate::states::command(s).map(|a| (crate::states::TOOL, a)))
         // ("Tell me a joke", "a riddle", and the answer to it.)
@@ -327,6 +329,7 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::eject::TOOL => crate::eject::run(ctx, args).await,
         crate::qr_read::TOOL => crate::qr_read::run(ctx, args).await,
         crate::processor_share::TOOL => crate::processor_share::run(ctx, args).await,
+        crate::larger_mind::TOOL => crate::larger_mind::run(ctx, args).await,
         crate::printer_link::TOOL => crate::printer_link::run(ctx, args).await,
         other => Err(format!("The kit has no tool called '{other}'.")),
     }
@@ -349,6 +352,7 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == "desk_helper" && crate::kit_desk::only_looks(args))
             || (name == crate::os_orders::TOOL && crate::os_orders::only_looks(args))
             || (name == crate::dualboot::TOOL && crate::dualboot::only_looks(args))
+            || (name == crate::larger_mind::TOOL && args["use"] == "status")
             || (name == crate::voice_memos::TOOL && matches!(action, "count" | "words"))
             // ("What is SOS in Morse?", "what does dot dot dot mean?" are answered in beeps and words.)
             || (name == crate::tones::TOOL && matches!(action, "morse" | "decode"))

@@ -80,7 +80,7 @@ fn clock_sum(said: &str, now: NaiveTime) -> Option<String> {
     });
     // "I slept from eleven to half past six, how many hours is that?", "how long do I work if I work from 9 to 17?"
     static SPENT: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^(?:.+ (?:from|von) (.+?) (?:to|until|till|bis)(?: um)? (.+?)[,.;]? (?:how (?:long|much time|many hours)|wie (?:lange|viele? stunden))\b.{0,30}|(?:how (?:long|many hours)|wie (?:lange|viele? stunden)) .+ (?:from|von) (.+?) (?:to|until|till|bis)(?: um)? (.+))$")
+        re(r"^(?:.+ (?:from|von) (.+?) (?:to|until|till|bis)(?: um)? (.+?)(?: (?:geschlafen|gearbeitet|gelernt|gespielt|trainiert|gewartet|telefoniert|wach|offen|geöffnet|unterwegs|weg|da|dort|schule|unterricht))?[,.;]? (?:how (?:long|much time|many hours)|wie (?:lange|viele? stunden))\b.{0,30}|(?:how (?:long|many hours)|wie (?:lange|viele? stunden)) .+ (?:from|von) (.+?) (?:to|until|till|bis)(?: um)? (.+))$")
     });
     // "If I go to bed at 11 and get up at 6, how long do I sleep?" (Two alarms or two appointments
     // are no stretch of time: it begins with one word of these and ends with another.)
@@ -121,11 +121,11 @@ fn clock_sum(said: &str, now: NaiveTime) -> Option<String> {
     }
     // ("How long does it take to count from 1 to 10?" tells no time of day.)
     static HOURS: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"\b(?:work\w*|slee?p\w*|slept|awake|away|out|there|open|shift|school|class|lessons?|meeting|last\w*|busy|stay\w*|dr[io]v\w*|play\w*|train\w*|learn\w*|stud\w+|arbeite\w*|gearbeitet|schl[aä]f\w*|geschlafen|wach|offen|geöffnet|schule|unterricht|da|weg|dauert\w*|gedauert|gespielt|spiele|gelernt|lerne|gefahren|fahre|am|pm|uhr|noon|midnight|mittag|mitternacht)\b|\d:\d\d")
+        re(r"\b(?:work\w*|slee?p\w*|slept|awake|away|(?:i|he|she) was|(?:we|they) were|ich war|wir waren|out|there|open|shift|school|class|lessons?|meeting|last\w*|busy|stay\w*|dr[io]v\w*|play\w*|train\w*|learn\w*|stud\w+|arbeite\w*|gearbeitet|schl[aä]f\w*|geschlafen|wach|offen|geöffnet|schule|unterricht|da|weg|dauert\w*|gedauert|gespielt|spiele|gelernt|lerne|gefahren|fahre|am|pm|uhr|noon|midnight|mittag|mitternacht)\b|\d:\d\d")
     });
     // (A second stretch, or a break in it: there is more to reckon than the two times.)
     static MORE: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"\b(?:from|von) .* (?:from|von) |\b(?:breaks?|pauses?|lunch|pausen?|mittags(?:pause|essen))\b|\b(?:how|wie)\b.*\b(?:with|without|minus|plus|less|mit|ohne|abzüglich)\b")
+        re(r"\b(?:from|von) .* (?:from|von) |\b(?:breaks?|pauses?|lunch|pausen?|mittags(?:pause|essen))\b|\b(?:how|wie)\b.*\b(?:with|without|minus|plus|less|mit|ohne|abzüglich)\b|\b(?:count(?:s|ed|ing)?|gezählt|zählen?|zählte?)\b")
     });
     let spent = || SPENT.captures(said).filter(|_| HOURS.is_match(said) && !MORE.is_match(said)).and_then(|c| Some((o_clock(c.get(1).or(c.get(3))?.as_str())?, o_clock(c.get(2).or(c.get(4))?.as_str())?)));
     let slept = || FROM_BED.captures(said).filter(|_| HOW_LONG.is_match(said) && !MORE.is_match(said)).and_then(|c| Some((o_clock(&c[1])?, o_clock(&c[2])?)));
@@ -144,7 +144,7 @@ fn clock_sum(said: &str, now: NaiveTime) -> Option<String> {
         ))
     });
     let end = ASKS.captures(said)?.get(1).is_some();
-    let words: Vec<&str> = said.split(|c: char| c.is_whitespace() || c == ',').filter(|word| !word.is_empty()).collect();
+    let words: Vec<&str> = said.split(|c: char| c.is_whitespace() || c == ',').map(|word| word.trim_end_matches('.')).filter(|word| !word.is_empty()).collect();
     let part = |from: usize, to: usize| words[from..to].join(" ");
     let span_behind = |start: usize| (start..words.len()).flat_map(|from| (from + 2..=(from + 6).min(words.len())).rev().map(move |to| (from, to))).find_map(|(from, to)| Some((to, minutes_in(&part(from, to))?)));
     let (behind, span) = span_behind(0)?;
@@ -152,19 +152,29 @@ fn clock_sum(said: &str, now: NaiveTime) -> Option<String> {
     if span_behind(behind).is_some() {
         return None;
     }
-    let given = (0..words.len()).filter(|i| matches!(words[*i], "at" | "by" | "um" | "bis")).find_map(|i| (i + 2..=(i + 5).min(words.len())).rev().find_map(|to| o_clock(&part(i + 1, to))));
+    // ("It's 2 hours long and starts at 8": the 2 is no time of day.)
+    // (Of two times of day, "I get up at 6 and work starts at 8", he can't tell which one counts.)
+    let mut times = (0..words.len()).filter(|i| matches!(words[*i], "at" | "by" | "um" | "bis" | "it's" | "its" | "ist") && minutes_in(&part(i + 1, (i + 3).min(words.len()))).is_none()).filter_map(|i| (i + 2..=(i + 5).min(words.len())).rev().find_map(|to| o_clock(&part(i + 1, to))));
+    let given = times.next();
+    if times.any(|time| Some(time) != given) {
+        return None;
+    }
     // (An "at 8" that says no more is the next one there is. With no time at all it is now: "the
     // pizza needs twelve minutes, when is it ready?")
     let lasts = |word: &&str| matches!(*word, "now" | "jetzt" | "takes" | "take" | "needs" | "need" | "dauert" | "braucht" | "brauche");
     // (One gets up in the morning, whatever the time is now.)
-    let early = |word: &&str| matches!(*word, "up" | "wake" | "aufstehen" | "morning" | "tomorrow" | "morgen" | "school" | "schule");
+    let early = |word: &&str| matches!(*word, "up" | "wake" | "aufstehen" | "stehe" | "wache" | "morning" | "tomorrow" | "morgen" | "school" | "schule");
     let at = match given {
         Some((at, None)) if at <= here && at + 720 > here && !words.iter().any(early) => at + 720,
         Some((at, _)) => at,
         None if end && words.iter().any(lasts) && !words.iter().any(|word| matches!(*word, "ago" | "vor")) => here,
         None => return None,
     };
-    Some(format!("At {}, Sir.", shown(if end { at + span } else { at - span })))
+    // ("I get up at half past six and need 40 minutes, when do I leave?": the way out begins there.)
+    static FROM_THERE: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:get|gets|got|am|wake|wakes|woke) up (?:at|by) |\b(?:stehe?|wache?|aufstehe|aufwache) (?:ich )?um "));
+    let to_bed = ["bed", "sleep", "bett", "schlaf"].iter().any(|word| said.contains(word));
+    let ahead = end || !to_bed && FROM_THERE.is_match(said);
+    Some(format!("At {}, Sir.", shown(if ahead { at + span } else { at - span })))
 }
 
 /// How many letters a word has, how often one of them stands in it, a word backwards, and what comes
@@ -977,9 +987,19 @@ mod tests {
             ("when do i have to leave to be there at 8 if it takes 45 minutes", "At 07:15, Sir."),
             ("if i leave now and it takes 35 minutes, when will i be there", "At 07:15, Sir."),
             ("the pizza needs twelve minutes, when is it ready", "At 06:52, Sir."),
+            ("it's 2 hours long and starts at 8 pm, when does it end", "At 22:00, Sir."),
+            ("der film ist 2 stunden lang und fängt um 20 uhr an, wann ist er aus", "At 22:00, Sir."),
             ("i slept from eleven to half past six. how many hours is that", "7 hours and 30 minutes, Sir."),
+            ("ich habe von elf bis halb sieben geschlafen. wie viele stunden sind das", "7 hours and 30 minutes, Sir."),
+            ("i was at max's place from two to quarter to six. how long was that", "3 hours and 45 minutes, Sir."),
+            ("es ist 19:45 und der film dauert 2 stunden. wann ist er aus", "At 21:45, Sir."),
             ("how long do i work if i work from 9 to 17:30", "8 hours and 30 minutes, Sir."),
             ("if i go to bed at 11 and get up at 6 how long do i sleep", "7 hours, Sir."),
+            ("i get up at half past six and need 40 minutes. when do i leave", "At 07:10, Sir."),
+            ("ich stehe um 6:30 auf und brauche 40 minuten, wann muss ich los", "At 07:10, Sir."),
+            ("school starts at 8 and i need 40 minutes, when must i leave", "At 07:20, Sir."),
+            ("when do i have to go to bed if i get up at 6 and need 8 hours of sleep", "At 22:00, Sir."),
+            ("i work at the counter from 9 to 5, how long is that", "8 hours, Sir."),
             ("how long do i sleep if i go to bed at 23:30 and get up at quarter past six", "6 hours and 45 minutes, Sir."),
             ("school starts at 7:50 and ends at 13:00. how long is that", "5 hours and 10 minutes, Sir."),
             ("ich gehe um 22:30 ins bett und stehe um 6 auf, wie lange schlafe ich", "7 hours and 30 minutes, Sir."),
@@ -987,7 +1007,7 @@ mod tests {
         ] {
             assert_eq!(clock_sum(said, early).as_deref(), Some(told), "{said}");
         }
-        for other in ["i work from 9 to 12 and from 13 to 17, how long do i work", "i work from 9 to 17, how many hours is that with a 1 hour break", "i work from 9 to 17, how long is that without lunch", "what time is it in tokyo", "what time is it in london", "how long is it from berlin to hamburg", "what is the day after tomorrow", "what happened after 1945", "when does the bus leave", "remind me at 8 to leave in 20 minutes",
+        for other in ["i have to be at work at 8, i get up at 6 and the drive takes 30 minutes, when do i leave", "i work from 9 to 12 and from 13 to 17, how long do i work", "i work from 9 to 17, how many hours is that with a 1 hour break", "i work from 9 to 17, how long is that without lunch", "what time is it in tokyo", "what time is it in london", "how long is it from berlin to hamburg", "what is the day after tomorrow", "what happened after 1945", "when does the bus leave", "remind me at 8 to leave in 20 minutes",
             "how long does it take to count from 1 to 10", "when do i have to leave to be there at 8 if the drive takes 45 minutes and i need 15 minutes to park", "wake me at 7 and at 7:15, how long can i sleep", "i have a meeting at 3 and call max at 5, how long is the film", "he left at 5 and came back at 3 percent, how long did it last",
             "when will the download be done that takes 20 minutes and started 5 minutes ago", "how long do i drive from berlin to hamburg", "when is dinner ready", "what's before 7", "how long is the film from 1999", "what time is it", "when does the shop close at 8"] {
             assert_eq!(clock_sum(other, early), None, "{other}");

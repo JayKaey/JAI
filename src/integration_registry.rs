@@ -291,7 +291,10 @@ async fn check_llm(tools: &ToolContext) -> ServiceReport {
     let started = Instant::now();
     let name = "Language engine";
     let cfg = tools.config.snapshot();
-    let base = match tools.pim.llm() {
+    let own = tools.pim.llm();
+    let leader = own.and_then(|llm| llm.leader());
+    let place = if leader.is_some() { "graphics card" } else { "processor" };
+    let base = match leader.as_ref().or(own) {
         Some(llm) => llm.url().to_string(),
         None => format!("http://127.0.0.1:{}", cfg.llm_port),
     };
@@ -306,7 +309,7 @@ async fn check_llm(tools: &ToolContext) -> ServiceReport {
                 Err(_) => Value::Null,
             };
             let model = crate::runtime::model_file(props["model_path"].as_str().unwrap_or(wanted));
-            ServiceReport::new(name, "ok", "HTTP 200", format!("'{model}' is loaded, on the processor"), vec![format!("num_ctx {}", cfg.num_ctx)], started)
+            ServiceReport::new(name, "ok", "HTTP 200", format!("'{model}' is loaded, on the {place}"), vec![format!("num_ctx {}", cfg.num_ctx)], started)
         }
         Ok(r) => ServiceReport::new(name, "error", format!("HTTP {}", r.status().as_u16()), format!("model '{wanted}' not loaded yet"), Vec::new(), started),
         Err(_) => ServiceReport::new(name, "off", "not running", format!("the engine at {base} is not running (start JAI.exe)"), Vec::new(), started),

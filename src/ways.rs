@@ -140,6 +140,10 @@ fn verb_first(s: &str) -> Option<String> {
         ("laden", "lade"), ("schreiben", "schreib"), ("tippen", "tipp"), ("hören", "hör"), ("laufen", "lauf"), ("springen", "spring"), ("wechseln", "wechsle"), ("fassen", "fass"),
         ("legen", "leg"), ("packen", "pack"), ("docken", "docke"), ("fügen", "füge"), ("zählen", "zähl"),
     ];
+    // ("Was kann man an einem Sonntag machen?" is no order put the German way.)
+    if ["was ", "wie ", "warum ", "wieso ", "wer ", "wo ", "wann "].iter().any(|asks| s.starts_with(asks)) {
+        return None;
+    }
     let (rest, last) = s.rsplit_once(' ')?;
     if let Some((_, verb)) = LAST.iter().find(|(infinitive, _)| *infinitive == last) {
         // ("dir die stimme … merken" is "merk dir die stimme …": one "dir" is enough.)
