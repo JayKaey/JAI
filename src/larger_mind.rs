@@ -202,7 +202,15 @@ pub fn command(s: &str) -> Option<Value> {
         ]
         .map(|(which, pattern)| (which, re(&pattern)))
     });
-    ASKS.iter().find(|(_, asks)| asks.is_match(s)).map(|(which, _)| json!({ "use": which }))
+    // "Why are you so slow?", "be smarter", "warum bist du so dumm?": what he answers with, and what would mend it.
+    static COMPLAINT: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:why (?:are you|do you (?:answer|think|react)) (?:being )?(?:so |that )?(?:slow|slowly|stupid|dumb)(?: today)?|you(?:re| are) (?:so |too |very |pretty |really )?(?:slow|stupid|dumb)(?: today)?",
+            r"|(?:please )?(?:be|get|become) (?:smarter|cleverer|faster|quicker)|(?:can you )?(?:think|try) (?:harder|faster)|can you be (?:smarter|faster|quicker)|use your brain",
+            r"|warum (?:bist|antwortest) du so (?:langsam|dumm)|du bist (?:so |zu |echt |ganz schön )?(?:langsam|dumm)|(?:sei|werde) (?:klüger|schlauer|schneller)|denk (?:schneller|besser nach))$"
+        ))
+    });
+    ASKS.iter().find(|(_, asks)| asks.is_match(s)).map(|(which, _)| json!({ "use": which })).or_else(|| COMPLAINT.is_match(s).then(|| json!({ "use": "better" })))
 }
 
 /// "Qwen3.5-4B-Q4_K_M.gguf" as he says it: "Qwen3.5 4B".
@@ -250,6 +258,12 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     }
     let asked = args["use"] == "larger";
     if !asked && !ctx.config.read(|c| c.larger_mind) {
+        if args["use"] == "better" && has_card() {
+            // (His yes switches it on.)
+            ctx.focus.note_offer(crate::focus::PendingOffer { tool: TOOL.into(), args: json!({ "use": "larger" }), terminate: None });
+            let line = format!("{small} on the processor answers you, Sir. Shall I use the larger model on your graphics card?");
+            return Ok(say(&line, &line));
+        }
         let line = format!("{small}, Sir, on the processor.");
         return Ok(say(&line, &line));
     }
@@ -295,6 +309,15 @@ mod tests {
         failed(Some(Instant::now()));
         assert!(says(false, None, None, false).contains("did not come up"));
         failed(None);
+    }
+
+    /// A complaint is told where it stands: a question may ask for that, the switch itself not.
+    #[test]
+    fn why_he_is_slow_is_told_in_a_real_turn() {
+        for said in ["Why are you so slow?", "You're so slow.", "Warum bist du so langsam?"] {
+            assert_eq!(crate::phrasings::route(said), Some((TOOL.to_string(), json!({ "use": "better" }))), "{said}");
+        }
+        assert!(!crate::tools::only_looks(TOOL, &json!({ "use": "larger" })));
     }
 
     #[test]

@@ -2415,7 +2415,7 @@ impl Brain {
             // The board's errors are already in his words ("There's nothing on the board, Sir."),
             // unless one names a tool: that is the model's word, never his (Sir, 2026-12-02:
             // "arrange_jai_window arranges my views", in the console and aloud).
-            if crate::hud_board::is_tool(tool) || crate::venue_guide::is_tool(tool) || speaks_for_itself(tool) {
+            if crate::hud_board::is_tool(tool) || crate::venue_guide::is_tool(tool) || speaks_for_itself(tool) || why.ends_with(", Sir.") {
                 let line = if names_a_tool(why) { "I couldn't do that, Sir.".to_string() } else { why.to_string() };
                 return (line.clone(), line);
             }
@@ -2945,7 +2945,7 @@ impl Brain {
     fn confirmed(&self, tool: &str, args: &Value, outcome: &ToolOutcome) -> Option<String> {
         let action = args["action"].as_str().unwrap_or("");
         let app_raw = args["app_name"].as_str().or(args["target_window"].as_str()).unwrap_or("");
-        let app = if app_raw.starts_with("http") { "that".to_string() } else { crate::apps::display_name(app_raw) };
+        let app = if app_raw.starts_with("http") { "that".to_string() } else if crate::winctl::the_game(app_raw) { "the game".to_string() } else { crate::apps::display_name(app_raw) };
         let err = outcome.output.trim_start_matches("Error: ");
         if !outcome.success {
             return Some(match tool {
@@ -2961,6 +2961,8 @@ impl Brain {
                 "close_application" if err.contains("protected") => format!("I'd rather not close {app}, Sir. It's a system process."),
                 "close_application" if err.starts_with("There is nothing of mine") => "There's nothing of mine up to take away, Sir.".to_string(),
                 "close_application" if err.starts_with("I don't see a game") => err.to_string(),
+                "window_management" | "tile_windows" if err.ends_with(", Sir.") => err.to_string(),
+                "window_management" | "move_window_to_monitor" if err.contains("No open window matches 'Game'") => "I don't see a game running, Sir.".to_string(),
                 "window_management" | "close_application" | "move_window_to_monitor" | "place_application_window" if err.contains("No open window") => {
                     let named = if app.is_empty() || crate::focus::is_pronoun(app_raw) { err.split('\'').nth(1).unwrap_or("that").to_string() } else { app };
                     format!("I can't see a {named} window, Sir.")
@@ -2968,6 +2970,8 @@ impl Brain {
                 "move_window_to_monitor" if err.contains("There is no monitor") => format!("You only have {} monitor{}, Sir.", crate::monitors::list().len(), if crate::monitors::list().len() == 1 { "" } else { "s" }),
                 "update_native_window" | "customize_hud_and_windows" if err.contains("No JAI window") => "I don't have that window open at the moment, Sir.".to_string(),
                 "control_music" if err.contains("couldn't find") => format!("I couldn't find that in your library, Sir. {}", first_sentence(err)),
+                "control_music" if err.contains(crate::music::NOTHING_LOADED) && args["action"] == "resume" => "Nothing is paused, Sir. Shall I put some music on?".to_string(),
+                "control_music" if err.contains(crate::music::NOTHING_LOADED) => "Nothing is playing at the moment, Sir.".to_string(),
                 "undo_last_file_edit" if err.contains("no backup") || err.contains("Which file") => "There's nothing of mine to undo there, Sir.".to_string(),
                 "undo_last_action" if err.starts_with("Nothing of mine") || err.contains("no backup") => "There's nothing of mine to take back, Sir.".to_string(),
                 // "Pause the timer", "close the note" with none on the panel.
@@ -3020,6 +3024,10 @@ impl Brain {
             } else {
                 "Done, Sir.".into()
             }),
+            "move_window_to_monitor" if args.get("swap_with").is_some() || args["app_or_window_name"].as_str().is_some_and(crate::windows_by_word::means_everything) => {
+                // (With three monitors he asks which two.)
+                Some(out.split_once("\nSpoken: ").map_or_else(|| format!("Done, Sir. {out}"), |(_, asks)| asks.to_string()))
+            }
             "move_window_to_monitor" | "place_application_window" => {
                 let named = args["app_or_window_name"].as_str().or(args["app_name"].as_str()).unwrap_or("");
                 let who = if named.is_empty() || crate::focus::is_pronoun(named) {
@@ -3028,6 +3036,8 @@ impl Brain {
                     "I".to_string()
                 } else if named.contains("window") {
                     format!("The {}", named.trim_start_matches("the "))
+                } else if crate::winctl::the_game(named) {
+                    "the game".to_string()
                 } else {
                     crate::apps::display_name(named)
                 };
@@ -3043,6 +3053,7 @@ impl Brain {
                 let name = args["playlist_name"].as_str().or(args["song_name"].as_str()).or(args["artist_name"].as_str()).or(args["album_name"].as_str());
                 match action {
                     "pick_music" | "play_something" => Some(format!("Allow me, Sir. {}", first_sentence(out))),
+                    "play" | "start" if out.starts_with("I picked ") => Some(format!("Allow me, Sir. {}", first_sentence(out))),
                     "play" | "start" => Some(match (args["song_name"].as_str(), args["playlist_name"].as_str(), name) {
                         (_, _, Some(n)) if out.contains("Spotify search") => format!("I couldn't find {n} in your library, Sir, so I've searched Spotify for it."),
                         (Some(_), _, _) if now_song(out).is_some() => format!("Playing {}, Sir.", now_song(out).unwrap_or_default()),
@@ -3107,7 +3118,8 @@ impl Brain {
                     _ => format!("Right away, Sir. Opening {site}."),
                 })
             }
-            "close_application" if out.contains(" is still open, Sir.") => Some(out.to_string()),
+            "close_application" if out.contains(" is still open, Sir.") || out.starts_with("Shall I ") => Some(out.to_string()),
+            "close_application" if out.starts_with("Restarted ") => Some(format!("Done, Sir. {} is starting again.", out["Restarted ".len()..].trim_end_matches('.'))),
             // ("Close it" right after one of his own windows: that window was closed.)
             "close_application" if unnamed && out.contains(" window(s): ") => Some("Done, Sir. The window is closed.".into()),
             "close_application" if unnamed => Some(if out.contains("tab") {
@@ -3117,12 +3129,14 @@ impl Brain {
             } else {
                 "Done, Sir. Closed.".into()
             }),
-            "close_application" if args["reopen"] == true => Some(format!("Done, Sir. {app} is starting again.")),
+
             "close_application" => Some(
                 self.next_ack(&["Certainly, Sir. Closing {app}.", "Of course, Sir. {app} has been closed."]).replace("{app}", &app),
             ),
             "window_management" => Some(match action {
+                "minimize_all" if args["except"].is_string() => out.to_string(),
                 "minimize_all" | "show_desktop" => "Done, Sir. Everything is out of your way.".to_string(),
+                "swap" => out.to_string(),
                 "fullscreen" if out.contains("did not switch") => "Maximised, Sir. It has no full-screen mode of its own.".into(),
                 "fullscreen" if out.contains("already") => "It's already in full screen, Sir.".into(),
                 "fullscreen" => if unnamed { "Done, Sir. Full screen.".into() } else { format!("Done, Sir. {app} is in full screen.") },
@@ -5005,13 +5019,15 @@ fn precision_music_intent(text: &str) -> Option<Intent> {
         r"^(?:play|spiel|spiele|put on)\s+(?:the song\s+|the track\s+|das lied\s+|den song\s+)?(.+?)\s+(?:from|in|out of|off|aus|von)\s+(?:my|meiner|meine|meinem|der|the|mein)?\s*playlist\s+(.+?)(?:\s+(?:on|in|auf|mit)\s+(spotify|sonora))?(?:\s+(?:without|ohne)\s+(?:(?:using|the|die|der|a)\s+)*(?:search|suche|searching|suchen))?$"
     ).expect("playlist entry expression"));
     if let Some(c) = FROM_PLAYLIST.captures(&normalized) {
-        let mut args = json!({"action": "play_from_playlist", "song_name": c[1].trim(), "playlist_name": c[2].trim()});
+        // ("Some music from my playlist Gym" is the playlist; "the song Something" is one.)
+        let named = ["the song ", "the track ", "das lied ", "den song "].iter().any(|word| normalized.contains(word));
+        let mut args = if intents::any_song(&c[1]) && !named { json!({"action": "play", "playlist_name": c[2].trim()}) } else { json!({"action": "play_from_playlist", "song_name": c[1].trim(), "playlist_name": c[2].trim()}) };
         if let Some(player) = c.get(3) {
             args["player_preference"] = json!(player.as_str());
         }
         return Some(Intent::Tool { name: "control_music", args });
     }
-    if let Some(intent @ Intent::Tool { name: "control_music", .. }) = intents::parse_as_said(text) { return Some(intent); }
+    if let Some(intent @ Intent::Tool { name: "control_music" | crate::missing::TOOL, .. }) = intents::parse_as_said(text) { return Some(intent); }
     static PLAY: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::Regex::new(
         r"^(?:play|spiel|spiele|put on)\s+(?:the song\s+|the track\s+|das lied\s+)?(.+?)(?:\s+(?:on|auf|in)\s+(spotify|sonora))?$"
     ).expect("music request expression"));
@@ -5770,6 +5786,8 @@ mod tests {
         let de = args("Spiel Thunderstruck aus meiner Playlist Jays Rock");
         assert_eq!((de["action"].as_str(), de["song_name"].as_str()), (Some("play_from_playlist"), Some("thunderstruck")));
         assert_eq!(args("play Highway to Hell in my playlist JaysRock")["action"], "play_from_playlist");
+        assert_eq!(args("play the song Something from my playlist Gym")["song_name"], "something");
+        assert_eq!(args("spiel Musik aus meiner Playlist Gym"), json!({"action": "play", "playlist_name": "gym"}));
         // (Sir, 2026-11-26: "play a random song from my Focus playlist" started the playlist.)
         for (said, list) in [("Play a random song from my Focus playlist", "focus"), ("play me any song from my playlist Focus", "focus"), ("Spiel ein zufälliges Lied aus meiner Focus Playlist", "focus"), ("play a random track from Jays Rock", "jays rock")] {
             let a = args(said);

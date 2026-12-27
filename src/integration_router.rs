@@ -9,7 +9,7 @@
 //! chat, its spoken summary aloud); `Mode::Phrase` results go through the LLM; `Mode::Act` tools
 //! run on the fast path with a canned confirmation.
 
-use chrono::{Datelike, Local};
+use chrono::{Datelike, Local, Timelike};
 use serde_json::{json, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -209,9 +209,10 @@ pub fn capability_topic(text: &str) -> Option<&'static str> {
         "what are your capabilities", "was kannst du", "zeige alle funktionen"].iter().any(|p| s.contains(p)) {
         return Some("all");
     }
-    if ["can you", "are you able", "do you support", "is it possible", "kannst du"].iter().any(|p| s.starts_with(p))
-        && has_music_language(s)
-        && ["specific playlist", "any playlist", "a playlist", "playlists", "specific song", "specific track", "a song", "music", "eine playlist"].iter().any(|p| s.contains(p)) {
+    // ("Can you pause the music" is an order.)
+    let asks = ["are you able", "do you support", "is it possible"].iter().any(|p| s.starts_with(p));
+    if (asks && s.contains("music") || (asks || s.starts_with("can you") || s.starts_with("kannst du")) && ["specific playlist", "any playlist", "a playlist", "playlists", "specific song", "specific track", "eine playlist"].iter().any(|p| s.contains(p)))
+        && has_music_language(s) {
         return Some("music");
     }
     None
@@ -705,6 +706,22 @@ fn says_clock(words: &[&str]) -> bool {
     words.iter().any(|w| *w == "noon" || *w == "midnight" || w.contains(':') || w.starts_with(|c: char| c.is_ascii_digit()) && !w.ends_with("th"))
 }
 
+/// "On Friday at two I have a meeting", "morgen habe ich um drei einen Zahnarzttermin": with what
+/// stands in front behind it, as he mostly says it. None: no day and no time does.
+fn time_last(said: &str) -> Option<String> {
+    static TURNED: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"(?i)^(habe?|treffe) ich\b"));
+    let figures = crate::listening_lock::hours_in_figures(said);
+    let words: Vec<&str> = figures.split_whitespace().collect();
+    // (The hour may come later: "tomorrow I have a meeting at two".)
+    let tells = words.iter().position(|w| matches!(w.to_lowercase().replace('’', "'").as_str(), "i" | "i'm" | "i've" | "we" | "we're" | "we've" | "habe" | "hab" | "treffe"))?;
+    let (_, end, ..) = when_span(&words[..tells], Local::now().naive_local()).filter(|(begin, ..)| *begin == 0)?;
+    let mut when = words[..end].join(" ");
+    if let Some(first) = when.get_mut(..1).filter(|_| crate::pim::weekday_named(&words[0].to_lowercase()).is_none()) {
+        first.make_ascii_lowercase();
+    }
+    Some(format!("{} {}", TURNED.replace(&words[end..].join(" "), "ich $1"), when.trim_end_matches(',')))
+}
+
 /// "I have a dentist appointment tomorrow at three", "ich habe morgen um drei einen
 /// Zahnarzttermin": he offers to enter it (and does so on a yes).
 fn calendar_statement(text: &str) -> Option<Route> {
@@ -719,7 +736,8 @@ fn calendar_statement(text: &str) -> Option<Route> {
     // ("I'm meeting Max tomorrow at three", "meet with Max on Friday at six".)
     static MEETS: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"(?i)^(?:jai[,\s]+)?(?:(?:i\s+am|i['’]?m|we\s+are|we['’]?re)\s+meeting(?:\s+up)?(?:\s+with)?|meet(?:ing)?\s+with|ich\s+treffe(?:\s+mich\s+mit)?)\s+(?P<who>\S+(?:\s+and\s+\S+)?\s.+)$"));
     let said = text.trim().trim_end_matches(['.', '!']);
-    let what = HAVE.captures(said).map(|c| c["what"].to_string()).or_else(|| MEETS.captures(said).map(|c| format!("meeting with {}", &c["who"])))?;
+    let read = |said: &str| HAVE.captures(said).map(|c| c["what"].to_string()).or_else(|| MEETS.captures(said).map(|c| format!("meeting with {}", &c["who"])));
+    let what = read(said).or_else(|| read(&time_last(said)?))?;
     let entry = calendar_create_sentence(&format!("add {what} to my calendar"), true)?.args;
     // (With no day and no time there is nothing to enter.)
     let words: Vec<String> = crate::listening_lock::hours_in_figures(&what).split_whitespace().map(str::to_string).collect();
@@ -952,6 +970,10 @@ fn calendar_create_sentence(text: &str, calendar_word: bool) -> Option<Route> {
     // ("Dinner with Max at eight".)
     let evening = |at| crate::pim::in_the_evening(at, &format!("{title} {body}"), now);
     let (start, end) = if timed { (evening(start), end.map(evening)) } else { (start, end) };
+    // ("A meeting at six", said at noon: this morning's six is over, this evening's is not.)
+    let half = chrono::Duration::hours(12);
+    let over = timed && every.is_none() && start.date() == now.date() && (1..12).contains(&start.hour()) && end.unwrap_or(start) <= now && start + half > now && !crate::pim::MORNING.is_match(&body);
+    let (start, end) = if over { (start + half, end.map(|end| end + half)) } else { (start, end) };
     let title = match kind_word {
         Some(kind) if title.is_empty() && timed => kind,
         // ("An appointment with the dentist".)
@@ -1207,6 +1229,18 @@ mod tests {
             let entry = &args["offer"]["args"];
             assert!(entry["title"] == title && entry["start_time"].as_str().is_some_and(|t| t.ends_with(at)), "{said}: {entry}");
         }
+        for (said, title, at) in [("Tomorrow at three I have a dentist appointment", "Dentist appointment", "15:00"), ("Tomorrow I have a dentist appointment at three", "Dentist appointment", "15:00"), ("Morgen habe ich um drei einen Zahnarzttermin", "Zahnarzttermin", "15:00"), ("On May 5th I have a meeting at two", "Meeting", "14:00"), ("On Friday at two I have a meeting.", "Meeting", "14:00"), ("Am Freitag um zwei habe ich einen Zahnarzttermin", "Zahnarzttermin", "14:00"), ("Tomorrow at six pm I'm meeting Max", "Meeting with Max", "18:00")] {
+            let (_, args) = args(said).filter(|(tool, _)| *tool == crate::missing::TOOL).unwrap_or_else(|| panic!("{said}"));
+            let (entry, question) = (&args["offer"]["args"], args["question"].as_str().unwrap_or(""));
+            assert!(entry["title"] == title && entry["start_time"].as_str().is_some_and(|t| t.ends_with(at)), "{said}: {entry}");
+            assert!(!question.contains(" Tomorrow") && !question.contains(" On ") && !question.contains(" Am "), "{question}");
+        }
+        // An hour of today that is over is the evening's, unless he says the morning.
+        let (_, entry) = args("Add a meeting at 06:00 to my calendar").expect("an entry");
+        assert!(entry["start_time"].as_str().is_some_and(|t| t.ends_with("06:00")), "{entry}");
+        let (_, entry) = args("Add a meeting today at six to my calendar").expect("an entry");
+        let six = if Local::now().hour() < 6 { "06:00" } else { "18:00" };
+        assert!(entry["start_time"].as_str().is_some_and(|t| t.ends_with(six)) || Local::now().hour() >= 18, "{entry}");
         for talk in ["I have no time for training tomorrow", "I have dinner ready", "I have to go to practice tomorrow", "I have a dentist appointment tomorrow so remind me at eight", "I have an update to install tonight", "Ich habe ein Beispiel für morgen", "I have a question about tomorrow", "Do I have an appointment tomorrow?", "I have a headache", "I had a dentist appointment yesterday", "I have a game"] {
             assert!(args(talk).is_none_or(|(tool, _)| tool != crate::missing::TOOL), "{talk}");
         }
@@ -1330,6 +1364,7 @@ mod tests {
         assert_eq!(capability_topic("Can you play a specific playlist?"), Some("music"));
         assert_eq!(capability_topic("What can you do?"), Some("all"));
         assert_eq!(capability_topic("Can you play my playlist JaysRock?"), None);
+        assert_eq!((capability_topic("Can you pause the music?"), capability_topic("Are you able to play music?")), (None, Some("music")));
     }
 
     #[test]

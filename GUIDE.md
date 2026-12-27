@@ -514,6 +514,21 @@ neither ever about him; "move Discord to another monitor" takes it to the next o
 opens or moves goes where it covers none of the others (on a full monitor, where it covers the
 least), and a moved one slides there quickly instead of jumping.
 
+More of your windows by word (your programs' windows, not his own):
+
+| Say | What happens |
+|---|---|
+| "Swap my monitors", "swap monitors one and three" | Everything on the one goes to the other, and back. With three monitors he asks which two. |
+| "Move everything to the left monitor", "bring everything over here" | Every window that is up goes there; minimised and full-screen ones stay as they are. |
+| "Swap Discord and the browser" | Each takes the other's place and size. |
+| "Put Discord next to the browser", "split the screen between Discord and Firefox" | The two share the monitor the browser is on (or the first one you name), half and half. One on another monitor is fetched. |
+| "Minimise everything except Discord", "hide all my other windows" | Only that program, or the window in front, stays up. |
+| "Put the browser on the left monitor and Discord on the right one" | Two orders, one sentence. |
+| "Back to the game", "hide the game", "make the game full screen" | The game that runs, whatever it is called. |
+| "What's open?", "what's open on the left monitor?" | Your programs by name, then what he shows himself. |
+| "Restart Discord", "restart it", "close it and open it again" | Closed politely and started anew; if it asks whether to save, he waits for you. |
+| "Undo that" | The windows go back to where they stood, for ten minutes. |
+
 "Take a screenshot" ("mach einen Screenshot") keeps a picture of the monitor you are using in
 Pictures/Screenshots; add "of this window", "of my second monitor" or "of everything". His own
 windows are in it on Linux; Windows leaves them out.
@@ -803,10 +818,15 @@ Windows, AT-SPI on KDE). Sonora's pipe can only put a list's songs into the queu
 shuffle cannot mix them again, so a list never goes there: where its page does not start it, he
 says so. Sonora's window comes up for that moment, and the window you were in gets the keyboard
 back.
+The plain words are enough: "play music", "start the music", "put some music on", "spiele Musik" and
+"mach Musik an" go on with what was paused. Where no player is open, or it holds no song, he picks one
+of your playlists. "That's enough music", "hör mit der Musik auf" and "stell die Musik ab" pause it.
 A playlist may be named loosely: "play my rock playlist" takes the one with that word in its name,
 his own before others', then the one he played last. A mood or a genre will do as well: "play
 something calm", "some jazz", "Christmas songs", "spiel was Ruhiges" take the playlist of yours
-that is called so ("Quiet evening"), and only where there is none does the player look for one.
+that is called so ("Quiet evening"), and only where there is none does the player look for one. So
+does what the music is for: "something to fall asleep to", "music for studying", "music for the gym",
+"Musik zum Lernen". "Play music until I fall asleep" makes him ask for how long.
 "Play Highway to Hell from my rock playlist"
 plays it as a click on its row in that playlist does: the playlist is what plays, from that song
 on, and nothing goes into the queue (Sonora 0.52: muted, the playlist starts by its page's own
@@ -1259,7 +1279,7 @@ Notes, lists, clocks and charts go up without the language model: "add a note sa
 5", "make a shopping list with milk and eggs", "add butter to my shopping list", "check off milk",
 "start a stopwatch", "pause the timer", "show me a CPU chart". "The note", "the timer", "the list"
 mean the latest one of that kind. "… in a new window" gives a note a window of its own, and "close
-the note" closes that too. "What's open?" names his board, blocks, windows and widgets.
+the note" closes that too. "What's on the board?" names his board, blocks, windows and widgets.
 
 After a timer rings, “Thank you, can you close that window?” dismisses that timer. “Close all
 windows” clears finished timers along with his other cards. Running and paused timers and your
@@ -1366,7 +1386,7 @@ on the desktop.
   - the clock's seconds, night light and how warm it is ("make night light warmer"), animations, opening files with one click, and when the screen locks itself;
   - the title bars of maximised windows ("hide the title bars of maximized windows");
   - the terminal Plasma starts (kitty or Konsole): its font size, and kitty's see-through;
-  - do not disturb ("turn on do not disturb", "is do not disturb on?", "turn off my notifications"): Plasma's messages wait until you turn it off again, or as long as you say ("do not disturb for an hour", "turn off notifications until six"): Plasma ends that by itself, also while he is closed.
+  - do not disturb ("turn on do not disturb", "is do not disturb on?", "turn off my notifications", "don't bother me until six", "lass mich eine Stunde in Ruhe"): Plasma's messages wait until you turn it off again, or as long as you say ("do not disturb for an hour", "turn off notifications until six"): Plasma ends that by itself, also while he is closed.
 - **On Windows:**
   - the taskbar's alignment and hiding itself;
   - the clock's seconds, file extensions and hidden files;
@@ -1619,14 +1639,15 @@ he changed of his own, for ten minutes after it: a volume, a window or widget of
 or closed, the look and layout of the HUD (what you have set by hand since stays), the music he
 stopped or skipped, a file he edited, an alarm, reminder or appointment. One step, the latest; a second "undo that" finds nothing
 rather than redoing. An order you put off that fell due while the PC slept or he was off is not
-carried out late: he tells you of it. Nothing of
-anybody else's (another program's window, a sent message) comes back this way. "What did you just
+carried out late: he tells you of it. Windows of your programs that he moved, sized, tiled or
+minimised go back to where they stood, and a program he closed is opened again (not what you had
+in it). A sent message does not come back this way. "What did you just
 do?" tells his last actions as they went, and "what's new?" what this build does that the last one
 did not.
 
-An order he can take back may say for how long: "make the HUD red for an hour", "set Discord to
-20 percent for half an hour", "show the radar for ten minutes", "mach das HUD für eine Stunde
-rot". It is done now and put back by itself when the time is up: only what that order changed,
+An order he can take back may say for how long, or until when: "make the HUD red for an hour", "set
+Discord to 20 percent for half an hour", "turn on night light until six", "play jazz until it gets
+dark" (the music pauses then), "mach das HUD für eine Stunde rot". It is done now and put back by itself when the time is up: only what that order changed,
 and what Sir changed since stays. These ends are listed in "what is scheduled?"; "cancel that"
 keeps the change, "undo that" puts it back at once. Orders with a time of their own keep it
 ("mute for ten minutes", the sleep timer, timers, keeping the PC awake). A restart drops the
@@ -2528,6 +2549,7 @@ conditions. Add orders under **Then I do**. You can also say a rule in one sente
 - “When I leave the room with my headset off, turn off the desk lamp.”
 - “Whenever someone enters my room, pause the music.”
 - “Pause the music when I leave the room.”
+- “When I come home, play some music.” (He means the moment the camera sees you come back.)
 - “Lock the PC when I leave the room.”
 - “Tell me when someone comes into my room.”
 - “Whenever I slouch, dim the desk lamp.”
@@ -3101,6 +3123,14 @@ take the language model a few seconds.
   carried out on that day and hour, also when he was started again in between. "Shut down the PC
   tonight" lacks its hour: he asks for it instead of doing it now. "Every day at 7:30 open my calendar"
   becomes a rule on the protocols' page.
+- **By the sun.** "Turn on night light at sunset", "do not disturb until sunrise", "remind me to water
+  the plants when it gets dark": the next sunset or sunrise at your home, worked out on this PC.
+  "How long is the day today?" tells how long the sun is up.
+- **Reminders for a moment.** "When I leave the room, remind me to take my keys", "remind me to save when
+  Blender closes", "remind me to install it when the download is finished": he says it when that
+  happens, once. With "whenever" or "every time" it is each time ("list my rules" shows both).
+  The words may stand in any order: "at six, remind me to stretch", "tell me in ten minutes to check
+  the oven", "kannst du mich um sechs an die Wäsche erinnern?".
 - **Reminders and timers.** "Remind me at 3" is the next 3 o'clock by day: this afternoon, or
   tomorrow's; the night only if you say so ("at 3 am", "tonight at 1"). A day without a time is at
   nine ("tomorrow", "the day after tomorrow", "next week on Friday", "this weekend"), "in the

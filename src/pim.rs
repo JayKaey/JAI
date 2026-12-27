@@ -897,12 +897,14 @@ pub(crate) fn has_date(text: &str, today: NaiveDate) -> bool {
         || ["day after tomorrow", "übermorgen"].iter().any(|w| lower.contains(w))
 }
 
+/// Whether a time is said of the morning: "at 08:00", "at 6 am", "at ten in the morning".
+pub(crate) static MORNING: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)(?:^|[^:\d])0\d|\d\s*a\.?m\b|\b(?:morning|früh|vormittags?|morgens)\b"));
+
 /// "Dinner with Max at eight", "das Konzert am Samstag um acht", "practice at six": in the
 /// evening, unless he says otherwise ("at 08:00", "a party at ten in the morning").
 pub fn in_the_evening(at: NaiveDateTime, said: &str, now: NaiveDateTime) -> NaiveDateTime {
     static EVENING: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)\b(?:dinner|table|concert|gig|party|movies?|film|cinema|theat(?:re|er)|opera|abendessen|konzert|kino|oper|feier)\b"));
     static PRACTICE: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)\b(?:training|practice|rehearsal|gym|workout|sports?|fitness|\w*probe)\b"));
-    static MORNING: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)(?:^|[^:\d])0\d|\d\s*a\.?m\b|\b(?:morning|früh|vormittags?|morgens)\b"));
     let late = ((6..12).contains(&at.hour()) && EVENING.is_match(said) || (6..8).contains(&at.hour()) && PRACTICE.is_match(said)) && !MORNING.is_match(said);
     if !late {
         return at;

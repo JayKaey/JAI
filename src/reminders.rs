@@ -439,8 +439,61 @@ pub fn cancel_words(s: &str) -> Option<String> {
 }
 
 static REQUEST: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:jai\s*,?\s*)?(?:please\s+|bitte\s+|can you\s+|could you\s+|kannst du\s+|kannst du mich\s+)?(?:remind me|ping me|(?:don'?t|don t|do not|never) let me forget|make sure (?:that )?i (?:don'?t|don t|do not) forget|(?:set|create|add|make|put in|give me)(?: me)?(?: up)?(?: a| another| the)?(?: new)? reminder|erinnere mich|erinner mich|erinnere|stell eine erinnerung|erstelle eine erinnerung)\b(?P<rest>.*)$")
+    re(r"^(?:jai\s*,?\s*)?(?:please\s+|bitte\s+|can you\s+|could you\s+|kannst du\s+|kannst du mich\s+)?(?:remind me|ping me|(?:don'?t|don t|do not|never) let me forget|make sure (?:that )?i (?:don'?t|don t|do not) forget|(?:set|create|add|make|put in|give me)(?: me)?(?: up)?(?: a| another| the)?(?: new)? reminder|erinnere mich|erinner mich|erinnere|(?:stelle?|erstelle?|mache?|setze?)(?: mir)?(?: bitte)? eine(?: neue)? erinnerung)\b(?P<rest>.*)$")
 });
+
+/// A reminder asked for in another order of words, as "remind me …" has it: the time in front ("at
+/// six, remind me to stretch"), "tell me in ten minutes to check the oven", "I need a reminder to
+/// …", "kannst du mich um sechs an die Wäsche erinnern". None for every other sentence.
+pub(crate) fn straight(text: &str) -> Option<String> {
+    const HEAD: &str = r"(?i)^(?:(?:(?:hey|ok|okay) )?(?:jai|jay)[,\s]+|(?:please|bitte),? )*";
+    static FIRST: LazyLock<Regex> = LazyLock::new(|| {
+        re(&format!(r"{HEAD}(?:(?:can|could|will|would) you |(?:kannst|könntest) du )?(?P<when>.{{2,45}}?),? (?:(?:please|bitte|then|dann|also|can you|could you|will you|would you|i (?:want|need|would like) you to),? )*(?P<ask>remind me|tell me|erinnere? mich)\b(?P<what>.*)$"))
+    });
+    static TELL: LazyLock<Regex> = LazyLock::new(|| {
+        re(&format!(r"{HEAD}(?:(?:can|could|will|would) you (?:please )?)?(?:tell me|let me know|(?:give me a |)(?:shout|nudge|ping|poke|heads[- ]up)(?: me)?|(?P<de>sag mir|gib mir)(?: bescheid)?) (?:(?P<to>to .+)|(?P<when>.{{3,45}}?)(?: bescheid)?(?:,? (?P<what>(?:to|that|dass) .+))?)$"))
+    });
+    static WANTED: LazyLock<Regex> = LazyLock::new(|| {
+        re(&format!(r"{HEAD}(?:i(?: need| want| would like| d like|['’]d like) (?:(?:a|another) reminder|to be reminded|you to remind me)|(?P<de>lass mich nicht vergessen))\b,? (?P<what>.+)$"))
+    });
+    static LAST: LazyLock<Regex> = LazyLock::new(|| {
+        re(&format!(r"{HEAD}(?:(?:kannst|könntest|würdest|magst|willst) du mich (?:bitte )?(?P<what>.+?) erinnern|ich (?:will|möchte|muss|würde gerne?) (?P<his>.+?) erinnert werden)\b(?P<more>.*)$"))
+    });
+    let text = text.trim().trim_end_matches(['.', '!', '?', ' ']);
+    let lower = text.to_lowercase();
+    if !["remind", "erinner", "tell me", "let me know", "sag mir", "gib mir", "vergessen", "shout", "nudge", "poke", "ping", "heads"].iter().any(|word| lower.contains(word)) {
+        return None;
+    }
+    let now = Local::now();
+    // (The words are a time and nothing else.)
+    let a_time = |words: &str| {
+        let left = |rest: String| rest.split_whitespace().any(|word| !matches!(word.trim_matches(|c: char| !c.is_alphanumeric()), "" | "on" | "at" | "um" | "am" | "uhr" | "oclock" | "o'clock"));
+        parse_when(words, now).is_some_and(|(_, rest)| !left(rest)) || parse_repeating(&format!("remind me {words} to rest")).is_some_and(|(.., what)| what == "rest")
+    };
+    // ("At six tell me to stretch", but not "at six tell me the news".)
+    let tells = |c: &regex::Captures| c["ask"].eq_ignore_ascii_case("tell me");
+    if let Some(c) = FIRST.captures(text).filter(|c| (!tells(c) || c["what"].starts_with(" to ")) && a_time(&c["when"])) {
+        return Some(format!("{} {}{}", if tells(&c) { "remind me" } else { &c["ask"] }, &c["when"], &c["what"]));
+    }
+    if let Some(c) = TELL.captures(text) {
+        let ask = if c.name("de").is_some() { "erinnere mich" } else { "remind me" };
+        let turned = match (c.name("to"), c.name("when")) {
+            (Some(to), _) => Some(format!("{ask} {}", to.as_str())).filter(|turned| parse_request(turned, now).is_some()),
+            (_, Some(when)) => a_time(when.as_str()).then(|| format!("{ask} {} {}", when.as_str(), c.name("what").map_or("", |what| what.as_str())).trim().to_string()),
+            _ => None,
+        };
+        return turned;
+    }
+    // ("Remind me after ten minutes to call Max.")
+    static AFTER: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?P<ask>(?:.*\b)?(?:remind me|erinnere? mich)) (?:after|nach) (?P<span>(?:[a-zäöüß]+ )?(?:\d+|[a-zäöüß]+) (?:min(?:ute)?s?|hours?|minuten?|stunden?)\b.*)$"));
+    if let Some(c) = AFTER.captures(text) {
+        return Some(format!("{} in {}", &c["ask"], &c["span"])).filter(|turned| parse_request(turned, now).is_some());
+    }
+    if let Some(c) = WANTED.captures(text) {
+        return Some(if c.name("de").is_some() { format!("erinnere mich daran, {}", &c["what"]) } else { format!("remind me {}", &c["what"]) });
+    }
+    LAST.captures(text).map(|c| format!("erinnere mich {}{}", c.name("what").or(c.name("his")).map_or("", |what| what.as_str()), &c["more"]))
+}
 
 /// Whether the day at `at` is one of the task's: "the tickets for next week", "to pack for
 /// Friday", "about tomorrow's test". ("A reminder for Friday" is for that day.)
@@ -450,9 +503,25 @@ fn of_task(text: &str, at: &std::ops::Range<usize>) -> bool {
         || BEFORE.captures(&text[..at.start]).is_some_and(|c| !matches!(c["by"].trim_end_matches('s'), "reminder" | "erinnerung" | "alarm" | "wecker" | "timer" | "me" | "mich"))
 }
 
+/// Whether the reminder these words ask for has its time.
+pub(crate) fn says_when(text: &str) -> bool {
+    let now = Local::now();
+    straight(text).is_some_and(|plain| parse_request(&plain, now).is_some()) || parse_request(text, now).is_some() || parse_repeating(text).is_some()
+}
+
 /// When a time expression in `text` points to, and the text with that expression removed.
 pub fn parse_when(text: &str, now: DateTime<Local>) -> Option<(DateTime<Local>, String)> {
-    let mut lower = crate::listening_lock::times_in_figures(text, &["at", "um", "gegen"]).unwrap_or_else(|| text.to_string()).to_lowercase();
+    // ("A reminder for six to stretch": right behind the reminder a "for" is the time's.)
+    // (But "a reminder for two birthday presents" counts them.)
+    static FOR_HOUR: LazyLock<Regex> = LazyLock::new(|| re(r"^\s*(?:for|für) (?P<at>\d{1,2}(?::\d{2})?(?: ?(?:uhr|o'?clock|[ap]\.?m\b\.?))?)(?P<then>\s*(?:$|,|:(?:\s|$)|(?:to|that|about|today|tonight|tomorrow|this|next|every|on|in the|at night|please|sir|an|daran|dass|zum|heute|morgens?|abends|nachmittags|früh|am|nächste\w*|jeden|bitte|(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:mon|diens|donners|frei|sams|sonn)tag|mittwoch|sonnabend)\b))"));
+    // ("For eight o'clock laundry": whatever follows. "Two eggs" are "2:00 eggs" by now.)
+    static FOR_CLOCK: LazyLock<Regex> = LazyLock::new(|| re(r"^\s*(?:for|für) (?P<at>\d{1,2}(?::\d{2})?(?: ?(?:uhr|o'?clock|[ap]\.?m\b\.?))?)(?P<then>)"));
+    static A_CLOCK: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^\s*(?:for|für) [^\s,]+ ?(?:uhr|o'?clock|[ap]\.?m)\b"));
+    static MINUTES: LazyLock<Regex> = LazyLock::new(|| re(r"^\s*(?:for|für) \d{1,2}:(?:0[1-9]|[1-5]\d)"));
+    let in_figures = |after: &[&str]| crate::listening_lock::times_in_figures(text, after).unwrap_or_else(|| text.to_string()).to_lowercase();
+    let with_for_said = in_figures(&["for", "für"]);
+    let sure = A_CLOCK.is_match(text) || MINUTES.is_match(&with_for_said);
+    let mut lower = [(&*FOR_CLOCK, sure), (&*FOR_HOUR, true)].into_iter().find(|(hour, may)| *may && hour.is_match(&with_for_said)).map(|(hour, _)| hour).map_or_else(|| in_figures(&["at", "um", "gegen"]), |hour| hour.replace(&with_for_said, "at $at$then").into_owned());
     // ("A reminder for tomorrow to call Max": the "for" is the day's.)
     let with_for = |text: &str, at: std::ops::Range<usize>| at.start - ["for ", "für "].iter().find(|word| text[..at.start].ends_with(**word)).map_or(0, |word| word.len())..at.end;
     // (A time or a day, and then the task: "at 5 to plan next week".)
@@ -501,7 +570,7 @@ pub fn parse_when(text: &str, now: DateTime<Local>) -> Option<(DateTime<Local>, 
     let clock = |c: &regex::Captures| {
         let whole = ["m", "ampm", "part", "part2", "day", "day2"].iter().any(|n| c.name(n).is_some());
         let before = lower[..c.get(0).map_or(0, |m| m.start())].trim_end();
-        &c["by"] != "for" || whole || before.is_empty() || before.ends_with("reminder")
+        &c["by"] != "for" || whole || before.ends_with("reminder")
     };
     let mut times: Vec<regex::Captures> = ABSOLUTE.captures_iter(&lower).filter(clock).collect();
     times.sort_by_key(|c| &c["by"] == "for");
@@ -615,10 +684,10 @@ pub fn parse_when(text: &str, now: DateTime<Local>) -> Option<(DateTime<Local>, 
 /// What to be reminded of, from what is left once the time is removed.
 fn clean_message(rest: &str, original: &str) -> String {
     let mut s = rest.split_whitespace().collect::<Vec<_>>().join(" ");
-    s = s.trim_matches(|c: char| c == ',' || c == '.' || c == '!' || c == '?' || c.is_whitespace()).to_string();
+    s = s.trim_matches(|c: char| matches!(c, ',' | '.' | '!' | '?' | ':') || c.is_whitespace()).to_string();
     // ("Create a reminder for the laundry at 8 pm": for a thing.)
-    static FOR: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:for|für)\s+(?:(?:my|the|a|an|our|die|den|das|meine?n?)\s|\p{L}{4,})"));
-    if ["for", "für", "on", "at", "to", "about"].contains(&s.as_str()) {
+    static FOR: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:for|für)\s+(?:(?:my|the|a|an|our|die|den|das|meine?n?)\s|\p{L}{4,}|[\p{L}\d]+\s\p{L}{3,})"));
+    if ["for", "für", "on", "at", "to", "about", "please", "bitte", "sir"].contains(&s.as_str()) {
         return String::new();
     }
     if FOR.is_match(&s) {
@@ -650,19 +719,30 @@ fn clean_message(rest: &str, original: &str) -> String {
 
 /// "When I'm back", "once I get back", "wenn ich zurück bin", "sobald ich wieder da bin".
 static BACK: LazyLock<Regex> = LazyLock::new(|| {
-    re(r",?\s*\b(?:when|once|as soon as|after) i(?:'m|’m|m| am| get| come) back\b|,?\s*\b(?:when|once|as soon as|after) i(?:'m|’m|m| am| get| come) home\b|,?\s*\b(?:wenn|sobald) ich (?:wieder )?(?:nach hause komme|heimkomme|zuhause bin|zu hause bin|daheim bin)\b|,?\s*\b(?:when|once|as soon as) i return\b|,?\s*\b(?:wenn|sobald) ich (?:wieder )?(?:zurück|da) bin\b|,?\s*\b(?:wenn|sobald) ich (?:wieder )?zurückkomme\b")
+    re(r",?\s*\b(?:when|once|as soon as|after) i(?:'m|’m|m| am| get| come) (?:back|home)(?: home| again)*(?: from (?:the |my )?[a-z]+)?\b|,?\s*\b(?:wenn|sobald) ich (?:wieder )?(?:nach hause komme|heimkomme|zuhause bin|zu hause bin|daheim bin)\b|,?\s*\b(?:when|once|as soon as) i return\b|,?\s*\b(?:wenn|sobald) ich (?:wieder )?(?:zurück|da) bin\b|,?\s*\b(?:wenn|sobald) ich (?:wieder )?zurückkomme\b")
 });
 
 /// A "remind me … when I'm back" request: what to be reminded of. None when it is not one, or
 /// when it names a time ("remind me at six when I'm back" is the time's).
 pub fn parse_back(text: &str) -> Option<String> {
     let lower = text.trim().to_lowercase();
+    // ("When I get home, remind me to feed the cat.")
+    static FRONT: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:jai|jay|hey jai|please|bitte),? )*(?P<when>(?:when|once|as soon as|after|wenn|sobald) (?:i|ich)\b.{2,40}?),? (?:(?:please|bitte|then|dann|can you|could you|will you|would you|i (?:want|need|would like) you to),? )*(?P<ask>remind me|erinnere? mich)\b"));
+    let lower = FRONT.captures(&lower).map(|c| format!("{} {}{}", &c["ask"], &c["when"], &lower[c.get(0).map_or(0, |all| all.end())..])).unwrap_or(lower);
     let rest = REQUEST.captures(&lower)?.name("rest")?.as_str().to_string();
     let m = BACK.find(&rest)?;
-    let remaining = format!("{} {}", &rest[..m.start()], &rest[m.end()..]);
-    if parse_when(&remaining, Local::now()).is_some() {
+    if parse_when(&rest, Local::now()).is_some() {
         return None;
     }
+    // ("Back from football practice to call Max": where he was may be two words; "back from work
+    // buy milk, eggs and bread" goes on at once.)
+    static LONGER: LazyLock<Regex> = LazyLock::new(|| re(r"^ (?:practice|training|class|classes|lessons?|course|school|games?|match|stores?|shops?|office|gym|station|meeting|appointment|trip|house|place|camp|party|club|pool|court|field|market|cent(?:er|re)|concert|shopping|rehearsals?|shifts?|session|interview|lecture|workout|hospital|airport|library|pharmacy|festival|tournament|exam|hall|holidays?|vacation)\b,?"));
+    let (before, behind) = (&rest[..m.start()], &rest[m.end()..]);
+    let behind = match LONGER.find(behind).filter(|_| m.as_str().contains(" from ")) {
+        Some(more) if more.end() < behind.len() || !before.trim().is_empty() => &behind[more.end()..],
+        _ => behind,
+    };
+    let remaining = format!("{before} {behind}");
     Some(clean_message(&remaining, text)).filter(|message| !message.is_empty())
 }
 
@@ -915,6 +995,9 @@ pub fn more(s: &str) -> Option<Option<Duration>> {
 
 /// A full "remind me …" request: (when, what). None when it is not one or has no time.
 pub fn parse_request(text: &str, now: DateTime<Local>) -> Option<(DateTime<Local>, String)> {
+    // ("Remind me to water the plants at sunset.")
+    let by_sun = crate::later::by_the_sun(text);
+    let text = by_sun.as_deref().unwrap_or(text);
     let lower = text.trim().to_lowercase();
     let c = REQUEST.captures(&lower)?;
     let rest = c.name("rest")?.as_str();
@@ -1936,6 +2019,58 @@ mod tests {
         }
     }
 
+    /// However the words stand, it is the reminder the plain sentence makes.
+    #[test]
+    fn a_reminder_is_asked_for_in_any_order_of_words() {
+        let _kit = crate::kit::test_lock();
+        for (said, plain) in [
+            ("At six, remind me to stretch", "remind me at six to stretch"),
+            ("At half past six remind me to call Max", "remind me at half past six to call Max"),
+            ("Tomorrow at nine, remind me to call Max", "remind me tomorrow at nine to call Max"),
+            ("On Friday, remind me to pay the rent", "remind me on Friday to pay the rent"),
+            ("Tonight remind me to charge my phone", "remind me tonight to charge my phone"),
+            ("In ten minutes, can you remind me to check the oven?", "remind me in ten minutes to check the oven"),
+            ("Can you at six remind me to stretch?", "remind me at six to stretch"),
+            ("Tell me in ten minutes to check the oven", "remind me in ten minutes to check the oven"),
+            ("Tell me to go home at six", "remind me to go home at six"),
+            ("At six, tell me to go home", "remind me to go home at six"),
+            ("Make a reminder for six: stretch", "remind me at six to stretch"),
+            ("Set a reminder for six next Monday to call Max", "remind me next Monday at six to call Max"),
+            ("Set a reminder for six please", "set a reminder for six"),
+            ("Stell eine Erinnerung für 6 Uhr abends, Wäsche", "remind me at 6 pm to Wäsche"),
+            ("Stell eine Erinnerung für acht Uhr Wäsche", "erinnere mich um acht Uhr an Wäsche"),
+            ("I'd like a reminder to call Max at six", "remind me to call Max at six"),
+            ("Set a reminder for two birthday presents tomorrow", "remind me of two birthday presents tomorrow"),
+            ("Set a reminder for 2 birthday presents tomorrow", "remind me of 2 birthday presents tomorrow"),
+            ("Stell eine Erinnerung für sechs Uhr: Wäsche", "erinnere mich um sechs Uhr an Wäsche"),
+            ("Let me know at six that dinner is ready", "remind me at six that dinner is ready"),
+            ("Give me a shout in ten minutes", "remind me in ten minutes"),
+            ("Remind me after ten minutes to call Max", "remind me in ten minutes to call Max"),
+            ("Set a reminder for six to stretch", "remind me at six to stretch"),
+            ("I need a reminder to call Max at six", "remind me to call Max at six"),
+            ("I want to be reminded to call Max at six", "remind me to call Max at six"),
+            ("Um sechs erinnere mich ans Dehnen", "erinnere mich um sechs ans Dehnen"),
+            ("Morgen um neun, erinnere mich an den Zahnarzt", "erinnere mich morgen um neun an den Zahnarzt"),
+            ("Kannst du mich um sechs an die Wäsche erinnern?", "erinnere mich um sechs an die Wäsche"),
+            ("Kannst du mich in zehn Minuten daran erinnern, die Pizza rauszuholen?", "erinnere mich in zehn Minuten daran, die Pizza rauszuholen"),
+            ("Ich will um sechs an die Wäsche erinnert werden", "erinnere mich um sechs an die Wäsche"),
+            ("Lass mich nicht vergessen, um sechs Max anzurufen", "erinnere mich um sechs daran, Max anzurufen"),
+            ("Sag mir um sechs, dass ich los muss", "erinnere mich um sechs daran, dass ich los muss"),
+            ("Mach mir eine Erinnerung für morgen um neun, Max anrufen", "erinnere mich morgen um neun daran, Max anrufen"),
+            ("Every day at six remind me to stretch", "remind me every day at six to stretch"),
+        ] {
+            let of = |said: &str| crate::phrasings::route(said).unwrap_or_else(|| panic!("{said}"));
+            let ((tool, args), (_, its)) = (of(said), of(plain));
+            let due = |args: &Value| args["due_ms"].as_i64().unwrap_or(0);
+            assert_eq!((tool.as_str(), &args["text"], &args["repeat"]), ("reminders", &its["text"], &its["repeat"]), "{said}: {args}");
+            assert!((due(&args) - due(&its)).abs() < 2_000, "{said}: {args}, {its}");
+        }
+        // No time in front, no reminder at all, or none of his.
+        for other in ["Tell me about tomorrow", "Tell me the weather at six", "At six tell me the news", "Tell me a joke in ten minutes", "Let me know when the download is done", "Ich muss Max an die Hausaufgaben erinnern", "When I get home, remind me to feed the cat", "Tell me to turn on the lamp when I come in", "Did you remind me to call Max?", "In my room remind me to look up"] {
+            assert_eq!(straight(other), None, "{other}");
+        }
+    }
+
     #[test]
     fn a_reminder_for_when_he_is_back_waits_for_him() {
         let _kit = crate::kit::test_lock();
@@ -1943,6 +2078,23 @@ mod tests {
             ("Remind me to call Max when I'm back", "call Max"),
             ("remind me to water the plants once I get back", "water the plants"),
             ("Remind me when I get home to feed the cat", "feed the cat"),
+            ("Remind me when I'm back home to call Max", "call Max"),
+            ("Remind me to do my homework when I'm back from school", "do my homework"),
+            ("Remind me when I get back from the gym to drink water", "drink water"),
+            ("Remind me when I'm back home from work to call Max", "call Max"),
+            ("Remind me when I get back from football practice to call Max", "call Max"),
+            ("Remind me to call Max when I'm back from football practice", "call Max"),
+            ("Remind me when I'm back from work buy milk, eggs and bread", "buy milk, eggs and bread"),
+            ("Remind me when I'm back from work ask Max about the car", "ask Max about the car"),
+            ("Remind me when I'm back from the grocery store, call Max", "call Max"),
+            ("Remind me when I'm back from band rehearsal to call Max", "call Max"),
+            ("Remind me when I'm back from work tell Max to call", "tell Max to call"),
+            ("When I get home, remind me to feed the cat", "feed the cat"),
+            ("Wenn ich nach Hause komme, erinnere mich an die Wäsche", "die Wäsche"),
+            ("When I get home, can you remind me to feed the cat?", "feed the cat"),
+            ("When I get home I want you to remind me to feed the cat", "feed the cat"),
+            ("Remind me when I'm back from work talk to Mom", "talk to Mom"),
+            ("Remind me when I'm back from school that the oven is on", "the oven is on"),
             ("remind me to feed the cat when I come home", "feed the cat"),
             ("Erinnere mich an die Wäsche, wenn ich nach Hause komme", "die Wäsche"),
             ("JAI, remind me when I am back to check the oven", "check the oven"),

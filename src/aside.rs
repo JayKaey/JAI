@@ -362,7 +362,9 @@ fn others(everywhere: bool) -> Vec<Window> {
 
 #[cfg(windows)]
 fn others(_: bool) -> Vec<Window> {
-    crate::win32_desktop::other_windows().into_iter().map(|(hwnd, rect, maximised, minimised)| Window { who: Who::Other(hwnd), rect, maximised, minimised, fullscreen: false, active: false }).collect()
+    let fills = |hwnd, maximised: bool, minimised: bool| !maximised && !minimised && crate::win32::covers_monitor(hwnd);
+    let front = crate::win32::foreground();
+    crate::win32_desktop::other_windows().into_iter().map(|(hwnd, rect, maximised, minimised)| Window { who: Who::Other(hwnd), rect, maximised, minimised, fullscreen: fills(hwnd, maximised, minimised), active: hwnd == front }).collect()
 }
 
 // KWin can leave the keyboard with the desktop after showing the brain.
@@ -370,6 +372,217 @@ fn others(_: bool) -> Vec<Window> {
 #[cfg(not(windows))]
 fn give_focus_back(window: &Window, front: &crate::plasma::Window) -> bool {
     window.active && window.minimised && front.pid == std::process::id() && front.is(crate::plasma::state::KEEP_BELOW)
+}
+
+/// How a window of one of Sir's programs stands: what "undo that" puts back.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Stands {
+    id: Handle,
+    rect: [i32; 4],
+    maximised: bool,
+    minimised: bool,
+    fullscreen: bool,
+    active: bool,
+}
+
+impl Stands {
+    /// The monitor its middle stands on (from 1).
+    fn on(&self, monitors: &[Monitor]) -> Option<usize> {
+        let [l, t, r, b] = self.rect;
+        crate::monitors::monitor_at(monitors, (l + r) / 2, (t + b) / 2)
+    }
+
+    fn alike(&self, other: &Self) -> bool {
+        let there = self.rect.iter().zip(other.rect).all(|(a, b)| (a - b).abs() <= 2);
+        self.minimised && other.minimised || there && (self.maximised, self.minimised) == (other.maximised, other.minimised)
+    }
+}
+
+/// The windows of Sir's programs on the desktop he sees, the topmost first.
+pub fn standing() -> Vec<Stands> {
+    if crate::platform::hands_off() {
+        return Vec::new();
+    }
+    let stands = |Window { who, rect, maximised, minimised, fullscreen, active }| match who {
+        Who::Other(id) => Some(Stands { id, rect, maximised, minimised, fullscreen, active }),
+        Who::His(_) => None,
+    };
+    others(false).into_iter().filter_map(stands).collect()
+}
+
+/// The windows on monitor `n`, as the desktop knows them.
+pub fn standing_on(monitors: &[Monitor], n: usize) -> Vec<String> {
+    standing().into_iter().filter(|w| !w.minimised && w.on(monitors) == Some(n)).map(|w| w.id.to_string()).collect()
+}
+
+/// Those of `was` that stand otherwise `now`. One that is gone is left alone, and so is one that
+/// fills its screen now or did then (a game, a film), unless it went away or left its full screen.
+pub(crate) fn changed(was: &[Stands], now: &[Stands]) -> Vec<Stands> {
+    // (Windows knows no full screen of a game that is minimised.)
+    let moved = |w: &Stands, n: &Stands| if w.fullscreen || n.fullscreen { w.minimised != n.minimised || w.fullscreen && !n.fullscreen } else { !n.alike(w) };
+    was.iter().filter(|w| now.iter().any(|n| n.id == w.id && moved(w, n))).cloned().collect()
+}
+
+/// The window an order put in full screen or took out of it, by its number
+/// (`winctl::WindowTarget::Handle`).
+pub(crate) fn switched(was: &[Stands], left: &[Stands]) -> Option<isize> {
+    let window = left.iter().find(|n| !n.minimised && was.iter().any(|w| w.id == n.id && w.fullscreen != n.fullscreen))?;
+    #[cfg(windows)]
+    return Some(window.id);
+    #[cfg(not(windows))]
+    Some(crate::plasma::Window::handle_of(&window.id))
+}
+
+/// Whether one of Sir's programs is in front and fills its screen.
+pub fn front_fills() -> bool {
+    standing().iter().any(|w| w.active && w.fullscreen)
+}
+
+/// Those an order changed (`left`: how it left them) that still stand as it left them. What Sir
+/// has moved since is his.
+fn to_put_back(was: &[Stands], left: &[Stands], now: &[Stands]) -> Vec<Stands> {
+    let of = |all: &[Stands], id: &Handle| all.iter().find(|w| w.id == *id).cloned();
+    changed(was, left).into_iter().filter(|w| of(left, &w.id).zip(of(now, &w.id)).is_some_and(|(left, now)| left.alike(&now))).collect()
+}
+
+/// "Minimise everything except Discord" ("it": the window in front). How many went.
+pub async fn leave_only(name: String) -> Result<usize, String> {
+    off_the_window(move || {
+        let kept = windows_of(&name)?;
+        let away: Vec<Stands> = standing().into_iter().filter(|w| !w.minimised && !kept.contains(&w.id)).map(|w| Stands { minimised: true, ..w }).collect();
+        arrange(&away);
+        Ok(away.len())
+    })
+    .await?
+}
+
+/// "Undo that": the windows as they stood before the order (`left`: as it left them). How many
+/// went back.
+pub async fn put_back(was: Vec<Stands>, left: Vec<Stands>) -> Result<usize, String> {
+    off_the_window(move || {
+        let now = standing();
+        let back = to_put_back(&was, &left, &now);
+        if back.is_empty() {
+            return Err("the windows were moved since, and stay where they are".to_string());
+        }
+        // (One the order took out of its full screen fills it again, on the monitor it filled.)
+        let (fills, others): (Vec<Stands>, Vec<Stands>) = back.iter().cloned().partition(|w| w.fullscreen && left.iter().any(|n| n.id == w.id && !n.fullscreen && !n.minimised));
+        arrange(&others);
+        let monitors = crate::monitors::recent();
+        for w in &fills {
+            if let Some(there) = w.on(&monitors).and_then(|n| monitors.get(n - 1)) {
+                let _ = go_to(&w.id, there);
+            }
+            #[cfg(windows)]
+            crate::winctl::fill_screen(w.id);
+            #[cfg(not(windows))]
+            let _ = crate::plasma::set_state(&w.id, crate::plasma::state::FULLSCREEN, true);
+        }
+        #[cfg(not(windows))]
+        if let Some(front) = was.iter().find(|w| w.active && left.iter().find(|w| w.active).map(|w| &w.id) == now.iter().find(|w| w.active).map(|w| &w.id)) {
+            let _ = crate::plasma::set_state(&front.id, crate::plasma::state::ACTIVE, true);
+        }
+        Ok(back.len())
+    })
+    .await?
+}
+
+/// "Swap Discord and the browser": each takes the other's place. (None: the two topmost.)
+pub async fn trade(names: Option<(String, String)>) -> Result<(), String> {
+    let gone = || "Those two windows are not both open, Sir.".to_string();
+    off_the_window(move || {
+        let now = standing();
+        let (one, other) = match names {
+            Some((one, other)) => {
+                let find = |name: &str| windows_of(name).ok()?.iter().find_map(|id| now.iter().find(|w| w.id == *id)).cloned();
+                (find(&one), find(&other))
+            }
+            None => {
+                let mut up = now.iter().filter(|w| !w.minimised && !w.fullscreen).cloned();
+                (up.next(), up.next())
+            }
+        };
+        let (one, other) = one.zip(other).filter(|(one, other)| one.id != other.id).ok_or_else(gone)?;
+        arrange(&[Stands { id: one.id.clone(), ..other.clone() }, Stands { id: other.id, ..one }]);
+        Ok(())
+    })
+    .await?
+}
+
+/// Every window goes to the monitor `to` names for the one it stands on (numbers from 1; None:
+/// it stays): "move everything to the left monitor", "swap my monitors". What fills its screen
+/// stays. How many went.
+pub async fn resettle(monitors: Vec<Monitor>, to: impl Fn(usize) -> Option<usize> + Send + 'static) -> Result<usize, String> {
+    off_the_window(move || {
+        // (The lowest first: on Windows each comes to the top as it arrives.)
+        let now = standing();
+        let gone = now.iter().rev().filter(|w| !w.minimised && !w.fullscreen).filter(|w| {
+            w.on(&monitors).and_then(|on| to(on).filter(|n| *n != on)).and_then(|n| monitors.get(n - 1)).is_some_and(|there| go_to(&w.id, there).is_ok())
+        });
+        gone.count()
+    })
+    .await
+}
+
+/// Runs what touches other programs' windows away from the thread that asks.
+#[cfg(windows)]
+pub async fn off_the_window<R: Send + 'static>(job: impl FnOnce() -> R + Send + 'static) -> Result<R, String> {
+    crate::win32::call(job).await
+}
+
+#[cfg(not(windows))]
+pub async fn off_the_window<R: Send + 'static>(job: impl FnOnce() -> R + Send + 'static) -> Result<R, String> {
+    tokio::task::spawn_blocking(job).await.map_err(|e| e.to_string())
+}
+
+/// The windows of the program called that, those on the screen first ("it": the one in front).
+pub(crate) fn windows_of(name: &str) -> Result<Vec<Handle>, String> {
+    use crate::winctl::WindowTarget;
+    let target = if crate::focus::is_pronoun(name) { WindowTarget::Active } else { WindowTarget::Named(name.to_string()) };
+    #[cfg(windows)]
+    return Ok(crate::winctl::find_windows(&target)?.into_iter().map(|w| w.hwnd).collect());
+    #[cfg(not(windows))]
+    return crate::winctl::kde_windows(&target).map(|mut all| {
+        all.sort_by_key(|w| w.is(crate::plasma::state::MINIMIZED));
+        all.into_iter().map(|w| w.uuid).collect()
+    });
+}
+
+#[cfg(windows)]
+fn go_to(id: &Handle, there: &Monitor) -> Result<(), String> {
+    crate::win32::move_to_display(*id, &crate::win32::DisplayInfo { rect: there.rect, work: there.work, primary: there.primary, device: there.name.clone() })
+}
+
+#[cfg(not(windows))]
+fn go_to(id: &Handle, there: &Monitor) -> Result<(), String> {
+    crate::plasma::send_to_output(id, &there.name)
+}
+
+/// Each window as `places` says it stands.
+#[cfg(windows)]
+fn arrange(places: &[Stands]) {
+    use crate::win32::{set_window_rect, show_window, WindowCmd};
+    for to in places {
+        show_window(to.id, if to.minimised { WindowCmd::Minimize } else { WindowCmd::Restore });
+        if !to.minimised {
+            let [l, t, r, b] = to.rect;
+            let _ = set_window_rect(to.id, [l, t, r - l, b - t]);
+            if to.maximised {
+                show_window(to.id, WindowCmd::Maximize);
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn arrange(places: &[Stands]) {
+    for to in places {
+        let _ = crate::plasma::set_state(&to.id, crate::plasma::state::MINIMIZED, to.minimised);
+    }
+    // (One that goes back into the taskbar comes up at its old place later, if it has left it.)
+    let now = standing();
+    let left = |to: &Stands| now.iter().any(|w| w.id == to.id && w.rect != to.rect);
+    glide(places.iter().filter(|to| !to.fullscreen && (!to.minimised || left(to))).map(|Stands { id, rect: [l, t, r, b], maximised, .. }| serde_json::json!({ "id": id, "x": l, "y": t, "w": r - l, "h": b - t, "max": maximised })).collect());
 }
 
 /// Has one window glide to the place Sir chose for it (`room_that`).
@@ -395,6 +608,12 @@ fn send(moves: &[(Window, Option<[i32; 4]>)]) {
             glides.push(serde_json::json!({ "id": id, "x": l, "y": t, "w": r - l, "h": b - t }));
         }
     }
+    glide(glides);
+}
+
+/// Has KWin carry out `glides` (see `script`), and waits until they are there.
+#[cfg(not(windows))]
+fn glide(glides: Vec<serde_json::Value>) {
     if glides.is_empty() {
         return;
     }
@@ -416,7 +635,7 @@ const SCRIPT: &str = "jai-aside";
 
 /// KWin's script: the windows in `glides` (`id`, `x`, `y`, `w`, `h`) glide there as his own do
 /// (`own_windows::between`). Wayland lets only KWin place a window, and a maximised one stays
-/// maximised this way. (KWin's own format.)
+/// maximised this way, unless `max` says whether it is to be. (KWin's own format.)
 #[cfg(not(windows))]
 fn script(glides: &serde_json::Value) -> String {
     format!(
@@ -425,6 +644,8 @@ const going = [];
 for (const to of {glides}) {{
   const window = workspace.windowList().find((w) => String(w.internalId) === to.id);
   if (window) {{
+    if (to.max !== undefined && window.tile) window.tile = null;
+    if (to.max === false && window.maximizeMode) window.setMaximize(false, false);
     const at = window.frameGeometry;
     going.push({{ window, to, x: at.x, y: at.y, w: at.width, h: at.height }});
   }}
@@ -442,6 +663,7 @@ timer.timeout.connect(() => {{
       window.frameGeometry = {{ x: Math.round(x + (to.x - x) * s), y: Math.round(y + (to.y - y) * s), width: size.w, height: size.h }};
       // (What a panel leaves of that monitor only KWin knows.)
       if (t === 1 && window.maximizeMode === 3) window.frameGeometry = workspace.clientArea(KWin.MaximizeArea, window);
+      if (t === 1 && to.max && window.maximizeMode !== 3) window.setMaximize(true, true);
     }} catch (closed) {{}}
   }}
 }});
@@ -504,6 +726,35 @@ mod tests {
 
     fn for_brain(windows: &[Window], monitors: &[Monitor]) -> Vec<Away> {
         plan(&[room(CORE, BRAIN, true)], &[], windows, monitors)
+    }
+
+    /// "Undo that" puts back what the order moved, and nothing Sir has moved since.
+    #[test]
+    fn only_what_the_order_moved_goes_back() {
+        let stands = |id: &str, rect: [i32; 4], minimised: bool, fullscreen: bool| {
+            let Window { who: Who::Other(id), .. } = window(id, rect) else { unreachable!() };
+            Stands { id, rect, maximised: false, minimised, fullscreen, active: false }
+        };
+        let (here, there) = ([100, 100, 900, 700], [2000, 100, 2800, 700]);
+        let was = [stands("chat", here, false, false), stands("editor", there, false, false), stands("game", here, false, true), stands("notes", here, false, false)];
+        // "Minimise everything except the notes": the chat, the editor and the game went.
+        let left = [stands("chat", here, true, false), stands("editor", there, true, false), stands("game", here, true, true), stands("notes", [101, 100, 901, 700], false, false)];
+        let ids = |all: Vec<Stands>| all.into_iter().map(|w| w.id).collect::<Vec<_>>();
+        let of = |at: &[usize]| at.iter().map(|i| was[*i].id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(to_put_back(&was, &left, &left)), of(&[0, 1, 2]));
+        // Since then Sir brought the chat up himself, moved his notes, and closed the editor.
+        let now = [stands("chat", there, false, false), stands("game", here, true, true), stands("notes", there, false, false)];
+        assert_eq!(ids(to_put_back(&was, &left, &now)), of(&[2]));
+        // The order changed nothing: nothing goes back, whatever he moved.
+        assert_eq!(ids(to_put_back(&was, &was, &now)), of(&[]));
+        // A minimised game comes back though Windows says it fills no screen any more; one that
+        // was tiled out of its full screen goes back to it.
+        let away = [stands("chat", here, false, false), stands("game", here, true, false)];
+        assert_eq!(ids(to_put_back(&was, &away, &away)), of(&[2]));
+        let window = [stands("chat", here, false, false), stands("game", here, false, false)];
+        assert_eq!(ids(changed(&was, &window)), of(&[2]));
+        assert!(switched(&was, &window).is_some() && switched(&was, &window) == switched(&window, &was));
+        assert_eq!((switched(&was, &away), switched(&was, &was)), (None, None));
     }
 
     /// Sir, 2026-12-14: "Moving them to the side is better". A window that fits beside his brain

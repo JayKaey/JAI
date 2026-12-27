@@ -57,8 +57,15 @@ static LACKS: LazyLock<Vec<(Regex, &str, &[&str], &str)>> = LazyLock::new(|| {
             "set_smart_morning_alarm",
         ),
         (re(r"^(?:remind\s+me|set\s+(?:me\s+)?a\s+reminder|erinnere?\s+mich)$"), "Of what, and when, Sir?", &[TO_REMIND, "remind me {}", "remind me about {}"], "reminders"),
+        // "Remind me when I'm back."
         (
-            re(r"^(?P<a>(?:remind\s+me|erinnere?\s+mich)\s+(?:to|about|of|that|an|ans|daran)\s+.+)$|^(?P<b>(?:don'?t|do\s+not|never)\s+let\s+me\s+forget\s+.+)$"),
+            re(r"^(?P<a>remind\s+me\s+(?:when|once|as\s+soon\s+as)\s+i(?:'?m|\s+am|\s+come|\s+get)\s+(?:back|home)(?:\s+(?:home|again))?|erinnere?\s+mich\s+(?:wenn|sobald)\s+ich\s+(?:wieder\s+)?(?:da|zurück|zuhause|zu\s+hause)\s+bin)$"),
+            "Of what, Sir?",
+            &["<> to {}", "<> {}", "<> of {}"],
+            "reminders",
+        ),
+        (
+            re(r"^(?P<a>(?:remind\s+me|erinnere?\s+mich|(?:set|create|add|make|give|i\s+need|i\s+want)\s+(?:me\s+)?(?:a|another)\s+reminder)\s+(?:to|about|of|that|for|an|ans|daran)\s+.+)$|^(?P<b>(?:don'?t|do\s+not|never)\s+let\s+me\s+forget\s+.+)$"),
             "When, Sir?",
             &["<> {}", "<> at {}", "<> in {}"],
             "reminders",
@@ -69,8 +76,10 @@ static LACKS: LazyLock<Vec<(Regex, &str, &[&str], &str)>> = LazyLock::new(|| {
             &["<> {}", "<> my {}"],
             "reminders",
         ),
+        // ("Remind me later to call Max.")
+        (re(r"^(?:remind\s+me|erinnere?\s+mich)\s+(?:later|soon|some\s?time|später|bald|irgendwann)(?:\s+(?P<a>(?:to|that|about|of|an|ans|daran)\s+.+))?$"), "When, Sir?", &["remind me {} <>", "remind me at {} <>", "remind me in {} <>"], "reminders"),
         // ("Before Christmas" is no time to ring at.)
-        (re(r"^(?:remind\s+me|erinnere?\s+mich)\s+(?:before|vor)\s+.+?\s+(?P<a>(?:to|about|an|ans|daran)\s+.+)$"), "When, Sir?", &["remind me {} <>", "remind me at {} <>", "remind me in {} <>"], "reminders"),
+        (re(r"^(?:remind\s+me|erinnere?\s+mich)\s+(?:before|after|vor|nach)\s+.+?\s+(?P<a>(?:to|about|an|ans|daran)\s+.+)$"), "When, Sir?", &["remind me {} <>", "remind me at {} <>", "remind me in {} <>"], "reminders"),
         (
             re(r"^(?:take|make|write|add|start)\s+(?:a|another|me\s+a)\s+(?:quick\s+|new\s+)?note$|^(?:mach|mache|schreib|schreibe)\s+(?:dir\s+|mir\s+)?(?:eine|ne|noch\s+eine)\s+notiz$"),
             "What shall it say, Sir?",
@@ -136,8 +145,7 @@ pub fn command(s: &str) -> Option<Value> {
         let c = lacks.captures(s)?;
         let named = ["a", "b", "c", "d", "day"].iter().find_map(|n| c.name(n)).map_or("", |m| m.as_str());
         // ("Remind me to call Max at five" says when.)
-        let timed = || crate::reminders::parse_request(s, chrono::Local::now()).is_some() || crate::reminders::parse_repeating(s).is_some();
-        if *tool == "reminders" && *question != BEFORE_WHAT && (UNTIL.is_match(named) || timed()) || *tool == "send_whatsapp_message" && NOBODY.contains(&named) {
+        if *tool == "reminders" && *question != BEFORE_WHAT && (UNTIL.is_match(named) || crate::reminders::says_when(s)) || *tool == "send_whatsapp_message" && NOBODY.contains(&named) {
             return None;
         }
         let orders: Vec<String> = orders.iter().map(|order| order.replace("<>", named).split_whitespace().collect::<Vec<_>>().join(" ")).collect();
@@ -273,6 +281,9 @@ mod tests {
             ("Wake me up tomorrow", "at seven", "wake me up tomorrow at seven"),
             ("Remind me", "to call Max at five", "remind me to call Max at five"),
             ("Remind me to call Max", "at five", "remind me to call max at five"),
+            ("Remind me to buy a present for a friend", "at five", "remind me to buy a present for a friend at five"),
+            ("Remind me to book a table for two", "at five", "remind me to book a table for two at five"),
+            ("Set a reminder for two eggs", "at five", "set a reminder for two eggs at five"),
             ("Remind me before Christmas to buy presents", "on Sunday", "remind me on Sunday to buy presents"),
             ("Remind me to call Max", "in ten minutes", "remind me to call max in ten minutes"),
             ("And remind me an hour before", "the dentist appointment", "remind me an hour before the dentist appointment"),

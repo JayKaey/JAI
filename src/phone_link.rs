@@ -477,7 +477,7 @@ pub fn command(text: &str, from_app: bool) -> Option<(&'static str, Value)> {
         return tool("clipboard", json!({ "text": m[1].trim_matches(['"', '“', '”']) }));
     }
     c = MARKED.replace_all(&c, " ").to_string();
-    c = re!(r"(?i)^(?:(?:hey\s+)?(?:jai|jay)[,.:]?\s+|(?:can|could|would)\s+you\s+|kannst\s+du\s+|könntest\s+du\s+|i\s+want\s+you\s+to\s+)+").replace(&c, "").to_string();
+    c = re!(r"(?i)^(?:(?:hey\s+)?(?:jai|jay)[,.:]?\s+|(?:can|could|would)\s+you\s+|kannst\s+du\s+|könntest\s+du\s+|i\s+want\s+you\s+to\s+|(?:have|let|get)\s+(?:to\s+)?)+").replace(&c, "").to_string();
     c = re!(r"(?i)\b(?:please|bitte|mal|kurz|doch|schnell|eben)\b").replace_all(&c, " ").to_string();
     c = c.split_whitespace().collect::<Vec<_>>().join(" ");
     let c = c.trim_matches([',', ' ']);
@@ -538,6 +538,11 @@ pub fn command(text: &str, from_app: bool) -> Option<(&'static str, Value)> {
         if !re!(r"(?i)^(?:me|us|it|that|this|a|an|the|back|off|out|up|mich|uns)\b").is_match(to) {
             return tool("call", json!({ "to": to }));
         }
+    }
+    // ("Remind me to charge my phone": it is spoken of, not where the reminder goes. "Have my phone
+    // wake me", "an alarm for seven for my phone": it is to do it.)
+    if !from_app && !re!(r"(?i)\b(?:on|auf|an|via|per|with|mit|(?:alarm|timer|reminder)\s+(?:to|in))\s+(?:my|the|this|mein\w*|dem|diesem)\s+(?:i?phone|handy|smartphone)\b|\b(?:i?phone|handy|smartphone)(?:['’]?s\b|\s+(?:alarm|timer|countdown|reminder|wecker|erinnerung))|^(?:have|let|make|get|lass)\s+(?:my|mein\w*)\s+(?:i?phone|handy|smartphone)\b|\b(?:alarm|timer|countdown|wecker)\b.*\b(?:for|für)\s+(?:my|mein\w*)\s+(?:i?phone|handy|smartphone)[.!]?$").is_match(text) {
+        return None;
     }
     if has("alarm") || has("wecker") || re!(r"(?i)\bwake me\b").is_match(c) {
         if re!(r"(?i)\b(?:cancel|delete|remove|stop|off|list|show|lösch\w*|aus)\b").is_match(c) {
@@ -809,9 +814,14 @@ mod tests {
         assert_eq!(t("text Max that I'm late on my phone"), Some(("sms".into(), json!({ "to": "Max", "body": "I'm late" }))));
         assert_eq!(t("schreib Max auf meinem Handy dass ich spät bin"), Some(("sms".into(), json!({ "to": "Max", "body": "ich spät bin" }))));
         assert_eq!(t("set an alarm for 7:30 on my phone"), Some(("alarm".into(), json!({ "time": "07:30" }))));
+        for alarm in ["set my phone alarm for 7:30", "set an alarm for 7:30 for my phone", "have my phone wake me at 7:30"] {
+            assert_eq!(t(alarm), Some(("alarm".into(), json!({ "time": "07:30" }))), "{alarm}");
+        }
         assert_eq!(t("set a timer for 10 minutes on my phone"), Some(("timer".into(), json!({ "seconds": 600 }))));
         assert_eq!(t("start a 1 hour 30 minute timer on my phone"), Some(("timer".into(), json!({ "seconds": 5400 }))));
-        assert_eq!(t("remind me to buy milk on my phone"), Some(("reminder".into(), json!({ "text": "buy milk" }))));
+        for reminder in ["remind me to buy milk on my phone", "have my phone remind me to buy milk"] {
+            assert_eq!(t(reminder), Some(("reminder".into(), json!({ "text": "buy milk" }))), "{reminder}");
+        }
         assert_eq!(t("navigate to Musterstadt on my phone"), Some(("maps".into(), json!({ "destination": "Musterstadt", "mode": null }))));
         assert_eq!(t("take me to Musterstadt on foot on my phone"), Some(("maps".into(), json!({ "destination": "Musterstadt", "mode": "walking" }))));
         assert_eq!(t("open Spotify on my phone"), Some(("open_app".into(), json!({ "app": "Spotify" }))));
@@ -837,6 +847,9 @@ mod tests {
             "call my phone shop a liar",
             "how much battery does my laptop have",
             "play some music",
+            "remind me to charge my phone tonight",
+            "erinnere mich um sechs daran, mein Handy zu laden",
+            "set an alarm for 7:30 to charge my phone",
         ] {
             assert_eq!(cmd(s, false), None, "{s}");
         }

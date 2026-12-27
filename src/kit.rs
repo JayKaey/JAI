@@ -233,7 +233,8 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         // ("Tell me a joke", "a riddle", and the answer to it.)
         .or_else(|| crate::light_talk::command(s).map(|a| (crate::light_talk::TOOL, a)))
         // ("Set a timer": he asks for how long.)
-        .or_else(|| crate::missing::command(s).map(|a| (crate::missing::TOOL, a)))
+        // (Not for the time of "a reminder for six: stretch", whose colon `s` has lost.)
+        .or_else(|| crate::missing::command(s).filter(|a| a["tool"] != "reminders" || !crate::reminders::says_when(original)).map(|a| (crate::missing::TOOL, a)))
         // ("Install <anything>" after everything that knows what it installs.)
         .or_else(|| crate::github_install::by_name_alone(s, original).map(|a| (crate::github_install::TOOL, a)))
 }
@@ -352,7 +353,7 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == "desk_helper" && crate::kit_desk::only_looks(args))
             || (name == crate::os_orders::TOOL && crate::os_orders::only_looks(args))
             || (name == crate::dualboot::TOOL && crate::dualboot::only_looks(args))
-            || (name == crate::larger_mind::TOOL && args["use"] == "status")
+            || (name == crate::larger_mind::TOOL && matches!(args["use"].as_str(), Some("status" | "better")))
             || (name == crate::voice_memos::TOOL && matches!(action, "count" | "words"))
             // ("What is SOS in Morse?", "what does dot dot dot mean?" are answered in beeps and words.)
             || (name == crate::tones::TOOL && matches!(action, "morse" | "decode"))

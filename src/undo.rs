@@ -10,7 +10,7 @@
 use crate::interface::InterfaceSettings;
 use crate::widgets::{DynamicWidgetSpec, NativeWindowSpec};
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -52,13 +52,18 @@ pub fn has_way_back(tool: &str, args: &Value) -> bool {
         "configure_interface" | "open_jai_view" | "spawn_native_window" | "set_listening_mode" => true,
         "control_audio_mixer" => matches!(action, "set_master" | "change_master" | "mute_master" | "unmute_master" | "set_app" | "set_apps" | "change_app" | "mute_app" | "unmute_app" | "mute_others" | "quiet" | "loud" | "match_app" | "set_all_apps" | "no_sound" | "load_mix"),
         "media_and_volume_control" => matches!(action, "set_volume" | "volume_up" | "volume_down" | "mute" | "unmute"),
-        "control_music" => matches!(action, "pause" | "stop_all" | "resume"),
+        "control_music" => matches!(action, "pause" | "stop_all" | "resume" | "play" | "play_from_playlist" | "pick_music"),
+        "close_application" => args["app_name"].as_str().is_some_and(crate::intents::known_app),
+        crate::larger_mind::TOOL => matches!(args["use"].as_str(), Some("larger" | "small")),
+        crate::room_camera::TOOL => matches!(action, "stop" | "watch") || action == "gestures" && args["on"].is_boolean(),
+        crate::smart_home::TOOL => matches!(action, "on" | "off"),
         "monitor_brightness" => matches!(action, "set" | "step" | "off"),
         "subtitle_place" => action == "set",
         "take_dictation" => action == "start",
         "control_jai_lifecycle" => action == "mute_tts",
         "hud_board" => matches!(action, "close" | "close_board"),
         crate::pc_settings::TOOL => action == "set",
+        "pc_warnings" => matches!(action, "on" | "off"),
         _ => false,
     }
 }
@@ -94,6 +99,11 @@ pub struct Snapshot {
     pub panels: Vec<&'static str>,
     /// The file in hand: right after an edit the one that was edited.
     pub file: Option<std::path::PathBuf>,
+}
+
+/// Whether a tool moves, sizes or minimises the windows of Sir's programs.
+pub fn moves_windows(tool: &str) -> bool {
+    matches!(tool, "window_management" | "move_window_to_monitor" | "place_application_window" | "tile_windows" | "desk_layout")
 }
 
 /// The one step kept, and since when.
@@ -191,6 +201,20 @@ pub fn way_back(tool: &str, args: &Value, said: &str, before: &Snapshot, after: 
         }
     }
     match (tool, action) {
+        // (Where Sir's windows stood, and which filled its screen: `keep_the_desk`.)
+        ("pc_warnings", "on" | "off") => {
+            step.calls.push(("pc_warnings", json!({ "action": if action == "on" { "off" } else { "on" }, "what": args["what"] })));
+            step.done = if action == "on" { "those warnings are off again" } else { "I warn you again" };
+        }
+        ("close_application", _) if said.starts_with("Closed ") => {
+            // ("Close it": the program he found, by the name he told.)
+            let told = said["Closed ".len()..].split(" (").next().unwrap_or("").trim_end_matches('.');
+            let named = args["app_name"].as_str().filter(|app| !crate::focus::is_pronoun(app));
+            if let Some(app) = named.or(Some(told).filter(|app| crate::intents::known_app(app))) {
+                step.calls.push(("open_application", json!({ "app_name": app })));
+                step.done = "it is open again";
+            }
+        }
         ("control_music", "pause" | "stop_all") => {
             step.calls.push(("control_music", json!({ "action": "resume" })));
             step.done = "the music plays again";
@@ -198,6 +222,14 @@ pub fn way_back(tool: &str, args: &Value, said: &str, before: &Snapshot, after: 
         ("control_music", "resume") => {
             step.calls.push(("control_music", json!({ "action": "pause" })));
             step.done = "the music is paused again";
+        }
+        ("control_music", "play" | "play_from_playlist" | "pick_music") if said.contains("laying") || said.starts_with("Resumed") => {
+            step.calls.push(("control_music", json!({ "action": "pause" })));
+            step.done = "the music is paused";
+        }
+        (crate::smart_home::TOOL, "on" | "off") => {
+            step.calls.push((crate::smart_home::TOOL, json!({ "action": if action == "on" { "off" } else { "on" }, "target": args["target"] })));
+            step.done = "it is switched back";
         }
         ("control_music", "next_track") => {
             step.calls.push(("control_music", json!({ "action": "previous_track" })));
@@ -394,6 +426,55 @@ pub fn set_undoing(on: bool) {
     UNDOING.store(on, Ordering::Release);
 }
 
+/// How long the windows take to where an order sends them.
+const ARRIVES: Duration = Duration::from_millis(1200);
+/// Orders whose windows are still on their way: what they changed is not known yet.
+static ON_THEIR_WAY: AtomicUsize = AtomicUsize::new(0);
+
+/// After an order that moves Sir's windows (`was`: how they stood before it): once they have
+/// arrived, what it changed of them is its way back. It changed nothing: the change before stays
+/// the last one. (Two such orders in one sentence are one change; one of another kind that came
+/// meanwhile is "that".) Full screen, which `args` asked for, goes back at that very window.
+pub fn keep_the_desk(was: Vec<crate::aside::Stands>, args: &Value) {
+    use crate::winctl::WindowAction;
+    if was.is_empty() || UNDOING.load(Ordering::Acquire) {
+        return;
+    }
+    let screen = match args["action"].as_str().and_then(WindowAction::parse) {
+        Some(WindowAction::Fullscreen) => Some(("exit_fullscreen", "it is a window again")),
+        Some(WindowAction::ExitFullscreen) => Some(("fullscreen", "it fills the screen again")),
+        _ => None,
+    };
+    let since = || LAST.lock().unwrap_or_else(|e| e.into_inner()).0.as_ref().map(|(_, at)| *at);
+    let before = since();
+    ON_THEIR_WAY.fetch_add(1, Ordering::AcqRel);
+    tokio::spawn(async move {
+        tokio::time::sleep(ARRIVES).await;
+        let left = crate::aside::off_the_window(crate::aside::standing).await.unwrap_or_default();
+        let back = match screen {
+            Some((action, done)) => crate::aside::switched(&was, &left).map(|window| (done, "window_management", json!({ "action": action, "window": window }))),
+            None => (!crate::aside::changed(&was, &left).is_empty()).then(|| ("the windows are back where they were", "move_window_to_monitor", json!({ "back": was, "left": left }))),
+        };
+        if let Some((done, tool, args)) = back.filter(|_| since() == before) {
+            keep(Step { done, calls: vec![(tool, args)], ..Step::empty() });
+        }
+        ON_THEIR_WAY.fetch_sub(1, Ordering::AcqRel);
+    });
+}
+
+/// "Undo that" right behind such an order waits until it is known what it did.
+pub async fn arrived() {
+    let asked = Instant::now();
+    while ON_THEIR_WAY.load(Ordering::Acquire) > 0 && asked.elapsed() < ARRIVES * 2 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// How long ago he last did something.
+pub fn last_done() -> Option<Duration> {
+    DONE.lock().unwrap_or_else(|e| e.into_inner()).last().map(|(at, _)| at.elapsed())
+}
+
 /// How many of his last actions are kept for "what did you just do?", and how many it tells.
 const DONE_KEPT: usize = 12;
 const DONE_TOLD: usize = 3;
@@ -423,7 +504,7 @@ pub fn note_done(said: &str) {
 fn changed_nothing(said: &str) -> bool {
     let first = said.lines().next().unwrap_or("").trim();
     const OPENINGS: &[&str] = &["No block", "No widget", "No window", "No open window", "Nothing ", "Noted, not carried out", "Nothing was done", "Not carried out"];
-    OPENINGS.iter().any(|opening| first.starts_with(opening)) || first.contains(" already ") || first.contains(" isn't open") || first.contains(" isn't running")
+    OPENINGS.iter().any(|opening| first.starts_with(opening)) || first.contains(" already ") || first.contains(" isn't open") || first.contains(" isn't running") || first.starts_with("Shall I ")
 }
 
 /// A window's id as Sir would name it ("drive_space"; "window_2" has no name to speak of).
@@ -571,6 +652,18 @@ mod tests {
         let s = snapshot();
         let back = |tool: &str, args: Value| way_back(tool, &args, "", &s, &s).map(|step| (step.calls, step.done));
         assert_eq!(back("monitor_brightness", json!({"action": "set", "level": 40})), Some((vec![("monitor_brightness", json!({"action": "back"}))], "the monitors are as bright as they were")));
+        // Sir's own programs: closed by "it" as well.
+        let told = |tool: &str, args: Value, said: &str| way_back(tool, &args, said, &s, &s).map(|step| step.calls);
+        let opens = |app: &str| Some(vec![("open_application", json!({ "app_name": app }))]);
+        assert_eq!(told("close_application", json!({"app_name": "discord"}), "Closed Discord."), opens("discord"));
+        assert_eq!(told("close_application", json!({"app_name": "it"}), "Closed Discord."), opens("Discord"));
+        assert_eq!(told("close_application", json!({"app_name": "it"}), "Closed Discord (3 process(es), 1 terminated forcefully)."), opens("Discord"));
+        for (app, said) in [("it", "Closed 2 File Explorer window(s)."), ("it", "closed the tab in 'News'"), ("discord", "Restarted Discord."), ("discord", "Discord is still open, Sir. It may be asking whether to save.")] {
+            assert_eq!(told("close_application", json!({ "app_name": app }), said), None, "{said}");
+        }
+        for (action, said) in [("fullscreen", "Put 'Notes' in full screen."), ("minimize", "minimised 'Notes'")] {
+            assert_eq!(told("window_management", json!({ "action": action }), said), None, "what became of the windows is seen once they stand");
+        }
         assert_eq!(back("notebook", json!({"action": "add", "text": "x"})), Some((vec![("notebook", json!({"action": "delete_last"}))], "that note is gone")));
         assert_eq!(back("sleep_timer", json!({"action": "set", "minutes": 30})), Some((vec![("sleep_timer", json!({"action": "cancel"}))], "the sleep timer is off")));
         assert_eq!(back("whenever_rule", json!({"action": "add"})), Some((vec![("whenever_rule", json!({"action": "remove", "last": true}))], "that rule is gone")));
@@ -601,6 +694,11 @@ mod tests {
         for (tool, args) in [("configure_interface", json!({"hud_palette": "red"})), ("open_jai_view", json!({"view": "radar"})), ("control_audio_mixer", json!({"action": "set_app", "app": "discord", "level": 20})), ("control_music", json!({"action": "pause"})), ("monitor_brightness", json!({"action": "set", "level": 30}))] {
             assert!(has_way_back(tool, &args), "{tool} {args}");
         }
+        for (tool, args) in [("close_application", json!({"app_name": "discord"})), ("control_music", json!({"action": "pick_music", "style": "jazz"})), (crate::larger_mind::TOOL, json!({"use": "small"})), (crate::room_camera::TOOL, json!({"action": "stop"}))] {
+            assert!(has_way_back(tool, &args), "{tool} {args}");
+        }
+        assert!(!has_way_back("close_application", &json!({"app_name": "it"})) && !has_way_back(crate::larger_mind::TOOL, &json!({"use": "status"})) && !has_way_back(crate::room_camera::TOOL, &json!({"action": "look"})));
+        assert!(crate::ask_first::weighty("close_application", &json!({"app_name": "discord"})), "a nod closes nothing");
         for (tool, args) in [("notebook", json!({"action": "add"})), ("control_music", json!({"action": "next_track"})), ("reminders", json!({"action": "set"})), ("control_audio_mixer", json!({"action": "list"})), ("scheduled_order", json!({"action": "set"}))] {
             assert!(!has_way_back(tool, &args), "{tool} {args}");
         }

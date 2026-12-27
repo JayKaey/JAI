@@ -1489,6 +1489,11 @@ async fn share() -> Result<String, String> {
     Ok("Windows lets us both use the webcam. Just open it in the other program.".into())
 }
 
+/// Keeps the way back of a switch that changed something ("undo that", "… for an hour").
+fn keep_back(done: &'static str, back: Value) {
+    crate::undo::keep(crate::undo::Step { done, interface: None, made: None, windows: Vec::new(), widgets: Vec::new(), calls: vec![(TOOL, back)] });
+}
+
 pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
     let action = args["action"].as_str().unwrap_or("");
     if !tools.caller.is_sir() {
@@ -1527,6 +1532,9 @@ pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
     let rt = Handle::current();
     match action {
         "stop" => {
+            if Setup::load(vault).always {
+                keep_back("I'm watching again", json!({ "action": "watch" }));
+            }
             end();
             set(vault, |setup| setup.always = false)?;
             return Ok("I've stopped watching.".into());
@@ -1534,8 +1542,12 @@ pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
         "watch" => {
             choose_webcam(tools).await?;
             let already = session().is_some_and(|s| s.always.load(Ordering::Acquire) && !s.blind.load(Ordering::Acquire));
+            let was = Setup::load(vault).always;
             set(vault, |setup| setup.always = true)?;
             start(tools, &rt, true)?;
+            if !was {
+                keep_back("I've stopped watching", json!({ "action": "stop" }));
+            }
             if args["show"] == true {
                 open();
                 return Ok("Here is what I see.".into());
@@ -1574,6 +1586,9 @@ pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
                 return Ok(if on { "Your hands steer while you play, too." } else { "While a game is in front, your hands have no say." }.into());
             }
             let on = args["on"].as_bool().unwrap_or(true);
+            if Setup::load(vault).hands_off == on {
+                keep_back(if on { "your hands no longer steer the PC" } else { "your hands steer the PC again" }, json!({ "action": "gestures", "on": !on }));
+            }
             set(vault, |setup| setup.hands_off = !on)?;
             return Ok(if !on {
                 "Your hands no longer steer the PC.".into()

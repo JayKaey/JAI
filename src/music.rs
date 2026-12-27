@@ -1180,13 +1180,17 @@ impl MusicEngine {
                     let _ = pipe(crate::sonora::switch("shuffle", Some("on")), crate::sonora::QUICK).await;
                 }
                 if song.is_none() && playlist.is_none() && artist.is_none() && album.is_none() {
-                    return session_control(SessionOp::Play, &player).await;
+                    // ("Play some music" with nothing to go on with: one of his playlists.)
+                    return match go_on(&player).await {
+                        Err(why) if why.contains(NOTHING_LOADED) && player != "local" => self.pick_music(&player).await,
+                        told => told,
+                    };
                 }
                 self.play(song, playlist, artist, album, &player).await
             }
             "pause" | "stop" => session_control(SessionOp::Pause, &player).await,
             "stop_all" | "stop_everything" | "pause_all" | "pause_everything" => Ok(stop_all_active_media().await.describe()),
-            "resume" | "continue" | "unpause" => session_control(SessionOp::Play, &player).await,
+            "resume" | "continue" | "unpause" => go_on(&player).await,
             "toggle" | "play_pause" => session_control(SessionOp::Toggle, &player).await,
             "next" | "next_track" | "skip" | "next_song" | "previous" | "previous_track" | "prev_track" | "back" | "previous_song" => {
                 let way = || if action.starts_with('p') || action == "back" { SessionOp::Previous } else { SessionOp::Next };
@@ -2138,15 +2142,21 @@ fn playback_matches(item: &LibraryItem, members: &[LibraryItem], before: Option<
 /// playlist of his is called by then.
 const MOODS: &[(&[&str], &str, &[&str])] = &[
     (
-        &["calm", "calmer", "relaxing", "relaxed", "chill", "chilled", "chilling", "soft", "softer", "slow", "slower", "mellow", "peaceful", "soothing", "gentle", "ruhiges", "ruhige", "ruhigeres", "entspanntes", "entspannte", "entspannende", "entspannendes", "langsames"],
+        &["calm", "calmer", "relaxing", "relaxed", "chill", "chilled", "chilling", "soft", "softer", "slow", "slower", "mellow", "peaceful", "soothing", "gentle", "ruhiges", "ruhige", "ruhigeres", "entspanntes", "entspannte", "entspannende", "entspannendes", "langsames", "relax", "relaxation", "unwind", "meditate", "meditation", "dinner", "cooking", "bath", "entspannen", "kochen", "abendessen"],
         "chill",
         &["calm", "chill", "relax", "quiet", "sleep", "soft", "slow", "acoustic", "ballad", "ruhig", "entspann"],
     ),
     (&["sad", "sadder", "melancholic", "trauriges", "traurige"], "sad", &["sad", "melanch", "traurig"]),
     (&["happy", "happier", "cheerful", "upbeat", "uplifting", "fröhliches", "fröhliche"], "happy", &["happy", "upbeat", "cheer", "laune", "fröhlich"]),
-    (&["energetic", "fast", "faster", "aggressive", "workout", "gym", "training", "schnelles", "schnelleres"], "workout", &["workout", "gym", "training", "energy", "power", "fast"]),
+    (&["energetic", "fast", "faster", "aggressive", "workout", "gym", "training", "exercise", "exercising", "running", "jogging", "sport", "sports", "trainieren", "joggen", "schnelles", "schnelleres"], "workout", &["workout", "gym", "training", "energy", "power", "fast"]),
+    (&["sleep", "sleeping", "asleep", "bedtime", "nap", "schlafen", "einschlafen"], "sleep", &["sleep", "schlaf", "lullab", "calm", "chill", "ambient", "relax", "quiet", "ruhig"]),
+    (
+        &["focus", "study", "studying", "concentration", "concentrate", "concentrating", "homework", "work", "working", "reading", "learning", "coding", "lernen", "arbeiten", "hausaufgaben", "konzentrieren", "lesen"],
+        "focus",
+        &["focus", "study", "concentrat", "lofi", "lo fi", "learn", "lern", "instrumental", "fokus", "konzentr"],
+    ),
     (&["heavy", "heavier", "hard", "harder", "hartes", "härteres", "heftiges"], "heavy metal", &["heavy", "metal", "hard"]),
-    (&["party", "dance"], "party", &["party", "dance"]),
+    (&["party", "dance", "dancing", "tanzen", "feiern"], "party", &["party", "dance"]),
     (&["romantic", "love", "romantisches", "romantische"], "romantic", &["love", "romantic"]),
     (&["epic", "cinematic", "episches"], "epic", &["epic", "cinematic", "soundtrack"]),
     (&["christmas", "christmassy", "xmas", "weihnachts", "weihnachtliches"], "christmas", &["christmas", "xmas", "weihnacht"]),
@@ -2162,14 +2172,29 @@ const GENRES: &[&str] = &[
 
 /// Whether these words name a genre and nothing else.
 pub(crate) fn is_genre(said: &str) -> bool {
-    GENRES.contains(&said)
+    GENRES.contains(&said) || decade(said).is_some()
+}
+
+/// The years a list is of: "the eighties", "80er", "den Achtzigern".
+pub(crate) fn decade(said: &str) -> Option<&'static str> {
+    const YEARS: [(&str, &str, &str, &str); 5] =
+        [("60s", "60", "sixties", "sechziger"), ("70s", "70", "seventies", "siebziger"), ("80s", "80", "eighties", "achtziger"), ("90s", "90", "nineties", "neunziger"), ("2000s", "2000", "two thousands", "zweitausender")];
+    let said = ["the ", "den ", "der ", "die "].iter().find_map(|word| said.strip_prefix(word)).unwrap_or(said);
+    let said = said.strip_prefix("19").filter(|years| years.starts_with(|c: char| c.is_ascii_digit())).unwrap_or(said);
+    let word = said.strip_suffix('n').unwrap_or(said);
+    YEARS.iter().find(|(years, figure, english, german)| said == *years || said == *english || word == *german || word.strip_suffix("er") == Some(*figure)).map(|years| years.0)
 }
 
 /// The style a word of his means: "relaxing" is "chill", "jazz" is "jazz". None: no style.
 pub(crate) fn style_of(said: &str) -> Option<&'static str> {
     let said = said.trim().to_lowercase().replace("lo-fi", "lofi").replace("lo fi", "lofi").replace("hip-hop", "hip hop");
-    let genre = GENRES.iter().find(|genre| **genre == said || said == format!("{genre}s")).copied();
+    let genre = decade(&said).or_else(|| GENRES.iter().find(|genre| **genre == said || said == format!("{genre}s")).copied());
     genre.or_else(|| MOODS.iter().find(|(words, style, _)| words.contains(&said.as_str()) || *style == said).map(|(_, style, _)| *style))
+}
+
+/// The mood a word means, never a genre ("a house party" is a party).
+pub(crate) fn mood_of(said: &str) -> Option<&'static str> {
+    MOODS.iter().find(|(words, ..)| words.contains(&said)).map(|(_, style, _)| *style)
 }
 
 /// A playlist of his that is called by a style: "Chill evening" for "chill".
@@ -2640,6 +2665,19 @@ pub enum SessionOp {
 }
 
 /// Pause / resume / skip on the player Sir means (or the active one), media keys as fallback.
+/// What an error says where a player holds no song (or none is open).
+pub(crate) const NOTHING_LOADED: &str = "has no controllable media session";
+
+/// On with what the player holds.
+async fn go_on(player: &str) -> Result<String, String> {
+    let told = session_control(SessionOp::Play, player).await?;
+    let empty = || async { pipe(crate::sonora::playback("current-track"), crate::sonora::QUICK).await.is_ok_and(|v| v["current"].is_null()) };
+    if player.contains("sonora") && !told.contains("laying") && empty().await {
+        return Err(format!("{} {NOTHING_LOADED}.", player_name(player)));
+    }
+    Ok(told)
+}
+
 async fn session_control(op: SessionOp, player: &str) -> Result<String, String> {
     // Sonora's own remote control: at once, whatever its media session says.
     if player.contains("sonora") {
@@ -2672,7 +2710,7 @@ async fn session_control(op: SessionOp, player: &str) -> Result<String, String> 
             SessionOp::Next => format!("Skipped to the next track on {}.", player_name(&np.app)),
             SessionOp::Previous => format!("Went back a track on {}.", player_name(&np.app)),
         }),
-        Ok(None) => Err(format!("{} has no controllable media session. Start a track in that player first.", player_name(player))),
+        Ok(None) => Err(format!("{} {NOTHING_LOADED}. Start a track in that player first.", player_name(player))),
         Err(error) => Err(format!("{} media control failed: {error}", player_name(player))),
     }
 }

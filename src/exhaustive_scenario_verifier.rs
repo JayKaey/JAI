@@ -2254,6 +2254,7 @@ mod tests {
             let put_off = story.or_else(|| crate::toggles::choice(line).map(|choice| format!("(he looks first) {choice:?}")));
             let put_off = put_off.or_else(|| crate::system_power::request(line).map(|asked| format!("(the PC's power) {asked:?}"))).or_else(|| crate::later::route(line).map(|args| format!("later {args}")));
             let plan = crate::compound_planner::plan(line, &ctx);
+            let one = put_off.is_none() && plan.is_none();
             let went = match (&plan, crate::compound_planner::resolve_one(line, &ctx)) {
                 _ if put_off.is_some() => put_off.unwrap_or_default(),
                 (Some(plan), _) => format!("PLAN {}", plan.calls.iter().map(|call| format!("{} {}", call.tool, call.args)).collect::<Vec<_>>().join(" ; ")),
@@ -2279,7 +2280,9 @@ mod tests {
                 let ctx = crate::ears::AddresseeContext { wake_required: true, conversation_open: !call, gaming: call, scene, ..Default::default() };
                 if crate::ears::classify_addressee(line, &ctx).accepted() { "his" } else { "-" }
             });
-            println!("{:<4}{:<4}{as_said:<52} {went}", meant[0], meant[1]);
+            // (What a real turn does with one order on its own, where that differs: it is said another way first.)
+            let really = crate::phrasings::route(line).filter(|(tool, _)| one && !tool.starts_with('(')).map(|(tool, args)| format!("{tool} {args}")).filter(|really| *really != went);
+            println!("{:<4}{:<4}{as_said:<52} {went}{}", meant[0], meant[1], really.map(|r| format!("   REALLY {r}")).unwrap_or_default());
         }
     }
 

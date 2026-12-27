@@ -226,6 +226,7 @@ pub fn find_windows(target: &WindowTarget) -> Result<Vec<crate::win32::WindowInf
     let allow_jai = target.names_jai();
     let candidates = || win32::app_windows().into_iter().filter(move |w| allow_jai || !win32::is_jai_window(w));
     let chosen: Vec<win32::WindowInfo> = match target {
+        WindowTarget::Named(t) | WindowTarget::Focus(t) if the_game(t) => best(candidates(), |w| of_the_game(w.pid, &w.process, &w.title)),
         WindowTarget::Named(t) | WindowTarget::Focus(t) => best(candidates(), |w| fit(t, &w.process, &w.title)),
         // (One by its handle: his own too, when Sir's finger is on it.)
         WindowTarget::Handle { id, .. } if win32::is_window(*id) => win32::app_windows().into_iter().filter(|w| w.hwnd == *id).collect(),
@@ -244,6 +245,19 @@ pub async fn shown(program: &str) -> bool {
     let target = WindowTarget::Named(program.to_string());
     let seen = move || find_windows(&target).is_ok_and(|all| all.iter().any(|w| crate::win32::window_state(w.hwnd).is_some_and(|(_, _, minimised)| !minimised)));
     crate::win32::call(seen).await.unwrap_or(false)
+}
+
+/// Whether `name` is the game that runs, whatever it is called.
+pub fn the_game(name: &str) -> bool {
+    matches!(apps::normalize(name).as_str(), "game" | "running game" | "spiel")
+}
+
+/// How well a window is the running game's: by its process, else by the game's name.
+fn of_the_game(pid: u32, process: &str, title: &str) -> u8 {
+    if crate::vram_guard::is_game_process(pid) {
+        return 4;
+    }
+    crate::vram_guard::game_now().map_or(0, |(game, _)| fit(&game, process, title))
 }
 
 /// What JAI says when no window is what `target` means.
@@ -305,6 +319,22 @@ fn fullscreen(w: &crate::win32::WindowInfo) -> Result<String, String> {
     })
 }
 
+/// The window with this number, back in full screen.
+#[cfg(windows)]
+pub(crate) fn fill_screen(hwnd: isize) {
+    if let Some(w) = crate::win32::app_windows().iter().find(|w| w.hwnd == hwnd) {
+        let _ = fullscreen(w);
+    }
+}
+
+/// A window out of its full screen, if it is in one (it takes the program a moment).
+#[cfg(windows)]
+pub(crate) fn leave_fullscreen(w: &crate::win32::WindowInfo) {
+    if is_true_fullscreen(w.hwnd) && exit_fullscreen(w).is_ok() {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
+
 #[cfg(windows)]
 fn exit_fullscreen(w: &crate::win32::WindowInfo) -> Result<String, String> {
     let title = short_title(&w.title);
@@ -358,6 +388,7 @@ mod linux {
             WindowTarget::Active => candidates.filter(|w| !w.is(state::MINIMIZED)).min_by_key(|w| !w.is(state::ACTIVE)).into_iter().collect(),
             // (One by its handle: his own too, when Sir's finger is on it.)
             WindowTarget::Handle { id, .. } if *id != 0 => plasma::windows().into_iter().filter(|w| w.handle() == *id).collect(),
+            WindowTarget::Named(t) | WindowTarget::Focus(t) if super::the_game(t) => best(candidates, |w| super::of_the_game(w.pid, &w.program(), &w.title)),
             _ => best(candidates, |w| {
                 let program = w.app_id.rsplit('.').next().unwrap_or_default().to_string();
                 [w.program(), program, w.resource_name.clone()].iter().filter(|name| !name.is_empty()).map(|name| picks(target, name, &w.title)).max().unwrap_or(0)

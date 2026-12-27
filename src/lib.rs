@@ -387,6 +387,7 @@ mod wake_pc;
 mod widgets;
 mod wikipedia;
 mod window_commands;
+mod windows_by_word;
 mod window_drill;
 mod window_physics;
 mod window_tiler;

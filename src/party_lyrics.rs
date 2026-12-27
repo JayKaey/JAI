@@ -60,7 +60,7 @@ static EXPORT: LazyLock<Regex> = LazyLock::new(|| {
 
 static START: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r"(?i)^{NAME}(?:(?:start|show|open|begin|enable|engage|activate|(?:turn|switch|put)(?:\s+on)?|starte|zeig(?:e)?(?:\s+mir)?|mach|aktivier(?:e)?|schalt(?:e)?)\s+(?:the\s+|my\s+|some\s+|die\s+|den\s+|das\s+)?)?{WORDS}(?:\s+(?:on|an|ein))?(?:[\s,;:-]+(?:and\s+|or\s+|else\s+|otherwise\s+|und\s+|sonst\s+)?(?:if|when|wenn|falls)\s+(?:no|nothing|keine?|nichts)\s+(?:music\s+|musik\s+)?(?:is\s+)?(?:playing|plays|on|l(?:ä|ae)uft|spielt)[\s,]+(?:then\s+|dann\s+)?(?:play|spiel(?:e)?)\s+(?:my\s+|the\s+|meine?\s+|die\s+)?(?P<list>.+?)(?:\s+play\s*liste?)?)?$"
+        r"(?i)^{NAME}(?:(?:start|show|open|play|begin|enable|engage|activate|(?:turn|switch|put)(?:\s+on)?|spiele?|starte|zeig(?:e)?(?:\s+mir)?|mach|aktivier(?:e)?|schalt(?:e)?)\s+(?:the\s+|my\s+|some\s+|die\s+|den\s+|das\s+)?)?{WORDS}(?:\s+(?:on|an|ein))?(?:[\s,;:-]+(?:and\s+|or\s+|else\s+|otherwise\s+|und\s+|sonst\s+)?(?:if|when|wenn|falls)\s+(?:no|nothing|keine?|nichts)\s+(?:music\s+|musik\s+)?(?:is\s+)?(?:playing|plays|on|l(?:ä|ae)uft|spielt)[\s,]+(?:then\s+|dann\s+)?(?:play|spiel(?:e)?)\s+(?:my\s+|the\s+|meine?\s+|die\s+)?(?P<list>.+?)(?:\s+play\s*liste?)?)?$"
     ))
     .expect("valid party lyrics regex")
 });

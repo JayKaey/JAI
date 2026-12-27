@@ -117,7 +117,7 @@ fn today() -> String {
 /// The programs that stood in front lately, the newest last.
 static RECENT: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
-fn note_recent(app: &str) {
+pub(crate) fn note_recent(app: &str) {
     let mut recent = RECENT.lock().unwrap_or_else(|e| e.into_inner());
     recent.retain(|known| known != app);
     recent.push(app.to_string());
@@ -150,10 +150,10 @@ pub fn app_name(process: &str) -> String {
         "applicationframehost" => "Windows app".to_string(),
         "jai" => "J.A.I.".to_string(),
         "windowsterminal" => "Terminal".to_string(),
-        lower => {
+        lower => crate::appindex::spelt(lower).unwrap_or_else(|| {
             let mut c = lower.chars();
             c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
-        }
+        }),
     }
 }
 

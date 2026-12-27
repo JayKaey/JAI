@@ -573,7 +573,7 @@ pub(crate) fn times_in_figures(text: &str, after: &[&str]) -> Option<String> {
         let alone = || Some((Said { hour: number_word(at(i)).filter(|hour| (1..=12).contains(hour))? as u32, minute: 0, late: None, exact: false }, i + 1));
         let (said, to) = face_said(&w, i).or_else(alone)?;
         // ("For ten minutes", "at one of the cafés" are no time of day.)
-        if said.hour > 23 || unit_secs(at(to)).is_some() || matches!(at(to), "of" | "von" | "point" | "percent" | "prozent") {
+        if said.hour > 23 || unit_secs(at(to)).is_some() || matches!(at(to), "of" | "von" | "point" | "percent" | "prozent" | "days" | "weeks" | "months" | "tage" | "wochen" | "monate") {
             return None;
         }
         // (What closes its last word stays: "at half past six, please".)
@@ -696,11 +696,38 @@ fn until_in(w: &[&str], now: u32) -> Option<((u32, u32), Range<usize>)> {
 /// and words that say nothing. ("Hör dem Lehrer nicht zu" is advice to someone else, "ich höre
 /// nicht auf zuzuhören" a promise.)
 fn german_pause(w: &[&str], span: &[Range<usize>]) -> bool {
-    const SAYS_NOTHING: &[&str] = &["mir", "uns", "mal", "bitte", "jetzt", "kurz", "für", "fuer", "die", "den", "nächsten", "naechsten", "nächste", "naechste", "lang", "erstmal", "einmal", "eben", "einfach", "dann", "hier", "ab", "sofort", "noch"];
+    const SAYS_NOTHING: &[&str] = &["in", "mir", "uns", "mal", "bitte", "jetzt", "kurz", "für", "fuer", "die", "den", "nächsten", "naechsten", "nächste", "naechste", "lang", "erstmal", "einmal", "eben", "einfach", "dann", "hier", "ab", "sofort", "noch"];
     const ENDS: [&[&str]; 5] = [&["nicht", "mehr", "zu"], &["nicht", "zu"], &["auf", "zuzuhören"], &["auf", "zuzuhoeren"], &["auf", "zu", "zuhören"]];
     let Some(verb) = w.iter().position(|x| matches!(*x, "hör" | "hoer" | "höre" | "hoere")) else { return false };
     let Some(end) = ENDS.iter().find(|tail| w.ends_with(tail)).map(|tail| w.len() - tail.len()) else { return false };
     end > verb && (verb + 1..end).all(|i| SAYS_NOTHING.contains(&w[i]) || span.iter().any(|words| words.contains(&i)))
+}
+
+/// Whether an order for his ear waits for another moment than this one: "when the meeting starts,
+/// mute my mic", "stop listening at eight", "remind me to mute my mic". What is only told beside it
+/// does not count: "mute my mic, I have a meeting at six", "see you tomorrow. Stop listening".
+fn not_now(text: &str) -> bool {
+    static ENDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)[,.;!?]+\s+|\s+(?:because|cause|weil|denn)\s+").expect("where a part ends"));
+    static LEADS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:when(?:ever)?|if|once|as soon as|after|at|in|tomorrow|every|each|wenn|sobald|falls|nachdem|um|morgen|jede[nrs]?)\b").expect("what may stand behind"));
+    static ASKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:remind me|do ?n ?t let me forget|erinnere? mich|lass mich nicht vergessen)\b").expect("a reminder"));
+    // ("In ten minutes we have guests": a time with a sentence of its own is only told.)
+    static TOLD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:after|at|in|tomorrow|um|morgen)\b.*\b(?:i|we|he|she|they|it|there|ich|wir|er|sie|es)\b").expect("what is only told"));
+    let parts: Vec<String> = ENDS.split(text).map(words).collect();
+    let order = parts.iter().position(|part| lock_meant(part, 0).is_some()).unwrap_or(parts.len());
+    parts.iter().enumerate().any(|(i, part)| (i == order || LEADS.is_match(part) && !TOLD.is_match(part) || i < order && ASKS.is_match(part)) && waits(part))
+}
+
+/// Whether these words name another moment than this one before their end ("until …").
+fn waits(s: &str) -> bool {
+    static ASIDE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\b(?:if you (?:don ?t mind|would ?n ?t mind|would|could|can|please|like|want)|if (?:possible|necessary)|if (?:that|it)(?: i)? ?s (?:ok(?:ay)?|all ?right|fine|possible)|when(?:ever)? you (?:get|have) (?:a|the) (?:chance|moment|minute|second)|when you re (?:done|ready|finished)|wenn du (?:willst|magst|kannst|fertig bist)|wenn (?:es|s) (?:geht|dir nichts ausmacht)|(?:wenn|falls) möglich|once (?:again|more|and for all)|(?:for|at) once|after all|every (?:single )?word|guten morgen)\b").expect("words said by the way")
+    });
+    static WAITS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:when|whenever|if|once|as soon as|after|remind me|let me forget|tomorrow|every|each|wenn|sobald|falls|nachdem|erinnere? mich|morgen|jede[nrs]?)\b").expect("what waits"));
+    let said = s.split(' ').take_while(|word| !matches!(*word, "until" | "till" | "til" | "bis")).collect::<Vec<_>>().join(" ");
+    let said = ASIDE.replace_all(&said, " ");
+    let w: Vec<&str> = said.split_whitespace().collect();
+    let at_a_time = w.windows(2).any(|pair| matches!(pair[0], "at" | "um") && !matches!(pair[1], "a" | "an" | "ein" | "eine" | "einen") && (number_word(pair[1]).is_some() || matches!(pair[1], "half" | "quarter" | "noon" | "midnight" | "halb" | "viertel")));
+    WAITS.is_match(&said) || at_a_time || span_in(&w).is_some_and(|(_, words)| words.start > 0 && w[words.start - 1] == "in")
 }
 
 /// The lock command in `text`, if any. Never one about the Discord call ("stop listening to the
@@ -716,6 +743,17 @@ pub(crate) fn parse_at(text: &str, now: u32) -> Option<LockCommand> {
     if asks_how_long(text) || (!is_locked() && crate::call_mode::command(text).is_some()) {
         return None;
     }
+    // (While it holds, the words that lift it always do.)
+    lock_meant(text, now).filter(|_| is_locked() || !not_now(text))
+}
+
+/// Whether a sentence is an order for his ear, and one for this moment.
+pub(crate) fn for_now(text: &str) -> bool {
+    lock_meant(text, 0).is_some() && !not_now(text)
+}
+
+/// What the words ask of his ear, whenever that is to be.
+fn lock_meant(text: &str, now: u32) -> Option<LockCommand> {
     let s = words(text);
     if is_resume_phrase(&s) {
         return Some(LockCommand::Resume);
@@ -726,7 +764,7 @@ pub(crate) fn parse_at(text: &str, now: u32) -> Option<LockCommand> {
     // ("Don't stop listening", "my dad told me to stop listening to drill music": nothing he is
     // asked for.)
     static NOT_HIS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:don t|dont|do not|never|not)(?: ever| you)? stop listening\b|\b(?:told|tell|tells|asked|said|says|should|(?:when|if) i say)\b.*\bstop listening\b").expect("whom it is said to"));
-    static TO_WHAT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bstop listening to (?:me|us|my|our|the|this|everything|anything|everyone|what|now|please)\b").expect("what he listens to"));
+    static TO_WHAT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bstop listening to (?:me|us|my|our|the|this|every|everything|anything|everyone|what|now|please)\b").expect("what he listens to"));
     if NOT_HIS.is_match(&s) || s.contains("stop listening to ") && !TO_WHAT.is_match(&s) {
         return None;
     }
@@ -772,7 +810,8 @@ pub(crate) fn parse_at(text: &str, now: u32) -> Option<LockCommand> {
     let off = [" mic off ", " microphone off "].iter().any(|p| spaced.contains(p));
     let w: Vec<&str> = s.split(' ').filter(|x| !x.is_empty()).collect();
     // The end Sir gave it: a span ("for ten minutes") or a time of day ("until eight").
-    let span = span_in(&w);
+    // ("I have a meeting in ten minutes" is none.)
+    let span = span_in(&w).filter(|(_, words)| words.start == 0 || w[words.start - 1] != "in");
     let until = until_in(&w, now);
     let given: Vec<Range<usize>> = span.iter().map(|(_, words)| words.clone()).chain(until.iter().map(|(_, words)| words.clone())).collect();
     // "Hör für 2 Minuten nicht zu", "hör zehn Minuten nicht zu", "hör bis acht nicht zu": the
@@ -821,6 +860,29 @@ mod tests {
         assert_eq!(parse("stop listening for thirty seconds"), Some(LockCommand::Pause(Duration::from_secs(30))));
         for lock in ["JAI, stop listening", "Mute my microphone", "Don't listen", "Hör auf zuzuhören"] {
             assert_eq!(parse(lock), Some(LockCommand::Lock), "{lock}");
+        }
+        // What waits for another moment is not done now, and no reminder either.
+        for later in [
+            "Remind me to mute my mic when the meeting starts", "Mute my mic when the meeting starts", "Whenever I open Discord, turn on the microphone", "Every evening at ten, stop listening", "Stop listening at eight",
+            "In ten minutes, mute my mic", "Stop listening tomorrow at eight", "Don't let me forget to mute my mic", "Can you hear me if I mute my mic?", "Hör auf zuzuhören, wenn ich gehe", "Mach um acht das Mikro aus",
+        ] {
+            assert!(not_now(later), "{later}");
+        }
+        for (now, lock) in [("If you don't mind, stop listening", LockCommand::Lock), ("Once again, mute my mic", LockCommand::Lock), ("Mute my mic at once", LockCommand::Lock), ("Stop listening until eight", LockCommand::Until(20, 0)), ("Hör bis acht nicht zu", LockCommand::Until(20, 0))] {
+            assert!(!not_now(now), "{now}");
+            assert_eq!(parse_at(now, 15 * 3600), Some(lock), "{now}");
+        }
+        // Nor is it put off by a polite word or by what he only tells behind it.
+        for now in [
+            "If you wouldn't mind, stop listening", "Stop listening, if that's okay", "Mute my mic, talk to you tomorrow", "Mute my mic, I have a meeting at six", "Stop listening, I have a meeting in ten minutes",
+            "Mute my mic because my mom is coming at six", "Stop listening. We have guests every evening", "Wenn möglich, hör nicht mehr zu", "Stop listening to every word I say", "Stop listening after all",
+            "Good night, see you tomorrow. Stop listening.", "I have a meeting in ten minutes, stop listening", "In ten minutes we have guests, mute my mic", "In zehn Minuten haben wir Besuch, hör nicht mehr zu",
+        ] {
+            assert!(for_now(now), "{now}");
+            assert_eq!(lock_meant(now, 0), Some(LockCommand::Lock), "{now}");
+        }
+        for later in ["Hey JAI, mute my mic at six", "Mute my mic, when the meeting starts", "At six, mute my mic, I have a meeting", "Remind me, please, to mute my mic", "When I leave, stop listening"] {
+            assert!(not_now(later), "{later}");
         }
         // ("Start listening" once went on to the app launcher, with him still paused.)
         for resume in ["You can listen again", "JAI, you can now listen again", "Start listening again", "Start listening", "Keep listening", "Resume listening", "Unmute microphone", "Du kannst wieder zuhören", "Fang wieder an zuzuhören", "JAI hör wieder zu"] {

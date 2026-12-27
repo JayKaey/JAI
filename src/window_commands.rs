@@ -454,7 +454,8 @@ pub fn redirect(name: &str, args: &Value, view_is_it: bool, fullscreen: bool, la
     };
     match name {
         "window_management" => {
-            if !unnamed(&["target_window", "target", "app_name"]) {
+            // (`window`: the very window `undo` means, by its number.)
+            if !unnamed(&["target_window", "target", "app_name"]) || args["window"].is_number() {
                 return None;
             }
             let action = str_arg(args, &["action"])?.to_lowercase().replace([' ', '-'], "_");
@@ -1304,6 +1305,7 @@ mod tests {
         assert_eq!(redirect("window_management", &wm("snap_left"), true, false, false), Some(json!({ "target": "it", "action": "move", "position": "left" })));
         assert_eq!(redirect("window_management", &wm("minimize"), true, false, false), Some(json!({ "target": "it", "action": "minimize" })));
         assert_eq!(redirect("window_management", &wm("fullscreen"), false, false, false), None, "an app is it");
+        assert_eq!(redirect("window_management", &json!({ "action": "exit_fullscreen", "window": 7 }), true, true, false), None, "that very window (`undo`)");
         assert_eq!(redirect("window_management", &json!({ "action": "fullscreen", "target_window": "Discord" }), true, false, false), None, "named");
         assert_eq!(redirect("window_management", &wm("close"), true, false, false), None);
         // "Exit full screen" goes to the view filling a screen, whatever "it" is (never the HUD).

@@ -964,7 +964,7 @@ static RULE_REMOVE: LazyLock<Regex> = LazyLock::new(|| {
 static POSTURE: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:(?P<off>stop|dont|don t|do not|hör auf)\s+)?(?:(?:watch|watching|track|tracking|mind|minding|monitor|monitoring|keep\s+an\s+eye\s+on|keeping\s+an\s+eye\s+on|pay\s+attention\s+to|paying\s+attention\s+to|look\s+after|looking\s+after)\s+(?:my\s+posture|how\s+i\s+sit)|(?:remind|reminding|tell|telling)\s+me\s+(?:to\s+sit\s+(?:up\s+)?(?:straight|upright)(?:ly)?(?:\s+when(?:ever)?\s+i(?:\s+a)?m?\s+slouch(?:ing)?)?|(?:when|if|that)\s+i(?:\s+a)?m?\s+slouch(?:ing)?)|(?:achte|pass)\s+auf\s+meine\s+haltung(?:\s+auf)?|(?:auf\s+)?meine\s+haltung\s+zu\s+achten|erinner(?:e)?\s+mich\s+(?:daran\s+)?(?:gerade|aufrecht)\s+zu\s+sitzen(?:\s+wenn\s+ich\s+krumm\s+sitze)?)(?:\s+(?:please|for\s+me|from\s+now\s+on|any\s*more|today|bitte|ab\s+jetzt))*$")
 });
-static RULE_WHEN: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:whenever|every\s+time|each\s+time|when|as\s+soon\s+as|immer\s+wenn|jedes\s+mal\s+wenn|sobald|wenn)\s+(.+)$"));
+static RULE_WHEN: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:whenever|every\s+time|each\s+time|when|as\s+soon\s+as|immer\s+wenn|jedes\s+(?:mal\s+)?wenn|sobald|wenn)\s+(.+)$"));
 static RULE_IF: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:if|falls)\s+(.+)$"));
 static RULE_SUBJECT: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?P<app>.+?)\s+(?:(?P<starts>starts|opens|launches|is\s+started|is\s+opened|comes\s+up|is\s+running|startet|aufgeht|geöffnet\s+wird|läuft)|(?P<closes>closes|quits|exits|ends|is\s+closed|shuts\s+down|zugeht|geschlossen\s+wird|beendet\s+wird))\s+(?:then\s+|dann\s+)?(?P<order>.+)$")
@@ -1076,6 +1076,31 @@ fn split_app(rest: &str) -> Option<(String, String)> {
     Some((words[..take].join(" "), words[take..].join(" ")))
 }
 
+/// "Remind me to take my keys" as the order of something that waits (a rule, a planned order, a
+/// protocol's step): what he says once its moment has come. None where it names a time itself.
+pub(crate) fn reminded(order: &str) -> Option<String> {
+    static REMIND: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:please |bitte )?(?:remind me|erinnere? mich)(?: please| bitte)?,? (?:to|that|about|of|an|ans|daran),? (?P<what>.+?)[.!\s]*$"));
+    let c = REMIND.captures(order.trim())?;
+    crate::reminders::parse_when(&c["what"], chrono::Local::now()).is_none().then(|| format!("You asked me to remind you: {}, Sir.", to_him(&c["what"])))
+}
+
+/// Sir's words as J.A.I. says them to him: "take your keys". (German ones stay.)
+fn to_him(words: &str) -> String {
+    if crate::brain::looks_german(words) { words.to_string() } else { crate::reminders::addressed_to_sir(words) }
+}
+
+/// Whether a rule is meant for each time ("whenever …"), not for the next one only.
+fn each_time(s: &str) -> bool {
+    ["whenever ", "every time ", "each time ", "always ", "immer ", "jedes "].iter().any(|word| s.contains(word))
+}
+
+/// A rule that was meant for once ("when I leave, remind me to take my keys") has had its moment.
+fn had_its_moment(fits: impl Fn(&When) -> bool, then: &str) {
+    for (key, ..) in rules().into_iter().filter(|(key, when, its)| its == then && fits(when) && crate::kit::get(RULE, key).is_some_and(|v| v["once"] == true)) {
+        drop_rule(&key);
+    }
+}
+
 /// The rule in a sentence: when it fires and what is then to be done.
 pub fn parse_rule(s: &str) -> Option<(When, String)> {
     if let Some(found) = daily(s) {
@@ -1088,23 +1113,39 @@ pub fn parse_rule(s: &str) -> Option<(When, String)> {
     if let Some(c) = RULE_WRITES_AFTER.captures(s).filter(|_| !RULE_WHEN.is_match(s)) {
         return Some((When::Writes(writer(&c["who"])?), format!("{}{}", c["order"].trim(), c.name("tail").map_or("", |tail| tail.as_str()))));
     }
+    // ("When I get home, remind me to feed the cat" is the reminders' own: `reminders::parse_back`.)
+    let once_back = |event: crate::room_camera::Event, order: &str| event == crate::room_camera::Event::Return && reminded(order).is_some() && !each_time(s);
     if let Some((event, order)) = RULE_WHEN.captures(s).or_else(|| RULE_IF.captures(s)).and_then(|c| crate::room_camera::Event::said(c.get(1)?.as_str())) {
-        return (!order.is_empty()).then(|| (When::Sees(event), order.into()));
+        return (!order.is_empty() && !once_back(event, order)).then(|| (When::Sees(event), order.into()));
     }
     // "Pause the music when I leave the room", "tell me when someone comes in": the order first.
-    // (What he asks is no order, and "remind me … when I'm back" is meant for once.)
+    // (What he asks is no order.)
     if let Some((event, order)) = crate::room_camera::Event::at_the_end(s) {
         let first = order.split(' ').next().unwrap_or("");
         if is_tell_me(order) {
             return Some((When::Sees(event), "tell me".into()));
         }
-        return ((first == "say" || crate::ears::COMMAND_VERBS.contains(&first)) && !first.starts_with("remind") && !first.starts_with("erinner")).then(|| (When::Sees(event), order.into()));
+        let bids = (first == "say" || crate::ears::COMMAND_VERBS.contains(&first)) && !first.starts_with("remind") && !first.starts_with("erinner");
+        return (bids || reminded(order).is_some() && !once_back(event, order)).then(|| (When::Sees(event), order.into()));
+    }
+    // "Remind me to eat when I open Steam", "remind me when I open Steam to eat".
+    static REMINDED: LazyLock<[Regex; 2]> = LazyLock::new(|| {
+        const WHEN: &str = "(?P<when>(?:whenever|every time|each time|when|as soon as|if|immer wenn|jedes (?:mal )?wenn|wenn|sobald) .+";
+        [re(&format!("^(?P<ask>remind me|erinnere? mich) (?P<what>.+) {WHEN})$")), re(&format!("^(?P<ask>remind me|erinnere? mich) {WHEN}?) (?P<what>(?:to|that|about|of|an|ans|daran) .+)$"))]
+    });
+    let parted = REMINDED.iter().filter_map(|way| way.captures(s)).map(|c| (c["when"].to_string(), format!("{} {}", &c["ask"], &c["what"])));
+    if let Some((event, order)) = parted.into_iter().find(|(_, order)| reminded(order).is_some()) {
+        let (when, order) = parse_rule(&format!("{event} {order}"))?;
+        // ("… when the store opens": no program of his.)
+        let strange = matches!(&when, When::Starts(app) | When::Closes(app) if !known_app(app));
+        return (!strange).then_some((when, order));
     }
     // A sound (said with "if" too: "if I clap twice, turn on the lights").
     if let Some((sound, order)) = RULE_WHEN.captures(s).or_else(|| RULE_IF.captures(s)).and_then(|c| crate::sound_sense::said(c.get(1)?.as_str())) {
         return Some((When::Hears(sound), order));
     }
-    let rest = RULE_WHEN.captures(s)?.get(1)?.as_str();
+    let as_it_is = [" is running", " läuft"].iter().any(|now| s.contains(now));
+    let rest = RULE_WHEN.captures(s).or_else(|| RULE_IF.captures(s).filter(|_| !as_it_is))?.get(1)?.as_str();
     if let Some(found) = pc_event(rest, false) {
         return Some(found);
     }
@@ -1116,7 +1157,9 @@ pub fn parse_rule(s: &str) -> Option<(When, String)> {
     let app = c.name("app")?.as_str().trim_start_matches("the ").trim_start_matches("my ").trim().to_string();
     let order = c.name("order")?.as_str().trim().to_string();
     // (What he does himself is no program: "when I get home, turn on the lights".)
-    let his = matches!(app.split(' ').next(), Some("i" | "we" | "ich" | "wir"));
+    // (Nor is a film that "starts at eight and lasts two hours, when is it over?".)
+    let more = matches!(order.split(' ').next(), Some("at" | "um" | "on" | "am" | "in" | "for" | "and" | "und"));
+    let his = (more || matches!(app.split(' ').next(), Some("i" | "we" | "ich" | "wir" | "das" | "die" | "den" | "der" | "ein" | "eine" | "einen"))) && !known_app(&app);
     (!app.is_empty() && !his && app.split(' ').count() <= 3).then(|| (if c.name("starts").is_some() { When::Starts(app) } else { When::Closes(app) }, order))
 }
 
@@ -1152,7 +1195,14 @@ pub fn rule_command(s: &str) -> Option<Value> {
     // ("Tell me to sit up straight when I slouch".)
     let order = if POSTURE.is_match(&order) { "tell me".to_string() } else { order };
     // (Only what he can carry out is a rule: "when Discord closes I feel lonely" is talk.)
-    (!order.is_empty() && (is_tell_me(&order) || is_read_out(&order) || crate::ear::is_order(&order) || crate::light_talk::said_aloud(&order).is_some() || crate::system_power::power_request(&order).is_some())).then(|| json!({"action": "add", "when": when.to_json(), "then": order}))
+    (!order.is_empty() && (is_tell_me(&order) || is_read_out(&order) || crate::ear::is_order(&order) || crate::light_talk::said_aloud(&order).is_some() || crate::system_power::power_request(&order).is_some())).then(|| {
+        let mut rule = json!({"action": "add", "when": when.to_json(), "then": order});
+        // ("When I leave, remind me to take my keys": the next time, not each time.)
+        if reminded(&order).is_some() && !each_time(s) {
+            rule["once"] = json!(true);
+        }
+        rule
+    }).filter(|rule| rule["when"]["kind"] != "at" || reminded(rule["then"].as_str().unwrap_or("")).is_none()) // ("Every day at six remind me …" is a reminder that repeats.)
 }
 
 /// His rules: (the key each is kept by, when, what then).
@@ -1217,22 +1267,31 @@ pub fn rule(args: &Value) -> Result<String, String> {
             }
             let kept = rules();
             // (What nobody watches for never comes.)
-            let blind = if matches!(when, When::Sees(_)) && !crate::room_camera::watching() { " I'm not watching, though. Shall I start watching?" } else { "" };
-            if kept.iter().any(|(_, w, t)| *w == when && *t == then) {
+            let blind = match &when {
+                When::Sees(_) if !crate::room_camera::watching() => " I'm not watching, though. Shall I start watching?".to_string(),
+                When::Starts(app) | When::Closes(app) if !known_app(app) && !crate::platform::hands_off() => format!(" I know no program called {app}, though."),
+                _ => String::new(),
+            };
+            let once = args["once"] == true;
+            // (One kept for the next time only is no rule for each time yet.)
+            if kept.iter().any(|(key, w, t)| *w == when && *t == then && (once || crate::kit::get(RULE, key).is_none_or(|v| v["once"] != true))) {
                 return Ok(say("That rule is kept already.", format!("I have that rule already, Sir.{blind}")));
             }
             // The same order once more, with or without its "always": it takes the old one's place.
             if let Some((key, ..)) = kept.iter().find(|(_, w, t)| *w == when && bare(t).0 == bare(&then).0) {
                 crate::kit::remove(RULE, key);
             }
-            crate::kit::put(RULE, &crate::kit::stamp(), &json!({"when": when.to_json(), "then": then}))?;
+            crate::kit::put(RULE, &crate::kit::stamp(), &if once { json!({"when": when.to_json(), "then": then, "once": true}) } else { json!({"when": when.to_json(), "then": then}) })?;
             refresh_rules_card();
             tracing::info!("[RULES] Kept: {} → {then}", when.words());
             let (tell, read) = (is_tell_me(&then), is_read_out(&then));
-            let will = if tell { "tell you" } else if read { "read it out" } else { then.as_str() };
+            // (An order in German is none for an English sentence.)
+            let his = if !crate::brain::looks_german(&then) { to_him(&then) } else if reminded(&then).is_some() { "remind you".to_string() } else { "see to it".to_string() };
+            let will = if tell { "tell you" } else if read { "read it out" } else { his.as_str() };
             let always = if (tell || read) && insists(&then) { ", whatever mode I am in" } else { "" };
             // (Said to Sir it is he who does it.)
             let whenever = capitalised(&when.words()).replace("Whenever I ", "Whenever you ").replace(" my ", " your ");
+            let whenever = if once { whenever.replacen("Whenever ", "When ", 1) } else { whenever };
             Ok(say(format!("Rule kept: {} → {then}", when.words()), format!("Understood, Sir. {whenever}, I'll {will}{always}.{blind}")))
         }
         "remove" => {
@@ -1377,6 +1436,7 @@ pub async fn wrote(tools: &crate::tools::ToolContext, m: &crate::whatsapp_client
         });
     }
     for then in orders.into_iter().filter(|o| !says(o)) {
+        had_its_moment(from, &then);
         crate::hud_notify::record(&format!("Rule: a message from {} → {then}", m.sender), false);
         let _ = tools.stark.events.send(StarkEvent::RunMacro { name: format!("rule (a message from {})", m.sender), steps: vec![then], quiet: false });
     }
@@ -1434,6 +1494,7 @@ async fn set_off(tools: &crate::tools::ToolContext, when: &When) -> bool {
     let words = when.words();
     for then in orders {
         tracing::info!("[RULES] {words}: {then}");
+        had_its_moment(matches, &then);
         crate::hud_notify::record(&format!("Rule: {words} → {then}"), false);
         let quiet = without_a_word(when) && !crate::protocols::wants_an_answer(&then);
         let event = if is_tell_me(&then) { crate::stark::StarkEvent::Alert(when.news()) } else { crate::stark::StarkEvent::RunMacro { name: format!("rule ({words})"), steps: vec![then], quiet } };
@@ -1903,7 +1964,36 @@ mod tests {
         }
         assert!(When::On(96, 10, 0).words() == "on weekends at 10:00" && When::On(127, 7, 30).fires(&[], &[], Some((7, 30)), &[]) && !When::On(127, 7, 30).fires(&[], &[], Some((7, 31)), &[]));
         assert_eq!(parse_rule("when is my next lesson"), None);
-        assert_eq!(rule_command("when i get home turn on the lights"), None, "what he does himself is no program");
+        assert_eq!(rule_command("when i get home turn on the lights"), Some(json!({"action": "add", "when": {"kind": "sees", "event": "return"}, "then": "turn on the lights"})), "what he does himself is no program");
+        // A reminder for a moment, once unless he says "whenever". (Coming back is the reminders' own.)
+        assert_eq!(rule_command("when i get home remind me to feed the cat"), None);
+        let (leave, back) = (json!({"kind": "sees", "event": {"leave": null}}), json!({"kind": "sees", "event": "return"}));
+        for (said, when, then, once) in [
+            ("when i leave the room remind me to take my keys", leave.clone(), "remind me to take my keys", true),
+            ("remind me to take my keys when i leave the room", leave.clone(), "remind me to take my keys", true),
+            ("remind me when i leave the room to take my keys", leave.clone(), "remind me to take my keys", true),
+            ("remind me to take my keys whenever i leave the room", leave.clone(), "remind me to take my keys", false),
+            ("jedes wenn ich den raum verlasse erinnere mich an die schlüssel", leave, "erinnere mich an die schlüssel", false),
+            ("every time i come back remind me to wash my hands", back, "remind me to wash my hands", false),
+            ("remind me to eat when i open steam", json!({"kind": "starts", "app": "steam"}), "remind me to eat", true),
+            ("if discord opens remind me to eat", json!({"kind": "starts", "app": "discord"}), "remind me to eat", true),
+            ("remind me to do my homework when discord closes", json!({"kind": "closes", "app": "discord"}), "remind me to do my homework", true),
+            ("when max messages me remind me to call back", json!({"kind": "writes", "who": "max"}), "remind me to call back", true),
+        ] {
+            let found = rule_command(said).unwrap_or_default();
+            assert_eq!((&found["when"], found["then"].as_str(), found["once"] == true), (&when, Some(then), once), "{said}");
+        }
+        for said in [
+            "remind me to buy milk when the store opens", "remind me to leave when the movie ends", "if spotify is running remind me to pause it", "every day at six remind me to stretch",
+            "if a film starts at 20 15 and runs 142 minutes when does it end", "if the film starts at eight and lasts two hours when is it over",
+        ] {
+            assert_eq!(rule_command(said), None, "{said}");
+        }
+        // What he says then.
+        assert_eq!(reminded("remind me to take my keys").as_deref(), Some("You asked me to remind you: take your keys, Sir."));
+        assert_eq!(reminded("Remind me to turn the music down again.").as_deref(), Some("You asked me to remind you: turn the music down again, Sir."));
+        assert_eq!(reminded("erinnere mich an die Wäsche").as_deref(), Some("You asked me to remind you: die Wäsche, Sir."));
+        assert_eq!((reminded("remind me to call Max at six"), reminded("remind me at six to call Max"), reminded("open Discord")), (None, None, None));
         assert_eq!(parse_rule("whenever i feel like it"), None);
         // Only an order he knows makes a rule.
         assert_eq!(rule_command("whenever discord starts open the mixer"), Some(json!({"action": "add", "when": {"kind": "starts", "app": "discord"}, "then": "open the mixer"})));

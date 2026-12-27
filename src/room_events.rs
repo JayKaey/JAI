@@ -77,7 +77,7 @@ impl Event {
 
     /// The order first: "pause the music when I leave the room".
     pub fn at_the_end(s: &str) -> Option<(Self, &str)> {
-        [" whenever ", " every time ", " each time ", " as soon as ", " when ", " if ", " jedes mal wenn ", " immer wenn ", " wenn ", " sobald ", " falls "].iter().find_map(|joint| {
+        [" whenever ", " every time ", " each time ", " as soon as ", " when ", " if ", " jedes mal wenn ", " jedes wenn ", " immer wenn ", " wenn ", " sobald ", " falls "].iter().find_map(|joint| {
             let (order, event) = s.rsplit_once(joint)?;
             Self::said(event).filter(|(_, rest)| rest.is_empty()).map(|(event, _)| (event, order))
         })
@@ -237,7 +237,16 @@ impl Event {
             (Sign(super::hands::Sign::Call), &["i make the phone sign", "i make the call sign", "i show the phone sign", "i make a phone sign", "i make the shaka sign", "ich das telefon zeichen mache", "ich das anruf zeichen mache"]),
         ];
         let short: &[(Self, &[&str])] =
-            &[(Leave(None), &["i leave", "ich gehe", "ich weggehe", "ich rausgehe"]), (Return, &["i come back", "i get back", "i return", "i am back", "im back", "ich zurückkomme", "ich wiederkomme", "ich wieder da bin", "ich zurück bin"])];
+            &[
+                (Leave(None), &["i leave home", "i leave the house", "i leave", "ich das haus verlasse", "ich aus dem haus gehe", "ich gehe", "ich weggehe", "ich rausgehe"]),
+                (
+                    Return,
+                    &[
+                        "i come back", "i get back", "i return", "i am back", "im back", "i come home from work", "i get home from work", "i come home from school", "i get home from school", "i come home", "i get home", "i arrive home", "im home", "i am home",
+                        "ich zurückkomme", "ich wiederkomme", "ich wieder da bin", "ich zurück bin", "ich nach hause komme", "ich heimkomme", "ich zuhause bin", "ich zu hause bin", "ich daheim bin",
+                    ],
+                ),
+            ];
         let among = |phrases: &[(Self, &[&str])]| {
             phrases.iter().find_map(|(event, choices)| {
                 let tail = choices.iter().find_map(|phrase| s.strip_prefix(phrase).filter(|s| s.is_empty() || s.starts_with(' ')))?;
@@ -245,7 +254,7 @@ impl Event {
             })
         };
         // ("When I leave Discord" is the program's, "when I come back from school" is later.)
-        among(phrases).or_else(|| among(short).filter(|(_, order)| order.is_empty() || crate::ears::COMMAND_VERBS.contains(&order.split(' ').next().unwrap_or(""))))
+        among(phrases).or_else(|| among(short).filter(|(_, order)| order.is_empty() || order.starts_with("say ") || crate::ears::COMMAND_VERBS.contains(&order.split(' ').next().unwrap_or(""))))
     }
 }
 

@@ -750,9 +750,13 @@ fn first_half() -> Vec<Way> {
                 r"(?:the )?(?P<n>first|second|third|fourth|fifth) (?:rule|one) (?:can go|should go|delete it|remove it)",
             ],
         ),
+        shape("when {app} closes {then}", &[r"(?:wenn|sobald|falls) ich (?P<app>[a-z0-9äöüß][a-z0-9äöüß .+]{1,24}?) (?:schließe|schliesse|zumache|beende|ausmache) (?:dann )?(?P<then>.+)"]),
+        shape("when {app} starts {then}", &[r"(?:wenn|sobald|falls) ich (?P<app>[a-z0-9äöüß][a-z0-9äöüß .+]{1,24}?) (?:starte|öffne|aufmache|anmache) (?:dann )?(?P<then>.+)"]),
+        shape("whenever {app} closes {then}", &[r"(?:jedes(?: mal)?|immer) wenn ich (?P<app>[a-z0-9äöüß][a-z0-9äöüß .+]{1,24}?) (?:schließe|schliesse|zumache|beende|ausmache) (?:dann )?(?P<then>.+)"]),
         shape(
             "whenever {app} starts {then}",
             &[
+                r"(?:jedes(?: mal)?|immer) wenn ich (?P<app>[a-z0-9äöüß][a-z0-9äöüß .+]{1,24}?) (?:starte|öffne|aufmache|anmache) (?:dann )?(?P<then>.+)",
                 r"(?:(?:make|create|add|set up|new|neue|erstelle|erstell|mach)(?: me| mir)?(?: a| an| eine| the)?(?: new| neue)? (?:rule|automation|regel|automatisierung)(?: that| so that| where| dass| damit)? )?(?:every ?time|each time|any ?time|as soon as|once|the moment|if|when|whenever|always when|sobald|jedes mal wenn|immer wenn|wenn|falls)(?: i (?:start|open|launch|run|start up|open up|fire up)| ich)? (?P<app>[a-z0-9äöüß][a-z0-9äöüß .+-]{1,24}?)(?: (?:starts|opens|launches|is started|is opened|is launched|gets started|gets opened|gets launched|comes up|comes on|boots|runs|is running|starts up|opens up|turns on|startet|gestartet wird|aufgeht|geöffnet wird|öffnet|öffne|starte|läuft|angeht|aufmache|hochfährt))?(?: up)?(?: then| dann| i want you to| you should| you need to| please| automatically)* (?P<then>(?:mute|unmute|pause|stop|set|open|close|turn|play|show|lower|raise|start|resume|skip|dim|mach|öffne|schließe|stell|spiel|pausiere|stoppe) .+)",
                 r"(?P<then>(?:mute|unmute|pause|stop|set|open|close|turn|play|show|lower|raise|start|resume|skip|dim) .+?) (?:every ?time|each time|any ?time|whenever|when|as soon as|if|once|sobald|immer wenn|jedes mal wenn|wenn) (?:i (?:start|open|launch|run) )?(?P<app>[a-z0-9äöüß][a-z0-9äöüß .+-]{1,24}?)(?: (?:starts|opens|launches|is started|is opened|is launched|gets started|gets opened|comes up|comes on|runs|is running|starts up|opens up|startet|gestartet wird|aufgeht|geöffnet wird|läuft))?(?: up)?",
             ],
@@ -1440,6 +1444,7 @@ fn everyday() -> Vec<Way> {
             "previous song",
             &[
                 r"(?:go back|back|previous|last|rewind|zurück|vorheriges|vorheriger|letztes|letzter)(?: to)?(?: the| a| one| den| das| zum| ein)?(?: previous| last| vorherigen| vorheriges| letzten| letztes)? (?:song|track|tune|title|lied|titel|stück)(?: again| back| zurück| nochmal)?",
+                r"(?:play|put on|spiel|spiele)(?: me| mir)?(?: nochmal| noch einmal)? (?:the |that |den |das )?(?:song|track|one|lied|titel) (?:from (?:before|earlier)|von (?:vorhin|eben|davor))(?: again| nochmal)?",
                 r"(?:play|put on|spiel|spiele)(?: me| mir)? (?:the |that |den |das )?(?:previous|last|song before|track before|one before|vorherigen|vorheriges|letzten|letztes|vorige|vorigen) ?(?:song|track|tune|one|title|lied|titel)?(?: again| nochmal| noch einmal)?",
                 r"(?:one|ein|einen) (?:song|track|lied|titel) (?:back|zurück)",
                 r"(?:song|track|lied|titel) (?:back|before|zurück|davor)",
@@ -2289,6 +2294,44 @@ fn more() -> Vec<Way> {
                 r"wie lange (?:war|bin|sitze) ich heute(?: schon)? (?:am|vor dem) (?:pc|computer|rechner|bildschirm)",
             ],
         ),
+        shape(
+            "when does the sun set",
+            &[r"when is the sun (?:going down|setting)(?: today| tonight)?", r"how long (?:until|till|to|before|is it until|is it till)(?: the)? (?:sunset|sundown|sun sets|sun goes down)", r"wie lange (?:ist es )?(?:noch )?bis zum sonnenuntergang"],
+        ),
+        shape(
+            "when does the sun rise",
+            &[r"when is the sun (?:coming up|rising|going up)(?: today| tomorrow)?", r"how long (?:until|till|to|before|is it until|is it till)(?: the)? (?:sunrise|sun rises|sun comes up)", r"wie lange (?:ist es )?(?:noch )?bis zum sonnenaufgang"],
+        ),
+        shape(
+            "when does it get dark",
+            &[
+                r"how long (?:until|till|before|is it until|is it till) (?:its|it is|it gets) dark(?: outside)?",
+                r"how much (?:day ?)?light (?:is|do (?:we|i) have) left(?: today| outside)?",
+                r"wie lange (?:dauert es )?(?:noch )?bis es dunkel (?:wird|ist)",
+                r"wie viel tageslicht (?:ist|haben wir)(?: heute)? noch(?: übrig)?",
+            ],
+        ),
+        shape(
+            "how long has my pc been on",
+            &[
+                r"when did i (?:turn|switch|start|boot)(?: on| up)? <ART>(?:pc|computer)(?: on| up)?(?: today)?",
+                r"when was <ART>(?:pc|computer) (?:turned|switched|started|booted)(?: on| up)?(?: today)?",
+                r"since when (?:is|has) <ART>(?:pc|computer) (?:been )?(?:on|running)",
+                r"wann (?:habe|hab) ich <ART>(?:pc|computer|rechner)(?: heute)? (?:angemacht|eingeschaltet|gestartet|hochgefahren)",
+            ],
+        ),
+        shape(
+            "whats my next appointment",
+            &[
+                r"(?:whats|what is) (?:coming up|next) (?:for me|on my (?:agenda|schedule|plan|list))(?: today)?",
+                r"(?:whats|what is) coming up(?: next| today)?",
+                r"what (?:comes|do i have) next(?: today)?",
+                r"was (?:kommt|steht|habe ich)(?: heute)?(?: bei mir)? als nächstes(?: an)?",
+            ],
+        ),
+        shape("play {text}", &[r"(?:start|begin) playing (?P<text>.+)"]),
+        shape("do not disturb", &[r"(?:dont|do not) (?:bother|interrupt) me", r"leave me (?:alone|in peace)", r"lass mich in ruhe", r"(?:block|pause|hold|hold back|snooze|hide)(?: all)?(?: my| the| of my)? notifications", r"no (?:more )?notifications(?: right now| now)?", r"keine (?:benachrichtigungen|mitteilungen)(?: mehr)?(?: jetzt)?"]),
+        shape("turn off your warnings", &[r"(?:mute|silence|pause|hold) your (?:warnings|alerts|remarks|notices)", r"no (?:more )?warnings(?: from you)?"]),
         shape("which program uses the most CPU", &[r"(?:whats|what is|whos|who is) (?:using|eating|hogging|taking)(?: up)?(?: all of| all)? <ART>(?:processor|cpu)(?: power| time)?(?: right)?", r"was (?:frisst|braucht|belastet) <ART>(?:prozessor|cpu)(?: so)?"]),
         shape("any appointments today", &[r"(?:do i have|have i got|is there) (?:anything|something|plans|any plans|stuff)(?: planned| on| scheduled| going on| coming up)?(?: for)? today", r"(?:whats|what is) (?:planned|scheduled) (?:for )?today", r"habe ich heute (?:etwas|was|irgendwas|irgendetwas) (?:vor|geplant)"]),
         shape("any appointments tomorrow", &[r"(?:do i have|have i got|is there) (?:anything|something|plans|any plans|stuff)(?: planned| on| scheduled| going on| coming up)?(?: for)? tomorrow", r"(?:whats|what is) (?:planned|scheduled) (?:for )?tomorrow", r"habe ich morgen (?:etwas|was|irgendwas|irgendetwas) (?:vor|geplant)"]),
@@ -2306,10 +2349,6 @@ fn more() -> Vec<Way> {
         shape("previous tab", &[r"(?:go|switch|move|jump|geh|wechsle) back (?:one |a )?<TAB>"]),
         shape("put the subtitles on monitor {n}", &[r"(?:give me )?<ART><SUBS>(?: bar| leiste)? (?:on|to|onto|auf)(?: my| the| den| dem)? (?P<n>first|second|third|main|primary|ersten|zweiten|dritten) ?<SCREENS>"]),
         shape("scroll down", &[r"(?:see |show me |give me )?(?:whats|what is) (?:further |farther )?(?:down|below|unten)(?: the page| on the page| here)?"]),
-        shape(
-            "whenever {app} starts {then}",
-            &[r"(?:jedes|immer) wenn ich (?P<app>[a-z0-9äöüß][a-z0-9äöüß .+]{1,24}?) (?:starte|öffne|aufmache) (?P<then>(?:mute|unmute|pause|stop|set|open|close|turn|play|show|lower|raise|start|resume|skip|dim|mach|öffne|schließe|stell|spiel|pausiere|stoppe) .+)"],
-        ),
         shape("list my rules", &[r"(?:what|which) (?:automatic |active |saved )?(?:rules|automations) (?:did|have) i (?:set up|make|create|made|created)(?: again)?"]),
         shape(
             "this is my friend {name} remember his voice",
@@ -2396,7 +2435,7 @@ fn by_idea() -> Vec<Way> {
             &["song|track|tune|title|lied|titel|stück", "previous|before|vorherige|vorheriges|vorherigen|davor|vorige|vorigen"],
             "<NOT>|next|skip|nächste|what|which|welches|name|called|heißt|lyrics|tab|page|seite|liked|favourite|favorite",
         ),
-        idea("minimize everything", &["windows|fenster|apps|programs|programme|everything|alles", "minimi[sz]e|minimi[sz]ed|minimiere|minimier|minimieren|minimiert"], "<NOT>|maximi[sz]e|dies|dieses|(?:das|ein) fenster"),
+        idea("minimize everything", &["windows|fenster|apps|programs|programme|everything|alles", "minimi[sz]e|minimi[sz]ed|minimiere|minimier|minimieren|minimiert"], "<NOT>|maximi[sz]e|dies|dieses|(?:das|ein) fenster|except|but|apart|else|other|besides|außer|bis auf|anderen"),
         idea("subtitles to the {place}", &["<SUBS>", "top|bottom|middle|centre|center|oben|unten|mitte"], "<NOT>|where|wo|<TURNOFF>|<SCREENS> \\d"),
         idea("put the subtitles on monitor {n}", &["<SUBS>", "<SCREENS>", "<NUM>"], "<NOT>|where|wo|<TURNOFF>|percent|prozent"),
     ]
@@ -2509,10 +2548,26 @@ fn after_his_name(s: &str) -> Option<(String, bool)> {
 fn of_sentence(s: &str, original: &str, whole: bool) -> Vec<(String, bool)> {
     // ("No more voice clips": the fast path's phrase drops a "no" in front, which here is half
     // of what is said.)
-    let kept = if original.trim().to_lowercase().starts_with("no more ") && !s.starts_with("no ") { format!("no {s}") } else { s.to_string() };
+    let began = original.trim().to_lowercase();
+    let kept = if ["no more ", "no notifications", "no warnings"].iter().any(|no| began.starts_with(no)) && !s.starts_with("no ") {
+        format!("no {s}")
+    } else if began.trim_end_matches(['?', '.']).ends_with("next for me") && s.ends_with(" next") {
+        // (And a "for me" behind.)
+        format!("{s} for me")
+    } else {
+        s.to_string()
+    };
     let sentence = bare(&kept);
     if sentence.is_empty() || sentence.split(' ').count() > 18 || TOLD.is_match(&sentence) || DID.is_match(&sentence) {
         return Vec::new();
+    }
+    // ("A focus session until six", "a timer until six": as many minutes as that is.)
+    static UNTIL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?P<order>.*\b(?:timer|countdown|focus|pomodoro|fokus\w*)\b.*?) (?P<until>(?:until|till|til|bis) .+)$").expect("a span told by its end"));
+    if let Some(c) = UNTIL.captures(&sentence) {
+        let now = chrono::Local::now();
+        let minutes = crate::later::until(&c["until"], now).map_or(0, |end| ((end - now).num_seconds() + 30) / 60);
+        let (long, unit) = if c["until"].starts_with("bis ") { ("für", "minuten") } else { ("for", "minutes") };
+        return if minutes > 0 { vec![(format!("{} {long} {minutes} {unit}", &c["order"]), false)] } else { Vec::new() };
     }
     let (people, world) = (PEOPLE.is_match(&sentence), WORLD.is_match(&sentence));
     let shapes = variants(&sentence);
@@ -2754,6 +2809,13 @@ mod tests {
             ("i want you to listen to all voices", "listen to everyone"),
             ("no more voice clips", "stop keeping my voice clips"),
             ("no more notifications", "turn off notifications"),
+            ("no notifications right now", "do not disturb"),
+            ("don't bother me", "do not disturb"),
+            ("lass mich in Ruhe", "do not disturb"),
+            ("start playing Roblox", "play Roblox"),
+            ("Wenn ich Discord öffne, spiele Musik", "when discord starts spiele musik"),
+            ("Wenn ich Discord schließe, mach die Musik an", "when discord closes mach die musik an"),
+            ("Jedes Mal wenn ich Steam öffne, erinnere mich ans Trinken", "whenever steam starts erinnere mich ans trinken"),
             ("make it a bit darker", "make the screens darker"),
             ("mach es heller", "make the screens brighter"),
             ("its too dark in here", "make the screens brighter"),

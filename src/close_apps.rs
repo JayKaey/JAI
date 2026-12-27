@@ -59,7 +59,7 @@ fn name_of(process: &str, desktop_id: &str, title: &str) -> String {
     }
     let word = desktop_id.rsplit('.').next().filter(|w| !w.is_empty()).unwrap_or(process);
     let mut chars = word.chars();
-    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+    crate::appindex::spelt(word).unwrap_or_else(|| chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default())
 }
 
 /// Adds one window to the programs found so far.
@@ -132,6 +132,44 @@ const KINDS: &[(&[&str], &[&str])] = &[
 static FRONT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:this|that|current|active|focused|front)(?: one| app| program| window)?$|^(?:one|what|app|program|window) (?:im|i am) (?:using|on|in|working (?:in|on|with)|looking at)(?: right)?$|^(?:dieses?|diese|das hier|das da|das aktuelle|das was ich (?:gerade )?(?:benutze|nutze))$").expect("front pattern")
 });
+
+
+/// The program Sir works in.
+pub async fn in_front() -> Option<String> {
+    crate::aside::off_the_window(open_now).await.ok()?.into_iter().find(|o| o.front).map(|o| o.name)
+}
+
+/// "Which programs are open?": each with a window, the one he works in first. `on`: only what
+/// stands on that monitor of his.
+pub async fn told_open(on: Option<&Value>) -> Result<String, String> {
+    let monitors = crate::monitors::list();
+    let place = match on {
+        Some(on) => Some(crate::monitors::resolve(on, crate::wallpaper::monitor_in_use(&monitors).map(|m| m.index), &monitors).ok_or("I don't see that monitor, Sir.")?),
+        None => None,
+    };
+    let open = crate::aside::off_the_window(move || {
+        let mut open = open_now();
+        if let Some(place) = place {
+            let there = crate::aside::standing_on(&monitors, place);
+            open.iter_mut().for_each(|o| o.windows.retain(|id| there.contains(id)));
+            open.retain(|o| !o.windows.is_empty());
+        }
+        open.sort_by_key(|o| !o.front);
+        open
+    })
+    .await?;
+    Ok(tell_open(&open, place))
+}
+
+fn tell_open(open: &[Open], place: Option<usize>) -> String {
+    let on = place.map(|n| format!(" on Monitor {n}")).unwrap_or_default();
+    let named: Vec<String> = open.iter().map(|o| if o.windows.len() > 1 { format!("{} with {} windows", o.name, o.windows.len()) } else { o.name.clone() }).collect();
+    match named.as_slice() {
+        [] => format!("No program has a window open{on}, Sir."),
+        [one] => format!("Only {one}{on}, Sir."),
+        _ => format!("{} programs{on}, Sir: {}.", named.len(), list(&named)),
+    }
+}
 
 /// Whether `o` is what Sir called `said` (already normalised: `apps::normalize`).
 fn is_called(o: &Open, said: &str) -> bool {
@@ -227,7 +265,7 @@ fn names(v: &Value) -> Vec<String> {
     }
 }
 
-fn list(items: &[String]) -> String {
+pub(crate) fn list(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [one] => one.clone(),

@@ -443,7 +443,7 @@ pub fn clause(text: &str) -> Option<Clause> {
     let [(from, to, when, leads)] = found.as_slice() else { return None };
     let (from, to, when, leads) = (*from, *to, *when, *leads);
     let rest = rest_of(&all, from, to, first, last);
-    let again = from > 0 && matches!(all[from - 1].plain.as_str(), "every" | "each" | "jeden" | "jede" | "jedes" | "last" | "first" | "second" | "third" | "other" | "letzten" | "ersten");
+    let again = from > 0 && matches!(all[from - 1].plain.as_str(), "every" | "each" | "jeden" | "jede" | "jedes" | "last" | "first" | "second" | "third" | "other" | "letzten" | "ersten" | "until" | "till" | "bis");
     if rest.is_empty() || clause_in(&rest) || again || other_day(&rest, leads) {
         return None;
     }
@@ -482,7 +482,7 @@ pub(crate) fn hourless(text: &str) -> Option<Value> {
     });
     static WEEKDAY: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:\w+day|\w+tag|mittwoch|sonnabend)\b"));
     static AROUND: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:hey |ok |okay )?jai[,\s]+|please |bitte )+|[\s,]+(?:please|bitte|jai|sir|thanks|thank you|danke)$|[\s.!]+$"));
-    if asking() || crate::brain::rewording() || crate::intents::only_asks(text) {
+    if asking() || crate::brain::rewording() || crate::intents::only_asks(text) || crate::reminders::straight(text).is_some() {
         return None;
     }
     // ("Am 31. Dezember": the dot is no sentence's end.)
@@ -589,16 +589,58 @@ pub fn span_secs(words: &str) -> Option<i64> {
     span_of(&words).map(|(secs, _)| secs)
 }
 
-/// When "until 6 pm", "till 18:30", "bis 18 Uhr" is, from `now`.
+/// When "until 6 pm", "till 18:30", "bis morgen um sechs" is, from `now`.
 pub fn until(words: &str, now: DateTime<Local>) -> Option<DateTime<Local>> {
-    let words = words.trim().to_lowercase();
-    let at = match ["until ", "till ", "til "].iter().find_map(|word| words.strip_prefix(word)) {
-        Some(rest) => format!("at {rest}"),
-        None => format!("um {}", words.strip_prefix("bis ")?),
+    // ("6 p.m." reaches it as "6 p m".)
+    let words = words.trim().to_lowercase().replace(" p m", " pm").replace(" a m", " am").replace(" at night", " tonight").replace(" nachts", " heute nacht");
+    let (at, rest) = match ["until ", "till ", "til "].iter().find_map(|word| words.strip_prefix(word)) {
+        Some(rest) => ("at", rest),
+        None => ("um", words.strip_prefix("bis ")?),
     };
     // ("18:30" reaches the fast path's phrase as "18 30".)
     static SPACED: LazyLock<Regex> = LazyLock::new(|| re(r"\b(\d{1,2}) (\d{2})\b"));
-    when_of(&SPACED.replace(&at, "$1:$2"))?.0.due(now)
+    let when = |words: &str| when_of(&SPACED.replace(words, "$1:$2"));
+    when(&format!("{at} {rest}")).or_else(|| when(rest))?.0.due(now)
+}
+
+/// "Turn on night light at sunset", "bis es dunkel wird": the sentence with the clock time that is
+/// at Sir's home, the next one. None: nothing of the sun is in it, or he doesn't know the home.
+pub(crate) fn by_the_sun(text: &str) -> Option<String> {
+    static SUN: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"(?i)\b(?P<en>at|until|till|before|by|when|once|as soon as) (?:the )?(?:(?P<set>sunset|sundown|dusk|nightfall)|(?P<rise>sunrise|dawn)|it(?:'?s| is| gets| turns)(?: getting)? (?:(?P<dark>dark)|light|bright)(?: outside)?|sun (?:is )?(?:(?P<down>sets|goes down|down)|rises|comes up|goes up|up))\b",
+            r"|\b(?P<de>bei|bis zum|bis|vor dem|bevor|wenn|sobald) (?:(?P<unter>sonnenuntergang|einbruch der dunkelheit)|sonnenaufgang|es (?:draußen )?(?:(?P<dunkel>dunkel)|hell) (?:wird|ist)|die sonne (?:(?P<geht>untergeht)|aufgeht))\b"
+        ))
+    });
+    // (Asked of nearly every sentence: most hold none of these words.)
+    let lower = text.to_lowercase();
+    if !["sun", "dark", "light", "bright", "dusk", "dawn", "night", "sonne", "dunkel", "hell"].iter().any(|word| lower.contains(word)) {
+        return None;
+    }
+    let c = SUN.captures(text)?;
+    // (A song may be called that: "play When the Sun Goes Down", "play Killed by Dawn", "put on From Dusk Till Dawn".)
+    static PLAYS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:please |can you |could you |jai,? )*(?:(play|queue|spiele?)|put on|leg)\b(?: from (?:dusk|dawn))?(.*)$"));
+    static ANYTHING: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:music|musik|songs?|something|etwas|playlist|radio|album|sounds?|noise|lieder)\b"));
+    if let Some(what) = PLAYS.captures(&text[..c.get(0)?.start()]) {
+        let by = c.name("en").or(c.name("de")).is_some_and(|word| ["by", "before", "vor dem", "bevor"].contains(&word.as_str().to_lowercase().as_str()));
+        if what[2].trim().is_empty() || by && what.get(1).is_some() && !ANYTHING.is_match(&what[2]) {
+            return None;
+        }
+    }
+    let falls = ["set", "dark", "down", "unter", "dunkel", "geht"].iter().any(|name| c.name(name).is_some());
+    let at = |day: chrono::NaiveDate| crate::location_engine::home_sun(day).or(cfg!(test).then_some((NaiveTime::from_hms_opt(7, 45, 0)?, NaiveTime::from_hms_opt(16, 30, 0)?))).map(|(up, down)| if falls { down } else { up });
+    let now = Local::now().naive_local();
+    let time = at(now.date()).filter(|time| *time > now.time()).or_else(|| at(now.date().succ_opt()?))?;
+    let word = match c.name("en").or(c.name("de"))?.as_str().to_lowercase().as_str() {
+        "until" | "till" => "until",
+        "before" => "before",
+        "bis" | "bis zum" => "bis",
+        "vor dem" | "bevor" => "vor",
+        "bei" | "wenn" | "sobald" => "um",
+        _ => "at",
+    };
+    let whole = c.get(0)?;
+    Some(format!("{}{word} {}{}", &text[..whole.start()], time.format("%H:%M"), &text[whole.end()..]))
 }
 
 /// Whether what is left of a sentence holds a time clause of its own.
@@ -674,6 +716,8 @@ fn is_known(what: &Value, rest: &str) -> bool {
     let known = |order: &str| {
         (it && IT.is_match(order))
             || crate::system_power::power_request(order).is_some()
+            || crate::kit_notes::reminded(order).is_some()
+            || crate::listening_lock::parse(order).is_some()
             || matches!(reading(order), Reading::Call(ref tool, _) if !matches!(tool.as_str(), TOOL | crate::situations::TOOL | "reminders"))
     };
     let clauses = crate::compound_planner::clauses(rest);
@@ -745,7 +789,7 @@ fn reading(text: &str) -> Reading {
 const TIME_IS_THEIRS: &[&str] = &[
     crate::finish_together::TOOL,
     "reminders", "create_calendar_event", "modify_or_delete_calendar_event", "set_smart_morning_alarm", "sleep_timer", "whenever_rule", "focus_mode", "create_or_update_widget", "set_auto_responder",
-    "manage_deep_research", "listening_lock", TOOL,
+    "manage_deep_research", TOOL,
 ];
 
 /// Arguments that hold a name: where a rule takes whatever words follow for the name of a
@@ -799,14 +843,28 @@ fn swallowed(tool: &str, args: &Value, clause: &[String]) -> bool {
 }
 
 /// Whether a sentence is understood as it stands, time and all. Not when nothing reads it,
-/// when the only rule that does took the clause's words for part of a name, or when it is
-/// read exactly as it would be without the clause (the clause went unheard).
+/// when the only rule that does took the clause's words for part of a name, or when the clause
+/// went unheard.
 fn understood_whole(text: &str, rest: &str, clause: &[String]) -> bool {
     match reading(text) {
         Reading::Nothing => false,
         Reading::Whole => true,
-        Reading::Call(tool, args) => TIME_IS_THEIRS.contains(&tool.as_str()) || !(swallowed(&tool, &args, clause) || reading(rest) == Reading::Call(tool, args)),
+        Reading::Call(tool, args) => TIME_IS_THEIRS.contains(&tool.as_str()) || !(swallowed(&tool, &args, clause) || unheard(rest, clause, &Reading::Call(tool, args))),
     }
+}
+
+/// Whether an order reads `so` without its time, or with any other as well: a rule that lets words
+/// pass took it ("dim the screen until six" was a step darker, and stayed it).
+fn unheard(rest: &str, clause: &[String], so: &Reading) -> bool {
+    let others = match clause.first().map_or("", String::as_str) {
+        "for" => ["for seven hours", "for nine hours"],
+        "für" => ["für sieben Stunden", "für neun Stunden"],
+        "until" | "till" | "til" => ["until seven", "until nine"],
+        "bis" => ["bis sieben", "bis neun"],
+        "um" | "heute" | "morgen" | "übermorgen" => ["um sieben", "um neun"],
+        _ => ["at seven", "at nine"],
+    };
+    reading(rest) == *so || others.iter().all(|other| reading(&format!("{rest} {other}")) == *so)
 }
 
 /// Whether this thread is in the middle of asking what a sentence is without this module
@@ -824,6 +882,14 @@ pub fn order(text: &str) -> Option<Value> {
     if asking() || crate::brain::rewording() {
         return None;
     }
+    let by_sun = by_the_sun(text);
+    let text = by_sun.as_deref().unwrap_or(text);
+    // ("Sei eine Stunde still", "stör mich bis sechs nicht": the end stands in the middle.)
+    static MIDDLE: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"(?i)^(?P<verb>(?:(?:jai|jay|bitte)[\s,]+)*(?:sei|bleib|sprich|störe? mich|lass mich))(?: bitte)? (?P<span>(?:für )?(?:eine|\d+|zwei|drei|vier|fünf|zehn|fünfzehn|zwanzig|dreißig)(?: halbe| viertel)? ?(?:stunden?|viertelstunde|minuten)|bis .+?)(?: lang)? (?P<rest>still|ruhig|leise|nicht|in ruhe)[\s.!]*$")
+    });
+    let turned = MIDDLE.captures(text).map(|c| format!("{} {} {}{}", &c["verb"], &c["rest"], if ["bis ", "für "].iter().any(|word| c["span"].to_lowercase().starts_with(word)) { "" } else { "für " }, &c["span"]));
+    let text = turned.as_deref().unwrap_or(text);
     if !cfg!(test) {
         if let Some((_, decided, _)) = lock(&DECIDED).iter().find(|(said, _, at)| said == text && at.elapsed() < Duration::from_secs(2)) {
             return decided.clone();
@@ -836,7 +902,7 @@ pub fn order(text: &str) -> Option<Value> {
     } else if let Some(found) = clause(text) {
         Some(decide(text, &found))
     } else {
-        span_clause(text).map(|found| decide_span(text, &found)).or_else(|| quiet_until(text).map(Some))
+        span_clause(text).or_else(|| until_clause(text)).map(|found| decide_span(text, &found))
     };
     ASKING.with(|asking| asking.set(false));
     let decided = decided?;
@@ -853,13 +919,23 @@ pub fn order(text: &str) -> Option<Value> {
 
 fn decide(text: &str, found: &Clause) -> Option<Value> {
     let rest = found.rest.as_str();
+    // ("At half past six I have an appointment and it takes 45 minutes. When is it over?")
+    if text.trim_end().rsplit_once(". ").is_some_and(|(_, last)| crate::intents::only_asks(last)) {
+        return None;
+    }
+    // ("Mute my mic, I have a meeting at six" is an order for this moment.)
+    if crate::listening_lock::for_now(text) {
+        return None;
+    }
     // A time in a personal update belongs to the speaker. "I'll be back in
     // half an hour" never asks for a media pause half an hour from now.
     let order = |tool: &str| !matches!(tool, TOOL | crate::situations::TOOL | crate::missing::TOOL);
     // A plain question never changes anything, what he only tells is no order ("I have a dentist
-    // appointment on Friday at three"), and the PC's power has its own dialogue, with
-    // its double check ("shut down my PC in ten minutes" is asked about now, as it always was).
-    if crate::intents::only_asks(text) || crate::compound_planner::clauses(text).iter().all(|(clause, _)| crate::intents::only_tells(clause)) || crate::system_power::power_request(text).is_some() || crate::system_power::power_request(rest).is_some() {
+    // appointment on Friday at three", "at six I have an appointment"), and the PC's power has its own
+    // dialogue, with its double check ("shut down my PC in ten minutes" is asked about now, as it always was).
+    static TURNED: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:habe?|haben|treffe|treffen) (?:ich|wir)\b"));
+    let tells = |said: &str| crate::compound_planner::clauses(said).iter().all(|(clause, _)| crate::intents::only_tells(clause) || TURNED.is_match(clause));
+    if crate::intents::only_asks(text) || tells(text) || tells(rest) || crate::system_power::power_request(text).is_some() || crate::system_power::power_request(rest).is_some() {
         return None;
     }
     let ctx = crate::intent_engine::ReflexContext::live();
@@ -881,8 +957,8 @@ fn decide(text: &str, found: &Clause) -> Option<Value> {
         }
         return Some(found.when.args(rest));
     }
-    // Without the clause it must be an order the fast path reads …
-    if !matches!(reading(rest), Reading::Call(ref tool, _) if order(tool)) {
+    // Without the clause it must be an order the fast path reads, or one for his ear …
+    if !matches!(reading(rest), Reading::Call(ref tool, _) if order(tool)) && crate::listening_lock::parse(rest).is_none() {
         return None;
     }
     // … and with it, nothing that is understood as it stands.
@@ -903,30 +979,44 @@ fn decide_span(text: &str, found: &Clause) -> Option<Value> {
     }
     let rest = if HUSH.is_match(found.rest.trim()) { "mute yourself" } else { found.rest.as_str() };
     let Reading::Call(tool, args) = reading(rest) else { return None };
-    if tool == TOOL || !crate::undo::has_way_back(&tool, &args) || rest == found.rest && understood_whole(text, rest, &found.words) {
+    let (first, words) = (found.words.first().map_or("", String::as_str), found.words.join(" "));
+    // ("Play Wait Until Tomorrow": what is played by its name ends by the clock.)
+    let named = tool == "control_music" && ["song_name", "artist_name", "album_name", "playlist_name"].iter().any(|key| args[*key].is_string());
+    let title = named && !matches!(first, "for" | "für") && until(&words, Local::now()).is_none();
+    if tool == TOOL || title || !crate::undo::has_way_back(&tool, &args) || rest == found.rest && understood_whole(text, rest, &found.words) {
         return None;
     }
     Some(json!({"action": "for", "order": rest, "for_s": secs}))
 }
 
 /// "Be quiet", "don't talk": his voice is off as long as he says ("for an hour", "until six").
-static HUSH: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:please |bitte )?(?:(?:be|stay|keep|remain) (?:quiet|silent)|shut up|(?:do not|don['’]?t) (?:talk|speak|say (?:anything|a word)|make (?:a|any) (?:sound|noise)s?)|stop (?:talking|speaking)|sei (?:still|leise|ruhig)|sprich nicht|sag nichts)[.!]?$"));
+static HUSH: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:please |bitte )?(?:(?:be|stay|keep|remain) (?:quiet|silent)|shut up|(?:do not|don['’]?t) wake me(?: up)?|weck mich nicht(?: auf)?|(?:do not|don['’]?t) (?:(?:talk|speak)(?: to me)?|say (?:anything|a word)|make (?:a|any) (?:sound|noise)s?)|stop (?:talking|speaking)|(?:sei|bleib) (?:still|leise|ruhig)|sprich nicht|sag nichts)[.!]?$"));
 
-/// "Be quiet until six", "don't talk until tomorrow", "do not disturb until eight".
-fn quiet_until(text: &str) -> Option<Value> {
-    static UNTIL: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:jai[\s,]+)?(?P<hush>.+?)\s+(?:until|till|bis)\s+(?P<end>.+?)[\s.!]*$"));
-    let c = UNTIL.captures(text.trim())?;
-    let order = match c["hush"].trim() {
-        hush if HUSH.is_match(hush) => "mute yourself",
-        rest if reading(rest) == Reading::Call(crate::pc_settings::TOOL.to_string(), json!({"action": "set", "id": "do_not_disturb", "value": "on"})) => rest,
-        _ => return None,
-    };
-    let now = chrono::Local::now().naive_local();
-    let (end, timed) = crate::pim::parse_datetime(&crate::listening_lock::hours_in_figures(&format!("at {}", &c["end"])), now)?;
-    // ("Until tomorrow": till seven in the morning. "Until five", said at six: the next five.)
-    let hours: &[i64] = if !timed { &[7] } else if c["end"].contains("morning") { &[0, 24] } else { &[0, 12, 24] };
-    let secs = hours.iter().map(|hours| (end - now).num_seconds() + hours * 3600).find(|secs| *secs > 60)?;
-    (secs <= 36 * 3600).then(|| json!({"action": "for", "order": order, "for_s": secs}))
+/// "Be quiet until six", "turn on night light until tomorrow", "stelle Discord bis acht stumm": an
+/// order and how long it is till its end.
+fn until_clause(text: &str) -> Option<Clause> {
+    static UNTIL: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"(?i)^(?:(?:jai|please|bitte)[\s,]+)*(?P<order>.+?),?\s+(?P<words>(?:until|till|bis)\s+(?P<end>.+?))",
+            r"(?P<last>\s+(?:aus|an|zu|ab|ein|weg|leiser|lauter|runter|stumm))?(?:,?\s+(?:please|bitte))?[\s.!?]*$"
+        ))
+    });
+    // ("From five until six" is a span of the calendar's.)
+    static FROM: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:from|von|vom|ab)(?:\s+\S+){1,3}$"));
+    let c = UNTIL.captures(text.trim()).filter(|c| !FROM.is_match(&c["order"]))?;
+    let now = Local::now();
+    let ends = until(&c["words"], now).or_else(|| {
+        // ("Until I'm done with these 2 emails" is no time.)
+        let at = crate::listening_lock::hours_in_figures(&format!("at {}", &c["end"]));
+        let (end, timed) = crate::pim::parse_datetime(&at, now.naive_local()).filter(|_| at.split_whitespace().all(crate::integration_router::when_word))?;
+        // ("Until tomorrow": till seven in the morning.)
+        let end = Local.from_local_datetime(&(end + Span::hours(if timed { 0 } else { 7 }))).earliest()?;
+        [end, end + Span::days(1)].into_iter().find(|end| *end > now)
+    })?;
+    // (Rounded up: at 18:00, not at 17:59.)
+    let secs = ((ends - now).num_milliseconds() + 999) / 1000;
+    let rest = format!("{}{}", &c["order"], c.name("last").map_or("", |last| last.as_str()));
+    (60 < secs && secs <= 36 * 3600).then(|| Clause { when: When::In(secs), rest, words: crate::ear::words(&c["words"]), leads: false })
 }
 
 /// What a sentence asks of the orders that wait, as the arguments of `scheduled_order`: one
@@ -1337,18 +1427,18 @@ async fn hold(ctx: &crate::tools::ToolContext, args: &Value) -> Result<String, S
     let ends = Local::now() + Span::seconds(secs);
     let by_itself = cfg!(target_os = "linux") && setting && call["id"] == "do_not_disturb" && call["value"] == "on";
     let call = if by_itself { json!({"action": "set", "id": "do_not_disturb", "value": ends.format("%Y,%-m,%-d,%-H,%-M,%-S").to_string(), "raw": true}) } else { call };
-    let before = ctx.snapshot();
+    let (before, since) = (ctx.snapshot(), std::time::Instant::now());
     let outcome = Box::pin(ctx.execute(&tool, &call)).await;
     if !outcome.success {
         return Err(outcome.output.trim_start_matches("Error: ").to_string());
     }
     if by_itself {
         crate::undo::keep(crate::undo::Step { done: "the notifications are back", interface: None, made: None, windows: Vec::new(), widgets: Vec::new(), calls: vec![(crate::pc_settings::TOOL, json!({"action": "set", "id": "do_not_disturb", "value": "off"}))] });
-        return Ok(say(format!("Do not disturb is on until {}.", clock(ends, Local::now())), format!("For {}, Sir.", span_words(secs))));
+        return Ok(say(format!("Do not disturb is on until {}.", clock(ends, Local::now())), lasting(secs, ends, Local::now())));
     }
     let after = ctx.snapshot();
-    // (A setting of the desktop keeps its own step back.)
-    let back = crate::undo::way_back(&tool, &outcome.args, &outcome.output, &before, &after).or_else(|| setting.then(crate::undo::take).flatten());
+    // (Some keep their own step back, where they changed something: a setting of the desktop, his watching.)
+    let back = crate::undo::way_back(&tool, &outcome.args, &outcome.output, &before, &after).or_else(|| crate::undo::take_within(since.elapsed()));
     let Some(mut step) = back else { return Ok(outcome.output) };
     // (The mixer's own undo takes back its latest change, whatever it is by then: these levels.)
     for (tool, args) in &mut step.calls {
@@ -1485,7 +1575,12 @@ fn keep_back(order: &str, secs: i64, step: crate::undo::Step, made: crate::inter
     });
     tracing::info!("[LATER] '{order}' lasts until {}", due.format("%Y-%m-%d %H:%M:%S"));
     show_again();
-    Ok(say(format!("{done}\nUntil {}: then it is as it was.", clock(due, now)), format!("For {}, Sir.", span_words(secs))))
+    Ok(say(format!("{done}\nUntil {}: then it is as it was.", clock(due, now)), lasting(secs, due, now)))
+}
+
+/// "For one hour, Sir.", or for an order that was given its end: "Until 18:00, Sir."
+fn lasting(secs: i64, due: DateTime<Local>, now: DateTime<Local>) -> String {
+    if secs % 60 == 0 || secs < 600 { format!("For {}, Sir.", span_words(secs)) } else { format!("Until {}, Sir.", clock(due, now)) }
 }
 
 /// "Undo that" right after an order carried out for a while: its way back now, and its end no
@@ -1617,6 +1712,39 @@ pub(crate) fn forget_all() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_sun_tells_the_time_too() {
+        let order = |said: &str| super::order(said).map(|a| (a["action"].as_str().unwrap_or("").to_string(), a["order"].as_str().unwrap_or("").to_string(), a["at"].as_str().unwrap_or("").to_string()));
+        for (said, what, at) in [
+            ("Turn on night light at sunset.", "Turn on night light", "16:30"),
+            ("Turn on night light when it gets dark.", "Turn on night light", "16:30"),
+            ("Turn off night light at sunrise.", "Turn off night light", "07:45"),
+            ("Schalte bei Sonnenuntergang das Nachtlicht ein.", "Schalte das Nachtlicht ein", "16:30"),
+        ] {
+            assert_eq!(order(said), Some(("set".to_string(), what.to_string(), at.to_string())), "{said}");
+        }
+        assert_eq!(order("Do not disturb until sunset.").map(|a| a.0), Some("for".to_string()));
+        // The German end in the middle, and the night's hours.
+        for (said, what, secs) in [("Sei eine Stunde still.", "mute yourself", 3600), ("Sei fünf Minuten still", "mute yourself", 300), ("Lass mich eine halbe Stunde lang in Ruhe.", "Lass mich in Ruhe", 1800), ("Stör mich fünfzehn Minuten nicht", "Stör mich nicht", 900)] {
+            assert_eq!(super::order(said).map(|a| (a["order"].as_str().unwrap_or("").to_string(), a["for_s"].as_i64())), Some((what.to_string(), Some(secs))), "{said}");
+        }
+        for (words, hour) in [("until ten at night", 22), ("bis elf uhr nachts", 23)] {
+            assert_eq!(super::until(words, Local::now()).map(|end| chrono::Timelike::hour(&end)), Some(hour), "{words}");
+        }
+        // What stands behind its time may be told, not ordered; the full stop of "p.m." ends no sentence.
+        for told in ["At six I have an appointment.", "Um sechs habe ich einen Termin.", "At half past six I have an appointment and it takes 45 minutes. When is it over?"] {
+            assert_eq!(super::order(told), None, "{told}");
+        }
+        assert_eq!(order("Can you pause the music at 5 p.m. today?").map(|a| (a.0, a.1)), Some(("set".to_string(), "Can you pause the music".to_string())));
+        for other in ["When is sunset?", "Show me pictures of a sunset at the sea.", "Is it dark outside?", "Play Sunrise Avenue.", "Turn the light on when I come home.", "Play When the Sun Goes Down.", "Play Killed by Dawn.", "Play Before Sunset.", "Put on From Dusk Till Dawn."] {
+            assert_eq!(super::by_the_sun(other), None, "{other}");
+        }
+        for music in ["Play some music at sunset.", "Play music when the sun goes down.", "Play Metallica at sunset.", "Put on the night light when it gets dark.", "Play something calm before sunset."] {
+            assert!(super::by_the_sun(music).is_some_and(|said| said.ends_with("16:30.")), "{music}");
+        }
+        assert_eq!(super::by_the_sun("Spiele Jazz, bis es dunkel wird.").as_deref(), Some("Spiele Jazz, bis 16:30."));
+    }
+
     use super::*;
     use chrono::Timelike;
 
@@ -1805,6 +1933,10 @@ mod tests {
 
     #[test]
     fn an_order_is_put_off_when_it_is_one_without_its_time_and_none_with_it() {
+        // What his ear is told waits for its time as well.
+        for (said, order) in [("Mute my mic at eight", "Mute my mic"), ("In ten minutes, mute my mic", "mute my mic"), ("Turn on the microphone at six", "Turn on the microphone"), ("Mach um acht das Mikro aus", "Mach das Mikro aus")] {
+            assert_eq!(super::order(said).unwrap_or_default()["order"], order, "{said}");
+        }
         let _dock = crate::hud_dock::test_lock();
         let _kit = crate::kit::test_lock();
         forget_all();
@@ -2127,6 +2259,8 @@ mod tests {
         assert_eq!((span_secs("two hours"), span_secs("für 90 Minuten"), span_secs("a while")), (Some(7200), Some(5400), None));
         let now = at(14, 0);
         assert_eq!((until("until 6 pm", now), until("bis 18:30", now), until("till half past six", now), until("whenever", now)), (Some(at(18, 0)), Some(at(18, 30)), Some(at(18, 30)), None));
+        assert_eq!((until("until tomorrow at six", now), until("bis morgen um 8", now), until("until it sleeps", now)), (Some(at(6, 0) + Span::days(1)), Some(at(8, 0) + Span::days(1)), None));
+        assert_eq!((lasting(3600, at(15, 0), now), lasting(14_399, at(18, 0), now)), ("For one hour, Sir.".to_string(), "Until 18:00, Sir.".to_string()));
     }
 
     /// On the whole fast path an order for a while lands here; one that reads its own span (or
@@ -2155,6 +2289,33 @@ mod tests {
         }
         for (said, order) in [("Jay, do not disturb until six.", "do not disturb"), ("turn off notifications until tomorrow", "turn off notifications")] {
             assert!(held(said).is_some_and(|(kept, secs)| kept == order && (60..=36 * 3600).contains(&secs)), "{said}: {:?}", held(said));
+        }
+        // Whatever can be taken back has an end by the clock, and what is played does.
+        for (said, order) in [
+            ("Turn on night light until six.", "turn on night light"),
+            ("Turn on night light until tomorrow at six.", "turn on night light"),
+            ("Turn on night light until tomorrow.", "turn on night light"),
+            ("Make the HUD red until midnight", "make the hud red"),
+            ("Dim the screen until six.", "dim the screen"),
+            ("Dim the screen for an hour", "dim the screen"),
+            ("Stelle Discord bis sechs stumm", "stelle discord stumm"),
+            ("Play music until 6 pm.", "play music"),
+            ("Play some jazz until six.", "play some jazz"),
+            ("Play some jazz for an hour.", "play some jazz"),
+            ("Play jazz until it gets dark.", "play jazz"),
+            ("Play music until 6 p.m.", "play music"),
+            ("Pause the music until tomorrow", "pause the music"),
+            ("Close Discord until six.", "close discord"),
+            ("Don't wake me for an hour.", "mute yourself"),
+            ("Don't bother me until six.", "don't bother me"),
+            ("Stop watching me for an hour", "stop watching me"),
+            ("Use the small model for an hour", "use the small model"),
+            ("Show the clock until ten", "show the clock"),
+        ] {
+            assert!(held(said).is_some_and(|(kept, secs)| kept == order && (60..=36 * 3600).contains(&secs)), "{said}: {:?}", held(said));
+        }
+        for said in ["Play Wait Until Tomorrow", "Play Until It Sleeps", "Keep the PC awake until ten", "Mute the microphone until six", "Add training from 5 until 6 pm to my calendar", "I'm working until six.", "Is the shop open until six?", "Pause the music until I'm done with these 2 emails", "Show the clock until ten and mute Discord", "Open Discord until six"] {
+            assert_eq!(held(said), None, "{said}");
         }
         for said in ["Jay, be quiet until I ask you.", "mute for ten minutes", "Keep the PC awake for two hours", "set a timer for ten minutes", "stop the music in 20 minutes", "search for an hour glass", "what is the weather for the next hour"] {
             assert_eq!(held(said), None, "{said}");

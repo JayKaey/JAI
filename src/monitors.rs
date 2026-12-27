@@ -167,6 +167,11 @@ pub fn resolve(target: &Value, current: Option<usize>, monitors: &[Monitor]) -> 
         "primary" | "main" | "haupt" | "hauptbildschirm" | "primären" | "primary one" => monitors.iter().find(|m| m.primary).map(|m| m.index).or(Some(1)),
         "left" | "left one" | "linken" | "linke" | "links" => by_x(true),
         "right" | "right one" | "rechten" | "rechte" | "rechts" => by_x(false),
+        "middle" | "middle one" if count % 2 == 1 => {
+            let mut sorted: Vec<&Monitor> = monitors.iter().collect();
+            sorted.sort_by_key(|m| m.rect[0]);
+            Some(sorted[count / 2].index)
+        }
         // ("The other one" is no monitor 1 for its "one".)
         "next" | "other" | "another" | "next one" | "other one" | "another one" | "anderen" | "andere" | "nächsten" | "naechsten" => {
             let cur = current.unwrap_or(1);
@@ -212,6 +217,35 @@ pub fn virtual_bounds(monitors: &[Monitor]) -> Option<[i32; 4]> {
 /// Which monitor a point is on (1-based), if any.
 pub fn monitor_at(monitors: &[Monitor], x: i32, y: i32) -> Option<usize> {
     monitors.iter().find(|m| m.contains(x, y)).map(|m| m.index)
+}
+
+/// "Move everything to the left monitor": every window goes there. `with` ("swap the left and the
+/// right monitor"): the windows of the two change places; "any" are the only two there are.
+pub async fn move_everything(monitor: Value, with: Option<Value>) -> Result<String, String> {
+    let monitors = list();
+    let here = crate::wallpaper::monitor_in_use(&monitors).map(|m| m.index);
+    let find = |named: &Value| resolve(named, here, &monitors).ok_or_else(|| format!("There is no monitor '{}'; Sir has {} monitor(s).", monitor_label(named), monitors.len()));
+    let (one, other) = match &with {
+        None => (find(&monitor)?, None),
+        Some(any) if any == "any" => match monitors.len() {
+            0 | 1 => return Err("There is only one monitor.".to_string()),
+            2 => (1, Some(2)),
+            _ => return crate::missing::run(&json!({ "question": "Which two, Sir?", "orders": ["swap monitors {}"], "tool": "move_window_to_monitor" })),
+        },
+        Some(other) => (find(&monitor)?, Some(find(other)?)),
+    };
+    let to = move |on: usize| match other {
+        None => Some(one),
+        Some(other) if on == one => Some(other),
+        Some(other) => (on == other).then_some(one),
+    };
+    let n = crate::aside::resettle(monitors, to).await?;
+    Ok(match other {
+        Some(_) if n == 0 => "Nothing stands on those two monitors.".to_string(),
+        Some(other) => format!("Monitor {one} and Monitor {other} have changed places."),
+        None if n == 0 => format!("Everything is already on Monitor {one}."),
+        None => format!("{n} window{} moved to Monitor {one}.", if n == 1 { "" } else { "s" }),
+    })
 }
 
 /// Moves the top window of an application (named, or the one Sir is working in) to a monitor.
@@ -319,10 +353,11 @@ fn short(title: &str) -> String {
 pub fn tool_definition() -> Value {
     json!({"type": "function", "function": {
         "name": "move_window_to_monitor",
-        "description": "Move any application window (Discord, Spotify, Sonora, Chrome, VS Code, a game …) or one of YOUR windows (an id/title from the live context, e.g. pc_stats, drive_space) to another monitor. app_or_window_name \"it\"/\"that\" = the app or JAI window just discussed; \"yourself\" = your HUD. target_monitor: 1, 2, 3, \"left\", \"right\", \"primary\", \"next\".",
+        "description": "Move any application window (Discord, Spotify, Sonora, Chrome, VS Code, a game …) or one of YOUR windows (an id/title from the live context, e.g. pc_stats, drive_space) to another monitor. app_or_window_name \"it\"/\"that\" = the app or JAI window just discussed; \"yourself\" = your HUD; \"everything\" = all windows. target_monitor: 1, 2, 3, \"left\", \"right\", \"primary\", \"next\". swap_with: another monitor whose windows come here in return (\"swap my monitors\").",
         "parameters": {"type": "object", "properties": {
             "app_or_window_name": {"type": "string"},
-            "target_monitor": {"type": "string", "description": "1, 2, 3, left, right, primary, next or here"}
+            "target_monitor": {"type": "string", "description": "1, 2, 3, left, middle, right, primary, next or here"},
+            "swap_with": {"type": "string", "description": "the other monitor, to swap the two"}
         }, "required": ["app_or_window_name", "target_monitor"]}
     }})
 }
@@ -349,6 +384,7 @@ mod tests {
         assert_eq!(resolve(&json!("my second monitor"), None, &m), Some(2));
         assert_eq!(resolve(&json!("left"), None, &m), Some(2));
         assert_eq!(resolve(&json!("right"), None, &m), Some(3));
+        assert_eq!((resolve(&json!("middle"), None, &m), resolve(&json!("middle"), None, &m[..2])), (Some(1), None));
         assert_eq!(resolve(&json!("primary"), Some(3), &m), Some(1));
         assert_eq!(resolve(&json!("next"), Some(3), &m), Some(1));
         assert_eq!(resolve(&json!("next"), Some(1), &m), Some(2));

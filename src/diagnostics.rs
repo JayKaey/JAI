@@ -132,6 +132,10 @@ pub fn processes_beside(skip: impl Fn(u32) -> bool) -> Vec<ProcessUsage> {
             let told = String::from_utf8_lossy(&std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default()).to_lowercase();
             name = if told.contains("gradledaemon") { "Gradle" } else if told.contains("minecraft") { "Minecraft" } else { "Java" }.to_string();
         }
+        // (His own language engine is himself: "Llama-server is the culprit", 2026-12-27.)
+        if name == "llama-server" && p.parent().is_some_and(|parent| parent.as_u32() == std::process::id()) {
+            name = "jai".to_string();
+        }
         if name.is_empty() || skip(pid.as_u32()) || matches!(name.to_lowercase().as_str(), "system idle process" | "idle" | "system" | "registry" | "memory compression") {
             continue;
         }
@@ -179,23 +183,25 @@ pub fn spoken_processes(list: &[ProcessUsage]) -> String {
     let list: Vec<ProcessUsage> = list.iter().map(|p| ProcessUsage { name: crate::apps::display_name(&p.name), ..p.clone() }).collect();
     let top_cpu = list.iter().max_by(|a, b| a.cpu_pct.total_cmp(&b.cpu_pct));
     let top_mem = list.iter().max_by(|a, b| a.memory_mb.total_cmp(&b.memory_mb));
+    // (He speaks of himself as "I".)
+    let who = |p: &ProcessUsage, does: &str, i: &str| if crate::tools::names_jai(&p.name) { format!("I {i}") } else { format!("{} {does}", p.name) };
     match (top_cpu, top_mem) {
         (Some(c), Some(m)) if c.cpu_pct < 5.0 => format!(
-            "Nothing is straining the processor, Sir. {} holds the most memory, at {:.1} gigabytes.",
-            m.name,
+            "Nothing is straining the processor, Sir. {} the most memory, at {:.1} gigabytes.",
+            who(m, "holds", "hold"),
             m.memory_mb / 1024.0
         ),
         (Some(c), Some(m)) if c.name == m.name => format!(
-            "{} is the culprit, Sir: {:.0} percent of the processor and {:.1} gigabytes of memory.",
-            c.name,
+            "{} the culprit, Sir: {:.0} percent of the processor and {:.1} gigabytes of memory.",
+            who(c, "is", "am"),
             c.cpu_pct,
             m.memory_mb / 1024.0
         ),
         (Some(c), Some(m)) => format!(
-            "{} is using the most processor time at {:.0} percent, and {} the most memory at {:.1} gigabytes, Sir.",
-            c.name,
+            "{} using the most processor time at {:.0} percent, and {} the most memory at {:.1} gigabytes, Sir.",
+            who(c, "is", "am"),
             c.cpu_pct,
-            m.name,
+            who(m, "holds", "hold"),
             m.memory_mb / 1024.0
         ),
         _ => "I couldn't read the process list, Sir.".into(),
@@ -354,6 +360,9 @@ mod tests {
             ProcessUsage { name: "code".into(), cpu_pct: 4.0, memory_mb: 900.0, count: 6 },
         ];
         assert_eq!(spoken_processes(&list), "Google Chrome is the culprit, Sir: 23 percent of the processor and 3.1 gigabytes of memory.");
+        let own = [ProcessUsage { name: "jai".into(), cpu_pct: 26., memory_mb: 2253., count: 2 }, ProcessUsage { name: "firefox".into(), cpu_pct: 3., memory_mb: 900., count: 9 }];
+        assert_eq!(spoken_processes(&own), "I am the culprit, Sir: 26 percent of the processor and 2.2 gigabytes of memory.");
+        assert_eq!(spoken_from_report(&processes_report(&own, 3)), spoken_processes(&own));
         assert!(processes_report(&list, 3).starts_with("Top CPU: chrome (23.0% CPU, 3200 MB, 18 processes)"));
         assert_eq!(spoken_from_report(&processes_report(&list, 3)), spoken_processes(&list));
         assert!(!top_processes().is_empty(), "this machine runs processes");

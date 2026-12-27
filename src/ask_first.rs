@@ -424,7 +424,7 @@ pub fn weighty(tool: &str, args: &Value) -> bool {
         crate::hud_board::TOOL, crate::light_talk::TOOL, crate::room_camera::TOOL, crate::smart_home::TOOL,
     ];
     let action = args["action"].as_str().unwrap_or("").to_lowercase().replace([' ', '-'], "_");
-    let light = LIGHT.contains(&tool) || crate::tools::only_looks(tool, args) || crate::undo::has_way_back(tool, args);
+    let light = LIGHT.contains(&tool) || crate::tools::only_looks(tool, args) || crate::undo::has_way_back(tool, args) && tool != "close_application";
     // (`confirmed`: what is asked about because it is for good.)
     !light || args["confirmed"] == true || deletes(tool, &action) || risk_line(tool, args).is_some() || (tool, action.as_str()) == (crate::room_camera::TOOL, "share")
 }

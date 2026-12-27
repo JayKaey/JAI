@@ -316,7 +316,7 @@ pub fn beside_the_power(text: &str) -> Option<String> {
 
 /// Verbs that hold for what comes after the "and" as well: "open Discord and Spotify", "put
 /// Discord on the left and Firefox on the right".
-const CARRIED: &[&str] = &["open", "launch", "start", "close", "quit", "kill", "put", "move", "snap", "send", "öffne", "starte", "schließ", "schließe", "beende", "schieb", "schiebe"];
+const CARRIED: &[&str] = &["open", "launch", "start", "close", "quit", "kill", "put", "move", "throw", "bring", "snap", "send", "öffne", "starte", "schließ", "schließe", "beende", "schieb", "schiebe", "verschieb", "verschiebe", "bewege"];
 
 /// Whether `clause`, read with the verb of the one before it, is an order of its own: a program
 /// he knows, a view of his, or a window's place.
@@ -326,6 +326,7 @@ fn carried(verb: &str, clause: &str, found: &Resolved) -> bool {
         Resolved::Call("open_application" | "close_application", _) => intents::known_app(what.trim_start_matches("the ").trim_start_matches("my ")),
         Resolved::Call("open_jai_view" | "hud_board", _) => what.split_whitespace().count() <= 4,
         Resolved::Call("window_management", args) => args["target_window"].is_string(),
+        Resolved::Call("move_window_to_monitor", args) => args["app_or_window_name"].as_str().is_some_and(intents::known_app),
         _ => false,
     }
 }
@@ -368,7 +369,11 @@ fn resolved(parts: Vec<(String, bool)>, ctx: &ReflexContext) -> Option<Plan> {
             _ => match resolve(&clause, ctx) {
                 Some(found) => found,
                 None => {
-                    let with_verb = format!("{verb} {clause}");
+                    // ("The browser on the left monitor and Discord on the right one": the right monitor.)
+                    static ONE: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"(?i)\b((?:on|to|onto|auf) (?:the|my|den|dem) [a-zäöü]+)(?: one)?[.!]?$"));
+                    let monitor = plan.calls.last().is_some_and(|last| last.tool == "move_window_to_monitor");
+                    let said = if monitor { ONE.replace(&clause, "$1 monitor") } else { clause.as_str().into() };
+                    let with_verb = format!("{verb} {said}");
                     match resolve(&with_verb, ctx).filter(|found| carried(&verb, &with_verb, found)) {
                         Some(found) => {
                             clause = with_verb;

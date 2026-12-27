@@ -210,6 +210,16 @@ pub fn is_called(name: &str) -> bool {
     INDEX.read().unwrap_or_else(|e| e.into_inner()).entries.iter().any(|e| e.kind != EntryKind::PathBin && e.keys.contains(&query))
 }
 
+/// A program's name as its own menu entry writes it ("kwrite" is KWrite).
+pub fn spelt(name: &str) -> Option<String> {
+    spelt_in(&INDEX.read().unwrap_or_else(|e| e.into_inner()).entries, &normalize(name))
+}
+
+fn spelt_in(entries: &[AppEntry], query: &str) -> Option<String> {
+    let entry = entries.iter().find(|e| e.kind != EntryKind::PathBin && e.keys.first().is_some_and(|key| key == query))?;
+    entry.name.contains(char::is_uppercase).then(|| entry.name.clone())
+}
+
 /// Not every program on Linux's PATH: "cat", "date" or "sort" is no app name Sir says (CI,
 /// 2026-11-26: "make me a drawing of a cat" was no picture on Linux).
 fn known_in(entries: &[AppEntry], name: &str) -> bool {

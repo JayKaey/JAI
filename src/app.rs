@@ -1762,7 +1762,12 @@ impl Jai {
         for (i, step) in steps.iter().enumerate() {
             info!("[MACRO] '{name}' step {}/{}: {step}", i + 1, steps.len());
             self.emit(HudEvent::Transcript { text: step.clone(), language: "macro".into(), source: format!("macro {name}"), wake_word: None, stt_ms: 0, audio_ms: 0 });
-            self.dispatch(step.clone(), Instant::now(), 0, source, None, quiet && !crate::protocols::wants_an_answer(step));
+            // (Said as it is: "remind me to lock the PC" locks nothing.)
+            if let Some(line) = crate::kit_notes::reminded(step) {
+                self.speak_standalone(&line, false, Trigger::Alert);
+            } else {
+                self.dispatch(step.clone(), Instant::now(), 0, source, None, quiet && !crate::protocols::wants_an_answer(step));
+            }
             self.wait_idle(Duration::from_secs(90)).await;
         }
         info!("[MACRO] '{name}' finished");
@@ -1791,7 +1796,10 @@ impl Jai {
         }
         let source = *self.inner.last_source.lock().unwrap_or_else(|e| e.into_inner());
         self.emit(HudEvent::Transcript { text: order.clone(), language: "later".into(), source: "planned".into(), wake_word: None, stt_ms: 0, audio_ms: 0 });
-        self.dispatch_turn(order, Instant::now(), 0, source);
+        match crate::kit_notes::reminded(&order) {
+            Some(line) => self.speak_standalone(&line, false, Trigger::Alert),
+            None => self.dispatch_turn(order, Instant::now(), 0, source),
+        }
         self.wait_idle(Duration::from_secs(90)).await;
     }
 

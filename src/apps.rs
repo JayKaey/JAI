@@ -372,6 +372,9 @@ pub fn display_name(name: &str) -> String {
     if let Some(spec) = find_spec(name) {
         return spec.display.to_string();
     }
+    if let Some(name) = crate::appindex::spelt(name) {
+        return name;
+    }
     normalize(name)
         .split_whitespace()
         .map(|w| {

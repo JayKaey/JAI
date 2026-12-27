@@ -4,8 +4,8 @@
 //! The layouts are plain geometry on the monitor's work area (the taskbar stays free): columns,
 //! rows, a grid, or one main window with the others stacked beside it. Only ordinary program
 //! windows that are open on that monitor are moved — never a minimised one, never JAI's own
-//! HUD — front-most first, at most nine. A maximised window is restored first so that it takes
-//! its cell.
+//! HUD — front-most first, at most nine. Programs Sir names are fetched from wherever they
+//! stand. A maximised window is restored first so that it takes its cell.
 
 use crate::features::{spoken, str_arg};
 use crate::monitors::Monitor;
@@ -113,23 +113,38 @@ pub struct Candidate {
     pub own: bool,
 }
 
-/// The windows to tile on the monitor `[left, top, right, bottom]`: open there (by their
-/// centre), not minimised, not JAI's own, front-most first, at most `MAX_WINDOWS`. With
-/// `only`, just the programs whose name or title carries one of those words.
-pub fn pick(windows: &[Candidate], monitor: [i32; 4], only: &[String]) -> Vec<Candidate> {
-    let wanted = |c: &Candidate| only.is_empty() || only.iter().any(|w| !w.trim().is_empty() && (c.process.to_lowercase().contains(&w.to_lowercase()) || c.title.to_lowercase().contains(&w.to_lowercase())));
-    windows
-        .iter()
-        .filter(|c| !c.minimised && !c.own && c.rect[2] > 0 && c.rect[3] > 0)
-        .filter(|c| {
-            let (cx, cy) = (c.rect[0] + c.rect[2] / 2, c.rect[1] + c.rect[3] / 2);
-            // A maximised window hangs a few pixels over its monitor; its centre does not.
-            cx >= monitor[0] && cx < monitor[2] && cy >= monitor[1] && cy < monitor[3]
-        })
-        .filter(|c| wanted(c))
-        .take(MAX_WINDOWS)
-        .cloned()
-        .collect()
+/// Whether a window stands on the monitor `[left, top, right, bottom]`, by its centre. (A
+/// maximised one hangs a few pixels over its monitor; its centre does not.)
+fn stands_on(c: &Candidate, monitor: [i32; 4]) -> bool {
+    let (cx, cy) = (c.rect[0] + c.rect[2] / 2, c.rect[1] + c.rect[3] / 2);
+    cx >= monitor[0] && cx < monitor[2] && cy >= monitor[1] && cy < monitor[3]
+}
+
+/// The windows to tile on a monitor: open there, not minimised, not JAI's own, front-most first,
+/// at most `MAX_WINDOWS`.
+pub fn pick(windows: &[Candidate], monitor: [i32; 4]) -> Vec<Candidate> {
+    windows.iter().filter(|c| !c.minimised && !c.own && c.rect[2] > 0 && c.rect[3] > 0 && stands_on(c, monitor)).take(MAX_WINDOWS).cloned().collect()
+}
+
+/// The windows to lay out, and on which monitor. The programs `args` names come from wherever they
+/// stand to where the first of them is ("put Discord next to the browser"; `find`: a program's
+/// windows among `windows`), one of each, or all of the only one named.
+fn chosen(args: &Value, windows: &[Candidate], front: Option<[i32; 4]>, monitors: &[Monitor], find: impl Fn(&str) -> Vec<isize>) -> Result<(Vec<Candidate>, Monitor), String> {
+    let names = only(args);
+    if names.is_empty() {
+        let monitor = monitor_for(args, front, monitors)?;
+        return Ok((pick(windows, monitor.rect), monitor));
+    }
+    let open = |name: &String| {
+        let of_it: Vec<Candidate> = find(name).into_iter().filter_map(|id| windows.iter().find(|c| c.hwnd == id).cloned()).collect();
+        let first = of_it.first().cloned().ok_or_else(|| format!("I see no window of {} here, Sir.", crate::apps::display_name(name)))?;
+        let shown: Vec<Candidate> = of_it.into_iter().filter(|c| !c.minimised).collect();
+        Ok::<_, String>(if names.len() == 1 && shown.len() > 1 { shown } else { vec![first] })
+    };
+    let mut named = names.iter().map(open).collect::<Result<Vec<_>, _>>()?.concat();
+    named.truncate(MAX_WINDOWS);
+    let place = named.iter().find(|c| !c.minimised).map(|c| c.rect).or(front);
+    Ok((named, monitor_for(args, place, monitors)?))
 }
 
 pub fn tool_definition() -> Value {
@@ -157,7 +172,8 @@ fn monitor_for(args: &Value, front: Option<[i32; 4]>, monitors: &[Monitor]) -> R
 
 /// The programs `args` names, when it names some.
 fn only(args: &Value) -> Vec<String> {
-    args["apps"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default()
+    let named = |name: &&str| !name.trim().is_empty() && !crate::windows_by_word::means_everything(name);
+    args["apps"].as_array().map(|a| a.iter().filter_map(Value::as_str).filter(named).map(String::from).collect()).unwrap_or_default()
 }
 
 /// What the tool says it did.
@@ -165,7 +181,11 @@ fn said(moved: &[String], layout: Layout, monitor: usize) -> String {
     if moved.is_empty() {
         return spoken(format!("No windows to tile on monitor {monitor}."), format!("There's nothing open to tile on monitor {monitor}, Sir."));
     }
-    spoken(format!("Tiled {} window(s) {} on monitor {monitor}: {}", moved.len(), layout.label(), moved.join(", ")), "")
+    let told = match moved {
+        [one] => format!("{one} has monitor {monitor} to itself."),
+        _ => format!("{} stand {} on monitor {monitor}.", crate::close_apps::list(moved), layout.label()),
+    };
+    spoken(told, "")
 }
 
 /// KDE's own quick tiles (halves and quarters, as KWin's shortcuts name them) for the first
@@ -184,6 +204,26 @@ fn quick_tiles(layout: Layout, n: usize) -> &'static [&'static str] {
     }
 }
 
+/// Where a quick tile of that name lies on a monitor `[left, top, right, bottom]`.
+#[cfg_attr(windows, allow(dead_code))]
+fn tile_place(tile: &str, [left, top, right, bottom]: [i32; 4]) -> [i32; 4] {
+    let has = |side: &str| tile.contains(side);
+    let (half_w, half_h) = ((right - left) / 2, (bottom - top) / 2);
+    [
+        if has("Right") { left + half_w } else { left },
+        if has("Bottom") { top + half_h } else { top },
+        if has("Left") || has("Right") { half_w } else { right - left },
+        if has("Top") || has("Bottom") { half_h } else { bottom - top },
+    ]
+}
+
+/// Whether a window (`[x, y, width, height]`) stands in `cell` already, but for what a panel takes
+/// of the monitor's height.
+#[cfg_attr(windows, allow(dead_code))]
+fn in_place(at: [i32; 4], cell: [i32; 4]) -> bool {
+    (0..4).all(|i| (at[i] - cell[i]).abs() <= if i % 2 == 0 { 4 } else { 90 })
+}
+
 /// The `tile_windows` tool: moves the windows and says what it did.
 #[cfg(windows)]
 pub async fn run_tool(args: &Value) -> Result<String, String> {
@@ -191,34 +231,42 @@ pub async fn run_tool(args: &Value) -> Result<String, String> {
     if monitors.is_empty() {
         return Err("I can't see a monitor to tile on, Sir.".to_string());
     }
-    let front = crate::win32::user_window().and_then(|w| crate::win32::window_state(w.hwnd)).map(|(r, _, _)| r);
-    let monitor = monitor_for(args, front, &monitors)?;
-    let only = only(args);
     let own = std::process::id();
-    let layout_arg = str_arg(args, &["layout"]).and_then(parse_layout);
-    let (moved, layout) = crate::win32::call(move || {
-        let windows: Vec<Candidate> = crate::win32::app_windows()
-            .into_iter()
+    let args = args.clone();
+    let (moved, layout, monitor) = crate::win32::call(move || {
+        let front = crate::win32::user_window().and_then(|w| crate::win32::window_state(w.hwnd)).map(|(r, _, _)| r);
+        let open = crate::win32::app_windows();
+        let windows: Vec<Candidate> = open
+            .iter()
             .filter_map(|w| {
                 let (rect, maximised, minimised) = crate::win32::window_state(w.hwnd)?;
-                Some(Candidate { hwnd: w.hwnd, title: w.title, process: w.process, rect, maximised, minimised, own: w.pid == own })
+                Some(Candidate { hwnd: w.hwnd, title: w.title.clone(), process: w.process.clone(), rect, maximised, minimised, own: w.pid == own })
             })
             .collect();
-        let chosen = pick(&windows, monitor.rect, &only);
-        let layout = layout_arg.unwrap_or_else(|| default_layout(chosen.len()));
+        let (chosen, monitor) = chosen(&args, &windows, front, &monitors, |name| crate::aside::windows_of(name).unwrap_or_default())?;
+        // (A program he names leaves its full screen for it.)
+        if !only(&args).is_empty() {
+            chosen.iter().filter_map(|c| open.iter().find(|w| w.hwnd == c.hwnd)).for_each(crate::winctl::leave_fullscreen);
+        }
+        let layout = str_arg(&args, &["layout"]).and_then(parse_layout).unwrap_or_else(|| default_layout(chosen.len()));
         let mut moved: Vec<String> = Vec::new();
         for (window, cell) in chosen.iter().zip(cells(layout, monitor.work, chosen.len())) {
-            if window.maximised {
+            if window.maximised || window.minimised {
                 crate::win32::show_window(window.hwnd, crate::win32::WindowCmd::Restore);
+                // (One that was maximised when it was minimised comes back maximised.)
+                if window.minimised && crate::win32::window_state(window.hwnd).is_some_and(|(_, maximised, _)| maximised) {
+                    crate::win32::show_window(window.hwnd, crate::win32::WindowCmd::Restore);
+                }
             }
             if crate::win32::set_window_rect(window.hwnd, cell).is_ok() {
+                crate::win32_desktop::raise(window.hwnd);
                 moved.push(crate::screen_time::app_name(&window.process));
             }
         }
-        (moved, layout)
+        Ok::<_, String>((moved, layout, monitor.index))
     })
-    .await?;
-    Ok(said(&moved, layout, monitor.index))
+    .await??;
+    Ok(said(&moved, layout, monitor))
 }
 
 /// KDE: Plasma's window list and KDE's quick tiles, one window after the other (KDE tiles the
@@ -252,17 +300,35 @@ pub async fn run_tool(args: &Value) -> Result<String, String> {
         })
         .collect();
     let front = windows.iter().find(|c| !c.own && !c.minimised).map(|c| c.rect);
-    let monitor = monitor_for(args, front, &monitors)?;
-    let chosen = pick(&windows, monitor.rect, &only(args));
+    let find = |name: &str| crate::aside::windows_of(name).unwrap_or_default().iter().filter_map(|id| all.iter().position(|w| w.uuid == *id)).map(|i| i as isize).collect::<Vec<_>>();
+    let (chosen, monitor) = chosen(args, &windows, front, &monitors, find)?;
+    let named = !only(args).is_empty();
     let layout = str_arg(args, &["layout"]).and_then(parse_layout).unwrap_or_else(|| default_layout(chosen.len()));
-    let tiles = quick_tiles(layout, chosen.len());
+    let (tiles, index) = (quick_tiles(layout, chosen.len()), monitor.index);
     let moved = tokio::task::spawn_blocking(move || -> Result<Vec<String>, String> {
         let mut moved = Vec::new();
         for (i, window) in chosen.iter().take(tiles.len().max(1)).enumerate() {
             let uuid = &all[window.hwnd as usize].uuid;
+            // (KDE tiles nothing that fills its screen: a program he names leaves it, another stays.)
+            if all[window.hwnd as usize].is(state::FULLSCREEN) {
+                if !named {
+                    continue;
+                }
+                plasma::set_state(uuid, state::FULLSCREEN, false)?;
+            }
+            // (KDE tiles a window on the monitor it stands on.)
+            if !stands_on(window, monitor.rect) {
+                plasma::send_to_output(uuid, &monitor.name)?;
+            }
+            if window.minimised {
+                plasma::set_state(uuid, state::MINIMIZED, false)?;
+            }
             plasma::set_state(uuid, state::ACTIVE, true)?;
             std::thread::sleep(std::time::Duration::from_millis(150));
+            let there = |tile: &str| plasma::windows().into_iter().find(|w| w.uuid == *uuid).is_some_and(|w| !w.is(state::MAXIMIZED) && in_place(w.geometry, tile_place(tile, monitor.rect)));
             match tiles.get(i) {
+                // (One that has its place: told again, KDE would send it on to the next monitor.)
+                Some(tile) if there(tile) => {}
                 Some(tile) => crate::kde::kwin_shortcut(&format!("Window Quick Tile {tile}"))?,
                 None => plasma::set_state(uuid, state::MAXIMIZED, true)?,
             }
@@ -272,7 +338,7 @@ pub async fn run_tool(args: &Value) -> Result<String, String> {
     })
     .await
     .map_err(|e| e.to_string())??;
-    Ok(said(&moved, layout, monitor.index))
+    Ok(said(&moved, layout, index))
 }
 
 #[cfg(test)]
@@ -368,11 +434,31 @@ mod tests {
             // Maximised on the main monitor: it hangs 8 px over every edge.
             Candidate { maximised: true, ..window(5, "Spotify.exe", [-8, -8, 2576, 1456]) },
         ];
-        let picked: Vec<isize> = pick(&windows, main, &[]).iter().map(|c| c.hwnd).collect();
+        let picked: Vec<isize> = pick(&windows, main).iter().map(|c| c.hwnd).collect();
         assert_eq!(picked, [1, 5], "not the minimised one, not JAI, not the one on the other monitor");
-        assert_eq!(pick(&windows, [2560, 0, 5120, 1440], &[]).iter().map(|c| c.hwnd).collect::<Vec<_>>(), [4]);
-        assert_eq!(pick(&windows, main, &["spotify".to_string()]).iter().map(|c| c.hwnd).collect::<Vec<_>>(), [5]);
+        let side = [2560, 0, 5120, 1440];
+        assert_eq!(pick(&windows, side).iter().map(|c| c.hwnd).collect::<Vec<_>>(), [4]);
         let many: Vec<Candidate> = (0..14).map(|n| window(n, "notepad.exe", [10, 10, 400, 300])).collect();
-        assert_eq!(pick(&many, main, &[]).len(), MAX_WINDOWS);
+        assert_eq!(pick(&many, main).len(), MAX_WINDOWS);
+        // Those he names come from wherever they are to where the first of them stands.
+        let monitors = [(1, main), (2, side)].map(|(index, rect)| Monitor { index, name: format!("DP-{index}"), rect, work: rect, primary: index == 1 });
+        let find = |name: &str| ["", "chrome", "discord", "jai", "code", "spotify"].iter().position(|known| *known == name).map(|i| i as isize).into_iter().collect::<Vec<_>>();
+        let of = |args: Value| chosen(&args, &windows, Some([0, 0, 800, 600]), &monitors, find).map(|(windows, monitor)| (windows.iter().map(|c| c.hwnd).collect::<Vec<_>>(), monitor.index));
+        assert_eq!(of(json!({ "apps": ["chrome", "code"] })), Ok((vec![1, 4], 1)));
+        assert_eq!(of(json!({ "apps": ["code", "chrome"] })), Ok((vec![4, 1], 2)));
+        assert_eq!(of(json!({ "apps": ["discord", "code"] })), Ok((vec![2, 4], 2)), "a minimised one tells no place");
+        assert_eq!(of(json!({ "apps": ["discord"] })), Ok((vec![2], 1)), "the monitor in front, then");
+        assert_eq!(of(json!({ "apps": ["code", "chrome"], "monitor": 1 })), Ok((vec![4, 1], 1)));
+        assert_eq!(of(json!({ "apps": ["everything"] })), Ok((vec![1, 5], 1)));
+        assert_eq!(of(json!({ "apps": ["chrome", "steam"] })), Err("I see no window of Steam here, Sir.".to_string()));
+        // All windows of the only program he names (not its minimised ones), one of each of several.
+        let both = |args: Value| chosen(&args, &windows, None, &monitors, |name| if name == "browser" { vec![4, 1, 2] } else { vec![5] }).map(|(windows, _)| windows.iter().map(|c| c.hwnd).collect::<Vec<_>>());
+        assert_eq!((both(json!({ "apps": ["browser"] })), both(json!({ "apps": ["browser", "spotify"] }))), (Ok(vec![4, 1]), Ok(vec![4, 5])));
+        assert_eq!((tile_place("Left", side), tile_place("Bottom Right", main), tile_place("Top", side)), ([2560, 0, 1280, 1440], [1280, 720, 1280, 720], [2560, 0, 2560, 720]));
+        // What stands in its half already is left there, whatever the panel takes of the height.
+        assert!(in_place([0, 0, 1280, 1396], [0, 0, 1280, 1440]) && !in_place([1280, 0, 1280, 1396], [0, 0, 1280, 1440]) && !in_place([0, 0, 1100, 1396], [0, 0, 1280, 1440]));
+        let two = ["KCalc".to_string(), "KWrite".to_string()];
+        assert_eq!(said(&two, Layout::SideBySide, 2).lines().next(), Some("KCalc and KWrite stand side by side on monitor 2."));
+        assert_eq!(said(&two[..1], Layout::SideBySide, 2).lines().next(), Some("KCalc has monitor 2 to itself."));
     }
 }

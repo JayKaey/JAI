@@ -660,6 +660,23 @@ fn sun_said(now: NaiveDateTime, rise: bool, tomorrow: bool, sun: impl Fn(NaiveDa
     }
 }
 
+/// "How long is the day today?": how long the sun is up at his home, and what a day makes of it.
+pub fn daylight_line(day: NaiveDate) -> String {
+    if home_coords().is_none() {
+        return "I don't know your home address yet, Sir.".to_string();
+    }
+    let long = |day: NaiveDate| home_sun(day).map(|(rise, set)| (rise, set, (set - rise).num_seconds()));
+    let (Some((rise, set, today)), Some((_, _, next))) = (long(day), long(day + ChronoDuration::days(1))) else {
+        return "The sun doesn't rise and set at your home these days, Sir.".to_string();
+    };
+    let clock = crate::briefing::spoken_clock;
+    let more = match (next - today + (next - today).signum() * 30) / 60 {
+        0 => String::new(),
+        n => format!(" Tomorrow is {} {}.", crate::reminders::spoken_duration(n.abs() * 60), if n > 0 { "longer" } else { "shorter" }),
+    };
+    format!("The sun is up for {} today, Sir, from {} to {}.{more}", crate::reminders::spoken_duration(today), clock(rise), clock(set))
+}
+
 /// "When does it get dark (light)?" (`tomorrow`: that day's), "is it dark outside?" (None): dusk
 /// has gone, or dawn has come, with the sun six degrees down.
 pub fn dusk_line(now: NaiveDateTime, light: bool, tomorrow: Option<bool>) -> String {
@@ -698,8 +715,8 @@ fn dusk_said(now: NaiveDateTime, light: bool, tomorrow: Option<bool>, sun: impl 
 
 /// Sunrise and sunset at Sir's home on a day, by his clock (None until his home is known).
 pub fn home_sun(day: NaiveDate) -> Option<(chrono::NaiveTime, chrono::NaiveTime)> {
-    let home = known_home()?;
-    sun_by_my_clock(home.lat, home.lon, day)
+    let (lat, lon) = home_coords()?;
+    sun_by_my_clock(lat, lon, day)
 }
 
 /// Sunrise and sunset at a place on a day, by Sir's clock.

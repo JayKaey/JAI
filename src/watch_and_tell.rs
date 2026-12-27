@@ -696,13 +696,22 @@ pub fn definitions() -> Vec<Value> {
 /// "Tell me when my download is done", "tell me when Blender is finished" (only while it runs),
 /// "sag mir wenn GitHub wieder online ist".
 pub fn intent(s: &str) -> Option<Value> {
-    const LEADS: &[&str] = &["tell me when ", "let me know when ", "notify me when ", "ping me when ", "alert me when ", "sag mir wenn ", "sag mir bescheid wenn ", "gib mir bescheid wenn ", "sag bescheid wenn ", "gib bescheid wenn ", "melde dich wenn "];
+    const LEADS: &[&str] = &["remind me when ", "erinnere mich wenn ", "tell me when ", "let me know when ", "notify me when ", "ping me when ", "alert me when ", "sag mir wenn ", "sag mir bescheid wenn ", "gib mir bescheid wenn ", "sag bescheid wenn ", "gib bescheid wenn ", "melde dich wenn "];
     let Some(rest) = LEADS.iter().find_map(|l| s.find(l).map(|i| s[i + l.len()..].trim())) else {
         // "When the download is done, tell me."
         let (what, _) = crate::later::once(s).filter(|(what, rest)| what["watch"] != "unknown" && crate::kit_notes::is_tell_me(rest))?;
         return Some(json!({ "action": what["watch"], "target": what["target"] }));
     };
     let rest = rest.trim_end_matches(" jai").trim();
+    // ("Remind me when I'm back to check the download": what he is to be reminded of is no happening.)
+    let rest = if ["remind me when ", "erinnere mich wenn "].iter().any(|lead| s.contains(lead)) {
+        if crate::reminders::parse_back(s).is_some() {
+            return None;
+        }
+        rest.split(" to ").next().unwrap_or(rest)
+    } else {
+        rest
+    };
     if ["download", "herunterladen", "heruntergeladen", "runtergeladen"].iter().any(|w| rest.contains(w)) {
         return Some(json!({ "action": "download" }));
     }

@@ -720,6 +720,7 @@ impl ToolContext {
         }
         // What is his before the call: the way back from what the call changes ("undo that").
         let before = self.snapshot();
+        let desk = if crate::undo::moves_windows(name) { crate::aside::standing() } else { Vec::new() };
         let started = Instant::now();
         info!("[TOOL] {name} {args}");
         crate::hud_lines::step(name);
@@ -900,15 +901,26 @@ impl ToolContext {
                 }
                 // "Get rid of it" with nothing of his up: no program pays for that.
                 Some(app) if focus::is_pronoun(app) && bool_arg(&args, "own_only") == Some(true) => Err("There is nothing of mine up to take away.".into()),
+                // "Restart it": the program the conversation is about, "restart this program" the one in front.
+                Some(app) if focus::is_pronoun(app) && bool_arg(&args, "reopen") == Some(true) => {
+                    let spoken_of = self.focus.focused_app().filter(|a| a != "browser" && a != "explorer" && !self.in_front(app));
+                    let the_last = spoken_of.is_some() && self.focus.focused_app_age().is_some_and(|age| crate::undo::last_done().is_none_or(|done| age < done + Duration::from_secs(2)));
+                    let sure = app != "it" || the_last;
+                    match match spoken_of { Some(app) => Some(app), None => crate::close_apps::in_front().await } {
+                        Some(app) if sure => self.restart_app(&app, &args).await,
+                        Some(app) => {
+                            let asks = format!("Shall I restart {}?", apps::display_name(&app));
+                            self.focus.note_offer(focus::PendingOffer { tool: "close_application".into(), args: json!({ "app_name": app, "force": true, "reopen": true }), terminate: None });
+                            Ok(asks)
+                        }
+                        None => Err("There is no program to restart.".into()),
+                    }
+                }
                 // "Close it": the app (or the website's tab) the conversation is about.
                 // ("This window" is the one in front, whatever was talked about last.)
                 Some(app) if focus::is_pronoun(app) => self.close_focused(Some(app).filter(|a| a.contains("window") || a.contains("fenster")), &args).await,
                 // "Restart Discord": closed (where it runs), then opened anew.
-                Some(app) if bool_arg(&args, "reopen") == Some(true) => match self.close_app(app, &args).await {
-                    Err(e) if !e.contains("doesn't appear to be running") => Err(e),
-                    Ok(asks) if asks.ends_with(apps::BY_FORCE) => Ok(asks),
-                    _ => apps::open(app, &[]).await.map(|_| format!("Restarted {}.", apps::display_name(app))).inspect(|_| self.focus.note_opened(app)),
-                },
+                Some(app) if bool_arg(&args, "reopen") == Some(true) => self.restart_app(app, &args).await,
                 // No program by that name: a block or window of his own by that title is
                 // what Sir meant ("close the feature lab", a title read off the HUD).
                 Some(app) => self.close_app(app, &args).await.or_else(|e| self.close_own_named(app).ok_or(e)),
@@ -975,6 +987,11 @@ impl ToolContext {
                 None => crate::undo::report_done(),
             }),
             "whats_new" => Ok(crate::release_notes::spoken()),
+            // ("What's open?" means his own things as well as Sir's programs.)
+            "whats_open" if args["programs"] == true => crate::close_apps::told_open(args.get("monitor")).await.map(|theirs| match self.whats_open() {
+                own if args["own"] == true && !own.starts_with("Nothing") => format!("{theirs} Of mine: {own}"),
+                _ => theirs,
+            }),
             "whats_open" => Ok(self.whats_open()),
             "timer_left" => Ok(self.timer_left(&args["name"].as_str().unwrap_or("").to_lowercase())),
             "is_app_running" => match str_arg(&args, &["app_name", "name", "app"]) {
@@ -1088,11 +1105,29 @@ impl ToolContext {
                     None => Err("set_listening_mode needs mode: wake_word, when_spoken_to or hands_free.".into()),
                 }
             }
+            // "Swap Discord and the browser".
+            "window_management" if args["action"] == "swap" => {
+                let names = str_arg(&args, &["target_window"]).zip(str_arg(&args, &["with"]));
+                let swapped = names.map_or("The two windows".to_string(), |(one, other)| format!("{} and {}", apps::display_name(one), apps::display_name(other)));
+                crate::aside::trade(names.map(|(one, other)| (one.to_string(), other.to_string()))).await.map(|()| format!("Done, Sir. {swapped} have changed places."))
+            }
+            // "Minimise everything except Discord".
+            "window_management" if args["action"] == "minimize_all" && args["except"].is_string() => {
+                let kept = args["except"].as_str().unwrap_or("it").to_string();
+                let named = if focus::is_pronoun(&kept) { "the window in front".to_string() } else { apps::display_name(&kept) };
+                crate::aside::leave_only(kept).await.map(|n| if n == 0 { format!("Nothing but {named} is up, Sir.") } else { format!("Done, Sir. Only {named} is left.") })
+            }
             "window_management" => match str_arg(&args, &["action"]).and_then(WindowAction::parse) {
                 Some(action) => {
                     let named = str_arg(&args, &["target_window", "target", "app_name"]);
                     let unnamed = named.is_none_or(focus::is_pronoun);
-                    if named.is_some_and(names_jai) {
+                    // (By its number: what "undo that" takes back.)
+                    let numbered = args["window"].as_i64().map(|id| WindowTarget::Handle { id: id as isize, title: String::new(), process: String::new() });
+                    // (What fills the screen in front of Sir is meant before his board on another.)
+                    let front = (action == WindowAction::ExitFullscreen && unnamed && crate::aside::front_fills()).then_some(WindowTarget::Active);
+                    if let Some(target) = numbered.or(front) {
+                        winctl::manage(action, target).await
+                    } else if named.is_some_and(names_jai) {
                         // "Maximize JAI", "fullscreen yourself": only when Sir says so.
                         self.hud_window(action)
                     } else if action == WindowAction::ExitFullscreen && unnamed && self.config.read(|c| c.interface.fullscreen) {
@@ -1255,6 +1290,7 @@ impl ToolContext {
                 // just do?" tells.
                 let after = self.snapshot();
                 self.note_what_came_up(name, &outcome.args, &outcome.output, &before, &after);
+                crate::undo::keep_the_desk(desk, &outcome.args);
                 if let Some(step) = crate::undo::way_back(name, &outcome.args, &outcome.output, &before, &after) {
                     crate::undo::keep(step);
                 }
@@ -1446,6 +1482,7 @@ impl ToolContext {
     /// `within`: only a change that recent ("that's not what I said" means the request just
     /// misheard, never an older one; nor a file edit).
     async fn undo_last(&self, within: Option<Duration>) -> Result<String, String> {
+        crate::undo::arrived().await;
         let step = match within {
             Some(max) => crate::undo::take_within(max),
             None => crate::undo::take(),
@@ -1678,8 +1715,19 @@ impl ToolContext {
             self.focus.note_offer(focus::PendingOffer { tool: "close_application".into(), args: json!({ "app_name": app, "kill": true, "reopen": args["reopen"] }), terminate: None });
         } else {
             self.focus.forget_app(app);
+            // ("Open it again", however short it was in front.)
+            crate::screen_time::note_recent(&apps::display_name(app));
         }
         Ok(out)
+    }
+
+    /// Closed (where it runs), then opened anew.
+    async fn restart_app(&self, app: &str, args: &Value) -> Result<String, String> {
+        match self.close_app(app, args).await {
+            Err(e) if !e.contains("doesn't appear to be running") => Err(e),
+            Ok(asks) if asks.ends_with(apps::BY_FORCE) => Ok(asks),
+            _ => apps::open(app, &[]).await.map(|_| format!("Restarted {}.", apps::display_name(app))).inspect(|_| self.focus.note_opened(app)),
+        }
     }
 
     /// "Close it": the tab of a website just opened, the app the conversation is about (quit, or
@@ -1761,7 +1809,17 @@ impl ToolContext {
     /// application (named, or the one the conversation is about).
     async fn move_to_monitor(&self, args: &Value) -> Result<String, String> {
         let name = str_arg(args, &["app_or_window_name", "app_name", "window", "target_window", "name", "window_id"]).unwrap_or("it");
+        // "Undo that": the windows where they stood (`undo::way_back`).
+        if let Some(was) = args.get("back") {
+            let stands = |all: &Value| serde_json::from_value(all.clone()).map_err(|e| e.to_string());
+            let back = crate::aside::put_back(stands(was)?, stands(&args["left"])?).await?;
+            return Ok(format!("{back} window{}.", if back == 1 { "" } else { "s" }));
+        }
         let monitor = args.get("target_monitor").or_else(|| args.get("monitor")).cloned().unwrap_or_else(|| json!("next"));
+        // "Move everything to the left monitor", "swap the left and the right monitor".
+        if args.get("swap_with").is_some() || crate::windows_by_word::means_everything(name) {
+            return crate::monitors::move_everything(monitor, args.get("swap_with").cloned()).await;
+        }
         // The party lyrics ("move it to my third monitor" while they are up): the whole of that one.
         if crate::party_lyrics::is_on() && (focus::is_pronoun(name) || crate::party_lyrics::named(name)) {
             return crate::party_lyrics::to_monitor(&monitor);
@@ -2335,10 +2393,12 @@ fn pc_tool_definitions() -> Vec<Value> {
         }}),
         json!({"type": "function", "function": {
             "name": "window_management",
-            "description": "Focus, minimise, maximise, true full screen (F11), exit full screen, restore, close, snap, make bigger / smaller an app's window, or minimise everything. Omit target_window for \"it\"/\"that\": the app or website just discussed, else the window Sir was working in — never yourself.",
+            "description": "Focus, minimise, maximise, true full screen (F11), exit full screen, restore, close, snap, make bigger / smaller an app's window, swap two windows (target_window and with), or minimise everything. target_window \"game\": the game that runs. Omit target_window for \"it\"/\"that\": the app or website just discussed, else the window Sir was working in — never yourself.",
             "parameters": {"type": "object", "properties": {
-                "action": {"type": "string", "enum": ["focus", "minimize", "maximize", "fullscreen", "exit_fullscreen", "restore", "close", "close_tab", "snap_left", "snap_right", "snap_top", "snap_bottom", "bigger", "smaller", "minimize_all", "show_desktop"]},
-                "target_window": {"type": "string", "description": "App or window title; omit for the app in focus"}
+                "action": {"type": "string", "enum": ["focus", "minimize", "maximize", "fullscreen", "exit_fullscreen", "restore", "close", "close_tab", "snap_left", "snap_right", "snap_top", "snap_bottom", "bigger", "smaller", "swap", "minimize_all", "show_desktop"]},
+                "target_window": {"type": "string", "description": "App or window title; omit for the app in focus"},
+                "with": {"type": "string", "description": "for swap: the other window"},
+                "except": {"type": "string", "description": "for minimize_all: the program that stays"}
             }, "required": ["action"]}
         }}),
         sites::tool_definition(),
@@ -2397,8 +2457,8 @@ fn pc_tool_definitions() -> Vec<Value> {
         }}),
         json!({"type": "function", "function": {
             "name": "whats_open",
-            "description": "\"What's open?\", \"what's on the board?\", \"which widgets are open?\": the board, blocks, windows and widgets of yours that are up right now, by name. Never answer that from memory.",
-            "parameters": {"type": "object", "properties": {}, "required": []}
+            "description": "\"What's open?\", \"what's on the board?\", \"which widgets are open?\": the board, blocks, windows and widgets of yours that are up right now, by name. programs true: Sir's own open programs (\"which programs are running?\", \"what's on the right monitor?\"). Never answer that from memory.",
+            "parameters": {"type": "object", "properties": {"programs": {"type": "boolean"}, "monitor": {"type": "string"}}, "required": []}
         }}),
         json!({"type": "function", "function": {
             "name": "is_app_running",

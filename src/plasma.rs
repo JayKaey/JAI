@@ -56,9 +56,14 @@ impl Window {
 
     /// A number that is this window's alone, never 0 (`winctl::WindowTarget::Handle`).
     pub fn handle(&self) -> isize {
+        Self::handle_of(&self.uuid)
+    }
+
+    /// `handle` of the window with that id.
+    pub fn handle_of(uuid: &str) -> isize {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut number = DefaultHasher::new();
-        self.uuid.hash(&mut number);
+        uuid.hash(&mut number);
         (number.finish() | 1) as isize
     }
 

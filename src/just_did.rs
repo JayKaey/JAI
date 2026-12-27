@@ -8,7 +8,8 @@
 //! * after the live background was switched on, "put it on all monitors", "on every monitor",
 //!   "auf allen Monitoren" put the background there, and "only on one monitor" brings it back;
 //! * "turn it off again", "mach das wieder aus" after a switch is the opposite switch
-//!   ("switch it back" and "undo that" were the undo's already and stay it: `undo`).
+//!   ("switch it back" and "undo that" were the undo's already and stay it: `undo`);
+//! * "restart it" after a stopwatch, a timer or a song starts that one anew.
 //!
 //! Only what is certain: the switch must be the last thing he had done (`note` forgets it
 //! with the next order that changes anything), no block may have been opened or moved since
@@ -29,6 +30,9 @@ enum Subject {
     Setting(String),
     Lyrics,
     Sounds,
+    /// A stopwatch or timer, by its id.
+    Clock(String),
+    Song,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -69,6 +73,8 @@ pub fn note(tool: &str, args: &Value) {
         }),
         crate::party_lyrics::TOOL if matches!(action, "start" | "stop") || crate::party_lyrics::is_on() => Some((Subject::Lyrics, action != "stop")),
         crate::focus_sounds::TOOL if matches!(action, "play" | "quieter" | "louder") => Some((Subject::Sounds, true)),
+        "create_or_update_widget" => args["id"].as_str().filter(|id| id.starts_with("stopwatch") || id.starts_with("timer")).map(|id| (Subject::Clock(id.to_string()), true)),
+        "control_music" if !matches!(action, "pause" | "stop_all") => Some((Subject::Song, true)),
         _ => None,
     };
     last(|last| *last = now.map(|(subject, on)| Switched { subject, on, at: Instant::now() }));
@@ -123,8 +129,22 @@ static IT_ON: LazyLock<Regex> = LazyLock::new(|| {
 
 /// What a sentence that points at what he just did asks for: the tool and its arguments.
 /// None for everything else, and for an "it" with nothing recent behind it.
+/// "Restart it" while the last thing done was a clock or a song.
+fn anew(s: &str) -> Option<(&'static str, Value)> {
+    static ANEW: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:restart (?:it|that)|start (?:it|that) (?:over|from the (?:start|beginning))|(?:starte?|mach) (?:es|das|ihn|sie) (?:noch ?mal )?(?:neu|von vorne?))$"));
+    let last = last(|last| last.clone()).filter(|last| ANEW.is_match(s) && last.at.elapsed() < MEANT_FOR)?;
+    match last.subject {
+        Subject::Clock(id) => Some(("create_or_update_widget", json!({ "id": id, "reset": true, "start": true }))),
+        Subject::Song => Some(("control_music", json!({ "action": "seek", "position": "start" }))),
+        _ => None,
+    }
+}
+
 pub fn follow_up(text: &str) -> Option<(&'static str, Value)> {
     let s = crate::intents::normalize_phrase(text);
+    if let Some(call) = anew(&s) {
+        return Some(call);
+    }
     if crate::situations::returning(&s) {
         return Some((crate::situations::TOOL, json!({"action":"return"})));
     }
@@ -179,6 +199,7 @@ pub fn follow_up(text: &str) -> Option<(&'static str, Value)> {
             return crate::focus_sounds::playing().map(|_| (crate::focus_sounds::TOOL, json!({"action":action})));
         }
         Subject::Setting(key) => key,
+        Subject::Clock(_) | Subject::Song => return None,
     };
     if key == "desktop_background" && it.on {
         if IT_ALL.is_match(&s) {
@@ -252,6 +273,20 @@ mod tests {
         }
         note("control_music", &json!({"action":"play"}));
         assert_eq!(follow_up("Bring them back"), None);
+    }
+
+    #[test]
+    fn restart_it_means_the_clock_or_the_song_that_came_last() {
+        note("create_or_update_widget", &json!({ "id": "timer_300", "mode": "countdown" }));
+        for said in ["Restart it.", "JAI, restart that", "Start it over.", "Starte ihn neu."] {
+            assert_eq!(follow_up(said), Some(("create_or_update_widget", json!({ "id": "timer_300", "reset": true, "start": true }))), "{said}");
+        }
+        assert_eq!(follow_up("turn it off again"), None);
+        note("control_music", &json!({ "action": "next_track" }));
+        assert_eq!(follow_up("Restart it."), Some(("control_music", json!({ "action": "seek", "position": "start" }))));
+        assert_eq!(follow_up("Restart the PC."), None);
+        note("open_application", &json!({ "app_name": "discord" }));
+        assert_eq!(follow_up("Restart it."), None);
     }
 
     #[test]
