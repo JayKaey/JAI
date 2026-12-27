@@ -234,6 +234,10 @@ pub fn way_back(tool: &str, args: &Value, said: &str, before: &Snapshot, after: 
             step.calls.push(("notebook", json!({ "action": "delete_last" })));
             step.done = "that note is gone";
         }
+        (crate::processor_share::TOOL, _) if args["share"] != "normal" => {
+            step.calls.push((crate::processor_share::TOOL, json!({ "program": args["program"], "share": "normal" })));
+            step.done = "it has its normal share again";
+        }
         ("sleep_timer", "set") => {
             step.calls.push(("sleep_timer", json!({ "action": "cancel" })));
             step.done = "the sleep timer is off";

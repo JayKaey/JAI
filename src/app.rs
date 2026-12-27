@@ -214,8 +214,8 @@ struct Inner {
     utterance_order: tokio::sync::Mutex<()>,
     /// How Sir last talked to JAI (voice macros run their steps the same way).
     last_source: Mutex<InputSource>,
-    /// A voice macro is running its steps.
-    macro_running: AtomicBool,
+    /// The macros that run and wait, the one at work in front: name, steps, quietly.
+    macros: Mutex<std::collections::VecDeque<Macro>>,
     /// The last few things heard (addressed or not): the retroactive wake word stitches them.
     heard: Mutex<crate::ears::RollingSpeechTranscriptBuffer>,
     /// The utterance being dispatched was spoken over JAI's own voice.
@@ -320,7 +320,7 @@ impl Jai {
                 turn_audio: Mutex::new(None),
                 utterance_order: tokio::sync::Mutex::new(()),
                 last_source: Mutex::new(InputSource::Voice),
-                macro_running: AtomicBool::new(false),
+                macros: Mutex::default(),
                 heard: Mutex::new(crate::ears::RollingSpeechTranscriptBuffer::default()),
                 barge_in_turn: AtomicBool::new(false),
                 heard_turn: Mutex::new(None),
@@ -1725,28 +1725,47 @@ impl Jai {
     /// (a protocol's): each step without a word, unless it asks something
     /// (`protocols::wants_an_answer`).
     fn run_macro(&self, name: String, steps: Vec<String>, quiet: bool) {
-        // (One at a time: a step that starts its own macro again would else never end.)
-        if self.inner.macro_running.swap(true, Ordering::AcqRel) {
-            warn!("[MACRO] '{name}' asked to run while another macro is running; ignored.");
+        let app = self.clone();
+        // (Sir's nod or thumb answers what is asked now, a step of the one at work too.)
+        if matches!(name.as_str(), "nod" | "thumb") {
+            tokio::spawn(async move { app.run_steps(&name, &steps, quiet).await });
             return;
         }
-        let source = *self.inner.last_source.lock().unwrap_or_else(|e| e.into_inner());
-        let app = self.clone();
+        if !queued(&mut lock(&self.inner.macros), (name, steps, quiet)) {
+            return;
+        }
         tokio::spawn(async move {
-            info!("[MACRO] Running '{name}' ({} steps{})", steps.len(), if quiet { ", quietly" } else { "" });
-            // (A gesture's order runs at once where he is doing nothing.)
-            if app.busy() {
-                app.wait_idle(Duration::from_secs(30)).await;
+            let mut next = lock(&app.inner.macros).front().cloned();
+            // (Two that start each other by turns come to an end, too.)
+            for _ in 0..12 {
+                let Some((name, steps, quiet)) = next else { return };
+                app.run_steps(&name, &steps, quiet).await;
+                let mut macros = lock(&app.inner.macros);
+                macros.pop_front();
+                next = macros.front().cloned();
             }
-            for (i, step) in steps.iter().enumerate() {
-                info!("[MACRO] '{name}' step {}/{}: {step}", i + 1, steps.len());
-                app.emit(HudEvent::Transcript { text: step.clone(), language: "macro".into(), source: format!("macro {name}"), wake_word: None, stt_ms: 0, audio_ms: 0 });
-                app.dispatch(step.clone(), Instant::now(), 0, source, None, quiet && !crate::protocols::wants_an_answer(step));
-                app.wait_idle(Duration::from_secs(90)).await;
+            let mut macros = lock(&app.inner.macros);
+            if !macros.is_empty() {
+                warn!("[MACRO] Twelve in a row: the {} that wait are dropped", macros.len());
+                macros.clear();
             }
-            app.inner.macro_running.store(false, Ordering::Release);
-            info!("[MACRO] '{name}' finished");
         });
+    }
+
+    async fn run_steps(&self, name: &str, steps: &[String], quiet: bool) {
+        let source = *lock(&self.inner.last_source);
+        info!("[MACRO] Running '{name}' ({} steps{})", steps.len(), if quiet { ", quietly" } else { "" });
+        // (A gesture's order runs at once where he is doing nothing.)
+        if self.busy() {
+            self.wait_idle(Duration::from_secs(30)).await;
+        }
+        for (i, step) in steps.iter().enumerate() {
+            info!("[MACRO] '{name}' step {}/{}: {step}", i + 1, steps.len());
+            self.emit(HudEvent::Transcript { text: step.clone(), language: "macro".into(), source: format!("macro {name}"), wake_word: None, stt_ms: 0, audio_ms: 0 });
+            self.dispatch(step.clone(), Instant::now(), 0, source, None, quiet && !crate::protocols::wants_an_answer(step));
+            self.wait_idle(Duration::from_secs(90)).await;
+        }
+        info!("[MACRO] '{name}' finished");
     }
 
     /// An order Sir put off has fallen due (`later`): it runs as if he had just said it, once
@@ -1761,7 +1780,7 @@ impl Jai {
             return;
         }
         let deadline = Instant::now() + Duration::from_secs(120);
-        while (self.busy() || self.inner.macro_running.load(Ordering::Acquire)) && Instant::now() < deadline {
+        while (self.busy() || !lock(&self.inner.macros).is_empty()) && Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
         info!("[LATER] Due now: '{order}'");
@@ -3633,9 +3652,37 @@ fn mic_level_note(peak: f32) -> &'static str {
     }
 }
 
+/// A voice macro: its name, its steps, and whether it runs quietly.
+type Macro = (String, Vec<String>, bool);
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Puts a macro behind the ones that run: whether it is to be started now. The same one does not
+/// run twice (a clap heard twice, and one that starts itself would never end).
+fn queued(macros: &mut std::collections::VecDeque<Macro>, new: Macro) -> bool {
+    if macros.contains(&new) || macros.len() >= 8 {
+        warn!("[MACRO] '{}' runs or waits already; ignored.", new.0);
+        return false;
+    }
+    macros.push_back(new);
+    macros.len() == 1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two gestures in a row: the second was dropped while the first one's order ran.
+    #[test]
+    fn a_second_macro_waits_for_the_first() {
+        let mut macros = std::collections::VecDeque::new();
+        let one = |step: &str| ("gesture".to_string(), vec![step.to_string()], false);
+        assert!(queued(&mut macros, one("next song")), "runs now");
+        assert!(!queued(&mut macros, one("mute discord")) && macros.len() == 2, "waits");
+        assert!(!queued(&mut macros, one("next song")) && macros.len() == 2, "not twice");
+    }
 
     /// A microphone test says so when the input clips or is too faint, and nothing at a good level.
     #[test]

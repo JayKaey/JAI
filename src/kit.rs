@@ -78,6 +78,8 @@ pub const TOOLS: &[&str] = &[
     crate::light_talk::TOOL,
     crate::batteries::TOOL,
     crate::eject::TOOL,
+    crate::qr_read::TOOL,
+    crate::processor_share::TOOL,
     crate::printer_link::TOOL,
     crate::target_practice::TOOL,
     crate::light_pen::TOOL,
@@ -222,6 +224,8 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         // ("How much battery does my mouse have?", "does anything need charging?")
         .or_else(|| crate::batteries::command(s).map(|a| (crate::batteries::TOOL, a)))
         .or_else(|| crate::eject::command(s).map(|a| (crate::eject::TOOL, a)))
+        .or_else(|| crate::qr_read::command(s).map(|a| (crate::qr_read::TOOL, a)))
+        .or_else(|| crate::processor_share::command(s).map(|a| (crate::processor_share::TOOL, a)))
         // ("Is <any switch of his> on?")
         .or_else(|| crate::states::command(s).map(|a| (crate::states::TOOL, a)))
         // ("Tell me a joke", "a riddle", and the answer to it.)
@@ -321,6 +325,8 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::light_talk::TOOL => crate::light_talk::run(args),
         crate::batteries::TOOL => crate::batteries::run(args).await,
         crate::eject::TOOL => crate::eject::run(ctx, args).await,
+        crate::qr_read::TOOL => crate::qr_read::run(ctx, args).await,
+        crate::processor_share::TOOL => crate::processor_share::run(ctx, args).await,
         crate::printer_link::TOOL => crate::printer_link::run(ctx, args).await,
         other => Err(format!("The kit has no tool called '{other}'.")),
     }
@@ -359,7 +365,7 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == crate::loans::TOOL && action == "history")
             || (name == crate::call_mode::TOOL && args["who"] == true)
             || (name == crate::target_practice::TOOL && action == "best")
-            || matches!(name, crate::unit_price::TOOL | crate::docs::TOOL | crate::frames::TOOL | crate::missing::TOOL | crate::light_talk::TOOL | crate::batteries::TOOL)
+            || matches!(name, crate::unit_price::TOOL | crate::docs::TOOL | crate::frames::TOOL | crate::missing::TOOL | crate::light_talk::TOOL | crate::batteries::TOOL | crate::qr_read::TOOL)
             // (An order that looks first how things stand is one all the same: `toggles`.)
             || (name == crate::states::TOOL && args["choose"].is_null())
             || (name == crate::chess::TOOL && matches!(action, "hint" | "turn" | "elo" | "review" | "stands" | "opening" | "puzzle" | "solution" | "puzzle_rating"))

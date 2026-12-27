@@ -364,7 +364,7 @@ pub fn route_text(text: &str) -> Option<Route> {
     }
 
     // ---- Network Guardian ----
-    let scan = has(&lower, &["scan my network", "scan the network", "scan my wifi", "scan the wifi", "devices on my network", "devices are on my", "what's on my network", "who is on my wifi", "who's on my wifi", "devices in my wifi", "lan scan", "netzwerk scannen"]);
+    let scan = !lower.contains("code") && has(&lower, &["scan my network", "scan the network", "scan my wifi", "scan the wifi", "devices on my network", "devices are on my", "what's on my network", "who is on my wifi", "who's on my wifi", "devices in my wifi", "lan scan", "netzwerk scannen"]);
     let hog = has(&lower, &["bandwidth", "hogging my internet", "hogging the internet", "hogging my wifi", "hogging the wifi", "hogging my connection", "using my internet", "eating my internet", "eating my bandwidth", "what's downloading", "what is downloading"]);
     // ("Close Discord, it's lagging" closes it, lyrics that lag come too late, and "ping me at
     // 4:30" is a reminder.)
@@ -736,8 +736,9 @@ pub fn route_text(text: &str) -> Option<Route> {
     }
 
     // ---- Mobile Scanner ----
-    if has(&lower, &["scan a qr", "scan the qr", "scan this qr", "scan a document", "scan the document", "scan a barcode", "scan the barcode", "scan with my phone", "open the scanner", "phone scanner", "document scanner"]) {
-        let mode = if has(&lower, &["document", "page", "worksheet", "paper"]) { "document" } else { "code" };
+    // (A QR code is read off the screen or the webcam: `qr_read`.)
+    if has(&lower, &["scan a document", "scan the document", "scan this document", "scan a barcode", "scan the barcode", "scan this barcode", "open the scanner", "phone scanner", "document scanner"]) || lower.contains("with my phone") && crate::intents::normalize_phrase(&lower).starts_with("scan ") {
+        let mode = if has(&lower, &["document", "page", "worksheet", "paper", "contract", "letter", "receipt", "form", "homework", "note"]) { "document" } else { "code" };
         return verbatim("scan_with_phone", json!({ "mode": mode }));
     }
     None

@@ -507,7 +507,7 @@ fn order(s: &str) -> Option<Value> {
         "forget object locations" | "clear object locations" | "forget where you saw things" | "vergiss die objektpositionen" => "clear_locations",
         "forget what you saw" | "forget what you have seen" | "forget everything you saw" | "delete what you saw" | "clear your camera memory" | "vergiss was du gesehen hast" => "forget",
         "stop following" | "stop following me" | "stop tracking" | "stop highlighting" | "remove the box" | "stop moving the camera" | "stop looking" | "stop the search" | "folge mir nicht mehr" | "kamera anhalten" => "manual",
-        "are you watching" | "are you watching me" | "are you still watching" | "are you still watching me" | "are you observing me" | "room camera status" | "camera status" | "is the room camera on" | "beobachtest du mich" | "beobachtest du mich noch" | "schaust du mir zu" => "status",
+        "are you watching" | "are you watching me" | "are you still watching" | "are you still watching me" | "are you observing me" | "is the camera watching me" | "is the webcam watching me" | "room camera status" | "camera status" | "is the room camera on" | "beobachtest du mich" | "beobachtest du mich noch" | "schaust du mir zu" => "status",
         "show both cameras" | "show me my cameras" | "show me my camera feeds" | "show my cameras" | "zeig mir meine kameras" | "zeig mir beide kameras" => {
             return Some(json!({ "action": "preview", "overview": true }));
         }

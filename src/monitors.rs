@@ -250,14 +250,19 @@ fn linux_move(target: &crate::winctl::WindowTarget, monitor: &Value) -> Result<S
     let monitors = list();
     if crate::plasma::available() {
         // (XWayland names the monitors as KWin does: "DP-1", "HDMI-A-1".)
-        let window = crate::winctl::kde_windows(target)?.remove(0);
+        // (Of several the one he sees; one that is minimised comes up where he wants it.)
+        use crate::plasma::state::MINIMIZED;
+        let window = crate::winctl::kde_windows(target)?.into_iter().min_by_key(|w| w.is(MINIMIZED)).ok_or("No window of it is open.")?;
+        let up = || if window.is(MINIMIZED) { crate::plasma::set_state(&window.uuid, MINIMIZED, false) } else { Ok(()) };
         let [x, y, w, h] = window.geometry;
         let current = monitor_at(&monitors, x + w / 2, y + h / 2);
         let index = resolve(monitor, current, &monitors).ok_or_else(|| format!("There is no monitor '{}'; Sir has {} monitor(s).", monitor_label(monitor), monitors.len()))?;
         if current == Some(index) {
+            up()?;
             return Ok(format!("'{}' is already on Monitor {index}.", short(&window.title)));
         }
         crate::plasma::send_to_output(&window.uuid, &monitors[index - 1].name)?;
+        up()?;
         return Ok(format!("Moved '{}' to Monitor {index}.", short(&window.title)));
     }
     let index = resolve(monitor, None, &monitors).ok_or_else(|| format!("There is no monitor '{}'.", monitor_label(monitor)))?;

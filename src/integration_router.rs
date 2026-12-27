@@ -269,7 +269,9 @@ pub fn route_text(text: &str) -> Option<Route> {
         || (anywhere && use_jai)
         // ("Pairing mode", "pairing code" by themselves, 2026-12-10: five seconds of the model each.)
         || (ws.len() <= 4 && has_phrase(&lower, &["pairing mode", "pairing code", "kopplungsmodus", "kopplungscode"]) && !fuzzy_has(&ws, &["bluetooth", "headset", "controller", "headphones", "kopfhörer"])))
-        && !lower.contains("whatsapp") {
+        && !lower.contains("whatsapp")
+        // ("Scan the QR code on my phone": one he holds up to the webcam.)
+        && crate::qr_read::command(&crate::intents::normalize_phrase(&lower)).is_none() {
             return route("show_mobile_satellite_instructions", json!({}), Mode::Act);
         }
 

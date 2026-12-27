@@ -204,6 +204,12 @@ pub fn is_known(name: &str) -> bool {
     known_in(&INDEX.read().unwrap_or_else(|e| e.into_inner()).entries, name)
 }
 
+/// Whether an installed app is called exactly that ("Discover" is itself, no mumbled Discord).
+pub fn is_called(name: &str) -> bool {
+    let query = normalize(name);
+    INDEX.read().unwrap_or_else(|e| e.into_inner()).entries.iter().any(|e| e.kind != EntryKind::PathBin && e.keys.contains(&query))
+}
+
 /// Not every program on Linux's PATH: "cat", "date" or "sort" is no app name Sir says (CI,
 /// 2026-11-26: "make me a drawing of a cat" was no picture on Linux).
 fn known_in(entries: &[AppEntry], name: &str) -> bool {

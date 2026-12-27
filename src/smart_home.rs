@@ -785,7 +785,7 @@ pub fn command(s: &str) -> Option<Value> {
             }
             return call("status", name);
         }
-        "turn" | "switch" | "put" | "schalt" | "schalte" | "mach" | "mache" => {
+        "turn" | "switch" | "put" | "schalt" | "schalte" | "mach" | "mache" | "blende" => {
             // "Switch the lights off in the bedroom". (Not "in ten minutes".)
             for (state, action) in [(" off in ", "off"), (" on in ", "on"), (" aus im ", "off"), (" an im ", "on"), (" aus in ", "off"), (" an in ", "on")] {
                 if let Some((name, room)) = rest.split_once(state).filter(|(_, room)| !["minute", "hour", "second", "stunde", "sekunde"].iter().any(|time| room.contains(time))) {

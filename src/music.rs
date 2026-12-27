@@ -156,6 +156,13 @@ pub fn name_score(query: &str, name: &str) -> f64 {
     best
 }
 
+/// Whether a name is only a small part of what he said: "You" of "Shape of You". ("Jays Rock" is
+/// all that tells in "jays rock playlist".)
+fn only_a_part(said: &str, name: &str) -> bool {
+    let (q, n) = (compact(said), compact(name));
+    n.len() * 10 < q.len() * 7 && q.contains(&n) && compact(&telling(said).concat()) != n
+}
+
 /// The best match above the bar, preferring `prefer` kinds on ties.
 fn best_match<'a>(items: &'a [LibraryItem], query: &str, kinds: &[ItemKind], artist: Option<&str>) -> Option<(&'a LibraryItem, f64)> {
     items
@@ -179,7 +186,7 @@ fn best_match<'a>(items: &'a [LibraryItem], query: &str, kinds: &[ItemKind], art
             }
             (i, s)
         })
-        .filter(|(_, s)| *s >= 0.86)
+        .filter(|(i, s)| *s >= 0.86 && !only_a_part(query, &i.name))
         .max_by(|a, b| a.1.total_cmp(&b.1))
 }
 
@@ -597,7 +604,7 @@ pub fn playlist_position<'a>(members: &'a [LibraryItem], song: &str, artist: Opt
             let by = artist.filter(|a| !a.is_empty() && !m.artist.is_empty()).map_or(0.0, |a| name_score(a, &m.artist) * 0.05);
             (i, m, name_score(song, &m.name) + by)
         })
-        .filter(|(_, _, score)| *score >= 0.8)
+        .filter(|(_, m, score)| *score >= 0.8 && !only_a_part(song, &m.name))
         .max_by(|a, b| a.2.total_cmp(&b.2))
         .map(|(i, m, _)| (i, m))
 }
@@ -972,6 +979,16 @@ pub fn quick_lookup(name: &str) -> Option<ItemKind> {
         .map(|(k, _)| k)
 }
 
+/// What in Sir's library is called exactly that ("Stand by Me" is no song by a Me).
+pub fn called(name: &str) -> Option<ItemKind> {
+    let name = compact(name);
+    let exact = |title: &str| {
+        let own = compact(title);
+        own == name || own.starts_with(&name) && compact(&crate::music_lyrics::clean_title(title)) == name
+    };
+    last_read().items.iter().find(|i| i.name.len() >= name.len() && exact(&i.name)).map(|i| i.kind)
+}
+
 /// Whether a loose name ("rock" of "my rock playlist") finds one of Sir's playlists.
 pub fn is_playlist(name: &str) -> bool {
     find_playlist(&last_read().items, name, None).is_some()
@@ -1159,7 +1176,7 @@ impl MusicEngine {
             }
             "play" | "start" | "play_playlist" | "play_song" | "play_track" | "shuffle" | "play_artist" | "play_album" => {
                 // "Shuffle my JaysRock playlist": Sonora's shuffle on, then the playlist.
-                if action == "shuffle" && player == "sonora" {
+                if action == "shuffle" && player == "sonora" && sonora_up().await.is_some() {
                     let _ = pipe(crate::sonora::switch("shuffle", Some("on")), crate::sonora::QUICK).await;
                 }
                 if song.is_none() && playlist.is_none() && artist.is_none() && album.is_none() {
@@ -1173,8 +1190,11 @@ impl MusicEngine {
             "toggle" | "play_pause" => session_control(SessionOp::Toggle, &player).await,
             "next" | "next_track" | "skip" | "next_song" | "previous" | "previous_track" | "prev_track" | "back" | "previous_song" => {
                 let way = || if action.starts_with('p') || action == "back" { SessionOp::Previous } else { SessionOp::Next };
+                // (More than three seconds into a song Sonora's first "previous" only starts it over.)
+                let far = || async { pipe(crate::sonora::playback("current-track"), crate::sonora::QUICK).await.is_ok_and(|v| v["current"]["position"].as_f64().is_some_and(|at| at > 3.)) };
+                let over = player.contains("sonora") && matches!(way(), SessionOp::Previous) && far().await;
                 // ("Skip two songs": one after the other.)
-                for _ in 1..args["count"].as_u64().unwrap_or(1).clamp(1, 20) {
+                for _ in 1..args["count"].as_u64().unwrap_or(1).clamp(1, 20) + u64::from(over) {
                     session_control(way(), &player).await?;
                     tokio::time::sleep(Duration::from_millis(350)).await;
                 }
@@ -3300,6 +3320,12 @@ mod tests {
         // (Sir, 2026-11-21: "play Back in Black" played the copy by "Back In Black".)
         assert_eq!(best_match(&lib, "back in black", &[ItemKind::Track], None).unwrap().0.artist, "AC/DC", "a copy filed under its own title gives way");
         assert_eq!(phonetic("chase rock"), phonetic("jaysrock"));
+        // A short title is not the song whose name holds it.
+        let short = [item(ItemKind::Track, "You", "Some Band"), item(ItemKind::Track, "Back", "Some Band"), item(ItemKind::Track, "Thunderstruck (Live)", "AC/DC")];
+        for said in ["Shape of You", "Back in Black", "Only You Know"] {
+            assert!(best_match(&short, said, &[ItemKind::Track], None).is_none(), "{said}");
+        }
+        assert!(best_match(&short, "Thunderstruck", &[ItemKind::Track], None).is_some() && best_match(&short, "the song You", &[ItemKind::Track], None).is_some());
         // Somebody else's song of the same title is not the one he asked for; a misheard name is.
         for (title, his, said, plays) in [
             ("Hurt", "Nine Inch Nails", "Johnny Cash", false),

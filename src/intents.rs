@@ -651,6 +651,8 @@ pub fn mixer_command(text: &str) -> Option<Value> {
         let app = match named {
             "it" | "that" | "this" | "es" | "das" => Some(Some("it".to_string())),
             "everything" | "alles" | "sound" | "audio" | "volume" | "ton" | "lautstärke" => Some(None),
+            // ("Blende die Einstellungen aus": a view of his that is to go, no sound.)
+            other if crate::intent_engine::is_own_view(other) || crate::intent_engine::own_view_name(other) != other => None,
             other => app_list(other).map(Some),
         };
         if let Some(app) = app {
@@ -3867,7 +3869,7 @@ static MINIMIZE_ALL: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(minimi[sz]e all|minimi[sz]e all windows|minimi[sz]e everything|show desktop|show the desktop|show me the desktop|alle fenster minimieren|alles minimieren|desktop anzeigen|zeig den desktop|zeige den desktop)$")
 });
 static WINDOW_ACTION: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(minimi[sz]e|maximi[sz]e|restore|focus|switch to|bring up|go to|wechsel zu|wechsle zu|zeig mir|zeige)\s+(.+?)$")
+    re(r"^(minimi(?:[sz]e|ere?)|maximi(?:[sz]e|ere?)|restore|focus|switch to|bring up|go to|wechsel zu|wechsle zu|zeig mir|zeige)\s+(.+?)$")
 });
 static WINDOW_ACTION_DE: LazyLock<Regex> = LazyLock::new(|| re(r"^(.+?)\s+(minimieren|maximieren|wiederherstellen)$"));
 /// "Make Discord full screen", "put Firefox in fullscreen", "mach Discord auf Vollbild": an app
@@ -4311,7 +4313,7 @@ static FOCUS_FULLSCREEN: LazyLock<Regex> = LazyLock::new(|| {
 });
 static FOCUS_MAX_MIN: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
-        r"^(maximi[sz]e|minimi[sz]e)(?:\s+{IT})?$|^(restore|unminimi[sz]e)\s+{IT}$|^(?:{IT}\s+)?(maximieren|minimieren|wiederherstellen)$|^(maximiere|maximier|minimiere|minimier)\s+{IT}$"
+        r"^(maximi[sz]e|minimi[sz]e)(?:\s+{IT})?$|^(restore|unminimi[sz]e)\s+{IT}$|^(?:{IT}\s+)?(maximieren|minimieren|wiederherstellen)$|^(maximiere?|minimiere?)\s+(?:{IT}|dieses\s+fenster|das\s+fenster)$"
     ))
 });
 static FOCUS_SNAP: LazyLock<Regex> = LazyLock::new(|| {
@@ -4349,6 +4351,11 @@ pub(crate) fn raw_words(text: &str) -> String {
         .join(" ")
 }
 
+/// "This window" is the one in front, whatever was spoken of before.
+fn this_window(s: &str) -> bool {
+    s.contains("this window") || s.contains("dieses fenster")
+}
+
 /// "Maximize JAI", "fullscreen yourself" → `configure_interface` arguments for the HUD.
 fn self_window_command(text: &str) -> Option<Value> {
     let words = raw_words(text);
@@ -4367,7 +4374,13 @@ fn self_window_command(text: &str) -> Option<Value> {
 /// target, which the tools resolve against the conversation focus.
 fn focus_command(s: &str) -> Option<Intent> {
     let tool = |name: &'static str, args: Value| Some(Intent::Tool { name, args });
-    let window = |action: &str| tool("window_management", json!({ "action": action }));
+    let window = |action: &str| {
+        let mut args = json!({ "action": action });
+        if this_window(s) {
+            args["target_window"] = "this window".into();
+        }
+        tool("window_management", args)
+    };
     if FULLSCREEN_OFF.is_match(s) {
         return window("exit_fullscreen");
     }
@@ -5297,8 +5310,28 @@ fn music_command(s: &str) -> Option<Intent> {
         // ("Can you play a specific playlist?" names none: the model asks which.)
         return music(json!({ "action": "play", "playlist_name": playlist_name(&name)? }));
     }
+    // "Play JaysRock", "play Back in Black": by the kind of what it is in Sir's library.
+    let named = |kind: crate::music::ItemKind, name: &str| {
+        let field = match kind {
+            crate::music::ItemKind::Track | crate::music::ItemKind::LocalFile => "song_name",
+            crate::music::ItemKind::Artist => "artist_name",
+            crate::music::ItemKind::Album => "album_name",
+            _ => "playlist_name",
+        };
+        music(json!({ "action": "play", field: name }))
+    };
     if let Some(c) = PLAY_BY.captures(s) {
-        let (what, artist) = (c[1].trim().trim_end_matches(['.', ',']).trim(), c[2].trim());
+        // ("Stand by Me", "Killed by Death" are titles; "Stand by Me by Ben E King" is one with its artist.)
+        static A_TITLE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:me|you|us|him|her|myself|my side|your side|death|night|the (?:river|sea|sword|book|numbers|fire|heart|bottom|inside|other side))$"));
+        let whole = c.get(0).map(|all| s[c.get(1).map_or(0, |what| what.start())..all.end()].trim()).unwrap_or_default();
+        // ("Step by Step", "Side by Side".)
+        let a_title = |what: &str| what.split_once(" by ").is_some_and(|(head, tail)| A_TITLE.is_match(tail) || head == tail);
+        if let Some(kind) = crate::music::called(whole).or_else(|| a_title(whole).then_some(crate::music::ItemKind::Track)) {
+            return named(kind, whole);
+        }
+        let parts = [" by ", " von ", " from "].iter().find_map(|by| whole.rsplit_once(by).filter(|(what, _)| *by == " by " && c[2].contains(by) || a_title(what)));
+        let (what, artist) = parts.unwrap_or((c[1].trim().trim_end_matches(['.', ',']), c[2].trim()));
+        let (what, artist) = (what.trim(), artist.trim());
         // "Play Thunderstruck from my playlist JaysRock" / "… from my JaysRock playlist": a song in a
         // playlist even before the library index knows the name, never an artist called "my …".
         let owned = ["my ", "meiner ", "meinem ", "the playlist ", "playlist "].iter().find_map(|p| artist.strip_prefix(p));
@@ -5318,16 +5351,10 @@ fn music_command(s: &str) -> Option<Intent> {
     if let Some(c) = PLAY_SONG.captures(s) {
         return music(json!({ "action": "play", "song_name": c[1].trim() }));
     }
-    // "Play JaysRock", "play Back in Black": only names in Sir's library (never "play Minecraft").
+    // (Only names in Sir's library, never "play Minecraft".)
     if let Some(c) = PLAY_ANY.captures(s) {
         let name = c[1].trim();
-        let field = match crate::music::quick_lookup(name)? {
-            crate::music::ItemKind::Track => "song_name",
-            crate::music::ItemKind::Artist => "artist_name",
-            crate::music::ItemKind::Album => "album_name",
-            _ => "playlist_name",
-        };
-        return music(json!({ "action": "play", field: name }));
+        return named(crate::music::quick_lookup(name)?, name);
     }
     None
 }
@@ -6562,7 +6589,11 @@ fn lifecycle_or_window_command(s: &str) -> Option<Intent> {
     }
     // Strip courtesy on both sides so "thank you, can you close that window?" stays singular.
     if (s.contains("window") || s.contains("fenster")) && CLOSE_JAI_WINDOW.is_match(&crate::intent_engine::command_core(s)) {
-        return tool("close_native_window", json!({ "id": "last", "fallback_to_active_window": true }));
+        let mut args = json!({ "id": "last", "fallback_to_active_window": true });
+        if this_window(s) {
+            args["this"] = true.into();
+        }
+        return tool("close_native_window", args);
     }
     if NEW_WINDOW.is_match(s) {
         return tool("spawn_native_window", json!({ "title": "J.A.I.", "from_last_reply": true }));
@@ -7761,6 +7792,12 @@ mod tests {
             let (tool, args) = crate::phrasings::route(said).unwrap_or_else(|| panic!("{said}"));
             assert_eq!(tool, "close_native_window", "{said}");
             assert_eq!(args["id"], "last", "{said}");
+            assert_eq!(args["this"] == true, said.contains("this"), "{said}");
+        }
+        // "This window" is the one in front; "it" and "the window" may be what was spoken of.
+        for (said, target) in [("Minimise this window", json!("this window")), ("Maximiere dieses Fenster", json!("this window")), ("Minimiere dieses Fenster", json!("this window")), ("Minimiere das Fenster", Value::Null), ("Minimise it", Value::Null), ("Minimise the window", Value::Null)] {
+            let (tool, args) = crate::phrasings::route(said).unwrap_or_else(|| panic!("{said}"));
+            assert_eq!((tool.as_str(), &args["target_window"]), ("window_management", &target), "{said}");
         }
         for said in ["Please don't close that window", "Don't close this window", "Bitte das Fenster nicht schließen", "Can you close all the windows?"] {
             assert!(!matches!(lifecycle_or_window_command(&normalize(said)), Some(Intent::Tool { name: "close_native_window", args }) if args["id"] == "last"), "{said}");
@@ -7833,6 +7870,12 @@ mod tests {
         assert_eq!(m("Play Back in Black by AC/DC"), json!({"action": "play", "song_name": "back in black", "artist_name": "ac dc"}));
         assert_eq!(m("Play the song Thunderstruck"), json!({"action": "play", "song_name": "thunderstruck"}));
         assert_eq!(m("Play something by Queen"), json!({"action": "play", "artist_name": "queen"}));
+        // A title with a "by" of its own.
+        assert_eq!(m("Play Stand by Me"), json!({"action": "play", "song_name": "stand by me"}));
+        assert_eq!(m("Play Stand by Me by Ben E King"), json!({"action": "play", "song_name": "stand by me", "artist_name": "ben e king"}));
+        assert_eq!(m("Spiel Stand by Me von Ben E King"), json!({"action": "play", "song_name": "stand by me", "artist_name": "ben e king"}));
+        assert_eq!(m("Play Step by Step"), json!({"action": "play", "song_name": "step by step"}));
+        assert_eq!(m("Play Step by Step by New Kids on the Block"), json!({"action": "play", "song_name": "step by step", "artist_name": "new kids on the block"}));
         assert_eq!(m("Play my playlist JaysRock on Spotify")["player_preference"], "spotify");
         assert_eq!(m("Pause"), json!({"action": "pause"}));
         assert_eq!(m("Resume the music"), json!({"action": "resume"}));
@@ -8526,6 +8569,10 @@ mod tests {
         for said in ["Close Firefox", "kill the lights", "kill the music", "kill time", "stop the music by force"] {
             assert!(tool(said).is_none_or(|(_, args)| args["kill"].is_null()), "{said}");
         }
+        for (said, action) in [("Minimiere Firefox", "minimize"), ("Firefox minimieren", "minimize"), ("Maximiere Firefox", "maximize")] {
+            assert_eq!(tool(said), Some(("window_management", json!({"action": action, "target_window": "firefox"}))), "{said}");
+        }
+        assert!(tool("Blende die Einstellungen aus").is_none_or(|(name, _)| name != "control_audio_mixer"));
         for said in ["Reopen the last closed program", "bring back the window I just closed", "open the program I closed again", "Öffne das letzte Programm wieder"] {
             assert_eq!(tool(said), Some(("open_application", json!({"app_name": crate::apps::LAST_CLOSED}))), "{said}");
         }

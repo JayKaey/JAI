@@ -676,7 +676,8 @@ second time ("when I snap my fingers, open Spotify, the next time close Spotify"
 one side starts music and the other stops it, what plays decides. "Play or pause the music"
 is that switch in one order. They all start at once, the moment the protocol is engaged; only
 a step "wait 10 seconds" ("warte 2 Minuten") holds back the steps after it, which then run even if
-you speak meanwhile. A line he does not understand is refused when you save, with the reason; RUN
+you speak meanwhile. A protocol set off while another one still runs comes right after it, and a phrase
+two of them know belongs to the one you saved last. A line he does not understand is refused when you save, with the reason; RUN
 NOW runs it; MAKE IT A PROTOCOL turns a rule said aloud into one. Every PC of the link tells the
 main PC which game it runs. As a protocol starts he says one line, "Activating the Gaming Protocol,
 Sir." (its switch under the steps leaves it out), and runs its orders without a word: only an order
@@ -1840,6 +1841,9 @@ Dolphin's selection by copying it, so "make a new folder here" needs something s
 folder. "Unzip my last download", "how big is my downloads folder" (he counts for eight seconds at
 most) and "delete the last screenshot" (he asks first; it goes to the Trash) need nothing selected.
 "Eject my USB stick" asks UDisks2 to unmount it and to switch off its port, as Dolphin does.
+"Give my browser more processing power" raises the weight of that program's own unit in systemd
+(`CPUWeight` 1000, 20 for "less", until the program is closed or "back to normal"; on Windows it is
+the priority class of its processes). A program that has no unit of its own he cannot set apart.
 Zips are made and unpacked by `bsdtar` (libarchive, which pacman itself needs); printing
 needs CUPS (`lp`). "Free up some space" empties only the Trash: Linux clears its temp files
 itself. "What colour is this?" brings up KWin's own colour picker, since Wayland lets no program
@@ -2212,6 +2216,7 @@ learnt from them, no picture.
 | “How many fingers am I holding up?” | He counts them, on both hands if you hold up two. |
 | “What do I have in my hand?”, “What am I holding up?” | He names it. While you hold something up, “What's this?” will do. |
 | “What does this say?”, “Read this” | He reads what is written on the thing you hold up, if the letters are large enough. |
+| “Scan this QR code”, “Scan the QR code on my phone” | He reads the one on your screens, else one you hold up (at least three centimetres wide). He says which site it leads to and opens it after a yes. A Wi-Fi's key or a text goes on a card. |
 | “And now?”, “And this?” | The same question again, for the next thing or number of fingers. |
 | “What am I doing?”, “What am I wearing?”, “How do I look?” | He looks at you and says so in a sentence. |
 | “What colour is my shirt?”, “Is my door open?”, “What's behind me?” | Any question about the picture. |

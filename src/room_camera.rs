@@ -1429,6 +1429,25 @@ async fn glance(tools: &ToolContext) -> Result<(Arc<Session>, Glance), String> {
     }
 }
 
+/// Looks through the cameras until `read` finds something in a picture (a code he holds up).
+pub async fn until<T: Send + 'static>(tools: &ToolContext, patience: Duration, read: fn(&ColorImage) -> Option<T>) -> Result<Option<T>, String> {
+    let (session, _camera) = glance(tools).await?;
+    let (ends, mut last) = (Instant::now() + patience, [None; 2]);
+    while Instant::now() < ends && !session.stop.is_cancelled() {
+        for side in session.sides() {
+            session.wanted.store(true, Ordering::Release);
+            let Some(frame) = session.frame(side).filter(|frame| last[side] != Some(frame.at)) else { continue };
+            last[side] = Some(frame.at);
+            let found = tokio::task::spawn_blocking(move || read(&frame.image)).await.map_err(|e| e.to_string())?;
+            if found.is_some() {
+                return Ok(found);
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(80)).await;
+    }
+    Ok(None)
+}
+
 /// With no camera chosen and one webcam on the PC, it is that one.
 async fn choose_webcam(tools: &ToolContext) -> Result<(), String> {
     let vault = tools.pim.config().vault();
@@ -1548,6 +1567,10 @@ pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
         "gestures" => {
             if let Some(on) = args["in_games"].as_bool() {
                 set(vault, |setup| (setup.in_games, setup.hands_off) = (on, setup.hands_off && !on))?;
+                // (A hand that is at work over the game lets go now.)
+                if let Some(session) = session().filter(|_| !on && he_plays()) {
+                    session.follows.store(false, Ordering::Release);
+                }
                 return Ok(if on { "Your hands steer while you play, too." } else { "While a game is in front, your hands have no say." }.into());
             }
             let on = args["on"].as_bool().unwrap_or(true);

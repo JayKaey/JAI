@@ -1,6 +1,6 @@
 [package]
 name = "jai"
-version = "3.77.0"
+version = "3.78.0"
 edition = "2021"
 rust-version = "1.89"
 authors = ["Stark Industries <jai@stark.local>"]
@@ -64,6 +64,8 @@ webpki-roots = "1"
 # and the pairing QR code shown in the HUD.
 ring = "0.17"
 qrcode = { version = "0.14", default-features = false }
+# Reads the QR codes on his screen and before his webcam (`qr_read.rs`).
+rqrr = { version = "0.11", default-features = false }
 mailparse = "0.15"
 pdf-extract = "0.7"
 

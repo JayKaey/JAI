@@ -3042,7 +3042,7 @@ impl Brain {
                     _ => format!("Right away, Sir. Opening {site}."),
                 })
             }
-            "close_application" if out.ends_with(crate::apps::BY_FORCE) => Some(out.to_string()),
+            "close_application" if out.contains(" is still open, Sir.") => Some(out.to_string()),
             // ("Close it" right after one of his own windows: that window was closed.)
             "close_application" if unnamed && out.contains(" window(s): ") => Some("Done, Sir. The window is closed.".into()),
             "close_application" if unnamed => Some(if out.contains("tab") {

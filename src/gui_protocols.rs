@@ -88,6 +88,8 @@ struct Steps {
 #[derive(Default)]
 struct Form {
     chosen: Chosen,
+    /// The protocol as it was put on the form.
+    was: Option<Protocol>,
     name: String,
     /// What starts it: phrases he says, and the rest in the rules' words (`kit_notes::when_of`).
     say: Vec<String>,
@@ -166,6 +168,7 @@ impl Form {
         let steps = |list: &[Step]| Steps { list: list.to_vec(), ..Steps::default() };
         *self = p.map_or_else(Form::default, |p| Form {
             chosen: Chosen::Protocol(p.name.clone()),
+            was: Some(p.clone()),
             name: p.name.clone(),
             say: p.trigger_phrases.clone(),
             when: p.when.clone(),
@@ -176,6 +179,17 @@ impl Form {
             quiet: p.quiet,
             ..Form::default()
         });
+    }
+
+    /// Whether nothing of the protocol on the form has been changed yet.
+    fn untouched(&self) -> bool {
+        self.was.as_ref().is_some_and(|p| {
+            self.name == p.name
+                && (&self.say, &self.when, &self.only_if, self.quiet) == (&p.trigger_phrases, &p.when, &p.only_if, p.quiet)
+                && self.steps.list == p.steps
+                && if self.toggles { self.next.list == p.next } else { p.next.is_empty() }
+                && [&self.typed, &self.steps.typed, &self.next.typed].iter().all(|typed| typed.is_empty())
+        })
     }
 
     /// Something else is chosen on the left: what was on the form is let go.
@@ -244,6 +258,9 @@ fn save(f: &mut Form, store: &ProtocolStore) -> Result<Protocol, String> {
         Chosen::Protocol(name) => name.clone(),
         _ => String::new(),
     };
+    if f.was.is_some() && store.get(&chosen) != f.was {
+        return Err(format!("The {} was changed meanwhile: choose it on the left to see it as it is.", protocols::display_name(&chosen)));
+    }
     if let Some(other) = store.get(&p.name).filter(|p| p.name != chosen) {
         return Err(format!("There is a {} already: choose it on the left to change it.", protocols::display_name(&other.name)));
     }
@@ -257,6 +274,7 @@ fn save(f: &mut Form, store: &ProtocolStore) -> Result<Protocol, String> {
     }
     f.chosen = Chosen::Protocol(saved.name.clone());
     f.name = saved.name.clone();
+    f.was = Some(saved.clone());
     Ok(saved)
 }
 
@@ -837,6 +855,15 @@ fn body(ui: &mut Ui, desk: &Desk) {
             f.name = name;
         }
     }
+    // (Changed by word meanwhile: a form he has not touched shows it as it is now.)
+    if f.untouched() {
+        let now = desk.store.get(&f.name);
+        if now != f.was {
+            let sentence = std::mem::take(&mut f.sentence);
+            f.load(now.as_ref());
+            f.sentence = sentence;
+        }
+    }
     let (rules, mut all) = (kit_notes::rules(), desk.store.list());
     // (Sir's own stand first.)
     all.sort_by_key(|p| protocols::built_in(&p.name));
@@ -930,6 +957,22 @@ mod tests {
 
     fn desk_with<'a>(store: &'a ProtocolStore, acoustic: &'a dyn Fn(Option<AcousticSettings>) -> AcousticSettings) -> Desk<'a> {
         Desk { store, run: &|_| {}, acoustic }
+    }
+
+    /// Changed by word while the window showed the older one: SAVE and RUN NOW put the old one back.
+    #[test]
+    fn a_form_never_overwrites_what_was_changed_by_word() {
+        let store = ProtocolStore::in_memory();
+        let say = |words: &str| Step::of_line(words).unwrap();
+        let evening = |steps: Vec<Step>| Protocol { name: "evening".into(), steps, ..Protocol::default() };
+        let mut f = Form::default();
+        f.load(Some(&store.save(evening(vec![say("dim the lights")])).unwrap()));
+        assert!(f.untouched() && save(&mut f, &store).is_ok() && f.untouched());
+        store.save(evening(vec![say("dim the lights"), say("play JaysRock")])).unwrap();
+        assert!(save(&mut f, &store).unwrap_err().contains("changed meanwhile"));
+        assert_eq!(store.get("evening").unwrap().steps.len(), 2);
+        f.quiet = true;
+        assert!(!f.untouched(), "what he changed on the form stays on it");
     }
 
     /// SAVE keeps what he put together (a start it does not know is refused), a step typed and
@@ -1030,13 +1073,13 @@ mod tests {
         };
         kit_notes::rule(&serde_json::json!({"action": "add", "when": {"kind": "hears", "sound": "clap2"}, "then": "open Spotify"})).unwrap();
         crate::sound_sense::note(crate::acoustic_radar::AcousticEvent::Knock { count: 3 }, Some(Sound::Knock), None);
-        form().load(Some(&Protocol {
+        form().load(Some(&store.save(Protocol {
             name: "door watch".into(),
             trigger_phrases: vec!["who is at the door".into()],
             when: vec!["Someone knocks".into(), "Max comes online".into()],
             steps: ["tell me", "pause the music", "tell Max's PC to open Minecraft"].iter().filter_map(|l| Step::of_line(l)).collect(),
             ..Protocol::default()
-        }));
+        }).unwrap()));
         form().said = ("Saved.".into(), false);
         let mut stage = Stage::new(egui::vec2(940.0, 740.0));
         let draw = |stage: &mut Stage, name: &str| {
@@ -1055,14 +1098,14 @@ mod tests {
             assert!(!frame.find_text(text).is_empty(), "{text} is not in the protocol window");
         }
         // One that asks for words after its clap, and toggles.
-        form().load(Some(&Protocol {
+        form().load(Some(&store.save(Protocol {
             name: "party time".into(),
             when: vec!["I clap twice".into()],
             only_if: vec!["I say \"party time\"".into()],
             steps: Step::of_line("open Spotify").into_iter().collect(),
             next: Step::of_line("close Spotify").into_iter().collect(),
             ..Protocol::default()
-        }));
+        }).unwrap()));
         form().adding = Adding::If(1);
         let frame = draw(&mut stage, "panel_protocols_toggle");
         for text in ["IF", "I say \"party time\"", "DOES NOT PLAY", "open Spotify", "THE NEXT TIME", "close Spotify", "SAVE"] {
@@ -1102,13 +1145,13 @@ mod tests {
         let acoustic = |_: Option<AcousticSettings>| AcousticSettings::default();
         let mut lines = vec!["pause the music"; 11];
         lines.push("set the volume to 30");
-        form().load(Some(&Protocol {
+        form().load(Some(&store.save(Protocol {
             name: "long watch".into(),
             trigger_phrases: vec!["long watch".into()],
             when: vec!["Someone knocks".into()],
             steps: lines.iter().filter_map(|l| Step::of_line(l)).collect(),
             ..Protocol::default()
-        }));
+        }).unwrap()));
         let window = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(720.0, 520.0));
         let mut stage = Stage::new(egui::vec2(740.0, 540.0));
         let mut draw = |ctx: &egui::Context| {

@@ -364,6 +364,7 @@ pub fn find_spec(name: &str) -> Option<&'static AppSpec> {
         .flat_map(|s| s.aliases.iter().map(move |a| (s, jaro_winkler(q, a))))
         .filter(|(_, score)| *score >= 0.92)
         .max_by(|a, b| a.1.total_cmp(&b.1))
+        .filter(|_| !crate::appindex::is_called(q))
         .map(|(s, _)| s)
 }
 
@@ -645,6 +646,13 @@ pub(crate) fn not_found(label: &str, closest: Option<&str>) -> String {
 }
 
 /// The app such an answer suggests.
+/// The program an answer of `open` names where he named only what it is for ("Opened Sober, for
+/// Roblox.").
+pub(crate) fn taken_as(answer: &str) -> Option<&str> {
+    let rest = answer.strip_prefix("Opened ")?;
+    rest.split_once(": the ").or_else(|| rest.split_once(", for ")).map(|(name, _)| name)
+}
+
 pub(crate) fn suggested(answer: &str) -> Option<&str> {
     answer.lines().next()?.split_once(" here, Sir. The closest is ")?.1.strip_suffix(". Shall I open it?")
 }
@@ -1176,11 +1184,9 @@ async fn process_names(query: &str) -> Vec<String> {
         let q = query.to_string();
         if let Some(entry) = tokio::task::spawn_blocking(move || crate::appindex::lookup(&q)).await.ok().flatten() {
             if entry.target.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) || cfg!(not(windows)) {
-                if let Some(stem) = entry.target.file_stem().map(|s| s.to_string_lossy().to_lowercase()) {
-                    if !wanted.contains(&stem) {
-                        wanted.push(stem);
-                    }
-                }
+                wanted.extend(entry.target.file_stem().map(|s| s.to_string_lossy().to_lowercase()));
+                // (The program its menu entry starts, by its own name.)
+                wanted.extend(entry.keys);
             }
         }
     }
@@ -1189,22 +1195,32 @@ async fn process_names(query: &str) -> Vec<String> {
 
 /// "Is Firefox open?": a process of that name, whatever its windows do.
 pub async fn is_running(name: &str) -> bool {
-    processes_of(name, false).await.is_some()
+    !processes_of(name, false).await.is_empty()
 }
 
 /// What a running program takes: its share of the whole processor in percent, and its memory in
 /// bytes. None: it does not run.
 pub async fn uses(name: &str) -> Option<(f32, u64)> {
-    processes_of(name, true).await
+    processes_of(name, true).await.into_iter().map(|(_, cpu, memory)| (cpu, memory)).reduce(|a, b| (a.0 + b.0, a.1 + b.1))
 }
 
-/// A program's processes, and what they take where that is asked for (`measured`: half a second).
+/// Every process `is` says yes to.
+pub(crate) async fn pids_of(is: impl Fn(u32) -> bool + Send + 'static) -> Vec<u32> {
+    let all = move || {
+        let mut sys = System::new();
+        sys.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
+        sys.processes().keys().map(|pid| pid.as_u32()).filter(|pid| is(*pid)).collect()
+    };
+    tokio::task::spawn_blocking(all).await.unwrap_or_default()
+}
+
+/// A program's processes, and what each takes where that is asked for (`measured`: half a second).
 /// JAI's own tree (his runtime, his tunnels) counts only where he is asked about himself.
-async fn processes_of(name: &str, measured: bool) -> Option<(f32, u64)> {
+pub(crate) async fn processes_of(name: &str, measured: bool) -> Vec<(u32, f32, u64)> {
     let himself = crate::tools::names_jai(name);
     let query = normalize(name);
     if query.is_empty() {
-        return None;
+        return Vec::new();
     }
     let mut wanted = process_names(&query).await;
     // (Minecraft runs as Java, as the mixer and the screen time know it too. Elsewhere than on
@@ -1231,11 +1247,10 @@ async fn processes_of(name: &str, measured: bool) -> Option<(f32, u64)> {
             }
             !stem.contains("crashpad") && wanted.iter().any(|w| stem == *w || (w.len() >= 4 && stem.starts_with(w.as_str()))) || minecraft && stem == "java" && is_game(pid)
         });
-        its.map(|(pid, process)| (process.cpu_usage() / cores, if measured { crate::diagnostics::memory(pid, process) } else { 0 })).reduce(|a, b| (a.0 + b.0, a.1 + b.1))
+        its.map(|(pid, process)| (pid.as_u32(), process.cpu_usage() / cores, if measured { crate::diagnostics::memory(pid, process) } else { 0 })).collect()
     })
     .await
-    .ok()
-    .flatten()
+    .unwrap_or_default()
 }
 
 /// The name that stands for the program Sir closed last (`screen_time::last_closed`).
@@ -1307,9 +1322,17 @@ pub async fn close(name: &str, force: bool, kill: bool) -> Result<String, String
         return Err(format!("{display} is a protected system process; I will not terminate it."));
     }
 
+    // (Its windows know their process: LibreOffice Writer runs as "soffice.bin".)
+    #[cfg(not(windows))]
+    let (shown, own): (Vec<u32>, Vec<String>) = {
+        let named = query.clone();
+        tokio::task::spawn_blocking(move || crate::winctl::kde_program(&named).into_iter().map(|w| (w.pid, w.uuid)).unzip()).await.unwrap_or_default()
+    };
+    #[cfg(windows)]
+    let shown: Vec<u32> = Vec::new();
     let (wanted_clone, title) = (wanted.clone(), game.clone());
     let game = game.is_some();
-    let targets = tokio::task::spawn_blocking(move || {
+    let targets: Vec<Pid> = tokio::task::spawn_blocking(move || {
         let mut sys = System::new();
         sys.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
         let protected_tree = own_process_tree(&sys);
@@ -1329,6 +1352,10 @@ pub async fn close(name: &str, force: bool, kill: bool) -> Result<String, String
         if !exact.is_empty() {
             return exact;
         }
+        let windows: Vec<Pid> = candidates.iter().map(|(pid, _)| *pid).filter(|pid| shown.contains(&pid.as_u32())).collect();
+        if !windows.is_empty() {
+            return windows;
+        }
         candidates
             .iter()
             .filter(|(_, stem)| wanted_clone.iter().any(|w| w.len() >= 4 && stem.starts_with(w.as_str())))
@@ -1342,6 +1369,31 @@ pub async fn close(name: &str, force: bool, kill: bool) -> Result<String, String
         return Err(format!("{display} doesn't appear to be running."));
     }
     let total = targets.len();
+
+    // (One process may show another program's windows too, as Writer beside Calc, or a web app beside
+    // the browser: then only its own are asked, and no process is ended.)
+    #[cfg(not(windows))]
+    if !game && !own.is_empty() {
+        let pids: Vec<u32> = targets.iter().map(|pid| pid.as_u32()).collect();
+        let open = tokio::task::spawn_blocking(move || {
+            let windows = || crate::plasma::windows().into_iter().filter(|w| pids.contains(&w.pid) && !w.is(crate::plasma::state::SKIP_TASKBAR));
+            if windows().all(|w| own.contains(&w.uuid)) {
+                return None;
+            }
+            crate::plasma::close_each(&own);
+            let open = || windows().any(|w| own.contains(&w.uuid));
+            let until = Instant::now() + Duration::from_secs(4);
+            while open() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Some(open())
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        if let Some(open) = open {
+            return Ok(if open { format!("{display} is still open, Sir. It may be asking whether to save.") } else { format!("Closed {display}.") });
+        }
+    }
 
     // 1) Graceful: WM_CLOSE to the app's windows (Windows) / SIGTERM (Unix).
     #[cfg(windows)]
@@ -1515,6 +1567,7 @@ mod tests {
     fn desktop_exec_lines_lose_their_field_codes() {
         assert_eq!(exec_args(r#"env GDK=1 "/opt/My App/run" --new-window %U"#), ["env", "GDK=1", "/opt/My App/run", "--new-window"]);
         assert_eq!(exec_args("firefox %u"), ["firefox"]);
+        assert_eq!(["Opened Thunderbird: the mail app installed here.", "Opened Sober, for Roblox.", "Opened Firefox."].map(taken_as), [Some("Thunderbird"), Some("Sober"), None]);
         assert_eq!(exec_args("echo 100%%"), ["echo", "100%"]);
     }
 

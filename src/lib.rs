@@ -26,6 +26,8 @@ mod away_mode;
 mod backups;
 mod batteries;
 mod eject;
+mod processor_share;
+mod qr_read;
 mod bg_media;
 mod block_actions;
 mod block_places;

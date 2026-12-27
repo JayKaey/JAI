@@ -46,14 +46,17 @@ pub(super) fn run(session: Arc<Session>, nets: Arc<HandNets>, tools: ToolContext
     // took four times as long. The helper keeps to its turn.)
     crate::platform::raise_thread_priority(false);
     let mut fingers = Fingers { session, nets, remote, rt, known: Vec::new(), taken: None, glanced: Vec::new(), stirred: [0; 3], ask, found, seeking: false, turns: [0; 3], sought: 0, spoke: None, tally: Tally::default() };
-    let mut steered: Option<Instant> = None;
+    let (mut steered, mut held): (Option<Instant>, bool) = (None, false);
     while !fingers.session.stop.is_cancelled() {
         let wait = fingers.look().unwrap_or_else(|e| {
             tracing::warn!("[camera] The hands could not be read: {e}");
             Duration::from_secs(1)
         });
         let follows = fingers.remote.follows();
-        fingers.session.follows.store(follows, Ordering::Release);
+        // (Only a change: "activate game mode" may have taken the PC out of his hand meanwhile.)
+        if follows != std::mem::replace(&mut held, follows) {
+            fingers.session.follows.store(follows, Ordering::Release);
+        }
         // (A pointer in Sir's hand waits for no webcam by lamplight.)
         steered = if follows { Some(Instant::now()) } else { steered };
         crate::camera_feed::QUICK.store(steered.is_some_and(|at| at.elapsed() < STAYS), Ordering::Release);
@@ -301,7 +304,9 @@ struct Tally {
     until: u32,
     /// Hands, but none that steers.
     others: u32,
-    lost: u32,
+    /// Each time it was lost: in which look, where (in parts of the picture), how far it had gone
+    /// in the look before (in lengths of the hand), and for how many looks (0: it did not return).
+    lost: Vec<(u32, Pos2, f32, u32)>,
     here: bool,
     /// From the first picture to the last, the longest wait between two, and how many were long.
     long: u64,
@@ -332,7 +337,7 @@ struct Tally {
 impl Default for Tally {
     fn default() -> Self {
         Self {
-            looks: 0, seen: 0, until: 0, others: 0, lost: 0, here: false, long: 0, most: 0, late: 0, took: 0., behind: 0., where_: Rect::NOTHING,
+            looks: 0, seen: 0, until: 0, others: 0, lost: Vec::new(), here: false, long: 0, most: 0, late: 0, took: 0., behind: 0., where_: Rect::NOTHING,
             sizes: Vec::new(), ways: Vec::new(), palm: None, leapt: None, back: 0, signs: Default::default(), face: None, did: Vec::new(), does: None,
         }
     }
@@ -356,7 +361,14 @@ impl Tally {
         self.took += took.as_secs_f32() * 1000.;
         self.behind += behind.as_secs_f32() * 1000.;
         let was = std::mem::replace(&mut self.here, hand.is_some());
-        self.lost += u32::from(was && !self.here);
+        if was && !self.here {
+            let at = self.palm.unwrap_or_default();
+            self.lost.push((self.looks, (at.to_vec2() / size).to_pos2(), self.ways.last().copied().unwrap_or(0.), 0));
+        } else if !was && self.here {
+            if let Some((look, .., looks)) = self.lost.last_mut() {
+                *looks = self.looks - *look;
+            }
+        }
         let before = std::mem::replace(&mut self.palm, hand.map(Hand::palm));
         if let Some(hand) = hand {
             self.seen += 1;
@@ -420,10 +432,12 @@ impl Tally {
         let signs: Vec<String> = signs.iter().take(5).filter(|(n, _)| *n > 0).map(|(n, sign)| format!("{sign} {:.0}", 100. * *n as f32 / seen)).collect();
         let lasted = |looks: u32| if looks > 0 { format!(", {:.1} s", looks as f32 / rate) } else { String::new() };
         let did: String = t.did.iter().map(|(deed, times, looks)| format!("; {deed} {times} times{}", lasted(*looks))).collect();
+        let gaps: Vec<String> = t.lost.iter().filter(|(.., looks)| *looks > 0).take(6).map(|(_, at, way, looks)| format!("{looks} looks at {:.2} {:.2} after a way of {way:.1}", at.x, at.y)).collect();
+        let gaps = if gaps.is_empty() { gaps.concat() } else { format!(" ({})", gaps.join(", ")) };
         let ahead = super::foresees().map_or(String::new(), |(looks, off)| format!("; foreseen {off:.2?} cm off after {looks} looks (he, he at first, nothing foreseen)"));
         tracing::info!(
-            "[camera] In numbers: {:.1} s, {} pictures ({:.0} a second, the longest wait {} ms, {} over 80), the hand in {:.0} of 100 (in {:.0} others alone), lost {} times; a look {:.0} ms, {:.0} ms behind the picture; the palm at {:.2} to {:.2} across and {:.2} to {:.2} down, {:.0} to {:.0} points large, mostly {:.0}; it goes {:.3}, {:.3} and {:.2} of its length a picture (in 25, 50 and 90 of 100), {} times more than all of it, {} times back again; signs of 100: {}; {face}",
-            t.long as f32 / 1000., t.looks, rate, t.most, t.late, share, 100. * t.others as f32 / n, t.lost, t.took / n, t.behind / n,
+            "[camera] In numbers: {:.1} s, {} pictures ({:.0} a second, the longest wait {} ms, {} over 80), the hand in {:.0} of 100 (in {:.0} others alone), lost {} times{gaps}; a look {:.0} ms, {:.0} ms behind the picture; the palm at {:.2} to {:.2} across and {:.2} to {:.2} down, {:.0} to {:.0} points large, mostly {:.0}; it goes {:.3}, {:.3} and {:.2} of its length a picture (in 25, 50 and 90 of 100), {} times more than all of it, {} times back again; signs of 100: {}; {face}",
+            t.long as f32 / 1000., t.looks, rate, t.most, t.late, share, 100. * t.others as f32 / n, t.lost.len(), t.took / n, t.behind / n,
             t.where_.min.x, t.where_.max.x, t.where_.min.y, t.where_.max.y, sizes[0], sizes[2], sizes[1], ways[0], ways[1], ways[2], t.ways.iter().filter(|way| **way > 1.).count(), t.back, signs.join(", ") + &did + &ahead
         );
     }

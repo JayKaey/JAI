@@ -49,12 +49,12 @@ pub const JAI_CAPABILITY_MANIFEST: &[CapabilityCategory] = &[
     CapabilityCategory { name: "Memory and learned skills", summary: "Track items lent and borrowed, store and recall facts, search conversation history, keep voice memos with their words ('Record a memo'), a voice journal of three evening questions kept by date ('Let's do my journal', 'What did I do last Tuesday?', 'How was my week?'), manage persistent skills and execute installed skill tools.", tools: &["remember_fact", "recall_memories", "delete_memory", "search_conversation", "create_skill", "execute_skill", "create_persistent_skill", "run_custom_skill", "list_skills", "delete_skill", crate::voice_memos::TOOL, crate::journal::TOOL, crate::loans::TOOL] },
     CapabilityCategory { name: "Web, research and locations", summary: "Web search and page reading, connected websites, background research, location-aware weather, nearby places, routes and commute checks, network diagnosis and price watches, websites in a private window ('Open youtube.com in a private window'), and a reading list ('Save this page for later', 'What did I save?', 'Open the first one').", tools: &["web_search", "read_webpage", "open_website", "query_connected_website", "start_background_research", "get_precise_location_weather", "find_nearby_places_or_route", "check_ride_and_commute_status", "diagnose_network_and_ping", "manage_price_sniper", crate::read_later::TOOL] },
     CapabilityCategory { name: "Files, code and automation", summary: "His workshop, where a coding model works on what no tool does, step by step and asking before every change ('Code me a pomodoro timer in Rust', 'Fix the failing test in my project', 'Plan only: a todo app', 'How far are you?', 'Stop the job'; on the graphics card while no game runs; an order no tool does is offered to it first; 'Give me the file' puts what it coded on your desktop, new apps go in JAI-Projects). Locate/read/write/edit files, undo edits, search source contents, run commands, generate projects, inspect source, apply self-improvements and perform reversible folder cleanup; a private index of the words inside your documents ('Where did I write about the tax return?'), and questions to a document answered with its page ('What does this PDF say about the deadline?'). For developers: a standup of his commits across his repositories ('What did I commit today?'), git on the open project ('Pull', 'Stash my changes', 'Switch to branch fix-login', 'What changed since yesterday?', 'Push', asked first and never forced), containers and ports ('Which containers are running?', 'Restart the postgres container', 'Is port 5432 open?') and release and feed watching ('Tell me when ripgrep ships a new release', 'What are you watching?', 'Stop watching ripgrep').", tools: &[crate::workshop::TOOL, crate::docs::TOOL, crate::kit_dev::TOOL, crate::feeds::TOOL, "find_files", "read_text_file", "create_or_overwrite_file", "edit_file_surgical", "undo_last_file_edit", "search_inside_files", "run_shell_command", "spawn_coding_project", "patch_own_source", "smart_folder_cleanup", "undo_last_cleanup", "run_sandbox_calculation_or_script", "diagnose_minecraft_or_server"] },
-    CapabilityCategory { name: "Visual tools, media and analysis", summary: "Drawing with light over whatever the screen shows, by hand or mouse ('Let me draw on my screen', 'Draw in red', 'Keep the drawing'); native widgets and windows, a self-configuring HUD (themes, two cores, a resizable orb, text and window size) and live real-file project graph, interactive simulations, calculation, code/idea analysis, supported media extraction, instant replay and local finance/goal tracking.", tools: &[crate::light_pen::TOOL, "create_or_update_widget", "remove_widget", "spawn_native_window", "close_native_window", "customize_hud_and_windows", "configure_interface", "control_jai_interface", "launch_interactive_simulation", "adjust_simulation", "calculate", "stress_test_idea_or_code", "download_or_extract_media", "save_instant_replay", "manage_finances_and_goals", "list_jai_features"] },
+    CapabilityCategory { name: "Visual tools, media and analysis", summary: "Drawing with light over whatever the screen shows, by hand or mouse ('Let me draw on my screen', 'Draw in red', 'Keep the drawing'); a QR code read off the screen or held up to the webcam ('Scan this QR code'); native widgets and windows, a self-configuring HUD (themes, two cores, a resizable orb, text and window size) and live real-file project graph, interactive simulations, calculation, code/idea analysis, supported media extraction, instant replay and local finance/goal tracking.", tools: &[crate::light_pen::TOOL, crate::qr_read::TOOL, "create_or_update_widget", "remove_widget", "spawn_native_window", "close_native_window", "customize_hud_and_windows", "configure_interface", "control_jai_interface", "launch_interactive_simulation", "adjust_simulation", "calculate", "stress_test_idea_or_code", "download_or_extract_media", "save_instant_replay", "manage_finances_and_goals", "list_jai_features"] },
     CapabilityCategory { name: "3D printing and electronics", summary: "Check a part, plan a print, track spools and make a tray. How far the printer on the home network is ('How's the print going?'), and holding or stopping it. Wire an ESP32, build a sketch, review uploads and graph readings over USB.", tools: &[crate::printing::TOOL, crate::printer_link::TOOL, crate::esp32::TOOL] },
     CapabilityCategory { name: "Smart home", summary: "Control chosen Shelly, WLED and Home Assistant devices over the local network. Watch through the webcam and a Tapo camera all the time without a window, until told to stop ('Start watching', 'Don't observe me anymore'). Count fingers and name what is held up ('How many fingers am I holding up?', 'What do I have in my hand?'). Tell what Sir is doing, who is there and how long he was away ('What am I doing?', 'Was anyone in my room?'). Steer the PC by hand: pointer, clicks, scrolling, carrying and sizing windows ('Turn on gestures', 'What gestures do you know?'), with gestures Sir can change and add ('Edit my gestures', 'When I make a fist, open Spotify', 'Let me show you a new gesture'). Learn faces ('Remember my face'). Share the camera with Discord ('Share my camera with Discord'). Highlight and track objects, and remember where they were seen ('Show me where my mouse is', 'Where did you last see my phone?').", tools: &[crate::smart_home::TOOL, crate::room_camera::TOOL] },
     CapabilityCategory { name: "Games", summary: "The game Sir plays and one against J.A.I.: its frame rate, what slows it down and how it ran ('How are my frames?', 'Why is my game lagging?', 'How did my game run?'), whether a game runs on Linux ('Does Elden Ring run on Linux?'), and chess on a board of its own, against eleven opponents with their Elo or a friend, by voice or by hand, with every move judged afterwards ('Let's play chess', 'Play chess against a 1200', 'Knight to f3', 'Review the game', 'Give me a chess puzzle'), and target practice: targets to shoot with a pinch of the hand or the mouse, which teaches J.A.I. where that finger points ('Start target practice', 'What's my best score at target practice?').", tools: &[crate::frames::TOOL, "games", crate::chess::TOOL, crate::target_practice::TOOL] },
     CapabilityCategory { name: "Workbench", summary: "Compare unit prices and plan tasks to finish together. Spaced-repetition flashcards, the maths/physics/chemistry formula sheet, molar masses and mole conversion, keyboard-shortcut sheets for the program in front, screen time with a break coach, break reminders said aloud and daily time limits for apps, routines learned from what Sir asks for, an hour of temperatures with a fan-curve verdict, clipboard history (in memory only), tiling program windows on a monitor and predictive command completion in the console; everyday helpers with no model ('Flip a coin', 'Roll a d20', 'Choose between pizza and pasta', 'What day is 100 days from now?', '255 in hex', '2026 in Roman numerals', 'Subnet for 192.168.1.0/24', 'Base64 encode my clipboard', 'Make me a strong password', 'Split 84 euros between 3 with 10 percent tip', 'When is golden hour?', 'Moon phase tonight', 'When should I go to bed if I have to get up at 6:30?'); jokes, riddles and facts from a hand-picked list ('Tell me a joke', 'Give me a riddle', 'Tell me a fun fact').", tools: &[crate::kit_quick::TOOL, crate::light_talk::TOOL, crate::unit_price::TOOL, crate::finish_together::TOOL, "manage_flashcards", "lookup_formula", "chemistry_helper", "show_app_shortcuts", "screen_time_report", "suggest_routine", "thermal_advisor", "clipboard_history", "tile_windows", "suggest_commands"] },
-    CapabilityCategory { name: "System", summary: "How much battery the mouse, the keyboard, a headset or a controller has left ('Does anything need charging?'). A USB stick let go before it is pulled out ('Eject my USB stick'). Desktop settings by their words, changed at once and taken back with 'undo that' ('Move my taskbar to the top', 'Make my terminal font 14', 'Turn on night light', 'Turn on do not disturb', 'Show file extensions'), and how a switch stands ('Is night mode on?', 'Are the subtitles on?', 'Is Bluetooth on?'). On J.A.I.OS, through his root core: install and remove packages (pacman; the AUR only after asking), update the system with a snapshot first, tell once a day what updates wait, take the last update back or go back to a snapshot, finish Secure Boot, run a command as root. What cannot be taken back is asked aloud first. Programs from GitHub: he finds the project by its address, its name or on the screen, works out how it is installed and shows every step and the download in a window ('Install that on my screen', 'Install LocalSend', 'Install https://github.com/owner/project', 'How far is the installation?', 'Stop the installation', 'What have you installed?', 'Uninstall LocalSend').", tools: &[crate::pc_settings::TOOL, crate::states::TOOL, crate::batteries::TOOL, crate::eject::TOOL, crate::os_orders::TOOL, crate::github_install::TOOL] },
+    CapabilityCategory { name: "System", summary: "How much battery the mouse, the keyboard, a headset or a controller has left ('Does anything need charging?'). A USB stick let go before it is pulled out ('Eject my USB stick'). More of the processor for the program that needs it ('Give my browser more processing power', 'Prioritise Minecraft', 'Back to normal'). Desktop settings by their words, changed at once and taken back with 'undo that' ('Move my taskbar to the top', 'Make my terminal font 14', 'Turn on night light', 'Turn on do not disturb', 'Show file extensions'), and how a switch stands ('Is night mode on?', 'Are the subtitles on?', 'Is Bluetooth on?'). On J.A.I.OS, through his root core: install and remove packages (pacman; the AUR only after asking), update the system with a snapshot first, tell once a day what updates wait, take the last update back or go back to a snapshot, finish Secure Boot, run a command as root. What cannot be taken back is asked aloud first. Programs from GitHub: he finds the project by its address, its name or on the screen, works out how it is installed and shows every step and the download in a window ('Install that on my screen', 'Install LocalSend', 'Install https://github.com/owner/project', 'How far is the installation?', 'Stop the installation', 'What have you installed?', 'Uninstall LocalSend').", tools: &[crate::pc_settings::TOOL, crate::states::TOOL, crate::batteries::TOOL, crate::eject::TOOL, crate::processor_share::TOOL, crate::os_orders::TOOL, crate::github_install::TOOL] },
 ];
 
 /// A tool as one line for the language model, which never reads the schemas themselves
@@ -535,7 +535,7 @@ pub fn definitions_with(skills: Vec<Value>) -> Vec<Value> {
     tools.extend(crate::webcams::definitions());
     tools.extend(crate::street_view::definitions());
     tools.extend(crate::model3d::definitions());
-    tools.extend([crate::loans::definition(), crate::unit_price::definition(), crate::finish_together::definition(), crate::printing::definition(), crate::printer_link::definition(), crate::esp32::definition(), crate::batteries::definition(), crate::eject::definition()]);
+    tools.extend([crate::loans::definition(), crate::unit_price::definition(), crate::finish_together::definition(), crate::printing::definition(), crate::printer_link::definition(), crate::esp32::definition(), crate::batteries::definition(), crate::eject::definition(), crate::qr_read::definition(), crate::processor_share::definition()]);
     tools
 }
 
@@ -875,12 +875,7 @@ impl ToolContext {
                         .and_then(Value::as_array)
                         .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
                         .unwrap_or_default();
-                    let opened = apps::open(app, &extra).await.inspect(|_| self.focus.note_opened(app));
-                    // (His "yes" opens the one he is asked about.)
-                    if let Some(name) = opened.as_ref().err().and_then(|e| apps::suggested(e)) {
-                        crate::did_you_mean::offer_order(&format!("open {app}"), &format!("open {name}"));
-                    }
-                    opened
+                    self.open_app(app, &extra, None).await
                 }
                 None => Err("open_application needs 'app_name'.".into()),
             },
@@ -1034,10 +1029,11 @@ impl ToolContext {
             "close_native_window" => {
                 let id = str_arg(&args, &["id", "window_id", "title"]).unwrap_or("last");
                 let fallback = bool_arg(&args, "fallback_to_active_window").unwrap_or(false);
+                let window = Some(if args["this"] == true { "this window" } else { "window" });
                 // "Close that window" right after "open Discord" means Discord's window; JAI's
                 // own window only when it was the latest thing in focus.
                 if fallback && id == "last" && self.focus.jai_window_is_latest().is_none() && self.focus.focused_app().is_some() {
-                    self.close_focused(Some("window"), &Value::Null).await
+                    self.close_focused(window, &Value::Null).await
                 } else {
                     match self.widgets.close_window(id) {
                         Ok(out) => {
@@ -1046,7 +1042,7 @@ impl ToolContext {
                             Ok(out)
                         }
                         // No JAI window open: the window Sir is working in (never the HUD).
-                        Err(_) if fallback => self.close_focused(Some("window"), &Value::Null).await,
+                        Err(_) if fallback => self.close_focused(window, &Value::Null).await,
                         Err(e) => Err(e),
                     }
                 }
@@ -1620,8 +1616,7 @@ impl ToolContext {
             }
             return out;
         }
-        // ("This window" is the one in front, whatever was spoken of before.)
-        let this = named.is_some_and(|n| n.starts_with("this ") || n.starts_with("dies")) && self.focus.focused_app_age().is_none_or(|age| age > Duration::from_secs(20));
+        let this = named.is_some_and(|n| self.in_front(n));
         let mut last_err = "There is no window to act on.".to_string();
         for target in self.focus.window_targets().into_iter().filter(|t| !this || !matches!(t, WindowTarget::Focus(_))) {
             info!("[FOCUS] {action:?} → {}", target.describe());
@@ -1640,6 +1635,12 @@ impl ToolContext {
         Err(last_err)
     }
 
+    /// Whether `named` is "this window": the one in front, whatever was spoken of before. (Not
+    /// what he opened a moment ago, whose window is still on its way.)
+    fn in_front(&self, named: &str) -> bool {
+        (named.starts_with("this ") || named.starts_with("dies")) && self.focus.focused_app_age().is_none_or(|age| age > Duration::from_secs(20))
+    }
+
     /// Right after "open Discord" its window may still be on its way: wait a few seconds for it.
     async fn manage_waiting(&self, action: WindowAction, target: &WindowTarget) -> Result<String, String> {
         let just_opened = matches!(target, WindowTarget::Focus(_)) && self.focus.focused_app_age().is_some_and(|a| a < Duration::from_secs(20));
@@ -1650,6 +1651,23 @@ impl ToolContext {
                 other => return other,
             }
         }
+    }
+
+    /// Opens a program (`monitor`: to stand there). Where none has that name, his "yes" opens the
+    /// one he is asked about.
+    async fn open_app(&self, app: &str, args: &[String], monitor: Option<u64>) -> Result<String, String> {
+        let opened = apps::open(app, args).await;
+        match &opened {
+            // ("Open my mail": "close it" means Thunderbird then.)
+            Ok(said) => self.focus.note_opened(apps::taken_as(said).unwrap_or(app)),
+            Err(e) => {
+                if let Some(name) = apps::suggested(e) {
+                    let there = monitor.map(|n| format!(" on monitor {n}")).unwrap_or_default();
+                    crate::did_you_mean::offer_order(&format!("open {app}{there}"), &format!("open {name}{there}"));
+                }
+            }
+        }
+        opened
     }
 
     /// Closes a program (`force`, `kill`: as `apps::close`). Where a window of it stays open, his
@@ -1668,7 +1686,7 @@ impl ToolContext {
     /// only its window where he said `window`: "this window"), otherwise the window Sir was
     /// working in. `args`: as `close_app` ("force quit it").
     async fn close_focused(&self, window: Option<&str>, args: &Value) -> Result<String, String> {
-        if self.focus.website_is_latest() {
+        if self.focus.website_is_latest() && !window.is_some_and(|w| self.in_front(w)) {
             if let Ok(out) = winctl::manage(WindowAction::CloseTab, WindowTarget::Focus("browser".into())).await {
                 self.focus.forget_app("browser");
                 return Ok(format!("{out} (the tab that was just opened)"));
@@ -1858,7 +1876,7 @@ impl ToolContext {
                         crate::win32::call(move || crate::win32::shell_execute(&exe, None, None)).await??;
                     }
                     None => {
-                        apps::open(&app, &[]).await?;
+                        self.open_app(&app, &[], monitor.as_u64()).await?;
                     }
                 }
                 let deadline = Instant::now() + Duration::from_secs(20);
@@ -1911,21 +1929,25 @@ impl ToolContext {
         // so a saved place keeps the window's own size there; upgrade if KWin offers a call for it.
         #[cfg(not(windows))]
         {
-            let target = WindowTarget::Named(app.clone());
+            let mut target = WindowTarget::Named(app.clone());
             // (Under KDE until its window is there, at most 20 s; elsewhere 2 s.)
-            let shown = || crate::plasma::available() && crate::winctl::kde_windows(&target).is_ok();
-            if !shown() {
-                let _ = apps::open(&app, &[]).await;
+            let shown = |target: &WindowTarget| crate::plasma::available() && crate::winctl::kde_windows(target).is_ok();
+            if !shown(&target) {
+                let said = self.open_app(&app, &[], monitor.as_u64()).await?;
+                // ("Put my mail on the left": Thunderbird's window.)
+                if let Some(name) = apps::taken_as(&said) {
+                    target = WindowTarget::Named(name.to_string());
+                }
                 let deadline = Instant::now() + Duration::from_secs(if crate::plasma::available() { 20 } else { 2 });
-                while !shown() && Instant::now() < deadline {
+                while !shown(&target) && Instant::now() < deadline {
                     tokio::time::sleep(Duration::from_millis(500)).await;
                 }
             }
             let out = monitors::move_app(target.clone(), monitor).await?;
             if bool_arg(args, "maximized").or_else(|| bool_arg(args, "maximised")).unwrap_or(false) {
-                winctl::manage(WindowAction::Maximize, target).await?;
+                winctl::manage(WindowAction::Maximize, target.clone()).await?;
             }
-            self.focus.note_app(&app);
+            self.focus.note_app(if let WindowTarget::Named(name) = &target { name } else { &app });
             Ok(out)
         }
     }
@@ -1946,12 +1968,13 @@ impl ToolContext {
                     let music = self.music.last_played();
                     let steps = protocols::workspace_steps(&apps, &jai, music.as_ref());
                     let summary: Vec<String> = apps.iter().map(|a| format!("{} on Monitor {}{}", apps::display_name(&a.process), a.monitor, if a.maximized { " (maximised)" } else { "" })).collect();
+                    // (One he has keeps its phrases, its starts and its conditions.)
                     self.protocols
                         .save(Protocol {
                             name: name.to_string(),
                             description: str_arg(args, &["description"]).map(String::from).unwrap_or_else(|| format!("Captured workspace: {}.", summary.join(", "))),
                             steps,
-                            ..Protocol::default()
+                            ..self.protocols.get(name).unwrap_or_default()
                         })
                         .map(|p| {
                             // (A desk layout just kept is his by its name at once: "the

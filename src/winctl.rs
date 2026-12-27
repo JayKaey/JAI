@@ -120,17 +120,29 @@ fn short_title(title: &str) -> String {
 /// How well a window is the one `target` names: 3 it is that program, 2 its program is called
 /// something like it, 1 its title says it ("close YouTube"), 0 it is not.
 fn fit(target: &str, process: &str, title: &str) -> u8 {
+    fit_beside(target, process, title, crate::appindex::is_called)
+}
+
+fn fit_beside(target: &str, process: &str, title: &str, installed: impl Fn(&str) -> bool) -> u8 {
     let t = apps::normalize(target);
     let (process, compact) = (process.to_lowercase(), t.replace(' ', ""));
     if t.is_empty() {
         0
-    } else if process == compact || apps::find_spec(&t).is_some_and(|spec| spec.processes.iter().any(|p| process == *p)) {
+    } else if process == compact || process.replace(['-', '_'], "") == compact || apps::find_spec(&t).is_some_and(|spec| spec.processes.iter().any(|p| process == *p)) {
         3
-    } else if compact.len() >= 3 && process.contains(&compact) {
+    } else if says(&process, &compact) {
         2
     } else {
-        u8::from(title.to_lowercase().contains(&t))
+        // (A browser's tab on Steam is no window of the Steam he has. A web app in a window of its
+        // own is one: "chrome-agimnkij…-default".)
+        let web_app = process.starts_with("crx_") || process.contains("-default") || process.contains("-profile");
+        u8::from(says(&title.to_lowercase(), &t) && (web_app || !(crate::read_later::is_browser(&process) && installed(&t))))
     }
+}
+
+/// Whether `text` holds a name: a short one only as a word of its own ("obs" is not "obsidian").
+fn says(text: &str, name: &str) -> bool {
+    name.len() > 3 && text.contains(name) || text.split(|c: char| !c.is_alphanumeric()).any(|word| word == name)
 }
 
 /// Of `windows` those that fit best: "minimise Spotify" is Spotify, not the browser whose tab
@@ -317,7 +329,7 @@ fn capitalize(s: &str) -> String {
 }
 
 #[cfg(not(windows))]
-pub use linux::{kde_front, kde_windows, to_front};
+pub use linux::{kde_front, kde_program, kde_windows, to_front};
 
 /// Whether a window of this program stands on the screen (one that is minimised does not).
 #[cfg(not(windows))]
@@ -355,6 +367,22 @@ mod linux {
             return Err(none_open(target));
         }
         Ok(chosen)
+    }
+
+    /// Whether a window's class is that of the program called `name`: all of it or a word of it
+    /// ("libreoffice-writer" is LibreOffice, "obsidian" is no OBS).
+    pub(super) fn is_of(name: &str, class: &str) -> bool {
+        let (class, compact) = (class.to_lowercase(), crate::apps::normalize(name).replace(' ', ""));
+        fit(name, &class, "") == 3 || !compact.is_empty() && class.split(|c: char| !c.is_alphanumeric()).any(|word| word == compact)
+    }
+
+    /// The windows of the program called that, not those whose title only says it.
+    pub fn kde_program(name: &str) -> Vec<Window> {
+        let own = |w: &Window| {
+            let program = w.app_id.rsplit('.').next().unwrap_or_default();
+            [w.program().as_str(), program, w.resource_name.as_str()].iter().any(|class| is_of(name, class))
+        };
+        plasma::windows().into_iter().filter(|w| !w.is(state::SKIP_TASKBAR) && w.pid != std::process::id() && own(w)).collect()
     }
 
     /// The window Sir works in under KDE (never one of JAI's own), as `win32::user_window`.
@@ -660,6 +688,23 @@ mod linux {
 
 #[cfg(test)]
 mod tests {
+    /// "Move Steam to my second monitor" took the browser whose tab was about Steam.
+    #[test]
+    fn a_browsers_tab_is_no_window_of_a_program_he_has() {
+        let fits = |target: &str, class: &str, title: &str, his: &str| super::fit_beside(target, class, title, |name| name == his);
+        assert_eq!(fits("Steam", "firefox", "Steam Community — Mozilla Firefox", "steam"), 0);
+        assert_eq!(fits("YouTube", "firefox", "Some Song - YouTube — Mozilla Firefox", "steam"), 1, "no program of that name: the tab is meant");
+        assert_eq!(fits("Minecraft Launcher", "minecraft-launc", "Minecraft Launcher", "minecraft launcher"), 1, "another program's title counts");
+        assert_eq!(fits("LibreOffice Writer", "libreoffice-writer", "Untitled 1 — LibreOffice Writer", ""), 3);
+        assert_eq!((fits("OBS", "obsidian", "Notes - Obsidian v1.8", ""), fits("Steam", "steamwebhelper", "Friends", "steam")), (0, 3));
+        assert_eq!(fits("X", "firefox", "Home / X — Mozilla Firefox", ""), 1);
+        assert_eq!(fits("YouTube", "chrome-agimnkijcaahngcdmfeangaknmldooml-default", "YouTube", "youtube"), 1, "a web app in a window of its own");
+        #[cfg(not(windows))]
+        for (name, class, his) in [("OBS", "obsidian", false), ("OBS", "obs", true), ("LibreOffice", "libreoffice-writer", true), ("LibreOffice Writer", "libreoffice-writer", true), ("Steam", "steamwebhelper", true), ("Code", "codeblocks", false)] {
+            assert_eq!(super::linux::is_of(name, class), his, "{name}: {class}");
+        }
+    }
+
     use super::*;
 
     #[test]

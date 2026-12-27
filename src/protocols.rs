@@ -79,7 +79,11 @@ pub fn pause(order: &str) -> Option<Duration> {
         crate::pattern::Regex::new(r"^(?:then |and |dann |und )?(?:wait|warte|pause)(?: for)? (\d+|an?|one|eine?n?) (sec|second|seconds|s|sekunde|sekunden|min|mins|minute|minutes|minuten|hour|hours|stunde|stunden)$").expect("valid regex")
     });
     let words = crate::ear::words(order).join(" ");
-    let found = WAIT.captures(&words)?;
+    let Some(found) = WAIT.captures(&words) else {
+        // ("Wait ten seconds", "warte fünf Minuten".)
+        static SPELLED: LazyLock<crate::pattern::Regex> = LazyLock::new(|| crate::pattern::re(r"^(?:then |and |dann |und )?(?:wait|warte|pause) ((?:for |für )?\S+(?: \S+){1,4})$"));
+        return Some(Duration::from_secs(crate::later::span_secs(&SPELLED.captures(&words)?[1])?.try_into().ok()?));
+    };
     let count: u64 = found[1].parse().unwrap_or(1);
     let unit = match &found[2] {
         u if u.starts_with('s') => 1,
@@ -270,7 +274,9 @@ pub fn match_utterance(normalized: &str) -> Option<String> {
 pub fn his_phrase(text: &str) -> Option<String> {
     let s = spoken(text);
     let triggers = TRIGGERS.read().unwrap_or_else(|e| e.into_inner());
-    triggers.iter().find(|(_, phrases)| !s.is_empty() && phrases.iter().any(|p| *p == s)).map(|(n, _)| n.clone())
+    // (A protocol of Sir's own before one that came with him.)
+    let holds = |phrases: &[String]| !s.is_empty() && phrases.iter().any(|p| *p == s);
+    triggers.iter().filter(|(_, phrases)| holds(phrases)).min_by_key(|(name, _)| built_in(name)).map(|(name, _)| name.clone())
 }
 
 struct FocusSession {
@@ -433,11 +439,23 @@ impl ProtocolStore {
             return Err(format!("'{}' cannot be a protocol step.", bad.tool));
         }
         p.trigger_phrases.retain(|t| !t.trim().is_empty());
+        // (A phrase starts one protocol, the one saved last; where conditions tell two apart both
+        // keep it. "Party time" was House Party's, and his own of that phrase never ran.)
+        let mine: Vec<String> = p.trigger_phrases.iter().filter(|_| p.only_if.is_empty()).map(|t| spoken(t)).collect();
+        let mut others = Vec::new();
         {
             let mut list = self.inner.protocols.write().unwrap_or_else(|e| e.into_inner());
+            for x in list.iter_mut().filter(|x| x.name != p.name && x.only_if.is_empty() && x.trigger_phrases.iter().any(|t| mine.contains(&spoken(t)))) {
+                x.trigger_phrases.retain(|t| !mine.contains(&spoken(t)));
+                others.push(x.clone());
+            }
             list.retain(|x| x.name != p.name);
             list.push(p.clone());
             list.sort_by(|a, b| a.name.cmp(&b.name));
+        }
+        for other in &others {
+            info!("[PROTOCOL] '{}' starts '{}' now, no longer '{}'", mine.join("', '"), p.name, other.name);
+            self.persist(other);
         }
         self.persist(&p);
         self.publish_triggers();
@@ -1041,6 +1059,15 @@ mod tests {
         assert_eq!(daddy.steps.iter().map(Step::words).collect::<Vec<_>>(), ["open Spotify", "Set the volume to 30 %"]);
         assert_eq!(Step::of_line("  "), None);
         assert!(store.save(Protocol { name: "loop".into(), steps: vec![step("protocols", json!({}))], ..Protocol::default() }).is_err());
+        // A phrase another one has goes to the one saved last (his "party time" started House Party).
+        let named = |name: &str| Protocol { name: name.into(), steps: vec![step("open_application", json!({"app_name": "Firefox"}))], trigger_phrases: vec!["It's my time".into()], ..Protocol::default() };
+        store.save(named("a first")).unwrap();
+        store.save(named("his own")).unwrap();
+        assert!(store.get("a first").unwrap().trigger_phrases.is_empty() && store.get("his own").unwrap().trigger_phrases.len() == 1);
+        for (words, secs) in [("wait ten seconds", 10), ("warte fünf Minuten", 300), ("wait 3 seconds", 3)] {
+            assert_eq!(pause(words), Some(Duration::from_secs(secs)), "{words}");
+        }
+        assert_eq!(pause("wait for me at the door"), None);
         assert!(store.delete("movie night"));
 
         // The Stark Protocols Sir names: study, modding, gaming, house party.
