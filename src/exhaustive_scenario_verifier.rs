@@ -2250,7 +2250,8 @@ mod tests {
             let line = alone.as_deref().unwrap_or(&typed);
             // (In the order of `Brain::run_turn`: the power and "in an hour" before the plan, what
             // is fetched for the model to tell at the very end.)
-            let put_off = crate::toggles::choice(line).map(|choice| format!("(he looks first) {choice:?}"));
+            let story = crate::word_sums::told(line).then(|| crate::calc::try_answer(line).map_or("(a sum: the model writes it, the calculator works it out)".to_string(), |line| format!("(answered) {line}")));
+            let put_off = story.or_else(|| crate::toggles::choice(line).map(|choice| format!("(he looks first) {choice:?}")));
             let put_off = put_off.or_else(|| crate::system_power::request(line).map(|asked| format!("(the PC's power) {asked:?}"))).or_else(|| crate::later::route(line).map(|args| format!("later {args}")));
             let plan = crate::compound_planner::plan(line, &ctx);
             let went = match (&plan, crate::compound_planner::resolve_one(line, &ctx)) {

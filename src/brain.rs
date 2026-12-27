@@ -931,6 +931,7 @@ impl Brain {
     /// The engine was started afresh: the next `prime` has it read both prompts again.
     pub fn forget_primed_prefix(&self) {
         self.inner.primed_hash.store(0, Ordering::Release);
+        crate::word_sums::forget();
     }
 
     /// Has the engine read both prompts (the router's and the conversation's), so that the
@@ -975,6 +976,8 @@ impl Brain {
             self.inner.primed_hash.store(hash, Ordering::Release);
             crate::startup_sequence::up(3);
             info!("[LLM] '{}' has read both prompts ({} ms)", crate::runtime::model_file(&cfg.primary_model), started.elapsed().as_millis());
+            // (Last, and nothing waits for it: how a sum is written down.)
+            crate::word_sums::learn(&self.inner.llm).await;
         }
     }
 
@@ -1102,8 +1105,11 @@ impl Brain {
             }
             None => text,
         };
+        // "I bought 3 shirts at 12 euros and a cap at 9. What did it cost?" is a sum told as a
+        // story: no order to cut out of it or to put off, and no entry in his books.
+        let story = crate::word_sums::told(&text);
         // "Close Discord, it's lagging": the order is what is carried out, not its reason.
-        let text = match crate::reasons::order_alone(&text) {
+        let text = match crate::reasons::order_alone(&text).filter(|_| !story) {
             Some(order) => {
                 info!("[NLU] The order in '{text}' is '{order}'");
                 order
@@ -1115,7 +1121,7 @@ impl Brain {
         }
         // "Toggle mute", "if I'm unmuted, mute, if I'm muted, unmute": the order that how things
         // stand picks is what Sir said, from here on (`toggles`).
-        let picks = his_turn && !answers && at_hand.is_none() && self.inner.tools.stark.macros.match_trigger(&text).is_none() && crate::protocols::his_phrase(&text).is_none();
+        let picks = his_turn && !answers && !story && at_hand.is_none() && self.inner.tools.stark.macros.match_trigger(&text).is_none() && crate::protocols::his_phrase(&text).is_none();
         let (text, at_hand) = match if picks { crate::toggles::settled(&self.inner.tools, &text).await } else { None } {
             Some(Ok(order)) => {
                 info!("[NLU] '{text}': as things stand, '{order}'");
@@ -1294,7 +1300,8 @@ impl Brain {
         // (What Sir taught as a trigger is his order as it stands, and an answer in an oral
         // exam is an answer.)
         let put_off: Option<Value> = crate::later::route(&text).filter(|_| {
-            selection_answer.is_none()
+            !story
+                && selection_answer.is_none()
                 && at_hand.is_none()
                 && stark.macros.match_trigger(&text).is_none()
                 && crate::protocols::his_phrase(&text).is_none()
@@ -1310,7 +1317,7 @@ impl Brain {
             .filter(|plan| plan.privacy.is_none() && plan.calls.len() >= 2)
             .map(|plan| (plan.calls, None))
             .or_else(|| crate::compound_planner::before_the_power(&text, &ctx).map(|(calls, power)| (calls, Some(power))))
-            .filter(|_| selection_answer.is_none() && at_hand.is_none() && put_off.is_none());
+            .filter(|_| !story && selection_answer.is_none() && at_hand.is_none() && put_off.is_none());
         // Integration questions go to their tool deterministically ("what classes do I have
         // tomorrow", "any new emails", "yes" to "shall I check your timetable?").
         let mut routed: Option<Route> = None;
@@ -1325,6 +1332,9 @@ impl Brain {
         } else if at_hand.is_some() {
             self.inner.tools.focus.clear_offer();
             at_hand
+        } else if story && crate::exam_coach::route_answer(&stark.features.exam, &text).is_none() {
+            self.inner.tools.focus.clear_offer();
+            crate::calc::try_answer(&text).map(Intent::Answer)
         } else if compound.is_some() {
             self.inner.tools.focus.clear_offer();
             None
@@ -1743,10 +1753,19 @@ impl Brain {
                 } else {
                     self.inner.tools.skills.match_utterance(&text).map(|(skill, args)| ("skill", json!({ "name": skill.name, "args": args })))
                 };
+                // A sum in words the calculator does not read: the model writes it down, and the
+                // calculator works it out (`word_sums`).
+                let sum = match crate::word_sums::asked(asked).filter(|_| routed.is_none() && (story || upfront.is_none())) {
+                    Some(sum) => tokio::select! {
+                        _ = req.cancel.cancelled() => None,
+                        line = sum.work_out(&self.inner.llm) => line,
+                    },
+                    None => None,
+                };
                 // What a small model tells wrongly from memory is looked up, where the answer is
                 // there in a moment.
                 let live = routed.is_none() && upfront.as_ref().is_some_and(|(tool, _)| *tool == "web_search");
-                let fact = intents::fact_asked(asked).filter(|question| (upfront.is_none() || live) && !self.inner.tools.stark.contacts.asked_after(question));
+                let fact = intents::fact_asked(asked).filter(|question| sum.is_none() && !story && (upfront.is_none() || live) && !self.inner.tools.stark.contacts.asked_after(question));
                 let known = match &fact {
                     Some(question) => crate::websearch::known_fact(question).await,
                     None => crate::websearch::Known::Nothing,
@@ -1754,12 +1773,13 @@ impl Brain {
                 // A sum that hung on the last one ("and of 50?"), a date or a measure that stands
                 // there word for word: told by himself, no model can misread it.
                 let told = match &known {
+                    _ if sum.is_some() => sum,
                     crate::websearch::Known::Told(line) => Some(line.clone()),
                     _ => whole.as_deref().filter(|_| upfront.is_none()).and_then(crate::calc::try_answer),
                 };
                 let known = fact.filter(|_| matches!(known, crate::websearch::Known::Lines)).map(|question| ("web_search", json!({ "query": question })));
                 let at_once = known.is_some();
-                if let Some((kind, args)) = known.or(upfront).filter(|_| told.is_none()) {
+                if let Some((kind, args)) = known.or(upfront).filter(|_| told.is_none() && !story) {
                     if st.begin_action() {
                         let line = match kind {
                             "forge" => self.next_ack(&["Certainly, Sir. Give me a moment to work that out.", "Leave it with me, Sir."]),
@@ -3461,7 +3481,8 @@ impl Brain {
         // has to put it into words).
         // (Nor for a question about the world: shown one, it looked at the weather for "why is the
         // sky blue?" and into the mail for "who wrote Faust?", 2026-12-25.)
-        let mut routed = if st.last_tool.is_none() && !piece && !intents::asks_of_the_world(request) { self.route(request, &tools, history_mark, st).await } else { None };
+        // (Nor for a sum told as a story, whose words are about games, trains and money.)
+        let mut routed = if st.last_tool.is_none() && !piece && !intents::asks_of_the_world(request) && !crate::word_sums::told(request) { self.route(request, &tools, history_mark, st).await } else { None };
         if st.req.cancel.is_cancelled() {
             return (model, true);
         }
@@ -4573,6 +4594,10 @@ fn fast_before_the_parser(text: &str) -> Option<Fast> {
     if let Some(name) = crate::protocols::his_phrase(text) {
         return tool("manage_stark_protocol", json!({ "action": "execute_protocol", "protocol_name": name }));
     }
+    // A sum told as a story: the calculator's, or the model writes it down (`word_sums`).
+    if crate::word_sums::told(text) {
+        return Some(crate::calc::try_answer(text).map_or(Fast::Other, |line| Fast::Intent(Intent::Answer(line))));
+    }
     // An order with a delay ("play music in one minute"), the one just put off dropped again
     // ("cancel that"), the list of what waits: before every router that would take the
     // sentence's words for a song, the calendar or the conversation (`later`).
@@ -4743,7 +4768,8 @@ pub(crate) fn another_way_knowing(text: &str, parsed: Option<&Option<Intent>>) -
     // (So is an order for another PC: reworded, "… on Max's PC" would lose its PC.)
     // (And a protocol's own phrase is his order as it stands: "wake up daddys home".)
     // (And one more of what he has just told: "another one" is the next joke, not the next song.)
-    if !rewording() && (crate::light_talk::again(text).is_some() || crate::later::order(text).is_some() || crate::fleet::command(text).is_some() || crate::phone_link::command(text, crate::phone_link::app_turn()).is_some() || crate::protocols::his_phrase(text).is_some()) {
+    // (And a sum told as a story is no order at all.)
+    if !rewording() && (crate::light_talk::again(text).is_some() || crate::word_sums::told(text) || crate::later::order(text).is_some() || crate::fleet::command(text).is_some() || crate::phone_link::command(text, crate::phone_link::app_turn()).is_some() || crate::protocols::his_phrase(text).is_some()) {
         return None;
     }
     if REWORDING.with(|inside| inside.replace(true)) {

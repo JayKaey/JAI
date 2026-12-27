@@ -327,6 +327,11 @@ pub fn answer_math(text: &str) -> Option<(String, f64)> {
         return None;
     }
     let value = evaluate(&expr).ok()?;
+    Some((in_words(&expr), value))
+}
+
+/// A sum the way it is said: "20 minus 2 times 2.50".
+pub(crate) fn in_words(expr: &str) -> String {
     let spoken = expr
         .replace('*', " times ")
         .replace('/', " divided by ")
@@ -335,7 +340,7 @@ pub fn answer_math(text: &str) -> Option<(String, f64)> {
         .replace(" - ", " minus ")
         .replace("sqrt", "the square root of")
         .replace("cbrt", "the cube root of");
-    Some((spoken.split_whitespace().collect::<Vec<_>>().join(" "), value))
+    spoken.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 // ---------------------------------------------------------------------------- units ----
@@ -419,6 +424,11 @@ const UNITS: &[Unit] = &[
     Unit { names: &["k", "kelvin"], display: "kelvin", dim: Dim::Temperature, factor: 1.0 },
 ];
 
+/// Whether it is a unit he converts ("kg", "minutes").
+pub(crate) fn is_unit(name: &str) -> bool {
+    unit(name).is_some()
+}
+
 fn unit(name: &str) -> Option<&'static Unit> {
     let n = name.trim().trim_end_matches(['.', '?', '!']).to_lowercase();
     let n = n.strip_prefix("the ").unwrap_or(&n).trim().to_string();
@@ -463,10 +473,84 @@ static HOW_MANY: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:jai\s*,?\s*)?(?:how many|wie ?viele?)\s+([a-zäöüß°²/ €£$]{1,24}?)\s+(?:are (?:there )?in|is in|are|is|in|sind in|sind|ist|hat|haben)\s+(?:an?\s+|ein(?:e[rm]?)?\s+)?(-?[\d.,]*)\s*([a-zäöüß°²/ €£$]{1,24}?)[?.!]*$")
 });
 
+/// Figures for what he said, "3 and a half hours" and "an hour and a half" as 3.5 and 1.5 hours.
+pub(crate) fn figures(text: &str) -> String {
+    static HALVES: LazyLock<[Regex; 3]> = LazyLock::new(|| {
+        [re(r"\b(\d+) and a half\b"), re(r"\ban? ([a-z]+[a-rt-z]) and a half\b"), re(r"\b(\d+) (hours?|minutes?|days?|weeks?|months?|years?|miles?|met(?:er|re)s?|kilos?|lit(?:er|re)s?) and a half\b")]
+    });
+    let lower = text.trim().trim_end_matches(['?', '!', '.']).to_lowercase();
+    let said = as_digits(&fix_commas(&lower, in_german(&lower)));
+    let said = HALVES[2].replace_all(&said, "${1}.5 ${2}");
+    HALVES[1].replace_all(&HALVES[0].replace_all(&said, "${1}.5"), "1.5 ${1}s").into_owned()
+}
+
+/// Two of a way, a speed and a time make the third, a download's size and its speed how long it
+/// takes: "how long does it take to drive 120 km at 80 km/h?", "how fast is 90 km in 45 minutes?",
+/// "how long does a 50 GB download take at 100 megabits?"
+fn answer_motion(text: &str) -> Option<String> {
+    static ASKED: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:(how long|how many (?:hours|minutes)|how much time|wie lange)|(how fast|(?:what|which|average) speed|wie schnell)|(how far|how many (?:km|kilomet\w+|miles)|wie weit|wie viele? (?:km|kilometer))\b)"));
+    static AN_HOUR: LazyLock<Regex> = LazyLock::new(|| re(r"\b(km|kilomet(?:er|re)s?|kilometern?|miles?|meilen?) (?:per|an|a|pro|die|in der) (?:hour|stunde)\b"));
+    static MEASURE: LazyLock<Regex> = LazyLock::new(|| re(r"\b(\d+(?:\.\d+)?)[ -]?(?:(k|m|g)(?:ilo|ega|iga)?(?:bits?|bps)|(km/h|[a-zäöü]+))((?: ?/ ?s| per second| a second| pro sekunde)\b)?"));
+    let said = AN_HOUR.replace_all(&figures(text), |c: &regex::Captures| if c[1].starts_with('k') { "km/h" } else { "mph" }.to_string()).into_owned();
+    // ("100 km at 50 km/h and then 100 km at 100", "with a break of half an hour", "there and back":
+    // more than one leg. "6 minutes per km" is no time of the whole way.)
+    static PAUSE: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"\b(?:breaks?|pauses?|stops?|rests?|pausen?|rast|there and back|back and forth|each way|both ways|(?:round|return) trip|twice|(?:2|two) times|hin und (?:her|zurück)|zweimal|",
+            r"(?:hours?|minutes?|mins?|seconds?|stunden?|minuten?|sekunden?) (?:per|an?|each|pro|je|for each|für jeden) (?:km|kilomet\w+|miles?|meilen?|laps?|runden?))\b"
+        ))
+    });
+    let asked = ASKED.captures(&said).filter(|_| !PAUSE.is_match(&said))?;
+    let (mut way, mut speed, mut time, mut size, mut rate) = (None, None, 0., None, None);
+    let mut miles = false;
+    for c in MEASURE.captures_iter(&said) {
+        let n: f64 = c[1].parse().ok()?;
+        if let Some(bits) = c.get(2) {
+            if rate.replace(n / 8. * match bits.as_str() { "k" => 1e3, "m" => 1e6, _ => 1e9 }).is_some() {
+                return None;
+            }
+            continue;
+        }
+        let name = match &c[3] {
+            "gig" | "gigs" => "gb",
+            "megs" | "meg" => "mb",
+            "std" => "h",
+            name => name,
+        };
+        let Some(unit) = unit(name) else { continue };
+        let value = n * unit.factor;
+        let one = match unit.dim {
+            Dim::Length => &mut way,
+            Dim::Speed => &mut speed,
+            Dim::Time => {
+                time += value;
+                continue;
+            }
+            Dim::Data if c.get(4).is_some() => &mut rate,
+            Dim::Data => &mut size,
+            _ => continue,
+        };
+        if one.replace(value).is_some() {
+            return None;
+        }
+        miles |= unit.display.starts_with("miles");
+    }
+    let (unit, each) = if miles { (1609.344, "mile") } else { (1000., "kilometre") };
+    let shown = |value: f64| format_number((value * 10.).round() / 10.);
+    let long = |secs: f64| crate::reminders::spoken_duration(if secs < 120. { secs.round() as i64 } else { (secs / 60.).round() as i64 * 60 });
+    Some(match (asked.get(1), asked.get(2), way, speed.filter(|speed| *speed > 0.), size, rate.filter(|rate| *rate > 0.)) {
+        (Some(_), _, Some(way), Some(speed), _, _) => format!("{}, Sir.", capitalise(&long(way / speed))),
+        (Some(_), _, _, _, Some(size), Some(rate)) => format!("{} at full speed, Sir.", capitalise(&long(size / rate))),
+        (_, Some(_), Some(way), ..) if time > 0. => format!("That is {} {each}s per hour, Sir.", shown(way / unit / (time / 3600.))),
+        (_, Some(_), _, _, Some(size), _) if time > 0. => format!("That is {} megabits per second, Sir.", shown(size * 8. / 1e6 / time)),
+        (None, None, _, Some(speed), ..) if time > 0. => format!("{} {each}s, Sir.", shown(speed * time / unit)),
+        _ => return None,
+    })
+}
+
 /// "convert 5 miles to km", "100 F in C", "how many grams in 3 pounds".
 pub fn answer_conversion(text: &str) -> Option<String> {
-    let lower = text.trim().to_lowercase();
-    let lower = as_digits(&fix_commas(&lower, in_german(&lower)));
+    let lower = figures(text);
     let (value, from, to) = if let Some(c) = CONVERT.captures(&lower) {
         (if c[1].starts_with(char::is_alphabetic) { 1.0 } else { c[1].parse::<f64>().ok()? }, c[2].trim().to_string(), c[3].trim().to_string())
     } else {
@@ -723,7 +807,7 @@ pub fn answer_dates(text: &str, today: chrono::NaiveDate) -> Option<String> {
             let days = (date - today).num_days().max(0);
             return Some(if days == 0 { format!("{} is today, Sir.", capitalise(&name)) } else { format!("{} until {name}, Sir ({}).", capitalise(&count(days, unit)), spoken_date(date, today)) });
         }
-        let (date, dated) = parse_date(phrase, today, Some(today))?;
+        let (date, dated) = parse_date(phrase, today, Some(today)).or_else(|| crate::sums::season_begins(phrase, today).map(|date| (date, false)))?;
         let days = (date - today).num_days();
         return Some(match days {
             0 => "That is today, Sir.".to_string(),
@@ -803,15 +887,17 @@ pub fn try_answer(text: &str) -> Option<String> {
     if let Some(line) = answer_dates(text, today).or_else(|| crate::sums::answer(text, today)).or_else(|| crate::countries::answer(text)) {
         return Some(line);
     }
-    if let Some(line) = answer_conversion(text) {
+    if let Some(line) = answer_motion(text).or_else(|| answer_conversion(text)) {
         return Some(line);
     }
     // "… to five decimal places": exactly that many, however the rounding falls.
     if let Some((rest, places)) = decimal_places(text) {
-        let (spoken, value) = answer_math(&rest)?;
+        // ("Round 3.14159 to two decimals": a figure and no sum.)
+        let rest = ["round ", "runde "].iter().find_map(|round| rest.strip_prefix(round)).unwrap_or(&rest);
+        let (spoken, value) = fix_commas(rest, in_german(text)).parse().ok().map(|value| (format!("{rest} rounded"), value)).or_else(|| answer_math(rest))?;
         return Some(sentence(&spoken, &format!("{value:.places$}")));
     }
-    let (spoken, value) = answer_math(text)?;
+    let Some((spoken, value)) = answer_math(text) else { return crate::sums::discounted(text) };
     // ("10 percent off 40 dollars" is money too.)
     let money = [" dollars", " euros", " pounds"].into_iter().find(|money| spoken.ends_with(money)).unwrap_or("");
     Some(sentence(&spoken, &(format_number(value) + money)))
@@ -1074,6 +1160,7 @@ mod tests {
         assert_eq!(ask("how many days until new year's eve").unwrap(), "55 days until the 31st of December, Sir.");
         assert_eq!(ask("How many days until March 1st?").unwrap(), "115 days until the 1st of March 2027, Sir.", "the next one");
         assert_eq!(ask("how many days until tomorrow").unwrap(), "1 day until the 7th of November, Sir.");
+        assert_eq!(ask("How many weeks until summer?").unwrap(), "32 weeks and 3 days until the 21st of June 2027, Sir.");
         assert_eq!(ask("How many days until November 6th?").unwrap(), "That is today, Sir.");
         assert_eq!(ask("how many days until 2026-01-01").unwrap(), "The 1st of January was 309 days ago, Sir.");
         assert_eq!(ask("Wie viele Tage bis zum 24.12.?").unwrap(), "48 days until the 24th of December, Sir.");
@@ -1098,6 +1185,33 @@ mod tests {
         assert_eq!(try_answer("What is the square root of 2 to five decimal places?").unwrap(), "The square root of 2 is 1.41421, Sir.");
         assert_eq!(try_answer("calculate 10 divided by 3 to 2 decimal places").unwrap(), "10 divided by 3 is 3.33, Sir.");
         assert_eq!(try_answer("Was ist die Wurzel aus 2 auf drei Nachkommastellen?").unwrap(), "The square root of 2 is 1.414, Sir.");
+        assert_eq!(try_answer("Round 3.14159 to two decimals.").unwrap(), "3.14159 rounded is 3.14, Sir.");
+    }
+
+    #[test]
+    fn a_way_a_speed_and_a_time_make_the_third() {
+        for (text, answer) in [
+            ("How long does it take to drive 120 km at 80 km/h?", "1 hour and 30 minutes, Sir."),
+            ("If I drive 120 kilometers at 80 kilometers per hour, how long does it take?", "1 hour and 30 minutes, Sir."),
+            ("I drive 90 km in 45 minutes, how fast is that?", "That is 120 kilometres per hour, Sir."),
+            ("How fast is 26.2 miles in two and a half hours?", "That is 10.5 miles per hour, Sir."),
+            ("How far do I get in two hours at 130 km/h?", "260 kilometres, Sir."),
+            ("How far do I get in two hours and a half at 100 km/h?", "250 kilometres, Sir."),
+            ("Wie weit komme ich in 30 Minuten mit 50 km/h?", "25 kilometres, Sir."),
+            ("Wie lange brauche ich für 300 km bei 100 km/h?", "3 hours, Sir."),
+            ("How long does a 50 GB download take at 100 megabits?", "1 hour and 7 minutes at full speed, Sir."),
+            ("How long does it take to download 80 gigs at 250 Mbit/s?", "43 minutes at full speed, Sir."),
+            ("How long do 2 gigabytes take at 40 megabytes per second?", "50 seconds at full speed, Sir."),
+            ("How fast is my connection if 50 GB take one hour?", "That is 111.1 megabits per second, Sir."),
+        ] {
+            assert_eq!(try_answer(text).as_deref(), Some(answer), "{text}");
+        }
+        for (text, answer) in [("How many minutes are in three and a half hours?", "3.5 hours is 210 minutes, Sir."), ("How many minutes is an hour and a half?", "1.5 hours is 90 minutes, Sir.")] {
+            assert_eq!(try_answer(text).as_deref(), Some(answer), "{text}");
+        }
+        for other in ["How long does it take to drive 120 km there and back at 80 km/h?", "I run 5 km at 6 minutes per km, how fast is that?", "If I drive 100 km at 50 km/h and then 100 km at 100 km/h, how long does it take?", "How far do I get in 2 hours at 80 km/h with a break of 30 minutes?", "How long does it take to drive 120 km?", "How far is it to Berlin?", "How fast is a cheetah?", "How fast is my internet?", "How long is the film?", "How far did I run in 45 minutes?", "How long will the download take?"] {
+            assert_eq!(answer_motion(other), None, "{other}");
+        }
     }
 
     #[test]

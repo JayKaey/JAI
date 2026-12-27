@@ -507,8 +507,10 @@ const RESTING: std::ops::RangeInclusive<f32> = 0.3..=0.5;
 const KEEPS: f32 = 3.;
 const LOOKS: f32 = 0.7;
 const NEAR_BY: f32 = 1.5;
-/// Fingers that made something smaller and stay closed for so long let go of it.
+/// Fingers that made something smaller and stay closed for so long let go of it, and after so much more
+/// make it larger again as they open.
 const RELEASES: u64 = 1000;
+const SMALLS: u64 = 1500;
 /// How soon fingertips that lie close to each other without touching are taken for that.
 const FALLS: f32 = 0.06;
 /// So far a hand goes to have moved (in its lengths). One that pinches goes farther, at first above
@@ -1138,6 +1140,8 @@ impl Track {
         let enough = match sign {
             Sign::Palm | Sign::Point => 1.6,
             Sign::Grip | Sign::Corner if now < self.opens => BARELY,
+            // (Fingers that slowly spread before a hand that stands are no pointing ones, however alike they look.)
+            Sign::Grip | Sign::Corner if calm && self.shown == Some(Sign::Point) && self.measures(now).is_some_and(|was| hand.gap.min(1.6) > was) => 2.,
             _ if calm => 2.6,
             _ => 2.,
         };
@@ -1222,6 +1226,8 @@ pub struct Control {
     going: Option<Going>,
     /// Until when hands that close again go on with what they have just sized.
     again: u64,
+    /// Since when fingers have been done with what they made smaller, still closed.
+    small: Option<u64>,
     /// The hand moved the pointer since it took hold.
     pointed: bool,
     aimed: Aimed,
@@ -1340,8 +1346,9 @@ impl Control {
         let beside = self.beside(now, 0);
         let past = self.hands[0].look(now, &hand, going, beside);
         // (Fingers that held on to something measure nothing as they open.)
+        // (But once they have stayed closed for a while after they made it smaller, they make it larger again.)
         if (going || self.spent) && past.as_ref().is_some_and(|past| past.sign.is_some_and(pinches)) {
-            self.hands[0].opens = 0;
+            self.hands[0].opens = self.small.filter(|since| !going && now - since >= SMALLS).map_or(0, |_| now + OPENS);
         }
         if past.is_some() && self.hands[0].shown.is_some_and(pinches) && self.does() == Some(&Deed::Pointer) {
             acts.extend(self.aimed.back(self.hands[0].closes.unwrap_or(now)));
@@ -1873,6 +1880,7 @@ impl Control {
     fn leave(&mut self, now: u64, acts: &mut Vec<Act>) {
         let Some(going) = self.going.take() else { return };
         self.done[going.which].0 = 0;
+        self.small = None;
         match self.moves.all[going.which].does {
             Deed::Drag => acts.push(Act::Press(false)),
             Deed::Window => acts.push(Act::Drop),
@@ -1894,7 +1902,7 @@ impl Control {
         // (Fingers that stayed closed are done with the size, and stay a pinch that has done its
         // work: as they open they neither click nor pull the window large again.)
         if self.last(going.which).way == Way::Spread && now - going.apart > RELEASES {
-            (self.hands[0].shown, self.hands[0].moved, self.spent) = (Some(Sign::Pinch), true, true);
+            (self.hands[0].shown, self.hands[0].moved, self.spent, self.small) = (Some(Sign::Pinch), true, true, Some(now));
             return;
         }
         self.spent = self.hands[0].shown.is_some_and(|sign| pinches(sign) && self.last(going.which).shows(sign));
@@ -2964,8 +2972,27 @@ mod tests {
         let grew = sizes(&acts);
         assert!(grew[0] < 1.25 && grew.windows(2).all(|two| two[1] >= two[0] - 0.01 && two[1] < two[0] * 1.35) && *grew.last().unwrap() > 1.5, "{grew:?}");
         // They close, and stay closed: he let go of it, and as they open that is no click.
-        assert_eq!(player.holds(2500, Sign::Pinch, 0., 0.).last(), Some(&Act::Drop));
+        assert_eq!(player.holds(1800, Sign::Pinch, 0., 0.).last(), Some(&Act::Drop));
         assert_eq!(done([player.plays(300, opens(0.9)), player.holds(600, Sign::Point, 0., 0.)].concat()), []);
+        // Closed for longer still, they make it larger again as they open, though the looks tell
+        // them hardly from a finger that points.
+        let doubted = |sure: f32, gap: f32| {
+            let mut says = Sign::Grip.certain().map(|grip| grip * sure);
+            says[Sign::Point as usize] = 0.4;
+            Some(Seen { gap, says, ..seen(Some(Sign::Grip), 0., 0.) })
+        };
+        player.holds(900, Sign::Pinch, 0., 0.);
+        player.plays(500, opens(0.9));
+        assert_eq!(player.holds(3500, Sign::Pinch, 0., 0.).last(), Some(&Act::Drop));
+        let acts = done(player.plays(600, |t| doubted(0.5, 0.3 + 0.8 * t)));
+        assert!(matches!(acts[..], [Act::Take { carry: false, .. }, ..]) && sizes(&acts).last().unwrap() > &1.3, "{acts:?}");
+        // Fingers that spread slowly are believed as well. Those that keep their distance are not:
+        // such a hand points, with the thumb out.
+        let mut player = held();
+        player.plays(800, |_| Some(Seen { gap: 0.35, ..seen(Some(Sign::Point), 0., 0.) }));
+        assert_eq!(done(player.plays(1500, |_| doubted(0.6, 0.35))), []);
+        let acts = done(player.plays(1500, |t| doubted(0.6, 0.35 + 0.9 * t)));
+        assert!(matches!(acts[..], [Act::Take { carry: false, .. }, ..]) && sizes(&acts).last().unwrap() > &1.3, "{acts:?}");
         // Fingers that were closed for no longer than a click are a click, however they open.
         let mut player = held();
         player.holds(400, Sign::Point, 0., 0.);

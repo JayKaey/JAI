@@ -7,7 +7,7 @@
 //! the weekday of a date, GiB to MB, sunrise and sunset) stays theirs.
 
 use crate::kit::say;
-use chrono::{Duration, Local, Months, NaiveDate, NaiveTime, Utc};
+use chrono::{Datelike, Duration, Local, Months, NaiveDate, NaiveTime, Utc};
 use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::sync::LazyLock;
@@ -154,7 +154,7 @@ fn choose(args: &Value) -> Result<String, String> {
 
 const UNIT: &str = r"(?:days?|weeks?|months?|years?|tage?n?|wochen?|monate?n?|jahre?n?)";
 static DATE_Q: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:(?:what|which)\s+(?:day|date|weekday)(?:\s+of\s+the\s+week)?|(?:whats|what\s+is)\s+the\s+date|(?:welcher|welches)\s+(?:tag|datum|wochentag))(?:\s+(?:is\s+it|was\s+it|will\s+it\s+be|ist\s+es|war\s+es|wird\s+es|is|was|will|ist|war|wird))?\s+(.+)$")
+    re(r"^(?:(?:what|which)\s+(?:day|date|weekday)(?:\s+of\s+the\s+week)?|(?:whats|what\s+is)\s+the\s+date|(?:welcher|welches|was\s+für\s+ein)\s+(?:tag|datum|wochentag))(?:\s+(?:is\s+it|was\s+it|will\s+it\s+be|ist\s+es|war\s+es|wird\s+es|is|was|will|ist|war|wird))?\s+(.+)$")
 });
 static DATE_OFFSET: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^(?:(?P<pre>in|vor)\s+)?(?P<n>{N})\s+(?P<u>{UNIT})(?:\s+(?P<tail>.+))?$")));
 static DATE_ADD: LazyLock<Regex> = LazyLock::new(|| {
@@ -173,15 +173,23 @@ fn unit_of(word: &str) -> &'static str {
     }
 }
 
-/// The base of a date sum as arguments: "today" or the date it names (None: it names none).
+/// The base of a date sum as arguments: "today" or the date it names, a weekday the next one (None:
+/// it names none).
 fn base_of(phrase: &str, today: NaiveDate) -> Option<String> {
     if matches!(phrase.trim(), "now" | "today" | "heute" | "jetzt") {
         return Some("today".into());
     }
-    crate::calc::parse_date(phrase, today, None).map(|(d, _)| d.to_string())
+    let weekday = || {
+        let named = crate::pim::weekday_named(["next ", "a ", "nächsten ", "einem "].iter().find_map(|lead| phrase.trim().strip_prefix(lead)).unwrap_or(phrase.trim()))?;
+        today.iter_days().take(7).find(|day| day.weekday() == named)
+    };
+    crate::calc::parse_date(phrase, today, None).map(|(d, _)| d).or_else(weekday).map(|d| d.to_string())
 }
 
 fn date_command(s: &str, today: NaiveDate) -> Option<Value> {
+    // ("A hundred days ago".)
+    let s = crate::calc::as_digits(s);
+    let s = s.as_str();
     let (n, unit, base, back) = if let Some(c) = DATE_ADD.captures(s) {
         let subtract = c["op"].starts_with("sub") || matches!(&c["op"], "minus" | "ziehe" | "ziehen");
         if subtract != matches!(&c["prep"], "from" | "von" | "vom") {
@@ -248,7 +256,6 @@ fn week_command(s: &str) -> Option<Value> {
 }
 
 fn week(today: NaiveDate) -> Result<String, String> {
-    use chrono::Datelike;
     let iso = today.iso_week();
     let monday = NaiveDate::from_isoywd_opt(iso.year(), iso.week(), chrono::Weekday::Mon).ok_or("That lies beyond the calendar, Sir.")?;
     let day = |date| crate::calc::spoken_date(date, today);
@@ -724,7 +731,7 @@ fn sleep_command(original: &str) -> Option<Value> {
         re(r"\b(?:when|what\s+time|wann|um\s+wie\s*viel\s+uhr)\s+(?:should|shall|must|do|would|soll(?:te)?|muss|müsste)\s+i(?:ch)?\s+(?:have\s+to\s+|need\s+to\s+)?(?:(?P<bed>go\s+to\s+(?:bed|sleep)|be\s+in\s+bed|fall\s+asleep|turn\s+in|sleep|ins\s+bett|schlafen|einschlafen)|(?P<wake>get\s+up|wake(?:\s+up)?|be\s+up|aufstehen|aufwachen))\b")
     });
     static LENGTH: LazyLock<Regex> = LazyLock::new(|| re(
-        r"\b(?:how (?:much sleep|many hours of sleep) (?:will|would|could|can|do) i (?:get|have)|how (?:long|many hours) (?:can|could|would|will) i sleep|wie viel schlaf (?:habe|bekomme|kriege|hätte) ich|wie lange kann ich schlafen)\b"
+        r"\b(?:how (?:much sleep|many hours of sleep) (?:will|would|could|can|do) i (?:get|have)|how (?:long|many hours) (?:can|could|would|will|do) i sleep|wie viel schlaf (?:habe|bekomme|kriege|hätte) ich|wie lange kann ich schlafen)\b"
     ));
     static WAKES: LazyLock<Regex> =
         LazyLock::new(|| re(&format!(r"\b(?:(?:get(?:ting)?|got)\s+up|(?:wak(?:e|ing)|woke)(?:\s+up)?|be(?:ing)?\s+(?:up|awake))\s+(?:at|by|around|before)\s+(?P<t>{TIME})|\b(?:um|gegen|bis)\s+(?P<t2>{TIME})\s+(?:aufstehen?|aufwachen?|raus|wach)")));
@@ -967,6 +974,9 @@ mod tests {
         assert_eq!(got("subtract 3 days from 1 march 2027"), Some((-3, "day".into(), "2027-03-01".into())));
         assert_eq!(got("addiere 10 Tage zu heute"), from_now(10, "day"));
         assert_eq!(got("what day is 3 weeks after 2026-12-30"), Some((3, "week".into(), "2026-12-30".into())));
+        assert_eq!(got("what day was it a hundred days ago"), from_now(-100, "day"));
+        assert_eq!(got("was für ein tag ist in zehn tagen"), from_now(10, "day"));
+        assert_eq!(got("what day is it ten days after tuesday"), Some((10, "day".into(), "2026-12-15".into())));
         for no in ["add 3 days to my calendar", "add 3 days from 1 march", "what day is 3 march 2027", "how many days until 24 december", "what day is it", "in 100 days"] {
             assert!(got(no).is_none(), "{no}");
         }

@@ -390,6 +390,7 @@ mod window_drill;
 mod window_physics;
 mod window_tiler;
 mod workbench;
+mod word_sums;
 mod workout_coach;
 mod workspace_canvas;
 mod worldwide_tunnel;

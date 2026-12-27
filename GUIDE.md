@@ -2984,6 +2984,11 @@ Small helpers with no model and no network, in English and German:
 | "What week is it", "welche Kalenderwoche haben wir" | the calendar week (ISO 8601) and its Monday and Sunday |
 | "What day of the week is Halloween", "is the 24th of December a Thursday", "how long until midnight" | a feast is its next one; hours and minutes until a time |
 | "Half of 250", "add 19 percent to 250", "what percentage is 30 of 120", "the average of 4, 8 and 15", "5 feet 11 in centimetres", "is 97 prime" | everyday sums, worked out exactly instead of guessed by the model |
+| "What time is it in five hours", "what is 2 hours 45 minutes before 7 am", "how long is it from 9:40 to 13:15", "a film starts at 20:15 and runs 142 minutes, when does it end", "when do I have to leave to be there at 8 if it takes 45 minutes" | times of day, added up; two times without am or pm are the nearest pair |
+| "How long does it take to drive 120 km at 80 km/h", "how fast is 90 km in 45 minutes", "how long does a 50 GB download take at 100 megabits" | a way, a speed and a time: two of them make the third |
+| "Which is bigger, 9.9 or 9.11", "how many letters are in banana", "how many r's are in strawberry", "spell lemon backwards", "what comes after Q" | figures and letters, counted instead of guessed |
+| "I have 50 euros and buy two games for 12.50 each, what's left", "a bus holds 52 people, how many buses do 180 people need" | the language model writes the sum, with the numbers of the story and no others; the calculator works it out and he tells both. A sum that leaves a number out, or that comes to something else than the model expected, is not told: he then answers as in any talk |
+| "What are the factors of 12", "is 84 divisible by 7", "what is the remainder of 17 divided by 5", "prime factors of 84" | worked out |
 | "When is Easter", "when does winter start", "when do the clocks change", "how many days does February have", "wann ist Muttertag" | the calendar's own days; moving feasts as they are kept in Germany |
 | "How long does it take to drive from Berlin to Munich", "how long is the drive to Hamburg" | the way by road and its time without traffic (asks OpenStreetMap and OSRM) |
 | "255 in hex", "0xff in decimal", "37 in binary" | a programmer's calculator |
