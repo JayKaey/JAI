@@ -44,7 +44,7 @@ pub const JAI_CAPABILITY_MANIFEST: &[CapabilityCategory] = &[
     CapabilityCategory { name: "Calendar, school and study", summary: "Apple/iCloud CalDAV and local calendar reads, creation, edits, conflicts and offline synchronization; WebUntis classes and cancellations, one question at a time ('When does school start tomorrow?', 'What do I have next?', 'When is my next exam?'); itslearning tasks and materials; signing in to all of them, or to any website, at its own page ('Log into Google', 'Log into example.com', 'Fix my connections'); deadline syncing, watchers, briefings and oral exam practice. 'Plan my day' lays today's events, lessons, reminders and due flashcards out with proposed blocks in the free gaps, and 'accept the plan' turns the blocks into reminders. 'Quiz me on the 7 times table' and 'Ten mental maths questions' are a drill said aloud: he asks, Sir says the number, and the score comes at the end.", tools: &["get_calendar_schedule", "create_calendar_event", "modify_or_delete_calendar_event", "check_school_schedule", "check_course_updates", "sync_study_materials_and_deadlines", "manage_schedule_watcher", "configure_productivity_service", "run_executive_briefing", "start_oral_exam_session", "answer_oral_exam", "set_smart_morning_alarm", crate::day_plan::TOOL, crate::drill::TOOL] },
     CapabilityCategory { name: "Workout coach", summary: "Detect calendar workout entries such as Arme, record sets/reps/weights, estimate one-repetition personal records, display strength progression and share persistent rest timers between desktop and phone.", tools: &["manage_workout"] },
     CapabilityCategory { name: "Worldwide phone and remote PC", summary: "Token-protected mobile satellite with local and public HTTPS pairing URLs and QR codes; live CPU/GPU/process telemetry; remote locking, sleep, protocol execution and configured Wake-on-LAN. Internet access requires an active tunnel; waking a sleeping host requires another reachable device or relay. The J.A.I. iPhone app (paired by its SCAN CODE key from any code of the pairing window): his voice rendered by the PC, and orders on the phone itself ('Call Max on my phone', 'Turn on my phone's flashlight', 'Set an alarm for seven on my phone', 'How much battery does my phone have', 'Find my phone'); phone settings iOS keeps from apps through Sir's Shortcuts ('Turn off Wi-Fi on my phone', 'Set my phone's volume to 40'); its PC key is a remote for this PC (music, volume, lock, sleep, apps, protocols); spoken into the app, the same orders act on the phone.", tools: &["get_remote_pc_status", "control_remote_pc", "manage_remote_node", "manage_location_settings", "beam_to_device", "scan_with_phone", "teleport_content", crate::phone_link::DO, crate::phone_link::STATUS] },
-    CapabilityCategory { name: "Communication and contacts", summary: "Configured email and WhatsApp inboxes, summaries, search, contacts, explicit messages/replies, unified inbox and auto-responder controls; his own link to Sir's WhatsApp ('Log into WhatsApp', then: 'Write mom that I'll be late', 'Read mom's message', 'What should I answer Tim?', 'Whenever mom messages me, read it out', 'Tim is saved as Mustermann Mobile'), the pictures and documents people send ('Show me the picture mom sent', 'Read me the document Max sent', 'Send mom the last screenshot'); JAI's own Discord account (Sir's DMs are orders, friends get answers, he joins voice calls as himself, posts, reads and summarises); Away Mode (answering machine, alerts to Sir's phone, welcome-back digest); Sir muted or deafened in one call while J.A.I. still hears him, in Discord by its own buttons ('Mute me in Discord', 'Deafen me in Discord', 'Unmute me').", tools: &[crate::call_mode::TOOL, "check_unread_emails", "summarize_email", "search_emails", "send_whatsapp_message", "check_whatsapp_messages", "reply_to_last_whatsapp", "whatsapp_link", crate::whatsapp_media::TOOL, "manage_contacts", "check_all_communications", "set_auto_responder", "discord_bot", "away_mode"] },
+    CapabilityCategory { name: "Communication and contacts", summary: "Configured email and WhatsApp inboxes, summaries, search, contacts, explicit messages/replies, unified inbox and auto-responder controls; his own link to Sir's WhatsApp ('Log into WhatsApp', then: 'Write mom that I'll be late', 'Read mom's message', 'What should I answer Tim?', 'Whenever mom messages me, read it out', 'Tim is saved as Mustermann Mobile'), the pictures and documents people send ('Show me the picture mom sent', 'Read me the document Max sent', 'Send mom the last screenshot'); JAI's own Discord account (Sir's DMs are orders, friends get answers, he joins voice calls as himself, posts, reads and summarises); Away Mode (answering machine, alerts to Sir's phone, welcome-back digest); Sir muted or deafened in one call while J.A.I. still hears him, in Discord by its own buttons ('Mute me in Discord', 'Deafen me in Discord', 'Unmute me'), leaving a Discord call ('Hang up') and who is in it ('Who's in my Discord call?').", tools: &[crate::call_mode::TOOL, "check_unread_emails", "summarize_email", "search_emails", "send_whatsapp_message", "check_whatsapp_messages", "reply_to_last_whatsapp", "whatsapp_link", crate::whatsapp_media::TOOL, "manage_contacts", "check_all_communications", "set_auto_responder", "discord_bot", "away_mode"] },
     CapabilityCategory { name: "Stark protocols, macros and reminders", summary: "Create and run saved app/music/window protocols, capture workspaces, teach multi-step voice macros, ask for the one thing an order lacks ('Set a timer', and then 'Ten minutes'), set reminders and timers (also recurring ones: 'Every weekday at 7 remind me to take my vitamins', 'What are my recurring reminders?', 'Cancel the Monday reminder'), keep habit streaks ('Log that I worked out', 'Show my streaks'), select spoken/text response modes and how he listens (his name only, when spoken to, hands-free), control the assistant lifecycle, take back the last change of his own ('Undo that'), tell what he just did and what is new in this build.", tools: &["manage_stark_protocol", "manage_voice_macro", "reminders", "set_response_modality", "set_listening_mode", "control_jai_lifecycle", "shutdown_jai", "undo_last_action", "recent_actions", "whats_new", "whats_open", "timer_left", crate::missing::TOOL, crate::habits::TOOL] },
     CapabilityCategory { name: "Memory and learned skills", summary: "Track items lent and borrowed, store and recall facts, search conversation history, keep voice memos with their words ('Record a memo'), a voice journal of three evening questions kept by date ('Let's do my journal', 'What did I do last Tuesday?', 'How was my week?'), manage persistent skills and execute installed skill tools.", tools: &["remember_fact", "recall_memories", "delete_memory", "search_conversation", "create_skill", "execute_skill", "create_persistent_skill", "run_custom_skill", "list_skills", "delete_skill", crate::voice_memos::TOOL, crate::journal::TOOL, crate::loans::TOOL] },
     CapabilityCategory { name: "Web, research and locations", summary: "Web search and page reading, connected websites, background research, location-aware weather, nearby places, routes and commute checks, network diagnosis and price watches, websites in a private window ('Open youtube.com in a private window'), and a reading list ('Save this page for later', 'What did I save?', 'Open the first one').", tools: &["web_search", "read_webpage", "open_website", "query_connected_website", "start_background_research", "get_precise_location_weather", "find_nearby_places_or_route", "check_ride_and_commute_status", "diagnose_network_and_ping", "manage_price_sniper", crate::read_later::TOOL] },
@@ -54,7 +54,7 @@ pub const JAI_CAPABILITY_MANIFEST: &[CapabilityCategory] = &[
     CapabilityCategory { name: "Smart home", summary: "Control chosen Shelly, WLED and Home Assistant devices over the local network. Watch through the webcam and a Tapo camera all the time without a window, until told to stop ('Start watching', 'Don't observe me anymore'). Count fingers and name what is held up ('How many fingers am I holding up?', 'What do I have in my hand?'). Tell what Sir is doing, who is there and how long he was away ('What am I doing?', 'Was anyone in my room?'). Steer the PC by hand: pointer, clicks, scrolling, carrying and sizing windows ('Turn on gestures', 'What gestures do you know?'), with gestures Sir can change and add ('Edit my gestures', 'When I make a fist, open Spotify', 'Let me show you a new gesture'). Learn faces ('Remember my face'). Share the camera with Discord ('Share my camera with Discord'). Highlight and track objects, and remember where they were seen ('Show me where my mouse is', 'Where did you last see my phone?').", tools: &[crate::smart_home::TOOL, crate::room_camera::TOOL] },
     CapabilityCategory { name: "Games", summary: "The game Sir plays and one against J.A.I.: its frame rate, what slows it down and how it ran ('How are my frames?', 'Why is my game lagging?', 'How did my game run?'), whether a game runs on Linux ('Does Elden Ring run on Linux?'), and chess on a board of its own, against eleven opponents with their Elo or a friend, by voice or by hand, with every move judged afterwards ('Let's play chess', 'Play chess against a 1200', 'Knight to f3', 'Review the game', 'Give me a chess puzzle'), and target practice: targets to shoot with a pinch of the hand or the mouse, which teaches J.A.I. where that finger points ('Start target practice', 'What's my best score at target practice?').", tools: &[crate::frames::TOOL, "games", crate::chess::TOOL, crate::target_practice::TOOL] },
     CapabilityCategory { name: "Workbench", summary: "Compare unit prices and plan tasks to finish together. Spaced-repetition flashcards, the maths/physics/chemistry formula sheet, molar masses and mole conversion, keyboard-shortcut sheets for the program in front, screen time with a break coach, break reminders said aloud and daily time limits for apps, routines learned from what Sir asks for, an hour of temperatures with a fan-curve verdict, clipboard history (in memory only), tiling program windows on a monitor and predictive command completion in the console; everyday helpers with no model ('Flip a coin', 'Roll a d20', 'Choose between pizza and pasta', 'What day is 100 days from now?', '255 in hex', '2026 in Roman numerals', 'Subnet for 192.168.1.0/24', 'Base64 encode my clipboard', 'Make me a strong password', 'Split 84 euros between 3 with 10 percent tip', 'When is golden hour?', 'Moon phase tonight', 'When should I go to bed if I have to get up at 6:30?'); jokes, riddles and facts from a hand-picked list ('Tell me a joke', 'Give me a riddle', 'Tell me a fun fact').", tools: &[crate::kit_quick::TOOL, crate::light_talk::TOOL, crate::unit_price::TOOL, crate::finish_together::TOOL, "manage_flashcards", "lookup_formula", "chemistry_helper", "show_app_shortcuts", "screen_time_report", "suggest_routine", "thermal_advisor", "clipboard_history", "tile_windows", "suggest_commands"] },
-    CapabilityCategory { name: "System", summary: "How much battery the mouse, the keyboard, a headset or a controller has left ('Does anything need charging?'). Desktop settings by their words, changed at once and taken back with 'undo that' ('Move my taskbar to the top', 'Make my terminal font 14', 'Turn on night light', 'Turn on do not disturb', 'Show file extensions'), and how a switch stands ('Is night mode on?', 'Are the subtitles on?', 'Is Bluetooth on?'). On J.A.I.OS, through his root core: install and remove packages (pacman; the AUR only after asking), update the system with a snapshot first, tell once a day what updates wait, take the last update back or go back to a snapshot, finish Secure Boot, run a command as root. What cannot be taken back is asked aloud first. Programs from GitHub: he finds the project by its address, its name or on the screen, works out how it is installed and shows every step and the download in a window ('Install that on my screen', 'Install LocalSend', 'Install https://github.com/owner/project', 'How far is the installation?', 'Stop the installation', 'What have you installed?', 'Uninstall LocalSend').", tools: &[crate::pc_settings::TOOL, crate::states::TOOL, crate::batteries::TOOL, crate::os_orders::TOOL, crate::github_install::TOOL] },
+    CapabilityCategory { name: "System", summary: "How much battery the mouse, the keyboard, a headset or a controller has left ('Does anything need charging?'). A USB stick let go before it is pulled out ('Eject my USB stick'). Desktop settings by their words, changed at once and taken back with 'undo that' ('Move my taskbar to the top', 'Make my terminal font 14', 'Turn on night light', 'Turn on do not disturb', 'Show file extensions'), and how a switch stands ('Is night mode on?', 'Are the subtitles on?', 'Is Bluetooth on?'). On J.A.I.OS, through his root core: install and remove packages (pacman; the AUR only after asking), update the system with a snapshot first, tell once a day what updates wait, take the last update back or go back to a snapshot, finish Secure Boot, run a command as root. What cannot be taken back is asked aloud first. Programs from GitHub: he finds the project by its address, its name or on the screen, works out how it is installed and shows every step and the download in a window ('Install that on my screen', 'Install LocalSend', 'Install https://github.com/owner/project', 'How far is the installation?', 'Stop the installation', 'What have you installed?', 'Uninstall LocalSend').", tools: &[crate::pc_settings::TOOL, crate::states::TOOL, crate::batteries::TOOL, crate::eject::TOOL, crate::os_orders::TOOL, crate::github_install::TOOL] },
 ];
 
 /// A tool as one line for the language model, which never reads the schemas themselves
@@ -535,7 +535,7 @@ pub fn definitions_with(skills: Vec<Value>) -> Vec<Value> {
     tools.extend(crate::webcams::definitions());
     tools.extend(crate::street_view::definitions());
     tools.extend(crate::model3d::definitions());
-    tools.extend([crate::loans::definition(), crate::unit_price::definition(), crate::finish_together::definition(), crate::printing::definition(), crate::printer_link::definition(), crate::esp32::definition(), crate::batteries::definition()]);
+    tools.extend([crate::loans::definition(), crate::unit_price::definition(), crate::finish_together::definition(), crate::printing::definition(), crate::printer_link::definition(), crate::esp32::definition(), crate::batteries::definition(), crate::eject::definition()]);
     tools
 }
 
@@ -906,21 +906,17 @@ impl ToolContext {
                 // "Get rid of it" with nothing of his up: no program pays for that.
                 Some(app) if focus::is_pronoun(app) && bool_arg(&args, "own_only") == Some(true) => Err("There is nothing of mine up to take away.".into()),
                 // "Close it": the app (or the website's tab) the conversation is about.
-                Some(app) if focus::is_pronoun(app) => self.close_focused(false).await,
+                // ("This window" is the one in front, whatever was talked about last.)
+                Some(app) if focus::is_pronoun(app) => self.close_focused(Some(app).filter(|a| a.contains("window") || a.contains("fenster")), &args).await,
                 // "Restart Discord": closed (where it runs), then opened anew.
-                Some(app) if bool_arg(&args, "reopen") == Some(true) => match apps::close(app, true).await {
+                Some(app) if bool_arg(&args, "reopen") == Some(true) => match self.close_app(app, &args).await {
                     Err(e) if !e.contains("doesn't appear to be running") => Err(e),
+                    Ok(asks) if asks.ends_with(apps::BY_FORCE) => Ok(asks),
                     _ => apps::open(app, &[]).await.map(|_| format!("Restarted {}.", apps::display_name(app))).inspect(|_| self.focus.note_opened(app)),
                 },
-                Some(app) => match apps::close(app, bool_arg(&args, "force").unwrap_or(true)).await {
-                    Ok(out) => {
-                        self.focus.forget_app(app);
-                        Ok(out)
-                    }
-                    // No program by that name: a block or window of his own by that title is
-                    // what Sir meant ("close the feature lab", a title read off the HUD).
-                    Err(e) => self.close_own_named(app).ok_or(e),
-                },
+                // No program by that name: a block or window of his own by that title is
+                // what Sir meant ("close the feature lab", a title read off the HUD).
+                Some(app) => self.close_app(app, &args).await.or_else(|e| self.close_own_named(app).ok_or(e)),
                 None => Err("close_application needs 'app_name'.".into()),
             },
             "shutdown_jai" => {
@@ -1041,7 +1037,7 @@ impl ToolContext {
                 // "Close that window" right after "open Discord" means Discord's window; JAI's
                 // own window only when it was the latest thing in focus.
                 if fallback && id == "last" && self.focus.jai_window_is_latest().is_none() && self.focus.focused_app().is_some() {
-                    self.close_focused(true).await
+                    self.close_focused(Some("window"), &Value::Null).await
                 } else {
                     match self.widgets.close_window(id) {
                         Ok(out) => {
@@ -1050,7 +1046,7 @@ impl ToolContext {
                             Ok(out)
                         }
                         // No JAI window open: the window Sir is working in (never the HUD).
-                        Err(_) if fallback => self.close_focused(true).await,
+                        Err(_) if fallback => self.close_focused(Some("window"), &Value::Null).await,
                         Err(e) => Err(e),
                     }
                 }
@@ -1624,8 +1620,10 @@ impl ToolContext {
             }
             return out;
         }
+        // ("This window" is the one in front, whatever was spoken of before.)
+        let this = named.is_some_and(|n| n.starts_with("this ") || n.starts_with("dies")) && self.focus.focused_app_age().is_none_or(|age| age > Duration::from_secs(20));
         let mut last_err = "There is no window to act on.".to_string();
-        for target in self.focus.window_targets() {
+        for target in self.focus.window_targets().into_iter().filter(|t| !this || !matches!(t, WindowTarget::Focus(_))) {
             info!("[FOCUS] {action:?} → {}", target.describe());
             match self.manage_waiting(action, &target).await {
                 Ok(out) => {
@@ -1654,21 +1652,34 @@ impl ToolContext {
         }
     }
 
+    /// Closes a program (`force`, `kill`: as `apps::close`). Where a window of it stays open, his
+    /// yes ends it.
+    async fn close_app(&self, app: &str, args: &Value) -> Result<String, String> {
+        let out = apps::close(app, bool_arg(args, "force").unwrap_or(true), bool_arg(args, "kill").unwrap_or(false)).await?;
+        if out.ends_with(apps::BY_FORCE) {
+            self.focus.note_offer(focus::PendingOffer { tool: "close_application".into(), args: json!({ "app_name": app, "kill": true, "reopen": args["reopen"] }), terminate: None });
+        } else {
+            self.focus.forget_app(app);
+        }
+        Ok(out)
+    }
+
     /// "Close it": the tab of a website just opened, the app the conversation is about (quit, or
-    /// only its window with `window_only`), otherwise the window Sir was working in.
-    async fn close_focused(&self, window_only: bool) -> Result<String, String> {
+    /// only its window where he said `window`: "this window"), otherwise the window Sir was
+    /// working in. `args`: as `close_app` ("force quit it").
+    async fn close_focused(&self, window: Option<&str>, args: &Value) -> Result<String, String> {
         if self.focus.website_is_latest() {
             if let Ok(out) = winctl::manage(WindowAction::CloseTab, WindowTarget::Focus("browser".into())).await {
                 self.focus.forget_app("browser");
                 return Ok(format!("{out} (the tab that was just opened)"));
             }
         }
-        if !window_only {
+        if window.is_none() {
             if let Some(app) = self.focus.focused_app().filter(|a| a != "browser" && a != "explorer") {
-                return apps::close(&app, true).await.inspect(|_| self.focus.forget_app(&app));
+                return self.close_app(&app, args).await;
             }
         }
-        self.window_action(WindowAction::Close, None).await
+        self.window_action(WindowAction::Close, window).await
     }
 
     /// The folder of the file the conversation is about.
@@ -2277,7 +2288,8 @@ fn pc_tool_definitions() -> Vec<Value> {
             "description": "Close a running application by name. app_name \"it\" = the app or website just discussed (a website's tab only).",
             "parameters": {"type": "object", "properties": {
                 "app_name": {"type": "string"},
-                "force": {"type": "boolean", "description": "Terminate if it refuses to close (default true)"},
+                "force": {"type": "boolean", "description": "End what stays without a window too (default true)"},
+                "kill": {"type": "boolean", "description": "By force, unsaved work is lost: only when Sir says so"},
                 "reopen": {"type": "boolean", "description": "Restart it: opened again once it is closed"}
             }, "required": ["app_name"]}
         }}),

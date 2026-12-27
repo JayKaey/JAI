@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use wayland_client::protocol::{wl_output, wl_registry, wl_seat};
-use wayland_client::{Connection, Dispatch, QueueHandle};
+use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
 use wayland_protocols::ext::idle_notify::v1::client::ext_idle_notification_v1::{self, ExtIdleNotificationV1};
 use wayland_protocols::ext::idle_notify::v1::client::ext_idle_notifier_v1::ExtIdleNotifierV1;
 use wayland_protocols_plasma::fake_input::client::org_kde_kwin_fake_input::OrgKdeKwinFakeInput;
@@ -42,6 +42,8 @@ pub struct Window {
     pub state: u32,
     /// x, y, width, height in the workspace.
     pub geometry: [i32; 4],
+    /// The window it belongs to: a dialog's, by its uuid.
+    pub parent: Option<String>,
     ready: bool,
     /// The virtual desktops KWin put it on (none: it is on every one, or he asked it off them).
     desktops: Vec<String>,
@@ -212,9 +214,25 @@ pub fn set_state(uuid: &str, mask: u32, on: bool) -> Result<(), String> {
     with(|inner| window(inner, uuid).map(|w| w.set_state(mask, if on { mask } else { 0 })))?
 }
 
-/// Asks a window to close, as its close button would.
-pub fn close(uuid: &str) -> Result<(), String> {
-    with(|inner| window(inner, uuid).map(|w| w.close()))?
+
+/// Asks a program's windows to close, as their close buttons would, and each only once no dialog of
+/// its own stands before it: told both at once, a "Save?" took itself for answered and the text in
+/// the window behind it was gone (KWrite, 2026-12-27). Waits for the dialogs up to a second.
+pub fn close_each(uuids: &[String]) {
+    let mut left = uuids.to_vec();
+    for _ in 0..20 {
+        let asked = with(|inner| {
+            left.retain(|uuid| inner.windows.contains_key(uuid));
+            let behind = |uuid: &String| uuids.iter().any(|u| inner.windows.get(u).is_some_and(|(_, w)| w.parent.as_ref() == Some(uuid)));
+            let (waits, free): (Vec<String>, Vec<String>) = left.drain(..).partition(behind);
+            free.iter().filter_map(|uuid| inner.windows.get(uuid)).for_each(|(proxy, _)| proxy.close());
+            left = waits;
+        });
+        if asked.is_err() || left.is_empty() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// The monitors by their output names ("DP-1", "HDMI-A-1"), in the order KWin announced them.
@@ -334,6 +352,7 @@ impl Dispatch<OrgKdePlasmaWindow, String> for Watch {
             Event::ResourceNameChanged { resource_name } => w.resource_name = resource_name,
             Event::PidChanged { pid } => w.pid = pid,
             Event::StateChanged { flags } => w.state = flags,
+            Event::ParentWindow { parent } => w.parent = parent.and_then(|p| p.data::<String>().cloned()),
             Event::Geometry { x, y, width, height } => w.geometry = [x, y, width as i32, height as i32],
             Event::VirtualDesktopEntered { id } => w.desktops.push(id),
             // (`is`: the protocol's own name for the desktop's id here.)

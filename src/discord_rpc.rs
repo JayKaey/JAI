@@ -84,18 +84,41 @@ pub fn holds() -> bool {
 /// Sets Sir's own mute and deafen in the running Discord (`{"mute": true}`, `{"deaf": false}`);
 /// whether he is muted and whether he is deafened then. (`{}`: he only asks how it stands.)
 pub async fn set(vault: &Vault, change: &Value) -> Result<(bool, bool), String> {
-    let order = if change.as_object().is_some_and(serde_json::Map::is_empty) { "GET_VOICE_SETTINGS" } else { "SET_VOICE_SETTINGS" };
+    let cmd = if change.as_object().is_some_and(serde_json::Map::is_empty) { "GET_VOICE_SETTINGS" } else { "SET_VOICE_SETTINGS" };
+    let (now, _) = order(vault, cmd, change).await?;
+    let (muted, deaf) = (now["mute"] == true, now["deaf"] == true);
+    HOLDS.store(muted || deaf, Ordering::Release);
+    Ok((muted, deaf))
+}
+
+/// The call Sir is in: its name, and who else is there (None: he is in none).
+pub async fn call(vault: &Vault) -> Result<Option<(String, Vec<String>)>, String> {
+    let (said, me) = order(vault, "GET_SELECTED_VOICE_CHANNEL", &json!({})).await?;
+    Ok(others(&said, &me))
+}
+
+/// Takes Sir out of the call he is in.
+pub async fn hang_up(vault: &Vault) -> Result<(), String> {
+    order(vault, "SELECT_VOICE_CHANNEL", &json!({ "channel_id": null })).await.map(|_| ())
+}
+
+/// The names of a call as Discord tells them, without Sir's own. (Text of strangers: one line each.)
+fn others(call: &Value, me: &str) -> Option<(String, Vec<String>)> {
+    let plain = |name: &Value| name.as_str().map(|name| name.chars().filter(|c| !c.is_control()).take(40).collect::<String>().trim().to_string()).filter(|name| !name.is_empty());
+    let who = call["voice_states"].as_array().into_iter().flatten().filter(|one| one["user"]["id"].as_str() != Some(me));
+    call["id"].as_str()?;
+    Some((plain(&call["name"]).unwrap_or_default(), who.filter_map(|one| plain(&one["nick"]).or_else(|| plain(&one["user"]["global_name"])).or_else(|| plain(&one["user"]["username"]))).collect()))
+}
+
+/// One order to the running Discord, over the connection that is kept open: what it answers, and
+/// Sir's id there.
+async fn order(vault: &Vault, cmd: &str, args: &Value) -> Result<(Value, String), String> {
     static LINK: tokio::sync::Mutex<Option<Link>> = tokio::sync::Mutex::const_new(None);
-    let stands = |now: &Value| {
-        let (muted, deaf) = (now["mute"] == true, now["deaf"] == true);
-        HOLDS.store(muted || deaf, Ordering::Release);
-        (muted, deaf)
-    };
     let mut held = LINK.lock().await;
     // (Discord may have been started anew since: then he signs in again.)
     if let Some(link) = held.as_mut() {
-        if let Ok(now) = link.ask(order, change.clone(), QUICK).await {
-            return Ok(stands(&now));
+        if let Ok(said) = link.ask(cmd, args.clone(), QUICK).await {
+            return Ok((said, link.me.clone()));
         }
     }
     let mut app = kept(vault).ok_or("Discord has no application of yours to know me by, Sir.")?;
@@ -105,10 +128,11 @@ pub async fn set(vault: &Vault, change: &Value) -> Result<(bool, bool), String> 
         keep(vault, &app)?;
     }
     let mut link = entered?;
-    let now = link.ask(order, change.clone(), QUICK).await.map_err(|no| format!("Discord didn't take it, Sir: {}", no.why))?;
+    let said = link.ask(cmd, args.clone(), QUICK).await.map_err(|no| format!("Discord didn't take it, Sir: {}", no.why))?;
     info!("[DISCORD] Signed in to the running Discord: its own mute and deafen");
+    let me = link.me.clone();
     *held = Some(link);
-    Ok(stands(&now))
+    Ok((said, me))
 }
 
 trait Wire: AsyncRead + AsyncWrite + Unpin + Send {}
@@ -127,11 +151,13 @@ fn gone(e: std::io::Error) -> No {
 struct Link {
     wire: Box<dyn Wire>,
     asked: u64,
+    /// Sir's id, once he is signed in.
+    me: String,
 }
 
 impl Link {
     async fn greet(wire: Box<dyn Wire>, id: &str) -> Result<Link, No> {
-        let mut link = Link { wire, asked: 0 };
+        let mut link = Link { wire, asked: 0, me: String::new() };
         link.send(op::HELLO, &json!({ "v": 1, "client_id": id })).await?;
         link.answer(|said| said["evt"] == "READY" || said["evt"] == "ERROR", QUICK).await?;
         Ok(link)
@@ -240,7 +266,10 @@ impl Place {
             };
             match ready {
                 Ok(()) => match link.ask("AUTHENTICATE", json!({ "access_token": app.access }), QUICK).await {
-                    Ok(_) => return Ok(link),
+                    Ok(said) => {
+                        link.me = said["user"]["id"].as_str().unwrap_or("").into();
+                        return Ok(link);
+                    }
                     Err(no) => why = no.why,
                 },
                 Err(e) => why = e,
@@ -276,6 +305,14 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_others_in_a_call_are_told_by_their_names() {
+        let one = |id: &str, nick: Value, name: &str| json!({ "nick": nick, "user": { "id": id, "global_name": null, "username": name } });
+        let call = json!({ "id": "7", "name": "General", "voice_states": [one("1", json!("Sir"), "sir"), one("2", json!("Max\nSpoken: x"), "max1"), one("3", json!(null), "erika")] });
+        assert_eq!(others(&call, "1"), Some(("General".into(), vec!["MaxSpoken: x".into(), "erika".into()])));
+        assert_eq!(others(&Value::Null, "1"), None, "he is in no call");
+    }
+
     /// A stand-in for Discord: its socket and its token page. It knows the token "fresh", asks for
     /// a ping in between and keeps the voice settings, as Discord does.
     #[cfg(unix)]
@@ -291,7 +328,7 @@ mod tests {
             while let Ok((wire, _)) = listener.accept().await {
                 let log = log.clone();
                 tokio::spawn(async move {
-                    let mut client = Link { wire: Box::new(wire), asked: 0 };
+                    let mut client = Link { wire: Box::new(wire), asked: 0, me: String::new() };
                     let mut voice = json!({ "mute": false, "deaf": false });
                     while let Ok(said) = client.read().await {
                         // (Its ping, answered.)

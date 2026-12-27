@@ -773,8 +773,9 @@ fn first_half() -> Vec<Way> {
                 r"(?:make|turn|set|get|mach|mache|stell|stelle|dreh|drehe)(?: the| my| all| all the| all my| die| meine| alle| it| mal| es)* (?:<SCREENS>|<BRIGHT>)?(?: a bit| a little| a little bit| a notch| a touch| slightly| somewhat| ein bisschen| etwas| ein stück| ein wenig)* (?:brighter|lighter|up|higher|heller|hoch|höher|rauf)",
                 r"(?:brighten|increase|raise|boost|turn up|bump up|crank up|up|erhöhe|erhöh)(?: up)?(?: the| my| all| all the| all my| die| meine)? (?:<SCREENS>|<BRIGHT>)(?: brightness)?(?: a bit| a little| a notch| up| slightly| etwas| ein bisschen)*",
                 r"(?:<SCREENS>|<BRIGHT>) (?:brighter|up|higher|heller|hoch|höher|rauf)(?: a bit| a little| etwas| ein bisschen)*",
-                r"(?:a bit |a little |etwas |ein bisschen )?(?:brighter|heller|more brightness|more light|mehr helligkeit|mehr licht)(?: <SCREENS>| screens| please| bitte)?",
-                r"(?:its|it is|thats|that is|es ist|das ist|ist|is) (?:way |a bit |a little |viel |etwas )?too (?:dark|dim)(?: in here| on (?:the|my) <SCREENS>)?",
+                r"(?:a bit |a little |etwas |ein bisschen )?(?:brighter|lighter|heller|more brightness|more light|mehr helligkeit|mehr licht)(?: <SCREENS>| screens| please| bitte)?",
+                r"(?:make|get|mach|mache)(?: it| this| that| everything| es| das| alles| mal)+(?: a bit| a little| a little bit| a lot| much| slightly| etwas| ein bisschen| ein wenig| viel)* (?:brighter|lighter|heller)",
+                r"(?:its|it is|thats|that is|es ist|das ist|ist|is) (?:way |a bit |a little |viel |etwas )?too (?:dark|dim)(?: in| on (?:the|my) <SCREENS>)?",
                 r"(?:es ist |das ist |ist )?(?:viel |etwas |ein bisschen )?zu dunkel",
                 r"i (?:cant|can not|cannot) see (?:anything|the screen|my screen|a thing)(?: its too dark| make it brighter)?",
             ],
@@ -786,12 +787,32 @@ fn first_half() -> Vec<Way> {
                 r"(?:darken|decrease|lower|reduce|turn down|bring down|tone down|drop|verringere|senke|senk|reduziere)(?: down)?(?: the| my| all| all the| all my| die| meine)? (?:<SCREENS>|<BRIGHT>)(?: brightness)?(?: a bit| a little| a notch| down| slightly| etwas| ein bisschen)*",
                 r"(?:dim|dimme|dimm)(?: the| my| all| all the| all my| die| meine| alle)? (?:<SCREENS>|<BRIGHT>)? ?(?:a bit|a little|a little bit|a notch|slightly|somewhat|down a bit|etwas|ein bisschen|ein wenig)",
                 r"(?:<SCREENS>|<BRIGHT>) (?:darker|dimmer|down|lower|dunkler|runter|niedriger)(?: a bit| a little| etwas| ein bisschen)*",
-                r"(?:a bit |a little |etwas |ein bisschen )?(?:darker|dimmer|dunkler|less brightness|less light|weniger helligkeit|weniger licht)(?: <SCREENS>| screens| please| bitte)?",
-                r"(?:its|it is|thats|that is|es ist|das ist|ist|is) (?:way |a bit |a little |viel |etwas )?too bright(?: in here| on (?:the|my) <SCREENS>)?",
+                r"(?:a bit |a little |etwas |ein bisschen )?(?:darker|dimmer|dunkler|less bright|less brightness|less light|weniger hell|weniger helligkeit|weniger licht)(?: <SCREENS>| screens| please| bitte)?",
+                r"(?:make|get|mach|mache)(?: it| this| that| everything| es| das| alles| mal)+(?: a bit| a little| a little bit| a lot| much| slightly| etwas| ein bisschen| ein wenig| viel)* (?:darker|dimmer|less bright|dunkler|weniger hell)",
+                // ("In here": `bare` takes the "here".)
+                r"(?:its|it is|thats|that is|es ist|das ist|ist|is) (?:way |a bit |a little |viel |etwas )?too bright(?: in| on (?:the|my) <SCREENS>)?",
                 r"(?:es ist |das ist |ist )?(?:viel |etwas |ein bisschen )?zu hell",
                 r"(?:my eyes hurt|this is blinding me|the <SCREENS> (?:are|is) blinding me)",
             ],
         ),
+        shape("turn off notifications", &[r"no more (?:desktop )?notifications"]),
+        shape(
+            "what is slowing down my pc",
+            &[
+                r"(?:my|the) (?:pc|computer|laptop|system) (?:is|feels|gets|has got|seems) (?:so |really |very |pretty |quite |a bit |getting )?(?:slow|slower|laggy|sluggish|lagging)",
+                r"(?:my|the) (?:pc|computer|laptop) (?:lags|stutters)(?: so much| a lot)?",
+                r"everything(?: s| is|s) (?:so |really |very )?(?:slow|laggy|sluggish|lagging|stuttering)",
+                r"(?:why (?:is|are)|what makes) (?:my|the) (?:pc|computer|laptop|fans?)(?: s)? (?:so |this )?(?:loud|noisy)",
+                r"(?:free up|free|clear) (?:some |up some |the |my )?(?:memory|ram)",
+                r"what (?:can|could|should) i close",
+                r"warum (?:ist|sind) (?:mein|der|die|meine) (?:pc|computer|rechner|laptop|lüfter) (?:so |gerade so )?(?:laut|langsam)",
+                r"(?:mein|der) (?:pc|computer|rechner|laptop) (?:ist (?:so |gerade so |total )?(?:langsam|lahm)|ruckelt|laggt)",
+                r"alles (?:ist (?:so |total )?langsam|ruckelt|laggt)",
+            ],
+        )
+        .asks(),
+        shape("what is my cpu usage", &[r"(?:how busy is (?:my|the)|is (?:my|the)) (?:pc|computer|processor|cpu|laptop)(?: busy)?(?: right now| at the moment)?", r"wie (?:ausgelastet|beschäftigt) ist (?:mein|der) (?:pc|computer|rechner|prozessor)"]),
+        shape("how much memory is free", &[r"how full is (?:my|the) (?:memory|ram)", r"wie voll ist (?:mein|der) (?:arbeitsspeicher|ram|speicher)"]),
         shape("dim the side monitors", &[r"(?:dim|darken|dimme|dimm|verdunkle|verdunkel)(?: just| only| nur)?(?: the| my| die| meine)?(?: two| both| beiden| zwei)? (?:side|outer|other two|left and right|seitlichen|äußeren|seiten|beiden anderen|anderen beiden)(?: |-)?<SCREENS>(?: only| nur)?", r"(?:make|turn|mach)(?: just| only| nur)?(?: the| my| die| meine)?(?: two| both| beiden)? (?:side|outer|seitlichen|äußeren|seiten)(?: |-)?<SCREENS> (?:dark|dim|dunkel)", r"(?:side|outer|seitliche|äußere|seiten)(?: |-)?<SCREENS> (?:dim|dimmen|dunkel|dark)"]),
         // ------------------------------------------------------------------- layouts ----
         shape("list my layouts", &[r"<SHOW> <ART>(?:saved |desk |window |of my )*(?:layouts|desk layouts|window layouts|fensterlayouts|anordnungen|fensteranordnungen)", r"(?:what|which|welche) (?:desk |window )?(?:layouts)(?: do i have| have i (?:got|saved)| are there| are saved| exist| did i save| habe ich| gibt es| sind gespeichert)", r"(?:what are|was sind) (?:my|meine) (?:desk |window )?layouts", r"(?:my |meine )?(?:desk |window )?layouts", r"(?:do i have|have i got|habe ich)(?: any| irgendwelche)? (?:saved )?(?:desk |window )?layouts(?: saved| gespeichert)?"]),
@@ -2392,6 +2413,20 @@ pub fn candidates(s: &str, original: &str) -> Vec<(String, bool)> {
     if !whole.is_empty() {
         return whole;
     }
+    // ("Stop showing me the weather" told it once more.)
+    static SHOWN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:stop|quit) showing (?:me )?(?P<a>.+?)(?: any ?more| any longer)?$|^zeige? (?:mir )?(?P<b>.+?) nicht (?:mehr|länger)$|^blende? (?P<c>.+) aus$").expect("what is no longer to be shown")
+    });
+    if let Some(what) = SHOWN.captures(s).and_then(|c| c.name("a").or(c.name("b")).or(c.name("c"))) {
+        return vec![(format!("hide {}", what.as_str()), false)];
+    }
+    // "Hide Discord", "hide this window": a program of his, put out of sight.
+    if let Some(what) = s.strip_prefix("hide ").or_else(|| s.strip_prefix("verstecke ")) {
+        let name = what.trim_start_matches("the ");
+        if crate::intent_engine::close_command(s).is_none() && (matches!(name, "this window" | "that window" | "window") || crate::intents::known_app(name)) {
+            return vec![(format!("minimize {name}"), false)];
+        }
+    }
     // "They open your pronunciation coach", "Jay Layout Standard", "The Jay layout standard"
     // (Sir, 2026-11-13, each of them taken to the language model, which made a protocol of
     // one and woke him up for another): his name stands in front as the recogniser writes
@@ -2686,6 +2721,14 @@ mod tests {
             ("could you tell me where the subtitles are right now", "where are the subtitles"),
             ("I want rule 2 gone", "delete rule 2"),
             ("das Layout study brauch ich nicht mehr", "delete the study layout"),
+            ("my computer is so slow", "what is slowing down my pc"),
+            ("Why are my fans so loud?", "what is slowing down my pc"),
+            ("mein Rechner ist so langsam", "what is slowing down my pc"),
+            ("How busy is my PC right now?", "what is my cpu usage"),
+            ("stop showing me the radar", "hide the radar"),
+            ("hide discord", "minimize discord"),
+            ("hide this window", "minimize this window"),
+            ("zeig mir das Radar nicht mehr", "hide das radar"),
             ("kannst du die Helligkeit ein bisschen runterdrehen", "make the screens darker"),
             ("okay my eyes hurt, take the screen brightness down a little", "make the screens darker"),
             ("okay that's it, quit the dictation", "stop dictating"),
@@ -2696,6 +2739,10 @@ mod tests {
             ("ich brauch einen Timer für 10 Minuten", "set a timer for 10 minutes"),
             ("i want you to listen to all voices", "listen to everyone"),
             ("no more voice clips", "stop keeping my voice clips"),
+            ("no more notifications", "turn off notifications"),
+            ("make it a bit darker", "make the screens darker"),
+            ("mach es heller", "make the screens brighter"),
+            ("its too dark in here", "make the screens brighter"),
             ("could you look for the word photosynthesis on the page", "search the page for photosynthesis"),
             ("kannst du mir vorlesen, was ich kopiert hab", "read my clipboard"),
             ("mute everything", "mute"),

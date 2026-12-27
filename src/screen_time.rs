@@ -1,6 +1,6 @@
 //! Screen time and the break coach: which programs Sir was in today and for how long ("what
-//! did I use today", "how long have I been at the screen"), and a quiet card after fifty
-//! minutes without a break.
+//! did I use today", "how long have I been at the screen"), and where he asked for it a quiet
+//! card after fifty minutes without a break.
 //!
 //! Every fifteen seconds the foreground program is noted, unless keyboard and mouse have been
 //! still for two minutes (then nobody is at the screen). Five minutes away count as a break and
@@ -200,7 +200,7 @@ impl Tracker {
 
     fn init(conn: Connection) -> Result<Self, String> {
         conn.execute_batch("CREATE TABLE IF NOT EXISTS screen_time (day TEXT NOT NULL, app TEXT NOT NULL, seconds INTEGER NOT NULL, PRIMARY KEY (day, app));").map_err(|e| e.to_string())?;
-        Ok(Self { state: Arc::new(Mutex::new(State::default())), conn: Arc::new(Mutex::new(conn)), coach: Arc::new(std::sync::atomic::AtomicBool::new(true)), speaks: Arc::new(std::sync::atomic::AtomicBool::new(false)) })
+        Ok(Self { state: Arc::new(Mutex::new(State::default())), conn: Arc::new(Mutex::new(conn)), coach: Arc::new(std::sync::atomic::AtomicBool::new(false)), speaks: Arc::new(std::sync::atomic::AtomicBool::new(false)) })
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -221,7 +221,7 @@ impl Tracker {
     /// The coach as Sir last set it (called once the kit knows its database).
     pub fn restore_coach(&self) {
         if let Some(kept) = crate::kit::get(COACH, "coach") {
-            self.coach.store(kept["on"] != false, std::sync::atomic::Ordering::Release);
+            self.coach.store(kept["on"] == true, std::sync::atomic::Ordering::Release);
             self.speaks.store(kept["speaks"] == true, std::sync::atomic::Ordering::Release);
         }
     }
@@ -443,6 +443,9 @@ mod tests {
     fn the_coach_speaks_up_after_fifty_minutes_and_a_break_starts_the_stretch_over() {
         let _kit = crate::kit::test_lock();
         let t = Tracker::in_memory();
+        assert!(sit(&t, "Code.exe", BREAK_AFTER_SECS + 300).is_empty(), "nothing he did not ask for");
+        let t = Tracker::in_memory();
+        t.tool(&json!({"action": "coach_on"})).unwrap();
         assert_eq!(sit(&t, "Code.exe", BREAK_AFTER_SECS - SAMPLE_SECS), Vec::<u64>::new(), "not a second early");
         assert_eq!(t.sample(DAY, "Code.exe", 3, false), Some(BREAK_AFTER_SECS));
         // Not again until another fifty minutes have passed.
@@ -471,7 +474,7 @@ mod tests {
     fn break_reminders_are_said_and_kept_across_a_restart() {
         let _kit = crate::kit::test_lock();
         let t = Tracker::in_memory();
-        assert!(t.coach() && !t.speaks(), "the quiet card is the default");
+        assert!(!t.coach() && !t.speaks(), "only where he asked for it");
         assert!(t.tool(&json!({"action": "remind"})).unwrap().contains("never over a game, a call or a presentation"));
         // A restart finds them as he left them.
         let again = Tracker::in_memory();

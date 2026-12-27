@@ -18,7 +18,7 @@ use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
+    IsWindowEnabled, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
     MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT, MOUSE_EVENT_FLAGS, VIRTUAL_KEY, VK_MENU,
 };
 pub use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_F, VK_F11, VK_RETURN, VK_SHIFT, VK_W};
@@ -30,7 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, DestroyWindow, EnumWindows, FindWindowW, GetAncestor, GetClassNameW, GetForegroundWindow, GetWindow,
     GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, GetWindowTextLengthW, GetWindowThreadProcessId, InternalGetWindowText,
     HICON, IsIconic, IsWindow, IsWindowVisible, IsZoomed, PostMessageW, RegisterWindowMessageW, SendMessageW, SetForegroundWindow,
-    SetWindowPlacement, SetWindowPos, ShowWindow, ShowWindowAsync, GA_ROOTOWNER, GWL_EXSTYLE, GW_OWNER, SHOW_WINDOW_CMD,
+    SetWindowPlacement, SetWindowPos, ShowWindow, ShowWindowAsync, GA_ROOTOWNER, GWL_EXSTYLE, GW_ENABLEDPOPUP, GW_OWNER, SHOW_WINDOW_CMD,
     SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, WINDOWPLACEMENT,
     WM_APPCOMMAND, WM_CLOSE, WM_COMMAND, WM_NCDESTROY, WS_EX_TOOLWINDOW,
 };
@@ -783,19 +783,18 @@ pub fn type_text(text: &str) -> Result<usize, String> {
     Ok(sent)
 }
 
+/// The process whose window is in front right now.
+pub fn foreground_pid() -> Option<u32> {
+    let mut pid = 0u32;
+    // SAFETY: plain queries of the foreground window handle; without one the id stays 0.
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid)) };
+    (pid != 0).then_some(pid)
+}
+
 /// The window in front right now: its process name and whether it belongs to JAI himself
 /// (the addressee detector: his HUD in front means Sir is talking to him).
 pub fn foreground_info() -> Option<(String, bool)> {
-    // SAFETY: plain queries of the foreground window handle.
-    unsafe {
-        let hwnd = GetForegroundWindow();
-        if hwnd.0 == 0 {
-            return None;
-        }
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        Some((process_name(pid).unwrap_or_default(), pid == std::process::id()))
-    }
+    foreground_pid().map(|pid| (process_name(pid).unwrap_or_default(), pid == std::process::id()))
 }
 
 #[link(name = "kernel32")]
@@ -1160,8 +1159,19 @@ pub fn focus(hwnd: isize) {
     }
 }
 
+/// Asks a window to close, as its close button would, but a dialog of its own before it (a disabled
+/// window stands behind one), and itself only once that is gone. Whether it was asked.
 pub fn close_window(hwnd: isize) -> bool {
-    unsafe { PostMessageW(HWND(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)).is_ok() }
+    let hwnd = HWND(hwnd);
+    // SAFETY: queries and messages by handle; one that is gone answers false or nothing.
+    unsafe {
+        let ask = |hwnd| PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)).is_ok();
+        if IsWindow(hwnd).as_bool() && !IsWindowEnabled(hwnd).as_bool() {
+            ask(GetWindow(hwnd, GW_ENABLEDPOPUP));
+            (0..20).take_while(|_| !IsWindowEnabled(hwnd).as_bool()).for_each(|_| std::thread::sleep(std::time::Duration::from_millis(50)));
+        }
+        IsWindowEnabled(hwnd).as_bool() && ask(hwnd)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

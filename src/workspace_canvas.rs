@@ -593,14 +593,18 @@ pub fn into_orb(kind: Option<SpatialWindowKind>, close: bool) -> usize {
 /// Closes every workspace window at once (no retract animation): egui closes the OS windows
 /// on the next HUD frame because they are no longer registered. Returns how many were open.
 pub fn close_all_now() -> usize {
-    let n = {
+    let (n, had) = {
         let mut c = canvas();
         let n = c.windows.iter().filter(|w| !w.hidden && !w.closing).count();
+        let had = !c.windows.is_empty();
         c.windows.clear();
         c.inspect = None;
-        n
+        (n, had)
     };
-    after_change();
+    // (With nothing there, "close everything" opened the board of one who sat in the tray.)
+    if had {
+        after_change();
+    }
     n
 }
 

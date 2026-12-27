@@ -1,6 +1,7 @@
 //! One gate for what he says unprompted (the films' J.A.R.V.I.S. never talks over Tony):
 //! the guardian, the butler and the dry lines all ask here. He keeps quiet in a game, in a call,
-//! in a focus session, over a full-screen video, at night and while Sir talks. What is not
+//! in a focus session, over a full-screen video, at night, while the desktop says "do not disturb"
+//! and while Sir talks. What is not
 //! urgent is held meanwhile and said later as ONE line when Sir is next idle; a critical fault
 //! is spoken now, and a minor one is a card on the HUD only. The same module keeps the late-night
 //! remark (once a night) and the line for Sir's return after a long absence.
@@ -30,11 +31,12 @@ pub struct Moment {
     pub night: bool,
     pub talking: bool,
     pub hushed: bool,
+    pub dnd: bool,
 }
 
 /// Why he keeps quiet now (None: he may speak).
 pub fn quiet_reason(m: &Moment) -> Option<&'static str> {
-    [(m.game, "a game"), (m.call, "a call"), (m.focus, "a focus session"), (m.fullscreen, "a full-screen app"), (m.night, "the night"), (m.talking, "Sir talking"), (m.hushed, "Sir's word")].into_iter().find(|(on, _)| *on).map(|(_, why)| why)
+    [(m.game, "a game"), (m.call, "a call"), (m.focus, "a focus session"), (m.fullscreen, "a full-screen app"), (m.night, "the night"), (m.talking, "Sir talking"), (m.hushed, "Sir's word"), (m.dnd, "do not disturb")].into_iter().find(|(on, _)| *on).map(|(_, why)| why)
 }
 
 /// Sir spoke this long ago (ms since epoch), the focus session and the turn, as the app's tick
@@ -88,7 +90,24 @@ pub fn moment() -> Moment {
         night: crate::hud_feel::night_active(),
         talking: Local::now().timestamp() - SIR_SPOKE.load(Ordering::Acquire) < TALK_SECS || BUSY.load(Ordering::Acquire),
         hushed: Local::now().timestamp() - HUSHED.load(Ordering::Acquire) < HUSH_SECS,
+        dnd: !cfg!(test) && do_not_disturb(),
     }
+}
+
+/// Whether the desktop says "do not disturb": by Sir's word, or Plasma by itself (a full-screen
+/// program, a shared screen).
+fn do_not_disturb() -> bool {
+    #[cfg(windows)]
+    {
+        use windows::core::w;
+        use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+        let (mut on, mut size) = (1u32, 4u32);
+        // SAFETY: a sized read into a local; without the value Windows shows its messages.
+        let _ = unsafe { RegGetValueW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications"), w!("ToastEnabled"), RRF_RT_REG_DWORD, None, Some((&mut on as *mut u32).cast()), Some(&mut size)) };
+        on == 0
+    }
+    #[cfg(not(windows))]
+    crate::kde::property("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Inhibited").unwrap_or(false)
 }
 
 /// Whether he may say something unprompted now. Never in a test session (nothing there speaks).
@@ -151,6 +170,9 @@ pub fn combine(lines: &[String]) -> Option<String> {
 /// The held lines as one, once Sir may be spoken to again (idle, nothing quiet holds). Called by
 /// the app's tick. While he is away for good the lines wait for `return_line`.
 pub fn due(idle: Option<u64>) -> Option<String> {
+    if held().is_empty() {
+        return None;
+    }
     due_in(idle, fit_to_speak()).inspect(|_| TOLD.store(Local::now().timestamp(), Ordering::Release))
 }
 
@@ -257,7 +279,7 @@ mod tests {
     }
 
     #[test]
-    fn he_keeps_quiet_for_each_of_the_seven_reasons_and_speaks_otherwise() {
+    fn he_keeps_quiet_for_each_of_the_eight_reasons_and_speaks_otherwise() {
         assert_eq!(quiet_reason(&Moment::default()), None);
         for (m, why) in [
             (Moment { game: true, ..Moment::default() }, "a game"),
@@ -267,6 +289,7 @@ mod tests {
             (Moment { night: true, ..Moment::default() }, "the night"),
             (Moment { talking: true, ..Moment::default() }, "Sir talking"),
             (Moment { hushed: true, ..Moment::default() }, "Sir's word"),
+            (Moment { dnd: true, ..Moment::default() }, "do not disturb"),
         ] {
             assert_eq!(quiet_reason(&m), Some(why));
         }

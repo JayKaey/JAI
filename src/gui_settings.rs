@@ -106,7 +106,7 @@ macro_rules! warning {
     };
 }
 
-static ROWS: [Row; 76 + cfg!(target_os = "linux") as usize] = [
+static ROWS: [Row; 77 + cfg!(target_os = "linux") as usize] = [
     row("LOOK", "Theme", "The HUD's colours: one click on a swatch changes them.", "colour color palette gold cyan red green farbe farben design", Control::Theme),
     row("LOOK", "Your own theme", "Build a theme from your own colours, name it and save it.", "theme studio custom create", Control::Open(Tool::ThemeStudio, "THEME STUDIO")),
     // (Only Plasma takes a whole colour scheme from him: no row where nothing would read it.)
@@ -233,6 +233,7 @@ static ROWS: [Row; 76 + cfg!(target_os = "linux") as usize] = [
     warning!("Graphics memory warnings", "He says so when the graphics card's memory is nearly full.", "vram gpu grafikspeicher notification alert warnung", "graphics memory"),
     warning!("Heat warnings", "He says so when the processor or the graphics card runs too hot.", "temperature hot overheating hitze temperatur notification alert warnung", "heat"),
     warning!("Processor warnings", "He says so when the processor is at its limit for over a minute.", "cpu busy load prozessor notification alert warnung", "processor"),
+    warning!("Failed builds", "He shows a card when a Gradle build on this PC fails.", "gradle compile minecraft mod kompilieren fehler notification alert warnung", "failed builds"),
     warning!("Drive space warnings", "He says so, once a day, when a drive is nearly full.", "disk storage full speicherplatz festplatte notification alert warnung", "drive"),
     row("NOTICES", "Rain heads-up", "A note shortly before it rains where you are.", "rain regen weather wetter notification alert", Control::Flag(|c| c.live_layers.rain_heads_up, |c, on| c.live_layers.rain_heads_up = on)),
     row("NOTICES", "Weather warnings", "Official warnings of severe weather where you are.", "storm unwetter wetter warnung notification alert", Control::Flag(|c| c.live_layers.weather_warnings, |c, on| c.live_layers.weather_warnings = on)),
@@ -710,7 +711,8 @@ mod tests {
         // (Sir, 2026-12-04: "I also want to be able to disable the notifications JAI gives me".)
         for (warning, _) in crate::guardian::WARNINGS {
             let mut c = JaiConfig::default();
-            crate::guardian::set_warning(&mut c, warning, false);
+            let on = crate::guardian::warns(&c, warning);
+            crate::guardian::set_warning(&mut c, warning, !on);
             assert_ne!(flags(&c), flags(&JaiConfig::default()), "{warning}: no switch");
         }
         // The features of 2026-11-12 are all here.

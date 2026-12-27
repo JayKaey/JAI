@@ -429,7 +429,7 @@ fn stepped(last: &Last, said: &str) -> Option<String> {
     }
     static STEP: LazyLock<Regex> = LazyLock::new(|| {
         re(concat!(
-            r"(?i)^(?:(?:and|no|still|even|a|bit|little|much|lot|some|way|noch|etwas|ein|bisschen|viel|und|nein|(?:that|it)['’]?s|das\s+ist)[,\s]+)*(?:(?P<more>more|further|mehr|weiter)|(?P<less>less|too\s+(?:much|far)|weniger|zu\s+(?:viel|weit)|back|zurück)|",
+            r"(?i)^(?:(?:and|no|still|even|a|bit|little|much|lot|some|way|noch|etwas|ein|bisschen|viel|und|nein|make\s+it|mach\s+es|(?:that|it)['’]?s|das\s+ist)[,\s]+)*(?:(?P<more>more|further|mehr|weiter)|(?P<less>less|too\s+(?:much|far)|weniger|zu\s+(?:viel|weit)|back|zurück)|",
             r"(?P<up>brighter|lighter|heller|(?:too|zu)\s+(?:dark|dunkel)|bigger|larger|größer|(?:too|zu)\s+(?:small|klein))|(?P<down>darker|dimmer|dunkler|(?:too|zu)\s+(?:bright|hell)|smaller|kleiner|(?:too|zu)\s+(?:big|large|groß)))(?:\s+(?:a\s+bit|a\s+little|please|bitte|sir))*$"
         ))
     });
@@ -446,6 +446,7 @@ fn stepped(last: &Last, said: &str) -> Option<String> {
         ("monitor_brightness", "set" | "step") if !of_size && last.args["monitors"].as_str().is_none_or(|which| which == "all") => (brighter, ["make the screen darker", "make the screen brighter"]),
         ("press_keys", _) if last.args["keys"].as_str().is_some_and(|keys| keys.starts_with("scroll_")) && c.name("up").is_none() && c.name("down").is_none() => (last.args["keys"].as_str()?.starts_with("scroll_down"), ["scroll up", "scroll down"]),
         ("control_music", "seek") if last.args["position"].as_str().is_some_and(|to| to.starts_with(['+', '-'])) && c.name("up").is_none() && c.name("down").is_none() => (last.args["position"].as_str()?.starts_with('+'), ["go back 10 seconds", "go forward 10 seconds"]),
+        ("configure_interface", _) if !of_size && (last.args["theme"].is_string() || last.args["hud_palette"].is_string()) && (c.name("up").is_some() || c.name("down").is_some()) => (true, ["make the interface darker", "make the interface brighter"]),
         ("configure_interface", _) if last.args["scale"].is_string() && (of_size || c.name("up").is_none() && c.name("down").is_none()) => (last.args["scale"] == "bigger", ["zoom out", "zoom in"]),
         _ => return None,
     };
@@ -502,6 +503,7 @@ mod tests {
             ("Set the brightness to 50", "too bright", "make the screen darker"),
             ("Make the screen brighter", "a bit more", "make the screen brighter"),
             ("Make the screen brighter", "too much", "make the screen darker"),
+            ("Make the interface darker", "make it brighter", "make the interface brighter"),
             ("Dim the desk lamp", "a bit more", "make the desk lamp darker"),
             ("Dim the desk lamp", "too dark", "make the desk lamp brighter"),
             ("Make the screen brighter", "no, 80 percent", "set the brightness to 80 percent"),

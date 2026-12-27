@@ -219,6 +219,8 @@ pub enum Key {
     Enter,
     Escape,
     Backspace,
+    /// Any other: KDE's name for it, and Windows' number.
+    Named(&'static str, u16),
 }
 
 /// One key stroke: the key with (ctrl, shift, alt), pressed `times` times.
@@ -268,6 +270,7 @@ async fn strike(strokes: Vec<Stroke>) -> Result<(), String> {
                     Key::Enter => k::VK_RETURN,
                     Key::Escape => k::VK_ESCAPE,
                     Key::Backspace => k::VK_BACK,
+                    Key::Named(_, number) => k::VIRTUAL_KEY(number),
                 };
                 let mut with = Vec::new();
                 if s.ctrl {
@@ -298,7 +301,10 @@ async fn strike(strokes: Vec<Stroke>) -> Result<(), String> {
             let code = |name: &str| crate::plasma::key_code(name, &layout).ok_or_else(|| format!("no key named {name}"));
             for mut s in strokes {
                 s.shift |= s.ctrl && matches!(s.key, Key::V | Key::C) && in_terminal();
-                let key = code(&format!("{:?}", s.key))?;
+                let key = match s.key {
+                    Key::Named(name, _) => code(name)?,
+                    key => code(&format!("{key:?}"))?,
+                };
                 let mut with = Vec::new();
                 for (held, name) in [(s.ctrl, "ctrl"), (s.shift, "shift"), (s.alt, "alt")] {
                     if held {
@@ -389,8 +395,8 @@ const KEYS: &[Keys] = &[
         done: "Forward.",
     },
     Keys {
-        // (A bare "reload" is the older order that restarts him.)
-        phrase: r"^(?:(?:reload|refresh)\s+(?:the\s+|this\s+)?(?:page|tab|site)|seite\s+(?:neu\s+laden|aktualisieren))$",
+
+        phrase: r"^(?:(?:reload|refresh)(?:\s+(?:it|(?:the\s+|this\s+)?(?:page|tab|site|website)))?|(?:(?:die\s+)?seite\s+)?(?:neu\s+laden|aktualisieren))$",
         name: "reload",
         strokes: &[stroke(Key::F5, false, false, false, 1)],
         done: "Reloaded.",
@@ -398,10 +404,95 @@ const KEYS: &[Keys] = &[
     Keys { phrase: r"^(?:select\s+all|select\s+everything|alles\s+(?:markieren|auswählen))$", name: "select_all", strokes: &[stroke(Key::A, true, false, false, 1)], done: "All selected." },
     Keys { phrase: r"^(?:paste\s+(?:it|that)|paste\s+(?:what|the\s+last\s+thing)\s+i\s+(?:just\s+)?copied|paste\s+(?:it\s+)?here|füg\s+(?:es|das)\s+ein|einfügen)$", name: "paste", strokes: &[stroke(Key::V, true, false, false, 1)], done: "Pasted." },
     // (Also how a rewritten selection is taken back: "undo that" after "fix the grammar of this".)
+    Keys { phrase: r"^(?:cut\s+(?:this|that|it|the\s+(?:selection|selected\s+text))|ausschneiden|schneide?\s+(?:das|es)\s+aus)$", name: "cut", strokes: &[stroke(Key::Named("x", 0x58), true, false, false, 1)], done: "Cut." },
+    Keys {
+        phrase: r"^redo(?:\s+(?:my|the)\s+(?:typing|edit))?$",
+        name: "redo_edit",
+        // (Control Y is Windows' own; elsewhere most programs take Control Shift Z.)
+        strokes: if cfg!(windows) { &[stroke(Key::Named("y", 0x59), true, false, false, 1)] } else { &[stroke(Key::Z, true, true, false, 1)] },
+        done: "Done again.",
+    },
     Keys { phrase: r"^(?:press\s+(?:control|ctrl|strg)\s+z|undo\s+(?:my|the)\s+(?:typing|edit))$", name: "undo_edit", strokes: &[stroke(Key::Z, true, false, false, 1)], done: "Undone." },
+    Keys {
+        phrase: r"^(?:save|speichere?)\s+(?:the\s+|this\s+|my\s+|das\s+|die\s+|mein\s+|meine\s+|dieses\s+|diese\s+)?(?:file|document|drawing|project|work|changes|datei|dokument|zeichnung|projekt|änderungen)(?:\s+ab)?$",
+        name: "save",
+        strokes: &[stroke(Key::Named("s", 0x53), true, false, false, 1)],
+        done: "Told to save.",
+    },
+    Keys {
+        phrase: r"^print\s+(?:out\s+)?(?:this|the)\s+(?:page|web\s?page|website|site|tab|document|e-?mail|recipe)(?:\s+out)?$|^drucke?\s+(?:diese|die)\s+(?:seite|webseite|e-?mail)(?:\s+aus)?$",
+        name: "print",
+        strokes: &[stroke(Key::Named("p", 0x50), true, false, false, 1)],
+        done: "The print window.",
+    },
     Keys { phrase: r"^(?:press|hit)\s+(?:the\s+)?enter(?:\s+key)?$|^enter\s+drücken$|^drück\s+enter$", name: "enter", strokes: &[stroke(Key::Enter, false, false, false, 1)], done: "Enter." },
     Keys { phrase: r"^(?:press|hit)\s+(?:the\s+)?escape(?:\s+key)?$|^escape\s+drücken$|^drück\s+escape$", name: "escape", strokes: &[stroke(Key::Escape, false, false, false, 1)], done: "Escape." },
 ];
+
+/// Keys by the words for them: KDE's name, and Windows' number.
+const NAMED: &[(&[&str], &str, u16)] = &[
+    (&["space", "space bar", "spacebar", "leertaste"], "space", 0x20),
+    (&["tab", "tabulator"], "tab", 0x09),
+    (&["enter", "return", "eingabe", "eingabetaste"], "enter", 0x0D),
+    (&["escape", "esc"], "escape", 0x1B),
+    (&["backspace", "rücktaste"], "backspace", 0x08),
+    (&["delete", "del", "entfernen", "entf"], "delete", 0x2E),
+    (&["home", "pos1", "pos 1"], "home", 0x24),
+    (&["end", "ende"], "end", 0x23),
+    (&["page up", "bild hoch", "bild auf"], "pageup", 0x21),
+    (&["page down", "bild runter", "bild ab"], "pagedown", 0x22),
+    (&["up", "arrow up", "up arrow", "pfeil hoch"], "up", 0x26),
+    (&["down", "arrow down", "down arrow", "pfeil runter"], "down", 0x28),
+    (&["left", "arrow left", "left arrow", "pfeil links"], "left", 0x25),
+    (&["right", "arrow right", "right arrow", "pfeil rechts"], "right", 0x27),
+    (&["windows", "super", "meta"], "meta", 0x5B),
+    (&["f1"], "f1", 0x70),
+    (&["f2"], "f2", 0x71),
+    (&["f3"], "f3", 0x72),
+    (&["f4"], "f4", 0x73),
+    (&["f5"], "f5", 0x74),
+    (&["f6"], "f6", 0x75),
+    (&["f7"], "f7", 0x76),
+    (&["f8"], "f8", 0x77),
+    (&["f9"], "f9", 0x78),
+    (&["f10"], "f10", 0x79),
+    (&["f11"], "f11", 0x7A),
+    (&["f12"], "f12", 0x7B),
+];
+
+/// "Control shift t", "f11", "ctrl+s": the stroke, and its name ("ctrl+shift+t").
+fn chord(said: &str) -> Option<(Stroke, String)> {
+    const SIGNS: &str = "abcdefghijklmnopqrstuvwxyz0123456789";
+    let (mut held, mut key) = ([false; 3], Vec::new());
+    for word in said.split(|c: char| c.is_whitespace() || c == '+' || c == '-').filter(|w| !w.is_empty() && !matches!(*w, "plus" | "and" | "und")) {
+        match word {
+            "ctrl" | "control" | "strg" | "steuerung" => held[0] = true,
+            "shift" | "umschalt" => held[1] = true,
+            "alt" => held[2] = true,
+            word => key.push(word),
+        }
+    }
+    let key = key.join(" ");
+    let (name, number) = match NAMED.iter().find(|(words, ..)| words.contains(&key.as_str())) {
+        Some((_, name, number)) => (*name, *number),
+        None => {
+            let at = SIGNS.find(key.as_str()).filter(|_| key.len() == 1)?;
+            (&SIGNS[at..=at], u16::from(key.as_bytes()[0].to_ascii_uppercase()))
+        }
+    };
+    let with = [(held[0], "ctrl+"), (held[1], "shift+"), (held[2], "alt+")].iter().filter(|(on, _)| *on).map(|(_, name)| *name).collect::<String>();
+    Some((stroke(Key::Named(name, number), held[0], held[1], held[2], 1), format!("{with}{name}")))
+}
+
+/// "Press space", "press control S", "press down three times", "drück Strg S".
+fn press_command(s: &str) -> Option<Value> {
+    static PRESS: LazyLock<Regex> =
+        LazyLock::new(|| re(r"^(?:press|hit|drücke?|druecke?)\s+(?:the\s+|die\s+)?(?P<keys>.+?)(?:\s+(?:keys?|tasten?))?(?:\s+(?P<n>twice|zweimal|dreimal|(?:\w+)\s+(?:times|mal)))?$"));
+    let c = PRESS.captures(s)?;
+    let (_, name) = chord(&c["keys"])?;
+    let times = c.name("n").map_or(1, |n| crate::kit_files::copies(n.as_str()));
+    Some(if times == 1 { json!({ "keys": name }) } else { json!({ "keys": name, "times": times }) })
+}
 
 static KEY_PHRASES: LazyLock<Vec<Regex>> = LazyLock::new(|| KEYS.iter().map(|k| re(k.phrase)).collect());
 static FIND_ON_PAGE: LazyLock<Regex> =
@@ -412,6 +503,9 @@ static FIND_ON_PAGE: LazyLock<Regex> =
 pub fn keys_command(s: &str) -> Option<Value> {
     if let Some(at) = KEY_PHRASES.iter().position(|p| p.is_match(s)) {
         return Some(json!({"keys": KEYS[at].name}));
+    }
+    if let Some(pressed) = press_command(s) {
+        return Some(pressed);
     }
     let c = FIND_ON_PAGE.captures(s)?;
     let what = c.get(1).or(c.get(2)).or(c.get(3))?.as_str().trim();
@@ -467,10 +561,14 @@ pub async fn keys(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         press(Key::Enter, 1).await?;
         return Ok(say(format!("Searched the page for \"{text}\"."), "Searching the page, Sir."));
     }
-    let keys = KEYS.iter().find(|k| k.name == name).ok_or_else(|| format!("I know no keys called '{name}'."))?;
+    let times = args["times"].as_u64().unwrap_or(1).clamp(1, 10) as usize;
+    let (strokes, done) = match KEYS.iter().find(|k| k.name == name) {
+        Some(keys) => (keys.strokes.iter().map(|s| Stroke { times: s.times * times, ..*s }).collect(), keys.done),
+        None => (vec![Stroke { times, ..chord(name).ok_or_else(|| format!("I know no keys called '{name}'."))?.0 }], "Pressed."),
+    };
     to_his_app(ctx).await?;
-    strike(keys.strokes.to_vec()).await?;
-    Ok(say(keys.done, keys.done))
+    strike(strokes).await?;
+    Ok(say(done, done))
 }
 
 // ----------------------------------------------------------------------------- snippets ----
@@ -648,12 +746,41 @@ mod tests {
             ("page back", "page_back"),
             ("reload the page", "reload"),
             ("seite neu laden", "reload"),
+            ("reload", "reload"),
+            ("refresh", "reload"),
+            ("neu laden", "reload"),
+            ("cut this", "cut"),
+            ("redo", "redo_edit"),
             ("select all", "select_all"),
             ("paste it", "paste"),
             ("press enter", "enter"),
         ] {
             assert_eq!(keys_command(text), Some(json!({"keys": keys})), "{text}");
         }
+        for (said, want) in [
+            ("Press space", json!({"keys": "space"})),
+            ("press the space bar", json!({"keys": "space"})),
+            ("Press Control S", json!({"keys": "ctrl+s"})),
+            ("press ctrl+shift+t", json!({"keys": "ctrl+shift+t"})),
+            ("hit F11", json!({"keys": "f11"})),
+            ("press the windows key", json!({"keys": "meta"})),
+            ("press down three times", json!({"keys": "down", "times": 3})),
+            ("press enter twice", json!({"keys": "enter", "times": 2})),
+            ("press down six times", json!({"keys": "down", "times": 6})),
+            ("Drück Strg S", json!({"keys": "ctrl+s"})),
+            ("Drück die Leertaste", json!({"keys": "space"})),
+            ("Save this file", json!({"keys": "save"})),
+            ("Speichere das Dokument", json!({"keys": "save"})),
+            ("Print this page", json!({"keys": "print"})),
+            ("Drucke diese Seite aus", json!({"keys": "print"})),
+        ] {
+            assert_eq!(crate::phrasings::route(said), Some(("press_keys".to_string(), want)), "{said}");
+        }
+        for other in ["press play", "press the button", "press on", "hit the lights", "press the red key", "press a to start", "hit me", "save this as a note"] {
+            assert_eq!(keys_command(other), None, "{other}");
+        }
+        assert_eq!(chord("strg umschalt esc").map(|(s, name)| (s.ctrl, s.shift, s.alt, s.key, name)), Some((true, true, false, Key::Named("escape", 0x1B), "ctrl+shift+escape".into())));
+        assert_eq!(chord("ctrl+5").map(|(s, _)| s.key), Some(Key::Named("5", 0x35)));
         assert_eq!(keys_command("search the page for photosynthesis"), Some(json!({"keys": "find", "text": "photosynthesis"})));
         assert_eq!(keys_command("find the answer on this page"), Some(json!({"keys": "find", "text": "the answer"})));
         // His own orders with the same words are not keys.

@@ -199,6 +199,14 @@ fn order<'a>(s: &str, os: &str, terminal: &mut dyn FnMut() -> String) -> Option<
 /// question about one ("is night light on?").
 pub fn command(s: &str) -> Option<Value> {
     let s = s.trim().trim_end_matches(['?', '.', '!']);
+    // ("Turn off my notifications" are the desktop's; "your notifications" are his own: `guardian`.)
+    static NOTICES: LazyLock<Regex> = LazyLock::new(|| {
+        const ALL: &str = r"(?:(?:my|the|these|desktop|meine|die) )*(?:notifications|benachrichtigungen)";
+        Regex::new(&format!(r"(?i)^(?:(?:(?:turn|switch) off|disable|mute|silence|stop(?: showing(?: me)?)?|no(?: more)?|keine) {ALL}|(?:turn|switch) {ALL} off|(?:schalte? )?{ALL} (?:aus|ab|stumm)|(?:do not|don'?t) disturb(?: me)?(?: mode)?|dnd(?: mode)?|i (?:do not|don'?t) want to be disturbed|nicht stören|störe? mich nicht|ich (?:will|möchte) nicht gestört werden)$|^(?P<on>(?:(?:turn|switch) (?:back )?on|enable|unmute) {ALL}(?: again)?|(?:turn|switch) {ALL} (?:back )?on(?: again)?|(?:schalte? )?{ALL} (?:wieder )?(?:an|ein)|(?:you (?:can|may) )?disturb me again|du (?:kannst|darfst) mich wieder stören)$")).expect("notices pattern")
+    });
+    if let Some(c) = NOTICES.captures(s) {
+        return Some(json!({"action": "set", "id": "do_not_disturb", "value": if c.name("on").is_some() { "off" } else { "on" }}));
+    }
     // (His own look stays his: "clock with seconds" is the clock on his desktop, not the taskbar's.)
     let (r, value) = order(s, os(), &mut terminal).filter(|_| crate::hud_feel::command(s).is_none())?;
     Some(match value {
@@ -667,6 +675,17 @@ mod tests {
                 let value = got.and_then(|g| g.1).unwrap_or_else(|| panic!("'{say}' names no value"));
                 assert!(value_for(r, &value, &r.e.default).is_ok(), "'{say}' gave {value}, which {} does not take", r.e.id);
             }
+        }
+    }
+
+    /// "My notifications" are the desktop's, "your notifications" his own.
+    #[test]
+    fn notifications_go_off_and_come_back() {
+        for (said, value) in [("Turn off notifications", "on"), ("mute my notifications", "on"), ("Benachrichtigungen aus", "on"), ("turn notifications back on", "off"), ("unmute my notifications", "off")] {
+            assert_eq!(command(&crate::intents::normalize_phrase(said)), Some(json!({"action": "set", "id": "do_not_disturb", "value": value})), "{said}");
+        }
+        for other in ["turn off your notifications", "disable all notifications", "turn off the ram notifications", "read my notifications"] {
+            assert_eq!(command(other), None, "{other}");
         }
     }
 

@@ -173,11 +173,20 @@ fn words(s: &str) -> Vec<String> {
     s.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect::<String>().split_whitespace().map(numerals).collect()
 }
 
+/// Filler alone names no game ("start it", "start the game", "start one").
+const FILLER: [&str; 10] = ["it", "this", "that", "the", "a", "an", "my", "game", "games", "one"];
+
+/// Whether he names this game and can mean nothing else: by two words of it, by all it has or by
+/// its initials. ("Play Thunder" is a song, whatever War Thunder is.)
+pub fn clearly(query: &str, game: &str) -> bool {
+    let telling = |s: &str| words(s).into_iter().filter(|w| !FILLER.contains(&w.as_str())).collect::<Vec<_>>();
+    let (q, g) = (telling(query), telling(game));
+    names(query, game) && (q.len() > 1 || g.iter().all(|w| q.contains(w)) || !q.iter().all(|w| g.contains(w)))
+}
+
 /// Whether Sir's words name this game: each of his words in its name ("batman", "arkham
 /// knight") or its initials ("gta", "gta 5" for Grand Theft Auto V).
 pub fn names(query: &str, game: &str) -> bool {
-    // Filler alone names no game ("start it", "start the game", "start one").
-    const FILLER: [&str; 10] = ["it", "this", "that", "the", "a", "an", "my", "game", "games", "one"];
     let (q, g) = (words(query), words(game));
     if q.iter().all(|w| FILLER.contains(&w.as_str())) {
         return false;
@@ -199,7 +208,7 @@ pub fn find(query: &str) -> Option<Game> {
 
 static START: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:please\s+)?(?:start|launch|boot up|fire up)\s+(?:the\s+game\s+|my\s+)?(.+?)(?:\s+for me)?(?:\s+please)?$"));
 static LIST: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:what|which)\s+games\s+(?:do i have|have i got|are installed|did i install)|^(?:list|show)\s+(?:me\s+)?(?:all\s+)?my\s+games$"));
-static PLAYTIME: LazyLock<Regex> = LazyLock::new(|| re(r"^how long (?:have|did) i (?:been )?(?:play(?:ed|ing)?|gam(?:ed|ing))(?: (?P<week>this week)| today)?$|^(?:my )?play ?time(?: today| (?P<week2>this week))?$"));
+static PLAYTIME: LazyLock<Regex> = LazyLock::new(|| re(r"^how (?:long|much) (?:have|did) i (?:been )?(?:play(?:ed|ing)?|gam(?:ed|ing))(?: (?P<week>this week)| today)?$|^(?:what|which) games? (?:have|did) i (?:been )?play(?:ed|ing)?(?: (?P<week3>this week)| today)$|^(?:my )?play ?time(?: today| (?P<week2>this week))?$"));
 static AFTER: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:remind me|tell me)\s+(?:after|when)\s+(?:the|my|this)\s+game(?:\s+is\s+over|\s+ends|\s+is\s+done)?\s+(?:to\s+|that\s+|about\s+)?(?P<a>.+)$|^after\s+(?:the|my|this)\s+game\s+remind me\s+(?:to\s+|that\s+|about\s+)?(?P<b>.+)$")
 });
@@ -223,6 +232,63 @@ static UNPLAYED: LazyLock<Regex> = LazyLock::new(|| {
 });
 static BEDTIME_OFF: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:turn off|stop|cancel|no more|switch off)\s+the school night (?:reminder|nudge)$"));
 
+/// Games he may have though neither Steam nor Epic nor the menu knows them as such.
+const ALSO: [&str; 2] = ["Minecraft", "Roblox"];
+
+/// "Play Minecraft", "open GTA 5", "lass uns Roblox spielen", "quit GTA 5": the call, where the
+/// words clearly name one of his games ("play Thunder" is a song).
+pub fn by_name(s: &str) -> Option<(&'static str, Value)> {
+    static ENDS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:close|quit|exit|leave|end|stop|beende|schließe?|schliesse?|verlasse?) (.+?)(?: for me| now| please| jetzt)?$"));
+    static PLAY: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?:(?:lets|let's|let us|can we|shall we|i want to|i wanna|id like to|i'd like to|i would like to|i feel like|its time to) )?play(?:ing)?|open(?: up)?|run|öffne) (?P<a>.+?)(?: now| together| for a (?:bit|while)| with (?:me|us|my friends))*$",
+            r"|^(?:lass(?:t)? uns|ich will|ich möchte|ich moechte|wir wollen|wollen wir|können wir) (?:jetzt |eine runde |etwas |ein bisschen )*(?P<b>.+?) (?:spielen|zocken)$",
+            r"|^(?:spiele?|zocke?|starte?) (?:eine runde |das spiel )?(?P<c>.+)$"
+        ))
+    });
+    if let Some(c) = ENDS.captures(s) {
+        let (title, _) = crate::vram_guard::game_now()?;
+        return clearly(&c[1], &title).then(|| ("close_application", json!({ "app_name": plain(&title), "force": true })));
+    }
+    let c = PLAY.captures(s)?;
+    let said = ["a", "b", "c"].iter().find_map(|n| c.name(n))?.as_str();
+    // (Chess is his own, and a playlist of that name is played.)
+    let list = || s.starts_with("play ") && matches!(crate::music::quick_lookup(said), Some(crate::music::ItemKind::Playlist | crate::music::ItemKind::LocalPlaylist));
+    if ["chess", "schach"].contains(&said) || list() {
+        return None;
+    }
+    if let Some(game) = library().into_iter().filter(|g| clearly(said, &g.name) || clearly(said, &g.folder)).min_by_key(|g| g.name.len()) {
+        return Some(("games", json!({ "action": "start", "game": game.name })));
+    }
+    let app = crate::appindex::game(said).or_else(|| ALSO.iter().find(|game| clearly(said, game)).map(|game| game.to_string()))?;
+    Some(("open_application", json!({ "app_name": app })))
+}
+
+/// "How long did I play Minecraft this week?", "wann habe ich zuletzt GTA gespielt?": the game he
+/// has or has played, and since when he asks.
+fn played_of(s: &str) -> Option<Value> {
+    static OF: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^how (?:long|much)(?: time)? (?:have|did) i (?:been )?(?:play(?:ed|ing)?|spen[dt](?: on| in| playing)?) (?P<a>.+)$|^wie (?:lange|viel) habe ich (?P<b>.+) gespielt$",
+            r"|^(?P<last>when did i last play|when was the last time i played|wann habe ich zuletzt|wann habe ich das letzte mal) (?P<c>.+?)(?: gespielt)?$"
+        ))
+    });
+    const SPANS: [(&str, &str); 11] = [
+        ("today", "today"), ("heute", "today"), ("this week", "week"), ("diese woche", "week"), ("in total", ""), ("overall", ""), ("altogether", ""), ("in all", ""), ("so far", ""), ("insgesamt", ""), ("ever", ""),
+    ];
+    let c = OF.captures(s)?;
+    let (mut said, mut span) = (["a", "b", "c"].iter().find_map(|n| c.name(n))?.as_str().trim(), "");
+    for (words, means) in SPANS {
+        if let Some(rest) = said.strip_suffix(words).or_else(|| said.strip_prefix(words)) {
+            (said, span) = (rest.trim(), means);
+        }
+    }
+    let running = lock(&SESSION).as_ref().map(|(title, _)| title.clone());
+    let played = crate::kit::list("playtime").into_iter().filter_map(|(key, ..)| key.split_once('|').map(|(_, title)| title.to_string()));
+    let game = running.into_iter().chain(played).chain(library().into_iter().map(|g| g.name)).chain(ALSO.map(str::to_string)).find(|title| names(said, title))?;
+    Some(if c.name("last").is_some() { json!({ "action": "last_played", "game": game }) } else { json!({ "action": "playtime", "span": span, "game": game }) })
+}
+
 /// "22:00", "10", "10 pm", "half past ten" is not understood: a school-night hour (an hour
 /// under 12 without "am" is the evening). Only 17:00-23:59 is one: noon, midnight and the
 /// small hours are none.
@@ -240,6 +306,7 @@ fn evening_time(t: &str) -> Option<String> {
 static THIS_GAME: LazyLock<Regex> = LazyLock::new(|| re(concat!(
     r"^(?:(?:what|which) game (?:am i (?:currently )?playing|is (?:currently )?(?:running|open))(?: (?:right )?now)?(?:,? and (?:for )?how long)?",
     r"|how long (?:has (?:this|the|my) game been (?:running|open)|have i been (?:playing this game|playing this session|in this game))",
+    r"|is (?:the|my|a|any) game (?:still )?(?:running|open)|läuft (?:gerade |noch )?(?:das|ein|mein) spiel(?: noch| gerade)?",
     r"|welches spiel (?:spiele ich|läuft)(?: gerade)?|wie lange (?:läuft (?:das|dieses|mein) spiel|spiele ich (?:das|dieses) spiel)(?: schon)?)$"
 )));
 
@@ -279,8 +346,11 @@ pub fn command(s: &str) -> Option<Value> {
         }
     }
     if let Some(c) = PLAYTIME.captures(s) {
-        let week = c.name("week").or(c.name("week2")).is_some();
+        let week = c.name("week").or(c.name("week2")).or(c.name("week3")).is_some();
         return Some(json!({"action": "playtime", "span": if week { "week" } else { "today" }}));
+    }
+    if let Some(asks) = played_of(s) {
+        return Some(asks);
     }
     if let Some(c) = AFTER.captures(s) {
         return Some(json!({"action": "after", "text": cap(&c, &["a", "b"])?}));
@@ -366,6 +436,10 @@ pub async fn run(args: &Value) -> Result<String, String> {
             tokio::task::spawn_blocking(move || crate::mc_craft::lookup(&item)).await.map_err(|e| e.to_string())?
         }
         "playtime" if args["span"] == "session" => Ok(session_answer(crate::vram_guard::game_now())),
+        "playtime" | "last_played" if !game.is_empty() => {
+            let since = lock(&SESSION).clone().filter(|(title, _)| title == game).map(|(_, since)| since);
+            Ok(game_answer(game, args["span"].as_str().filter(|_| args["action"] == "playtime"), since, chrono::Local::now()))
+        }
         "playtime" => Ok(playtime_answer(args["span"].as_str() == Some("week"), chrono::Local::now())),
         "unplayed" => {
             let rows: Vec<(String, u64, u64)> = steam_libraries()
@@ -596,6 +670,47 @@ fn session_answer(game: Option<(String, std::time::Duration)>) -> String {
     let name = plain(&name);
     let span = spoken_minutes((elapsed.as_secs() / 60) as f64);
     say(format!("{name} · {span}"), format!("I've seen {name} running for {span}, Sir."))
+}
+
+/// How long he played one game (`span`: "today", "week" or all he has seen; None: when he last
+/// did), with what is running now since `since`.
+fn game_answer(game: &str, span: Option<&str>, since: Option<chrono::DateTime<chrono::Local>>, now: chrono::DateTime<chrono::Local>) -> String {
+    let mut days: std::collections::BTreeMap<chrono::NaiveDate, f64> = Default::default();
+    for (key, minutes, _) in crate::kit::list("playtime") {
+        if let Some(day) = key.split_once('|').filter(|(_, title)| *title == game).and_then(|(day, _)| day.parse().ok()) {
+            *days.entry(day).or_default() += minutes.as_f64().unwrap_or(0.0);
+        }
+    }
+    let today = now.date_naive();
+    if let Some(since) = since {
+        *days.entry(today).or_default() += (now - since).num_seconds().max(0) as f64 / 60.0;
+    }
+    let name = plain(game);
+    let from = |first: chrono::NaiveDate| days.range(first..).map(|(_, m)| m).sum::<f64>();
+    let line = match (span, days.iter().next_back(), days.keys().next()) {
+        (_, None, _) | (_, _, None) => format!("I haven't seen you play {name} yet, Sir."),
+        (None, _, _) if since.is_some() => format!("You're playing {name} right now, Sir."),
+        (None, Some((day, minutes)), _) => {
+            let when = match crate::pim::spoken_day(*day, today) {
+                near if near == "today" || near == "yesterday" => near,
+                day => format!("on {day}"),
+            };
+            format!("You last played {name} {when}, Sir, for {}.", spoken_minutes(*minutes))
+        }
+        (Some(span @ ("today" | "week")), ..) => {
+            let (first, said) = if span == "week" { (today - chrono::Duration::days(6), "this week") } else { (today, "today") };
+            match from(first) {
+                0.0 => format!("You haven't played {name} {said}, Sir."),
+                minutes => format!("{} of {name} {said}, Sir.", spoken_minutes(minutes)),
+            }
+        }
+        (Some(_), _, Some(first)) => {
+            let of_today = from(today);
+            let and = if of_today > 0.0 && *first != today { format!(", {} of it today", spoken_minutes(of_today)) } else { String::new() };
+            format!("{} of {name} since {}, Sir{and}.", spoken_minutes(from(*first)), first.format("%-d %B"))
+        }
+    };
+    say(&line, &line)
 }
 
 fn playtime_answer(week: bool, now: chrono::DateTime<chrono::Local>) -> String {
@@ -1152,7 +1267,7 @@ not a row
     fn the_current_game_comes_from_the_tracker_without_guessing() {
         for order in ["What game am I playing right now?", "Which game is running and for how long?",
             "How long has this game been running?", "How long have I been playing this game?",
-            "Welches Spiel spiele ich gerade?", "Wie lange läuft mein Spiel schon?"] {
+            "Welches Spiel spiele ich gerade?", "Wie lange läuft mein Spiel schon?", "Is the game still running?", "Läuft gerade ein Spiel?"] {
             let road = crate::phrasings::route(order);
             assert_eq!(road, Some(("games".into(), json!({"action":"playtime","span":"session"}))), "{order}");
         }
@@ -1376,5 +1491,51 @@ not a row
         crate::kit::put("playtime", "2001-01-01|Old Game", &json!(500.0)).unwrap();
         let said = playtime_answer(false, now);
         assert!(said.contains("1 hour 35 minutes today, Sir: Grand Theft Auto V 1 hour 35 minutes."), "{said}");
+        // One game by its name, and when it was.
+        let yesterday = now.date_naive().pred_opt().unwrap();
+        crate::kit::put("playtime", &format!("{yesterday}|Test Quest"), &json!(120.0)).unwrap();
+        crate::kit::put("playtime", "2026-11-16|Test Quest", &json!(60.0)).unwrap();
+        let told = |span, since| game_answer("Test Quest", span, since, now);
+        assert!(told(Some("today"), None).contains("You haven't played Test Quest today, Sir."));
+        assert!(told(Some(""), None).contains("3 hours of Test Quest since 16 November, Sir."), "{}", told(Some(""), None));
+        assert!(told(None, None).contains("You last played Test Quest yesterday, Sir, for 2 hours."));
+        assert!(told(None, Some(now)).contains("You're playing Test Quest right now, Sir."));
+        assert!(told(Some(""), Some(now - chrono::Duration::minutes(30))).contains("3 hours 30 minutes of Test Quest since 16 November, Sir, 30 minutes of it today."));
+        for (said, want) in [
+            ("How long did I play Test Quest this week?", json!({"action": "playtime", "span": "week", "game": "Test Quest"})),
+            ("How much time have I spent playing Test Quest?", json!({"action": "playtime", "span": "", "game": "Test Quest"})),
+            ("Wie lange habe ich heute Minecraft gespielt?", json!({"action": "playtime", "span": "today", "game": "Minecraft"})),
+            ("When did I last play Test Quest?", json!({"action": "last_played", "game": "Test Quest"})),
+            ("What games did I play today?", json!({"action": "playtime", "span": "today"})),
+            ("How much did I play this week?", json!({"action": "playtime", "span": "week"})),
+        ] {
+            assert_eq!(command(&crate::intents::normalize_phrase(said)), Some(want), "{said}");
+        }
+        for other in ["how long did i play guitar", "how long did i play the piano today", "when did i last play tennis"] {
+            assert_eq!(command(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_game_is_opened_by_any_word_that_clearly_names_it() {
+        let gta = ("games", json!({"action": "start", "game": "Grand Theft Auto V"}));
+        let app = |name: &str| ("open_application", json!({ "app_name": name }));
+        for (said, want) in [
+            ("Play GTA 5", gta.clone()),
+            ("Let's play GTA 5 together", gta.clone()),
+            ("open gta 5", gta.clone()),
+            ("Ich will GTA 5 spielen", gta.clone()),
+            ("play batman arkham knight", ("games", json!({"action": "start", "game": "Batman™: Arkham Knight"}))),
+            ("I want to play Minecraft", app("Minecraft")),
+            ("Lass uns eine Runde Roblox spielen", app("Roblox")),
+        ] {
+            assert_eq!(by_name(&crate::intents::normalize_phrase(said)), Some(want.clone()), "{said}");
+            assert_eq!(crate::phrasings::route(said), Some((want.0.to_string(), want.1)), "{said}");
+        }
+        // (A song may be called so, and what is no game is none.)
+        for other in ["play batman", "play some music", "play chess", "open the door", "play minecraft music", "quit gta 5", "open minecraft.net"] {
+            assert_eq!(by_name(other), None, "{other}");
+        }
+        assert!(clearly("gta", "Grand Theft Auto V") && clearly("the forest", "The Forest") && !clearly("thunder", "War Thunder") && !clearly("code", "Code Vein"));
     }
 }

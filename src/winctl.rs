@@ -176,7 +176,9 @@ pub async fn manage(action: WindowAction, target: WindowTarget) -> Result<String
                 WindowAction::Fullscreen => note = Some(fullscreen(w)?),
                 WindowAction::ExitFullscreen => note = Some(exit_fullscreen(w)?),
                 WindowAction::Close => {
-                    win32::close_window(w.hwnd);
+                    if !win32::close_window(w.hwnd) {
+                        return Err("That window waits for an answer of yours first, Sir.".into());
+                    }
                 }
                 WindowAction::CloseTab => {
                     bring_to_front(w)?;
@@ -428,7 +430,10 @@ mod linux {
                 }
                 WindowAction::Fullscreen => note = Some(fullscreen(w, true)?),
                 WindowAction::ExitFullscreen => note = Some(fullscreen(w, false)?),
-                WindowAction::Close => plasma::close(&w.uuid)?,
+                WindowAction::Close => {
+                    plasma::close_each(&chosen.iter().map(|w| w.uuid.clone()).collect::<Vec<_>>());
+                    break;
+                }
                 WindowAction::CloseTab => {
                     to_front(w)?;
                     plasma::press("Ctrl+W")?;

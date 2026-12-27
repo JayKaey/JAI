@@ -117,6 +117,12 @@ static LACKS: LazyLock<Vec<(Regex, &str, &[&str], &str)>> = LazyLock::new(|| {
             &["move the {} appointment to <>"],
             "modify_or_delete_calendar_event",
         ),
+        (
+            re(r"^(?:turn|switch|shut)\s+(?:off\s+(?:everything|it\s+all|all)|(?:everything|it\s+all)\s+off)$|^(?:(?:mach|mache|schalt|schalte)\s+)?alles\s+(?:aus|ab)$"),
+            "The music, the screens or the PC, Sir?",
+            &["turn off {}", "turn off the {}"],
+            "control_music|monitor_brightness|smart_home|(power)",
+        ),
         (re(r"^(?:play|start|put\s+on)\s+(?:a|one\s+of\s+my)\s+playlists?$"), "Which one, Sir?", &["play the playlist {}"], "control_music"),
         (re(r"^(?:open|start|launch)\s+(?:an|a|some)\s+(?:app|application|program|website)$"), "Which one, Sir?", &["open {}"], "open_application"),
     ]
@@ -217,7 +223,8 @@ fn whole(asked: &Open, text: &str) -> Option<String> {
     let bare = LEAD.replace(said, "");
     // (Or it still lacks its time: "Of what, and when?", "Call Max." – "When, Sir?")
     let lacks_time = asked.orders.first().is_some_and(|order| order == TO_REMIND);
-    let is = |tool: &str| tool == asked.tool || lacks_time && tool == TOOL;
+    // (Several tools can be meant: "a|b".)
+    let is = |tool: &str| asked.tool.split('|').any(|one| one == tool) || lacks_time && tool == TOOL;
     // ("Thanks" is no part of an order: "lock the screen tonight thanks" lacks its hour as before.)
     let asks = |args: &Value| args["action"] == "ask";
     let meant = |order: &str, fast: Option<crate::brain::Fast>| match fast {
@@ -226,7 +233,7 @@ fn whole(asked: &Open, text: &str) -> Option<String> {
         Some(crate::brain::Fast::Route(route)) => is(route.tool) && !asks(&route.args),
         // (The PC's power has a dialogue of its own: "shut down the PC tonight" – "at eleven". What
         // names no hour completes nothing: "skip" locked the PC at once, 2026-12-25.)
-        Some(crate::brain::Fast::Other) => asked.tool == crate::later::TOOL && crate::system_power::request(order).is_some_and(|(_, ahead)| ahead.is_some()),
+        Some(crate::brain::Fast::Other) => crate::system_power::request(order).is_some_and(|(_, ahead)| is("(power)") || asked.tool == crate::later::TOOL && ahead.is_some()),
         _ => false,
     };
     let orders: Vec<String> = asked.orders.iter().flat_map(|order| [order.replace("{}", said).replace(" to to ", " to ").replace(" the the ", " the "), order.replace("{}", &bare)]).collect();
@@ -252,6 +259,9 @@ mod tests {
     #[test]
     fn what_an_order_lacks_is_asked_for_and_the_next_words_complete_it() {
         for (said, answer, want) in [
+            ("Turn everything off", "The music.", "turn off The music"),
+            ("Mach alles aus", "the screens", "turn off the screens"),
+            ("switch off everything", "PC", "turn off PC"),
             ("Set a timer", "ten minutes", "set a timer for ten minutes"),
             ("Set a timer", "Ten.", "set a timer for Ten minutes"),
             ("Set a timer", "One minute.", "set a timer for One minute"),

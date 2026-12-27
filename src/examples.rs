@@ -932,9 +932,11 @@ mod tests {
         assert!((1..=SHOWN).contains(&brief.message.matches("\nCall: ").count()));
         let tokens = brief.message.len() / 4;
         assert!(tokens < 900, "{tokens} tokens");
-        // An order no example is near still gets the tools whose own words it shares.
-        let brief = super::brief("track the price of the RTX 5070 and tell me when it drops below 500 euros", &defs);
+        // (By the tool's own words, too: most have no order he knows by heart.)
+        let said = "track the price of the RTX 5070 and tell me when it drops below 500 euros";
+        let brief = super::brief(said, &defs);
         assert!(brief.message.contains("manage_price_sniper("), "{}", brief.message);
+        assert!(by_their_own_words(said, &defs).iter().any(|(share, def)| *share >= FAINT_WORDS && def["function"]["name"] == "manage_price_sniper"));
     }
 
     #[test]

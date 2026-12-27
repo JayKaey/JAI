@@ -1074,6 +1074,7 @@ fn feed_model(app: &Jai, rt: &Handle, model: &Arc<Mutex<HudModel>>) {
         }
     });
     send(app, rt, model, HudCommand::ListModels);
+    send(app, rt, model, HudCommand::RefreshDevices);
 }
 
 /// Runs a command on the backend; a direct reply (search results, model list, …) lands in the model.
@@ -9841,7 +9842,9 @@ pub(crate) fn own_block(ctx: &egui::Context, id: &str, title: &str, size: [f32; 
         let mut by_key = lock(&CLOSED_BY_KEY);
         let was = by_key.contains(&viewport);
         by_key.retain(|v| *v != viewport);
-        was
+        // (A window that does not stand yet was closed by nobody: the key of the one before it
+        // was seen in one more frame. Sir asked twice for the room camera, 2026-12-25 and -27.)
+        was && window_stands(ctx, viewport)
     };
     let (known_as, name) = (id.to_string(), title.to_string());
     ctx.show_viewport_deferred(viewport, block_builder(title, size), move |ctx, class| {
@@ -12463,6 +12466,17 @@ mod tests {
         assert!(lock(&DETACHED_MOTIONS).leaving.contains_key(&viewport), "it came up as a new window");
         assert!(board(false).1.is_none(), "its exit played again");
         assert!(!lock(&DETACHED_MOTIONS).leaving.contains_key(&viewport) && !lock(&CLOSED_BY_KEY).contains(&viewport), "gone, and its next opening is not closed at once");
+        // Nor is that of a view which is simply no longer asked for (the room camera, the settings).
+        let cb = board(true).1.expect("its window");
+        window(&*cb);
+        lock(&DETACHED_MOTIONS).leaving.insert(viewport, (Instant::now() - Duration::from_millis(300), true));
+        window(&*cb);
+        assert!(board(true).0, "its view hears of it");
+        window(&*cb);
+        for _ in 0..2 {
+            let _ = ctx.run(input(ViewportId::ROOT), forget_gone_windows);
+        }
+        assert!(!board(true).0, "opened again, it was closed at once");
         crate::hud_dock::set_all_own(was);
     }
 

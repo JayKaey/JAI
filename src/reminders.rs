@@ -650,7 +650,7 @@ fn clean_message(rest: &str, original: &str) -> String {
 
 /// "When I'm back", "once I get back", "wenn ich zurück bin", "sobald ich wieder da bin".
 static BACK: LazyLock<Regex> = LazyLock::new(|| {
-    re(r",?\s*\b(?:when|once|as soon as|after) i(?:'m|’m|m| am| get| come) back\b|,?\s*\b(?:when|once|as soon as) i return\b|,?\s*\b(?:wenn|sobald) ich (?:wieder )?(?:zurück|da) bin\b|,?\s*\b(?:wenn|sobald) ich (?:wieder )?zurückkomme\b")
+    re(r",?\s*\b(?:when|once|as soon as|after) i(?:'m|’m|m| am| get| come) back\b|,?\s*\b(?:when|once|as soon as|after) i(?:'m|’m|m| am| get| come) home\b|,?\s*\b(?:wenn|sobald) ich (?:wieder )?(?:nach hause komme|heimkomme|zuhause bin|zu hause bin|daheim bin)\b|,?\s*\b(?:when|once|as soon as) i return\b|,?\s*\b(?:wenn|sobald) ich (?:wieder )?(?:zurück|da) bin\b|,?\s*\b(?:wenn|sobald) ich (?:wieder )?zurückkomme\b")
 });
 
 /// A "remind me … when I'm back" request: what to be reminded of. None when it is not one, or
@@ -863,6 +863,56 @@ pub fn moment_before(start: chrono::NaiveDateTime, whole_day: bool, minutes: Opt
     }
 }
 
+/// What rang last: a reminder, by its words, or a timer, by its name ("" without one).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Rang {
+    Reminder(String),
+    Timer(String),
+}
+
+static RANG: Mutex<Option<(Instant, Rang)>> = Mutex::new(None);
+/// So long "five more minutes" is about what rang.
+const RANG_FOR: Duration = Duration::from_secs(600);
+
+pub fn rang(what: Rang) {
+    *RANG.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), what));
+}
+
+/// "Snooze", "remind me again in ten minutes": what rang a moment ago rings again in so many seconds.
+pub fn again(s: &str) -> Option<(Rang, u64)> {
+    let more = more(s)?;
+    let (then, what) = RANG.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    let usual = Duration::from_secs(if matches!(what, Rang::Timer(_)) { 300 } else { 600 });
+    (then.elapsed() < RANG_FOR).then(|| (what, more.unwrap_or(usual).as_secs()))
+}
+
+/// "Five more minutes", "snooze it for ten", "erinnere mich später nochmal": how much later
+/// something is to ring once more (Some(None): he says no time).
+pub fn more(s: &str) -> Option<Option<Duration>> {
+    static MORE: LazyLock<Regex> = LazyLock::new(|| {
+        const ME: &str = "(?:(?:remind|tell|warn|nudge) me|erinner[en]? mich)(?: (?:(?:of|about) )?(?:it|that|this|daran))?";
+        const AGAIN: &str = "(?:again|once more|one more time|nochmal|noch mal|noch einmal|wieder)(?: daran)?";
+        const LATER: &str = "(?:a (?:bit|little) )?(?:later|später|nachher)";
+        re(&format!(
+            r"^(?:(?:snooze|schlummern?)(?: (?:it|that|this|(?:the|my) \w+))?(?: (?:for|um|für))?(?: (?P<a>.+))?|{ME} {AGAIN} (?:in|after) (?P<b>.+)|{ME} in (?P<c>.+?) {AGAIN}|{ME} {AGAIN}|(?P<later>{ME} (?:{AGAIN} )?{LATER}(?: {AGAIN})?)|(?:(?:give|allow) me |gib mir |i need |just )?(?:another (?P<d>.+)|noch (?P<e>.+)|(?P<f>.+?) more (?P<g>minutes?|hours?)|(?P<h>.+?) longer))$"
+        ))
+    });
+    let c = MORE.captures(s)?;
+    let part = |name: &str| c.name(name).map(|m| m.as_str());
+    if part("later").is_some() {
+        return Some(Some(Duration::from_secs(1800)));
+    }
+    let Some(said) = ["a", "b", "c", "d", "e", "f", "h"].into_iter().find_map(part) else { return Some(None) };
+    let said = format!("{said} {}", part("g").unwrap_or("")).replace("a few", "5").replace("ein paar", "5");
+    let mut words: Vec<&str> = said.split_whitespace().collect();
+    // ("Snooze it for ten." But "another one" is of something else.)
+    if words.len() == 1 && ["a", "b", "c"].into_iter().any(|name| part(name).is_some()) {
+        words.push("minutes");
+    }
+    let (span, at) = crate::listening_lock::span_in(&words)?;
+    (at == (0..words.len())).then_some(Some(span))
+}
+
 /// A full "remind me …" request: (when, what). None when it is not one or has no time.
 pub fn parse_request(text: &str, now: DateTime<Local>) -> Option<(DateTime<Local>, String)> {
     let lower = text.trim().to_lowercase();
@@ -881,6 +931,35 @@ pub fn parse_request(text: &str, now: DateTime<Local>) -> Option<(DateTime<Local
     let told = THAT.captures(text).map(|c| c["told"].to_string()).filter(|told| crate::listening_lock::hours_in_figures(told).eq_ignore_ascii_case(&message));
     let message = told.unwrap_or(message);
     Some((due, if message.is_empty() { "the thing you asked me to remind you about".into() } else { message }))
+}
+
+
+/// "I have to call Max at three", "ich muss um drei Max anrufen": what he must do and when, told
+/// as it is (he offers to remind Sir). None without an hour or a span, and for a longer story.
+pub fn must(text: &str, now: DateTime<Local>) -> Option<(DateTime<Local>, String)> {
+    static MUST: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"(?i)^(?:jai[,\s]+)?(?:(?:i|we)(?:['’]?ve)?\s+(?:still\s+|also\s+|really\s+)?(?:have\s+to|need\s+to|must|gotta|got\s+to|have\s+got\s+to|should)\s+(?P<en>.+)|(?:ich|wir)\s+(?:muss|müssen|sollte|sollten|soll)\s+(?P<de>.+))$")
+    });
+    static MORE: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"(?i)\?|\b(?:and\s+(?:i|we|it|then)|but|because|so|if|or|remind|wake\s+me|alarm|timer|every|und\s+(?:ich|wir|dann)|aber|weil|wenn|falls|oder|erinner\w*|weck\w*|jeden|jede)\b")
+    });
+    static HOUR: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\d|\b(?:noon|midnight|minutes?|hours?|mittag|mitternacht|minuten?|stunden?)\b"));
+    let said = text.trim().trim_end_matches(['.', '!']);
+    let c = MUST.captures(said).filter(|_| said.split_whitespace().count() <= 14 && !MORE.is_match(said) && HOUR.is_match(&crate::listening_lock::hours_in_figures(said)))?;
+    // ("I should have been there at eight": that is over.)
+    static OVER: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"(?i)\b(?:should|must)(?:['’]?ve|\s+have)\s+(?:been|left|gone|done|had|got|gotten|seen|said|told|come|called|made|put|lost|taken|known|forgotten|\w+ed)\b|\b(?:\w*ge|ver|be|er|ent|zer)\w+(?:t|en)\s+(?:haben|sein)$")
+    });
+    if OVER.is_match(said) {
+        return None;
+    }
+    let asked = match c.name("de") {
+        Some(rest) => format!("erinnere mich {}", rest.as_str()),
+        None => format!("remind me to {}", &c["en"]),
+    };
+    // (To get up is the alarm's: `features::route_text`.)
+    static UP: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:get up|wake up|be up|be awake|aufstehen|aufwachen|wach sein)\b"));
+    parse_request(&asked, now).filter(|(due, what)| *due > now && !UP.is_match(what))
 }
 
 // ----------------------------------------------------------------------------- store ----
@@ -1170,6 +1249,7 @@ impl ReminderStore {
                             format!("Sir, a reminder: {what}.")
                         };
                         info!("[REMIND] Due: #{} '{}'", r.id, r.text);
+                        rang(Rang::Reminder(r.text.clone()));
                         let _ = store.inner.alerts.send(message);
                     }
                 }
@@ -1317,6 +1397,46 @@ mod tests {
 
     fn at(h: u32, m: u32) -> DateTime<Local> {
         Local.with_ymd_and_hms(2026, 10, 21, h, m, 0).unwrap()
+    }
+
+    #[test]
+    fn what_rang_rings_again_when_he_wants_it_to() {
+        let min = |n: u64| Some(Some(Duration::from_secs(n * 60)));
+        for (said, want) in [
+            ("snooze", Some(None)),
+            ("snooze the reminder", Some(None)),
+            ("snooze it for five minutes", min(5)),
+            ("snooze that for ten", min(10)),
+            ("five more minutes", min(5)),
+            ("give me 5 more minutes", min(5)),
+            ("a few more minutes", min(5)),
+            ("another ten minutes", min(10)),
+            ("half an hour longer", min(30)),
+            ("remind me again in ten minutes", min(10)),
+            ("remind me of that again in an hour", min(60)),
+            ("remind me in ten minutes again", min(10)),
+            ("remind me again", Some(None)),
+            ("remind me later", min(30)),
+            ("remind me again a bit later", min(30)),
+            ("noch fünf minuten", min(5)),
+            ("erinnere mich in zehn minuten nochmal daran", min(10)),
+            ("erinnere mich später nochmal", min(30)),
+            ("remind me in ten minutes to call max", None),
+            ("remind me again in ten minutes to call max", None),
+            ("another beer", None),
+            ("noch ein lied", None),
+            ("make it longer", None),
+            ("tell me more", None),
+        ] {
+            assert_eq!(more(said), want, "{said}");
+        }
+        rang(Rang::Reminder("call Max".into()));
+        assert_eq!(again("snooze"), Some((Rang::Reminder("call Max".into()), 600)));
+        rang(Rang::Timer("pizza".into()));
+        assert_eq!(again("snooze"), Some((Rang::Timer("pizza".into()), 300)));
+        assert_eq!(again("five more minutes").map(|(_, secs)| secs), Some(300));
+        *RANG.lock().unwrap() = None;
+        assert_eq!(again("five more minutes"), None, "nothing rang");
     }
 
     #[test]
@@ -1822,11 +1942,39 @@ mod tests {
         for (said, what) in [
             ("Remind me to call Max when I'm back", "call Max"),
             ("remind me to water the plants once I get back", "water the plants"),
+            ("Remind me when I get home to feed the cat", "feed the cat"),
+            ("remind me to feed the cat when I come home", "feed the cat"),
+            ("Erinnere mich an die Wäsche, wenn ich nach Hause komme", "die Wäsche"),
             ("JAI, remind me when I am back to check the oven", "check the oven"),
             ("Erinnere mich, wenn ich zurück bin, Max anzurufen", "Max anzurufen"),
             ("erinnere mich sobald ich wieder da bin an den Müll", "den Müll"),
         ] {
             assert_eq!(parse_back(said).as_deref(), Some(what), "{said}");
+        }
+        // What he must do at an hour is offered; what has none, or is a story, is not.
+        for (said, tool, asks, what) in [
+            ("I have to call Max at three", "reminders", "Shall I remind you", "call Max"),
+            ("I need to leave in twenty minutes.", "reminders", "Shall I remind you in 20 minutes, Sir?", "leave"),
+            ("Jay, I must take my pills at eight in the evening", "reminders", "Shall I remind you", "take my pills"),
+            ("Ich muss um drei Max anrufen", "reminders", "Shall I remind you", "Max anrufen"),
+            ("I need to get up at seven tomorrow", "set_smart_morning_alarm", "Shall I wake you at 7:00 tomorrow, Sir?", ""),
+            ("I still have to get up at seven", "set_smart_morning_alarm", "Shall I wake you at 7:00, Sir?", ""),
+            ("Ich muss morgen um halb sieben aufstehen", "set_smart_morning_alarm", "Shall I wake you at 6:30 tomorrow, Sir?", ""),
+        ] {
+            let (asked, args) = crate::phrasings::route(said).unwrap_or_else(|| panic!("{said}"));
+            assert_eq!((asked.as_str(), args["offer"]["tool"].as_str()), (crate::missing::TOOL, Some(tool)), "{said}: {args}");
+            assert!(args["question"].as_str().is_some_and(|q| q.starts_with(asks)), "{said}: {args}");
+            assert!(what.is_empty() || args["offer"]["args"]["text"] == what, "{said}: {args}");
+        }
+        let at = |day: u32, hour: u32| Local.with_ymd_and_hms(2026, 3, day, hour, 0, 0).unwrap();
+        for (said, now, due) in [
+            ("I have to call Max at seven", at(3, 14), at(3, 19)),
+            ("I have to leave in two hours", at(3, 14), at(3, 16)),
+        ] {
+            assert_eq!(must(said, now).map(|(due, _)| due), Some(due), "{said}");
+        }
+        for said in ["I should have been there at 8", "I must have left my phone there at 5", "Ich muss um acht mein Handy dort vergessen haben", "I have to buy milk", "I have to go now", "I should go to bed", "I have to hand in 3 essays and I have no idea how", "I must say that was good", "I have to call Max at three, remind me at two"] {
+            assert_eq!(must(said, Local::now()), None, "{said}");
         }
         // A time is the time's; without "back" it is no such reminder.
         for said in ["remind me at 6 pm when I'm back to call Max", "remind me to call Max in ten minutes", "remind me to call Max", "when I'm back, play music"] {

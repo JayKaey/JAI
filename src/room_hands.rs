@@ -236,14 +236,9 @@ impl Hand {
         self.up.iter().filter(|up| **up).count()
     }
 
-    /// From the wrist to the root of the middle finger: the one length of a hand that no
-    /// finger changes.
-    pub fn size(&self) -> f32 {
-        self.points[0].distance(self.points[9])
-    }
-
-    /// The same as it is where the hand stands, whichever way the palm is turned: one that points
-    /// at the camera is short in the picture.
+    /// From the wrist to the root of the middle finger, the one length of a hand that no finger
+    /// changes, as it is where the hand stands: one that points at the camera shows next to
+    /// nothing of it in the picture.
     pub fn long(&self) -> f32 {
         (self.scale * PALM).max(1.)
     }

@@ -123,7 +123,7 @@ impl Editor {
             ui.label(&self.trouble);
         }
         let shown = self.showing.is_some().then(camera::taught).flatten().unwrap_or_default();
-        let order = self.lesson(ui, preview, screens, shown).or(where_he_points(ui));
+        let mut order = self.lesson(ui, preview, screens, shown).or(where_he_points(ui));
         ui.add_space(4.);
         let going = preview.and_then(|preview| preview.doing.as_ref()).and_then(|doing| doing.deed.as_ref());
         let mut gone = None;
@@ -172,6 +172,13 @@ impl Editor {
             if hud::toggle(ui, &mut nods, "Nod for yes, shake for no").changed() {
                 self.change().nods = nods;
             }
+            // (A game in front keeps them out otherwise; kept with the camera, not with the moves.)
+            if let Some(mut games) = preview.map(|preview| preview.in_games) {
+                ui.add_space(16.);
+                if hud::toggle(ui, &mut games, "Steer in games, too").changed() {
+                    order = Some(json!({"action":"gestures","in_games":games}));
+                }
+            }
         });
         let soon = if self.showing.is_some() { 33 } else if self.changed.is_some() || preview.is_some() { 120 } else { return order };
         ui.ctx().request_repaint_after(Duration::from_millis(soon));
@@ -182,7 +189,7 @@ impl Editor {
     fn lesson(&mut self, ui: &mut Ui, preview: Option<&camera::Preview>, screens: &mut [Screen; 2], shown: Taught) -> Option<Value> {
         let full = self.moves.next_own().is_none();
         let showing = self.showing.as_mut()?;
-        let game = crate::vram_guard::game_now().is_some();
+        let game = camera::kept_out().is_some();
         // (Without a picture there is nothing to show it to.)
         let order = (preview.is_none() && !game && !std::mem::replace(&mut showing.asked, true)).then(|| json!({"action":"preview"}));
         let aloud = showing.aloud;
@@ -195,7 +202,7 @@ impl Editor {
         let title = which.map_or("New gesture".to_string(), |which| format!("Gesture {}", which + 1));
         hud::titled_plate(ui, &title, "SHOW IT", |ui| {
             let words = match (&does, game) {
-                (_, true) => "Your hands are not read beside a game.".to_string(),
+                (_, true) => "Your hands are not read while a game is in front.".to_string(),
                 (Deed::Nothing, _) => "Show it with one hand or both, then hold still. Signs in a row, movements and shapes drawn in the air all count. A sign that is new to me I learn.".into(),
                 (does, _) => format!("Show the gesture for \u{201c}{}\u{201d}, then hold still.", named(does)),
             };

@@ -1333,6 +1333,13 @@ fn assistant_command(s: &str, original: &str) -> Option<Intent> {
         let time_of_day = if s.contains("evening") { "evening" } else if s.contains("morning") || s.contains("morgen") { "morning" } else { "" };
         return tool("run_executive_briefing", if time_of_day.is_empty() { json!({}) } else { json!({ "time_of_day": time_of_day }) });
     }
+    // "Five more minutes", "remind me again in ten minutes": what has just rung rings again.
+    if let Some((what, secs)) = crate::reminders::again(s) {
+        return match what {
+            crate::reminders::Rang::Reminder(text) => tool("reminders", json!({ "action": "set", "text": text, "in_minutes": secs as f64 / 60.0 })),
+            crate::reminders::Rang::Timer(name) => tool("create_or_update_widget", timer_command(&format!("set a {name} timer for {secs} seconds").replace("  ", " "))?),
+        };
+    }
     // "Remind me to call Max when I'm back": said once he is back at the PC.
     if let Some(what) = crate::reminders::parse_back(original) {
         return tool("reminders", json!({ "action": "when_back", "text": what }));
@@ -1365,6 +1372,15 @@ fn assistant_command(s: &str, original: &str) -> Option<Intent> {
     if let Some((due, what)) = crate::reminders::parse_request(original, chrono::Local::now()) {
         return tool("reminders", json!({ "action": "set", "text": what, "due_ms": due.timestamp_millis() }));
     }
+    // "I have to call Max at three": he offers to say so in time.
+    let now = chrono::Local::now();
+    if let Some((due, what)) = crate::reminders::must(original, now) {
+
+        static SPAN: LazyLock<Regex> = LazyLock::new(|| re(r"\bin (?:\S+ ){1,4}?(?:minutes?|hours?|minuten?|stunden?)\b"));
+        let when = if SPAN.is_match(s) { format!("in {}", crate::reminders::spoken_in(due, now)) } else { crate::reminders::spoken_when(due, now) };
+        let offer = json!({ "tool": "reminders", "args": { "action": "set", "text": what, "due_ms": due.timestamp_millis() } });
+        return tool(crate::missing::TOOL, json!({ "question": format!("Shall I remind you {when}, Sir?"), "offer": offer }));
+    }
     if let Some((action, day)) = crate::reminders::asked(s) {
         return tool("reminders", day.map_or_else(|| json!({ "action": action }), |day| json!({ "action": action, "day": day })));
     }
@@ -1374,6 +1390,20 @@ fn assistant_command(s: &str, original: &str) -> Option<Intent> {
     }
     if let Some(words) = crate::reminders::cancel_words(s) {
         return tool("reminders", json!({ "action": "cancel", "id": words }));
+    }
+    // "Start a 50 minute focus session", "let me focus for half an hour".
+    static FOCUS_FOR: LazyLock<Regex> = LazyLock::new(|| {
+        const FOCUS: &str = r"(?:focus|deep work|concentration|pomodoro|fokus|konzentrations?)[ -]?(?:mode|session|time|block|sprint|timer|zeit|phase|sitzung)?";
+        re(&format!(
+            r"^(?:(?:start|begin|set|do|give me|i need|i want|let me have|starte?|beginne?|mach|gib mir) )?(?:a |an |eine |ein )?(?:(?P<a>.+?)(?: of| lang)? {FOCUS}|{FOCUS} (?:for|of|für|von) (?P<b>.+))$|^(?:let me|i (?:want|need|have) to|help me(?: to)?) (?:focus|concentrate) (?:for )?(?P<c>.+)$|^ich (?:will|muss|möchte) mich (?P<d>.+?)(?: lang)? konzentrieren$"
+        ))
+    });
+    let span = FOCUS_FOR.captures(s).and_then(|c| {
+        let words: Vec<&str> = ["a", "b", "c", "d"].iter().find_map(|n| c.name(n))?.as_str().split([' ', '-']).collect();
+        crate::listening_lock::span_in(&words).filter(|(_, at)| *at == (0..words.len())).map(|(span, _)| span)
+    });
+    if let Some(span) = span {
+        return tool("focus_mode", json!({ "action": "start", "minutes": span.as_secs() as f64 / 60.0 }));
     }
     if let Some(args) = timer_command(s) {
         return tool("create_or_update_widget", args);
@@ -1411,7 +1441,7 @@ fn assistant_command(s: &str, original: &str) -> Option<Intent> {
     // ("How much memory does a photo take" is no question about this PC.)
     let running_now = |name: &str| s.contains(&format!(" is {name} ")) && name.split(' ').count() < 4 && !["a ", "an ", "my ", "this ", "that "].iter().any(|word| format!("{name} ").starts_with(word)) && name != "it";
     match ONE_PROGRAM.captures(s).and_then(|c| capture(&c)) {
-        Some("my pc" | "my computer" | "my system" | "pc" | "computer" | "mein pc" | "i" | "we") => return tool("get_system_status", json!({"reading": reading_asked(s)})),
+        Some("my pc" | "my computer" | "my system" | "pc" | "computer" | "mein pc" | "i" | "we" | "in") => return tool("get_system_status", json!({"reading": reading_asked(s)})),
         Some("du") => return tool("top_processes", json!({"app_name": "you"})),
         Some(name) if known_app(name) || matches!(name, "minecraft" | "sonora") || crate::tools::names_jai(name) || running_now(name) => return tool("top_processes", json!({"app_name": name})),
         _ => {}
@@ -1790,10 +1820,11 @@ fn timer_control(s: &str) -> Option<Value> {
 fn widget_sentence(s: &str, text: &str) -> Option<Intent> {
     // (The kit's own things are no widgets on the panel: "delete the last note" is his
     // notebook's, "cancel the sleep timer" the sleep timer's. Seen live 2026-11-13: both were
-    // answered with "there's no … on the panel".)
-    if crate::kit::command(s, text).is_some() {
-        return None;
-    }
+    // answered with "there's no … on the panel". Asked last: it reads every order of the kit.)
+    widget_order(s, text).filter(|_| crate::kit::command(s, text).is_none())
+}
+
+fn widget_order(s: &str, text: &str) -> Option<Intent> {
     let widget = |args: Value| Some(Intent::Tool { name: "create_or_update_widget", args });
     if STOPWATCH.is_match(s) {
         return widget(json!({
@@ -2847,14 +2878,14 @@ fn panel_args(text: &str, s: &str, up: PanelsUp) -> Option<Value> {
     }
     static SPACE_HOG: LazyLock<Regex> = LazyLock::new(|| {
         re(concat!(
-            r"^(?:what|whats|which\s+(?:files|folders|programs|apps)|what\s+(?:files|folders|programs|apps))\s+(?:is\s+|are\s+|s\s+)?(?:taking|eating|using|filling|hogging|wasting|occupying|clogging|chewing)\s+(?:up\s+)?(.+)$",
+            r"^(?:what|whats|which\s+(?:files|folders|programs|apps)|what\s+(?:files|folders|programs|apps))\s+(?:is\s+|are\s+|s\s+)?(?:taking|eating|using|filling|hogging|wasting|occupying|clogging|chewing|takes?|eats?|fills?|hogs?|needs?|occup(?:ies|y))\s+(?:up\s+)?(.+)$",
             r"|^where\s+(?:has|did|is|does|have)\s+(?:all\s+)?(?:of\s+)?(?:my|the)\s+(.+?)\s+(?:gone|go|going|went)$",
             r"|^why\s+is\s+(?:my|the)\s+(.+?)\s+(?:so\s+|almost\s+|nearly\s+|completely\s+)?full$",
             r"|^(?:my|the)\s+(.+?)\s+is\s+(?:so\s+|almost\s+|nearly\s+|completely\s+|totally\s+)?full$",
             r"|^(?:how\s+(?:can|do|could)\s+i|help\s+me)\s+(?:to\s+)?(?:free|clear|make)\s+(?:up\s+)?(?:some\s+)?(.+)$",
             r"|^(?:map|analy[sz]e|visuali[sz]e)\s+(?:my\s+|the\s+)?(.+)$",
             r"|^(?:analysiere|visualisiere)\s+(?:meine\s+|die\s+|mein\s+|das\s+)?(.+)$",
-            r"|^was\s+(?:belegt|frisst|verbraucht|nimmt|füllt|fuellt|blockiert)\s+(.+)$",
+            r"|^was\s+(?:belegt|frisst|verbraucht|nimmt|füllt|fuellt|blockiert|braucht)\s+(.+)$",
             r"|^wo\s+ist\s+(?:mein|der|meine|die)\s+(?:ganzer\s+|ganze\s+)?(.+?)\s+(?:hin|geblieben)$",
             r"|^warum\s+ist\s+(?:meine|die|mein|das)\s+(.+?)\s+(?:so\s+|fast\s+)?voll$",
         ))
@@ -3399,7 +3430,7 @@ static STATUS: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// "Turn Firefox off", "switch Discord back on": only ever about a real program. The PC, the
 /// lights and the sound are no programs; they have rules of their own or none.
-static APP_OFF: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:turn|switch|shut)\s+off\s+(.+?)$|^(?:turn|switch|shut)\s+(.+?)\s+off$|^schalte?\s+(.+?)\s+(?:aus|ab)$"));
+static APP_OFF: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:turn|switch|shut)\s+off|end)\s+(.+?)$|^(?:turn|switch|shut)\s+(.+?)\s+off$|^schalte?\s+(.+?)\s+(?:aus|ab)$"));
 static APP_ON: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:turn|switch)\s+(?:back\s+)?on\s+(.+?)$|^(?:turn|switch)\s+(.+?)\s+(?:back\s+)?on$|^schalte?\s+(.+?)\s+(?:wieder\s+)?(?:ein|an)$"));
 
 /// "Restart Discord", "close and reopen Firefox", "starte Discord neu".
@@ -3412,12 +3443,28 @@ static APP_REOPEN: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:reopen|bring\s+back|open)\s+(?:the\s+)?(?:last\s+)?(?:app|application|program|window)\s+(?:that\s+)?(?:i\s+)?(?:have\s+)?(?:just\s+|last\s+)?closed(?:\s+again)?$|^(?:reopen|bring\s+back|open)\s+(?:the\s+)?(?:last|recently|just)\s+closed\s+(?:app|application|program|window)(?:\s+again)?$|^(?:reopen|bring\s+back)\s+(?:the\s+)?last\s+(?:app|application|program|window)$|^(?:öffne|starte?|mach)\s+das\s+(?:letzte|zuletzt\s+geschlossene)\s+(?:programm|fenster)\s+(?:wieder|nochmal|noch\s+mal)(?:\s+auf)?$")
 });
 
+/// "Force quit Firefox", "kill Discord", "close Word without saving": by force, if it won't go.
+static APP_KILL: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:kill|terminate|force[- ](?:quit|close|stop|kill|end))\s+(.+?)$|^(?:close|quit|end|stop|beende|schließe?)\s+(.+?)\s+(?:by\s+force|forcefully|without\s+saving|mit\s+gewalt|gewaltsam|ohne\s+(?:zu\s+)?speichern)$|^schie(?:ß|ss)e?\s+(.+?)\s+ab$")
+});
+
 fn app_switch(s: &str) -> Option<Intent> {
     const NO_PROGRAMS: &[&str] = &[
         "pc", "computer", "laptop", "rechner", "monitor", "screen", "bildschirm", "light", "lights", "licht", "wifi", "wlan", "bluetooth", "sound", "audio", "ton", "music", "musik", "game", "spiel", "mic",
         "microphone", "mikrofon", "camera", "kamera",
     ];
     let program = |c: regex::Captures<'_>| c.iter().skip(1).flatten().next().map(|m| strip_article(m.as_str())).filter(|name| !NO_PROGRAMS.contains(&name.as_str()) && known_app(name));
+    // ("Force quit" and "without saving" are said of a program, whether it is known or not; "kill" of much else.)
+    let ended = |c: regex::Captures<'_>| {
+        // ("This window" is the one in front, not the program spoken of last.)
+        let said = c.iter().skip(1).flatten().next()?.as_str();
+        let name = if crate::focus::is_pronoun(said) { said.to_string() } else { strip_article(said) };
+        let plainly = !s.starts_with("kill") && !s.starts_with("terminate") && !NO_PROGRAMS.contains(&name.as_str()) && name.split(' ').count() <= 4;
+        (plainly || matches!(name.as_str(), "game" | "spiel")).then_some(name).or_else(|| program(c))
+    };
+    if let Some(app) = APP_KILL.captures(s).and_then(ended) {
+        return Some(Intent::Tool { name: "close_application", args: json!({ "app_name": app, "kill": true }) });
+    }
     if let Some(app) = APP_OFF.captures(s).and_then(program) {
         return Some(Intent::Tool { name: "close_application", args: json!({ "app_name": app, "force": true }) });
     }
@@ -3704,16 +3751,32 @@ fn looked_up(s: &str) -> Option<Intent> {
         let tomorrow = matches!(any(&["d1", "d2", "d3", "d4", "d5", "d6"]), Some("tomorrow" | "morgen"));
         return Some(Intent::Answer(crate::location_engine::sun_line(chrono::Local::now().naive_local(), rise, tomorrow)));
     }
+    // "When does it get dark?", "is it still light outside?", "wann wird es dunkel?"
+    static DUSK: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:when|what\s+time)\s+(?:does|will|is)\s+it\s+(?:(?:get|getting|be|become|going\s+to\s+(?:get|be))\s+)?(?P<w1>dark|light|bright)(?:\s+outside)?(?:\s+(?P<d1>today|tonight|tomorrow))?$|^(?P<still>how\s+long\s+(?:is\s+it|will\s+it)\s+(?:(?:still|stay|be)\s+)*light|wie\s+lange\s+ist\s+es\s+(?:(?:heute|noch)\s+)*hell)(?:\s+(?:outside|for|today))*$|^wann\s+wird\s+es\s+(?:(?P<d2>heute|morgen)\s+)?(?:draußen\s+)?(?P<w2>dunkel|hell)$|^is\s+it\s+(?:(?:still|already)\s+)?(?P<n1>dark|light)(?:\s+(?:outside|out|yet|already|now))*$|^ist\s+es\s+(?:(?:draußen|schon|noch)\s+)*(?P<n2>dunkel|hell)(?:\s+draußen)?$")
+    });
+    if let Some(c) = DUSK.captures(s) {
+        let any = |names: &[&str]| names.iter().find_map(|n| c.name(n)).map(|m| m.as_str());
+        let asked = any(&["w1", "w2", "n1", "n2"]).unwrap_or("dark");
+        let when = if any(&["n1", "n2"]).is_some() { None } else { Some(matches!(any(&["d1", "d2"]), Some("tomorrow" | "morgen"))) };
+        return Some(Intent::Answer(crate::location_engine::dusk_line(chrono::Local::now().naive_local(), matches!(asked, "light" | "bright" | "hell"), when)));
+    }
     static IS_UP: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^is\s+(?:the\s+|my\s+)?([a-z][a-z0-9 ]{1,24}?)\s+(?:open|running|on|started|up|playing)$|^(?:läuft|laeuft)\s+(?:der\s+|die\s+|das\s+|mein\s+|meine\s+)?([a-z][a-z0-9äöüß ]{1,24})$|^ist\s+(?:der\s+|die\s+|das\s+|mein\s+|meine\s+)?([a-z][a-z0-9äöüß ]{1,24}?)\s+(?:offen|an|auf|gestartet)$")
     });
+    // "Is the music off?", "is there any music playing?"
+    static MUSIC_ASKED: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^is\s+(?:the\s+|my\s+)?(?:music|song)\s+(?:still\s+)?(?:off|paused|stopped|over|playing|on)$|^is\s+there\s+(?:any\s+|some\s+)?(?:music|anything)\s+(?:playing|on)(?:\s+right\s+now)?$|^ist\s+die\s+musik\s+(?:noch\s+)?(?:aus|an|pausiert|gestoppt)$|^läuft\s+(?:noch|gerade)\s+(?:die\s+)?musik$")
+    });
+    if MUSIC_ASKED.is_match(s) {
+        return Some(Intent::Tool { name: "control_music", args: json!({ "action": "what_is_playing" }) });
+    }
     let c = IS_UP.captures(s)?;
     let named = c.iter().skip(1).flatten().next()?.as_str().trim();
     match named {
         "music" | "musik" | "anything" | "something" | "irgendwas" | "etwas" => Some(Intent::Tool { name: "control_music", args: json!({ "action": "what_is_playing" }) }),
         "mixer" | "board" | "theme studio" | "feature lab" | "console" | "text console" | "core view" | "note" | "shopping list" => Some(Intent::Tool { name: "whats_open", args: json!({}) }),
-        // (A game is whatever has a channel of its own on the mixer.)
-        "game" | "a game" | "spiel" | "ein spiel" => Some(Intent::Tool { name: "control_audio_mixer", args: json!({ "action": "get_app", "app": "game" }) }),
+        "game" | "a game" | "spiel" | "ein spiel" => Some(Intent::Tool { name: "games", args: json!({ "action": "playtime", "span": "session" }) }),
         // (The PC, the lights and whatever else is no program have no answer here.)
         "pc" | "computer" | "laptop" | "rechner" | "monitor" | "screen" | "bildschirm" | "light" | "lights" | "licht" | "wifi" | "wlan" | "bluetooth" | "sound" | "audio" | "ton" | "mic" | "microphone" | "mikro" | "mikrofon" | "camera" | "kamera" | "it" | "that" | "this" | "es" | "das" => None,
         name if known_app(name) || matches!(name, "minecraft" | "sonora") => Some(Intent::Tool { name: "is_app_running", args: json!({ "app_name": name }) }),
@@ -3908,9 +3971,9 @@ static HUD_WINDOWED: LazyLock<Regex> = LazyLock::new(|| {
 static HUD_SETTINGS: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:open|show|bring up|pull up|show me|display)\s+(?:me\s+)?(?:(?:the|your|my)\s+)?(?:interface\s+|hud\s+|gui\s+|design\s+|look\s+|appearance\s+)?(?:settings|options|preferences|settings window|settings menu)$|^(?:öffne|oeffne|zeig|zeige)\s+(?:mir\s+)?(?:die\s+|deine\s+)?(?:interface[- ]?|design[- ]?)?einstellungen$|^einstellungen\s+(?:öffnen|oeffnen|zeigen)$")
 });
-/// "Make it darker", "a bit lighter", "mach es dunkler": dimmer or brighter light.
+/// "Make the interface darker", "mach das Design heller" (without its name the screens are meant: `ways`).
 static HUD_SHADE: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:make|turn|set|go)\s+(?:it|this|the (?:interface|background|hud|gui|ui|theme|window|design|colou?rs?)|your (?:interface|background|window|hud)|everything|yourself|the whole (?:thing|interface))\s+(?:a\s+(?:bit|little|lot)\s+|much\s+|even\s+|slightly\s+|way\s+)?(darker|lighter|brighter|deeper|blacker)$|^(?:a\s+(?:bit|little)\s+|much\s+|even\s+)?(darker|lighter|brighter)(?:\s+(?:please|still))?$|^(?:mach|mache)\s+(?:es|das|den hintergrund|das interface|die oberfläche|alles|dich|das design)\s+(?:etwas\s+|noch\s+|ein bisschen\s+|viel\s+)?(dunkler|heller)$|^(?:noch\s+|etwas\s+)?(dunkler|heller)$")
+    re(r"^(?:make|turn|set|go)\s+(?:the (?:interface|background|hud|gui|ui|theme|window|design|colou?rs?)|your (?:interface|background|window|hud)|yourself|the whole interface)\s+(?:a\s+(?:bit|little|lot)\s+|much\s+|even\s+|slightly\s+|way\s+)?(darker|lighter|brighter|deeper|blacker)$|^(?:mach|mache)\s+(?:den hintergrund|das interface|die oberfläche|dich|das design)\s+(?:etwas\s+|noch\s+|ein bisschen\s+|viel\s+)?(dunkler|heller)$")
 });
 static HUD_ZOOM: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(zoom in|zoom out|reset (?:the\s+)?zoom|zoom reset|normal zoom|default zoom|reinzoomen|rauszoomen|hineinzoomen|herauszoomen|zoom zurücksetzen|bigger text|larger text|smaller text)$")
@@ -4904,6 +4967,18 @@ fn seek_step(s: &str) -> Option<String> {
     Some(format!("{}{seconds}", if back { "-" } else { "+" }))
 }
 
+/// "Jump to one minute thirty", "go to minute two": a place in the song by words ("1:30").
+fn seek_place(s: &str) -> Option<String> {
+    static PLACE: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:jump|go|skip|seek|springe?|gehe?|spule?)\s+(?:(?:ahead|forwards?|back|vor|zurück)\s+)?(?:to|zu|zur|auf|bis)\s+(?:the\s+)?(?:minute\s+(?P<m>\S+)|(?P<m2>\S+?)[\s-]+minuten?s?(?:\s+mark)?(?:\s+(?:and\s+|und\s+)?(?P<s>\S+(?:\s\S+)??)(?:\s+(?:seconds?|sekunden?))?)?)$")
+    });
+    let c = PLACE.captures(s)?;
+    let span = |n: &str, what: &str| crate::later::span_secs(&format!("{n} {what}"));
+    let minutes = span(c.name("m").or(c.name("m2"))?.as_str(), "minutes")? / 60;
+    let seconds = c.name("s").map_or(Some(0), |n| span(n.as_str(), "seconds"))?;
+    (seconds < 60).then(|| format!("{minutes}:{seconds:02}"))
+}
+
 /// What Sir queues, as `control_music` takes it: "X by Y" a song and its artist, else a name
 /// of his library by its kind (a song when it is none of his). None for "it", "something" …
 fn queued_name(name: &str) -> Option<Value> {
@@ -5166,6 +5241,9 @@ fn music_command(s: &str) -> Option<Intent> {
     }
     if let Some(c) = SEEK_TO.captures(s) {
         return music(json!({ "action": "seek", "position": format!("{}:{}", &c[1], &c[2]) }));
+    }
+    if let Some(place) = seek_place(s) {
+        return music(json!({ "action": "seek", "position": place }));
     }
     if RESTART_SONG.is_match(s) {
         return music(json!({ "action": "seek", "position": "start" }));
@@ -5631,8 +5709,9 @@ pub fn parse_as_said(text: &str) -> Option<Intent> {
     // "Soll ich Firefox schließen?": he asks himself, he tells nobody to.
     static ASKS_HIMSELF: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:soll|sollte|sollen|muss|müsste|darf)\s+ich\b|^(?:should|shall|must)\s+i\b"));
     if ASKS_HIMSELF.is_match(&s) {
-        // ("Should I take my umbrella?": that he can say.)
-        return crate::commute_advisor::wear_command(&s).map(|args| Intent::Tool { name: "what_to_wear", args });
+        // ("Should I take my umbrella?", "Darf ich den Stick abziehen?": that he can say.)
+        let wears = crate::commute_advisor::wear_command(&s).map(|args| Intent::Tool { name: "what_to_wear", args });
+        return wears.or_else(|| crate::eject::command(&s).map(|args| Intent::Tool { name: crate::eject::TOOL, args }));
     }
     if let Some(intent) = ultron_retired(&s) {
         return Some(intent);
@@ -6346,7 +6425,7 @@ static VOICE_UNMUTE: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:unmute yourself|unmute your voice|unmute tts|turn your voice (?:back )?on|you can talk again|you may speak again|deine stimme (?:wieder )?an|du darfst wieder sprechen)$")
 });
 static RESTART: LazyLock<Regex> = LazyLock::new(|| {
-    re(&format!(r"^(?:restart|reboot|reload)(?:\s+{SELF_REF})?$|^(?:starte?|start)\s+(?:dich|jai)\s+neu$|^neustart$"))
+    re(&format!(r"^(?:restart|reboot)(?:\s+{SELF_REF})?$|^reload\s+{SELF_REF}$|^(?:starte?|start)\s+(?:dich|jai)\s+neu$|^neustart$"))
 });
 /// "Open my browser", "launch web", "starte den Browser" anywhere in a sentence.
 static OPEN_BROWSER_ANY: LazyLock<Regex> = LazyLock::new(|| {
@@ -7535,6 +7614,9 @@ mod tests {
         assert_eq!(fuzzy("Close your window"), Some(("configure_interface", json!({"window": "hide"}))));
         assert_eq!(fuzzy("Go to sleep").unwrap().1["action"], "sleep_mode");
         assert_eq!(fuzzy("Restart yourself").unwrap().1["action"], "restart_jai");
+        assert_eq!(fuzzy("Reload yourself").unwrap().1["action"], "restart_jai");
+        assert_eq!(fuzzy("Reload").unwrap(), ("press_keys", json!({"keys": "reload"})));
+        assert_eq!(fuzzy("End Firefox").unwrap().0, "close_application");
         assert_eq!(fuzzy("Mute your voice").unwrap().1["action"], "mute_tts");
     }
 
@@ -7551,6 +7633,20 @@ mod tests {
         assert_eq!((r["action"].as_str(), r["text"].as_str()), (Some("set"), Some("check the oven")));
         assert_eq!(tool("What are my reminders?").unwrap().1["action"], "list");
         assert_eq!(tool("Cancel all reminders").unwrap().1["id"], "all");
+        for (said, minutes) in [
+            ("Start a focus session", 25.0),
+            ("Start a 50 minute focus session", 50.0),
+            ("Start a focus session for 45 minutes", 45.0),
+            ("Give me half an hour of deep work", 30.0),
+            ("Let me focus for half an hour", 30.0),
+            ("I need to concentrate for an hour", 60.0),
+            ("Set a 25 minute pomodoro timer", 25.0),
+            ("Focus mode for two hours", 120.0),
+            ("Ich muss mich eine Stunde lang konzentrieren", 60.0),
+        ] {
+            let (name, args) = tool(said).unwrap_or_else(|| panic!("{said}"));
+            assert_eq!((name, args["action"].as_str(), args["minutes"].as_f64()), ("focus_mode", Some("start"), Some(minutes)), "{said}");
+        }
         let timer = tool("Set a timer for 5 minutes").unwrap().1;
         assert_eq!((timer["type"].as_str(), timer["duration_secs"].as_f64()), (Some("CountdownOrStopwatch"), Some(300.0)));
         assert_eq!(tool("Start a timer for ten minutes").unwrap().1["duration_secs"], 600.0);
@@ -7803,12 +7899,16 @@ mod tests {
         }
         for (said, position) in [
             ("Skip ahead 30 seconds", "+30"), ("Go back 10 seconds", "-10"), ("Fast forward 2 minutes", "+120"), ("Spul 30 Sekunden vor", "+30"), ("Jump to 1:30", "1:30"), ("Restart the song", "start"),
+            ("Jump to one minute thirty", "1:30"), ("Go to minute two", "2:00"), ("Skip to two minutes", "2:00"), ("Go to three minutes and twenty five seconds", "3:25"), ("Skip to the one minute mark", "1:00"), ("Spring zu Minute drei", "3:00"),
             ("Skip 30 seconds", "+30"), ("Skip forward thirty seconds", "+30"), ("Fast forward a minute", "+60"), ("Rewind ten seconds", "-10"), ("Go back half a minute", "-30"), ("Spul eine Minute zurück", "-60"), ("Skip back 15 seconds please", "-15"),
         ] {
             assert_eq!(m(said), json!({"action": "seek", "position": position}), "{said}");
         }
         for said in ["Go 30 seconds", "Go back an hour", "Skip the next two songs", "Go back a week"] {
             assert_eq!(seek_step(&normalize(said)), None, "{said}");
+        }
+        for said in ["Go to the last minute of the match", "Go to bed", "Skip to the next minute", "Jump to conclusions"] {
+            assert_eq!(seek_place(&normalize(said)), None, "{said}");
         }
         for (said, action) in [("Like this song", "like"), ("Save this song to my liked songs", "like"), ("Unlike this song", "unlike"), ("Clear the queue", "clear_queue"), ("Add this song to my workout playlist", "edit_playlist")] {
             assert_eq!(m(said)["action"], action, "{said}");
@@ -8290,10 +8390,12 @@ mod tests {
             Some(("configure_interface", args)) => Some(args),
             _ => None,
         };
-        assert_eq!(hud("Make it darker"), Some(json!({"theme": "dark"})));
         assert_eq!(hud("Make the interface a lot darker"), Some(json!({"theme": "dark"})));
-        assert_eq!(hud("mach es dunkler"), Some(json!({"theme": "dark"})));
-        assert_eq!(hud("A bit lighter"), Some(json!({"theme": "light"})));
+        assert_eq!(hud("mach das Design dunkler"), Some(json!({"theme": "dark"})));
+        assert_eq!(hud("Make yourself a bit lighter"), Some(json!({"theme": "light"})));
+        for (said, by) in [("Make it darker", -15), ("a bit darker please", -15), ("mach es dunkler", -15), ("less bright", -15), ("A bit lighter", 15), ("brighter", 15), ("Etwas heller bitte", 15), ("It's too dark in here", 15)] {
+            assert_eq!(crate::phrasings::route(said), Some(("monitor_brightness".to_string(), json!({"action": "step", "by": by, "monitors": "all"}))), "{said}");
+        }
         for text in ["Change the interface back to default", "Change it back to those default", "back to the defaults", "Reset the interface", "Stell alles wieder auf Standard"] {
             assert_eq!(hud(text), Some(json!({"reset": true})), "{text}");
         }
@@ -8416,6 +8518,13 @@ mod tests {
         for said in ["Restart Firefox", "close and reopen Firefox", "quit Firefox and open it again", "Starte Firefox neu"] {
             let (name, args) = tool(said).unwrap_or_else(|| panic!("{said}"));
             assert!(name == "close_application" && args["reopen"] == true && args["app_name"] == "firefox", "{said}: {args}");
+        }
+        // By force only where he says so; "kill" is said of much that is no program.
+        for (said, app) in [("Force quit Firefox", "firefox"), ("kill Firefox", "firefox"), ("Close Word without saving", "word"), ("force close the editor", "editor"), ("kill the game", "game"), ("Schieß Firefox ab", "firefox"), ("close this window without saving", "this window"), ("close it without saving", "it")] {
+            assert_eq!(tool(said), Some(("close_application", json!({"app_name": app, "kill": true}))), "{said}");
+        }
+        for said in ["Close Firefox", "kill the lights", "kill the music", "kill time", "stop the music by force"] {
+            assert!(tool(said).is_none_or(|(_, args)| args["kill"].is_null()), "{said}");
         }
         for said in ["Reopen the last closed program", "bring back the window I just closed", "open the program I closed again", "Öffne das letzte Programm wieder"] {
             assert_eq!(tool(said), Some(("open_application", json!({"app_name": crate::apps::LAST_CLOSED}))), "{said}");
@@ -8634,6 +8743,9 @@ mod tests {
         // Video 3: the disk map.
         for text in [
             "What is taking up space?",
+            "What takes up so much space?",
+            "Which programs eat my disk space?",
+            "Was braucht so viel Platz auf meiner Festplatte?",
             "What's taking up all my disk space on my computer?",
             "Where did all my space go?",
             "Why is my C drive so full?",
@@ -9372,7 +9484,7 @@ mod tests {
     #[test]
     fn what_only_the_machine_knows_is_looked_up() {
         // "When does the sun set?": worked out for his home (a test has none: he says so).
-        for text in ["When does the sun set?", "What time is sunset tomorrow?", "When is sunrise?", "Wann geht die Sonne unter?", "Wann geht morgen die Sonne auf?", "Wann ist Sonnenuntergang?"] {
+        for text in ["When does the sun set?", "What time is sunset tomorrow?", "When is sunrise?", "Wann geht die Sonne unter?", "Wann geht morgen die Sonne auf?", "Wann ist Sonnenuntergang?", "When does it get dark?", "When is it getting light tomorrow?", "How long is it still light?", "Is it dark outside yet?", "Wann wird es dunkel?", "Wie lange ist es noch hell?", "Ist es draußen schon hell?"] {
             let said = parse(text);
             assert!(matches!(&said, Some(Intent::Answer(line)) if line.starts_with("The sun ") || line == "I don't know your home address yet, Sir."), "{text}: {said:?}");
         }
@@ -9383,14 +9495,14 @@ mod tests {
         for (text, app) in [("Is Minecraft running?", "minecraft"), ("Is Sonora open?", "sonora")] {
             assert_eq!(tool(text), running(app), "{text}");
         }
-        for text in ["Is the music playing?", "Is music playing?", "Ist die Musik an?", "Is anything playing?"] {
+        for text in ["Is the music playing?", "Is music playing?", "Ist die Musik an?", "Is anything playing?", "Is the music off?", "Is the music still on?", "is there any music playing", "Ist die Musik aus?"] {
             assert_eq!(tool(text), Some(("control_music", json!({"action": "what_is_playing"}))), "{text}");
         }
         for text in ["Is the mixer open?", "Is the board open?"] {
             assert_eq!(tool(text), Some(("whats_open", json!({}))), "{text}");
         }
         for text in ["Is a game running?", "Is the game running?", "Läuft ein Spiel?"] {
-            assert_eq!(tool(text), Some(("control_audio_mixer", json!({"action": "get_app", "app": "game"}))), "{text}");
+            assert_eq!(tool(text), Some(("games", json!({"action": "playtime", "span": "session"}))), "{text}");
         }
         for text in ["How long is left on the timer?", "How much time is left?", "What's the timer at?", "What is the stopwatch at?", "How long until the timer goes off?", "Is my timer done?", "Is the timer running?", "Ist der Timer an?", "Wie lange noch?", "Wie viel Zeit ist noch übrig?"] {
             assert_eq!(tool(text), Some(("timer_left", json!({}))), "{text}");

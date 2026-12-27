@@ -324,6 +324,13 @@ pub fn place(args: &Value) -> Result<String, String> {
 const BIRTHDAY: &str = "birthday";
 const WHO: &str = r"(?P<who>\p{L}[\p{L}.' -]{0,40}?)";
 
+/// The name Sir's own birthday is kept under.
+const SIR: &str = "you";
+
+fn whose(name: &str) -> String {
+    if name == SIR { "your".into() } else { format!("{name}'s") }
+}
+
 /// (pattern, German): the orders that keep a birthday; `who` and `date` are captured.
 static BIRTHDAY_SET: LazyLock<Vec<(Regex, bool)>> = LazyLock::new(|| {
     [
@@ -336,13 +343,22 @@ static BIRTHDAY_SET: LazyLock<Vec<(Regex, bool)>> = LazyLock::new(|| {
         (r"^(?:please |can you )?(?:add|save|put|note|enter|remember)(?: down)? {WHO}(?:'s|') birthday (?:on |as |for |is |to )+(?P<date>.+?)(?: (?:in|into|on|to) (?:my|the) calendar)?$", false),
         // ("It's my mother's birthday today": today's date.)
         (r"^(?:it'?s|it is|today is|today's) {WHO}(?:'s|') birthday(?: today)?$", false),
+        // (Sir's own: nobody is named.)
+        (r"^(?:(?:please |can you |could you |would you )?(?:remember |note |don'?t forget ))?(?:that )?(?:my birthday is|i was born|i have (?:my )?birthday) (?:on )?(?P<date>.+)$", false),
+        (r"^(?:it'?s|it is|today is|today's) my birthday(?: today)?$", false),
+        (r"^(?:merk dir,? )?(?:mein geburtstag ist|ich habe?) am (?P<date>.+?)(?: geburtstag)?$", true),
+        (r"^ich bin am (?P<date>.+?) geboren$", true),
+        (r"^ich habe? heute geburtstag$", true),
     ]
     .into_iter()
     .map(|(p, german)| (re(&p.replace("{WHO}", WHO)), german))
     .collect()
 });
 static BIRTHDAY_ASK: LazyLock<Vec<Regex>> = LazyLock::new(|| {
-    [r"^when(?:'s| is) {WHO}(?:'s|') birthday$", r"^when does {WHO} have (?:(?:his|her|their) )?birthday$", r"^when(?:'s| is) the birthday of {WHO}$", r"^is {WHO}(?:'s|') birthday (?:on|in) .+$", r"^wann hat {WHO} geburtstag$", r"^wann ist {WHO}'? geburtstag$", r"^wann ist der geburtstag von {WHO}$"]
+    [r"^when(?:'s| is) {WHO}(?:'s|') birthday$", r"^when does {WHO} have (?:(?:his|her|their) )?birthday$", r"^when(?:'s| is) the birthday of {WHO}$", r"^is {WHO}(?:'s|') birthday (?:on|in) .+$", r"^wann hat {WHO} geburtstag$", r"^wann ist {WHO}'? geburtstag$", r"^wann ist der geburtstag von {WHO}$",
+        r"^when(?:'s| is) my birthday$", r"^when do i have (?:my )?birthday$", r"^wann (?:habe? ich|ist mein) geburtstag$",
+        r"^how (?:many (?:more )?(?:days|weeks)|long)(?: is it| are there| left)? (?:until|till|to|before) (?:my|{WHO}(?:'s|')) birthday$",
+        r"^wie (?:viele tage|lange)(?: (?:noch|sind es noch|ist es noch|dauert es noch))? bis (?:zu )?(?:meinem|{WHO}'?) geburtstag$"]
         .into_iter()
         .map(|p| re(&p.replace("{WHO}", WHO)))
         .collect()
@@ -424,17 +440,17 @@ pub fn birthday_command(original: &str) -> Option<Value> {
     let not_a_name = |who: &str| !OF_HIS.is_match(who) && matches!(who.split_whitespace().next().unwrap_or(""), "my" | "your" | "his" | "her" | "their" | "its" | "our" | "the" | "a" | "mein" | "meine" | "dein" | "deine" | "sein" | "seine" | "ihr" | "ihre" | "unser" | "der" | "die" | "das" | "it" | "es");
     for (r, german) in BIRTHDAY_SET.iter() {
         let Some(c) = r.captures(&lower) else { continue };
-        let (who, date) = (c.name("who")?, c.name("date").map_or("today", |date| date.as_str()));
-        if not_a_name(who.as_str()) {
-            return None;
+        let (who, date) = (c.name("who"), c.name("date").map_or("today", |date| date.as_str()));
+        if who.is_some_and(|who| not_a_name(who.as_str())) {
+            continue;
         }
         let now = chrono::Local::now().date_naive();
         let (month, day, year) = if date == "today" { (chrono::Datelike::month(&now), chrono::Datelike::day(&now), None) } else { day_month(date)? };
-        return Some(json!({"action": "set", "name": kept_as(who), "month": month, "day": day, "year": year, "german": german}));
+        return Some(json!({"action": "set", "name": who.map_or(SIR.into(), kept_as), "month": month, "day": day, "year": year, "german": german}));
     }
     let c = BIRTHDAY_ASK.iter().find_map(|r| r.captures(&lower))?;
-    let who = c.name("who")?;
-    (!not_a_name(who.as_str())).then(|| json!({"action": "when", "name": kept_as(who)}))
+    let who = c.name("who");
+    (!who.is_some_and(|who| not_a_name(who.as_str()))).then(|| json!({"action": "when", "name": who.map_or(SIR.into(), kept_as)}))
 }
 
 /// Every kept birthday: (name, month, day, year).
@@ -463,8 +479,9 @@ pub fn birthday_when(today: chrono::NaiveDate, name: &str, month: u32, day: u32,
         1 => "That's tomorrow".to_string(),
         n => format!("That's in {n} days"),
     };
-    let turns = year.filter(|y| *y < next.year()).map(|y| format!(": {name} turns {}", next.year() - y)).unwrap_or_default();
-    format!("{}'s birthday is on {}, Sir. {when}{turns}.", crate::pim::capitalise(name), next.format("%-d %B"))
+    let turns = year.filter(|y| *y < next.year()).map(|y| format!(": {name} turn{} {}", if name == SIR { "" } else { "s" }, next.year() - y)).unwrap_or_default();
+    let wish = if name == SIR && next == today { " Happy birthday!" } else { "" };
+    format!("{} birthday is on {}, Sir. {when}{turns}.{wish}", crate::pim::capitalise(&whose(name)), next.format("%-d %B"))
 }
 
 /// "This week", "next month", "tomorrow" in a question about birthdays: the days from today on, the
@@ -528,7 +545,7 @@ pub fn birthday(args: &Value) -> Result<String, String> {
         let (month, day) = (args["month"].as_u64().unwrap_or(0) as u32, args["day"].as_u64().unwrap_or(0) as u32);
         let shown = chrono::NaiveDate::from_ymd_opt(2024, month, day).ok_or("That is no day of the year, Sir.")?.format("%-d %B");
         crate::kit::put(BIRTHDAY, &name.to_lowercase(), &json!({"name": name, "month": month, "day": day, "year": args["year"]}))?;
-        let line = format!("Noted, Sir: {name}'s birthday is on {shown}.");
+        let line = format!("Noted, Sir: {} birthday is on {shown}.", whose(name));
         return Ok(say(line.clone(), if args["german"] == true { "Gemerkt, Sir.".to_string() } else { line }));
     }
     match birthday_of(name) {
@@ -536,7 +553,10 @@ pub fn birthday(args: &Value) -> Result<String, String> {
             let line = birthday_when(today, &name, month, day, year);
             Ok(say(line.clone(), line))
         }
-        None => Ok(say(format!("You haven't told me {name}'s birthday yet."), format!("You haven't told me {name}'s birthday yet, Sir."))),
+        None => {
+            let line = format!("You haven't told me {} birthday yet, Sir.", whose(name));
+            Ok(say(line.clone(), line))
+        }
     }
 }
 
@@ -551,9 +571,11 @@ pub fn birthday_note(now: chrono::NaiveDateTime, people: &[(String, u32, u32, Op
         19..=22 => (today + chrono::Duration::days(1), "tomorrow"),
         _ => return None,
     };
+    // (On his own he is congratulated, and told of it on no evening before.)
+    let his = when == "today" && people.iter().any(|(name, m, d, _)| name == SIR && next_birthday(day, *m, *d) == day);
     let mut labels: Vec<String> = people
         .iter()
-        .filter(|(_, m, d, _)| next_birthday(day, *m, *d) == day)
+        .filter(|(name, m, d, _)| name != SIR && next_birthday(day, *m, *d) == day)
         .map(|(name, _, _, year)| match year.filter(|y| *y < day.year()) {
             Some(y) => format!("{name}, who turns {}", day.year() - y),
             None => name.clone(),
@@ -561,15 +583,25 @@ pub fn birthday_note(now: chrono::NaiveDateTime, people: &[(String, u32, u32, Op
         .collect();
     for (_, title) in calendar.iter().filter(|(on, _)| *on == day) {
         let low = title.to_lowercase();
-        let named = people.iter().any(|(n, ..)| low.contains(&n.to_lowercase()));
+        let named = people.iter().any(|(n, ..)| n != SIR && low.contains(&n.to_lowercase())) || his && (low.starts_with("my ") || low.starts_with("mein "));
         if (low.contains("birthday") || low.contains("geburtstag")) && !named && !labels.contains(title) {
             labels.push(title.clone());
         }
     }
-    if labels.is_empty() {
+    let mut spoken = Vec::new();
+    if his {
+        spoken.push("Happy birthday, Sir!".to_string());
+    }
+    if !labels.is_empty() {
+        spoken.push(format!("{} {when}, Sir: {}.", if labels.len() == 1 { "A birthday" } else { "Birthdays" }, crate::briefing::join_and(&labels)));
+    }
+    if spoken.is_empty() {
         return None;
     }
-    let spoken = format!("{} {when}, Sir: {}.", if labels.len() == 1 { "A birthday" } else { "Birthdays" }, crate::briefing::join_and(&labels));
+    if his {
+        labels.insert(0, "Yours".into());
+    }
+    let spoken = spoken.join(" ");
     Some((format!("{day}|{when}"), format!("BIRTHDAY // {}", when.to_uppercase()), labels.join("\n"), spoken))
 }
 
@@ -1579,7 +1611,20 @@ mod tests {
         for (said, day) in [("Whose birthday is it today?", Some(0)), ("who has a birthday tomorrow", Some(1)), ("Who has their birthday next?", None), ("Whose birthdays are coming up?", None), ("whose birthday is coming up", None), ("whose birthday comes next", None), ("when is the next birthday", None), ("Wer hat heute Geburtstag?", Some(0)), ("Wer hat als nächstes Geburtstag?", None), ("Hat morgen jemand Geburtstag?", Some(1)), ("are there any birthdays coming up", None)] {
             assert_eq!(birthday_command(said), Some(day.map_or(json!({"action": "coming"}), |day| json!({"action": "coming", "from": day, "to": day}))), "{said}");
         }
-        for not in ["what do people do on birthdays", "my birthday is on 3 March", "his birthday is on 3 March", "Max's birthday is on Friday", "Max's birthday is on 31 February", "when is the birthday party", "the birthday cake is in the fridge", "wann hat die Bäckerei geöffnet"] {
+        // Sir's own.
+        for (said, want) in [
+            ("My birthday is on 3 May", set(5, 3, None, "you", false)),
+            ("I was born on May 3rd, 2009.", set(5, 3, Some(2009), "you", false)),
+            ("Remember that my birthday is the 3rd of May", set(5, 3, None, "you", false)),
+            ("Mein Geburtstag ist am 3. Mai", set(5, 3, None, "you", true)),
+            ("Ich habe am 3. Mai Geburtstag", set(5, 3, None, "you", true)),
+        ] {
+            assert_eq!(birthday_command(said), want, "{said}");
+        }
+        for (said, name) in [("When is my birthday?", "you"), ("How many days until my birthday?", "you"), ("wann habe ich Geburtstag", "you"), ("Wie lange noch bis zu meinem Geburtstag?", "you"), ("how long until Max's birthday", "Max")] {
+            assert_eq!(birthday_command(said), Some(json!({"action": "when", "name": name})), "{said}");
+        }
+        for not in ["what do people do on birthdays", "I was born in Musterstadt", "I was born on a Monday", "his birthday is on 3 March", "Max's birthday is on Friday", "Max's birthday is on 31 February", "when is the birthday party", "the birthday cake is in the fridge", "wann hat die Bäckerei geöffnet"] {
             assert_eq!(birthday_command(not), None, "{not}");
         }
         let day = |y: i32, m: u32, d: u32| chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap();
@@ -1589,6 +1634,8 @@ mod tests {
         assert_eq!(next_birthday(day(2027, 11, 16), 2, 29), day(2028, 2, 29));
         assert_eq!(birthday_when(day(2026, 11, 16), "Max", 3, 3, Some(2008)), "Max's birthday is on 3 March, Sir. That's in 107 days: Max turns 19.");
         assert_eq!(birthday_when(day(2026, 3, 2), "Anna", 3, 3, None), "Anna's birthday is on 3 March, Sir. That's tomorrow.");
+        assert_eq!(birthday_when(day(2026, 5, 1), "you", 5, 3, Some(2009)), "Your birthday is on 3 May, Sir. That's in 2 days: you turn 17.");
+        assert_eq!(birthday_when(day(2026, 5, 3), "you", 5, 3, None), "Your birthday is on 3 May, Sir. That's today. Happy birthday!");
         let known = || vec![("Max".to_string(), 3, 3, Some(2008)), ("your brother".to_string(), 4, 20, None), ("Anna".to_string(), 3, 4, None)];
         assert_eq!(birthdays_coming(day(2026, 3, 3), Some((0, 0)), known()), "Max today, turning 18, Sir.");
         assert_eq!(birthdays_coming(day(2026, 3, 3), Some((0, 6)), known()), "Max today, turning 18 and Anna tomorrow, Sir.");
@@ -1609,6 +1656,11 @@ mod tests {
         assert_eq!(spoken, "Birthdays tomorrow, Sir: Max, who turns 18 and Geburtstag Oma.");
         assert_eq!(birthday_note(at(3, 8), &people, &[]).map(|n| n.3), Some("A birthday today, Sir: Max, who turns 18.".to_string()));
         assert_eq!(birthday_note(at(3, 20), &people, &[]).map(|n| n.0), Some("2026-03-04|tomorrow".to_string()), "Anna's is the next evening's");
+        let own = [("you".to_string(), 3, 3, None), ("Max".to_string(), 3, 3, None)];
+        let told = |at, people: &[_]| birthday_note(at, people, &[(day(2026, 3, 3), "Mein Geburtstag".to_string())]).map(|n| (n.2, n.3));
+        assert_eq!(told(at(3, 8), &own[..1]), Some(("Yours".into(), "Happy birthday, Sir!".into())));
+        assert_eq!(told(at(3, 8), &own), Some(("Yours\nMax".into(), "Happy birthday, Sir! A birthday today, Sir: Max.".into())));
+        assert_eq!(birthday_note(at(2, 20), &own[..1], &[]), None, "no word the evening before");
         for quiet in [at(2, 18), at(2, 23), at(3, 6), at(3, 12), at(10, 20)] {
             assert_eq!(birthday_note(quiet, &people, &calendar), None, "{quiet}");
         }

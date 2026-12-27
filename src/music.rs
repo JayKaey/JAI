@@ -384,6 +384,7 @@ fn read_sonora(path: &Path) -> Vec<LibraryItem> {
     items
 }
 
+#[derive(Default)]
 struct Cache {
     stamp: Option<SystemTime>,
     items: Vec<LibraryItem>,
@@ -842,20 +843,21 @@ fn load_tracks(conn: &Connection) -> Vec<IndexedTrack> {
     .unwrap_or_default()
 }
 
-/// Loads the stored index at once and refreshes it in the background (shortly after start-up,
-/// then every 30 minutes), off every critical path.
+/// Loads the stored index and refreshes it (shortly after start-up, then every 30 minutes), off
+/// every critical path: right after the PC is switched on the disk takes six seconds for it, and
+/// his window waited (2026-12-26).
 fn spawn_track_indexer(db_path: PathBuf) {
     INDEXER.call_once(move || {
-        if let Ok(conn) = Connection::open(&db_path) {
-            let stored = load_tracks(&conn);
-            if !stored.is_empty() {
-                info!("[MUSIC] Track index: {} song(s) from the last scan", stored.len());
-                if let Ok(mut t) = TRACKS.write() {
-                    *t = stored;
+        let spawned = std::thread::Builder::new().name("jai-track-index".into()).spawn(move || {
+            if let Ok(conn) = Connection::open(&db_path) {
+                let stored = load_tracks(&conn);
+                if !stored.is_empty() {
+                    info!("[MUSIC] Track index: {} song(s) from the last scan", stored.len());
+                    if let Ok(mut t) = TRACKS.write() {
+                        *t = stored;
+                    }
                 }
             }
-        }
-        let spawned = std::thread::Builder::new().name("jai-track-index".into()).spawn(move || {
             crate::platform::lower_thread_priority();
             std::thread::sleep(Duration::from_secs(20));
             crate::startup_sequence::wait_for_brain(Duration::from_secs(150));
@@ -909,17 +911,40 @@ fn index_items() -> Vec<LibraryItem> {
         .unwrap_or_default()
 }
 
-/// The library as last read, for the instant command parser ("play JaysRock" without saying
-/// "playlist"): it must answer in microseconds and has no engine at hand.
-static SNAPSHOT: std::sync::RwLock<Vec<LibraryItem>> = std::sync::RwLock::new(Vec::new());
+/// Sonora's library as last read, and what it was read from: for the instant command parser too
+/// ("play JaysRock" without saying "playlist"), which must answer in microseconds.
+static LIBRARY: std::sync::LazyLock<Mutex<Cache>> = std::sync::LazyLock::new(Default::default);
 
-/// Loads the library snapshot (start-up, off the critical path).
+fn last_read() -> std::sync::MutexGuard<'static, Cache> {
+    LIBRARY.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Reads Sonora's library again where it may have changed. (Under a lock of its own: meanwhile
+/// an order uses the library as it was.)
+fn renew() {
+    static READS: Mutex<()> = Mutex::new(());
+    let _one = READS.lock().unwrap_or_else(|e| e.into_inner());
+    let (stamp, sources) = {
+        let read = last_read();
+        (read.stamp, read.sources.clone())
+    };
+    if library_current(stamp.map(|stamp| stamp.elapsed().unwrap_or_default()), &sources) {
+        return;
+    }
+    let (items, members, sources) = scan_library();
+    // Stamped after the scan: whatever reading them touched belongs to the baseline.
+    let sources = sources.into_iter().map(|path| {
+        let stamp = file_stamp(&path);
+        (path, stamp)
+    }).collect();
+    info!("[MUSIC] Library: {} item(s) from Sonora", items.len());
+    *last_read() = Cache { stamp: Some(SystemTime::now()), items, members, sources };
+}
+
+/// Reads the library (start-up, off the critical path).
 pub fn warm_up() {
-    if SNAPSHOT.read().map(|s| s.is_empty()).unwrap_or(false) {
-        let (items, ..) = scan_library();
-        if let Ok(mut s) = SNAPSHOT.write() {
-            *s = items;
-        }
+    if last_read().items.is_empty() {
+        renew();
     }
     // The media session manager is asked for once, up front: "stop" then acts in milliseconds.
     #[cfg(windows)]
@@ -929,17 +954,15 @@ pub fn warm_up() {
 /// A fixed library for the parser's tests.
 #[cfg(test)]
 pub fn set_snapshot(items: Vec<LibraryItem>) {
-    if let Ok(mut s) = SNAPSHOT.write() {
-        *s = items;
-    }
+    last_read().items = items;
 }
 
 /// What a spoken name is in Sir's library, when it clearly is something (a stricter bar than
 /// the music tool's, since a false hit would hijack "play Minecraft").
 pub fn quick_lookup(name: &str) -> Option<ItemKind> {
-    let snapshot = SNAPSHOT.read().ok()?;
+    let read = last_read();
     let kinds = [ItemKind::Playlist, ItemKind::Track, ItemKind::Artist, ItemKind::Album, ItemKind::LocalPlaylist, ItemKind::LocalFile];
-    snapshot
+    read.items
         .iter()
         .filter(|i| kinds.contains(&i.kind))
         .map(|i| (i.kind, name_score(name, &i.name)))
@@ -951,12 +974,11 @@ pub fn quick_lookup(name: &str) -> Option<ItemKind> {
 
 /// Whether a loose name ("rock" of "my rock playlist") finds one of Sir's playlists.
 pub fn is_playlist(name: &str) -> bool {
-    SNAPSHOT.read().is_ok_and(|items| find_playlist(&items, name, None).is_some())
+    find_playlist(&last_read().items, name, None).is_some()
 }
 
 struct Inner {
     conn: Option<Mutex<Connection>>,
-    cache: Mutex<Cache>,
     /// The playlist (or song) JAI started last (protocols capture it).
     last_played: Mutex<Option<LibraryItem>>,
 }
@@ -1002,7 +1024,7 @@ impl MusicEngine {
         Self {
             inner: Arc::new(Inner {
                 conn: conn.map(Mutex::new),
-                cache: Mutex::new(Cache { stamp: None, items: Vec::new(), members: HashMap::new(), sources: Vec::new() }),
+
                 last_played: Mutex::new(None),
             }),
         }
@@ -1012,28 +1034,28 @@ impl MusicEngine {
         self.inner.last_played.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// Saved aliases first (Sir's own names win), then Sonora's library (re-read when it changed).
+    /// The library as it is now (re-read when it changed).
     pub fn library(&self) -> Vec<LibraryItem> {
-        let mut items = self.saved();
-        let mut cache = self.inner.cache.lock().unwrap_or_else(|e| e.into_inner());
-        let age = cache.stamp.map(|stamp| stamp.elapsed().unwrap_or_default());
-        if !library_current(age, &cache.sources) {
-            let (indexed, members, sources) = scan_library();
-            cache.items = indexed;
-            cache.members = members;
-            // Stamped after the scan: whatever reading them touched belongs to the baseline.
-            cache.sources = sources.into_iter().map(|path| {
-                let stamp = file_stamp(&path);
-                (path, stamp)
-            }).collect();
-            cache.stamp = Some(SystemTime::now());
-            info!("[MUSIC] Library: {} item(s) from Sonora", cache.items.len());
-            if let Ok(mut s) = SNAPSHOT.write() {
-                *s = cache.items.clone();
-            }
+        renew();
+        self.known()
+    }
+
+    /// The library for an order that names `said`, one of `kinds`: as last read where it has just
+    /// that (what changed since is read beside the order: it took up to 0.7 s of each, 2026-12),
+    /// else as it is now.
+    fn library_for(&self, said: &str, kinds: &[ItemKind], artist: Option<&str>) -> Vec<LibraryItem> {
+        let (said, by, items) = (compact(said), compact(artist.unwrap_or("")), self.known());
+        if said.is_empty() || !items.iter().any(|i| kinds.contains(&i.kind) && compact(&i.name) == said && compact(&i.artist).contains(&by)) {
+            return self.library();
         }
-        items.extend(cache.items.iter().cloned());
-        drop(cache);
+        std::thread::spawn(renew);
+        items
+    }
+
+    /// The library as last read: saved aliases first (Sir's own names win), then Sonora's.
+    fn known(&self) -> Vec<LibraryItem> {
+        let mut items = self.saved();
+        items.extend(last_read().items.iter().cloned());
         // Individual songs on Sir's drives, with their tags (the background track index).
         let known: HashSet<String> = items.iter().map(|i| i.uri.clone()).collect();
         items.extend(index_items().into_iter().filter(|i| !known.contains(&i.uri)));
@@ -1254,11 +1276,19 @@ impl MusicEngine {
         }
         let local_only = player.contains("local") || player.contains("file");
         let engine = self.clone();
-        let items = tokio::task::spawn_blocking(move || engine.library()).await.map_err(|e| e.to_string())?;
+        // (A playlist of his own drives plays by its entries: those are read anew.)
+        let (said, kinds, by): (_, &'static [ItemKind], _) = match (song, playlist, album) {
+            (Some(song), ..) => (song, &[ItemKind::Track, ItemKind::LocalFile], artist),
+            (_, Some(playlist), _) => (playlist, &[ItemKind::Playlist], None),
+            (.., Some(album)) => (album, &[ItemKind::Album], artist),
+            _ => (artist.unwrap_or(""), &[ItemKind::Artist], None),
+        };
+        let (said, by) = (said.to_string(), by.map(String::from));
+        let items = tokio::task::spawn_blocking(move || engine.library_for(&said, kinds, by.as_deref())).await.map_err(|e| e.to_string())?;
         let items: Vec<_> = items.into_iter().filter(|item| !local_only || matches!(item.kind, ItemKind::LocalFile | ItemKind::LocalPlaylist)).collect();
         let last = self.preference("last_playlist");
         let context = playlist.and_then(|name| find_playlist(&items, name, last.as_deref()).map(|(i, _)| i.clone()));
-        let members = context.as_ref().and_then(|item| self.inner.cache.lock().unwrap_or_else(|e| e.into_inner()).members.get(&compact(&item.name)).cloned()).unwrap_or_default();
+        let members = context.as_ref().and_then(|item| last_read().members.get(&compact(&item.name)).cloned()).unwrap_or_default();
         // A known playlist's members are authoritative; never label a global match as belonging
         // to that playlist. Missing remote membership is reported explicitly below.
         let wanted = if let Some(s) = song {
@@ -1365,7 +1395,7 @@ impl MusicEngine {
             _ => return Err("Name a song, an album, a playlist or an artist to queue.".into()),
         };
         if let Some((item, _)) = found {
-            let members = self.inner.cache.lock().unwrap_or_else(|e| e.into_inner()).members.get(&compact(&item.name)).cloned().unwrap_or_default();
+            let members = last_read().members.get(&compact(&item.name)).cloned().unwrap_or_default();
             let handed = sonora_items(item, &members);
             if !handed.is_empty() {
                 return Ok((handed, format!("the {} '{}'", item.kind.label(), item.name)));
@@ -1385,7 +1415,7 @@ impl MusicEngine {
         let engine = self.clone();
         let items = tokio::task::spawn_blocking(move || engine.library()).await.ok()?;
         let list = find_playlist(&items, playlist, self.preference("last_playlist").as_deref()).map(|(i, _)| i.clone())?;
-        let members = self.inner.cache.lock().unwrap_or_else(|e| e.into_inner()).members.get(&compact(&list.name)).cloned().unwrap_or_default();
+        let members = last_read().members.get(&compact(&list.name)).cloned().unwrap_or_default();
         Some((list, members))
     }
 

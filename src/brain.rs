@@ -2390,8 +2390,9 @@ impl Brain {
     async fn answer_to_offer(&self, text: &str) -> Option<Intent> {
         let focus = &self.inner.tools.focus;
         if intents::is_termination(text) {
-            let culprit = focus.take_offer().and_then(|o| o.terminate)?;
-            return Some(Intent::Tool { name: "close_application", args: json!({ "app_name": culprit, "force": true }) });
+            let offer = focus.take_offer()?;
+            let args = if offer.args["kill"] == true { offer.args } else { json!({ "app_name": offer.terminate?, "force": true }) };
+            return Some(Intent::Tool { name: "close_application", args });
         }
         if intents::is_negation(text) {
             crate::ask_first::drop_it();
@@ -2894,6 +2895,7 @@ impl Brain {
                 "close_application" if err.contains("doesn't appear to be running") => format!("{app} isn't running, Sir."),
                 "close_application" if err.contains("protected") => format!("I'd rather not close {app}, Sir. It's a system process."),
                 "close_application" if err.starts_with("There is nothing of mine") => "There's nothing of mine up to take away, Sir.".to_string(),
+                "close_application" if err.starts_with("I don't see a game") => err.to_string(),
                 "window_management" | "close_application" | "move_window_to_monitor" | "place_application_window" if err.contains("No open window") => {
                     let named = if app.is_empty() || crate::focus::is_pronoun(app_raw) { err.split('\'').nth(1).unwrap_or("that").to_string() } else { app };
                     format!("I can't see a {named} window, Sir.")
@@ -3040,6 +3042,7 @@ impl Brain {
                     _ => format!("Right away, Sir. Opening {site}."),
                 })
             }
+            "close_application" if out.ends_with(crate::apps::BY_FORCE) => Some(out.to_string()),
             // ("Close it" right after one of his own windows: that window was closed.)
             "close_application" if unnamed && out.contains(" window(s): ") => Some("Done, Sir. The window is closed.".into()),
             "close_application" if unnamed => Some(if out.contains("tab") {
@@ -4911,8 +4914,8 @@ pub(crate) fn own_sound_order(text: &str) -> Option<(&'static str, Value)> {
 fn precision_music_intent(text: &str) -> Option<Intent> {
     if !integration_router::has_music_language(text) { return None; }
     let normalized = intents::normalize_phrase(text);
-    // ("Play my playlist when I make a fist", "… when I leave the room": not now.)
-    if crate::kit_notes::rule_command(&normalized).is_some() || crate::room_camera::command(&normalized).is_some() {
+    // ("Play my playlist when I make a fist", "… when I leave the room": not now. "Play GTA 5": a game.)
+    if crate::kit_notes::rule_command(&normalized).is_some() || crate::room_camera::command(&normalized).is_some() || crate::kit_games::by_name(&normalized).is_some() {
         return None;
     }
     // "Play a random song from my Focus playlist", "spiel ein zufälliges Lied aus meiner Focus

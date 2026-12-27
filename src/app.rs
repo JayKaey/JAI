@@ -679,13 +679,13 @@ impl Jai {
         }
     }
 
-    /// Everything a freshly opened HUD needs.
+    /// Everything a freshly opened HUD needs but the sound devices, which it asks for (at login the
+    /// sound server may take seconds to name them).
     pub fn snapshot_events(&self) -> Vec<HudEvent> {
         let hud = self.hud_state();
         vec![
             HudEvent::ChatHistory { lines: self.tools().memory.recent_turns(24) },
             HudEvent::ConfigState(self.config_state()),
-            Self::devices_event(),
             HudEvent::Memories { items: self.tools().memory.list(200).unwrap_or_default(), query: None },
             HudEvent::Skills { items: self.tools().skills.list().unwrap_or_default() },
             HudEvent::SystemMetrics { telemetry: self.telemetry() },
@@ -3544,7 +3544,7 @@ impl Jai {
                 });
                 None
             }
-            HudCommand::RefreshDevices => Some(Self::devices_event()),
+            HudCommand::RefreshDevices => tokio::task::spawn_blocking(Self::devices_event).await.ok(),
             HudCommand::TestVoice => {
                 let pct = self.inner.tts.volume();
                 self.speak_standalone(

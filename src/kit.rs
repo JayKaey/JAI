@@ -77,6 +77,7 @@ pub const TOOLS: &[&str] = &[
     crate::missing::TOOL,
     crate::light_talk::TOOL,
     crate::batteries::TOOL,
+    crate::eject::TOOL,
     crate::printer_link::TOOL,
     crate::target_practice::TOOL,
     crate::light_pen::TOOL,
@@ -130,7 +131,7 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
     // (An order for another PC first: "open the earth on Max's PC" is Max's PC's to carry out.
     // Then games: "whenever I start GTA, …" is a game's routine, not a whenever-rule.)
     // (The installer before the games: "how far is the download" is its own while it installs.)
-    crate::fleet::command(s).map(|a| ("other_pc", a)).or_else(|| crate::github_install::command(s, original).map(|a| (crate::github_install::TOOL, a))).or_else(|| crate::kit_games::command(s).map(|a| ("games", a)))
+    crate::fleet::command(s).map(|a| ("other_pc", a)).or_else(|| crate::github_install::command(s, original).map(|a| (crate::github_install::TOOL, a))).or_else(|| crate::kit_games::by_name(s)).or_else(|| crate::kit_games::command(s).map(|a| ("games", a)))
         .or_else(|| crate::dualboot::command(s).map(|a| (crate::dualboot::TOOL, a)))
         .or_else(|| NEXT_LESSON.is_match(s.trim_end_matches(['?', '.', '!'])).then(|| ("next_lesson", serde_json::json!({}))))
         // (The system's own orders on J.A.I.OS: "install …", "run … as root" hold any word.)
@@ -220,6 +221,7 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::later::command(s).map(|a| (crate::later::TOOL, a)))
         // ("How much battery does my mouse have?", "does anything need charging?")
         .or_else(|| crate::batteries::command(s).map(|a| (crate::batteries::TOOL, a)))
+        .or_else(|| crate::eject::command(s).map(|a| (crate::eject::TOOL, a)))
         // ("Is <any switch of his> on?")
         .or_else(|| crate::states::command(s).map(|a| (crate::states::TOOL, a)))
         // ("Tell me a joke", "a riddle", and the answer to it.)
@@ -318,6 +320,7 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::missing::TOOL => crate::missing::run(args),
         crate::light_talk::TOOL => crate::light_talk::run(args),
         crate::batteries::TOOL => crate::batteries::run(args).await,
+        crate::eject::TOOL => crate::eject::run(ctx, args).await,
         crate::printer_link::TOOL => crate::printer_link::run(ctx, args).await,
         other => Err(format!("The kit has no tool called '{other}'.")),
     }
@@ -332,7 +335,8 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
         && (matches!(action, "show" | "list" | "lists" | "status" | "check" | "report")
             || matches!(name, "evening_recap" | "internet_doctor" | "show_changes" | "hearing_log" | "next_lesson" | "spell_word" | "equation" | "what_to_wear" | crate::news::TOOL)
             || (matches!(name, "put_away" | "birthdays") && matches!(action, "where" | "when" | "coming"))
-            || (name == "games" && matches!(action, "playtime" | "craft" | "news" | "free" | "vram" | "download" | "routines" | "unplayed" | "wishlist" | "linux"))
+            || (name == "games" && matches!(action, "playtime" | "last_played" | "craft" | "news" | "free" | "vram" | "download" | "routines" | "unplayed" | "wishlist" | "linux"))
+            || (name == "notification_history" && matches!(action, "read" | "last"))
             || (name == "school_day" && crate::kit_school::school_only_looks(args))
             || (name == "pc_helper" && crate::kit_pc::only_looks(args))
             || (name == "file_helper" && crate::kit_files::only_looks(args))
@@ -353,6 +357,7 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == crate::room_camera::TOOL && (matches!(action, "describe" | "recall" | "fingers" | "holding" | "look" | "people" | "history" | "gesture_list" | "hand") || action == "game" && args["score"] == true))
             || (name == crate::party_lyrics::TOOL && action == "export_status")
             || (name == crate::loans::TOOL && action == "history")
+            || (name == crate::call_mode::TOOL && args["who"] == true)
             || (name == crate::target_practice::TOOL && action == "best")
             || matches!(name, crate::unit_price::TOOL | crate::docs::TOOL | crate::frames::TOOL | crate::missing::TOOL | crate::light_talk::TOOL | crate::batteries::TOOL)
             // (An order that looks first how things stand is one all the same: `toggles`.)

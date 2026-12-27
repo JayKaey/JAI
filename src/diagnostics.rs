@@ -98,6 +98,16 @@ pub fn programs(system: &System) -> impl Iterator<Item = (&sysinfo::Pid, &sysinf
     system.processes().iter().filter(|(_, program)| program.thread_kind().is_none())
 }
 
+/// The program a process belongs to: the topmost of those that run the same file. (On Linux
+/// Firefox's tabs are processes of their own, called "Isolated Web Co": they held the most
+/// memory, and "How much memory is Firefox using?" left them out.) Needs a refresh `with_exe`.
+pub fn program_of<'a>(system: &'a System, mut process: &'a sysinfo::Process) -> &'a sysinfo::Process {
+    while let Some(parent) = process.parent().and_then(|pid| system.process(pid)).filter(|parent| parent.exe().is_some() && parent.exe() == process.exe()) {
+        process = parent;
+    }
+    process
+}
+
 /// The memory a program takes, in bytes. (Linux tells its share of what it has in common with
 /// others: added up, a browser's dozens of processes each counted the same pages as their own.)
 pub fn memory(pid: &sysinfo::Pid, program: &sysinfo::Process) -> u64 {
@@ -109,14 +119,19 @@ pub fn memory(pid: &sysinfo::Pid, program: &sysinfo::Process) -> u64 {
 /// As `top_processes`, without the processes `skip` knows by their id.
 pub fn processes_beside(skip: impl Fn(u32) -> bool) -> Vec<ProcessUsage> {
     let mut sys = System::new();
-    let kind = ProcessRefreshKind::new().with_cpu().with_memory();
+    let kind = ProcessRefreshKind::new().with_cpu().with_memory().with_exe(sysinfo::UpdateKind::OnlyIfNotSet);
     sys.refresh_processes_specifics(ProcessesToUpdate::All, kind);
     std::thread::sleep(Duration::from_millis(500));
     sys.refresh_processes_specifics(ProcessesToUpdate::All, kind);
     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) as f32;
     let mut groups: HashMap<String, ProcessUsage> = HashMap::new();
     for (pid, p) in programs(&sys) {
-        let name = p.name().to_string_lossy().trim_end_matches(".exe").to_string();
+        let mut name = program_of(&sys, p).name().to_string_lossy().trim_end_matches(".exe").to_string();
+        // ("Java" tells nothing.)
+        if name == "java" {
+            let told = String::from_utf8_lossy(&std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default()).to_lowercase();
+            name = if told.contains("gradledaemon") { "Gradle" } else if told.contains("minecraft") { "Minecraft" } else { "Java" }.to_string();
+        }
         if name.is_empty() || skip(pid.as_u32()) || matches!(name.to_lowercase().as_str(), "system idle process" | "idle" | "system" | "registry" | "memory compression") {
             continue;
         }
@@ -345,6 +360,13 @@ mod tests {
         assert_eq!(spoken_use("Firefox", Some((3.2, 1_610_612_736))), "Firefox is using 1.5 gigabytes of memory and 3 percent of the processor, Sir.");
         assert_eq!(spoken_use("Firefox", Some((0.2, 314_572_800))), "Firefox is using 300 megabytes of memory and next to nothing of the processor, Sir.");
         assert_eq!(spoken_use("Firefox", None), "Firefox isn't running, Sir.");
+        // What runs his own program file again is his. (It waits: nobody reads what it lists.)
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap()).arg("--list").stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let mut system = System::new();
+        system.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new().with_exe(sysinfo::UpdateKind::OnlyIfNotSet));
+        let of_child = system.process(sysinfo::Pid::from_u32(child.id())).map(|p| program_of(&system, p).pid());
+        let _ = (child.kill(), child.wait());
+        assert_eq!(of_child, sysinfo::get_current_pid().ok());
         // A thread is no program, whatever it is called.
         let (tell, told) = std::sync::mpsc::channel::<()>();
         let thread = std::thread::Builder::new().name("Chrome_IOThread".into()).spawn(move || told.recv().ok()).unwrap();

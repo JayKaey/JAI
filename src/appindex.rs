@@ -164,6 +164,26 @@ fn closest(entries: &[AppEntry], query: &str) -> Option<AppEntry> {
     })
 }
 
+/// The one app or game with a telling word of that name, however the rest of it was heard
+/// ("pearly parable": The Stanley Parable). None when several have it.
+pub fn with_word(name: &str) -> Option<String> {
+    word_in(names().into_iter().chain(crate::kit_games::library().into_iter().map(|g| g.name)), name)
+}
+
+fn word_in(names: impl Iterator<Item = String>, name: &str) -> Option<String> {
+    let words = |name: &str| -> Vec<String> { name.to_lowercase().split(|c: char| !c.is_alphanumeric()).map(str::to_string).collect() };
+    let said: Vec<String> = words(name).into_iter().filter(|w| w.chars().count() >= 5).collect();
+    let mut fit: Vec<String> = names.filter(|name| words(name).iter().any(|w| said.contains(w))).collect();
+    fit.dedup_by_key(|name| words(name));
+    fit.pop().filter(|last| fit.iter().all(|name| words(name) == words(last)))
+}
+
+/// The game of the menu that he names (Linux: its entry says it is one).
+pub fn game(said: &str) -> Option<String> {
+    let index = INDEX.read().unwrap_or_else(|e| e.into_inner());
+    index.entries.iter().find(|e| e.about.iter().any(|about| about == "game") && crate::kit_games::clearly(said, &e.name)).map(|e| e.name.clone())
+}
+
 /// The one app whose menu entry says it is for `name` ("start Roblox" is Sober). None when
 /// several say so ("game").
 pub fn made_for(name: &str) -> Option<AppEntry> {
@@ -451,6 +471,9 @@ fn desktop_entry(path: &Path, text: &str) -> Option<AppEntry> {
         found.keys.extend(Path::new(program).file_name().and_then(|n| n.to_str()).map(normalize));
     }
     found.about = line("Keywords=").unwrap_or_default().split(';').map(normalize).filter(|w| w.len() >= 4).collect();
+    if line("Categories=").unwrap_or_default().split(';').any(|kind| kind == "Game") && !found.about.iter().any(|about| about == "game") {
+        found.about.push("game".into());
+    }
     Some(found)
 }
 
@@ -556,5 +579,10 @@ mod tests {
         assert!(!reply.to_lowercase().contains("opened"), "nothing was started: {reply}");
         assert_eq!(crate::apps::suggested(&reply), Some("Steam"));
         assert_eq!(crate::apps::suggested(&crate::apps::not_found("Teams", None)), None);
+        // One word of its name is enough where no other has it.
+        let all = || ["Among Us", "The Stanley Parable: Ultra Deluxe", "The Stanley Parable: Ultra Deluxe", "Photo Viewer", "Photo Editor"].into_iter().map(str::to_string);
+        assert_eq!(word_in(all(), "Pearly Parable").as_deref(), Some("The Stanley Parable: Ultra Deluxe"));
+        assert_eq!(word_in(all(), "photo album"), None, "two have it");
+        assert_eq!(word_in(all(), "us"), None, "a small word says nothing");
     }
 }

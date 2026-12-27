@@ -321,16 +321,13 @@ async fn close_all(targets: Vec<Open>, force: bool) -> Vec<String> {
     }
     let asked = targets.clone();
     let _ = tokio::task::spawn_blocking(move || {
-        for window in asked.iter().flat_map(|o| &o.windows) {
-            #[cfg(windows)]
-            {
-                if let Ok(hwnd) = window.parse::<isize>() {
-                    crate::win32::close_window(hwnd);
-                }
-            }
-            #[cfg(not(windows))]
-            let _ = crate::plasma::close(window);
+        let windows: Vec<String> = asked.into_iter().flat_map(|o| o.windows).collect();
+        #[cfg(windows)]
+        for hwnd in windows.iter().filter_map(|w| w.parse::<isize>().ok()) {
+            crate::win32::close_window(hwnd);
         }
+        #[cfg(not(windows))]
+        crate::plasma::close_each(&windows);
     })
     .await;
     let started = Instant::now();
@@ -391,6 +388,18 @@ fn lineage(sys: &sysinfo::System) -> std::collections::HashSet<sysinfo::Pid> {
     tree
 }
 
+/// The processes with an icon in the system tray (KDE; Windows does not tell).
+pub(crate) fn in_tray() -> Vec<u32> {
+    #[cfg(windows)]
+    return Vec::new();
+    #[cfg(not(windows))]
+    crate::kde::property::<Vec<String>>("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher", "RegisteredStatusNotifierItems")
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|item| crate::kde::call::<_, u32>("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionUnixProcessID", &(item.split('/').next().unwrap_or(item),)).ok())
+        .collect()
+}
+
 /// The programs running in the background (KDE: those in the system tray; Windows: Sir's own
 /// processes outside the system's folder that he or his login started), by name and processes,
 /// his own, the protected ones and `keep` never among them; and those Sir named to stay
@@ -403,11 +412,7 @@ fn background(keep: &[String], said: &[String]) -> (Vec<(String, Vec<u32>)>, Vec
     let tree = lineage(&sys);
     let me = sysinfo::get_current_pid().ok().and_then(|p| sys.process(p)).and_then(|p| p.user_id().cloned());
     #[cfg(not(windows))]
-    let tray: Vec<u32> = crate::kde::property::<Vec<String>>("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher", "RegisteredStatusNotifierItems")
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|item| crate::kde::call::<_, u32>("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionUnixProcessID", &(item.split('/').next().unwrap_or(item),)).ok())
-        .collect();
+    let tray = in_tray();
     let mut out: Vec<(String, Vec<u32>)> = Vec::new();
     let mut spared: Vec<(String, String)> = Vec::new();
     for (pid, p) in crate::diagnostics::programs(&sys) {

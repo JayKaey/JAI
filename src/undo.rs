@@ -58,6 +58,7 @@ pub fn has_way_back(tool: &str, args: &Value) -> bool {
         "take_dictation" => action == "start",
         "control_jai_lifecycle" => action == "mute_tts",
         "hud_board" => matches!(action, "close" | "close_board"),
+        crate::pc_settings::TOOL => action == "set",
         _ => false,
     }
 }

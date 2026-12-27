@@ -563,8 +563,8 @@ pub async fn open(name: &str, args: &[String]) -> Result<String, String> {
     }
     // Nothing by that name: the closest installed name is suggested, not started ("open teams" → Steam).
     let q = query.clone();
-    let closest = tokio::task::spawn_blocking(move || crate::appindex::nearest(&q)).await.ok().flatten();
-    Err(not_found(&label, closest.as_ref().map(|e| e.name.as_str())))
+    let closest = tokio::task::spawn_blocking(move || crate::appindex::nearest(&q).map(|e| e.name).or_else(|| crate::appindex::with_word(&q))).await.ok().flatten();
+    Err(not_found(&label, closest.as_deref()))
 }
 
 /// Starts a program and says so. Where Plasma lists the windows he looks for its own first: only
@@ -1216,7 +1216,7 @@ async fn processes_of(name: &str, measured: bool) -> Option<(f32, u64)> {
     let is_game = |pid: &Pid| crate::vram_guard::game_title(&std::fs::read_link(format!("/proc/{pid}/exe")).unwrap_or_default().to_string_lossy(), "java", &[]).is_some();
     tokio::task::spawn_blocking(move || {
         let mut sys = System::new();
-        let kind = if measured { ProcessRefreshKind::new().with_cpu().with_memory() } else { ProcessRefreshKind::new() };
+        let kind = if measured { ProcessRefreshKind::new().with_cpu().with_memory().with_exe(sysinfo::UpdateKind::OnlyIfNotSet) } else { ProcessRefreshKind::new() };
         sys.refresh_processes_specifics(ProcessesToUpdate::All, kind);
         if measured {
             std::thread::sleep(Duration::from_millis(500));
@@ -1225,7 +1225,7 @@ async fn processes_of(name: &str, measured: bool) -> Option<(f32, u64)> {
         let (own, me) = (own_process_tree(&sys), sysinfo::get_current_pid().ok());
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f32;
         let its = crate::diagnostics::programs(&sys).filter(|(pid, process)| {
-            let stem = proc_stem(process.name());
+            let stem = proc_stem(crate::diagnostics::program_of(&sys, process).name());
             if himself || own.contains(pid) {
                 return himself && (Some(**pid) == me || process.parent() == me && matches!(stem.as_str(), "llama-server" | "cloudflared"));
             }
@@ -1241,13 +1241,47 @@ async fn processes_of(name: &str, measured: bool) -> Option<(f32, u64)> {
 /// The name that stands for the program Sir closed last (`screen_time::last_closed`).
 pub const LAST_CLOSED: &str = "last closed program";
 
-/// Closes an application: graceful first, then (if `force`) terminate survivors.
-pub async fn close(name: &str, force: bool) -> Result<String, String> {
+/// What he says of a program that still shows a window after it was asked to close: it may hold
+/// work of Sir's that is not saved, so only his yes ends it.
+pub(crate) const BY_FORCE: &str = " is still open, Sir. It may be asking whether to save. Shall I end it by force?";
+
+/// The processes that show a window now.
+fn showing() -> HashSet<u32> {
+    #[cfg(windows)]
+    let windows = crate::win32::app_windows().into_iter();
+    #[cfg(not(windows))]
+    let windows = crate::plasma::windows().into_iter().filter(|w| !w.is(crate::plasma::state::SKIP_TASKBAR));
+    windows.map(|w| w.pid).collect()
+}
+
+/// How many milliseconds a program may live on without a window: one that only hides in the tray is
+/// ended soon, one that is still busy (a browser keeps its tabs as it ends) is let finish.
+fn finishes_in(pids: &[Pid]) -> u64 {
+    // (Windows does not tell whose icons its tray holds.)
+    let hides = cfg!(windows) || crate::close_apps::in_tray().iter().any(|icon| pids.iter().any(|pid| pid.as_u32() == *icon));
+    match (hides, cfg!(windows)) {
+        (true, false) => 2500,
+        (true, true) => 6000,
+        _ => 10_000,
+    }
+}
+
+/// Closes an application: its windows are asked to. What only hides itself then is ended too (if
+/// `force`), and what still shows a window if he said so (`kill`).
+pub async fn close(name: &str, force: bool, kill: bool) -> Result<String, String> {
     let query = normalize(name);
     if query.is_empty() {
         return Err("No application name was given.".into());
     }
-    let display = display_name(name);
+    let mut display = display_name(name);
+    // ("The game", or its name: Minecraft runs as Java, Roblox as "Main".)
+    let unnamed = matches!(query.as_str(), "game" | "the game" | "this game" | "my game" | "spiel" | "das spiel" | "dieses spiel");
+    let game = crate::vram_guard::game_now().map(|(title, _)| title).filter(|title| unnamed || crate::kit_games::clearly(&query, title));
+    match &game {
+        Some(title) => display = crate::kit_games::plain(title),
+        None if unnamed => return Err("I don't see a game running, Sir.".into()),
+        None => {}
+    }
     #[cfg(windows)]
     let spec = find_spec(&query);
 
@@ -1273,7 +1307,8 @@ pub async fn close(name: &str, force: bool) -> Result<String, String> {
         return Err(format!("{display} is a protected system process; I will not terminate it."));
     }
 
-    let wanted_clone = wanted.clone();
+    let (wanted_clone, title) = (wanted.clone(), game.clone());
+    let game = game.is_some();
     let targets = tokio::task::spawn_blocking(move || {
         let mut sys = System::new();
         sys.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
@@ -1283,6 +1318,9 @@ pub async fn close(name: &str, force: bool) -> Result<String, String> {
             .map(|(pid, p)| (*pid, proc_stem(p.name())))
             .filter(|(pid, stem)| !protected_tree.contains(pid) && !PROTECTED.contains(&stem.as_str()) && !stem.contains("crashpad"))
             .collect();
+        if title.is_some() {
+            return candidates.into_iter().map(|(pid, _)| pid).filter(|pid| crate::vram_guard::game_of_process(pid.as_u32()) == title).collect();
+        }
         let exact: Vec<Pid> = candidates
             .iter()
             .filter(|(_, stem)| wanted_clone.iter().any(|w| stem == w))
@@ -1320,43 +1358,51 @@ pub async fn close(name: &str, force: bool) -> Result<String, String> {
     {
         let t = targets.clone();
         let _ = tokio::task::spawn_blocking(move || {
-            // The windows are asked as their close button would (a save dialog may open); what has none gets SIGTERM.
-            let windows = crate::plasma::windows();
+            // The windows are asked as their close button would (a save dialog may open), and nothing
+            // more: a browser's page that asks lives in a process without one. What has none gets SIGTERM.
+            let windows = crate::plasma::windows().into_iter().filter(|w| t.iter().any(|pid| w.pid == pid.as_u32()) && !w.is(crate::plasma::state::SKIP_TASKBAR));
+            let windows: Vec<String> = windows.map(|w| w.uuid).collect();
+            if game || !windows.is_empty() {
+                return crate::plasma::close_each(&windows);
+            }
             let mut sys = System::new();
             sys.refresh_processes_specifics(ProcessesToUpdate::Some(&t), ProcessRefreshKind::new());
-            for pid in &t {
-                let mine: Vec<_> = windows.iter().filter(|w| w.pid == pid.as_u32() && !w.is(crate::plasma::state::SKIP_TASKBAR)).collect();
-                if !mine.is_empty() {
-                    mine.iter().for_each(|w| drop(crate::plasma::close(&w.uuid)));
-                } else if let Some(p) = sys.process(*pid) {
-                    let _ = p.kill_with(sysinfo::Signal::Term);
-                }
+            for p in t.iter().filter_map(|pid| sys.process(*pid)) {
+                let _ = p.kill_with(sysinfo::Signal::Term);
             }
         })
         .await;
     }
 
-    // 2) Wait up to 2.5 s, then terminate survivors (many apps just hide to the tray).
+    // 2) Wait for them: 2.5 s for what only hides itself in the tray, longer for what still shows a
+    // window, and longest for what is ending without one and for a game, which saves its world first.
     let started = Instant::now();
-    let survivors = loop {
+    let (survivors, shows) = loop {
         tokio::time::sleep(Duration::from_millis(250)).await;
         let t = targets.clone();
-        let alive: Vec<Pid> = tokio::task::spawn_blocking(move || {
+        let (alive, shows, patience): (Vec<Pid>, bool, u64) = tokio::task::spawn_blocking(move || {
             let mut sys = System::new();
             sys.refresh_processes_specifics(ProcessesToUpdate::Some(&t), ProcessRefreshKind::new());
-            t.into_iter().filter(|pid| sys.process(*pid).is_some()).collect()
+            let alive: Vec<Pid> = t.into_iter().filter(|pid| sys.process(*pid).is_some()).collect();
+            let windows = showing();
+            let shows = alive.iter().any(|pid| windows.contains(&pid.as_u32()));
+            let patience = if kill { 2500 } else if game { 10_000 } else if shows { 4000 } else { finishes_in(&alive) };
+            (alive, shows, patience)
         })
         .await
         .unwrap_or_default();
-        if alive.is_empty() || started.elapsed() > Duration::from_millis(2500) {
-            break alive;
+        if alive.is_empty() || started.elapsed() > Duration::from_millis(patience) {
+            break (alive, shows);
         }
     };
 
     if survivors.is_empty() {
         return Ok(format!("Closed {display}."));
     }
-    if !force {
+    if (shows || game) && !kill {
+        return Ok(format!("{display}{BY_FORCE}"));
+    }
+    if !force && !kill {
         return Ok(format!(
             "Asked {display} to close; {} process(es) are still running (it may have minimised to the tray).",
             survivors.len()
@@ -1475,7 +1521,7 @@ mod tests {
     #[test]
     fn protected_processes_are_refused() {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        let err = rt.block_on(close("llama-server", true)).unwrap_err();
+        let err = rt.block_on(close("llama-server", true, true)).unwrap_err();
         assert!(err.contains("protected"));
     }
 }

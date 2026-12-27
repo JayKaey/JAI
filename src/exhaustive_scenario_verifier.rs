@@ -202,7 +202,7 @@ pub const CASES: &[Case] = &[
     c("volume", 1, "What's Discord at?", "control_audio_mixer", r#"{"action": "get_app", "app": "discord"}"#),
     c("volume", 1, "Which audio device am I using?", "control_audio_mixer", r#"{"action": "device"}"#),
     c("volume", 1, "List my audio devices.", "control_audio_mixer", r#"{"action": "devices"}"#),
-    c("volume", 1, "Is a game running?", "control_audio_mixer", r#"{"action": "get_app", "app": "game"}"#),
+    c("volume", 1, "Is a game running?", "games", r#"{"action": "playtime", "span": "session"}"#),
     c("volume", 1, "Why is it so quiet?", "control_audio_mixer", r#"{"action": "list"}"#),
     c("volume", 2, "Mach den Ton nicht so laut.", "control_audio_mixer", r#"{"action": "change_app", "app": "it", "delta": -10}"#),
     c("volume", 1, "Switch to my speakers.", "control_audio_mixer", r#"{"action": "switch_device"}"#),

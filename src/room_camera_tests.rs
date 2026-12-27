@@ -87,6 +87,10 @@ fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and
         ("What am I doing?", "look", ""),
         ("Was mache ich gerade?", "look", ""),
         ("What am I wearing?", "look", ""),
+        ("Am I wearing glasses?", "look", ""),
+        ("Am I smiling?", "look", ""),
+        ("Do I look tired today?", "look", ""),
+        ("Trage ich eine Mütze?", "look", ""),
         ("How do I look?", "look", ""),
         ("Am I alone?", "people", ""),
         ("Is anyone behind me?", "people", ""),
@@ -155,6 +159,9 @@ fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and
         ("Do you see my hand?", "hand", ""),
         ("Can you see my hands?", "hand", ""),
         ("Jay, how well do you see my hand?", "hand", ""),
+        ("Why are you not detecting my hands?", "hand", ""),
+        ("JAI, you don't see my hands.", "hand", ""),
+        ("Warum erkennst du meine Hände nicht?", "hand", ""),
         ("Why don't you see my hand?", "hand", ""),
         ("Why don't my gestures work?", "hand", ""),
         ("The hand control isn't working", "hand", ""),
@@ -1042,7 +1049,7 @@ fn room_camera_departure_requires_clear_valid_views_and_fresh_headset_state() {
 fn hand(up: [bool; 5]) -> Hand {
     let mut points = [pos2(500., 300.); 21];
     points[9] = pos2(500., 220.);
-    Hand { points, up, gap: 1., second: 1., facing: true, ..Hand::default() }
+    Hand { points, scale: 80. / hands::PALM, up, gap: 1., second: 1., facing: true, ..Hand::default() }
 }
 
 fn view(marks: Vec<Mark>, reading: Reading) -> Preview {
@@ -1060,6 +1067,7 @@ fn view(marks: Vec<Mark>, reading: Reading) -> Preview {
         always: true,
         hands_off: false,
         plays_on: false,
+        in_games: false,
         doing: None,
         news: Vec::new(),
     }
@@ -1067,6 +1075,67 @@ fn view(marks: Vec<Mark>, reading: Reading) -> Preview {
 
 fn desk_item(class: &'static str, x: f32, size: f32) -> Mark {
     Mark { class, label: class.into(), rect: Rect::from_center_size(pos2(x, 0.5), vec2(size, size)), id: 8, score: 0.81, hits: 2 }
+}
+
+/// 2026-12-27: beside Minecraft his hands had no say, and "deactivate game mode" was no order.
+#[test]
+fn his_hands_are_let_into_his_games_by_word() {
+    let asks = |said: &str| crate::phrasings::route(&crate::wake::canon(said)).filter(|(tool, _)| *tool == TOOL).map(|(_, args)| args);
+    for (said, on) in [
+        ("Jay, deactivate game mode.", true),
+        ("Turn off game mode", true),
+        ("Game mode off", true),
+        ("Schalte den Spielmodus aus", true),
+        ("Turn on hand control in games.", true),
+        ("Let my hands steer in games too", true),
+        ("Handsteuerung auch im Spiel", true),
+        ("I want to use my hands in Minecraft", true),
+        ("Control games with my hands", true),
+        ("Hand control in games off", false),
+        ("Activate game mode", false),
+        ("Turn off hand control in games", false),
+        ("Don't read my hands while I'm gaming", false),
+        ("Stop reading my hands while I play", false),
+        ("I don't want to use my hands in games", false),
+        ("Disable hand control for games", false),
+        ("Switch off gestures while a game is running", false),
+        ("Keep my hands out of games", false),
+        ("Allow gestures in games", true),
+        ("Gestures on while gaming", true),
+        ("Let me control Minecraft with my hands", true),
+        ("Ich will meine Hände im Spiel benutzen", true),
+    ] {
+        assert_eq!(asks(said), Some(json!({"action": "gestures", "in_games": on})), "{said}");
+    }
+    for said in ["Is game mode on?", "My PC is in game mode", "What is game mode?", "Turn on game mode in Windows", "gaming mode"] {
+        assert!(asks(said).is_none_or(|args| args["in_games"].is_null()), "{said}");
+    }
+    // What he asks, and what he complains of, switches nothing.
+    // (A bare "no hand control in games" arrives without its "no": he tells how it stands, and asks.)
+    for said in [
+        "Can you see my hands in the game?", "Do you see my hands while I'm playing?", "You don't see my hands in game", "My gestures don't work in games", "Why don't you detect my hands while I play?", "Do my hands work in games?",
+        "Can I use my hands in games?", "Is hand control on in games?", "No hand control in games", "Do you see my hands in Minecraft?", "Funktioniert die Handsteuerung in Spielen?",
+        "Funktioniert die Handsteuerung auch im Spiel?", "Do my hands work in games too?", "Is hand control off in games?", "Ist die Handsteuerung im Spiel aus?", "Don't my gestures work in games?", "Can I control games with my hands?", "No gestures in games",
+    ] {
+        assert_eq!(asks(said), Some(json!({"action": "hand", "games": true})), "{said}");
+    }
+    for said in ["Do you detect my hands?", "Are you tracking my hand?", "Do my gestures work?", "My hands don't work", "Is hand control on?", "Are my hands being tracked?", "Erkennst du meine Hände?", "Werden meine Hände erkannt?", "Why are my hands not detected?", "My hands aren't detected", "My hand isn't being tracked", "The camera doesn't see my hand", "Warum funktionieren meine Hände nicht?"] {
+        assert_eq!(asks(said), Some(json!({"action": "hand"})), "{said}");
+    }
+    // His own hands, and the game's.
+    for said in ["Why do my hands hurt after work?", "Why are my hands so cold at work?", "Will this paint come off my hands?", "Do I need to put cream on my hands?", "Why can't I see my hand in Minecraft?", "I can't find my hand cream"] {
+        assert!(asks(said).is_none(), "{said}");
+    }
+    for said in ["Is there a list of gestures?", "Are there any gestures?", "What gestures do you know?", "Do you know any gestures?"] {
+        assert_eq!(asks(said), Some(json!({"action": "gesture_list"})), "{said}");
+    }
+    assert!(asks("Do you see what's in my hand?").is_some_and(|args| args["action"] == "holding"));
+    for said in ["Start detecting my hands", "Read my hands", "Jay, track my hands"] {
+        assert_eq!(asks(said), Some(json!({"action": "gestures", "on": true})), "{said}");
+    }
+    // His own question leads there with a yes.
+    let offer = crate::intents::offered_action("Minecraft is in front, Sir, and there your hands have no say. Shall I turn on hand control in games?");
+    assert_eq!(offer, Some((TOOL, json!({"action": "gestures", "in_games": true}))));
 }
 
 #[test]
@@ -1328,7 +1397,7 @@ pub(crate) fn seen_in(models: &Path, picture: &Path) -> Preview {
     let seen = Preview { views: [None, Some(view)], guests: scene.guests, mode: "Watching you".into(), ..self::view(Vec::new(), scene.reading) };
     // (What he would ask his picture model about, and what the detector finds in it.)
     let v = seen.views[FRONT].as_ref().unwrap();
-    let hand = v.hands.iter().filter(|h| shown(h, v.look.size)).max_by(|a, b| a.size().total_cmp(&b.size())).map(about);
+    let hand = v.hands.iter().filter(|h| shown(h, v.look.size)).max_by(|a, b| a.long().total_cmp(&b.long())).map(about);
     let part = hand.or_else(|| v.look.people.first().map(|p| p.rect.expand2(p.rect.size() * 0.15))).unwrap_or(whole).intersect(whole);
     println!("{}: fingers {fingers:?}; {} {:.0} {:.0} {:.0} {:.0}, {:?}. {}", picture.file_stem().unwrap().to_string_lossy(), if hand.is_some() { "hand" } else { "person" }, part.left(), part.top(), part.width(), part.height(), held(&things, part, hand.is_some()).map(|t| (t.name, t.score)), describe(&seen));
     seen

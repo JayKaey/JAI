@@ -116,7 +116,7 @@ impl Fingers {
     fn look(&mut self) -> ort::Result<Duration> {
         let session = self.session.clone();
         let desk = session.desk();
-        let game = crate::vram_guard::game_now().is_some();
+        let game = super::he_plays();
         // (A hand he holds up for a question means nothing else.)
         if !session.hands_steer() || session.asked.load(Ordering::Acquire) {
             self.aside();
@@ -316,6 +316,10 @@ struct Tally {
     /// How far the palm went from one look to the next, in lengths of the hand, and from where.
     ways: Vec<f32>,
     palm: Option<Pos2>,
+    /// Where it was before it last went farther than all of its length at once, and in which look
+    /// that was. How often it was back there right after: what was read was no hand.
+    leapt: Option<(Pos2, u32)>,
+    back: u32,
     /// How often he read which sign. The last: none.
     signs: [u32; Sign::ALL.len() + 1],
     face: Option<Rect>,
@@ -329,7 +333,7 @@ impl Default for Tally {
     fn default() -> Self {
         Self {
             looks: 0, seen: 0, until: 0, others: 0, lost: 0, here: false, long: 0, most: 0, late: 0, took: 0., behind: 0., where_: Rect::NOTHING,
-            sizes: Vec::new(), ways: Vec::new(), palm: None, signs: Default::default(), face: None, did: Vec::new(), does: None,
+            sizes: Vec::new(), ways: Vec::new(), palm: None, leapt: None, back: 0, signs: Default::default(), face: None, did: Vec::new(), does: None,
         }
     }
 }
@@ -357,8 +361,19 @@ impl Tally {
         if let Some(hand) = hand {
             self.seen += 1;
             self.until = self.looks;
-            self.sizes.push(hand.size());
-            self.ways.extend(before.map(|before| hand.palm().distance(before) / hand.size().max(1.)));
+            let was = self.sizes.last().copied().unwrap_or(0.);
+            self.sizes.push(hand.long());
+            if let Some(before) = before {
+                let way = hand.palm().distance(before) / hand.long();
+                self.ways.push(way);
+                if way > 1. {
+                    let back = self.leapt.take().is_some_and(|(from, look)| self.looks - look <= 3 && hand.palm().distance(from) < hand.long());
+                    self.back += u32::from(back);
+                    self.leapt = (!back).then_some((before, self.looks));
+                    let (from, to, size, sure, sign) = (before, hand.palm(), hand.long(), hand.sure, surest(&hand.says));
+                    tracing::debug!("[camera] The hand leaps {way:.1} of its length in {gone} ms, look {}: {from:.0?} to {to:.0?}, {was:.0} to {size:.0} large, {sign:?}, sure {sure:.2}, back {back}", self.looks);
+                }
+            }
             self.signs[surest(&hand.says).map_or(Sign::ALL.len(), |sign| sign as usize)] += 1;
             self.where_.extend_with((hand.palm().to_vec2() / size).to_pos2());
         }
@@ -407,9 +422,9 @@ impl Tally {
         let did: String = t.did.iter().map(|(deed, times, looks)| format!("; {deed} {times} times{}", lasted(*looks))).collect();
         let ahead = super::foresees().map_or(String::new(), |(looks, off)| format!("; foreseen {off:.2?} cm off after {looks} looks (he, he at first, nothing foreseen)"));
         tracing::info!(
-            "[camera] In numbers: {:.1} s, {} pictures ({:.0} a second, the longest wait {} ms, {} over 80), the hand in {:.0} of 100 (in {:.0} others alone), lost {} times; a look {:.0} ms, {:.0} ms behind the picture; the palm at {:.2} to {:.2} across and {:.2} to {:.2} down, {:.0} to {:.0} points large, mostly {:.0}; it goes {:.3}, {:.3} and {:.2} of its length a picture (in 25, 50 and 90 of 100), {} times more than all of it; signs of 100: {}; {face}",
+            "[camera] In numbers: {:.1} s, {} pictures ({:.0} a second, the longest wait {} ms, {} over 80), the hand in {:.0} of 100 (in {:.0} others alone), lost {} times; a look {:.0} ms, {:.0} ms behind the picture; the palm at {:.2} to {:.2} across and {:.2} to {:.2} down, {:.0} to {:.0} points large, mostly {:.0}; it goes {:.3}, {:.3} and {:.2} of its length a picture (in 25, 50 and 90 of 100), {} times more than all of it, {} times back again; signs of 100: {}; {face}",
             t.long as f32 / 1000., t.looks, rate, t.most, t.late, share, 100. * t.others as f32 / n, t.lost, t.took / n, t.behind / n,
-            t.where_.min.x, t.where_.max.x, t.where_.min.y, t.where_.max.y, sizes[0], sizes[2], sizes[1], ways[0], ways[1], ways[2], t.ways.iter().filter(|way| **way > 1.).count(), signs.join(", ") + &did + &ahead
+            t.where_.min.x, t.where_.max.x, t.where_.min.y, t.where_.max.y, sizes[0], sizes[2], sizes[1], ways[0], ways[1], ways[2], t.ways.iter().filter(|way| **way > 1.).count(), t.back, signs.join(", ") + &did + &ahead
         );
     }
 }

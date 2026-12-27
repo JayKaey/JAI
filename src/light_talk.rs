@@ -128,7 +128,19 @@ pub fn command(s: &str) -> Option<Value> {
         let kind = if what.contains("fact") || what == "fakt" { "fact" } else if what.starts_with('r') { "riddle" } else { "joke" };
         return Some(json!({ "kind": kind }));
     }
-    guess(s).map(|guess| json!({"kind": "answer", "guess": guess}))
+    guess(s).map(|guess| json!({"kind": "answer", "guess": guess})).or_else(|| counts(s).map(|(from, to)| json!({ "kind": "count", "from": from, "to": to })))
+}
+
+/// "Count to ten", "count down from five", "zähl bis drei": from where to where.
+fn counts(s: &str) -> Option<(i64, i64)> {
+    static COUNT: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:(?:can|could) you )?count (?:down )?from (?P<a>\S+)(?: (?:down |up )?to (?P<b>\S+))?(?: for me)?$|^(?:(?:can|could) you )?count (?:up )?to (?P<c>\S+)(?: for me)?$|^zähle? (?:von (?P<d>\S+) )?bis (?P<e>\S+)$|^zähle? von (?P<f>\S+) (?:runter|herunter|rückwärts)$")
+    });
+    let c = COUNT.captures(s)?;
+    let number = |names: [&str; 3]| names.iter().find_map(|n| c.name(n)).map(|n| crate::later::span_secs(&format!("{} seconds", n.as_str())));
+    let from = number(["a", "d", "f"]).unwrap_or(Some(1))?;
+    let to = number(["b", "c", "e"]).unwrap_or(Some(1))?;
+    (from != to).then_some((from, to))
 }
 
 /// What he told last, a joke, a fact or a riddle, and when.
@@ -291,6 +303,13 @@ pub fn run(args: &Value) -> Result<String, String> {
                 _ => "I'm afraid not, Sir.".to_string(),
             }
         }
+        "count" => {
+            let (from, to) = (args["from"].as_i64().unwrap_or(1), args["to"].as_i64().unwrap_or(10));
+            let step = (to - from).signum();
+            let all = |n: i64| (0..n).map(|i| (from + i * step).to_string()).collect::<Vec<_>>().join(", ");
+            // (Nobody listens to a hundred of them.)
+            if (to - from).abs() < 30 { format!("{}.", all((to - from).abs() + 1)) } else { format!("{}, and so on to {to}, Sir.", all(5)) }
+        }
         _ => JOKES[next("joke", JOKES.len())].to_string(),
     };
     Ok(crate::kit::say(&line, &line))
@@ -342,6 +361,12 @@ mod tests {
         for other in ["Tell me a joke about cats", "What is a joke", "Tell me a fact about Berlin", "That was a joke", "Tell me something about Rome"] {
             assert_eq!(order(other), None, "{other}");
         }
+        for (said, from, to) in [("Count to ten", 1, 10), ("Can you count down from five?", 5, 1), ("count from three to seven", 3, 7), ("Zähl bis drei", 1, 3)] {
+            assert_eq!(order(said), Some(json!({ "kind": "count", "from": from, "to": to })), "{said}");
+        }
+        assert_eq!(order("Count the words in this"), None);
+        assert!(run(&json!({ "kind": "count", "from": 3, "to": 1 })).unwrap().contains("3, 2, 1."));
+        assert!(run(&json!({ "kind": "count", "from": 1, "to": 100 })).unwrap().contains("1, 2, 3, 4, 5, and so on to 100, Sir."));
         for of in [JOKES.len(), FACTS.len(), RIDDLES.len()] {
             assert_eq!((0..of).map(|told| place(told, of)).collect::<HashSet<_>>().len(), of, "every one once");
         }

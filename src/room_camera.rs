@@ -179,6 +179,25 @@ pub struct Setup {
     pub hands_off: bool,
     /// A video plays on when Sir walks out of the room.
     pub plays_on: bool,
+    /// His hands steer while he plays, too.
+    pub in_games: bool,
+}
+
+/// Whether Sir plays: a game runs, and it is in front. (One that only stands open behind the
+/// others leaves his hands to him, 2026-12-27.)
+pub(crate) fn he_plays() -> bool {
+    static PLAYS: AtomicBool = AtomicBool::new(false);
+    let plays = crate::vram_guard::game_now().is_some() && crate::hud_feel::plays_in_front();
+    if PLAYS.swap(plays, Ordering::AcqRel) != plays && watching() {
+        tracing::info!("[camera] {}", if plays { "A game is in front" } else { "No game is in front any more" });
+    }
+    plays
+}
+
+/// The game that keeps Sir's hands from steering right now.
+pub(crate) fn kept_out() -> Option<String> {
+    session().filter(|s| !s.hands_off.load(Ordering::Acquire) && !s.hands_steer())?;
+    crate::vram_guard::game_now().filter(|_| he_plays()).map(|(game, _)| game)
 }
 
 impl Setup {
@@ -198,7 +217,7 @@ impl Setup {
 
     pub fn save(&self, vault: &Vault) -> Result<(), String> {
         // (Without a camera, what he said about his hands and his videos stays.)
-        if self.tapo.is_none() && self.usb.is_none() && !self.hands_off && !self.plays_on {
+        if self.tapo.is_none() && self.usb.is_none() && !self.hands_off && !self.plays_on && !self.in_games {
             vault.clear_secret(TOOL, TOKEN);
             return Ok(());
         }
@@ -216,6 +235,7 @@ pub fn set(vault: &Vault, change: impl FnOnce(&mut Setup)) -> Result<(), String>
     if let Some(session) = session() {
         session.hands_off.store(setup.hands_off, Ordering::Release);
         session.plays_on.store(setup.plays_on, Ordering::Release);
+        session.in_games.store(setup.in_games, Ordering::Release);
         session.always.store(setup.always, Ordering::Release);
     }
     #[cfg(target_os = "linux")]
@@ -547,6 +567,7 @@ struct Session {
     always: AtomicBool,
     hands_off: AtomicBool,
     plays_on: AtomicBool,
+    in_games: AtomicBool,
     /// Sir says that he sits upright now: the next look goes by that.
     upright: AtomicBool,
     /// The next picture of the webcam is wanted: only then it is decoded.
@@ -592,9 +613,10 @@ impl Session {
         if self.enabled[FRONT] { FRONT } else { ROOM }
     }
 
-    /// Whether his hands have a say: beside a game they have none.
+    /// Whether his hands have a say: while he plays they have none, unless he wants it. (A hand
+    /// that steers goes on, though it brings the game's own window to the front.)
     fn hands_steer(&self) -> bool {
-        crate::vram_guard::game_now().is_none() && !game::playing() && (remote::teaching() || !self.hands_off.load(Ordering::Acquire))
+        (self.in_games.load(Ordering::Acquire) || self.follows.load(Ordering::Acquire) || !he_plays()) && !game::playing() && (remote::teaching() || !self.hands_off.load(Ordering::Acquire))
     }
 
     fn is_shown(&self) -> bool {
@@ -788,6 +810,7 @@ fn start(tools: &ToolContext, rt: &Handle, always: bool) -> Result<Arc<Session>,
         always: AtomicBool::new(always),
         hands_off: AtomicBool::new(setup.hands_off),
         plays_on: AtomicBool::new(setup.plays_on),
+        in_games: AtomicBool::new(setup.in_games),
         upright: AtomicBool::new(false),
         wanted: AtomicBool::new(false),
         follows: AtomicBool::new(false),
@@ -874,6 +897,7 @@ pub struct Preview {
     pub always: bool,
     pub hands_off: bool,
     pub plays_on: bool,
+    pub in_games: bool,
     pub doing: Option<Doing>,
     pub news: Vec<News>,
     /// The photo to come, and the camera that takes it.
@@ -934,6 +958,7 @@ pub fn preview() -> Option<Preview> {
         always: live.always.load(Ordering::Acquire),
         hands_off: live.hands_off.load(Ordering::Acquire),
         plays_on: live.plays_on.load(Ordering::Acquire),
+        in_games: live.in_games.load(Ordering::Acquire),
         doing: data.doing.clone(),
         news: data.news.iter().cloned().collect(),
         photo: data.photo.map(|at| (live.desk(), at)),
@@ -1085,7 +1110,7 @@ fn agreed(counts: &[usize]) -> Option<usize> {
 
 /// A hand that is held up to be read: upright enough, above the desk.
 fn shown(hand: &Hand, size: eframe::egui::Vec2) -> bool {
-    hand.points[9].y < hand.points[0].y + hand.size() * 0.5 && hand.palm().y < size.y * 0.97
+    hand.points[9].y < hand.points[0].y + hand.long() * 0.5 && hand.palm().y < size.y * 0.97
 }
 
 async fn fingers(session: &Session) -> Result<String, String> {
@@ -1116,11 +1141,18 @@ async fn fingers(session: &Session) -> Result<String, String> {
 }
 
 /// "Do you see my hand?", "why do my gestures not work?": what stands in the way of it, or how
-/// well he sees it.
-async fn hand() -> String {
+/// well he sees it (`games`: he asks about his games).
+async fn hand(games: bool) -> String {
     let Some(session) = session() else { return "I'm not watching, Sir. Shall I start watching?".into() };
-    if crate::vram_guard::game_now().is_some() {
-        return "I read no hands beside a game, Sir.".into();
+    if let Some(game) = kept_out() {
+        return format!("{game} is in front, Sir, and there your hands have no say. Shall I turn on hand control in games?");
+    }
+    if games && !session.in_games.load(Ordering::Acquire) {
+        return "While a game is in front, your hands have no say, Sir. Shall I turn on hand control in games?".into();
+    }
+    // (A look for a question would take the PC out of the hand that steers it.)
+    if session.follows.load(Ordering::Acquire) {
+        return "Your hand steers the PC right now, Sir.".into();
     }
     if session.hands_off.load(Ordering::Acquire) {
         return "Hand control is off, Sir. Shall I turn on hand control?".into();
@@ -1133,14 +1165,14 @@ async fn hand() -> String {
         .iter()
         .map(|sample| {
             let look = &sample.scene.look;
-            let hand = look.hands.iter().max_by(|a, b| a.size().total_cmp(&b.size()))?;
-            let middle = Rect::from_min_size(Pos2::ZERO, look.size).shrink(hand.size());
-            Some((hand.size() / look.size.x, !middle.contains(hand.palm())))
+            let hand = look.hands.iter().max_by(|a, b| a.long().total_cmp(&b.long()))?;
+            let middle = Rect::from_min_size(Pos2::ZERO, look.size).shrink(hand.long());
+            Some((hand.long() / look.size.x, !middle.contains(hand.palm())))
         })
         .collect();
     let (dark, someone) = (looks.iter().any(|s| s.scene.look.dark), looks.iter().any(|s| !s.scene.look.people.is_empty()));
     let lately = lock(&steer::LATELY).filter(|(at, ..)| at.elapsed() < Duration::from_secs(900));
-    let line = sight(&seen, someone, dark, lately.map(|(_, had, rate, look)| (had, rate, look)));
+    let line = sight(&seen, someone, dark, lately.map(|(_, had, rate, look)| (had, rate, look))) + if games { " Your hands steer while you play, too." } else { "" };
     // (The rings: five on the main screen, four on each other one.)
     let all = 1 + 4 * crate::monitors::recent().len();
     match screens_known() {
@@ -1183,7 +1215,7 @@ fn sight(seen: &[Option<(f32, bool)>], someone: bool, dark: bool, lately: Option
 
 /// The part of the picture about a hand: what it holds reaches out of it on every side.
 fn about(hand: &Hand) -> Rect {
-    Rect::from_center_size(hand.palm(), eframe::egui::Vec2::splat(hand.size() * 5.5))
+    Rect::from_center_size(hand.palm(), eframe::egui::Vec2::splat(hand.long() * 5.5))
 }
 
 /// What he may ask again with an "And now?".
@@ -1210,7 +1242,7 @@ async fn holding(session: &Session, tools: &ToolContext, text: bool) -> Result<S
     let mut best: Option<(Sample, Option<Rect>)> = None;
     for side in session.sides() {
         let mut looks = session.look(side, Want { names: false, hands: Hands::All }, 3, true, Duration::from_millis(2500)).await;
-        let hand = |s: &Sample| s.scene.look.hands.iter().filter(|h| shown(h, s.scene.look.size)).max_by(|a, b| a.size().total_cmp(&b.size())).map(about);
+        let hand = |s: &Sample| s.scene.look.hands.iter().filter(|h| shown(h, s.scene.look.size)).max_by(|a, b| a.long().total_cmp(&b.long())).map(about);
         let Some(last) = looks.pop() else { continue };
         let part = hand(&last);
         if part.is_some() || best.is_none() {
@@ -1489,12 +1521,12 @@ pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
                 open();
                 return Ok("Here is what I see.".into());
             }
-            return Ok(match (already, Setup::load(vault).usb.is_some() && !shared()) {
-                (true, _) => "I'm watching already.",
-                (_, false) => "I'm watching.",
-                _ => "I'm watching. Shall I share your camera with Discord as well?",
-            }
-            .into());
+            return Ok(match (kept_out(), already, Setup::load(vault).usb.is_some() && !shared()) {
+                (Some(game), ..) => format!("I'm watching. Your hands have no say while {game} is in front."),
+                (_, true, _) => "I'm watching already.".into(),
+                (.., false) => "I'm watching.".into(),
+                _ => "I'm watching. Shall I share your camera with Discord as well?".into(),
+            });
         }
         "preview" => {
             choose_webcam(tools).await?;
@@ -1514,10 +1546,16 @@ pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
             return Ok(if trouble.is_empty() { "Yes, I'm watching.".into() } else { format!("I'm trying to. {}.", trouble.join(". ").trim_end_matches('.')) });
         }
         "gestures" => {
+            if let Some(on) = args["in_games"].as_bool() {
+                set(vault, |setup| (setup.in_games, setup.hands_off) = (on, setup.hands_off && !on))?;
+                return Ok(if on { "Your hands steer while you play, too." } else { "While a game is in front, your hands have no say." }.into());
+            }
             let on = args["on"].as_bool().unwrap_or(true);
             set(vault, |setup| setup.hands_off = !on)?;
             return Ok(if !on {
                 "Your hands no longer steer the PC.".into()
+            } else if let Some(game) = kept_out() {
+                format!("Hand control is on. {game} is in front, and there your hands have no say.")
             } else if watching() {
                 format!("Your hands steer the PC once you {}.", begins())
             } else {
@@ -1529,7 +1567,7 @@ pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
             session.upright.store(true, Ordering::Release);
             return Ok("Noted, Sir. I'll go by how you sit now.".into());
         }
-        "hand" => return Ok(hand().await),
+        "hand" => return Ok(hand(args["games"] == true).await),
         "photo" => return photo::take(tools, args["seconds"].as_u64().unwrap_or(3)).await,
         "game" if args["score"] == true => return Ok(game::score()),
         "game" => return game::play(tools).await,
@@ -1537,8 +1575,8 @@ pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
             if !crate::gui::windows_supported() {
                 return Err("I learn that at the PC, Sir.".into());
             }
-            if crate::vram_guard::game_now().is_some() {
-                return Err("I read no hands beside a game, Sir.".into());
+            if he_plays() {
+                return Err("I read no hands while a game is in front, Sir.".into());
             }
             choose_webcam(tools).await?;
             start(tools, &rt, Setup::load(vault).always)?;

@@ -146,16 +146,43 @@ fn question(s: &str) -> Option<Value> {
         return Some(json!({ "action": "people" }));
     }
     // "Do you see my hand?", "why don't my gestures work?": how well he sees it.
-    const HIS: [&str; 6] = [" my hand ", " my hands ", " my finger ", " meine hand ", " meine hände ", " meinen finger "];
-    let his = Said::of(&format!(" {} ", said.s)).holds(&HIS);
+    if let Some(mut args) = beside_the_game(s).and_then(|rest| question(&rest)).filter(|args| args["action"] == "hand") {
+        args["games"] = true.into();
+        return Some(args);
+    }
+    const HIS: [&str; 8] = [" my hand ", " my hands ", " my finger ", " my fingers ", " meine hand ", " meine hände ", " meinen finger ", " meine finger "];
+    let spaced = format!(" {} ", said.s);
+    let his = Said::of(&spaced).holds(&HIS);
     // ("Turn off hand control, it's not working" is an order.)
     let switches = said.any(&["turn", "switch", "schalt", "schalte", "mach", "mache", "disable", "enable", "deactivate", "activate", "deaktiviere", "aktiviere"]) || said.begins(&["stop", "stopp"]);
-    let sees = said.begins(&["do you see", "see", "do you still see", "are you able to see", "how well do you see", "how well can you see", "how good do you see", "why dont you see", "why cant you see", "why do you not see", "siehst du", "wie gut siehst du", "warum siehst du", "wieso siehst du"]);
-    let fails = said.any(&["why", "warum", "wieso", "weshalb", "dont", "doesnt", "isnt", "arent", "wont", "not", "nicht", "stopped"]) && said.any(&["work", "works", "working", "funktioniert", "funktionieren", "geht", "gehen", "klappt", "klappen"])
+    let reads = said.any(&["see", "seeing", "detect", "detecting", "detected", "recognise", "recognize", "recognising", "recognizing", "find", "finding", "track", "tracking", "tracked", "read", "reading", "siehst", "erkennst", "findest", "liest", "erkannt"]);
+    let sees = reads && said.begins(&["do you", "are you", "did you", "erkennst du", "findest du", "liest du"]) || said.begins(&["do you see", "see", "do you still see", "are you able to see", "how well do you see", "how well can you see", "how good do you see", "why dont you see", "why cant you see", "why do you not see", "siehst du", "wie gut siehst du", "warum siehst du", "wieso siehst du"]);
+    // ("Why do my hands hurt after work?", "will this paint come off my hands?" are none of his.)
+    static THEY_WORK: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"\b(?:my|meinen?) (?:hands?|hände|fingers?) (?:(?:are|is|do|does|did|have|has|being|just|still|now|really|always|even|not|never|dont|doesnt|didnt|arent|isnt|wont|cant|stopped|werden|wird|gerade|immer|noch|nicht|wirklich|überhaupt) )*(?:work|works|working|detected|recogni[sz]ed|tracked|read|seen|steer|active|enabled|funktionier(?:t|en)|geht|gehen|klapp(?:t|en)|erkannt|gelesen|gesehen|steuern|aktiv)\b|\b(?:funktionier(?:t|en)|geht|gehen|klapp(?:t|en)) meinen? (?:hände|hand|finger)\b")
+    });
+    let they_work = THEY_WORK.is_match(s) || said.is(&["can i use my hand", "can i use my hands", "can i use my fingers", "kann ich meine hand benutzen", "kann ich meine hände benutzen"]);
+    let works = said.any(&["work", "works", "working", "funktioniert", "funktionieren", "geht", "gehen", "klappt", "klappen"]);
+    let fails = said.any(&["why", "warum", "wieso", "weshalb", "dont", "doesnt", "isnt", "arent", "wont", "not", "nicht", "stopped"]) && works
         || said.any(&["laggy", "lags", "lagging", "slow", "jerky", "stutters", "stuttering", "ruckelt", "ruckeln", "hakt"]);
     let control = (said.any(&["gestures", "gesten", "gestensteuerung", "handsteuerung", "handgesten"]) || said.holds(&["hand control", "gesture control", "control the pc with my hand", "control my pc with my hand"])) && !said.any(&["touchpad", "browser", "firefox", "krita", "trackpad", "touchscreen", "mouse", "maus", "phone", "handy"]);
-    if said.words.len() <= 10 && (sees && said.words.len() <= 8 && his && !said.any(&["in", "what", "whats", "was", "hold", "holding", "up"]) || control && fails && !switches) {
+    // "Is hand control on?", "are my hands detected?"
+    let whether = said.begins(&["do", "does", "is", "are", "will", "can i", "ist", "sind", "wird", "werden", "kann ich", "funktioniert", "funktionieren", "geht", "gehen"])
+        && !said.begins(&["do not"])
+        && (works || said.any(&["detected", "recognised", "recognized", "tracked", "read", "steer", "use", "on", "off", "active", "enabled", "erkannt", "gelesen", "steuern", "benutzen", "an", "aus", "aktiv"]));
+    // ("Do you see this in my hand?" is about the thing.)
+    let held = said.any(&["what", "whats", "was", "hold", "holding", "up"]) || said.holds(&["in my", "in the hand", "in meiner", "in der hand"]);
+    // (A bare "hand control": he tells how it stands.)
+    let alone = said.is(&["hand control", "handsteuerung", "gesture control", "gestensteuerung", "gestures", "gesten"]);
+    // "Why are you not detecting my hands?", "you don't see my hand". ("Why can't I see my hand in
+    // Minecraft?" is about the game.)
+    let misses = reads && his && !held && said.any(&["why", "warum", "wieso", "weshalb", "dont", "doesnt", "isnt", "arent", "wont", "cant", "cannot", "not", "never", "fail", "failing", "stopped", "nicht"]) && !said.begins(&["dont", "do not", "stop"]) && !said.holds(&["i cant", "cant i", "i dont", "dont i", "i can not", "i cannot", "i do not", "i never", "ich "]);
+    if said.words.len() <= 10 && (misses || sees && said.words.len() <= 8 && (his || control) && !held || !switches && (alone || control && (fails || whether) || they_work && !held && (fails || whether))) {
         return Some(json!({ "action": "hand" }));
+    }
+    // "Read my hands", "start detecting my hands".
+    if his && said.words.len() <= 5 && said.begins(&["detect", "read", "track", "start detecting", "start reading", "start tracking", "erkenne", "lies"]) {
+        return Some(json!({ "action": "gestures", "on": true }));
     }
     if said.is(&["am i wearing my headset", "am i wearing a headset", "am i wearing my headphones", "am i wearing headphones", "is my headset on", "are my headphones on", "do i have my headset on", "do i have my headphones on", "am i sitting", "am i standing", "am i sitting or standing", "trage ich mein headset", "habe ich mein headset auf", "hab ich mein headset auf", "habe ich kopfhörer auf", "sitze ich", "stehe ich", "sitze oder stehe ich", "sitze ich oder stehe ich"]) {
         return Some(json!({ "action": "people" }));
@@ -196,6 +223,8 @@ fn question(s: &str) -> Option<Value> {
     let through = said.begins(&["look at me and", "look at this and", "look at the camera and", "look through the camera and", "look at my camera and", "schau mich an und", "schau dir das an und", "schau durch die kamera und", "schau in die kamera und", "guck mich an und"]);
     let mine = said.begins(&["what colour is my", "what color is my", "what colour are my", "what color are my", "welche farbe hat mein", "welche farbe hat meine", "welche farbe haben meine", "is my room", "ist mein zimmer", "is my hair", "sind meine haare", "sitzen meine haare", "whats on my face", "whats on my head", "whats on my shirt", "whats behind me", "what is behind me", "was ist hinter mir"])
         && said.any(&["shirt", "tshirt", "hoodie", "hair", "haare", "haar", "sweater", "pullover", "jacket", "jacke", "eyes", "augen", "hat", "mütze", "glasses", "brille", "room", "zimmer", "face", "gesicht", "head", "kopf", "behind", "hinter", "chair", "stuhl", "wall", "wand", "bed", "bett", "mug", "cup", "tasse"]);
+    // "Am I wearing glasses?", "am I smiling?", "do I look tired?"
+    let mine = mine || said.words.len() <= 7 && said.begins(&["am i wearing", "am i smiling", "am i frowning", "am i blushing", "do i look", "do i have something on my face", "do i have something in my hair", "trage ich", "lächle ich", "sehe ich", "habe ich etwas im gesicht", "hab ich was im gesicht"]) && !said.any(&["like", "at", "up", "for", "wie", "es", "das"]);
     let door = said.words.len() <= 7
         && said.begins(&["is my door", "is the door", "is my window", "did i close my door", "did i close the door", "did i leave my door", "did i leave the door", "ist meine tür", "ist die tür", "ist mein fenster", "habe ich die tür", "hab ich die tür"])
         && said.any(&["open", "closed", "shut", "close", "offen", "zu", "geschlossen", "auf", "zugemacht"])
@@ -324,6 +353,42 @@ fn game(s: &str) -> Option<Value> {
     }
 }
 
+/// A sentence without its "in the game" or "while I play" (None: it holds none).
+fn beside_the_game(s: &str) -> Option<String> {
+    const WHILE_HE_PLAYS: [&str; 37] = [
+        " when a game is running ", " while a game is running ", " when a game runs ", " while a game runs ", " when i play ", " when im playing ", " when i am playing ", " when im gaming ", " when gaming ",
+        " out of games ", " out of my games ", " for games ", " for gaming ", " for the game ", " für spiele ", " wenn ich spiele ",
+        " in games ", " in game ", " in a game ", " in the game ", " in my games ", " in my game ", " while i play ", " while im playing ", " while i am playing ", " while playing ", " while gaming ",
+        " while im gaming ", " while i am gaming ", " beside a game ", " im spiel ", " in spielen ", " beim spielen ", " beim zocken ", " während ich spiele ",
+        " in minecraft ", " in roblox ",
+    ];
+    let spaced = format!(" {s} ");
+    WHILE_HE_PLAYS.iter().find(|p| spaced.contains(**p)).map(|p| spaced.replacen(p, " ", 1).trim().to_string())
+}
+
+/// "Turn on hand control in games", "deactivate game mode": whether his hands steer while he
+/// plays, too (a game in front keeps them out otherwise).
+fn while_playing(said: &Said) -> Option<Value> {
+    // ("Do my hands work in games, too?", a bare "hand control in games": `question` answers.)
+    let asks = said.begins(&["do", "does", "did", "is", "are", "was", "were", "will", "has", "have", "can i", "dont you", "dont my", "ist", "sind", "war", "hast", "wird", "werden", "kann ich", "funktioniert", "funktionieren", "geht", "gehen"]) && !said.begins(&["do not"]);
+    let told = said.any(&["turn", "switch", "enable", "disable", "activate", "deactivate", "let", "allow", "forbid", "schalt", "schalte", "aktiviere", "deaktiviere", "lass", "erlaube", "erlaub", "verbiete", "on", "off", "an", "ein", "aus", "too", "auch"])
+        || said.begins(&["use", "read", "track", "keep", "control", "i want", "i dont want", "i wanna", "i would like", "id like", "dont", "do not", "stop", "never", "ich will", "ich möchte", "nutze", "benutze", "lies", "erkenne"]);
+    const OFF: [&str; 21] = ["off", "out", "forbid", "verbiete", "aus", "disable", "deactivate", "dont", "not", "no", "never", "stop", "leave", "end", "quit", "exit", "nicht", "keine", "deaktiviere", "beende", "stopp"];
+
+    let hands = said.any(&["hand", "hands", "gestures", "gesten", "hände", "handsteuerung", "gestensteuerung", "handgesten"])
+        && said.any(&["turn", "switch", "control", "use", "let", "read", "reading", "track", "tracking", "steer", "work", "keep", "enable", "disable", "activate", "deactivate", "gestures", "gesten", "nutze", "benutze", "benutzen", "nutzen", "steuern", "lass", "lies", "erkenne", "handsteuerung", "gestensteuerung"])
+        && !said.any(&["how", "what", "why", "when", "wie", "was", "warum"]);
+    let there = || beside_the_game(said.s).is_some() || said.holds(&["control games", "control my games", "control the game", "control this game", "control minecraft", "control roblox"]);
+    if said.words.len() <= 10 && hands && (told || asks) && there() {
+        return Some(if asks { json!({ "action": "hand", "games": true }) } else { json!({ "action": "gestures", "in_games": !said.any(&OFF) }) });
+    }
+    let mode = said.holds(&["game mode", "gamemode", "spielmodus", "spielemodus"]) && said.words.len() <= 6 && !said.any(&["is", "are", "in", "what", "whats", "my", "ist", "windows", "minecraft"]);
+    if mode && (said.any(&OFF) || said.any(&["on", "an", "ein", "activate", "enable", "start", "enter", "aktiviere", "starte"])) {
+        return Some(json!({ "action": "gestures", "in_games": said.any(&OFF) }));
+    }
+    None
+}
+
 /// Orders to watch, to stop, to share the camera, to follow hands and to learn faces.
 fn order(s: &str) -> Option<Value> {
     // "Activate my room camera and show it to me": he watches, and his window opens.
@@ -351,6 +416,9 @@ fn order(s: &str) -> Option<Value> {
     if let Some(gesture) = taught(s) {
         return Some(gesture);
     }
+    if let Some(args) = while_playing(&said) {
+        return Some(args);
+    }
     if new_gesture(&said) {
         return does("teach_gesture");
     }
@@ -358,11 +426,12 @@ fn order(s: &str) -> Option<Value> {
         return Some(args);
     }
     let by_hand = said.holds(&["with my hand", "with hand", "with gestures", "mit der hand", "mit meiner hand", "mit meinen händen", "mit den händen", "mit gesten", "mit handgesten"]) && said.any(&["control", "steuern", "steuer", "steuere", "steuerung", "bedienen"]) && !said.any(&["game", "spiel", "robot", "drone", "drohne"]);
-    // (His own gestures. A nice gesture of someone's is none of them, nor are the mouse's.)
-    if by_hand || (said.any(&["gestures", "gesten", "gestensteuerung", "handsteuerung", "handgesten"]) || said.holds(&["hand control", "hand gesture", "gesture control"])) && !said.any(&["touchpad", "browser", "firefox", "krita", "trackpad", "touchscreen", "mouse", "maus", "phone", "handy"]) {
+    // (His own gestures. A nice gesture of someone's is none of them, nor are the mouse's. "Is hand
+    // control on?" is for `question`, "is there a list of gestures?" is not.)
+    if (said.any(&["there"]) || !said.begins(&["is", "are", "ist", "sind"])) && (by_hand || (said.any(&["gestures", "gesten", "gestensteuerung", "handsteuerung", "handgesten"]) || said.holds(&["hand control", "hand gesture", "gesture control"])) && !said.any(&["touchpad", "browser", "firefox", "krita", "trackpad", "touchscreen", "mouse", "maus", "phone", "handy"])) {
         let set = |on: bool| Some(json!({ "action": "gestures", "on": on }));
         let short = |ends: &[&str], begins: &[&str]| said.words.len() <= 6 && (said.words.last().is_some_and(|w| ends.contains(w)) || said.begins(begins));
-        let asks = said.any(&["what", "which", "whats", "show", "list", "explain", "how", "welche", "was", "zeig", "zeige", "erklär", "erkläre", "wie"])
+        let asks = said.any(&["what", "which", "whats", "show", "list", "explain", "how", "there", "know", "kennst", "welche", "was", "zeig", "zeige", "erklär", "erkläre", "wie", "gibt"])
             || said.any(&["edit", "change", "customise", "customize", "configure", "adjust", "open", "manage", "bearbeite", "bearbeiten", "ändere", "ändern", "anpassen", "einstellen", "öffne", "verwalte"]);
         let ours = said.any(&["you", "i", "me", "my", "there", "your", "work", "available", "du", "ich", "mir", "meine", "gibt", "deine", "funktioniert", "funktionieren"]);
         return if by_hand && said.any(&["dont", "not", "stop", "nicht"]) || short(&["off", "aus", "ausschalten", "abschalten", "deaktivieren"], &["turn off", "switch off", "disable", "deactivate", "stop", "no more", "more", "deaktiviere", "deaktivier", "stoppe", "stopp"]) {

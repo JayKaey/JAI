@@ -90,10 +90,56 @@ pub fn command(s: &str) -> Option<serde_json::Value> {
     static CLEAR: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
         crate::pattern::Regex::new(r"^(?:clear|delete|empty|forget)\s+(?:my\s+|the\s+|all\s+(?:my\s+|the\s+)?)?(?:notifications|notification\s+history)$|^(?:lösche?|leere?)\s+(?:die\s+|meine\s+|alle\s+)?benachrichtigungen$|^benachrichtigungen\s+(?:löschen|leeren)$").expect("valid regex")
     });
-    CLEAR.is_match(s.trim()).then(|| serde_json::json!({ "action": "clear" }))
+    // "Read my notifications", "any new notifications?", "what did that notification say?"
+    static READ: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::pattern::re(concat!(
+            r"^read(?: me| out)*(?: all)?(?: of)?(?: my| the)?(?: new| latest| last| recent)* notifications(?: out| to me| aloud)*$|^what (?:are|were) my(?: new| latest| last| recent)* notifications$",
+            r"|^(?:do i have|have i got|are there|did i get)(?: any)?(?: new| recent| other)* notifications$|^any(?: new| recent| other)* notifications$",
+            r"|^lies (?:mir )?(?:alle )?(?:meine |die )?(?:neuen |letzten )?benachrichtigungen(?: vor)?$|^(?:habe ich|gibt es)(?: neue| irgendwelche)* benachrichtigungen$"
+        ))
+    });
+    static LAST_ONE: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::pattern::re(concat!(
+            r"^(?:read|tell|show)(?: me)?(?: the| my| that)(?: last| latest| newest)? notification(?: again)?$|^what (?:did|does|was|is|were) (?:that|the|my)(?: last| latest| newest)? notification(?: say| about)?$",
+            r"|^was war (?:das (?:gerade )?für eine|die(?: letzte)?) benachrichtigung$|^was stand in der(?: letzten)? benachrichtigung$|^lies (?:mir )?die letzte benachrichtigung(?: vor)?$"
+        ))
+    });
+    let s = s.trim();
+    let action = if CLEAR.is_match(s) {
+        "clear"
+    } else if READ.is_match(s) {
+        "read"
+    } else if LAST_ONE.is_match(s) {
+        "last"
+    } else {
+        return None;
+    };
+    Some(serde_json::json!({ "action": action }))
 }
 
-pub fn run(_args: &serde_json::Value) -> Result<String, String> {
+/// The notifications of the last hours (`last`: only the newest) as he reads them out: the newest
+/// three, each cut to what one can listen to.
+fn read_out(notes: &[Note], last: bool) -> String {
+    let notes = if last { &notes[..notes.len().min(1)] } else { notes };
+    let line = |n: &Note| {
+        let text = n.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let text = text.char_indices().nth(160).map_or(text.trim_end_matches('.'), |(at, _)| text[..at].trim_end());
+        format!("At {}: {text}", n.at.format("%H:%M"))
+    };
+    let told = notes.iter().take(3).map(line).collect::<Vec<_>>().join(". ");
+    let spoken = match notes.len() {
+        0 => "No notifications in the last twelve hours, Sir.".to_string(),
+        1 => format!("{told}, Sir."),
+        n => format!("{n} notifications, Sir. {told}.{}", if n > 3 { format!(" And {} earlier.", n - 3) } else { String::new() }),
+    };
+    let shown = notes.iter().take(12).map(|n| format!("{}  {}", n.at.format("%H:%M"), n.text)).collect::<Vec<_>>().join("\n");
+    crate::kit::say(if shown.is_empty() { spoken.clone() } else { shown }, spoken)
+}
+
+pub fn run(args: &serde_json::Value) -> Result<String, String> {
+    if let Some(action @ ("read" | "last")) = args["action"].as_str() {
+        return Ok(read_out(&recent(Local::now()), action == "last"));
+    }
     let n = clear();
     Ok(crate::kit::say(format!("Cleared {n} notification{} from the history.", if n == 1 { "" } else { "s" }), if n == 0 { "There was nothing in it, Sir." } else { "Cleared, Sir." }))
 }
@@ -390,6 +436,34 @@ mod tests {
     use chrono::TimeZone;
 
     static ONE: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn he_reads_his_notifications_out() {
+        let at = |m: u32| Local.with_ymd_and_hms(2026, 11, 12, 14, m, 0).unwrap();
+        let note = |text: &str, m| Note { text: text.into(), alert: false, at: at(m) };
+        let all = [note("Discord: see you\nat eight", 30), note("Timer done.", 20), note("The print is finished.", 10), note("Rain in an hour.", 5)];
+        let spoken = |notes: &[Note], last| read_out(notes, last).rsplit("Spoken: ").next().unwrap().to_string();
+        assert_eq!(spoken(&all, true), "At 14:30: Discord: see you at eight, Sir.");
+        assert_eq!(spoken(&all, false), "4 notifications, Sir. At 14:30: Discord: see you at eight. At 14:20: Timer done. At 14:10: The print is finished. And 1 earlier.");
+        assert_eq!(spoken(&[], false), "No notifications in the last twelve hours, Sir.");
+        assert!(spoken(&[note(&"x ".repeat(400), 1)], true).len() < 200);
+        for (said, action) in [
+            ("Read my notifications", "read"),
+            ("read me my notifications", "read"),
+            ("Do I have any new notifications?", "read"),
+            ("any notifications", "read"),
+            ("Lies mir meine Benachrichtigungen vor", "read"),
+            ("read me the last notification", "last"),
+            ("What was that notification?", "last"),
+            ("what did that notification say", "last"),
+            ("clear my notifications", "clear"),
+        ] {
+            assert_eq!(crate::phrasings::route(said), Some(("notification_history".to_string(), serde_json::json!({ "action": action }))), "{said}");
+        }
+        for other in ["turn off notifications", "show my notifications", "any news", "what was that"] {
+            assert_eq!(command(other), None, "{other}");
+        }
+    }
 
     #[test]
     fn the_history_keeps_the_last_hours_and_counts_a_repeat_once() {

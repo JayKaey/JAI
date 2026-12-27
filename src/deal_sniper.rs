@@ -285,7 +285,7 @@ impl DealSniper {
                 let every = tools.config.read(|c| c.features.deal_interval_min);
                 Ok(spoken(
                     format!("Price sniper #{id}: \"{query}\" ≤ {max:.0} € on {platform}, checked every {every} min, broken/parts listings ignored.\n{current}"),
-                    format!("Sniper set, Sir: {query} under {max:.0} euros. {current}"),
+                    format!("I'm watching {query}, Sir, up to {max:.0} euros. {current}"),
                 ))
             }
             "remove" | "delete" | "stop" | "cancel" => {
@@ -343,9 +343,91 @@ fn offers_md(offers: &[Offer]) -> String {
     md
 }
 
+pub const TOOL: &str = "manage_price_sniper";
+
+/// "Track the price of the RTX 5070 and tell me when it drops below 500 euros", "tell me when the
+/// Steam Deck costs less than 300 euros", "what prices are you watching?": the call, or the
+/// question for the price he left out.
+pub fn order(text: &str) -> Option<(&'static str, Value)> {
+    static STOP: LazyLock<[Regex; 2]> = LazyLock::new(|| {
+        [r"(?:stop|quit)\s+(?:tracking|watching|monitoring)\s+{OF}(?P<what>.+)", r"(?:beobachte?|überwache?|verfolge?)\s+{OF}(?P<what>.+?)\s+nicht\s+(?:mehr|länger)"].map(form)
+    });
+    static LIST: LazyLock<Regex> = LazyLock::new(|| {
+        form(r"(?:(?:what|which)\s+prices\s+(?:are|do)\s+you\s+(?:watch|track|monitor)(?:ing)?(?:\s+for\s+me)?|(?:show|list|read)\s+(?:me\s+)?(?:my|the|your|all)\s+price\s+(?:watches|alerts|trackers|snipers)|welche\s+preise\s+(?:beobachtest|überwachst|verfolgst)\s+du)")
+    });
+    static CHECK: LazyLock<Regex> = LazyLock::new(|| {
+        form(r"(?:check\s+(?:my|the|your|all)\s+price\s+(?:watches|alerts|trackers|snipers)|(?:are\s+there\s+)?any\s+price\s+drops)(?:\s+(?:yet|now|lately|today))?")
+    });
+    static WATCH: LazyLock<[Regex; 3]> = LazyLock::new(|| {
+        [
+            r"(?:track|watch|monitor|keep\s+(?:an\s+eye|track)\s+(?:on|of)|beobachte?|überwache?|verfolge?)\s+(?P<price>{OF})(?P<what>.+?)(?P<rest>(?:[\s,]+(?:(?:and|then|und|dann)\s+)?(?:(?:please|bitte)\s+)?(?:tell|let|notify|alert|warn|sag|gib|melde?)\s+.+|\s+(?:below|under|unter)\s+.+)?)",
+            r"(?:tell|let|notify|alert|warn)\s+me(?:\s+know)?\s+(?:when|if|once|as\s+soon\s+as|whenever)\s+(?P<price>{OF})?(?P<what>.+?)\s+(?P<rest>(?:is|are|gets?|goes|falls?|drops?|costs?|becomes?|comes?|sells?)\b.*)",
+            r"(?:sag|gib|melde?|benachrichtige?)\s+(?:mir|dich|mich)(?:\s+bitte)?(?:\s+bescheid)?[\s,]+(?:wenn|sobald|falls)\s+(?P<price>{OF})?(?P<what>.+?)\s+(?P<rest>(?:unter|weniger\s+als|billiger|günstiger|fällt|sinkt)\b.*)",
+        ]
+        .map(form)
+    });
+    static UNDER: LazyLock<Regex> = LazyLock::new(|| {
+        crate::pattern::re(r"(?i)\b(?:below|under|less\s+than|cheaper\s+than|down\s+to|unter|weniger\s+als|billiger\s+als|günstiger\s+als|costs?|kostet)\s+(?:(?:only|just|nur)\s+)?(?:€\s*)?(?P<sum>\d[\d.,]*)\s*(?P<euros>€|euros?\b|eur\b|bucks\b)?")
+    });
+    // (Only a falling price is watched: "when it goes up" asked "Below what price, Sir?".)
+    static FALLS: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)\b(?:drops?|falls?|down|cheaper|lower|less|below|under|fällt|sinkt|billiger|günstiger|weniger|unter)\b"));
+    static RISES: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)\b(?:up|rises?|more|higher|over|above|increases?|steigt|mehr|höher|teurer|über)\b"));
+    static CHEAPER: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)\b(?:costs?|kostet|cheaper|billiger|günstiger)\b"));
+    // (Another currency, and what no shop there sells or what is his own money: not for this.)
+    static ELSE: LazyLock<Regex> = LazyLock::new(|| {
+        crate::pattern::re(r"(?i)[$£]|\b(?:dollars?|pounds?|pfund|franken|bitcoins?|btc|ethereum|eth|crypto\w*|krypto\w*|stocks?|shares?|aktien?|gold|silver|silber|petrol|gas|diesel|benzin|sprit|heizöl|electricity|strom|flights?|flüge?|hotels?|account|balance|budget|bills?|konto\w*|guthaben)\b")
+    });
+    fn form(pattern: &str) -> Regex {
+        const OF: &str = r"(?:(?:the|den|der)\s+)?(?:prices?|preis)\s+(?:of|for|on|von|vom|der|des|für)\s+";
+        crate::pattern::re(&format!(r"(?i)^(?:(?:hey\s+)?ja[iy][\s,]+)?(?:(?:please|bitte|can\s+you|could\s+you|kannst\s+du)\s+)*{}$", pattern.replace("{OF}", OF)))
+    }
+    /// "the RTX 5070" → "RTX 5070".
+    fn item(said: &str) -> Option<String> {
+        static ARTICLE: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)^(?:the|an?|my|some|this|that|der|die|das|des|dem|den|eine?[mnrs]?|meine?[mnrs]?)\s+"));
+        let item = ARTICLE.replace(said.trim(), "").trim_end_matches(',').to_string();
+        let named = !matches!(item.to_lowercase().as_str(), "" | "it" | "that" | "this" | "one" | "something" | "es" | "er" | "sie" | "das" | "etwas");
+        (named && item.split_whitespace().count() <= 8 && !ELSE.is_match(&item)).then_some(item)
+    }
+    /// Whether an order of its own follows ("…, and pause the music"): then this is not one order.
+    fn leads_on(said: &str) -> bool {
+        static JOIN: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)(?:[,;]|\s(?:and|then|und|dann))\s+(?:(?:and|then|und|dann|please|bitte)\s+)*"));
+        static MORE: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)^(?:tell|let|notify|alert|warn|sag|gib|melde?|benachrichtige?|when|if|once|as\s+soon|wenn|sobald|falls)\b"));
+        JOIN.find_iter(said).map(|join| &said[join.end()..]).any(|next| !MORE.is_match(next) && crate::ear::is_order(next))
+    }
+    let said = text.trim().trim_end_matches(['.', '!', '?']);
+    // (A thank-you at its end is no part of it, nor an order of its own.)
+    let said = said.rsplit_once(',').filter(|(_, last)| crate::compound_planner::is_courtesy(last)).map_or(said, |(order, _)| order);
+    if let Some(c) = STOP.iter().find_map(|stop| stop.captures(said)).filter(|c| !leads_on(&c["what"])) {
+        return Some((TOOL, json!({"action": "remove", "search_query": item(&c["what"])?})));
+    }
+    if LIST.is_match(said) || CHECK.is_match(said) {
+        return Some((TOOL, json!({"action": if LIST.is_match(said) { "list" } else { "check" }})));
+    }
+    let (way, c) = WATCH.iter().enumerate().find_map(|(way, watch)| Some((way, watch.captures(said)?))).filter(|(_, c)| !leads_on(&c["what"]) && !leads_on(&c["rest"]))?;
+    // ("Below five hundred euros", as the recogniser may write it.)
+    let (what, rest) = (item(&c["what"])?, &crate::calc::as_digits(&c["rest"]));
+    let under = UNDER.captures(rest);
+    // ("Tell me when the temperature drops below 20 degrees": no price.)
+    let priced = c.name("price").is_some() || CHEAPER.is_match(rest) || under.as_ref().is_some_and(|u| u.name("euros").is_some() || u[0].contains('€'));
+    let falls = FALLS.is_match(rest) || under.is_some() || way == 0 && !RISES.is_match(rest);
+    if !priced || !falls || ELSE.is_match(rest) {
+        return None;
+    }
+    match under {
+        Some(under) => Some((TOOL, json!({"action": "add", "search_query": what, "max_price_eur": crate::features::euros(under.name("sum")?.as_str())?}))),
+        None => Some((crate::missing::TOOL, json!({"question": "Below what price, Sir?", "orders": [format!("track the price of {what} and tell me when it drops below {{}}")], "tool": TOOL}))),
+    }
+}
+
+/// Whether an order names the limit for the price just named: "track the price of the RTX 5070",
+/// "tell me when it drops below 500 euros" are one.
+pub fn goes_on(last: &str, next: &str) -> bool {
+    order(last).is_some_and(|(tool, _)| tool == crate::missing::TOOL) && order(&format!("{last}, {next}")).is_some_and(|(tool, _)| tool == TOOL)
+}
+
 pub fn tool_definition() -> Value {
     json!({"type": "function", "function": {
-        "name": "manage_price_sniper",
+        "name": TOOL,
         "description": "Deal Sniper: watch Kleinanzeigen and Geizhals in the background for an item at or below a price (broken / 'Bastler' listings ignored) and alert Sir when one appears. action add (search_query + max_price_eur), list, remove, check_now.",
         "parameters": {"type": "object", "properties": {
             "action": {"type": "string", "enum": ["add", "list", "remove", "check_now"]},
@@ -358,7 +440,67 @@ pub fn tool_definition() -> Value {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_thank_you_after_a_price_is_no_second_order() {
+        for said in ["Tell me when the PS5 is under 300 euros, thank you.", "Track the price of the PS5 and tell me when it drops below 300 euros, thanks", "Sag mir Bescheid, wenn die PS5 unter 300 Euro fällt, danke"] {
+            assert!(super::order(said).is_some_and(|(tool, args)| tool == super::TOOL && args["max_price_eur"] == 300.0), "{said}");
+        }
+        assert_eq!(super::order("Stop tracking the price of the PS5, thanks").map(|(_, args)| args), Some(serde_json::json!({"action": "remove", "search_query": "PS5"})));
+    }
+
     use super::*;
+
+    #[test]
+    fn a_price_is_watched_by_word_and_asked_for_when_left_out() {
+        let add = |what: &str, max: f64| Some((TOOL.to_string(), json!({"action": "add", "search_query": what, "max_price_eur": max})));
+        // (As in a real turn, among all his other orders.)
+        let route = |said: &str| crate::phrasings::route(&crate::wake::canon(said)).map(|(tool, args)| (tool.to_string(), args));
+        for (said, what, max) in [
+            ("Track the price of the RTX 5070 and tell me when it drops below 500 euros.", "RTX 5070", 500.0),
+            ("Jay, watch the price of the Steam Deck, and let me know if it falls under €299.", "Steam Deck", 299.0),
+            ("Jay, tell me when the PlayStation 5 costs less than 400 euros.", "PlayStation 5", 400.0),
+            ("tell me once the Steam Deck is under €299", "Steam Deck", 299.0),
+            ("let me know when the price of the gaming mouse goes below 49,99", "gaming mouse", 49.99),
+            ("notify me if the RTX 5070 is cheaper than 1.200 euros", "RTX 5070", 1200.0),
+            ("Beobachte den Preis der RTX 5070 und sag mir Bescheid, wenn sie unter 500 Euro fällt.", "RTX 5070", 500.0),
+            ("Sag mir Bescheid, wenn die Switch unter 250 Euro kostet.", "Switch", 250.0),
+            ("tell me when the Switch costs only 200 euros", "Switch", 200.0),
+            ("track the price of the PS5 and tell me when it drops below five hundred euros", "PS5", 500.0),
+        ] {
+            assert_eq!(route(said), add(what, max), "{said}");
+            assert_eq!(crate::compound_planner::clauses(said.trim_start_matches("Jay, ")).len(), 1, "one order: {said}");
+        }
+        // (Another order after it stays one of its own.)
+        for said in [
+            "tell me when the PS5 is under 300 euros and pause the music", "track the price of the PS5 and tell me when it drops below 300 euros, then open Firefox", "track the price of the PS5 and pause the music",
+            "stop watching the price of the PS5 and pause the music", "Sag mir Bescheid, wenn die Switch unter 250 Euro kostet, und öffne Firefox",
+        ] {
+            let clauses = crate::compound_planner::clauses(said);
+            assert!(order(said).is_none() && clauses.len() == 2 && order(&clauses[0].0).is_some(), "{said}: {clauses:?}");
+        }
+        assert_eq!(order("stop watching the price of the Black and Decker drill"), Some((TOOL, json!({"action": "remove", "search_query": "Black and Decker drill"}))));
+        for (said, args) in [
+            ("Jay, stop watching the price of the RTX 5070.", json!({"action": "remove", "search_query": "RTX 5070"})),
+            ("Beobachte den Preis der RTX 5070 nicht mehr", json!({"action": "remove", "search_query": "RTX 5070"})),
+            ("Jay, what prices are you watching?", json!({"action": "list"})),
+            ("Welche Preise beobachtest du?", json!({"action": "list"})),
+
+            ("any price drops?", json!({"action": "check"})),
+        ] {
+            assert_eq!(route(said), Some((TOOL.to_string(), args)), "{said}");
+        }
+        let _missing = crate::missing::run(&order("Track the price of the RTX 5070").expect("asked back").1).unwrap();
+        assert_eq!(crate::missing::answer("500 euros").as_deref(), Some("track the price of RTX 5070 and tell me when it drops below 500 euros"));
+        assert!(["let me know when the price of the mouse drops", "notify me if the RTX 5070 gets cheaper", "Sag mir, wenn der Preis der Maus sinkt"].iter().all(|said| order(said).is_some_and(|(tool, _)| tool == crate::missing::TOOL)));
+        for said in [
+            "tell me when it drops below 500 euros", "tell me when the temperature drops below 20 degrees", "tell me when the battery is under 20 percent", "tell me when the download is done", "alert me when bitcoin is under 50000 euros",
+            "tell me when my account is under 100 euros", "tell me when the price of gas is under 1.50 euros", "track the price of the PS5 and tell me when it drops below 300 dollars", "sag mir wenn die Temperatur unter 20 Grad fällt",
+            "what is the price of the RTX 5070", "watch the door",
+            "tell me when the price of the RTX 5070 goes up", "tell me when the RTX 5070 costs more than 600 euros", "track the price of the PS5 and tell me when it rises", "let me know if Netflix costs anything", "did the price of bitcoin drop today",
+        ] {
+            assert_eq!(order(said), None, "{said}");
+        }
+    }
 
     #[test]
     fn listings_prices_and_filters() {

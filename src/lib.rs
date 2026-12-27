@@ -25,6 +25,7 @@ mod audio_mixer;
 mod away_mode;
 mod backups;
 mod batteries;
+mod eject;
 mod bg_media;
 mod block_actions;
 mod block_places;

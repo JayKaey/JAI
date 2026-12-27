@@ -104,13 +104,18 @@ impl Kind {
 
 /// The warnings Sir can switch off one by one (`config.quiet_warnings` holds the first word of
 /// each), and what he may call each (the longer name first: "graphics memory" is no "memory").
-pub const WARNINGS: [(&str, &str); 5] = [
+pub const WARNINGS: [(&str, &str); 6] = [
     ("graphics memory", r"graphics (?:card )?memory|video memory|gpu memory|v ?ram|grafikspeicher"),
     ("memory", r"memory|ram|arbeitsspeicher"),
     ("heat", r"heat|hot|temperatures?|overheat(?:s|ing)?|hitze|temperatur|heiß"),
     ("processor", r"processor|cpu|prozessor"),
     ("drive", r"drives?|disks?|storage|speicherplatz|festplatte"),
+    ("failed builds", r"(?:failed |failing |broken )?builds?|gradle"),
 ];
+
+/// Those that wait until Sir asks for them: a busy PC is no fault, and he works on what fails to
+/// build. (2026-12-11: "really annoying"; on 2026-12-27 ten such cards in an hour, and he closed him.)
+pub const QUIET: [&str; 4] = ["graphics memory", "memory", "processor", "failed builds"];
 
 /// Whether Sir has this warning on (`word`: one of `WARNINGS`).
 pub fn warns(c: &crate::config::JaiConfig, word: &str) -> bool {
@@ -133,7 +138,8 @@ fn warning_of(what: &str) -> Option<&'static str> {
 }
 
 /// "Stop warning me about memory", "turn off the RAM notifications", "warn me about memory
-/// again"; none named is all of them ("turn off your notifications"); "which warnings are on".
+/// again", "tell me when a build fails"; none named is all of them ("turn off your
+/// notifications"); "which warnings are on".
 pub fn command(s: &str) -> Option<Value> {
     use std::sync::LazyLock;
     const NOTICES: &str = r"(?:warnings?|notifications?|alerts?|notices?|warnungen|benachrichtigungen|meldungen)";
@@ -145,8 +151,9 @@ pub fn command(s: &str) -> Option<Value> {
         .expect("warnings off")
     });
     static ON: LazyLock<crate::pattern::Regex> = LazyLock::new(|| {
+        let names = WARNINGS.map(|(_, words)| words).join("|");
         crate::pattern::Regex::new(&format!(
-            r"^(?:please\s+)?(?:warn|notify|alert)\s+me\s+(?:about|when|if|of)\s+(?P<a>.+?)\s+again$|^(?:please\s+)?(?:turn on|switch on|enable|unmute)\s+{THE}(?:(?P<b>.+?)\s+)?{NOTICES}(?:\s+again)?$|^(?:please\s+)?(?:turn|switch)\s+{THE}(?:(?P<c>.+?)\s+)?{NOTICES}\s+(?:back\s+)?on(?:\s+again)?$"
+            r"^(?:please\s+)?(?:warn|notify|alert)\s+me\s+(?:about|when|if|of)\s+(?P<a>.+?)\s+again$|^(?:please\s+)?(?:turn on|switch on|enable|unmute)\s+{THE}(?:(?P<b>.+?)\s+)?{NOTICES}(?:\s+again)?$|^(?:please\s+)?(?:turn|switch)\s+{THE}(?:(?P<c>.+?)\s+)?{NOTICES}\s+(?:back\s+)?on(?:\s+again)?$|^(?:please\s+)?(?:warn|notify|alert)\s+me\s+(?:about|of)\s+(?:(?:my|the|a|an|high|low|full|busy|hot)\s+)*(?P<d>{names})(?:\s+(?:use|usage|load))?$|^(?:(?:please\s+)?(?:warn|notify|alert|tell)\s+me\s+(?:when|whenever|if)\s+(?:an?|the|my|any)|(?:sag|sage|melde)\s+(?:mir\s+)?(?:bescheid\s+)?wenn\s+(?:ein|der|mein))\s+(?P<e>build)\s+(?:fails|failed|breaks|is\s+broken|fehlschlägt|scheitert|kaputt\s+(?:geht|ist))$"
         ))
         .expect("warnings on")
     });
@@ -157,7 +164,7 @@ pub fn command(s: &str) -> Option<Value> {
         return Some(json!({"action": "status"}));
     }
     let (c, on) = OFF.captures(s).map(|c| (c, false)).or_else(|| ON.captures(s).map(|c| (c, true)))?;
-    let what = ["a", "b", "c"].iter().find_map(|name| c.name(name)).map_or("", |m| m.as_str());
+    let what = ["a", "b", "c", "d", "e"].iter().find_map(|name| c.name(name)).map_or("", |m| m.as_str());
     // ("Stop telling me" alone is about what he just said, not about his warnings.)
     (!(what.is_empty() && s.contains("tell"))).then_some(())?;
     Some(json!({"action": if on { "on" } else { "off" }, "what": warning_of(what)?}))
@@ -179,10 +186,11 @@ pub fn run(ctx: &crate::tools::ToolContext, args: &Value) -> Result<String, Stri
         action @ ("on" | "off") if what == "all" => {
             let on = action == "on";
             ctx.config.update(|c| {
-                c.proactive_alerts = on;
-                if on {
+                // (On again as they were; with nothing switched off, he means every one.)
+                if on && c.proactive_alerts {
                     c.quiet_warnings.clear();
                 }
+                c.proactive_alerts = on;
             });
             Ok(if on { say("Notifications: on.", "I'll speak up again when something needs you, Sir.") } else { say("Notifications: off.", "Very good, Sir. I'll bring nothing up on my own.") })
         }
@@ -193,7 +201,7 @@ pub fn run(ctx: &crate::tools::ToolContext, args: &Value) -> Result<String, Stri
                 // (Asked for by name, it is said: the switch for all of them goes on with it.)
                 c.proactive_alerts |= action == "on";
             });
-            Ok(if action == "on" { say(format!("Warnings about {word}: on."), format!("I'll warn you about {word} again, Sir.")) } else { say(format!("Warnings about {word}: off."), format!("No more warnings about {word}, Sir.")) })
+            Ok(if action == "on" { say(format!("Warnings about {word}: on."), format!("I'll warn you about {word} from now on, Sir.")) } else { say(format!("Warnings about {word}: off."), format!("No more warnings about {word}, Sir.")) })
         }
         other => Err(format!("The warnings know no '{other}'.")),
     }
@@ -459,21 +467,33 @@ mod tests {
         ] {
             assert_eq!(command(said), order("off", what), "{said}");
         }
-        for (said, what) in [("warn me about memory again", "memory"), ("turn the ram warnings back on", "memory"), ("turn on your notifications", "all"), ("enable the heat warnings again", "heat")] {
+        for (said, what) in [
+            ("warn me about memory again", "memory"),
+            ("turn the ram warnings back on", "memory"),
+            ("turn on your notifications", "all"),
+            ("enable the heat warnings again", "heat"),
+            ("warn me about high memory usage", "memory"),
+            ("warn me about failed builds", "failed builds"),
+            ("tell me when a build fails", "failed builds"),
+            ("sag mir bescheid wenn ein build fehlschlägt", "failed builds"),
+        ] {
             assert_eq!(command(said), order("on", what), "{said}");
         }
+        assert_eq!(command("stop telling me about failed builds"), order("off", "failed builds"));
         assert_eq!(command("which warnings are on?"), Some(json!({"action": "status"})));
-        for said in ["stop telling me", "turn off the weather warnings", "mute discord notifications", "stop the music", "warn me before it rains", "turn off the lights", "stop notifying me when mom messages me"] {
+        for said in ["stop telling me", "turn off the weather warnings", "mute discord notifications", "stop the music", "warn me before it rains", "turn off the lights", "stop notifying me when mom messages me", "warn me about the weather", "tell me when the build is done"] {
             assert_eq!(command(said), None, "{said}");
         }
         // As he says them, they reach the tool.
-        for (said, action, what) in [("Stop warning me about RAM.", "off", "memory"), ("Turn off your notifications.", "off", "all"), ("Warn me about memory again.", "on", "memory")] {
+        for (said, action, what) in [("Stop warning me about RAM.", "off", "memory"), ("Turn off your notifications.", "off", "all"), ("Warn me about memory again.", "on", "memory"), ("Tell me when a build fails.", "on", "failed builds")] {
             let route = crate::phrasings::route(said);
             assert!(route.as_ref().is_some_and(|(tool, args)| tool.to_string() == "pc_warnings" && args["action"] == action && args["what"] == what), "{said}: {route:?}");
         }
-        // Each kind has its switch, and one switched off twice is off once.
+        // Each kind has its switch, and one switched off twice is off once. What is no fault waits
+        // until he asks for it.
         let mut c = crate::config::JaiConfig::default();
-        assert!(c.proactive_alerts && WARNINGS.iter().all(|(word, _)| warns(&c, word)));
+        assert!(c.proactive_alerts && WARNINGS.iter().all(|(word, _)| warns(&c, word) != QUIET.contains(word)));
+        c.quiet_warnings.clear();
         set_warning(&mut c, "memory", false);
         set_warning(&mut c, "memory", false);
         assert_eq!(c.quiet_warnings, ["memory"]);

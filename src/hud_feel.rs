@@ -118,7 +118,7 @@ static PHRASES: LazyLock<Vec<(Regex, Value)>> = LazyLock::new(|| {
         ),
         // His protocols, each changed by hand: the protocol window. (Sir, 2026-11-21.)
         p(
-            r"^(?:(?:open|show)\s+(?:me\s+)?(?:the\s+|my\s+|your\s+)?protocols?\s+(?:window|editor|settings|menu)|protocols?\s+(?:window|editor)|(?:edit|change|set\s+up|manage)\s+(?:my\s+|the\s+|your\s+)?protocols|(?:make|create|set\s+up)\s+(?:a\s+)?(?:new\s+)?protocol|(?:öffne|zeig)\s+(?:mir\s+)?(?:das\s+)?protokoll\s*-?\s*fenster|protokoll\s*-?\s*fenster)$",
+            r"^(?:(?:open|show)\s+(?:me\s+)?(?:the\s+|my\s+|your\s+)?protocols?\s+(?:window|editor|settings|menu)|protocols?\s+(?:window|editor)|(?:open|edit|change|set\s+up|manage)\s+(?:my\s+|the\s+|your\s+)?protocols|öffne\s+(?:die\s+|deine\s+|meine\s+)?protokolle|(?:make|create|set\s+up)\s+(?:a\s+)?(?:new\s+)?protocol|(?:öffne|zeig)\s+(?:mir\s+)?(?:das\s+)?protokoll\s*-?\s*fenster|protokoll\s*-?\s*fenster)$",
             json!({"protocol_window": true}),
         ),
         // His keys in every program: the Hotkeys window.
@@ -326,14 +326,20 @@ pub fn game_on_screen() -> bool {
     games_seen().1
 }
 
-/// A game in front, a game on a screen.
-fn games_seen() -> (bool, bool) {
+/// Whether the game he has open is itself in front: not a film, slides or an editor that fill
+/// another screen meanwhile.
+pub fn plays_in_front() -> bool {
+    games_seen().2
+}
+
+/// A game (or a full screen) in front, a game on a screen, the open game itself in front.
+fn games_seen() -> (bool, bool, bool) {
     // (A scripted session can ask to be looked at as it is with no game in front, while Sir
     // plays on his other monitor: `JAI_DEMO=no-game`.)
     if crate::platform::demo("no-game") {
-        return (false, false);
+        return (false, false, false);
     }
-    static SEEN: Mutex<Option<(std::time::Instant, (bool, bool))>> = Mutex::new(None);
+    static SEEN: Mutex<Option<(std::time::Instant, (bool, bool, bool))>> = Mutex::new(None);
     let mut seen = lock(&SEEN);
     if let Some((_, games)) = seen.filter(|(at, _)| at.elapsed() < std::time::Duration::from_secs(3)) {
         return games;
@@ -345,20 +351,28 @@ fn games_seen() -> (bool, bool) {
 
 // (Without a game among the processes no other window is asked whose it is.)
 #[cfg(windows)]
-fn games_now() -> (bool, bool) {
+fn games_now() -> (bool, bool, bool) {
+    let its = crate::vram_guard::is_game_process;
     let (process, own) = crate::win32::foreground_info().unwrap_or_default();
-    let front = !own && (is_game(&process) || (crate::win32::foreground_is_fullscreen() && !is_player(&process)));
-    (front, front || (crate::vram_guard::game_now().is_some() && crate::win32_desktop::any_window_of(crate::vram_guard::is_game_process)))
+    let itself = !own && (is_game(&process) || crate::win32::foreground_pid().is_some_and(its));
+    let front = itself || (!own && crate::win32::foreground_is_fullscreen() && !is_player(&process));
+    let shown = crate::vram_guard::game_now().is_some() && crate::win32_desktop::any_window_of(its);
+    // (A full screen of no known program is the game's own where no other window is.)
+    (front, front || shown, itself || (front && !shown))
 }
 
 /// KDE: a Steam game's window says so in its program id; Minecraft's process is only "java".
 #[cfg(not(windows))]
-fn games_now() -> (bool, bool) {
+fn games_now() -> (bool, bool, bool) {
     use crate::plasma::{state, Window};
     let game = |w: &Window| [&w.app_id, &w.resource_name].iter().any(|id| id.starts_with("steam_app_")) || is_game(&w.program()) || crate::vram_guard::is_game_process(w.pid);
     let others = |w: &Window| w.pid != std::process::id();
-    let front = crate::plasma::active().filter(others).is_some_and(|w| game(&w) || (w.is(state::FULLSCREEN) && !is_player(&w.program())));
-    (front, front || (crate::vram_guard::game_now().is_some() && crate::plasma::windows().iter().any(|w| others(w) && !w.is(state::MINIMIZED) && game(w))))
+    let active = crate::plasma::active().filter(others);
+    let itself = active.as_ref().is_some_and(game);
+    let front = itself || active.is_some_and(|w| w.is(state::FULLSCREEN) && !is_player(&w.program()));
+    let its: Vec<Window> = if crate::vram_guard::game_now().is_some() { crate::plasma::windows().into_iter().filter(|w| others(w) && game(w)).collect() } else { Vec::new() };
+    // (A full screen of no known program is the game's own where no other window is.)
+    (front, front || its.iter().any(|w| !w.is(state::MINIMIZED)), itself || (front && its.is_empty()))
 }
 
 /// A browser or a media player: full screen, it shows a film, not a game.
@@ -939,6 +953,7 @@ mod tests {
             ("open the protocol window", json!({"protocol_window": true})),
             ("protocols window", json!({"protocol_window": true})),
             ("edit my protocols", json!({"protocol_window": true})),
+            ("open your protocols", json!({"protocol_window": true})),
             ("set up a new protocol", json!({"protocol_window": true})),
             ("öffne das protokoll fenster", json!({"protocol_window": true})),
             ("open my hotkey settings", json!({"hotkeys_window": true})),

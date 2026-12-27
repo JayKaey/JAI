@@ -967,10 +967,13 @@ pub async fn school(ctx: &crate::tools::ToolContext, args: &Value) -> Result<Str
                 let id = task.id.clone();
                 open.retain(|t| t.id != id);
             }
+            // (What is to be done, where that is short: "page 45".)
+            let what = open.first().map(|task| task.text.trim()).filter(|what| !what.is_empty() && what.split_whitespace().count() <= 8);
+            let what = what.map_or(String::new(), |what| format!(", {}", what.trim_end_matches('.')));
             spoken.push_str(&match open.len() {
                 0 => "No homework left, Sir.".to_string(),
-                1 => format!("One left: {} by {}.", open[0].subject, open[0].date.format("%A")),
-                n => format!("{n} left; the next is {} by {}.", open[0].subject, open[0].date.format("%A")),
+                1 => format!("One left: {} by {}{what}.", open[0].subject, open[0].date.format("%A")),
+                n => format!("{n} left; the next is {} by {}{what}.", open[0].subject, open[0].date.format("%A")),
             });
             let text = if open.is_empty() { "All done.".to_string() } else { homework_text(&open) };
             crate::kit::show_text("homework", "HOMEWORK", &text, [420.0, 220.0]);

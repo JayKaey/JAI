@@ -1247,6 +1247,12 @@ pub fn own_view_name(name: &str) -> String {
         "world" | "planet" | "weltkugel" | "welt" => "earth".to_string(),
         "hot keys" | "hotkey" | "hotkey-fenster" | "hotkey fenster" => "hotkeys".to_string(),
         "whatsapp settings" | "whatsapp einstellungen" => "whatsapp".to_string(),
+        "protokolle" => "protocols".to_string(),
+        "weather report" | "forecast" | "wetter" | "wetterbericht" => "weather".to_string(),
+        "nachrichten" => "news".to_string(),
+        "notes" | "notizen" | "notizbuch" => "notebook".to_string(),
+        "kalender" => "calendar".to_string(),
+        "einstellungen" => "settings".to_string(),
         _ => name.to_string(),
     }
 }
@@ -1268,7 +1274,7 @@ pub fn is_own_view(name: &str) -> bool {
             // (No program is called that: "close the hotkeys window" force-closed one, 2026-11-21.)
             | "hotkeys" | "hot keys" | "hotkey" | "hotkey-fenster" | "hotkey fenster"
             // (His own window; "WhatsApp" alone is the program.)
-            | "whatsapp settings" | "whatsapp einstellungen"
+            | "whatsapp settings" | "whatsapp einstellungen" | "protocols" | "protocol"
             // The panels from the reference videos.
             | "radar" | "network radar" | "netzwerkradar" | "netzwerk radar" | "disk map" | "drive map" | "storage map" | "festplattenkarte" | "earth"
             | "globe" | "world" | "world map" | "planet" | "earth view" | "satellite view" | "erde" | "globus" | "weltkugel"
@@ -1322,7 +1328,9 @@ fn block_close(core: &[&str]) -> Option<SilentAction> {
     if crate::hud_board::is_board_name(&name) {
         return silent(json!({ "action": "close" }), "BOARD CLOSED");
     }
-    if is_own_view(&name) || open_block_titled(&name) {
+    // (Hidden, not closed: programs may be called that. "Hide the weather" told it.)
+    let hidden = core.first() == Some(&"hide") && matches!(name.as_str(), "weather" | "news" | "notebook" | "calendar" | "settings");
+    if hidden || is_own_view(&name) || open_block_titled(&name) {
         return silent(json!({ "action": "close", "target": name }), "CLOSED");
     }
     None
@@ -2003,6 +2011,8 @@ mod tests {
             assert_eq!(reflex(text, &BOARD), closed(json!({"action": "close"})), "{text}");
         }
         assert_eq!(reflex("Close the feature lab", &IDLE), closed(json!({"action": "close", "target": "feature lab"})));
+        assert_eq!(reflex("Hide the weather", &IDLE), closed(json!({"action": "close", "target": "weather"})));
+        assert_eq!(reflex("Close your protocols", &IDLE), closed(json!({"action": "close", "target": "protocols"})));
         // (2026-11-09: "close the image" force-closed a program called "image".)
         assert_eq!(reflex("Close the image.", &IDLE), closed(json!({"action": "close", "target": "image"})));
         assert_eq!(reflex("Close telemetry", &IDLE), closed(json!({"action": "close", "target": "telemetry"})));

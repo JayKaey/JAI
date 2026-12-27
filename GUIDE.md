@@ -215,7 +215,8 @@ Like the butler of the films, he speaks up only when it matters and steps back o
   helps he asks ("Shall I start watching?"), and a plain "yes" does it. Only when you ask "how do I
   mute Discord?" does he answer with the order itself.
 - **One gate for what he says on his own.** Guardian warnings, butler cards and dry lines stay
-  quiet in a game, a call, a focus session, over a full-screen app, at night and while you talk.
+  quiet in a game, a call, a focus session, over a full-screen app, at night, while you talk and
+  while the desktop says "do not disturb".
   Minor faults are a card only, major ones are said when you are idle, critical ones at once.
   What was held comes later as one line.
 - **Quiet hours and the late hour.** Settings, Presence: quiet hours (22–07 by default) and the
@@ -309,7 +310,14 @@ In games the covered board also steps back while J.A.I. speaks. A visible deskto
 second monitor keeps its normal speaking animation. "What game am I playing?" and
 "How long has this game been running?" give the name and the time since J.A.I. detected
 it, even if he started after the game. "How long have I played today?" and "How long
-have I played this week?" still give totals across games.
+have I played this week?" still give totals across games. "How long did I play Minecraft
+this week?", "how long have I played GTA?" and "when did I last play GTA?" ask for one of them.
+
+"Play Minecraft", "let's play GTA 5", "I want to play Roblox", "lass uns Minecraft spielen":
+he starts one of your games by a name that can mean nothing else (all of it, two words of it or
+its initials); "play Thunder" stays a song, and a playlist called like the game is played. "Quit
+the game", "close GTA 5", "beende das Spiel" asks the running game to close and gives it ten
+seconds to save.
 
 "How do I craft a ladder in Minecraft?" reads the recipe from the newest installed
 Minecraft Java client. He says the ingredients and shows the output count, version
@@ -365,7 +373,8 @@ live, selected or measured. The canvas is always black; the colour is the theme.
 - **Themes.** Nine ready-made ones: Stark Gold (his yellow, the default), Mono (black and
   white), Arc Reactor, Hot Rod, Gamma, Vibranium, Neon Rose, Ember and Graphite. "Switch to the arc
   reactor theme", "make the interface red" (a colour that names a theme is that theme, any other colour
-  becomes a light of its own), "make it darker" (Graphite) and "a bit lighter" (Mono). "Create a
+  becomes a light of its own), "make the interface darker" (Graphite) and "a bit lighter" after it
+  (Mono). On its own, "a bit darker" or "brighter" means your screens. "Create a
   new theme" opens the Theme Studio; "save this theme as …" and "load my … theme" keep and bring
   back his own.
 - **Two cores.** The simple one is an instrument of rings whose scale is the clock; the complex
@@ -569,7 +578,8 @@ Three panels open by voice, each in a window of its own, and close with "close t
   measured ("fly there"), and for the earthquakes, flights, buildings and mountains the area in
   view. "When does
   the sun set?" (or rise, today or tomorrow) is worked out offline for the home, with how long
-  until then. With the Earth's window in front, the arrow keys move the map, plus and minus (or
+  until then, and so is "when does it get dark?" (the sun six degrees below the horizon) and "is
+  it still light outside?". With the Earth's window in front, the arrow keys move the map, plus and minus (or
   Page Up and Page Down) zoom, T tilts it into 3D and back, N turns north up and Home flies back
   out to the globe; the wheel zooms on the spot under the pointer. A right-click on the map opens
   its menu (FLY HERE, HOW FAR FROM HOME, LOCAL TIME, WEATHER, SAVE THIS PLACE); Shift +
@@ -643,7 +653,7 @@ his has is refused; Esc gives up); CLEAR takes it away; a key another program ho
 The microphone key sounds rising on and falling off (with the sound cues on). A scripted session
 takes no key.
 
-"Open the protocol window" (or "make a new protocol"; the settings panel's PROTOCOLS, the admin
+"Open your protocols" (or "make a new protocol"; the settings panel's PROTOCOLS, the admin
 window's tile) shows everything that starts by itself in one list: your protocols (the built-in
 ones too, yours to change), the rules said aloud ("when I clap twice, open Spotify") and his own
 reactions to two claps and to knocking (MY OWN: switched there, and replaced by a rule or protocol
@@ -785,7 +795,7 @@ and he says so).
 "What's in the queue?" reads what comes next; "play Highway to Hell next" puts it right after the
 song playing, "add Thunderstruck to the queue" at the end. "Turn on shuffle", "repeat this song"
 ("repeat the playlist", "repeat off"), "skip ahead 30 seconds", "go back 10 seconds", "jump to
-1:30", "restart the song", "like this song" and "unlike it" are Sonora's own switches. Sonora
+1:30" (or "to one minute thirty"), "restart the song", "like this song" and "unlike it" are Sonora's own switches. Sonora
 lets nobody clear its queue or change a playlist from outside: "clear the queue" and "add this
 song to my playlist Gym" say so. When Sonora is not running he starts it and waits for it; a test
 session never reaches it.
@@ -1334,7 +1344,7 @@ on the desktop.
   - the clock's seconds, night light and how warm it is ("make night light warmer"), animations, opening files with one click, and when the screen locks itself;
   - the title bars of maximised windows ("hide the title bars of maximized windows");
   - the terminal Plasma starts (kitty or Konsole): its font size, and kitty's see-through;
-  - do not disturb ("turn on do not disturb", "is do not disturb on?"): Plasma's messages wait until you turn it off again.
+  - do not disturb ("turn on do not disturb", "is do not disturb on?", "turn off my notifications"): Plasma's messages wait until you turn it off again, or as long as you say ("do not disturb for an hour", "turn off notifications until six"): Plasma ends that by itself, also while he is closed.
 - **On Windows:**
   - the taskbar's alignment and hiding itself;
   - the clock's seconds, file extensions and hidden files;
@@ -1827,7 +1837,10 @@ Whisper decodes at normal priority and his windows draw at 30 frames a second. T
 
 The file orders ("rename this", "zip these", "print it twice", "copy the path of this") read
 Dolphin's selection by copying it, so "make a new folder here" needs something selected in that
-folder. Zips are made and unpacked by `bsdtar` (libarchive, which pacman itself needs); printing
+folder. "Unzip my last download", "how big is my downloads folder" (he counts for eight seconds at
+most) and "delete the last screenshot" (he asks first; it goes to the Trash) need nothing selected.
+"Eject my USB stick" asks UDisks2 to unmount it and to switch off its port, as Dolphin does.
+Zips are made and unpacked by `bsdtar` (libarchive, which pacman itself needs); printing
 needs CUPS (`lp`). "Free up some space" empties only the Trash: Linux clears its temp files
 itself. "What colour is this?" brings up KWin's own colour picker, since Wayland lets no program
 read the screen: click the colour. Waking another PC works on the same network only, as on
@@ -1856,6 +1869,9 @@ offers only the default one. He listens to the default microphone and keeps the 
 open beside it, and when the default stays silent while another hears speech (a headset whose
 microphone is off) he switches to that one, as on Windows. A microphone chosen in his settings
 is heard alone. Without a Pulse server (no `pipewire-pulse`) he hears ALSA's default microphone.
+At login he may come before the sound server: for two minutes he looks every five seconds which
+microphones there are, then every half minute, and opens them once they are others than before, so
+one plugged in later is heard too (never in the middle of a sentence).
 
 His own windows are X11 windows (XWayland). As the background he lies beneath Plasma's desktop
 itself, its icons, their selection and its menu in front of him: his board is a window of the
@@ -2260,7 +2276,7 @@ peace sign, three or four fingers, the little finger, the OK sign, the horns and
 Your head answers him as well. For twenty seconds after he has asked you something he looks at your
 face twenty times a second: nod twice for yes, shake it for no. He goes by how your nose moves
 against your eyes and mouth, to and fro at the pace of a nod, so a look at the keys, a turn to the
-other screen or a rocking chair is no answer. It works beside a game too, where your hands have no
+other screen or a rocking chair is no answer. It works while you play, too, where your hands have no
 say. A nod says yes to nothing that can't be taken back, such as deleting or sending: there he wants
 your thumb or your word, and for the PC's power always your word. **Nod for yes, shake for no** under
 your gestures switches it off.
@@ -2288,8 +2304,11 @@ worse than he was at first, he begins anew. How far off he is of late stands on 
 gestures, under **Where you point**.
 
 Your mouse comes first: move it, and the hand lets go at once. Raise your palm again to go on.
-“Turn off gestures” and “turn on gestures” switch it (“Schalte die Gestensteuerung aus”). It rests
-beside a game. With others in the room, only your own hands count.
+“Turn off gestures” and “turn on gestures” switch it (“Schalte die Gestensteuerung aus”). While a
+game is in front your hands have no say, so it keeps all of your PC; a game that only stands open
+behind your other windows changes nothing. “Turn on hand control in games” or “deactivate game mode”
+lets them steer there as well (the switch **Steer in games, too** below your gestures), “activate game
+mode” ends that. With others in the room, only your own hands count.
 
 ### He guesses with you
 
@@ -2401,6 +2420,8 @@ back under your fingertip as soon as your hand is in the middle again.
   your finger is in centimetres, and a hand that comes closer points where it did. Right before the
   camera he sees only a small part of the room. A small move goes a long way then, so that you
   still get to every edge of your main screen.
+- **Pointing right at the camera** makes your hand look tiny in its picture. He goes by how large it
+  really is, so he keeps hold of it, and your other hand does not take over.
 
 - **A quick move** puts the pointer where you point. With **a slow one** you aim: the pointer is calm
   then, and where the smallest movement would take it far, as with a hand close to the camera, it
@@ -2414,7 +2435,7 @@ back under your fingertip as soon as your hand is in the middle again.
   dark squares and never as a picture. If the camera was turned, he sees how far and allows for it.
   If it stands somewhere else, or you sit elsewhere, two clicks put him right again.
 
-“Forget where my screens are” takes you back to the first way. Nothing is taught beside a game.
+“Forget where my screens are” takes you back to the first way. Nothing is taught while a game is in front.
 [Target practice](#target-practice) teaches him the same with twenty-four shots.
 
 ### Gestures of your own
@@ -2572,12 +2593,15 @@ WhatsApp Desktop's own window for sending, and its notifications for reading.
 
 ## Notifications
 
-What he brings up on his own has switches, in the settings under NOTICES and by voice. "Stop
-warning me about memory" (or graphics memory, heat, the processor, drive space) ends that warning
-alone, "warn me about memory again" brings it back, "turn off your notifications" ends everything
-he brings up by himself, and "which warnings are on?" lists them. The rain heads-up, the weather
+What he brings up on his own has switches, in the settings under NOTICES and by voice. Heat and a
+nearly full drive are warned of from the start. That the PC is busy is no fault: full memory, full
+graphics memory, a processor at its limit and failed Gradle builds are told only after "warn me
+about memory", "tell me when a build fails" and the like. "Stop warning me about memory" ends one
+alone, "turn off your notifications" ends everything he brings up by himself ("turn on your
+notifications" brings back what was on), and "which warnings are on?" lists them. The rain heads-up, the weather
 warnings and the knock alert stand in the same group. What you asked for yourself (a timer, a
-reminder, a rule of yours) is still said.
+reminder, a rule of yours) is still said. "Turn off my notifications", without "your", means
+those of the PC: that is its do not disturb.
 
 ## Discord's own mute and deafen
 
@@ -2597,6 +2621,9 @@ Both values are sealed in the vault. Discord must run on the same PC. While he h
 Discord's documentation says that no other application can change it, and that Discord takes it back
 if he quits. Until he is linked, “mute me in Discord” mutes what Discord records from your
 microphone, as it does for any other program.
+
+Through the same link “hang up” (“leg auf”) leaves the voice channel you are in, and “who's in my
+Discord call?” names the others in it. A friend in the call can ask him for neither.
 
 ## Your friends in a Discord call
 
@@ -2924,6 +2951,15 @@ Small helpers with no model and no network, in English and German:
 | "What day is 100 days from now", "add six weeks to 2 February", "welcher Tag ist in 100 Tagen" | date sums |
 | "What date is next Friday", "what day is the 3rd of March", "welcher Tag ist der 1.1.2027" | the weekday and the date of a day |
 | "Restart Discord", "close and reopen Firefox" | a program of yours closed and opened again |
+| "Close Word", "quit Firefox" | its windows are asked to close; if one stays open, perhaps asking whether to save, he asks before he ends it by force |
+| "Force quit Firefox", "kill Discord", "close Word without saving" | asked to close, and ended if it won't |
+| "Stop showing me the radar", "hide the weather" | what he shows of that name goes away |
+| "Hide Discord", "hide this window" | the program is minimised |
+| "Press space", "press control S", "press F11", "press down three times", "drück Strg S" | any key or shortcut, for the program in front |
+| "Save the document", "print this page", "cut this", "redo", "reload" | the program's own keys for it |
+| "Turn everything off", "mach alles aus" | he asks whether you mean the music, the screens or the PC |
+| "Is the music off", "is the music still on" | what plays, or that nothing does |
+| "Read my notifications", "what did that notification say" | the newest three of the last twelve hours, or the last one |
 | "Reopen the last program I closed", "bring back the window I just closed" | the program you used last that no longer runs |
 | "What's my uptime", "how long has my PC been on" | how long, and since when |
 | "How much memory is Firefox using", "how much CPU is Discord using" | what that one program takes: its true share of the memory, and of the processor |
@@ -2952,6 +2988,7 @@ Small helpers with no model and no network, in English and German:
 | "Make me a strong password (with 24 characters)" | 8 to 128 characters, to the clipboard only: never said, shown or logged |
 | "Split 84 euros between 3 with 10 percent tip" | a bill split to the cent |
 | "Which is cheaper, 750 g for 2.49 or 1 kg for 3.10?" | Compares up to six offers by unit price. Try "compare prices 6 x 330 ml for 3 or 2 litres for 3.20" for multipacks or "which is cheaper, two for five euros or three for seven euros?" |
+| "Track the price of the RTX 5070 and tell me when it drops below 500 euros", "tell me when the Steam Deck costs less than 300 euros" | Watches Kleinanzeigen and Geizhals every now and then, leaves broken ones out, and says so once something is offered at that price or less. Without a price he asks for it. "What prices are you watching?" lists them, "has the price of the RTX 5070 dropped yet?" looks at once, "stop watching the price of the RTX 5070" ends it. |
 | "I lent Max my charger", "who has my charger?", "Max gave it back" | A local lending list. Say "show my lending history" to include items already returned. |
 | "Max lent me a book", "I borrowed a book from Max", "what do I need to return?", "I gave it back to Max" | Keeps incoming loans separate. He asks for the item if several could match. |
 | "Finish together at 19:00, rice 20 minutes and vegetables 10 minutes" | Works back from the next local finish time. Say "set those start reminders" within ten minutes to add reminders. |
@@ -3013,6 +3050,8 @@ take the language model a few seconds.
   message", "take a note": he asks for the one thing that is missing ("For how long, Sir?"), and
   your next words within twenty seconds complete the order, with his name or without. "Never mind",
   a question or another order ends it.
+- **What you must do.** "I have to call Max at three" or "I need to leave in twenty minutes" is offered
+  as a reminder, "I need to get up at seven" as an alarm, and a yes sets it.
 - **Appointments you tell him of.** "I have a dentist appointment on Friday at three" is offered for
   your calendar and entered on your yes. "Move the training to Friday at half past four", "delete
   the dentist appointment" and "add lunch with Max from one to half past two" read times in words, and
@@ -3035,7 +3074,9 @@ take the language model a few seconds.
   evening" at seven. A day that belongs to the task stays there: "remind me tomorrow to book the
   tickets for next week". Timers take any length and a
   name: "an hour and a half", "one minute thirty", "ten minutes for the pasta". "Add two minutes to
-  the timer" makes one longer, also when it has rung.
+  the timer" makes one longer, also when it has rung. What rang in the last ten minutes comes back
+  with "snooze", "five more minutes" or "remind me again in an hour": without a time a timer gets
+  five minutes, a reminder ten, and "later" is half an hour.
   Without a day it rings the next time the clock shows that time. With a playlist the music fades
   in and the morning briefing follows. "Snooze" brings it back in nine minutes with its music and
   what it was for. "Turn off the alarm" ends the one that rings; said at any other time it cancels
@@ -3054,7 +3095,8 @@ take the language model a few seconds.
   clock time, so it survives the clock change.
 - **Birthdays.** "Max's birthday is on March 3rd", "add my brother's birthday on April 20th", "it's my
   mother's birthday today" are kept; "when is Max's birthday" and "whose birthdays are coming up" tell
-  them, and he notes one the evening before.
+  them, and he notes one the evening before. "My birthday is on 3 May" keeps yours, for "how many
+  days until my birthday"; that morning he congratulates you.
 - **Silence for a while.** "Don't talk for an hour", "be quiet until six" switches his voice off for
   that long, and he writes instead.
 - **Habits.** "Log that I worked out", "I drank water", "did I work out today", "show my streaks",

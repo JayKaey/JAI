@@ -556,6 +556,15 @@ mod relevance_tests {
         assert_eq!(names(pick_sources(&sources[2..3], None)), ["OpenWave Chat Mix"]);
         let many: Vec<Source> = (0..6).map(|i| source(i, &format!("Mic {i}"), i == 4, true)).collect();
         assert_eq!(names(pick_sources(&many, None)), ["Mic 4", "Mic 0", "Mic 1"], "the default and two more");
+        // After the PC is switched on he comes before the sound server (2026-12-26: ALSA's
+        // "default" stayed open, the silent headset, and he was deaf for the evening), and it
+        // names its microphones one by one.
+        let both = ["G733 Gaming Headset Mono", "fifine Microphone Mono"];
+        assert_eq!(other_microphones(&sources, None, &["default"]).as_deref(), Some(&both[..]));
+        assert_eq!(other_microphones(&sources, None, &both[..1]).as_deref(), Some(&both[..]));
+        assert_eq!(other_microphones(&sources, Some("fifine"), &both).as_deref(), Some(&both[1..]), "his choice is there now");
+        assert_eq!(other_microphones(&sources, None, &both), None);
+        assert_eq!(other_microphones(&[], None, &["default"]), None, "no server yet: he keeps what he has");
     }
 
     #[test]
@@ -1141,6 +1150,13 @@ fn pick_sources<'a>(sources: &'a [crate::pulse_mic::Source], preferred: Option<&
     picked
 }
 
+/// The microphones he would open now, by name, where they are others than those that are `open`.
+#[cfg(target_os = "linux")]
+fn other_microphones<'a>(sources: &'a [crate::pulse_mic::Source], preferred: Option<&str>, open: &[&str]) -> Option<Vec<&'a str>> {
+    let now: Vec<&str> = pick_sources(sources, preferred).into_iter().map(|s| s.name.as_str()).collect();
+    (!now.is_empty() && now != open).then_some(now)
+}
+
 /// A stream that delivers no sound this long has stalled.
 const MIC_STALL: Duration = Duration::from_secs(4);
 
@@ -1387,6 +1403,7 @@ fn mic_thread(controls: Arc<AudioControls>, feeds_tx: mpsc::Sender<Vec<DeviceFee
         alive.reader.unpark();
         // (His chosen microphone can come after J.A.I., as at login: on another one, it is looked
         // for every few seconds and taken once it is there.)
+        #[cfg(not(target_os = "linux"))]
         let missing = requested.filter(|p| chosen_at(devices.iter().map(|(_, n)| n.as_str()), p).is_none());
         let mut looked = Instant::now();
         let mut heard = (alive.count.load(Ordering::Relaxed), Instant::now());
@@ -1401,15 +1418,24 @@ fn mic_thread(controls: Arc<AudioControls>, feeds_tx: mpsc::Sender<Vec<DeviceFee
                 warn!("[MIC] No sound delivered for {:?} (the sound server restarted?); reopening.", heard.1.elapsed());
                 break;
             }
+            // (At login he comes before the sound server, and its microphones come one by one: on
+            // ALSA's default alone, a headset's that was off, he heard nothing for a whole evening
+            // (2026-12-26). So what he would open now is looked at again, and one plugged in later
+            // is heard too; never in the middle of a sentence.)
+            #[cfg(target_os = "linux")]
+            if looked.elapsed() >= Duration::from_secs(if crate::PROCESS_START.elapsed() < Duration::from_secs(120) { 5 } else { 30 }) && !controls.in_speech.load(Ordering::Acquire) {
+                looked = Instant::now();
+                let open: Vec<&str> = devices.iter().map(|(_, n)| n.as_str()).collect();
+                if let Some(names) = other_microphones(&crate::pulse_mic::sources().unwrap_or_default(), requested.as_deref(), &open) {
+                    info!("[MIC] The microphones are others now: {}.", names.join(", "));
+                    break;
+                }
+            }
+            #[cfg(not(target_os = "linux"))]
             if let Some(p) = missing.as_deref().filter(|_| looked.elapsed() >= Duration::from_secs(5)) {
                 looked = Instant::now();
-                // (Only one that can be opened: a working microphone is not left for a dead one.
-                // Every one the sound server names can be.)
-                #[cfg(target_os = "linux")]
-                let server = crate::pulse_mic::sources().map(|s| s.into_iter().map(|s| s.name).collect::<Vec<String>>());
-                #[cfg(not(target_os = "linux"))]
-                let server: Option<Vec<String>> = None;
-                let names: Vec<String> = server.unwrap_or_else(|| cpal::default_host().input_devices().map(|it| it.filter(|d| d.default_input_config().is_ok()).filter_map(|d| d.name().ok()).collect()).unwrap_or_default());
+                // (Only one that can be opened: a working microphone is not left for a dead one.)
+                let names: Vec<String> = cpal::default_host().input_devices().map(|it| it.filter(|d| d.default_input_config().is_ok()).filter_map(|d| d.name().ok()).collect()).unwrap_or_default();
                 if chosen_at(names.iter().map(String::as_str), p).is_some() {
                     info!("[MIC] '{p}' is here now: switching to it.");
                     break;

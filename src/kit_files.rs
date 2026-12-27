@@ -69,6 +69,22 @@ static LAST_DOWNLOAD: LazyLock<Regex> = LazyLock::new(|| {
 static TOLD_DOWNLOAD: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^what\s+(?:did|have)\s+i\s+(?:just\s+|last\s+)?download(?:ed)?(?:\s+last)?(?:\s+(?P<day>today|yesterday))?$|^what(?:s|\s+is|\s+was)\s+(?:my\s+|the\s+)(?:last|latest|newest|most\s+recent)\s+download$|^was\s+(?:habe\s+ich\s+(?:zuletzt\s+)?(?:runter|herunter)geladen|(?:war|ist)\s+mein\s+(?:letzter|neuester)\s+download)$")
 });
+static UNZIP_LAST: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:unzip|extract|unpack|decompress)\s+(?:(?:my\s+|the\s+)?(?:last|latest|newest)\s+(?:download(?:ed)?(?:\s+(?:file|archive|zip))?|zip(?:\s+file)?|archive)|what\s+i\s+(?:just\s+|last\s+)?downloaded)$|^entpacke?\s+(?:meinen?\s+|den\s+|das\s+|die\s+)?letzten?s?\s+(?:download|archiv|zip(?:[\s-]*datei)?)$")
+});
+/// "How big is my downloads folder?", "how much space do my videos take?"
+static FOLDER_SIZE: LazyLock<Regex> = LazyLock::new(|| {
+    const AT: &str = "downloads?|documents|pictures|photos|videos|movies|music|desktop|screenshots|dokumente|bilder|fotos|musik|filme";
+    re(&format!(
+        r"^how\s+(?:big|large|full)\s+(?:is|are)\s+(?:my\s+|the\s+)?(?P<a>{AT})(?:\s+folder)?$|^how\s+much\s+(?:disk\s+)?(?:space|room|storage)\s+(?:do|does|are|is)\s+(?:my\s+|the\s+)?(?P<b>{AT})(?:\s+folder)?\s+(?:take|taking|use|using|need)(?:\s+up)?$|^wie\s+(?:groß|voll)\s+(?:ist|sind)\s+(?:mein|meine|der|die)\s+(?P<c>{AT})(?:[\s-]*ordner)?$|^wie\s+viel\s+(?:platz|speicher)\s+(?:brauchen|braucht|belegen|belegt)\s+(?:mein|meine|der|die)\s+(?P<d>{AT})(?:[\s-]*ordner)?$"
+    ))
+});
+static SCREENSHOTS: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:open|show|show\s+me|zeig|zeige|zeig\s+mir|zeige\s+mir|öffne)\s+(?:all\s+(?:of\s+)?)?(?:my\s+|the\s+|meine\s+|die\s+|alle\s+)*screenshots?(?:\s+folder|[\s-]*ordner)?$")
+});
+static TRASH_SCREENSHOT: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:delete|remove|trash|bin|throw\s+away)\s+(?:my\s+|the\s+|that\s+)?(?:last|latest|newest|most\s+recent)\s+screenshot$|^(?:delete|remove|trash)\s+that\s+screenshot$|^lösche?\s+(?:den|meinen)\s+letzten\s+screenshot$")
+});
 static DUPLICATES: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:find|show|show\s+me|look\s+for|search\s+for|check\s+for|are\s+there|are\s+there\s+any|do\s+i\s+have|do\s+i\s+have\s+any)\s+(?:the\s+|any\s+|all\s+(?:the\s+)?|my\s+)?(?:duplicate|duplicated|double|doubled)\s+(?P<k>files|photos|pictures|images)(?:\s+(?:in|on)\s+(?P<f>.+))?$|^(?:find|look\s+for|search\s+for|check\s+for)\s+(?:the\s+|any\s+)?duplicates(?:\s+(?:in|on)\s+(?P<f2>.+))?$|^(?:finde|find|such|suche|zeig|zeige)\s+(?:mir\s+)?(?:die\s+)?(?:doppelte|doppelten)\s+(?P<k2>dateien|fotos|bilder)(?:\s+(?:in|auf)\s+(?P<f3>.+))?$|^(?:finde|such|suche)\s+(?:nach\s+)?(?:duplikate|duplikaten)(?:\s+(?:in|auf)\s+(?P<f4>.+))?$|^(?:gibt\s+es|hab\s+ich|habe\s+ich)\s+(?:doppelte\s+(?P<k3>dateien|fotos|bilder)|duplikate)(?:\s+(?:in|auf)\s+(?P<f5>.+))?$")
 });
@@ -90,14 +106,12 @@ fn when_of(words: &str) -> Option<&'static str> {
     })
 }
 
-fn copies(word: &str) -> u64 {
+pub(crate) fn copies(word: &str) -> u64 {
     let word = word.trim().trim_start_matches("in ").trim_end_matches(" copies").trim_end_matches(" times").trim_end_matches("mal").trim();
     match word {
-        "twice" | "two" | "zwei" | "zweimal" => 2,
-        "thrice" | "three" | "drei" | "dreimal" => 3,
-        "four" => 4,
-        "five" => 5,
-        other => other.parse().unwrap_or(1),
+        "twice" => 2,
+        "thrice" => 3,
+        other => crate::reminders::number(other).map_or(1, |n| n as u64),
     }
     .clamp(1, 10)
 }
@@ -177,6 +191,19 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
         }
         return Some(args);
     }
+    if UNZIP_LAST.is_match(s) {
+        return Some(json!({"action": "unzip", "last": true}));
+    }
+    if let Some(c) = FOLDER_SIZE.captures(s) {
+        return Some(json!({"action": "folder_size", "folder": pick(&c, &["a", "b", "c", "d"])?}));
+    }
+    // ("Show me the last screenshot" is a picture, `image_viewer`; the one screenshot is that too.)
+    if s.contains("screenshots") && SCREENSHOTS.is_match(s) {
+        return Some(json!({"action": "screenshots"}));
+    }
+    if TRASH_SCREENSHOT.is_match(s) {
+        return Some(json!({"action": "trash_screenshot"}));
+    }
     if let Some(c) = DUPLICATES.captures(s) {
         let photos = pick(&c, &["k", "k2", "k3"]).is_some_and(|k| !matches!(k.as_str(), "files" | "dateien"));
         return Some(json!({"action": "duplicates", "folder": named(&c, &["f", "f2", "f3", "f4", "f5"]).unwrap_or_default(), "photos": photos}));
@@ -200,7 +227,9 @@ pub fn only_looks(args: &Value) -> bool {
         "last_download" => args["tell"] == true,
         "free_space" => !args["confirmed"].as_bool().unwrap_or(false),
         // (Nothing goes without his click in the window.)
-        "duplicates" => true,
+        "duplicates" | "folder_size" => true,
+        // (Without `confirmed` he only asks.)
+        "trash_screenshot" => args["confirmed"] != true,
         _ => false,
     }
 }
@@ -232,7 +261,17 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         "copy_path" => copy_path(ctx).await,
         "rename" => rename(ctx, args["name"].as_str().unwrap_or("")).await,
         "zip" => zip(ctx).await,
-        "unzip" => unzip(ctx).await,
+        "unzip" => unzip(ctx, args["last"] == true).await,
+        "folder_size" => folder_size(args["folder"].as_str().unwrap_or("")).await,
+        "screenshots" => {
+            let last = tokio::task::spawn_blocking(crate::image_viewer::latest_screenshot).await.map_err(|e| e.to_string())?.ok_or("I found no screenshot of yours, Sir.")?;
+            let folder = last.parent().map(Path::to_path_buf).ok_or("I found no screenshot of yours, Sir.")?;
+            if !tied() {
+                crate::file_ops::open_with(&folder, None).await?;
+            }
+            Ok(say(format!("Your screenshots: {}", folder.display()), "Your screenshots, Sir."))
+        }
+        "trash_screenshot" => trash_screenshot(ctx, args).await,
         "shrink" => pictures(ctx, None).await,
         "convert" => pictures(ctx, args["to"].as_str()).await,
         "print" => print(ctx, args["copies"].as_u64().unwrap_or(1).clamp(1, 10)).await,
@@ -535,8 +574,88 @@ async fn zip(ctx: &ToolContext) -> Result<String, String> {
 
 const ARCHIVES: [&str; 9] = ["zip", "7z", "rar", "tar", "gz", "tgz", "xz", "bz2", "zst"];
 
-async fn unzip(ctx: &ToolContext) -> Result<String, String> {
-    let (folder, items) = selected(ctx, "the archive to unpack").await?;
+/// The newest screenshot to the trash, on his yes: the very one he was asked about.
+async fn trash_screenshot(ctx: &ToolContext, args: &Value) -> Result<String, String> {
+    use crate::duplicates::{to_trash, BIN};
+    let last = tokio::task::spawn_blocking(crate::image_viewer::latest_screenshot).await.map_err(|e| e.to_string())?.ok_or("I found no screenshot of yours, Sir.")?;
+    if args["confirmed"] == true {
+        if args["path"].as_str().is_none_or(|path| Path::new(path) != last) {
+            return Err("There is a newer screenshot by now, Sir, so I left them alone.".into());
+        }
+        to_trash(std::slice::from_ref(&last))?;
+        return Ok(say(format!("{} is in the {BIN}.", name_of(&last)), format!("It is in the {BIN}, Sir.")));
+    }
+    let taken = last.metadata().and_then(|m| m.modified()).map_err(|e| e.to_string())?;
+    let ago = crate::earth::spoken_ago((Local::now() - chrono::DateTime::<Local>::from(taken)).num_seconds());
+    ctx.focus.note_offer(crate::focus::PendingOffer { tool: "file_helper".into(), args: json!({"action": "trash_screenshot", "path": last, "confirmed": true}), terminate: None });
+    let asks = format!("Shall I put the screenshot from {ago} into the {BIN}, Sir?");
+    Ok(say(format!("{}\n{asks}", name_of(&last)), asks))
+}
+
+/// What a folder holds: its bytes, how many files, and the largest. (He counts no longer than
+/// `until`: false, he was not through with it.)
+fn weigh(root: &Path, until: std::time::Instant) -> (u64, u64, Option<(u64, PathBuf)>, bool) {
+    let (mut bytes, mut files, mut largest, mut open) = (0, 0, None::<(u64, PathBuf)>, vec![root.to_path_buf()]);
+    while let Some(folder) = open.pop() {
+        if std::time::Instant::now() > until {
+            return (bytes, files, largest, false);
+        }
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            // (A link is as large as itself: what it leads to lies elsewhere.)
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
+                open.push(entry.path());
+            } else {
+                (bytes, files) = (bytes + meta.len(), files + 1);
+                if largest.as_ref().is_none_or(|(most, _)| meta.len() > *most) {
+                    largest = Some((meta.len(), entry.path()));
+                }
+            }
+        }
+    }
+    (bytes, files, largest, true)
+}
+
+async fn folder_size(named: &str) -> Result<String, String> {
+    use crate::disk_map::{group, spoken_size};
+    let known = match named {
+        "download" => "downloads",
+        "photos" | "bilder" | "fotos" | "screenshots" => "pictures",
+        "movies" | "filme" => "videos",
+        "dokumente" => "documents",
+        "musik" => "music",
+        other => other,
+    };
+    if tied() {
+        return Ok(not_in_a_test(&format!("Would measure {known}")));
+    }
+    let root = if named == "screenshots" {
+        let last = tokio::task::spawn_blocking(crate::image_viewer::latest_screenshot).await.map_err(|e| e.to_string())?.ok_or("I found no screenshot of yours, Sir.")?;
+        last.parent().map(Path::to_path_buf).ok_or("I found no screenshot of yours, Sir.")?
+    } else {
+        crate::disk_map::resolve(Some(known))?
+    };
+    let (bytes, files, largest, all) = tokio::task::spawn_blocking(move || weigh(&root, std::time::Instant::now() + Duration::from_secs(8))).await.map_err(|e| e.to_string())?;
+    if files == 0 {
+        let line = format!("Your {known} folder is empty, Sir.");
+        return Ok(say(&line, &line));
+    }
+    let (size, more) = (spoken_size(bytes), if all { "" } else { "more than " });
+    let what = if named == "screenshots" { "screenshots" } else { known };
+    let line = format!("Your {what} folder takes {more}{size}, Sir, with {} file{}.", group(files), if files == 1 { "" } else { "s" });
+    // (One file that is most of it is what he wants to know.)
+    let most = largest.filter(|(most, _)| files > 1 && *most * 4 > bytes).map(|(most, path)| format!(" {} alone is {}.", name_of(&path), spoken_size(most)));
+    Ok(say(format!("{line}{}", most.as_deref().unwrap_or("")), format!("{line}{}", if most.is_some() { " One file alone is a good part of it." } else { "" })))
+}
+
+/// `last`: his newest download, unpacked beside itself, else what is selected.
+async fn unzip(ctx: &ToolContext, last: bool) -> Result<String, String> {
+    let (folder, items) = if last {
+        let (_, archive) = newest_download(None, "zip")?;
+        (archive.parent().map(Path::to_path_buf).unwrap_or_default(), vec![archive])
+    } else {
+        selected(ctx, "the archive to unpack").await?
+    };
     let [archive] = items.as_slice() else { return Err("Select just the one archive to unpack, Sir.".to_string()) };
     if !archive.extension().is_some_and(|e| ARCHIVES.contains(&e.to_string_lossy().to_lowercase().as_str())) {
         return Err(format!("{} is no archive I can unpack, Sir.", name_of(archive)));
@@ -989,6 +1108,22 @@ mod tests {
         }
         assert_eq!(order("Convert this to JPG"), json!({"action": "convert", "to": "jpg"}));
         assert_eq!(order("save these pictures as webp"), json!({"action": "convert", "to": "webp"}));
+        for said in ["Unzip my last download", "extract the latest zip", "unpack what I just downloaded", "Entpacke den letzten Download"] {
+            assert_eq!(order(said), json!({"action": "unzip", "last": true}), "{said}");
+        }
+        for (said, folder) in [("How big is my downloads folder?", "downloads"), ("How much space do my videos take up?", "videos"), ("How large are my pictures", "pictures"), ("Wie groß ist mein Download-Ordner?", "download")] {
+            assert_eq!(order(said), json!({"action": "folder_size", "folder": folder}), "{said}");
+        }
+        assert_eq!(order("Show me my screenshots"), json!({"action": "screenshots"}));
+        assert_eq!(order("Open my screenshots folder"), json!({"action": "screenshots"}));
+        assert_eq!(order("Delete the last screenshot"), json!({"action": "trash_screenshot"}));
+        assert_eq!(command("show me the last screenshot", "show me the last screenshot"), None, "a picture");
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::create_dir(folder.path().join("inner")).unwrap();
+        std::fs::write(folder.path().join("a.txt"), [0; 10]).unwrap();
+        std::fs::write(folder.path().join("inner/b.txt"), [0; 30]).unwrap();
+        let later = std::time::Instant::now() + Duration::from_secs(60);
+        assert_eq!(weigh(folder.path(), later), (40, 2, Some((30, folder.path().join("inner/b.txt"))), true));
         assert_eq!(order("Wandle das in ein PNG um"), json!({"action": "convert", "to": "png"}));
         assert_eq!(order("Print this"), json!({"action": "print", "copies": 1}));
         assert_eq!(order("print it twice"), json!({"action": "print", "copies": 2}));

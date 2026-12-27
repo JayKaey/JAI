@@ -16,6 +16,7 @@ use crate::holo::{font as face, Face};
 use eframe::egui::{self, RichText, Sense};
 use crate::pattern::Regex;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
 
@@ -94,6 +95,38 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-27",
         name: "Flick a window away, and nod to him",
         entries: &[
+            better("Your hands beside a game", "They rest only while it is in front. “Deactivate game mode” lets them steer there, too."),
+            fixed("A mod's build is no game", "Gradle on your launcher's Java counted as Minecraft, and he read no hands beside it."),
+            fixed("“Show me my camera”", "Once you had closed its window by its key, the next order opened and closed it at once."),
+            fixed("Deaf after the PC was switched on", "He came before the sound was ready and kept a silent microphone. Now he finds yours."),
+            better("There sooner after switching on", "His window waited until the PC's sound was ready. That took several seconds."),
+            better_see("He keeps his remarks to himself", "No more cards about failed builds, full memory, a busy processor or breaks you didn't ask for.", "pc_warnings"),
+            fixed("Unsaved work stays safe", "“Close Word” could end it while it still asked whether to save. Now he asks you first."),
+            fixed("A finger pointed at the camera", "The hand looks tiny from there, and he let go of it now and then. Now he keeps hold."),
+            new("“Play Minecraft”, “quit GTA 5”", "He starts and closes your games by any name you use, and knows how long you played.", "game_words"),
+            new("“Press space”, “press control S”", "Any key or shortcut by word, as a gesture's own order too. Also “print this page”.", "keys"),
+            better("“Read my notifications”", "He reads out the newest three. “What did that notification say?” is the last one."),
+            new("“Tell me when it's under 300 euros”", "He watches the price of a thing for you, and asks for your limit when you left it out.", "price_watch"),
+            better("Music starts sooner", "He read your whole library anew before a song. Now he does it while the song starts."),
+            better("“My birthday is on 3 May”", "He keeps it, counts the days to it, and congratulates you that morning."),
+            fixed("“A bit darker”, “brighter”", "That changed his own colours. Now it is your screens, unless you name the interface."),
+            fixed("“Stop showing me the weather”", "He read it out again. “Stop showing” and “hide” now work for everything he shows."),
+            fixed("“Close everything” opened his window", "Said while he sat in the tray, it brought his board up. Now it stays away."),
+            fixed("“What's slowing down my PC?”", "Firefox's tabs count as Firefox, and he says Minecraft or Gradle instead of Java."),
+            fixed("“Reload” restarted him", "Now it reloads the page in front. “Cut this” and “redo” work by word, too."),
+            better("“Turn off my notifications”", "The desktop's own stay away until you turn them on again. Before, it was only his warnings."),
+            better("“Do not disturb for an hour”", "The notifications come back by themselves, and he keeps his own remarks until then, too."),
+            better("“Turn everything off”", "He asks what you mean: the music, the screens or the PC."),
+            new("“Snooze”, “five more minutes”", "What has just rung comes back: a timer, a reminder, or an alarm for as long as you say.", "snooze"),
+            new("“Eject my USB stick”", "He writes out what is left, lets go of it, and says when you can pull it out.", "eject_stick"),
+            new("“Hang up”, “who's in my call?”", "He leaves the Discord call for you, or tells you who is in it.", "hang_up"),
+            better("“I have to call Max at three”", "He offers to remind you in time. For “I need to get up at seven” he offers to wake you."),
+            better("“How big is my downloads folder?”", "How much it holds, and in how many files. “Unzip my last download” needs no selecting."),
+            better("“Delete the last screenshot”", "He tells you when you took it and asks. It goes to the trash, so it can come back."),
+            better("“When does it get dark?”", "By the sun where you are. “Is it still light outside?” is answered in the same way."),
+            better("“Jump to one minute thirty”", "He finds a place in the song by words, too. Before, he looked for a window of that name."),
+            better("“Focus for half an hour”", "A focus session as long as you say, also as a pomodoro of so many minutes."),
+            better("“Clip the last two minutes”", "The time may be said in words now: “save the last minute” is enough."),
             new("Two fingers swipe, too", "Hold up two fingers and flick them aside: it does what the open hand does.", "hand_swipe"),
             better_see("A swipe takes what your hand means", "The window your hand is held before, framed first. No pointing, wherever the pointer is.", "hand_swipe"),
             fixed("“Activate my camera and show it to me”", "He only asked back. Now he starts watching and opens his window at once."),
@@ -2183,6 +2216,34 @@ pub const EXPLANATIONS: &[Explanation] = &[
         know: "It is made for the Centauri Carbon 2 and the Centauri 2, by what others found out about them; not every version of the printer's own program has been tried. The printer must be in LAN mode, which you switch on in its network settings. If it shows an access code there, type it in the integrations hub, under 3D printer. He never starts a print, and nothing leaves your home network.",
     },
     Explanation {
+        id: "snooze",
+        title: "Snoozing what has just rung",
+        what: "When a timer or a reminder has rung, say how much longer, and it rings again. Without a time a timer gets five more minutes and a reminder ten; “later” is half an hour. While an alarm rings, the same words send it away for as long as you say, or for nine minutes.",
+        say: &["Jay, snooze.", "Jay, five more minutes.", "Jay, remind me again in an hour.", "Jay, remind me later."],
+        know: "It is about what rang in the last ten minutes, and about the newest of it.",
+    },
+    Explanation {
+        id: "price_watch",
+        title: "Watching a price",
+        what: "Name a thing and what you would pay for it. He looks on Kleinanzeigen and Geizhals every now and then, leaves broken ones out, and tells you once something is offered at that price or less.",
+        say: &["Jay, track the price of the RTX 5070 and tell me when it drops below 500 euros.", "Jay, tell me when the Steam Deck costs less than 300 euros.", "Jay, what prices are you watching?", "Jay, stop watching the price of the RTX 5070."],
+        know: "He only tells you; he never buys anything. Prices are in euros.",
+    },
+    Explanation {
+        id: "eject_stick",
+        title: "Pulling out a USB stick",
+        what: "He writes out what is still on its way to the stick, lets go of its folders, and tells you when you can pull it out. The same goes for memory cards and for disks on a USB port.",
+        say: &["Jay, eject my USB stick.", "Jay, can I pull out the stick?", "Jay, eject all my USB sticks."],
+        know: "What a program still uses stays in, and he says so. A slow stick may take a while to be written; then he speaks up when it is done. The disk your system runs from is never touched.",
+    },
+    Explanation {
+        id: "hang_up",
+        title: "Leaving a call, and who is in it",
+        what: "He leaves the Discord call you are in, as Discord's own button does, or tells you who else is there.",
+        say: &["Jay, hang up.", "Jay, leave the call.", "Jay, who's in my Discord call?"],
+        know: "It needs the same link to Discord as muting you there. In a call where friends may talk to him, they can ask for neither.",
+    },
+    Explanation {
         id: "own_homework",
         title: "Homework by word",
         what: "Tell him what you have to do and for when, and he keeps it. It stands with the homework from WebUntis and itslearning, in the week ahead as well, until you say that it is done. Without a day he takes the subject's next lesson.",
@@ -2314,6 +2375,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "J.A.I. reads the game name and session timer directly. Ask for today or this week to include other games too.",
         say: &["Jay, what game am I playing?", "Jay, how long has this game been running?"],
         know: "The timer starts when he detects the game. It can include pauses and time in menus.",
+    },
+    Explanation {
+        id: "game_words",
+        title: "Your games by any name",
+        what: "He opens the game you name, by its initials or by a part of its name that no other game has. He closes the one that runs, which may save first, and tells you how long you have played one: today, this week or in all.",
+        say: &["Jay, play Minecraft", "Jay, let's play GTA 5", "Jay, quit the game", "Jay, how long did I play Minecraft this week?", "Jay, when did I last play GTA?"],
+        know: "A name that is also a song stays a song: \"play Thunder\" is music. Time counts only while he runs himself.",
     },
     Explanation {
         id: "minecraft_crafting",
@@ -2600,8 +2668,8 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "pc_warnings",
         title: "A switch for every warning",
-        what: "He speaks up on his own when memory, graphics memory, heat, the processor or a drive runs to its limit. Each of these warnings has its own switch now: \"stop warning me about memory\" ends that one alone and \"warn me about memory again\" brings it back; \"turn off your notifications\" ends everything he brings up by himself. The same switches stand in the settings under NOTICES, with the rain heads-up, the weather warnings and the knock alert beside them.",
-        say: &["Jay, which warnings are on?", "Jay, stop warning me about memory.", "Jay, warn me about memory again.", "Jay, turn off your notifications."],
+        what: "He speaks up on his own only when something may go wrong: when the processor or the graphics card runs too hot, or a drive is nearly full. That your PC is busy is no fault, so full memory, a processor at its limit and failed Gradle builds are told only once you ask for it: \"warn me about memory\", \"tell me when a build fails\". \"Stop warning me about memory\" ends one alone, \"turn off your notifications\" everything he brings up by himself. The same switches stand in the settings under NOTICES, with the rain heads-up, the weather warnings and the knock alert beside them.",
+        say: &["Jay, which warnings are on?", "Jay, stop warning me about memory.", "Jay, tell me when a build fails.", "Jay, turn off your notifications."],
         know: "What you asked for yourself is still said: a timer, a reminder, a rule of yours.",
     },
     Explanation {
@@ -3223,8 +3291,8 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "keys",
         title: "Hands-free keys",
-        what: "He presses the keys of the app in front for you: tabs, scrolling, reloading, going back and forward, searching the page.",
-        say: &["next tab   ·   previous tab   ·   new tab   ·   close the tab   ·   reopen the closed tab", "scroll down   ·   scroll up a bit   ·   go to the top   ·   go to the bottom", "page back   ·   page forward   ·   reload the page", "search the page for photosynthesis", "select all   ·   paste it   ·   press enter"],
+        what: "He presses the keys of the app in front for you: tabs, scrolling, reloading, going back and forward, searching the page, and any key or shortcut you name.",
+        say: &["press space   ·   press control S   ·   press F11   ·   press down three times", "save the document   ·   print this page", "next tab   ·   previous tab   ·   new tab   ·   close the tab   ·   reopen the closed tab", "scroll down   ·   scroll up a bit   ·   go to the top   ·   go to the bottom", "page back   ·   page forward   ·   reload the page", "search the page for photosynthesis", "select all   ·   paste it   ·   press enter"],
         know: "The keys go to the window you were working in, never to him. Because people say \"press enter\" and \"paste it\" to each other too, these orders need his name (or an open conversation with him).",
     },
     Explanation {
@@ -3412,13 +3480,11 @@ static EXPLAIN: LazyLock<Regex> = LazyLock::new(|| {
 
 /// The explanation Sir names ("the sleep timer", "dictation"), by its title or id.
 fn named(what: &str) -> Option<&'static Explanation> {
+    // (By its title as the list shows it, nothing shorter: "how does the ear work" and
+    // "what is a monitor" are questions about the world.)
+    static TITLES: LazyLock<HashMap<String, &'static Explanation>> = LazyLock::new(|| EXPLANATIONS.iter().rev().map(|e| (crate::ear::words(e.title).join(" "), e)).collect());
     let wanted = crate::ear::words(what).join(" ");
-    EXPLANATIONS.iter().find(|e| {
-        let title = crate::ear::words(e.title).join(" ");
-        // (By its title as the list shows it, nothing shorter: "how does the ear work" and
-        // "what is a monitor" are questions about the world.)
-        wanted == title || wanted == format!("{title}s") || format!("{wanted}s") == title
-    })
+    TITLES.get(&wanted).or_else(|| TITLES.get(wanted.strip_suffix('s')?)).or_else(|| TITLES.get(&format!("{wanted}s"))).copied()
 }
 
 /// "Show the changes", "what has changed", "explain the sleep timer". ("What's new" stays the

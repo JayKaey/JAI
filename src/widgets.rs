@@ -1864,6 +1864,8 @@ impl WidgetEngine {
             self.bump();
             let message = format!("Sir, your {} timer has finished.", w.title.trim_end_matches(" timer").trim_end_matches(" Timer"));
             info!("[WIDGET] Timer '{}' finished", w.id);
+            let name = w.id.strip_prefix("timer_").filter(|name| !name.starts_with(|c: char| c.is_ascii_digit()));
+            crate::reminders::rang(crate::reminders::Rang::Timer(name.unwrap_or("").replace('_', " ")));
             let _ = self.inner.alerts.send(WidgetAlert { widget_id: w.id.clone(), message });
         }
     }

@@ -101,7 +101,7 @@ pub(super) fn run(session: Arc<Session>, engine: Engine, tools: ToolContext, rt:
     while !looker.session.stop.is_cancelled() {
         // (Beside a game he looks with what it leaves over. Else he takes his turn as any program
         // does: at the back of the queue he saw nobody, and no hand, while the PC was at work.)
-        let game = crate::vram_guard::game_now().is_some();
+        let game = super::he_plays();
         if game != beside && (game || rests) {
             beside = game;
             if game { crate::platform::lower_thread_priority() } else { crate::platform::normal_thread_priority() }
@@ -192,7 +192,7 @@ impl Looker {
         let image = &*frame.image;
         let now = session.now();
         eye.taken = Some(frame.at);
-        let game = crate::vram_guard::game_now().is_some();
+        let game = super::he_plays();
         // (Then a thread of their own reads his hands.)
         let desk = side == session.desk();
         let asks = desk && eye.ask.is_none() && self.asks(now);
@@ -393,7 +393,7 @@ impl Looker {
 
 /// The part of the picture a question about something held up is asked of.
 fn close_up(scene: &Scene, whole: Rect) -> Rect {
-    let hand = scene.look.hands.iter().filter(|hand| shown(hand, scene.look.size)).max_by(|a, b| a.size().total_cmp(&b.size()));
+    let hand = scene.look.hands.iter().filter(|hand| shown(hand, scene.look.size)).max_by(|a, b| a.long().total_cmp(&b.long()));
     let part = hand.map(about).or_else(|| scene.person().map(|p| p.rect.expand2(p.rect.size() * 0.15))).unwrap_or(whole).intersect(whole);
     if part.is_positive() { part } else { whole }
 }

@@ -241,7 +241,6 @@ static NOT_PAID: LazyLock<Regex> = LazyLock::new(|| {
 static CLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(\d{1,2})(?:[:.](\d{2}))?\s*(a\.?m\.?|p\.?m\.?|uhr|o'?clock)?\b").unwrap());
 static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"https?://[^\s"'<>]+"#).unwrap());
 static SPAN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)from\s+(\d{1,2}:\d{2}(?::\d{2})?)\s+(?:to|until|till|-)\s+(\d{1,2}:\d{2}(?::\d{2})?)").unwrap());
-static SECONDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(\d{1,3})\s*(seconds?|secs?|minutes?|mins?)\b").unwrap());
 /// "in 20 minutes", "in an hour", "in 1.5 hours", "in einer Stunde".
 static IN_TIME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bin\s+(\d{1,3}(?:[.,]\d)?|an?|one|half an|einer halben|einer|eine)\s+(hours?|minutes?|mins?|stunden?|minuten?)\b").unwrap());
 
@@ -254,7 +253,7 @@ fn words(lower: &str) -> Vec<String> {
 }
 
 /// "1,200", "12,50" and "1.200,50" in euros: three digits after a separator are thousands.
-fn euros(said: &str) -> Option<f64> {
+pub(crate) fn euros(said: &str) -> Option<f64> {
     let mut parts: Vec<&str> = said.split(['.', ',']).collect();
     let cents = if parts.len() > 1 && parts.last()?.len() < 3 { parts.pop()? } else { "0" };
     format!("{}.{cents}", parts.concat()).parse().ok()
@@ -311,12 +310,16 @@ pub fn route_text(text: &str) -> Option<Route> {
         return Some(route);
     }
 
+    // ---- The Deal Sniper ----
+    if let Some((tool, args)) = crate::deal_sniper::order(text) {
+        return verbatim(tool, args);
+    }
+
     // ---- Instant Replay ----
     if has(&lower, &["clip that", "clip this", "clip it", "clipped it", "clipped that", "save that clip", "save the clip", "instant replay", "save a replay", "save the replay", "save the last", "clip the last", "clip das", "speicher das als clip", "nimm das auf"]) {
-        let seconds = SECONDS.captures(&lower).and_then(|c| {
-            let n: u64 = c[1].parse().ok()?;
-            Some(if c[2].starts_with('m') { n * 60 } else { n })
-        });
+        let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+        let span = crate::listening_lock::span_in(&words).map(|(span, _)| span.as_secs());
+        let seconds = span.or_else(|| has(&lower, &["last minute", "letzte minute"]).then_some(60));
         return verbatim("save_instant_replay", json!({ "seconds": seconds }));
     }
 
@@ -457,8 +460,15 @@ pub fn route_text(text: &str) -> Option<Route> {
     // ---- Alarms ----
     // (While one rings: "snooze", "I'm up", "turn it off".)
     let ringing = crate::smart_alarm::ringing();
-    if has(&lower, &["snooze", "schlummer"]) && (ringing || has(&lower, &["alarm", "wecker"])) {
-        return verbatim("set_smart_morning_alarm", json!({ "action": "snooze" }));
+    let snooze = has(&lower, &["snooze", "schlummer"]) && (ringing || has(&lower, &["alarm", "wecker"]));
+    // ("Five more minutes.")
+    let more = (snooze || ringing).then(|| crate::reminders::more(&crate::intents::normalize_phrase(text))).flatten();
+    if snooze || more.is_some() {
+        let mut args = json!({ "action": "snooze" });
+        if let Some(span) = more.flatten() {
+            args["minutes"] = json!((span.as_secs() / 60).max(1));
+        }
+        return verbatim("set_smart_morning_alarm", args);
     }
     if ringing && (has(&lower, &["i'm up", "i am up", "i'm awake", "i am awake", "ich bin wach", "ich bin auf"]) || matches!(ws.iter().map(String::as_str).collect::<Vec<_>>().as_slice(), ["turn", "it", "off"] | ["stop", "it"] | ["ok"] | ["okay"])) {
         return verbatim("set_smart_morning_alarm", json!({ "action": "stop" }));
@@ -467,7 +477,7 @@ pub fn route_text(text: &str) -> Option<Route> {
     // "Move my alarm to half past seven", "change the alarm from 7 to 8".
     static MOVES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:move|change|shift|push|reschedule|switch) (?:my|the|that|tomorrow's|tomorrows) (?:\S+ ){0,2}?alarm\b.*\bto\b|\b(?:verschieb|verleg|änder)\w*\b.*\bwecker\b.*\bauf\b").unwrap());
     // ("I need to get up at ten tomorrow", "ich muss morgen um sechs aufstehen": he offers to wake him.)
-    static GETS_UP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:(?:jai|so|ok|okay|well),? )*(?:i (?:really )?(?:need|have|want|ought|would like)(?: got)? to|i['’]d like to|i['’]ve got to|i (?:must|should|gotta)) (?:get|wake|be) up\b").unwrap());
+    static GETS_UP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:(?:jai|so|ok|okay|well),? )*(?:(?:i|we) (?:(?:really|still|also) )?(?:(?:need|have|want|ought|would like)(?: got)? to|must|should|gotta)|(?:i|we)['’](?:d like|ve got) to) (?:get|wake|be) up\b").unwrap());
     static STEHT_AUF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:(?:jai|also|so|ok|okay),? )*ich (?:muss|will|möchte|sollte) (.+?) (?:aufstehen|aufwachen)\b").unwrap());
     let gets_up = GETS_UP.is_match(text).then(|| GETS_UP.replace(text, "wake me up")).or_else(|| STEHT_AUF.is_match(text).then(|| STEHT_AUF.replace(text, "weck mich $1")));
     if let Some(alarm) = gets_up.and_then(|order| route_text(&order)).filter(|alarm| alarm.args["wake_time"].is_string()) {
@@ -1072,6 +1082,7 @@ mod tests {
         assert_eq!(args("Wann klingelt mein Wecker?").1, json!({"action": "list"}));
         assert_eq!(args("Kannst du mich in einer Stunde wecken").1["in_minutes"], 60.0);
         assert_eq!(args("snooze the alarm").1, json!({"action": "snooze"}));
+        assert_eq!(args("snooze the alarm for five minutes").1, json!({"action": "snooze", "minutes": 5}));
         assert_eq!(args("Wake me in thirty minutes").1["in_minutes"], 30.0);
         for (said, want) in [
             ("What alarms do I have?", json!({"action": "list"})),
@@ -1111,6 +1122,9 @@ mod tests {
         assert_eq!((net.tool, net.args["action"].as_str()), ("diagnose_network_and_ping", Some("full")));
         assert_eq!(route_text("clip it").unwrap().tool, "save_instant_replay");
         assert_eq!(route_text("JAI clipped it").unwrap().tool, "save_instant_replay");
+        for (said, secs) in [("save the last 30 seconds", json!(30)), ("clip the last minute", json!(60)), ("save the last two minutes", json!(120)), ("clip the last half a minute", json!(30)), ("clip that", json!(null))] {
+            assert_eq!(route_text(said).unwrap().args["seconds"], secs, "{said}");
+        }
         assert_eq!(tool("I'm going shopping later"), None);
         let r = route_text("I spent 12,50 euro on pizza").unwrap();
         assert_eq!((r.tool, r.args["action"].as_str(), r.args["amount_eur"].as_f64()), ("manage_finances_and_goals", Some("add_expense"), Some(12.5)));

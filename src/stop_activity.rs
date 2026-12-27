@@ -329,12 +329,12 @@ fn words(text: &str) -> String {
 
 /// Everything, his and the players'.
 static EVERYTHING: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:stop|halt|end|freeze)(?: it)? (?:it all|all of it|all of this|all of that|everything|all the things|all that stuff|all this stuff)(?: (?:that is |thats )?(?:playing|running|going on))?$|^(?:everything|all of it) (?:stop|off)$|^(?:alles|alle) (?:stoppen|stopp|anhalten|beenden)$|^(?:stopp|stoppe|stop|halte?|beende) alles(?: an)?$")
+    re(r"^(?:stop|halt|end|freeze)(?: it)? (?:it all|all of it|all of this|all of that|everything|all the things|all that stuff|all this stuff)(?: (?:that is |thats )?(?:playing|running|going on))?$|^(?:everything|all of it) (?:stop|off)$|^(?:alles|alle) (?:stoppen|stopp|anhalten|beenden)$|^(?:stopp|stoppe|stop|halte?|beende) alles(?: an)?$|^(?:hör|hoer) (?:auf mit allem|mit allem auf)$")
 });
 
 /// His own doings, the players left alone.
 static JAI: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:stop|quit) (?:what|whatever) (?:you are|youre|ur|you re) doing$|^stop doing (?:that|this|it)$|^stop (?:your|ur) (?:stuff|things|thing|show|effects)$|^abort(?: (?:that|it|this|the task|mission))?$|^(?:hör|hoer) auf mit dem was du (?:machst|tust)$|^(?:hör|hoer) auf damit$|^lass das$|^abbrechen$")
+    re(r"^(?:stop|quit) (?:what|what ?ever|everything|all) (?:that )?(?:you are|youre|your|u are|ur|you re) doing$|^stop doing (?:that|this|it)$|^stop (?:your|ur) (?:stuff|things|thing|show|effects)$|^abort(?: (?:that|it|this|the task|mission))?$|^(?:hör|hoer) auf mit dem was du (?:machst|tust)$|^(?:hör|hoer) auf damit$|^lass das$|^abbrechen$")
 });
 
 /// His voice.
@@ -456,6 +456,9 @@ mod tests {
             ("stop what you're doing", "jai"),
             ("Abort", "jai"),
             ("stop doing that", "jai"),
+            ("stop what ever your doing", "jai"),
+            ("Stop everything you're doing!", "jai"),
+            ("Hör auf mit allem", "everything"),
             ("Stop it all", "everything"),
             ("stop everything that's playing", "everything"),
             ("Alles stoppen", "everything"),

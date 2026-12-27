@@ -464,10 +464,11 @@ impl Watch {
                 Err(e) => debug!("[BUTLER] {} is not readable: {e}", path.display()),
             }
         }
-        if let Some(root) = crate::apps::home_dir().map(|h| h.join(".gradle").join("daemon")) {
-            if let Some(failure) = self.build_failed(&root) {
-                cards.push(build_card(&failure));
-            }
+        if !tools.config.read(|c| crate::guardian::warns(c, "failed builds")) {
+            // (Switched on, he begins with what is built from then on.)
+            self.gradle = None;
+        } else if let Some(failure) = crate::apps::home_dir().and_then(|h| self.build_failed(&h.join(".gradle").join("daemon"))) {
+            cards.push(build_card(&failure));
         }
         cards
     }

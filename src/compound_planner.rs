@@ -84,7 +84,7 @@ fn find_separator(lower: &str, from: usize, separator: &str) -> Option<usize> {
 }
 
 /// Words that are a clause to nobody ("JAI, …", "…, please").
-fn is_courtesy(clause: &str) -> bool {
+pub(crate) fn is_courtesy(clause: &str) -> bool {
     let lower = clause.to_lowercase();
     let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     words.is_empty() || words.iter().all(|w| matches!(*w, "jai" | "hey" | "ok" | "okay" | "please" | "bitte" | "sir" | "now" | "jetzt" | "thanks" | "thank" | "you" | "danke" | "also" | "and" | "und" | "then" | "dann"))
@@ -120,11 +120,19 @@ fn cut(pieces: Vec<(String, bool)>, separators: &[&str], begins_stage: bool) -> 
     out
 }
 
+/// "Sag mir Bescheid, wenn …": that he is to be told, and when, are one order.
+fn tells_when(last: &str, next: &str) -> bool {
+    let (last, next) = (last.to_lowercase(), next.to_lowercase());
+    ["bescheid", "let me know", "tell me", "sag mir", "sag es mir", "notify me", "alert me", "remind me", "erinnere mich", "erinner mich"].iter().any(|told| last.ends_with(told))
+        && ["wenn ", "sobald ", "falls ", "when ", "once ", "if ", "as soon as "].iter().any(|word| next.starts_with(word))
+}
+
 /// The clauses of a sentence and whether each begins a later stage ("…, then …"). One clause:
 /// an ordinary command.
 pub fn clauses(text: &str) -> Vec<(String, bool)> {
     let lower = text.to_lowercase();
-    if !THEN.iter().chain(AND).any(|s| lower.contains(s)) {
+    // (A price and its limit are one order, however he puts it.)
+    if !THEN.iter().chain(AND).any(|s| lower.contains(s)) || crate::deal_sniper::order(text).is_some_and(|(tool, _)| tool == crate::deal_sniper::TOOL) {
         return vec![(text.trim().to_string(), false)];
     }
     let pieces = cut(vec![(text.to_string(), false)], THEN, true);
@@ -138,7 +146,7 @@ pub fn clauses(text: &str) -> Vec<(String, bool)> {
             carried |= staged;
             continue;
         }
-        if let Some((last, _)) = out.last_mut().filter(|(last, _)| crate::kit_school::same_homework(last, &clause)) {
+        if let Some((last, _)) = out.last_mut().filter(|(last, _)| tells_when(last, &clause) || crate::kit_school::same_homework(last, &clause) || crate::deal_sniper::goes_on(last, &clause)) {
             *last = format!("{last}, {clause}");
             continue;
         }

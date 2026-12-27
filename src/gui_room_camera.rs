@@ -265,9 +265,13 @@ impl Panel {
                 ui.label(line);
             }
         }
+        if let Some(game) = camera::kept_out() {
+            ui.label(RichText::new(format!("Your hands have no say while {game} is in front.")).color(holo::theme().accent()));
+        }
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 22.;
             let (mut always, mut hands, mut video) = (preview.always, !preview.hands_off, !preview.plays_on);
+
             let changed = hud::toggle(ui, &mut always, "Watch with this window closed").changed() | hud::toggle(ui, &mut hands, "My hands steer the PC").changed() | hud::toggle(ui, &mut video, "Pause my video when I leave").changed();
             if changed && !crate::smart_home::guarded() {
                 let kept = camera::set(vault, |setup| (setup.always, setup.hands_off, setup.plays_on) = (always, !hands, !video));
@@ -279,7 +283,7 @@ impl Panel {
         let devices = crate::camera_feed::devices();
         let chosen = hud::fold(ui, "cameras", "Cameras", false, |ui| self.cameras(ui, vault, &devices)).flatten();
         // (Beside a game this window takes what a slide show needs.)
-        ui.ctx().request_repaint_after(Duration::from_millis(if crate::vram_guard::game_now().is_some() { 150 } else { 33 }));
+        ui.ctx().request_repaint_after(Duration::from_millis(if camera::he_plays() { 150 } else { 33 }));
         order.or(found).or(learnt).or(chosen)
     }
 
@@ -906,7 +910,7 @@ fn card(p: &Painter, r: Rect, doing: &Doing, open: f32) {
     // His hands as in a mirror, always as large.
     let mut light = Light::new(p);
     let mut show = |hand: &Hand, x: f32, size: f32| {
-        let (palm, scale, middle) = (hand.palm(), size / hand.size().max(1.), pos2(r.center().x + x, r.top() + 146.));
+        let (palm, scale, middle) = (hand.palm(), size / hand.long(), pos2(r.center().x + x, r.top() + 146.));
         let points: Vec<Pos2> = hand.points.iter().map(|q| middle + vec2(palm.x - q.x, q.y - palm.y) * scale).collect();
         bones(&mut light, &points, hand.up, t.accent(), if size < 50. { 1.3 } else { 1.8 });
         if hand.up[1] && hand.gap < 1. {
@@ -955,7 +959,7 @@ mod tests {
                 points[1 + finger * 4 + k] = place(x * (1. + 0.35 * along), y);
             }
         }
-        Hand { points, up, gap: if up[0] { 0.9 } else { 0.2 }, second: 1., facing: true, ..Hand::default() }
+        Hand { points, scale: size / 9.5, up, gap: if up[0] { 0.9 } else { 0.2 }, second: 1., facing: true, ..Hand::default() }
     }
 
     pub(super) fn preview(views: [Option<View>; 2]) -> Preview {
@@ -973,6 +977,7 @@ mod tests {
             always: true,
             hands_off: false,
             plays_on: false,
+            in_games: false,
             doing: None,
             news: ["Someone else is in the room, Sir.", "You're back in view.", "Paused \u{201c}A film with a very long name indeed\u{201d} for you.", "You left my view."].map(|line| (chrono::Local::now(), line.to_string())).into(),
         }

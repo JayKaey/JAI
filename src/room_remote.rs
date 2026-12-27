@@ -476,7 +476,7 @@ fn his<'a>(look: &Look, hands: &'a [Hand], sir: Option<usize>, before: Option<(P
     let high = || hands.iter().filter(|hand| hand.palm().y < floor);
     let raised = |hand: &Hand| Seen::of(hand).starts(start) > 0.2;
     let says = |hand: &Hand| if raised(hand) { 2 } else { u8::from(hand.sign().is_some_and(|sign| !common(sign))) };
-    let larger = |a: &Hand, b: &Hand| a.size().total_cmp(&b.size());
+    let larger = |a: &Hand, b: &Hand| a.long().total_cmp(&b.long());
     let main = match before {
         Some((before, reach, beside)) => {
             let far = |hand: &Hand| hand.palm().distance(before);
@@ -484,7 +484,7 @@ fn his<'a>(look: &Look, hands: &'a [Hand], sir: Option<usize>, before: Option<(P
                 let faces = || look.people.iter().filter_map(|person| person.face);
                 rests(hand) && faces().any(|face| face.center().distance(hand.palm()) < face.height() * 0.5)
             };
-            let near = |hand: &Hand| far(hand) < hand.size() * if chin(hand) { STEP / 2. } else if mine(hand) { reach } else { STEP };
+            let near = |hand: &Hand| far(hand) < hand.long() * if chin(hand) { STEP / 2. } else if mine(hand) { reach } else { STEP };
             // (One that lay elsewhere while that one still steered is his other one.)
             let lay = |hand: &Hand| far(hand) > hand.scale * 5. && lies(hand) > gone + 200;
             high().filter(|hand| near(hand) && !lay(hand) && beside.is_none_or(|beside| far(hand) <= hand.palm().distance(beside))).min_by(|a, b| far(a).total_cmp(&far(b)))
@@ -615,14 +615,13 @@ impl Remote {
         let works = self.hands(at, look, hands, sir, true)[0].zip(hand).is_some_and(|(works, hand)| !std::ptr::eq(works, hand));
         self.works = works.then(|| self.works.unwrap_or(at));
         self.still.look(at, hands);
-        // (No hand goes that far from one look to the next. One that points at the camera is
-        // short in the picture.)
-        let far = |hand: &Hand| self.pending().then_some(self.place).flatten().is_some_and(|(was, size, _)| (hand.palm() - was).length() > size.max(hand.long() * 0.7) * (1.5 + at.saturating_sub(self.placed) as f32 / 125.));
+        // (No hand goes that far from one look to the next.)
+        let far = |hand: &Hand| self.pending().then_some(self.place).flatten().is_some_and(|(was, long, _)| (hand.palm() - was).length() > long * (1.5 + at.saturating_sub(self.placed) as f32 / 125.));
         if self.control.held() && at.saturating_sub(self.placed) < 300 && hand.is_some_and(far) {
             self.control.changes_hands();
         }
         match hand {
-            Some(hand) => (self.place, self.placed) = (Some((hand.palm(), hand.size(), other.map(Hand::palm))), at),
+            Some(hand) => (self.place, self.placed) = (Some((hand.palm(), hand.long(), other.map(Hand::palm))), at),
             // (After a second it may come back anywhere: the rings stand all round him.)
             None if at.saturating_sub(self.placed) > 1000 => self.place = None,
             None => {}
@@ -1254,7 +1253,7 @@ mod tests {
     fn hand(at: Pos2, size: f32) -> Hand {
         let mut points = [at; 21];
         points[9] = at - vec2(0., size);
-        Hand { points, up: [true; 5], gap: 1., second: 1., facing: true, says: Sign::Palm.certain(), open: 1., ..Hand::default() }
+        Hand { points, scale: size / PALM, up: [true; 5], gap: 1., second: 1., facing: true, says: Sign::Palm.certain(), open: 1., ..Hand::default() }
     }
 
     fn shows(hand: &mut Hand, sign: Sign) {
@@ -1330,6 +1329,23 @@ mod tests {
         assert_eq!(his(&look, &hands, Some(0), fold), [Some(200.), Some(420.)]);
         hands[0].sure = 0.8;
         assert_eq!(his(&look, &hands, Some(0), fold), [Some(420.), Some(200.)]);
+    }
+
+    /// Pointing at the camera it is but a few pixels from the wrist to the knuckles. It is as near
+    /// as before, and no smaller than his other one.
+    #[test]
+    fn a_hand_that_points_at_the_camera_goes_on_steering() {
+        let look = Look { size: vec2(1280., 720.), people: Vec::new(), ..Look::default() };
+        let hand = |x: f32, tall: f32, scale: f32| {
+            let mut points = [pos2(x, 400.); 21];
+            points[9].y -= tall;
+            Hand { points, scale, says: Sign::Point.certain(), sure: 1., ..Hand::default() }
+        };
+        let hands = [hand(500., 4., 20.), hand(900., 120., 13.)];
+        for before in [Some((pos2(460., 400.), STEP, None)), None] {
+            let found = his(&look, &hands, None, before, before.is_some(), 720., Sign::Palm, &|_| 0, 33, false);
+            assert_eq!(found.map(|hand| hand.map(|hand| hand.points[0].x)), [Some(500.), Some(900.)]);
+        }
     }
 
     #[test]

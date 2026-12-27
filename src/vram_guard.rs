@@ -403,6 +403,22 @@ pub fn game_title(exe_path: &str, name: &str, listed: &[String]) -> Option<Strin
     }))
 }
 
+/// The tool that builds a mod, by a word of its command: it runs on the Java of Sir's launcher,
+/// too. (2026-12-27: Gradle's daemon on LabyMod's Java was "Minecraft" to him for as long as it
+/// stood ready, and beside a game Sir's hands had no say.)
+fn builds(arg: &str) -> bool {
+    ["org.gradle.", "worker.org.gradle.", "org.jetbrains.kotlin.daemon.", "org.codehaus.plexus.classworlds."].iter().any(|tool| arg.starts_with(tool)) || arg.ends_with("gradle-wrapper.jar")
+}
+
+/// Whether process `pid` is Java that builds. (Asked of Java alone: elsewhere than on Linux a
+/// command takes a look of its own.)
+#[cfg(not(target_os = "linux"))]
+fn is_a_build(pid: u32) -> bool {
+    let (mut sys, pid) = (sysinfo::System::new(), sysinfo::Pid::from_u32(pid));
+    sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), ProcessRefreshKind::new().with_cmd(sysinfo::UpdateKind::Always));
+    sys.process(pid).is_some_and(|java| java.cmd().iter().any(|arg| builds(&arg.to_string_lossy())))
+}
+
 #[cfg(not(target_os = "linux"))]
 type GameScan = sysinfo::System;
 
@@ -413,7 +429,12 @@ fn detect_game(sys: &mut GameScan, games: &[String]) -> Option<String> {
     sys.refresh_processes_specifics(ProcessesToUpdate::All, if cfg!(unix) { kind.with_cmd(sysinfo::UpdateKind::OnlyIfNotSet) } else { kind });
     sys.processes().values().find_map(|p| {
         let path = p.exe().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
-        game_title(&path, &p.name().to_string_lossy(), games).or_else(|| {
+        let name = p.name().to_string_lossy();
+        let game = game_title(&path, &name, games);
+        if game.is_some() && name.eq_ignore_ascii_case("java.exe") && is_a_build(p.pid().as_u32()) {
+            return None;
+        }
+        game.or_else(|| {
             let cmd = p.cmd().first()?.to_string_lossy().into_owned();
             game_title(&cmd, wine_program(&cmd)?, games)
         })
@@ -431,6 +452,9 @@ fn game_of(pid: u32, games: &[String]) -> Option<String> {
     let dir = std::path::PathBuf::from(format!("/proc/{pid}"));
     let name = std::fs::read_to_string(dir.join("comm")).ok()?;
     let exe = std::fs::read_link(dir.join("exe")).unwrap_or_default();
+    if name.trim() == "java" && std::fs::read(dir.join("cmdline")).is_ok_and(|args| args.split(|&b| b == 0).any(|arg| builds(&String::from_utf8_lossy(arg)))) {
+        return None;
+    }
     game_title(&exe.to_string_lossy(), name.trim(), games).or_else(|| {
         let program = exe.file_name().unwrap_or_default().to_string_lossy();
         if !program.is_empty() && !program.starts_with("wine") && program != "java" && !program.ends_with(".exe") {
@@ -444,7 +468,8 @@ fn game_of(pid: u32, games: &[String]) -> Option<String> {
 #[cfg(windows)]
 fn game_of(pid: u32, games: &[String]) -> Option<String> {
     let path = crate::win32::process_path(pid)?;
-    game_title(&path, path.rsplit('\\').next().unwrap_or_default(), games)
+    let name = path.rsplit('\\').next().unwrap_or_default();
+    game_title(&path, name, games).filter(|_| !name.eq_ignore_ascii_case("java.exe") || !is_a_build(pid))
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
@@ -452,10 +477,15 @@ fn game_of(_: u32, _: &[String]) -> Option<String> {
     None
 }
 
-/// Whether process `pid` (a window's) is a game's.
-pub fn is_game_process(pid: u32) -> bool {
+/// The game process `pid` (a window's) belongs to.
+pub fn game_of_process(pid: u32) -> Option<String> {
     let games = guard().config.game_processes.clone();
-    game_of(pid, &games).is_some()
+    game_of(pid, &games)
+}
+
+/// Whether process `pid` is a game's.
+pub fn is_game_process(pid: u32) -> bool {
+    game_of_process(pid).is_some()
 }
 
 #[cfg(target_os = "linux")]
@@ -777,6 +807,13 @@ mod tests {
         // On Linux Minecraft is "java" from its launcher's runtime; another Java program is no game.
         assert_eq!(t("/home/max/.local/share/LabyMod/runtime/java-runtime-epsilon/bin/java", "java").as_deref(), Some("Minecraft"));
         assert_eq!(t("/usr/lib/jvm/java-21-openjdk/bin/java", "java"), None);
+        // What builds a mod runs on the same Java.
+        for arg in ["org.gradle.launcher.daemon.bootstrap.GradleDaemon", "worker.org.gradle.process.internal.worker.GradleWorkerMain", "org.gradle.wrapper.GradleWrapperMain", "/home/max/mod/gradle/wrapper/gradle-wrapper.jar"] {
+            assert!(builds(arg), "{arg}");
+        }
+        for arg in ["net.minecraft.client.main.Main", "cpw.mods.bootstraplauncher.BootstrapLauncher", "-Dorg.gradle.appname=gradlew", "/home/max/.gradle/caches/neoforge-21.1.jar"] {
+            assert!(!builds(arg), "{arg}");
+        }
         assert_eq!(t("/opt/games/savagewind", "savagewind").as_deref(), Some("Savage Wind"));
         assert_eq!(t("", "SavageWind.EXE").as_deref(), Some("Savage Wind"));
         assert_eq!(t("", "savagewind-launcher"), None);

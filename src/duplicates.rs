@@ -173,7 +173,7 @@ pub fn trash_ticked() {
 }
 
 /// Sends `files` to the Recycle Bin (KDE: the Trash): how many went. Never from a test.
-fn to_trash(files: &[PathBuf]) -> Result<usize, String> {
+pub(crate) fn to_trash(files: &[PathBuf]) -> Result<usize, String> {
     if crate::platform::hands_off() || crate::platform::in_test_session() || crate::live_self_tester::dry() {
         return Err("not from a test session".into());
     }

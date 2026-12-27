@@ -912,16 +912,21 @@ fn decide_span(text: &str, found: &Clause) -> Option<Value> {
 /// "Be quiet", "don't talk": his voice is off as long as he says ("for an hour", "until six").
 static HUSH: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:please |bitte )?(?:(?:be|stay|keep|remain) (?:quiet|silent)|shut up|(?:do not|don['’]?t) (?:talk|speak|say (?:anything|a word)|make (?:a|any) (?:sound|noise)s?)|stop (?:talking|speaking)|sei (?:still|leise|ruhig)|sprich nicht|sag nichts)[.!]?$"));
 
-/// "Be quiet until six", "don't talk until tomorrow".
+/// "Be quiet until six", "don't talk until tomorrow", "do not disturb until eight".
 fn quiet_until(text: &str) -> Option<Value> {
     static UNTIL: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:jai[\s,]+)?(?P<hush>.+?)\s+(?:until|till|bis)\s+(?P<end>.+?)[\s.!]*$"));
-    let c = UNTIL.captures(text.trim()).filter(|c| HUSH.is_match(c["hush"].trim()))?;
+    let c = UNTIL.captures(text.trim())?;
+    let order = match c["hush"].trim() {
+        hush if HUSH.is_match(hush) => "mute yourself",
+        rest if reading(rest) == Reading::Call(crate::pc_settings::TOOL.to_string(), json!({"action": "set", "id": "do_not_disturb", "value": "on"})) => rest,
+        _ => return None,
+    };
     let now = chrono::Local::now().naive_local();
     let (end, timed) = crate::pim::parse_datetime(&crate::listening_lock::hours_in_figures(&format!("at {}", &c["end"])), now)?;
     // ("Until tomorrow": till seven in the morning. "Until five", said at six: the next five.)
     let hours: &[i64] = if !timed { &[7] } else if c["end"].contains("morning") { &[0, 24] } else { &[0, 12, 24] };
     let secs = hours.iter().map(|hours| (end - now).num_seconds() + hours * 3600).find(|secs| *secs > 60)?;
-    (secs <= 36 * 3600).then(|| json!({"action": "for", "order": "mute yourself", "for_s": secs}))
+    (secs <= 36 * 3600).then(|| json!({"action": "for", "order": order, "for_s": secs}))
 }
 
 /// What a sentence asks of the orders that wait, as the arguments of `scheduled_order`: one
@@ -1327,13 +1332,24 @@ async fn hold(ctx: &crate::tools::ToolContext, args: &Value) -> Result<String, S
     if waiting(|w| w.planned.len()) >= MOST {
         return Err(format!("{MOST} orders are waiting already, Sir, and that is as many as I keep."));
     }
+    let setting = tool == crate::pc_settings::TOOL;
+    // (Plasma ends its do not disturb by itself, also when he is closed meanwhile.)
+    let ends = Local::now() + Span::seconds(secs);
+    let by_itself = cfg!(target_os = "linux") && setting && call["id"] == "do_not_disturb" && call["value"] == "on";
+    let call = if by_itself { json!({"action": "set", "id": "do_not_disturb", "value": ends.format("%Y,%-m,%-d,%-H,%-M,%-S").to_string(), "raw": true}) } else { call };
     let before = ctx.snapshot();
     let outcome = Box::pin(ctx.execute(&tool, &call)).await;
     if !outcome.success {
         return Err(outcome.output.trim_start_matches("Error: ").to_string());
     }
+    if by_itself {
+        crate::undo::keep(crate::undo::Step { done: "the notifications are back", interface: None, made: None, windows: Vec::new(), widgets: Vec::new(), calls: vec![(crate::pc_settings::TOOL, json!({"action": "set", "id": "do_not_disturb", "value": "off"}))] });
+        return Ok(say(format!("Do not disturb is on until {}.", clock(ends, Local::now())), format!("For {}, Sir.", span_words(secs))));
+    }
     let after = ctx.snapshot();
-    let Some(mut step) = crate::undo::way_back(&tool, &outcome.args, &outcome.output, &before, &after) else { return Ok(outcome.output) };
+    // (A setting of the desktop keeps its own step back.)
+    let back = crate::undo::way_back(&tool, &outcome.args, &outcome.output, &before, &after).or_else(|| setting.then(crate::undo::take).flatten());
+    let Some(mut step) = back else { return Ok(outcome.output) };
     // (The mixer's own undo takes back its latest change, whatever it is by then: these levels.)
     for (tool, args) in &mut step.calls {
         if *tool == "control_audio_mixer" && args["action"] == "undo_last" {
@@ -2128,11 +2144,17 @@ mod tests {
             ("Jay, show the radar for the next hour.", "show the radar", 3600),
             ("Jay, be quiet for an hour.", "mute yourself", 3600),
             ("Jay, don't talk for the next 20 minutes.", "mute yourself", 1200),
+            ("Jay, turn off notifications for an hour.", "turn off notifications", 3600),
+            ("do not disturb for two hours", "do not disturb", 7200),
+            ("Nicht stören für eine Stunde", "nicht stören", 3600),
         ] {
             assert_eq!(held(said), Some((order.to_string(), secs)), "{said}");
         }
         for said in ["Jay, be quiet until tomorrow.", "Jay, don't talk until six."] {
             assert!(held(said).is_some_and(|(order, secs)| order == "mute yourself" && (60..=36 * 3600).contains(&secs)), "{said}: {:?}", held(said));
+        }
+        for (said, order) in [("Jay, do not disturb until six.", "do not disturb"), ("turn off notifications until tomorrow", "turn off notifications")] {
+            assert!(held(said).is_some_and(|(kept, secs)| kept == order && (60..=36 * 3600).contains(&secs)), "{said}: {:?}", held(said));
         }
         for said in ["Jay, be quiet until I ask you.", "mute for ten minutes", "Keep the PC awake for two hours", "set a timer for ten minutes", "stop the music in 20 minutes", "search for an hour glass", "what is the weather for the next hour"] {
             assert_eq!(held(said), None, "{said}");

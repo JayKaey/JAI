@@ -15,7 +15,7 @@ use tracing::{error, info, warn};
 
 pub const CONFIG_FILE: &str = "jai_config.json";
 /// Bump whenever tuned defaults change and old persisted values must be migrated.
-pub const CONFIG_VERSION: u32 = 33;
+pub const CONFIG_VERSION: u32 = 34;
 
 /// His name as the settings list it (`wake::WakeWordMatcher` knows how it is misheard and spelt;
 /// further names may be added here).
@@ -728,7 +728,7 @@ impl Default for JaiConfig {
             name_meaning: String::new(),
             proactive_alerts: true,
             call_mode: true,
-            quiet_warnings: Vec::new(),
+            quiet_warnings: crate::guardian::QUIET.map(String::from).to_vec(),
             briefing_news_feed: crate::briefing::DEFAULT_FEED.to_string(),
             briefing_skip: Vec::new(),
 
@@ -1000,6 +1000,11 @@ impl JaiConfig {
         if self.config_version < 30 && self.interface.address.is_none() {
             // v30: a new install asks how to address its owner; one that has run before keeps "Sir".
             self.interface.address = Some("Sir".into());
+        }
+        if self.config_version < 34 {
+            // v34 (Sir, 2026-12-11: "really annoying"): what the PC is busy with is told only
+            // where he asks for it.
+            crate::guardian::QUIET.iter().for_each(|word| crate::guardian::set_warning(self, word, false));
         }
         if self.config_version < 22 && self.pre_roll_ms == 320 {
             // v22: 500 ms of audio before the onset, so "JAI" / "Move" keep their first
@@ -1483,7 +1488,7 @@ mod tests {
             cfg.sanitize();
             assert_eq!(cfg.interface.hud_palette, now);
         }
-        assert_eq!(CONFIG_VERSION, 33);
+        assert_eq!(CONFIG_VERSION, 34);
     }
 
     #[test]

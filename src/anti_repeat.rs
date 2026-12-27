@@ -121,13 +121,15 @@ pub fn explicit_repeat_requested(text: &str) -> bool {
     }
     const PHRASES: &[&str] = &[
         "repeat that", "repeat what you", "repeat your last", "repeat the last", "say that again", "say it again", "say that one more time",
-        "what did you just say", "what did you say", "what was that", "didnt catch that", "did not catch that", "didnt hear that",
+        "what did you just say", "what did you say", "didnt catch that", "did not catch that", "didnt hear that",
         "didnt hear you", "can you repeat", "could you repeat", "would you repeat", "please repeat", "kannst du das wiederholen",
         "kannst du das nochmal sagen", "was hast du gesagt", "was hast du gerade gesagt", "was hast du eben gesagt", "wiederhol das",
         "wiederhole das", "bitte wiederholen", "sag das nochmal", "sag das noch mal", "sag es nochmal", "hab ich nicht verstanden",
         "habe ich nicht verstanden", "nicht verstanden",
     ];
-    PHRASES.iter().any(|p| s.contains(p))
+    // ("What was that notification?", "… noise?" ask for something else.)
+    const REST: &[&str] = &["", "again", "one more time", "you said", "you just said", "last part", "last bit", "last thing", "last thing you said"];
+    PHRASES.iter().any(|p| s.contains(p)) || s.split_once("what was that").is_some_and(|(_, rest)| REST.contains(&rest.trim()))
 }
 
 /// Splits a reply into sentences (keeps their punctuation, drops empty pieces).

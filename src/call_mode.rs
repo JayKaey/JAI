@@ -213,6 +213,53 @@ fn deafens(s: &str) -> Option<Value> {
     Some(json!({ "mute": on, "app": "discord", "deaf": on }))
 }
 
+/// "Hang up", "who's in my Discord call?", "leg auf": the call Sir is in.
+fn asks_call(s: &str) -> Option<Value> {
+    static ASK: LazyLock<Regex> = LazyLock::new(|| {
+        const CALL: &str = r"(?:(?:the|my|this|our|that|a) )?(?:discord )?(?:voice )?(?:call|channel|chat|vc)(?: (?:in|on) discord)?";
+        const ANRUF: &str = r"(?:im|in (?:dem|der|meinem|unserem)|den|das|dem|meinen) (?:discord[- ]?)?(?:anruf|gespräch|call|sprachkanal|sprachchat|channel)";
+        let end = [
+            format!(r"hang up(?: now| {CALL}| on (?:them|him|her|everyone))?"),
+            format!(r"(?:end|leave|quit) {CALL}"),
+            format!(r"(?:get|take|drop|disconnect) me (?:out of|from|off) {CALL}|disconnect from {CALL}"),
+            format!(r"leg(?:e)? (?:bitte )?auf|auflegen|(?:beende|verlass|verlasse) {ANRUF}"),
+        ];
+        let who = [
+            format!(r"who(?:s| is| are)?(?: all| else| still| currently| right now| is| people)* (?:in|on) {CALL}"),
+            format!(r"(?:who|which people) (?:all )?(?:is|are) (?:there )?(?:in|on) {CALL}(?: with me)?|(?:whos|who is|who am i) (?:in|on) {CALL} with(?: me)?|who am i (?:talking|speaking) (?:to|with) (?:in|on) discord"),
+            format!(r"how many (?:people|friends|of us)? ?are (?:there )?(?:in|on) {CALL}"),
+            format!(r"wer ist(?: alles| noch| gerade| da| denn)* {ANRUF}"),
+        ];
+        Regex::new(&format!("^(?:please |bitte )?(?:(?P<end>{})|(?:{}))(?: right now| now| please| bitte)?$", end.join("|"), who.join("|"))).expect("the call's orders")
+    });
+    let end = ASK.captures(s)?.name("end").is_some();
+    // (While J.A.I. is in the call himself, by his own account or with his ears, he is told to leave it.)
+    let his = crate::discord_bot::in_call() || crate::discord_bridge::mode() != crate::discord_bridge::CallMode::Off && ["leave the call", "verlass den call"].iter().any(|w| s.contains(w));
+    (!his).then(|| if end { json!({ "end": true }) } else { json!({ "who": true }) })
+}
+
+/// Who else is in the call, in one sentence.
+fn who_line(name: &str, who: &[String]) -> String {
+    let place = if name.is_empty() { "the call".to_string() } else { name.to_string() };
+    match who.len() {
+        0 => format!("You're alone in {place}, Sir."),
+        n @ 1..=6 => format!("{} {} in {place} with you, Sir.", crate::briefing::join_and(who), if n == 1 { "is" } else { "are" }),
+        n => format!("{n} others are in {place}, Sir: {} and {} more.", who[..5].join(", "), n - 5),
+    }
+}
+
+/// Discord takes such orders only from an application of Sir's own: he may use the Stream Deck's.
+/// His question, or "" where there is none.
+fn offers_link(tools: &crate::tools::ToolContext, args: &Value) -> &'static str {
+    if discord_rpc::deck().is_none() {
+        return "";
+    }
+    let mut yes = args.clone();
+    yes["link"] = json!(true);
+    tools.focus.note_offer(crate::focus::PendingOffer { tool: TOOL.into(), args: yes, terminate: None });
+    "Shall I press Discord's own button, with your Stream Deck's Discord app?"
+}
+
 /// "Mute me in Discord", "unmute me", "schalte mich im Anruf stumm": neither Discord's sound nor
 /// J.A.I.'s own ears ("mute my mic" alone is those: `listening_lock`). `s`: any wording of it,
 /// punctuation and all.
@@ -234,7 +281,7 @@ pub fn command(s: &str) -> Option<Value> {
     static QUICK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?: (?:real |really )?quick(?:ly)?| real fast| for a (?:sec|second|moment|bit)| (?:mal )?(?:kurz|eben))+$").expect("the hurry"));
     let s = crate::intents::normalize_phrase(s);
     let s = if s.contains("discord") { QUICK.replace(s.trim_end_matches(['?', '.', '!']), "").into_owned() } else { s };
-    if let Some(order) = deafens(s.trim_end_matches(['?', '.', '!'])) {
+    if let Some(order) = deafens(s.trim_end_matches(['?', '.', '!'])).or_else(|| asks_call(s.trim_end_matches(['?', '.', '!']))) {
         return Some(order);
     }
     let c = ASK.captures(s.trim_end_matches(['?', '.', '!']))?;
@@ -318,6 +365,22 @@ pub async fn run(tools: &crate::tools::ToolContext, args: &Value) -> Result<Stri
     if args["link"] == true {
         discord_rpc::keep(vault, &discord_rpc::deck().ok_or("Your Stream Deck has no Discord app any more, Sir.")?)?;
     }
+    const NO_APP: &str = "Discord lets only an application of your own do that, Sir. Quick Connections has a place for it.";
+    if args["end"] == true || args["who"] == true {
+        if !discord_rpc::linked(vault) {
+            let offer = offers_link(tools, args);
+            return if offer.is_empty() { Err(NO_APP.into()) } else { Ok(crate::kit::say(offer, offer)) };
+        }
+        let line = match discord_rpc::call(vault).await? {
+            None => "You're in no Discord call, Sir.".to_string(),
+            Some((name, who)) if args["who"] == true => who_line(&name, &who),
+            Some(_) => {
+                discord_rpc::hang_up(vault).await?;
+                "You're out of the call, Sir.".to_string()
+            }
+        };
+        return Ok(crate::kit::say(&line, &line));
+    }
     let recorders = mixer::recorders().await;
     let muted_in: Vec<String> = if mute { Vec::new() } else { muted().into_iter().map(|m| m.app).collect() };
     let mut programs: Vec<String> = meant(recorders.as_deref().unwrap_or_default(), &app, &muted_in, crate::vram_guard::is_game_process).into_iter().map(|s| s.name.clone()).collect();
@@ -349,14 +412,11 @@ pub async fn run(tools: &crate::tools::ToolContext, args: &Value) -> Result<Stri
                 Err(e) if deaf.is_some() => return Err(e),
                 Err(e) => warn!("[CALL] Discord's own mute: {e}"),
             }
-        } else if (deaf.is_some() || mute && !OFFERED.swap(true, Ordering::Relaxed)) && discord_rpc::deck().is_some() {
-            let mut yes = args.clone();
-            yes["link"] = json!(true);
-            tools.focus.note_offer(crate::focus::PendingOffer { tool: TOOL.into(), args: yes, terminate: None });
-            offer = "Shall I press Discord's own button, with your Stream Deck's Discord app?";
+        } else if deaf.is_some() || mute && !OFFERED.swap(true, Ordering::Relaxed) {
+            offer = offers_link(tools, args);
         }
         if deaf.is_some() {
-            return if offer.is_empty() { Err("Discord lets only an application of your own do that, Sir. Quick Connections has a place for it.".into()) } else { Ok(crate::kit::say(offer, offer)) };
+            return if offer.is_empty() { Err(NO_APP.into()) } else { Ok(crate::kit::say(offer, offer)) };
         }
     }
     if recorders.is_none() {
@@ -433,6 +493,28 @@ mod tests {
             assert!(matches!(crate::app::Jai::admit(&said), crate::app::Admission::Turn), "{said}");
             assert_eq!(crate::phrasings::route(&said).map(|(tool, args)| (tool, args["deaf"] == on)), Some((TOOL.to_string(), true)), "{said}");
         }
+        for (said, order) in [
+            ("Hang up", "end"),
+            ("hang up the call please", "end"),
+            ("End the call", "end"),
+            ("Get me out of this call", "end"),
+            ("Disconnect me from the voice channel", "end"),
+            ("Leg auf", "end"),
+            ("Beende den Anruf", "end"),
+            ("Who's in my Discord call?", "who"),
+            ("who else is in the call", "who"),
+            ("Who am I in a call with?", "who"),
+            ("Who is still in the voice channel", "who"),
+            ("Wer ist alles im Call?", "who"),
+        ] {
+            assert_eq!(command(said), Some(json!({ order: true })), "{said}");
+            assert_eq!(crate::phrasings::route(said).map(|(tool, args)| (tool, args[order] == true)), Some((TOOL.to_string(), true)), "{said}");
+        }
+        for said in ["who called me", "call max", "hang up my coat", "who is in the room", "end the song", "leave the room", "who's on the chat show"] {
+            assert_eq!(command(said), None, "{said}");
+        }
+        assert_eq!(who_line("General", &["Max".into(), "Erika".into()]), "Max and Erika are in General with you, Sir.");
+        assert_eq!(who_line("", &[]), "You're alone in the call, Sir.");
         for said in ["defend me", "deafen the music", "is he deaf in discord", "why did you deafen me", "deaf me"] {
             assert_eq!(ask(said), None, "{said}");
         }

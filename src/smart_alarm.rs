@@ -455,9 +455,10 @@ impl AlarmClock {
                 let rang = hush();
                 SNOOZED.store(rang, Ordering::Release);
                 let (label, playlist) = if rang { RANG.lock().unwrap_or_else(|e| e.into_inner()).clone() } else { Default::default() };
-                let wake = minutes_from_now(SNOOZE_MIN as f64);
+                let minutes = args["minutes"].as_i64().unwrap_or(SNOOZE_MIN);
+                let wake = minutes_from_now(minutes as f64);
                 self.add(wake, "", "once", false, playlist.as_deref(), &label)?;
-                Ok(spoken(format!("Snoozed until {}.", wake.format("%H:%M")), format!("{SNOOZE_MIN} more minutes, Sir.")))
+                Ok(spoken(format!("Snoozed until {}.", wake.format("%H:%M")), format!("{minutes} more minute{}, Sir.", if minutes == 1 { "" } else { "s" })))
             }
             "set" | "add" | "create" => {
                 // "In 20 minutes": from now, to the minute.

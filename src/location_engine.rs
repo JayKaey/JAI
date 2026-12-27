@@ -660,6 +660,42 @@ fn sun_said(now: NaiveDateTime, rise: bool, tomorrow: bool, sun: impl Fn(NaiveDa
     }
 }
 
+/// "When does it get dark (light)?" (`tomorrow`: that day's), "is it dark outside?" (None): dusk
+/// has gone, or dawn has come, with the sun six degrees down.
+pub fn dusk_line(now: NaiveDateTime, light: bool, tomorrow: Option<bool>) -> String {
+    let Some((lat, lon)) = home_coords() else {
+        return "I don't know your home address yet, Sir.".to_string();
+    };
+    dusk_said(now, light, tomorrow, |day, zenith| sun_by_my_clock_at(lat, lon, day, zenith))
+}
+
+fn dusk_said(now: NaiveDateTime, light: bool, tomorrow: Option<bool>, sun: impl Fn(NaiveDate, f64) -> Option<(chrono::NaiveTime, chrono::NaiveTime)>) -> String {
+    const DUSK: f64 = 96.;
+    let (day, next, time) = (now.date(), now.date() + ChronoDuration::days(1), now.time());
+    let clock = crate::briefing::spoken_clock;
+    let of = |light: bool| move |(rise, set): (chrono::NaiveTime, chrono::NaiveTime)| if light { rise } else { set };
+    let gets = |light: bool| {
+        let word = if light { "light" } else { "dark" };
+        let at = |day: NaiveDate, zenith: f64| sun(day, zenith).map(of(light));
+        match (at(day, DUSK), at(next, DUSK)) {
+            (Some(t), _) if tomorrow != Some(true) && time < t => {
+                let horizon = at(day, 90.833).filter(|horizon| time < *horizon).map_or(String::new(), |t| format!(" The sun {} at {}.", if light { "rises" } else { "sets" }, clock(t)));
+                format!("It gets {word} at about {}, Sir.{horizon}", clock(t))
+            }
+            (Some(t), Some(_)) if tomorrow == Some(false) && !light => format!("It is dark already, Sir, since about {}.", clock(t)),
+            (_, Some(t)) => format!("It gets {word} tomorrow at about {}, Sir.", clock(t)),
+            _ => format!("It doesn't get {word} at your home these days, Sir."),
+        }
+    };
+    let Some((dawn, dusk)) = sun(day, DUSK).filter(|_| tomorrow.is_none()) else { return gets(light) };
+    let is_light = (dawn..dusk).contains(&time);
+    match (light, is_light) {
+        (false, false) if time >= dusk => format!("It is, Sir, since about {}.", clock(dusk)),
+        (true, true) | (false, false) => format!("It is, Sir. {}", gets(!is_light).replace(", Sir.", ".")),
+        _ => format!("{}, Sir. {}", if light { "No" } else { "Not yet" }, gets(!is_light).replace(", Sir.", ".")),
+    }
+}
+
 /// Sunrise and sunset at Sir's home on a day, by his clock (None until his home is known).
 pub fn home_sun(day: NaiveDate) -> Option<(chrono::NaiveTime, chrono::NaiveTime)> {
     let home = known_home()?;
@@ -1626,6 +1662,31 @@ mod tests {
         let (rise, set) = sun_times(52.52, 13.405, NaiveDate::from_ymd_opt(2026, 12, 21).unwrap(), 60).unwrap();
         assert!(near(rise, at(8, 15)) && near(set, at(15, 54)), "{rise} {set}");
         assert_eq!(sun_times(78.2, 15.6, NaiveDate::from_ymd_opt(2026, 12, 21).unwrap(), 60), None);
+    }
+
+    #[test]
+    fn he_tells_when_it_gets_dark() {
+        let time = |h, m| chrono::NaiveTime::from_hms_opt(h, m, 0).unwrap();
+        let day = NaiveDate::from_ymd_opt(2026, 12, 28).unwrap();
+        let at = |h, m| day.and_time(time(h, m));
+        let sun = |_: NaiveDate, zenith: f64| Some(if zenith > 91. { (time(7, 35), time(17, 5)) } else { (time(8, 12), time(16, 28)) });
+        for (now, light, tomorrow, said) in [
+            (at(12, 0), false, Some(false), "It gets dark at about 5 past 5 PM, Sir. The sun sets at 4:28 PM."),
+            (at(16, 40), false, Some(false), "It gets dark at about 5 past 5 PM, Sir."),
+            (at(20, 0), false, Some(false), "It is dark already, Sir, since about 5 past 5 PM."),
+            (at(20, 0), true, Some(false), "It gets light tomorrow at about 7:35 AM, Sir."),
+            (at(6, 0), true, Some(false), "It gets light at about 7:35 AM, Sir. The sun rises at 8:12 AM."),
+            (at(12, 0), false, Some(true), "It gets dark tomorrow at about 5 past 5 PM, Sir."),
+            (at(12, 0), false, None, "Not yet, Sir. It gets dark at about 5 past 5 PM. The sun sets at 4:28 PM."),
+            (at(20, 0), false, None, "It is, Sir, since about 5 past 5 PM."),
+            (at(6, 0), false, None, "It is, Sir. It gets light at about 7:35 AM. The sun rises at 8:12 AM."),
+            (at(12, 0), true, None, "It is, Sir. It gets dark at about 5 past 5 PM. The sun sets at 4:28 PM."),
+            (at(20, 0), true, None, "No, Sir. It gets light tomorrow at about 7:35 AM."),
+        ] {
+            let said = said.replace("5 past 5 PM", &crate::briefing::spoken_clock(time(17, 5))).replace("4:28 PM", &crate::briefing::spoken_clock(time(16, 28))).replace("7:35 AM", &crate::briefing::spoken_clock(time(7, 35))).replace("8:12 AM", &crate::briefing::spoken_clock(time(8, 12)));
+            assert_eq!(dusk_said(now, light, tomorrow, sun), said, "{now} {light} {tomorrow:?}");
+        }
+        assert_eq!(dusk_said(at(12, 0), false, Some(false), |_, _| None), "It doesn't get dark at your home these days, Sir.");
     }
 
     /// "When does the sun set?": today's while it is to come (and how long until then), else
