@@ -218,7 +218,8 @@ pub async fn run(ctx: &crate::tools::ToolContext, args: &Value) -> Result<String
             ctx.focus.note_offer(crate::focus::PendingOffer { tool: TOOL.into(), args: json!({"action": "plan"}), terminate: None });
         }
         return Ok(match things.as_slice() {
-            [] => say("Nothing stands for today.", if room { "Nothing stands for today, Sir. Shall I plan your day?" } else { "Nothing more for today, Sir." }),
+            [] if room => say("Nothing stands for today. Shall I plan it?", "Nothing stands for today, Sir. Shall I plan your day?"),
+            [] => say("Nothing stands for today.", "Nothing more for today, Sir."),
             things => say(things.join("\n"), format!("Today, Sir: {}.", things.join("; "))),
         });
     }

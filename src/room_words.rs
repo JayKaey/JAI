@@ -160,6 +160,12 @@ fn question(s: &str) -> Option<Value> {
     if said.is(&["am i wearing my headset", "am i wearing a headset", "am i wearing my headphones", "am i wearing headphones", "is my headset on", "are my headphones on", "do i have my headset on", "do i have my headphones on", "am i sitting", "am i standing", "am i sitting or standing", "trage ich mein headset", "habe ich mein headset auf", "hab ich mein headset auf", "habe ich kopfhörer auf", "sitze ich", "stehe ich", "sitze oder stehe ich", "sitze ich oder stehe ich"]) {
         return Some(json!({ "action": "people" }));
     }
+    if said.is(&["am i slouching", "do i slouch", "how am i sitting", "check my posture", "am i sitting straight", "am i sitting up straight", "am i sitting upright", "do i sit straight", "do i sit upright", "how is my posture", "hows my posture", "hows my posture right now", "is my posture good", "is my posture okay", "is my back straight", "sitze ich gerade", "sitze ich aufrecht", "sitze ich krumm", "wie ist meine haltung"]) {
+        return Some(json!({ "action": "people" }));
+    }
+    if said.is(&["i am sitting upright", "im sitting upright", "i am sitting up straight", "im sitting up straight", "i am sitting straight", "im sitting straight", "i am not slouching", "im not slouching", "this is my good posture", "thats my good posture", "this is how i sit upright", "ich sitze gerade", "ich sitze aufrecht", "ich sitze nicht krumm"]) {
+        return Some(json!({ "action": "upright" }));
+    }
     // What he remembers having seen.
     if said.is(&["when did i leave", "when did i leave the room", "when did i leave my room", "when did i come back", "when did i come back to my room", "when was i gone", "when did i go", "wann bin ich gegangen", "wann bin ich rausgegangen", "wann bin ich aus dem zimmer gegangen", "wann habe ich das zimmer verlassen", "wann bin ich zurückgekommen", "wann bin ich wiedergekommen", "wann war ich weg"]) {
         return recall("left");
@@ -320,6 +326,17 @@ fn game(s: &str) -> Option<Value> {
 
 /// Orders to watch, to stop, to share the camera, to follow hands and to learn faces.
 fn order(s: &str) -> Option<Value> {
+    // "Activate my room camera and show it to me": he watches, and his window opens.
+    static SHOWN: LazyLock<Regex> = LazyLock::new(|| {
+        re("^(?P<first>.+?) (?:and|then|und|dann)(?: then| dann)? \
+            (?:show (?:it|me|that|them)(?: to me| it| that| what you see| the (?:camera|picture|video|view|window|feed))?|open (?:it|the (?:window|view))|let me see(?: it| that| what you see)?|\
+            zeige? (?:(?:sie|es|das|die kamera|das bild)(?: mir)?|mir(?: sie| es| das| was du siehst| die kamera| das bild)?)(?: an)?|öffne (?:sie|das fenster))\
+            (?: on (?:my|the|this) screen| auf (?:dem|meinem) bildschirm)?$")
+    });
+    if let Some(mut args) = SHOWN.captures(s).and_then(|found| order(&found["first"])).filter(|args| args["action"] == "watch") {
+        args["show"] = true.into();
+        return Some(args);
+    }
     if let Some(args) = game(s) {
         return Some(args);
     }

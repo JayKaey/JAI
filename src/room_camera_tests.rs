@@ -112,6 +112,13 @@ fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and
         ("Turn off my camera", "stop", ""),
         ("Am I wearing my headset?", "people", ""),
         ("Ist jemand in meinem Zimmer?", "people", ""),
+        // How he sits.
+        ("Am I slouching?", "people", ""),
+        ("How's my posture?", "people", ""),
+        ("Check my posture", "people", ""),
+        ("Sitze ich gerade?", "people", ""),
+        ("I'm sitting up straight.", "upright", ""),
+        ("I'm not slouching!", "upright", ""),
         // What he remembers.
         ("When did I leave my room?", "history", "left"),
         ("How long was I away?", "history", "away"),
@@ -201,6 +208,9 @@ fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and
         ("Turn my webcam back on", "watch", ""),
         ("Schalte die Kamera wieder ein", "watch", ""),
         ("Aktiviere die Raumkamera", "watch", ""),
+        ("Activate my room camera and show it to me", "watch", ""),
+        ("Turn on the camera and show me what you see", "watch", ""),
+        ("Schalte die Kamera ein und zeig sie mir", "watch", ""),
         ("Stop the camera", "stop", ""),
         ("Could you stop the camera?", "stop", ""),
         ("Shut off the camera", "stop", ""),
@@ -501,6 +511,18 @@ fn room_camera_protocols_round_trip_and_compose_with_conditions() {
         ("When I leave, pause the music", Event::Leave(None), "pause the music"),
         ("When I come back, play some music", Event::Return, "play some music"),
         ("Lower the volume whenever someone comes in", Event::Visitor, "lower the volume"),
+        // How he sits.
+        ("Tell me when I slouch", Event::Slouch, "tell me"),
+        ("Tell me when I'm slouching", Event::Slouch, "tell me"),
+        ("Whenever I slouch, dim the lights", Event::Slouch, "dim the lights"),
+        ("Whenever I slouch, say sit up straight", Event::Slouch, "say sit up straight"),
+        ("Say well done when I stand up", Event::Stand, "say well done"),
+        ("Tell me to sit up straight when I slouch", Event::Slouch, "tell me"),
+        ("Remind me to sit up straight when I'm slouching", Event::Slouch, "tell me"),
+        ("Remind me to sit up straight", Event::Slouch, "tell me"),
+        ("Watch my posture", Event::Slouch, "tell me"),
+        ("Achte auf meine Haltung", Event::Slouch, "tell me"),
+        ("Sag mir Bescheid, wenn ich krumm sitze", Event::Slouch, "tell me"),
     ] {
         let rule = crate::phrasings::route(said).unwrap_or_else(|| panic!("{said}")).1;
         assert_eq!((&rule["when"], &rule["then"]), (&json!({"kind":"sees","event":event}), &json!(then)), "{said}: {rule}");
@@ -510,6 +532,12 @@ fn room_camera_protocols_round_trip_and_compose_with_conditions() {
         assert!(kit_notes::rule_command(said).is_none_or(|rule| rule["when"]["kind"] != "sees"), "{said}: {:?}", kit_notes::rule_command(said));
     }
     assert!(kit_notes::rule_command("when i stand up i feel tall").is_none());
+    for said in ["watch my back", "tell me when i am late", "remind me to sit down with max"] {
+        assert!(kit_notes::rule_command(said).is_none(), "{said}: {:?}", kit_notes::rule_command(said));
+    }
+    for said in ["stop watching my posture", "stop telling me when im slouching", "dont remind me to sit up straight any more", "hör auf auf meine haltung zu achten", "hör auf meine haltung zu achten"] {
+        assert_eq!(kit_notes::rule_command(said), Some(json!({"action": "remove", "about": "whenever I slouch"})), "{said}");
+    }
     let p = conditions::protocol_of("Whenever I stand up from my chair, only if my headset is on and music is playing, pause the music, turn off the desk lamp").unwrap();
     assert_eq!(p.when, ["I stand up"]);
     assert_eq!(p.only_if, ["my headset is on", "music is playing"]);
@@ -770,6 +798,70 @@ fn room_camera_reads_from_the_shoulders_alone_whether_he_stands_at_his_desk() {
     assert_eq!(stands(shoulders(someone(0.5, &[]), 0.62, 0.3), Besides::default()).0, None);
 }
 
+/// His face `low` of its own heights under where he holds it, `near` times as near to the camera.
+fn sunk(low: f32, near: f32) -> Person {
+    let (h, w) = (140. * near, 100. * near);
+    let middle = SIZE.y / 2. - (0.4 - low) * h;
+    let person = shoulders(someone(0.5, &[]), 0.62, 0.3);
+    Person { face: Some(Rect::from_center_size(pos2(SIZE.x / 2., middle), vec2(w, h))), ..person }
+}
+
+#[test]
+fn room_camera_tells_a_slouch_from_leaning_forward_and_learns_how_he_sits() {
+    let p = Profiles::default();
+    let mut t = Tracker::default();
+    let mut now = 0;
+    let mut sits = |low: f32, near: f32, besides: fn() -> Besides, looks: usize| {
+        (0..looks).map(|_| {
+            now += 500;
+            t.update(look(vec![sunk(low, near)]), besides(), &p, now).reading.slouching
+        }).last().flatten()
+    };
+    let typing = || Besides { typing: true, ..still() };
+    // Nothing to go by before he has worked for a moment.
+    assert_eq!(sits(0., 1., still, 2), None);
+    // He begins hunched and sits up: from then on that is how he sits.
+    assert_eq!(sits(0.4, 1., typing, 10), Some(false));
+    assert_eq!(sits(0., 1., typing, 120), Some(false));
+    // Nearer to the screen or farther away he holds himself as well as before.
+    assert_eq!(sits(0., 1.3, typing, 4), Some(false));
+    assert_eq!(sits(0., 0.8, still, 4), Some(false));
+    // Lower by a little says nothing, by more he slouches, wherever he sits.
+    assert_eq!(sits(0.25, 1., typing, 4), None);
+    assert_eq!(sits(0.45, 1., typing, 4), Some(true));
+    assert_eq!(sits(0.45, 1.2, still, 4), Some(true));
+    // He says that he sits upright: so be it.
+    assert_eq!(sits(0.45, 1., || Besides { upright: true, ..still() }, 1), Some(false));
+    assert_eq!(sits(0.45, 1., typing, 3), Some(false));
+    // An hour's work so, and it is his way to sit.
+    assert_eq!(sits(0., 1., typing, 120), Some(false));
+    assert_eq!(sits(0.45, 1., typing, 7200), Some(false));
+}
+
+#[test]
+fn room_camera_a_slouch_is_told_after_a_while_and_not_again_at_once() {
+    let mut edges = events::Edges::default();
+    let mut told = Vec::new();
+    let mut sits = |from: u64, to: u64, slouching: Option<bool>| {
+        for now in (from..to).step_by(1000) {
+            told.extend(edges.update(now, Reading { slouching, ..SEATED }, 4000).into_iter().map(|event| (now, event)));
+        }
+    };
+    sits(0, 10_000, Some(false));
+    // He looks at the keys for ten seconds.
+    sits(10_000, 20_000, Some(true));
+    sits(20_000, 30_000, Some(false));
+    // Then he sinks, for ten minutes; sits up; and sinks once more.
+    sits(30_000, 630_000, Some(true));
+    sits(630_000, 640_000, Some(false));
+    sits(640_000, 1_000_000, Some(true));
+    // Just before he is told again he gets up: his face is out of sight, and he hears nothing.
+    sits(1_000_000, 1_247_000, Some(false));
+    sits(1_247_000, 1_268_000, Some(true));
+    sits(1_268_000, 1_275_000, None);
+    assert_eq!(told, [(52_000, Event::Slouch), (352_000, Event::Slouch), (662_000, Event::Slouch), (962_000, Event::Slouch)]);
+}
+
 #[test]
 fn room_camera_a_visitor_is_told_once() {
     let mut guests = Guests::default();
@@ -786,8 +878,8 @@ fn room_camera_a_visitor_is_told_once() {
 
 // ---------------------------------------------------------------------------- what happens ----
 
-const SEATED: Reading = Reading { present: Some(true), standing: Some(false), wearing: Some(true) };
-const EMPTY: Reading = Reading { present: Some(false), standing: None, wearing: None };
+const SEATED: Reading = Reading { present: Some(true), standing: Some(false), wearing: Some(true), slouching: None };
+const EMPTY: Reading = Reading { present: Some(false), standing: None, wearing: None, slouching: None };
 
 #[tokio::test]
 async fn room_camera_departure_can_select_a_protocol_by_the_last_headset_reading() {
@@ -1226,7 +1318,7 @@ pub(crate) fn seen_in(models: &Path, picture: &Path) -> Preview {
     let things = engine.things(&image, whole, vision::WIDE).unwrap();
     for now in [0, 400, 800] {
         let look = engine.look(&image, Want { names: true, hands: Hands::All }, &mut found).unwrap();
-        scene = tracker.update(look, Besides { things: (now > 0).then(|| things.clone()), typing: now == 0, fixed: true }, &Profiles::default(), now);
+        scene = tracker.update(look, Besides { things: (now > 0).then(|| things.clone()), typing: now == 0, ..still() }, &Profiles::default(), now);
     }
     if let Some(person) = scene.person() {
         scene.reading.wearing = engine.things(&image, person.head(), vision::HEAD).unwrap().iter().any(|t| t.name == "headphones" && t.score > 0.4).then_some(true);

@@ -167,6 +167,11 @@ impl Editor {
             if hud::toggle(ui, &mut draws, "Draw the pointer to buttons").changed() {
                 self.change().draws = draws;
             }
+            ui.add_space(16.);
+            let mut nods = self.moves.nods;
+            if hud::toggle(ui, &mut nods, "Nod for yes, shake for no").changed() {
+                self.change().nods = nods;
+            }
         });
         let soon = if self.showing.is_some() { 33 } else if self.changed.is_some() || preview.is_some() { 120 } else { return order };
         ui.ctx().request_repaint_after(Duration::from_millis(soon));
@@ -793,7 +798,7 @@ mod tests {
         moves.all.insert(0, Gesture { steps: vec![Step::new(Sign::Fist, Way::Still), Step::new(Sign::Two, Way::Right), Step::new(Sign::Point, heart()), both], does: Deed::Order("open spotify and play my playlist".into()) });
         moves.add_shape(salute());
         moves.all.insert(1, Gesture { steps: vec![Step::new(Sign::Own1, Way::Still)], does: Deed::RightClick });
-        for (name, width, height, open) in [("list", 940., 1360., None), ("open", 940., 1580., Some((0, 2))), ("narrow", 420., 2800., Some((4, 0)))] {
+        for (name, width, height, open) in [("list", 940., 1480., None), ("open", 940., 1720., Some((0, 2))), ("narrow", 420., 3000., Some((4, 0)))] {
             let mut editor = Editor { moves: Arc::new(moves.clone()), changed: Some(Instant::now() + Duration::from_secs(60)), before: Vec::new(), open, showing: None, trouble: String::new(), done: false };
             let mut screens = Default::default();
             let mut stage = Stage::new(vec2(width + 54., height));

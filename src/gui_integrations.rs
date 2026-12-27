@@ -119,6 +119,7 @@ pub(super) struct Hub {
     discord_app: [String; 2],
     /// A newly typed Mapillary client token for street view (blank = keep the stored one).
     mapillary_token: String,
+    printer_code: String,
     node_form: [String; 4],
     contact_form: [String; 3],
     /// (pairing URL, side, modules) of the satellite QR code.
@@ -158,6 +159,7 @@ impl Default for Hub {
             discord_token: String::new(),
             discord_app: Default::default(),
             mapillary_token: String::new(),
+            printer_code: String::new(),
             node_form: Default::default(),
             contact_form: Default::default(),
             qr: None,
@@ -643,6 +645,12 @@ impl Hub {
                 None => note = "Saved, but that is not a Mapillary client token: copy the one starting with MLY| from your app at mapillary.com/dashboard/developers.".to_string(),
             }
         }
+        if !self.printer_code.trim().is_empty() {
+            match app.tools().pim.config().vault().set_secret(crate::printer_link::VAULT_SERVICE, crate::vault::TOKEN, self.printer_code.trim()) {
+                Ok(()) => self.printer_code.clear(),
+                Err(e) => note = format!("Saved, but the printer's access code could not be stored: {e}"),
+            }
+        }
         if !self.wa_token.trim().is_empty() {
             match app.tools().pim.config().vault().set_secret(crate::whatsapp_client::VAULT_SERVICE, crate::vault::TOKEN, self.wa_token.trim()) {
                 Ok(()) => self.wa_token.clear(),
@@ -753,6 +761,18 @@ impl Hub {
             tools.pim.config().vault().clear_secret(crate::street_view::VAULT_SERVICE, crate::vault::TOKEN);
         }
         muted(ui, "Without a token street view uses Panoramax and KartaView (open, no account). With a free Mapillary client token (MLY|…, from mapillary.com/dashboard/developers) Mapillary's photos come first. Stored encrypted, never in the settings file.");
+        // ---- The 3D printer on this network -------------------------------------------------
+        section(ui, "3D printer (home network)");
+        let code_stored = tools.pim.config().vault().has_secret(crate::printer_link::VAULT_SERVICE, crate::vault::TOKEN);
+        egui::Grid::new("hub_printer").num_columns(2).spacing([12.0, 7.0]).show(ui, |ui| {
+            ui.label("Access code");
+            secret_field(ui, &mut self.printer_code, code_stored);
+            ui.end_row();
+        });
+        if code_stored && crate::holo_ui::key(ui, "Forget the access code").clicked() {
+            tools.pim.config().vault().clear_secret(crate::printer_link::VAULT_SERVICE, crate::vault::TOKEN);
+        }
+        muted(ui, "An ELEGOO Centauri of the second generation, in LAN mode (its own network settings switch that on). The code is needed only where the printer shows one there. Stored encrypted; nothing leaves this network.");
         // ---- Sketchfab (the 3D studio's full models) ----------------------------------------
         super::model3d_view::sketchfab_section(ui, p, tools.pim.config().vault(), rt);
 

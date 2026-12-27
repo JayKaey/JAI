@@ -9,10 +9,11 @@
 
 use crate::brain::{Brain, BrainEvent, TurnLink, TurnRequest};
 use crate::config::ConfigStore;
-use crate::ears::{AudioControls, AudioEvent, Utterance};
+use crate::ears::{AudioControls, AudioEvent, RollingSpeechTranscriptBuffer as Heard, Utterance};
 use crate::hud::{ConfigState, HudCommand, HudEvent};
 use crate::lifecycle::{self, Signal};
 use crate::modality::{InputSource, Trigger};
+use crate::name_ear::Verdict;
 use crate::runtime::{LlmRuntime, Phase};
 use crate::stt::SttEngine;
 use crate::telemetry::SystemTelemetry;
@@ -95,6 +96,21 @@ const SECOND_HEARING_MOST: usize = 16_000 * 8;
 /// stitched as text.
 const STITCH_AUDIO_MAX_AGE: Duration = Duration::from_secs(6);
 
+/// What `hear_sparing` answers for speech that holds no call of him and that nothing else would
+/// make his: nobody wrote it down.
+const NOT_CALLED: &str = "his name is not in it";
+/// Speech this soon after other speech is talk going on: what follows a longer quiet is written
+/// down as ever, whoever it is for.
+const TALK_GOES_ON: Duration = Duration::from_secs(20);
+/// A sneeze is over within this much voice.
+const SNEEZE_MOST_MS: u32 = 900;
+
+/// The name ear's word on a clip (off the runtime's own threads: it takes a twentieth of a second).
+async fn name_heard(pcm: &[f32]) -> Verdict {
+    let pcm = pcm.to_vec();
+    tokio::task::spawn_blocking(move || crate::name_ear::hear(&pcm)).await.unwrap_or(Verdict::Unsure)
+}
+
 /// Two pieces of one sentence with a short silence between them (the newest 28 s at most).
 pub(crate) fn join_audio(mut first: Vec<f32>, second: Vec<f32>) -> Vec<f32> {
     first.extend(std::iter::repeat_n(0.0, STITCH_GAP_SAMPLES));
@@ -176,6 +192,14 @@ struct Inner {
     /// looked at for it.
     his_speech: AtomicU64,
     scouted: AtomicU64,
+    /// The newest speech that only his name could make his: said on its own, soon after other
+    /// talk (`may_spare`).
+    talk: AtomicU64,
+    /// When the last speech ended.
+    quiet_since: Mutex<Option<Instant>>,
+    /// What was said without his name and not written down (`name_ear`), the newest last: for
+    /// "Jay, do that" (`write_down`).
+    unwritten: Mutex<Vec<(Instant, Vec<f32>, u32)>>,
     carry: Mutex<Option<Carry>>,
     carry_seq: AtomicU64,
     /// Audio of an unfinished sentence (see `CarryAudio`).
@@ -285,6 +309,9 @@ impl Jai {
                 speech_epoch: AtomicU64::new(0),
                 his_speech: AtomicU64::new(0),
                 scouted: AtomicU64::new(0),
+                talk: AtomicU64::new(0),
+                quiet_since: Mutex::new(None),
+                unwritten: Mutex::default(),
                 carry: Mutex::new(None),
                 carry_seq: AtomicU64::new(0),
                 carry_audio: Mutex::new(None),
@@ -1063,6 +1090,8 @@ impl Jai {
                 let epoch = self.inner.speech_epoch.fetch_add(1, Ordering::AcqRel) + 1;
                 if ptt || self.awaits_words() {
                     self.inner.his_speech.store(epoch, Ordering::Release);
+                } else if !barge_in && self.inner.quiet_since.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|at| at.elapsed() < TALK_GOES_ON) {
+                    self.inner.talk.store(epoch, Ordering::Release);
                 }
                 // Sir is speaking: the desktop and the media session are read now, so the turn
                 // that follows finds them in memory.
@@ -1106,6 +1135,7 @@ impl Jai {
             AudioEvent::Utterance(u) => {
                 // (The sentence itself must never wait behind a guess at half of it.)
                 self.call_off_live_words();
+                *self.inner.quiet_since.lock().unwrap_or_else(|e| e.into_inner()) = Some(u.ended_at);
                 let why = match u.reason {
                     EndReason::Silence => format!("{} ms silence", u.silence_ms),
                     EndReason::MaxLength => "length cap".to_string(),
@@ -1172,10 +1202,11 @@ impl Jai {
         let called_off = Arc::new(AtomicBool::new(false));
         let (ready, transcript) = tokio::sync::watch::channel(None);
         *self.inner.head_start.lock().unwrap_or_else(|e| e.into_inner()) = Some(HeadStart { samples, speech_ms, at: Instant::now(), called_off: Arc::clone(&called_off), transcript });
-        let his = self.known_his(self.inner.speech_epoch.load(Ordering::Acquire));
+        let epoch = self.inner.speech_epoch.load(Ordering::Acquire);
+        let his = self.known_his(epoch);
         let app = self.clone();
         tokio::spawn(async move {
-            let result = app.hear_sparing(pcm, speech_ms, his, called_off).await;
+            let result = app.hear_sparing(pcm, speech_ms, his, epoch, called_off).await;
             if let Ok(t) = &result {
                 if app.live_words_wanted() {
                     crate::hud_lines::heard(&t.text);
@@ -1193,15 +1224,24 @@ impl Jai {
     /// The words of a clip. Beside a game they are heard by the scout on the processor first
     /// (`stt::start_scout`), and the good ear on the card hears only what may be for him (`his`:
     /// it is known to be) and was no plain order heard clearly: the frames stay the game's, and
-    /// "what time is it?" is there half a second sooner.
-    async fn hear_sparing(&self, pcm: Vec<f32>, speech_ms: u32, his: bool, called_off: Arc<AtomicBool>) -> Result<crate::stt::Transcript, String> {
+    /// "what time is it?" is there half a second sooner. Where nothing but his name would make
+    /// them his, the name ear listens before anybody writes them down (`NOT_CALLED`).
+    async fn hear_sparing(&self, pcm: Vec<f32>, speech_ms: u32, his: bool, epoch: u64, called_off: Arc<AtomicBool>) -> Result<crate::stt::Transcript, String> {
         let stt = &self.inner.stt;
+        // (Surely called: should the scout miss his name, the good ear has the last word.)
+        let mut called = false;
+        if !his && self.may_spare(epoch) {
+            match name_heard(&pcm).await {
+                Verdict::No => return Err(NOT_CALLED.into()),
+                verdict => called = verdict == Verdict::Yes,
+            }
+        }
         if stt.scouts() {
             match stt.scout(pcm.clone(), speech_ms, Some(Arc::clone(&called_off))).await {
                 // (In standby the good ear is not loaded for what nobody can make out. On 2026-12-25,
                 // 21:02 to 21:26, it came and went twelve times beside a game, 823 MB of the card each time.)
-                Ok(t) if t.text.is_empty() && !his && crate::vram_guard::is_dormant() => return Ok(t),
-                Ok(t) if !t.text.is_empty() && (!his && !self.may_be_his(&t.text) || self.heard_enough(&t, his)) => return Ok(t),
+                Ok(t) if t.text.is_empty() && !his && !called && crate::vram_guard::is_dormant() => return Ok(t),
+                Ok(t) if !t.text.is_empty() && (!his && !called && !self.may_be_his(&t.text) || self.heard_enough(&t, his)) => return Ok(t),
                 _ if called_off.load(Ordering::Acquire) => return Err(crate::stt::CALLED_OFF.into()),
                 _ => {}
             }
@@ -1252,6 +1292,49 @@ impl Jai {
             || crate::song_quiz::running()
     }
 
+    /// Whether nothing but his name could make this speech his, and writing it down would take
+    /// the processor: then `name_ear` listens first. (Not for what follows a while of quiet, or
+    /// is said over him: "I'm home", "stop", and an order he may ask about, are his without it.)
+    fn may_spare(&self, epoch: u64) -> bool {
+        let c = &self.inner.controls;
+        let stt = &self.inner.stt;
+        self.inner.talk.load(Ordering::Acquire) == epoch
+            && (stt.scouts() || !stt.on_card())
+            && self.inner.config.read(|c| c.name_only && crate::name_ear::knows(&c.wake_words))
+            // (In standby he shows nobody's words before he is called.)
+            && (crate::vram_guard::is_dormant() || !self.live_words_wanted())
+            && !self.awaits_words()
+            && c.window_remaining_ms() == 0
+            && !c.turn_active.load(Ordering::Acquire)
+            && !self.tools().focus.asks()
+            && !crate::workshop::asked_lately()
+            && !crate::sound_sense::others_awaited()
+            && !crate::room_camera::watching()
+            && !crate::listening_lock::is_locked()
+            && !lifecycle::is_sleeping()
+    }
+
+    /// The clips nobody wrote down, without those too old to be meant.
+    fn unwritten(&self) -> std::sync::MutexGuard<'_, Vec<(Instant, Vec<f32>, u32)>> {
+        let mut clips = self.inner.unwritten.lock().unwrap_or_else(|e| e.into_inner());
+        clips.retain(|(at, ..)| at.elapsed() < Heard::STITCH_SPAN);
+        clips
+    }
+
+    /// Sir means the words before his name, and nobody wrote those down: they are now.
+    async fn write_down(&self, said: Instant) {
+        let clips = std::mem::take(&mut *self.unwritten());
+        let heard = &self.inner.heard;
+        if clips.last().is_none_or(|(at, ..)| said.duration_since(*at) > Heard::REFERENCE_WINDOW) && !heard.lock().unwrap_or_else(|e| e.into_inner()).referable(said) {
+            return;
+        }
+        for (at, pcm, speech_ms) in clips.into_iter().rev().take(Heard::CAPACITY).rev() {
+            if let Ok(t) = self.inner.stt.transcribe(pcm, speech_ms).await {
+                heard.lock().unwrap_or_else(|e| e.into_inner()).push_at(&crate::wake::canon(&t.text), true, at);
+            }
+        }
+    }
+
     /// Whether his name may stand in it, however it was spelt.
     pub fn may_be_named(&self, text: &str) -> bool {
         self.inner.wake.read().unwrap_or_else(|e| e.into_inner()).may_be_named(text)
@@ -1269,8 +1352,9 @@ impl Jai {
             || (!self.inner.config.read(|c| c.name_only) && crate::ears::direct_intent(text))
     }
 
-    /// Beside a game: the scout looks for his name in the first words while they are still being
-    /// spoken. With it in them the good ear hears the sentence from its first pause on, as ever.
+    /// Beside a game: his name is looked for in the first words while they are still being spoken
+    /// (by the name ear where that will do, else by the scout). With it in them the good ear hears
+    /// the sentence from its first pause on, as ever.
     fn look_for_his_name(&self, pcm: Vec<f32>, speech_ms: u32) {
         let epoch = self.inner.speech_epoch.load(Ordering::Acquire);
         if speech_ms < 400 || self.known_his(epoch) || !crate::vram_guard::voice_wake_allowed() || self.inner.scouted.swap(epoch, Ordering::AcqRel) == epoch {
@@ -1278,6 +1362,9 @@ impl Jai {
         }
         let app = self.clone();
         tokio::spawn(async move {
+            if app.may_spare(epoch) && name_heard(&pcm).await == Verdict::No {
+                return;
+            }
             let Ok(t) = app.inner.stt.scout(pcm, speech_ms, None).await else { return };
             if app.may_be_his(&t.text) {
                 app.inner.his_speech.fetch_max(epoch, Ordering::AcqRel);
@@ -1930,8 +2017,12 @@ impl Jai {
             return;
         }
         let kept = stitching_enabled.then(|| pcm.clone());
+        // (For "Jay, do that", should nobody write it down.)
+        let aside = (!stitching_enabled && self.may_spare(epoch)).then(|| pcm.clone());
+        let passed_over = |heard: &Result<crate::stt::Transcript, String>| matches!(heard, Err(e) if e == NOT_CALLED);
+        let not_his = ahead.as_ref().is_some_and(|head| head.transcript.borrow().as_ref().is_some_and(passed_over));
         // Whose voice it is (for the voice lock and the voice set-up): worked out on the
-        // processor while Whisper hears the words.
+        // processor while Whisper hears the words. (Not of what holds no name: `name_ear`.)
         // (A scripted session speaks with stand-in voices and learns nothing that is kept: the
         // lock is the affair of Sir's own sessions. Nor does it hold while guests are welcome.)
         let scripted = crate::platform::in_test_session();
@@ -1940,7 +2031,7 @@ impl Jai {
         let voice_levels = (crate::voice_setup::peak_db(&pcm), crate::dsp::to_dbfs(self.inner.controls.noise_floor_now()));
         let loudness = crate::addressee::loudness(&pcm);
         // (Lock or no lock: his print learns from every sentence that is his.)
-        let voice_print = (crate::speaker_id::available() && (in_setup || (!u.ptt && !scripted))).then(|| {
+        let voice_print = (!not_his && crate::speaker_id::available() && (in_setup || (!u.ptt && !scripted))).then(|| {
             let clip = pcm.clone();
             tokio::task::spawn_blocking(move || crate::speaker_id::print_of(&clip))
         });
@@ -1968,28 +2059,33 @@ impl Jai {
                         );
                         // What the turn waited for, not what the decode cost.
                         t.stt_ms = waited;
-                        Some(t)
+                        Some(Ok(t))
                     }
+                    Some(heard) if passed_over(&heard) => Some(heard),
                     _ => None,
                 }
             }
             None => None,
         };
-        let mut transcript = match heard_ahead {
-            Some(t) => t,
-            None => match self.hear_sparing(pcm, speech_ms, for_him, Arc::default()).await {
-                Ok(t) => t,
-                Err(e) => {
-                    warn!("[STT] {e}");
-                    self.emit(HudEvent::Error { message: format!("Speech recognition failed: {e}") });
-                    self.rest_state();
-                    return;
-                }
-            },
+        let heard = match heard_ahead {
+            Some(heard) => heard,
+            None => self.hear_sparing(pcm, speech_ms, for_him, epoch, Arc::default()).await,
+        };
+        let not_his = passed_over(&heard);
+        let mut transcript = match heard {
+            Ok(t) => t,
+            Err(_) if not_his => crate::stt::Transcript::default(),
+            Err(e) => {
+                warn!("[STT] {e}");
+                self.emit(HudEvent::Error { message: format!("Speech recognition failed: {e}") });
+                self.rest_state();
+                return;
+            }
         };
         // His name as the fixed phrases know it: "Jay, wake up" / "wake up, J.A.I." → "JAI, wake up".
         transcript.text = crate::wake::canon(&transcript.text);
-        if let Some(clip) = sneeze_audio.filter(|_| transcript.text.is_empty() || crate::sound_sense::sneeze_word(&transcript.text)) {
+        // (Of what nobody wrote down only a short sound may be one.)
+        if let Some(clip) = sneeze_audio.filter(|_| if transcript.text.is_empty() { !not_his || speech_ms <= SNEEZE_MOST_MS } else { crate::sound_sense::sneeze_word(&transcript.text) }) {
             let model = crate::sound_sense::available();
             let sneezed = !transcript.text.is_empty() || (model && tokio::task::spawn_blocking(move || crate::sound_sense::scores(&clip).is_ok_and(|p| crate::sound_sense::sneezed(&p))).await.unwrap_or(false));
             if sneezed {
@@ -2001,10 +2097,20 @@ impl Jai {
         if transcript.text.is_empty() {
             // A first piece too short or unclear on its own ("JAI" alone): with the rest of
             // the sentence it may well be words.
-            if let Some(pcm) = kept.filter(|_| stitching_enabled && superseded()) {
-                info!("[STITCH] Nothing clear in {speech_ms} ms on its own; hearing it again with the rest");
-                self.keep_audio_for_stitching(pcm, speech_ms, u.barge_in, u.ptt, unjudged);
-                return;
+            if let Some(pcm) = kept.or(aside) {
+                if stitching_enabled && superseded() {
+                    info!("[STITCH] Nothing clear in {speech_ms} ms on its own; hearing it again with the rest");
+                    self.keep_audio_for_stitching(pcm, speech_ms, u.barge_in, u.ptt, unjudged);
+                    return;
+                }
+                if not_his {
+                    self.unwritten().push((u.ended_at, pcm, speech_ms));
+                    let app = self.clone();
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Heard::STITCH_SPAN).await;
+                        drop(app.unwritten());
+                    });
+                }
             }
             self.rest_state();
             return;
@@ -2531,7 +2637,8 @@ impl Jai {
         // The retroactive wake word: "… turn the music down. — JAI, do that." acts on the
         // words spoken just before the name (ignored then, at most 12 s ago).
         if wake.matched && !homecoming && crate::ears::is_retro_reference(&heard) {
-            if let Some(earlier) = self.inner.heard.lock().unwrap_or_else(|e| e.into_inner()).take_referenced() {
+            self.write_down(u.ended_at).await;
+            if let Some(earlier) = self.inner.heard.lock().unwrap_or_else(|e| e.into_inner()).take_referenced(u.ended_at) {
                 info!("[WAKE] Retroactive: '{}' refers to '{earlier}'", transcript.text);
                 heard = earlier;
             }

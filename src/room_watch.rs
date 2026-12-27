@@ -22,6 +22,11 @@ const ANYWAY: u64 = 5000;
 /// While a hand steers, the faces are looked at this often, and everything else this often once
 /// they are not where they were.
 const FACES: u64 = 300;
+/// While a question of J.A.I.'s waits, his face is looked at this often for a nod, so long after
+/// it was asked, and not again for a while once he has answered.
+const NODDING: u64 = 30;
+/// A face that is out of sight for so long is still looked for alone.
+const LOST: u64 = 400;
 const BETWEEN: u64 = 1500;
 /// And so often whether somebody has moved the camera.
 const STANDS: u64 = 4000;
@@ -51,6 +56,9 @@ struct Eye {
     near: (bool, u64),
     /// Something moved since the things were looked at.
     moved: bool,
+    /// The way of his head while a question waits, and when it was looked at last.
+    nods: super::nod::Nods,
+    nodding: u64,
     ask: Option<Ask>,
 }
 
@@ -88,7 +96,7 @@ pub(super) fn run(session: Arc<Session>, engine: Engine, tools: ToolContext, rt:
     }
     let rests = crate::platform::lowering_can_be_undone();
     let mut beside = false;
-    let mut looker = Looker { session, engine, tools, rt };
+    let mut looker = Looker { session, engine, tools, rt, question: Default::default(), looks: (0, 0) };
     let mut eyes = [Eye::default(), Eye::default()];
     while !looker.session.stop.is_cancelled() {
         // (Beside a game he looks with what it leaves over. Else he takes his turn as any program
@@ -103,13 +111,17 @@ pub(super) fn run(session: Arc<Session>, engine: Engine, tools: ToolContext, rt:
             let eye = &mut eyes[ask.side];
             (eye.due, eye.ask) = (now, Some(ask));
         }
+        let desk = &mut eyes[looker.session.desk()];
+        if desk.scene.person().is_some_and(|sir| sir.face.is_some()) && looker.asks(now) {
+            desk.due = desk.due.min(desk.nodding + NODDING);
+        }
         let hands = eyes.iter().any(|eye| eye.ask.as_ref().is_some_and(|ask| ask.want.hands != Hands::None));
         looker.session.asked.store(hands, Ordering::Release);
         let Some(side) = [FRONT, ROOM].into_iter().filter(|side| looker.session.enabled[*side]).min_by_key(|side| (eyes[*side].ask.is_none(), eyes[*side].due)) else { break };
         let wait = eyes[side].due.saturating_sub(now);
         if wait > 0 {
-            // (A question wakes him, and so does the window.)
-            std::thread::park_timeout(Duration::from_millis(wait));
+            // (A question wakes him, and so does the window. Those of J.A.I.'s own he looks out for.)
+            std::thread::park_timeout(Duration::from_millis(wait.min(400)));
             continue;
         }
         match looker.session.next(side, eyes[side].taken, &looker.rt) {
@@ -134,9 +146,47 @@ struct Looker {
     engine: Engine,
     tools: ToolContext,
     rt: Handle,
+    /// What J.A.I. asked that waits for a yes or a no.
+    question: super::nod::Question<remote::Waits>,
+    /// For the log: since when and how often his head was looked at for this question.
+    looks: (u64, u32),
 }
 
 impl Looker {
+    /// Whether J.A.I. has just asked him something that he may answer with his head.
+    fn asks(&mut self, now: u64) -> bool {
+        let hears = !self.session.hands_off.load(Ordering::Acquire) && !super::game::playing();
+        let open = self.question.open(hears.then(|| remote::waits_for_a_nod(&self.tools)).flatten(), now);
+        if !open && self.looks.1 > 0 {
+            let (since, looks) = std::mem::take(&mut self.looks);
+            tracing::info!("[camera] His head was looked at for {:.1} s over a question, {:.0} times a second", (now - since) as f32 / 1000., looks as f32 * 1000. / (now - since).max(1) as f32);
+        }
+        open
+    }
+
+    /// A look at his face alone, for a nod or a shake of the head. Whether it was there to be seen.
+    fn nods(&mut self, side: usize, frame: &Frame, eye: &mut Eye) -> ort::Result<bool> {
+        let now = self.session.now();
+        let image = &*calm(&frame.image);
+        let Some(sir) = eye.scene.sir.and_then(|sir| Arc::make_mut(&mut eye.scene.look).people.get_mut(sir)) else { return Ok(false) };
+        let Some((height, points)) = self.engine.face(image, sir)? else {
+            // (At the lowest point of a deep nod, or in a blurred picture. It comes back.)
+            return Ok(now.saturating_sub(eye.nodding) < LOST);
+        };
+        (eye.nodding, eye.due) = (now, now + NODDING);
+        self.looks = (if self.looks.1 == 0 { now } else { self.looks.0 }, self.looks.1 + 1);
+        let at = frame.at.duration_since(self.session.start).as_millis() as u64;
+        if let Some(yes) = eye.nods.see(at, height, &points).filter(|yes| remote::nods(&self.tools, *yes)) {
+            tracing::debug!("[camera] Read as a {}", if yes { "nod" } else { "shake of the head" });
+            self.question.answered(now);
+        }
+        if now.saturating_sub(eye.looked) >= FACES {
+            eye.looked = now;
+            self.still(side, eye, now, image);
+        }
+        Ok(true)
+    }
+
     fn look(&mut self, side: usize, frame: &Frame, eye: &mut Eye) -> ort::Result<()> {
         let session = self.session.clone();
         let image = &*frame.image;
@@ -145,9 +195,15 @@ impl Looker {
         let game = crate::vram_guard::game_now().is_some();
         // (Then a thread of their own reads his hands.)
         let desk = side == session.desk();
+        let asks = desk && eye.ask.is_none() && self.asks(now);
+        // (A whole look now and then all the same: somebody may have come in.)
+        let whole_look = asks && now.saturating_sub(eye.all) >= ANYWAY;
+        if asks && !whole_look && self.nods(side, frame, eye)? {
+            return Ok(());
+        }
         let steers = desk && session.hands_steer();
         let follows = steers && session.follows.load(Ordering::Acquire) && eye.ask.is_none();
-        if follows && now.saturating_sub(eye.looked) < BETWEEN {
+        if follows && !whole_look && now.saturating_sub(eye.looked) < BETWEEN {
             let image = &*calm(image);
             if self.engine.still_there(image, &mut Arc::make_mut(&mut eye.scene.look).people)? && now.saturating_sub(eye.all) < ANYWAY {
                 eye.looked = now;
@@ -164,7 +220,7 @@ impl Looker {
         let outline = outline(image);
         let stirs = stirred(&eye.outline, &outline, |_| true);
         eye.moved |= stirs;
-        if eye.ask.is_none() && !pending && !stirs && !object && eye.scene.fresh(now) && now.saturating_sub(eye.looked) < ANYWAY {
+        if eye.ask.is_none() && !whole_look && !pending && !stirs && !object && eye.scene.fresh(now) && now.saturating_sub(eye.looked) < ANYWAY {
             // Nothing moved: what the last look found is still so.
             self.still(side, eye, now, image);
             eye.due = now + pause(0, false, shown_now, game);
@@ -197,8 +253,8 @@ impl Looker {
         let since = now.saturating_sub(eye.things.0);
         let every = if object { 3 * eye.things.1 } else { (12 * eye.things.1).max(if game { 15_000 } else if shown_now { 2500 } else { 4000 }) };
         let asked = eye.ask.as_ref().is_some_and(|ask| ask.things && ask.want.hands == Hands::None && ask.samples.len() + 1 >= ask.looks);
-        // (While a hand steers, the things about him wait: the processor is the hand's.)
-        let things = if !look.dark && (!follows || object) && (eye.things.0 == 0 || asked || (eye.moved || object || eye.tracker.doubting()) && since >= every || leaving && since >= 1500) {
+        // (While a hand steers or a nod may come, the things about him wait.)
+        let things = if !look.dark && (!follows && !asks || object) && (eye.things.0 == 0 || asked || (eye.moved || object || eye.tracker.doubting()) && since >= every || leaving && since >= 1500) {
             let began = Instant::now();
             let things = self.engine.things(image, whole, if object { CLOSELY } else { WIDE })?;
             eye.things = (now.max(1), began.elapsed().as_millis() as u64);
@@ -212,6 +268,7 @@ impl Looker {
             things,
             typing: !follows && crate::platform::idle_seconds().is_some_and(|idle| idle < 2),
             fixed: side != session.primary || !std::mem::take(&mut lock(&session.data).moved),
+            upright: desk && session.upright.swap(false, Ordering::AcqRel),
         };
         let mut scene = eye.tracker.update(look, besides, &lock(&session.profiles), now);
         if let Some(person) = scene.person() {

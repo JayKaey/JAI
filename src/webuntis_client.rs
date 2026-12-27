@@ -246,12 +246,40 @@ pub fn known_holiday(day: NaiveDate) -> Option<Holiday> {
 /// "The Christmas holidays: no school until Monday 11 January." — the day after a holiday's last
 /// day that is not a weekend is when school starts again.
 pub fn holiday_line(h: &Holiday) -> String {
+    format!("{}: no school until {}.", crate::pim::capitalise(&holiday_name(&h.name)), school_after(h).format("%A %-d %B"))
+}
+
+/// The day school starts again after a holiday.
+pub fn school_after(h: &Holiday) -> NaiveDate {
     use chrono::Datelike;
     let mut back = h.to + chrono::Duration::days(1);
     while matches!(back.weekday(), chrono::Weekday::Sat | chrono::Weekday::Sun) {
         back += chrono::Duration::days(1);
     }
-    format!("{}: no school until {}.", h.name, back.format("%A %-d %B"))
+    back
+}
+
+/// A part of the school's own name for its holidays, and what they are called in English.
+const HOLIDAY_NAMES: &[(&str, &[&str])] = &[
+    ("weihnacht", &["Christmas", "xmas"]),
+    ("oster", &["Easter"]),
+    ("sommer", &["summer"]),
+    ("herbst", &["autumn", "fall"]),
+    ("winter", &["winter"]),
+    ("frühjahr", &["spring"]),
+    ("pfingst", &["Whitsun", "pentecost"]),
+    ("fasching", &["carnival"]),
+];
+
+/// "Weihnachtsferien" → "the Christmas holidays"; a name he has no English for stays as it is.
+pub fn holiday_name(name: &str) -> String {
+    let lower = name.to_lowercase();
+    HOLIDAY_NAMES.iter().find(|(part, _)| lower.contains(part)).map_or_else(|| name.to_string(), |(_, english)| format!("the {} holidays", english[0]))
+}
+
+/// The holidays a question names, as that part of the school's name for them.
+pub fn holiday_meant(s: &str) -> Option<&'static str> {
+    HOLIDAY_NAMES.iter().find(|(part, english)| s.contains(part) || english.iter().any(|w| s.contains(&w.to_lowercase()))).map(|(part, _)| *part)
 }
 
 fn parse_time(v: &Value) -> Option<NaiveTime> {
@@ -900,8 +928,9 @@ mod tests {
         assert_eq!(holiday_on(&all, d(2027, 1, 8)).map(|h| h.name.as_str()), Some("Weihnachtsferien"), "the last day");
         assert_eq!(holiday_on(&all, d(2027, 1, 11)), None);
         assert_eq!(holiday_on(&all, d(2026, 11, 16)), None);
-        assert_eq!(holiday_line(&all[1]), "Weihnachtsferien: no school until Monday 11 January.", "a Friday's end: school on the Monday");
-        assert_eq!(holiday_line(&all[0]), "Herbst: no school until Monday 2 November.");
+        assert_eq!(holiday_line(&all[1]), "The Christmas holidays: no school until Monday 11 January.", "a Friday's end: school on the Monday");
+        assert_eq!(holiday_line(&all[0]), "The autumn holidays: no school until Monday 2 November.");
+        assert_eq!((holiday_name("Beweglicher Ferientag"), holiday_meant("when are the summer holidays"), holiday_meant("when are the holidays")), ("Beweglicher Ferientag".into(), Some("sommer"), None));
         assert!(parse_holidays(&json!({"error": "no"})).is_empty());
     }
 

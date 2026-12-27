@@ -12,7 +12,7 @@
 //!   each; into the calendar only after his yes.
 
 use crate::kit::say;
-use crate::webuntis_client::{Lesson, LessonStatus};
+use crate::webuntis_client::{holiday_meant, holiday_name, holiday_on, school_after, Holiday, Lesson, LessonStatus};
 use chrono::{Datelike, Duration as Days, NaiveDate, NaiveTime};
 use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
@@ -22,6 +22,8 @@ use std::sync::LazyLock;
 pub const PACK_ITEMS: &str = "pack_items";
 /// Homework he ticked off: key = the homework's id.
 pub const HOMEWORK_DONE: &str = "homework_done";
+/// Homework he told himself: key = when, value = {subject, date, text}.
+const HOMEWORK_OWN: &str = "homework_own";
 
 /// His points: key = when he said them, value = {subject, points}.
 pub const GRADES: &str = "grades";
@@ -53,7 +55,7 @@ static HOMEWORK: LazyLock<Regex> = LazyLock::new(|| {
     const WHEN: &str = r"(?: (?:left|open|due|to do|(?:for |by )?(?:today|tomorrow|this week|next week|monday|tuesday|wednesday|thursday|friday)))*";
     const WANN: &str = r"(?: (?:noch|auf|offen|zu machen|(?:für |bis )?(?:heute|morgen|diese woche|nächste woche|montag|dienstag|mittwoch|donnerstag|freitag)))*";
     re(&format!(
-        r"^(?:what|which) homework (?:is left|is due|do (?:i|we) have|have (?:i|we) got|is open|is there)|^(?:do (?:i|we) have|have (?:i|we) got|did (?:i|we) get|is there|are there|got) (?:any |some |more )?homework{WHEN}$|^(?:any |my )?homework{WHEN}$|^(?:whats|what is|what are) (?:my|the) homework{WHEN}$|^(?:show|list|read|tell|check)(?: me)? (?:my|the) homework{WHEN}$|^welche hausaufgaben (?:habe ich|haben wir|hab ich|sind offen|muss ich machen)|^(?:habe|hab|haben) (?:ich|wir) (?:noch |irgendwelche )?hausaufgaben{WANN}$|^(?:gibt es|sind) (?:noch )?hausaufgaben{WANN}$|^was (?:habe|hab|haben) (?:ich|wir) (?:für hausaufgaben )?(?:für morgen |bis morgen )?auf$|^(?:zeig(?:e)? (?:mir )?)?(?:meine )?hausaufgaben{WANN}$"
+        r"^(?:what|which) homework (?:is left|is due|do (?:i|we) have|have (?:i|we) got|is open|is there)|^(?:do (?:i|we) have|have (?:i|we) got|did (?:i|we) get|is there|are there|got) (?:any |some |more )?homework{WHEN}$|^(?:any |my )?homework{WHEN}$|^(?:whats|what is|what are) (?:my|the) homework{WHEN}$|^(?:show|list|read|tell|check)(?: me)? (?:my|the) homework{WHEN}$|^did i (?:finish|do) (?:all (?:of )?)?my homework{WHEN}$|^(?:is|have i got) (?:all (?:of )?)?my homework done$|^welche hausaufgaben (?:habe ich|haben wir|hab ich|sind offen|muss ich machen)|^(?:habe|hab|haben) (?:ich|wir) (?:noch |irgendwelche )?hausaufgaben{WANN}$|^(?:gibt es|sind) (?:noch )?hausaufgaben{WANN}$|^was (?:habe|hab|haben) (?:ich|wir) (?:für hausaufgaben )?(?:für morgen |bis morgen )?auf$|^(?:zeig(?:e)? (?:mir )?)?(?:meine )?hausaufgaben{WANN}$"
     ))
 });
 static HOMEWORK_TICK: LazyLock<Regex> = LazyLock::new(|| {
@@ -76,32 +78,110 @@ static HOURS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
     let asks = |said: &str| re(&format!("^(?:{said}){DAY}$"));
     vec![
         (asks(r"(?:do i have|have i got|is there|do we have) (?:any )?school|(?:hab|habe) ich(?: heute| morgen| am (?:\w+tag|mittwoch))? schule|ist(?: heute| morgen)? schule"), "any"),
-        (asks(r"(?:when|what time|at what time) (?:does (?:my )?school (?:start|begin)|do i (?:start|have) school|do i (?:have|need) to be (?:at|in) school)|wann (?:beginnt|fängt|startet)(?: heute| morgen)? (?:die )?schule(?: an)?|wann (?:habe|muss) ich(?: heute| morgen)?(?: in der)? schule(?: sein)?"), "start"),
-        (asks(r"(?:when|what time|at what time) (?:does (?:my )?school (?:end|finish)|is (?:my )?school (?:over|out)|do i (?:finish|get out of) school)|wann (?:ist|habe ich)(?: heute| morgen)? (?:die )?(?:schule aus|schulschluss|schule zu ende)"), "end"),
-        (asks(r"(?:what|which) (?:lesson|class|subject) (?:do i have next|is next|comes next)|(?:whats|what is|when is|whens) my next (?:lesson|class|subject)|what do i have next|was habe ich als nächstes|welche stunde (?:kommt|habe ich) als nächstes"), "next"),
+        (asks(r"(?:when|what time|at what time) (?:does (?:my )?school (?:start|begin)|do i (?:start|have) school|do i (?:have to )?go back to school|is school|do i (?:have|need) to be (?:at|in) school)(?: again)?|(?:whats|what is|when is|whens) my first (?:lesson|class|subject|period)|(?:what|which lesson|which class) do (?:i|we) have first|wann (?:beginnt|fängt|startet|geht)(?: heute| morgen)? (?:die )?schule(?: wieder)?(?: an| los)?|wann (?:habe|muss) ich(?: heute| morgen)?(?: in der)? schule(?: sein)?|(?:was|welche stunde|welches fach) habe? ich(?: heute| morgen| am (?:\w+tag|mittwoch))? (?:als erstes|in der ersten(?: stunde)?)"), "start"),
+        (asks(r"(?:when|what time|at what time) (?:does (?:my )?school (?:end|finish)|is (?:my )?school (?:over|out)|do i (?:finish|get out of) school)|(?:whats|what is|when is|whens) my last (?:lesson|class|subject|period)|wann (?:ist|habe ich)(?: heute| morgen)? (?:die )?(?:schule aus|schulschluss|schule zu ende)"), "end"),
+        (asks(r"how (?:long|much longer)(?: is it)? (?:until|till|before) (?:school (?:ends|is over|is out|finishes)|the end of school)|how (?:long|much longer) (?:do i|do we|will i) (?:still )?have (?:to be (?:at|in) )?school|how much longer (?:is|does) school(?: last| take| go on)?|wie lange (?:habe? ich|haben wir)(?: heute)?(?: noch)? (?:schule|unterricht)|wie lange(?: ist es)?(?: noch)? bis (?:zum )?schulschluss"), "until"),
+        (asks(r"who (?:do i|do we) have next|who (?:teaches|gives|is teaching) my next (?:lesson|class)|(?:wen|bei wem) habe? ich als nächstes"), "who_next"),
+        (asks(r"(?:what|which) (?:lesson|class|subject) (?:do i have next|is next|comes next)|(?:whats|what is|when is|whens|where is|wheres) my next (?:lesson|class|subject)|what do i have next|(?:what|which) room (?:do i have|am i in|is it) next|where do i (?:have to |need to )?(?:go|be) next|was habe ich als nächstes|welche stunde (?:kommt|habe ich) als nächstes|(?:wo|in welchen raum|in welchem raum) (?:muss|habe?|bin) ich als nächstes(?: hin| unterricht| sein)?"), "next"),
         (asks(r"(?:what|which) (?:lesson|class|subject) (?:do i have|am i in|is it|is on)|(?:welche stunde|welches fach) habe ich"), "now"),
-        (asks(r"(?:whens|when is|whats|what is|when do i (?:have|write)) my next (?:exam|test|class test)|(?:do i have|are there) any (?:exams|tests|class tests)(?: coming up| soon)?|wann (?:ist|schreibe ich) (?:meine |die )?nächste (?:klausur|arbeit|klassenarbeit|prüfung)"), "exam"),
+        (asks(r"how many (?:lessons|classes|periods|hours of (?:school|lessons|class(?:es)?)) (?:do i|do we|will i) have(?: at school)?|wie viele? (?:stunden|schulstunden|unterrichtsstunden) (?:habe? ich|haben wir)(?: heute| morgen| am (?:\w+tag|mittwoch))?(?: schule| unterricht)?"), "count"),
+        (asks(r"(?:when is|whens|when do (?:i|we) have) (?:my |our |a |the )?(?:next )?free period|do (?:i|we) have (?:a |any )?free periods?|(?:wann )?habe? ich(?: heute| morgen| am (?:\w+tag|mittwoch))? (?:eine )?freistunden?"), "gap"),
+        (asks(r"(?:whens|when is|whats|what is|when do i (?:have|write)) my next (?:exam|test|class test)|(?:(?:do i|do we) have|are there) (?:an? |any )(?:exams?|tests?|class tests?)(?: coming up| soon| this week| next week)?|wann (?:ist|schreibe ich) (?:meine |die )?nächste (?:klausur|arbeit|klassenarbeit|prüfung)|schreib(?:e|en)? (?:ich|wir)(?: heute| morgen| diese woche| nächste woche| am (?:\w+tag|mittwoch))? (?:eine |einen )?(?:arbeit|klausur|klassenarbeit|test)"), "exam"),
     ]
 });
 
-/// "tomorrow", "on Monday".
-fn on_day(day: NaiveDate, today: NaiveDate) -> String {
-    match crate::pim::spoken_day(day, today) {
-        near if matches!(near.as_str(), "today" | "tomorrow") => near,
-        far => format!("on {far}"),
-    }
-}
+const DAY: &str = r"(?:today|tomorrow|on|this|for|heute|morgen|am|übermorgen|the day after tomorrow|(?:mon|tues|wednes|thurs|fri)day|(?:mon|diens|donners|frei)tag|mittwoch)";
+
+/// "Do I have sport tomorrow?", "when is my next maths lesson?", "what room is physics in?", "who
+/// teaches English?": when, where and with whom one subject is.
+static ABOUT_ONE: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
+    const S: &str = r"(?:(?:my|the|our|meine|das|die|nächste|next) )*(?P<s>\p{L}[\p{L} ]{0,20}?)(?: (?:lessons?|class|classes|periods?)|stunden?|unterricht)?";
+    [
+        ("exam", r"(?:when (?:is|do (?:i|we) (?:have|write))|whens|do (?:i|we) have) (?:(?:my|the|our|an?|next) )*(?P<s>\p{L}[\p{L} ]{0,20}?) (?:exam|test|class test)(?: today| tomorrow| this week| next week| on \w+day| coming up)?".to_string()),
+        ("exam", r"wann (?:ist|schreib(?:e|en)? (?:ich|wir)|habe?n? (?:ich|wir)) (?:(?:die|meine|unsere|nächste|den|eine) )*(?P<s>\p{L}+?)-?(?:arbeit|klausur|klassenarbeit|prüfung|test)".to_string()),
+        ("have", format!(r"(?:do|will) (?:i|we) (?:still )?have {S}(?: {DAY})+")),
+        ("have", format!(r"habe?n? (?:ich|wir)(?: {DAY})+ {S}")),
+        ("when", format!(r"(?:(?:when|what time) (?:do (?:i|we) have|is)|whens) {S}(?: next| again)?(?: {DAY})*")),
+        ("when", format!(r"wann (?:habe?n? (?:ich|wir)|ist)(?: wieder| {DAY})* {S}(?: {DAY})*")),
+        ("where", format!(r"(?:what|which) room is {S} in(?: {DAY})*")),
+        ("where", format!(r"(?:(?:what|which) room|where) do (?:i|we) have {S}(?: in)?(?: {DAY})*")),
+        ("where", format!(r"(?:in welchem raum|wo) habe?n? (?:ich|wir)(?: {DAY})* {S}(?: {DAY})*")),
+        ("who", format!(r"who (?:teaches|is teaching)(?: me| us)? {S}(?: {DAY})*")),
+        ("who", format!(r"who do (?:i|we) have (?:in|for) {S}(?: {DAY})*")),
+        ("who", r"(?:whos|who is) my (?P<s>\p{L}[\p{L} ]{0,20}?) teacher".to_string()),
+        ("who", format!(r"(?:wer unterrichtet(?: uns| mich)?|bei wem habe?n? (?:ich|wir))(?: {DAY})* {S}")),
+        ("who", r"wer ist meine? (?P<s>\p{L}+?)-?lehrer(?:in)?".to_string()),
+    ]
+    .into_iter()
+    .map(|(ask, said)| (ask, re(&format!("^(?:{said})$"))))
+    .collect()
+});
+
+/// "When are the next holidays?", "how long until the summer holidays?"; "when do they end?";
+/// "when is my next day off?".
+static HOLIDAYS: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
+    const THEM: &str = r"(?:(?:the|my|our|next|school|die|meine|unsere|nächsten|den|zu) )*(?:(?:christmas|xmas|easter|summer|autumn|fall|winter|spring|whitsun|pentecost|carnival) (?:holidays?|vacation|break)|holidays|vacation|(?:weihnachts|oster|sommer|herbst|winter|frühjahrs|pfingst|faschings)?ferien)";
+    [
+        ("start", format!(r"(?:when|whens|wann)(?: are| is| do| does| will| sind| ist| beginnen| fangen| starten)? {THEM}(?: (?:start|begin|come|be|an|wieder))*")),
+        ("start", format!(r"how (?:long|much longer|many (?:more )?(?:days|weeks))(?: is it| are there| is left| are left| left| do i have to wait)?(?: until| till| to| before) {THEM}(?: (?:start|begin))?")),
+        ("start", format!(r"wie (?:lange|viele (?:tage|wochen))(?: ist es| sind es)?(?: noch)?(?: bis)? {THEM}(?: noch)?")),
+        ("end", format!(r"when (?:do|does|are|is|will) {THEM} (?:end|finish|over|be over)|how (?:long|much longer) (?:do|does|are|is|will) {THEM}(?: still)?(?: last| go on| left)?|how (?:long|many days|much) (?:is|are) left of {THEM}")),
+        ("end", format!(r"wann (?:enden {THEM}|(?:sind|hören) {THEM} (?:vorbei|zu ende|auf))|wie lange (?:gehen|dauern|sind|haben wir|habe? ich)(?: noch)? {THEM}(?: noch)?")),
+
+        ("off", r"(?:when is|whens) (?:my|the|our) next (?:day off|free day|day without school)|when (?:do i|do we) next have (?:a day )?off|wann habe?n? (?:ich|wir) (?:wieder |das nächste mal |als nächstes )(?:schul)?frei|wann ist (?:mein|der) nächster? (?:freie|freier|schulfreie|schulfreier) tag".to_string()),
+    ]
+    .into_iter()
+    .map(|(ask, said)| (ask, re(&format!("^(?:{said})$"))))
+    .collect()
+});
+
+/// "Which lessons are cancelled tomorrow?", "is maths cancelled?", "fällt morgen was aus?"
+static CHANGED: LazyLock<[Regex; 2]> = LazyLock::new(|| {
+    const OFF: &str = r"(?:cancell?ed|called off|off)";
+    let of = |said: &str| re(&format!(r"^(?:{said})(?: {DAY})*$"));
+    [
+        of(&format!(
+            r"(?:(?:what|which)(?: of my)? (?:lessons?|class(?:es)?|periods?|subjects?) (?:is|are|got) {OFF}|(?:whats|what is) (?:cancell?ed|called off)(?: at school)?|(?:is|are) (?:anything|something|any(?: of my)? (?:lessons?|class(?:es)?|periods?)) (?:{OFF}|changed)(?: at school)?|(?:do (?:i|we) have|are there|is there|have (?:i|we) got) (?:any |a )?(?:substitutions?|substitutes?(?: teacher)?|cancellations?|cancell?ed (?:lessons?|class(?:es)?)|free periods?)|any (?:substitutions|cancellations|cancell?ed (?:lessons|classes))|(?:welche (?:stunden?|fächer)|was) (?:fallen|f(?:ä|ae)llt)(?: {DAY})* aus|f(?:ä|ae)llt(?: {DAY})* (?:irgend)?(?:was|etwas|eine stunde|unterricht)(?: {DAY})* aus|fallen(?: {DAY})* stunden(?: {DAY})* aus|(?:habe ich|haben wir|gibt es)(?: {DAY})* (?:eine )?(?:vertretung|freistunden?|ausfall))"
+        )),
+        of(&format!(
+            r"is (?:my |the |our )?(?P<s>\p{{L}}[\p{{L}} ]{{1,30}}?)(?:(?: (?:lesson|class))? (?:cancell?ed|called off)| (?:lesson|class) off| off {DAY})|does (?:my |the |our )?(?P<s2>\p{{L}}[\p{{L}} ]{{1,30}}?)(?: (?:lesson|class))? take place|f(?:ä|ae)llt(?: {DAY})* (?:die |der |das |mein |meine )?(?P<s3>\p{{L}}[\p{{L}} ]{{1,30}}?)(?:stunde|unterricht)?(?: {DAY})* aus"
+        )),
+    ]
+});
+
 
 /// The timetable's answer to one of `HOURS`: `lessons` are the day's and the next one's.
+/// The free periods of a day that are still to come. (A break is none.)
+fn free_periods(lessons: &[Lesson], day: NaiveDate, now: chrono::NaiveDateTime) -> Vec<(NaiveTime, NaiveTime)> {
+    let mut held: Vec<&Lesson> = lessons.iter().filter(|l| l.date == day && l.status != LessonStatus::Cancelled).collect();
+    held.sort_by_key(|l| l.start);
+    held.windows(2).map(|w| (w[0].end, w[1].start)).filter(|(from, to)| (*to - *from).num_minutes() >= 30 && day.and_time(*to) > now).collect()
+}
+
 fn hours_line(ask: &str, lessons: &[Lesson], day: NaiveDate, now: chrono::NaiveDateTime) -> Option<String> {
     let at = |t: NaiveTime| t.format("%-H:%M").to_string();
     let with = |l: &Lesson| l.rooms.first().map_or(l.display_subject(), |room| format!("{} in room {room}", l.display_subject()));
     let mut held: Vec<&Lesson> = lessons.iter().filter(|l| l.date == day && l.status != LessonStatus::Cancelled).collect();
     held.sort_by_key(|l| l.start);
     let (first, last) = (held.first()?, held.iter().max_by_key(|l| l.end)?);
-    let on = on_day(day, now.date());
+    let on = crate::pim::on_day(day, now.date());
     let to_come = held.iter().find(|l| l.start > now.time());
     Some(match (ask, to_come) {
+        ("until", _) if day != now.date() || now.time() >= last.end => "School is over for today, Sir.".to_string(),
+        ("until", _) if now.time() < first.start => format!("Today from {} to {}, Sir.", at(first.start), at(last.end)),
+        ("until", _) => {
+            let left = crate::reminders::spoken_duration((last.end - now.time()).num_seconds());
+            format!("{} more, Sir, until {}.", crate::pim::capitalise(&left), at(last.end))
+        }
+        ("who_next", l) => l.map(|l| match teacher(l) {
+            Some(teacher) => format!("{teacher}, Sir, for {} at {}.", with(l), at(l.start)),
+            None => format!("Your timetable names no teacher, Sir. It is {} at {}.", with(l), at(l.start)),
+        })?,
+        ("count", _) => format!("{} lesson{}, Sir, {on} from {} to {}.", held.len(), if held.len() == 1 { "" } else { "s" }, at(first.start), at(last.end)),
+        ("gap", _) => {
+            let gaps: Vec<String> = free_periods(lessons, day, now).into_iter().map(|(from, to)| format!("from {} to {}", at(from), at(to))).collect();
+            if gaps.is_empty() { format!("No free period {on}, Sir.") } else { format!("{} {}, Sir.", crate::pim::capitalise(&on), gaps.join(" and ")) }
+        }
         ("start", _) => format!("{} at {}, Sir, with {}.", crate::pim::capitalise(&on), at(first.start), with(first)),
         ("end", _) => format!("{} at {}, Sir, after {}.", crate::pim::capitalise(&on), at(last.end), last.display_subject()),
         ("now", next) => match (held.iter().find(|l| l.start <= now.time() && now.time() < l.end), next) {
@@ -112,6 +192,213 @@ fn hours_line(ask: &str, lessons: &[Lesson], day: NaiveDate, now: chrono::NaiveD
         ("next", l) => l.map(|l| format!("{} at {}, Sir.", with(l), at(l.start)))?,
         _ => format!("Yes, Sir, {on} from {} to {}.", at(first.start), at(last.end)),
     })
+}
+
+/// Exams whose subject is a short code get its name from the timetable.
+fn name_subjects(exams: &mut [Task], lessons: &[Lesson]) {
+    for t in exams.iter_mut().filter(|t| !t.subject.trim().is_empty()) {
+        if let Some(l) = lessons.iter().find(|l| l.subject.trim() == t.subject.trim()) {
+            t.subject = l.display_subject();
+        }
+    }
+}
+
+/// Whether an appointment is about that subject: "Music lesson", "Mathe-Nachhilfe".
+fn is_about(title: &str, subject: &str) -> bool {
+    title.to_lowercase().split(|c: char| !c.is_alphabetic()).any(|word| !word.is_empty() && exactly(word).as_deref() == Some(subject))
+}
+
+/// From when to when an exam is asked about, and how that is said.
+fn exam_days(asked: Option<&str>, today: NaiveDate) -> (NaiveDate, NaiveDate, String) {
+    match asked {
+        Some("this week") => (today, week_of(today, false) + Days::days(6), "this week".into()),
+        Some("next week") => (week_of(today, true), week_of(today, true) + Days::days(6), "next week".into()),
+        day => match day.and_then(|day| crate::pim::parse_day(day, today)) {
+            Some(day) => (day, day, crate::pim::on_day(day, today).trim_start_matches("on ").to_string()),
+            None => (today, today + Days::days(21), "the next three weeks".into()),
+        },
+    }
+}
+
+/// Who holds a lesson, as the timetable names them.
+fn teacher(l: &Lesson) -> Option<&str> {
+    l.teachers.iter().map(|t| t.trim()).find(|t| !t.is_empty())
+}
+
+/// When, where or with whom one subject is: its next lesson, or that of the day he names.
+fn about_one(ask: &str, wanted: &str, lessons: &[Lesson], asked: Option<NaiveDate>, now: chrono::NaiveDateTime) -> String {
+    let (name, on) = (crate::pim::english_subject(wanted).unwrap_or_else(|| wanted.to_string()), |day| crate::pim::on_day(day, now.date()));
+    let mut its: Vec<&Lesson> = lessons.iter().filter(|l| subject(&l.display_subject()).as_deref() == Some(wanted) && asked.is_none_or(|day| l.date == day)).collect();
+    its.sort_by_key(|l| (l.date, l.start));
+    let held = |l: &&&Lesson| l.status != LessonStatus::Cancelled && (asked.is_some() || l.date.and_time(l.end) > now);
+    let Some(l) = its.iter().find(held) else {
+        return match asked {
+            Some(day) if !its.is_empty() => format!("{name} is cancelled {}, Sir.", on(day)),
+            Some(day) => format!("No {name} {}, Sir.", on(day)),
+            None => format!("I see no {name} in the next two weeks, Sir."),
+        };
+    };
+    let at = format!("{} at {}", on(l.date), l.start.format("%-H:%M"));
+    let room = l.rooms.iter().map(|r| r.trim()).find(|r| !r.is_empty());
+    let there = room.map(|room| format!(" in room {room}")).unwrap_or_default();
+    match (ask, room, teacher(l)) {
+        ("have", ..) => format!("Yes, Sir, {at}{there}."),
+        ("where", Some(room), _) => format!("In room {room}, Sir, {at}."),
+        ("where", None, _) => format!("Your timetable names no room, Sir. {name} is {at}."),
+        ("who", _, Some(teacher)) => format!("{teacher}, Sir. {name} is {at}{there}."),
+        ("who", _, None) => format!("Your timetable names no teacher, Sir. {name} is {at}{there}."),
+        _ => format!("{}{there}, Sir.", crate::pim::capitalise(&at)),
+    }
+}
+
+/// When the school's holidays begin or end, or when the next day without school is.
+fn holidays_line(all: &[Holiday], ask: &str, which: Option<&str>, today: NaiveDate) -> String {
+    let day = |d: NaiveDate| d.format("%A %-d %B").to_string();
+    let away = |d: NaiveDate| match (d - today).num_days() {
+        ..=0 => "today".to_string(),
+        1 => "tomorrow".to_string(),
+        n @ 2..=20 => format!("in {n} days"),
+        n => format!("in {} weeks", (n + 3) / 7),
+    };
+    // (A single free day is no holidays.)
+    let meant = |h: &&Holiday| {
+        h.to >= today && (ask != "next" || h.from > today) && (ask == "off" || (h.to - h.from).num_days() >= 4) && which.is_none_or(|part| h.name.to_lowercase().contains(part))
+    };
+    let Some(h) = all.iter().filter(meant).min_by_key(|h| h.from) else { return "Your timetable names none yet, Sir.".to_string() };
+    let (name, back) = (crate::pim::capitalise(&holiday_name(&h.name)), school_after(h));
+    if h.from <= today {
+        format!("{name} last until {}, Sir. School starts again on {}, {}.", day(h.to), day(back), away(back))
+    } else if ask == "off" {
+        format!("{}, Sir, {}: {}.", day(h.from), away(h.from), holiday_name(&h.name))
+    } else if ask == "end" {
+        format!("{name} end on {}, Sir. They start on {}, {}.", day(h.to), day(h.from), away(h.from))
+    } else {
+        format!("{name} start on {}, Sir, {}.", day(h.from), away(h.from))
+    }
+}
+
+/// "Add maths homework for Monday, page 45", "we have physics homework by Friday, exercise 3", "wir
+/// haben in Mathe Seite 45 auf": what he notes for himself (`original`: as he said it).
+pub fn homework_command(s: &str, original: &str) -> Option<Value> {
+    static NOTE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:add|note(?: down)?|write down|put down|jot down|save|schreibe? auf|notiere?|trage? ein) (?:(?:my|the|some|a|new|that|meine|die|eine|neue) )*"));
+    static HAS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:i|we) (?:also )?(?:have|got|have got|ve got)|(?:ive|weve) got|ich habe?|wir haben) (?:(?:some|a|also|to do|noch|die|meine) )*"));
+    static SET: LazyLock<[Regex; 2]> = LazyLock::new(|| {
+        [r"^(?:wir haben|ich habe?) in (?P<s>\p{L}+) (?P<t>.+?) auf(?P<d>(?: (?:bis|für|zu|zum|am) .+)?)$", r"^in (?P<s>\p{L}+) (?:haben wir|habe? ich) (?P<t>.+?) auf(?P<d>(?: (?:bis|für|zu|zum|am) .+)?)$"].map(re)
+    });
+    static WORD: LazyLock<Regex> = LazyLock::new(|| re(r"homework|hausaufgaben?"));
+    static DUE: LazyLock<Regex> = LazyLock::new(|| {
+        const MONTH: &str = "(?:january|february|march|april|may|june|july|august|september|october|november|december|januar|februar|märz|mai|juni|juli|oktober|dezember)";
+        re(&format!(
+            r"(?:^| )(?:(?:is |are )?(?:due|fällig) )?(?:(?:for|by|until|till|on|bis|für|zu|zum|am) )*(?P<d>(?:next |this |nächsten |kommenden )?(?:(?:mon|tues|wednes|thurs|fri)day|(?:mon|diens|donners|frei)tag|mittwoch)|today|tomorrow|heute|morgen|übermorgen|(?:the )?day after tomorrow|next week|nächste woche|(?:the )?\d{{1,2}}(?:st|nd|rd|th|\.)?(?: of)? {MONTH}|{MONTH} (?:the )?\d{{1,2}}(?:st|nd|rd|th)?|the \d{{1,2}}(?:st|nd|rd|th))(?: |$)"
+        ))
+    });
+    // (What homework is made of; "I have maths homework but no time" is no entry.)
+    static TASK: LazyLock<Regex> = LazyLock::new(|| re(r"\d|\b(?:page|pages|exercises?|numbers?|worksheet|chapter|read|write|learn|essay|text|poem|vocabulary|seiten?|nummer|aufgaben?|blatt|arbeitsblatt|lesen|schreiben|lernen|aufsatz|gedicht|vokabeln)\b"));
+    let noted = NOTE.find(s);
+    let lead = noted.or_else(|| HAS.find(s)).map_or(0, |m| m.end());
+    let (subject, told) = if let Some(c) = SET.iter().find_map(|set| set.captures(s)) {
+        (exactly(&c["s"])?, format!("{}{}", &c["t"], &c["d"]))
+    } else {
+        let rest = &s[lead..];
+        let word = WORD.find(rest)?;
+        let (before, after) = (rest[..word.start()].trim_matches([' ', '-']), rest[word.end()..].trim());
+        if before.is_empty() {
+            let words: Vec<&str> = after.split(' ').skip_while(|w| matches!(*w, "in" | "for" | "from" | "für")).collect();
+            [2, 1].into_iter().filter(|n| words.len() >= *n).find_map(|n| Some((exactly(&words[..n].join(" "))?, words[n..].join(" "))))?
+        } else {
+            (exactly(before)?, after.to_string())
+        }
+    };
+    let due = DUE.captures(&told);
+    let text = due.as_ref().and_then(|c| c.get(0)).map_or(told.clone(), |m| format!("{} {}", &told[..m.start()], &told[m.end()..]));
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    // ("Ich habe Mathehausaufgaben für morgen gemacht": it is done.)
+    if lead > 0 && noted.is_none() && matches!(text.split(' ').next_back(), Some("gemacht" | "erledigt" | "fertig" | "done" | "finished")) {
+        return Some(json!({"action": "homework_done", "subject": subject}));
+    }
+    let (day, task) = (due.as_ref().map(|c| c["d"].to_string()), TASK.is_match(&text));
+    let tells = if noted.is_some() { day.is_some() || !text.is_empty() } else if lead > 0 { day.is_some() || task } else { day.is_some() && task };
+    if !tells || noted.is_none() && matches!(text.split(' ').next(), Some("is" | "are" | "was" | "but" | "and" | "ist" | "sind" | "aber" | "nichts")) {
+        return None;
+    }
+    Some(json!({"action": "homework_add", "subject": subject, "text": crate::ways::as_said(original, &text), "day": day}))
+}
+
+/// Whether `clause` says what the homework `told` before it is: "page 45" alone turns a page.
+pub fn same_homework(told: &str, clause: &str) -> bool {
+    static MORE: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"(?i)^(?:\d|(?:(?:on|the|auf|die|das|den) )*(?:pages?|exercises?|questions?|numbers?|tasks?|worksheets?|chapters?|seiten?|aufgaben?|nummer|arbeitsblatt|kapitel)\b|(?:read|write|learn) (?:(?:the|an?|about) )*(?:chapters?|pages?|text|book|essay|poem|summary|vocabulary)\b)")
+    });
+    let whole = format!("{told}, {clause}");
+    MORE.is_match(clause) && homework_command(&crate::intents::normalize_phrase(&whole), &whole).is_some_and(|args| args["action"] == "homework_add")
+}
+
+/// The homework he noted last (its key in the store), to be taken back.
+pub fn noted_last() -> Option<String> {
+    crate::kit::list(HOMEWORK_OWN).pop().map(|(key, ..)| key)
+}
+
+/// The one he deleted last: it can come back.
+static DROPPED: std::sync::Mutex<Option<(String, Value)>> = std::sync::Mutex::new(None);
+
+/// Deletes the homework of that key, else the last one noted.
+fn drop_homework(key: Option<&str>) -> String {
+    let gone = crate::kit::list(HOMEWORK_OWN).into_iter().rfind(|(is, ..)| key.is_none_or(|key| key == is));
+    let mut dropped = DROPPED.lock().unwrap_or_else(|e| e.into_inner());
+    *dropped = gone.map(|(key, kept, _)| {
+        crate::kit::remove(HOMEWORK_OWN, &key);
+        (key, kept)
+    });
+    match &*dropped {
+        Some((_, kept)) => format!("The {} homework is gone, Sir.", kept["subject"].as_str().unwrap_or("last")),
+        None => "I have noted no homework of yours, Sir.".into(),
+    }
+}
+
+/// Keeps it, and says so.
+fn note_homework(subject: &str, text: &str, day: NaiveDate, today: NaiveDate) -> Result<String, String> {
+    // (What is long over goes.)
+    for (key, kept, _) in crate::kit::list(HOMEWORK_OWN) {
+        if own_date(&kept).is_none_or(|date| date < today - Days::days(30)) {
+            crate::kit::remove(HOMEWORK_OWN, &key);
+        }
+    }
+    let name = crate::pim::english_subject(subject).unwrap_or_else(|| subject.to_string());
+    let text: String = text.trim().chars().take(200).collect();
+    crate::kit::put(HOMEWORK_OWN, &crate::kit::stamp(), &json!({"subject": name, "date": day.to_string(), "text": text}))?;
+    let on = crate::pim::on_day(day, today);
+    let line = format!("Noted, Sir: {name} for {}{}.", on.trim_start_matches("on "), if text.is_empty() { String::new() } else { format!(", {text}") });
+    Ok(say(&line, &line))
+}
+
+fn own_date(kept: &Value) -> Option<NaiveDate> {
+    kept["date"].as_str()?.parse().ok()
+}
+
+fn own_homework(from: NaiveDate, to: NaiveDate) -> Vec<Task> {
+    let task = |(key, kept, _): (String, Value, String)| {
+        let date = own_date(&kept).filter(|date| (from..=to).contains(date))?;
+        Some(Task { id: format!("own:{key}"), exam: false, date, start: None, subject: kept["subject"].as_str()?.to_string(), text: kept["text"].as_str().unwrap_or("").to_string() })
+    };
+    crate::kit::list(HOMEWORK_OWN).into_iter().filter_map(task).collect()
+}
+
+/// What of the day (or of one subject in it) is cancelled or held by someone else.
+fn changed_line(lessons: &[Lesson], wanted: Option<&str>, day: NaiveDate, today: NaiveDate) -> Option<String> {
+    let mut held: Vec<Lesson> = lessons.iter().filter(|l| l.date == day).cloned().collect();
+    held.sort_by_key(|l| l.start);
+    if held.is_empty() {
+        return None;
+    }
+    let on = crate::pim::on_day(day, today);
+    if let Some(wanted) = wanted {
+        held.retain(|l| subject(&l.display_subject()).as_deref() == Some(wanted));
+        let Some(first) = held.first() else { return Some(format!("You have no {} {on}, Sir.", crate::pim::english_subject(wanted).unwrap_or_else(|| wanted.to_string()))) };
+        if held.iter().all(|l| l.status == LessonStatus::Regular) {
+            return Some(format!("No, Sir. {} is on {on} at {}.", first.display_subject(), first.start.format("%-H:%M")));
+        }
+    }
+    Some(crate::briefing::school_lines(&held, &on, false).0)
 }
 
 /// An order about school days (packing, homework, the study plan): the tool's arguments.
@@ -141,16 +428,39 @@ pub fn school_command(s: &str) -> Option<Value> {
     if let Some((_, ask)) = HOURS.iter().find(|(asked, _)| asked.is_match(s)) {
         let day = crate::integration_router::day_phrase(s);
         // ("What lesson do I have tomorrow?" asks for that day's timetable.)
-        if matches!(*ask, "now" | "next") && day.as_deref().is_some_and(|day| day != "today") {
+        if matches!(*ask, "now" | "next" | "who_next" | "until") && day.as_deref().is_some_and(|day| day != "today") {
             return None;
         }
         return Some(json!({"action": "hours", "ask": ask, "day": day}));
+    }
+    let day = || crate::integration_router::day_phrase(s);
+    if CHANGED[0].is_match(s) {
+        return Some(json!({"action": "hours", "ask": "changed", "day": day()}));
+    }
+    if let Some(subject) = CHANGED[1].captures(s).and_then(|c| subject(&pick(&c, &["s", "s2", "s3"])?)) {
+        return Some(json!({"action": "hours", "ask": "changed", "day": day(), "subject": subject}));
+    }
+    if let Some((ask, subject)) = ABOUT_ONE.iter().find_map(|(ask, asked)| Some((ask, exactly(&asked.captures(s)?["s"])?))) {
+        return Some(json!({"action": "hours", "ask": ask, "day": day(), "subject": subject}));
+    }
+    if let Some((ask, _)) = HOLIDAYS.iter().find(|(_, asked)| asked.is_match(s)) {
+        // ("How many days until my holidays?": a countdown of his own comes first.)
+        let until = [" until ", " till ", " to ", " before "].iter().find_map(|word| s.split_once(word));
+        if until.is_some_and(|(_, what)| crate::countdowns::kept(what).is_some()) {
+            return None;
+        }
+        // ("How long until the holidays?", asked in the middle of some, is about those after them.)
+        let ask = if *ask == "start" && ["next ", "nächst", " until", " till", " bis"].iter().any(|w| s.contains(w)) { "next" } else { ask };
+        return Some(json!({"action": "holidays", "ask": ask, "which": holiday_meant(s)}));
+    }
+    if matches!(s, "delete the last homework" | "delete my last homework" | "remove the last homework" | "forget that homework" | "delete that homework" | "lösche die letzte hausaufgabe") {
+        return Some(json!({"action": "homework_drop"}));
     }
     STUDY.is_match(s).then(|| json!({"action": "study_plan"}))
 }
 
 pub fn school_only_looks(args: &Value) -> bool {
-    matches!(args["action"].as_str().unwrap_or(""), "tomorrow" | "homework" | "study_plan" | "week" | "hours")
+    matches!(args["action"].as_str().unwrap_or(""), "tomorrow" | "homework" | "study_plan" | "week" | "hours" | "holidays")
 }
 
 /// An order about his points: the tool's arguments.
@@ -174,6 +484,14 @@ pub fn grades_command(s: &str) -> Option<Value> {
 /// that is no subject ("I got 3 points in a row").
 fn subject(said: &str) -> Option<String> {
     crate::pim::subject_aliases(said.trim()).into_iter().next()
+}
+
+/// The same for a subject called by a name of its own, never found inside other words ("my music
+/// folder").
+fn exactly(said: &str) -> Option<String> {
+    let bare = |w: &str| w.replace([' ', '-'], "");
+    let said = bare(said);
+    crate::pim::SUBJECTS.iter().find(|group| group.iter().any(|w| bare(w) == said)).map(|group| group[0].to_string())
 }
 
 /// (points, times written) per subject, in the order first written.
@@ -479,6 +797,7 @@ async fn tasks_there(pim: &crate::pim::Pim, from: NaiveDate, to: NaiveDate) -> (
             (due >= from && due <= to).then(|| Task { id: format!("lms:{}", u.id), exam: false, date: due, start: None, subject: u.course, text: u.title })
         }));
     }
+    out.extend(own_homework(from, to));
     (out, why)
 }
 
@@ -504,14 +823,90 @@ pub async fn school(ctx: &crate::tools::ToolContext, args: &Value) -> Result<Str
             Ok(say(&line, &line))
         }
         "hours" if args["ask"] == "exam" => {
-            let exams = tasks(&ctx.pim, today, today + Days::days(21)).await?;
+            let (from, to, when) = exam_days(args["day"].as_str(), today);
+            let mut exams = tasks(&ctx.pim, from, to).await?;
+            // (Its subject is a short code, "M", whose name stands in the timetable.)
+            let lessons = ctx.pim.lessons(today, today + Days::days(14)).await.unwrap_or_default();
+            name_subjects(&mut exams, &lessons);
             // (One he sat this morning is behind him.)
             let past = |t: &Task| t.date == today && t.start.is_some_and(|at| at < chrono::Local::now().time());
-            let next = exams.iter().filter(|t| t.exam && !past(t)).min_by_key(|t| (t.date, t.start));
+            let asked = |t: &Task| args["subject"].as_str().is_none_or(|wanted| subject(&t.subject).as_deref() == Some(wanted));
+            let next = exams.iter().filter(|t| t.exam && !past(t) && asked(t)).min_by_key(|t| (t.date, t.start));
             let line = match next {
-                Some(t) => format!("{} {}{}, Sir.", if t.subject.is_empty() { "An exam" } else { &t.subject }, on_day(t.date, today), t.start.map(|at| format!(" at {}", at.format("%-H:%M"))).unwrap_or_default()),
-                None => "No exam is announced for the next three weeks, Sir.".to_string(),
+                Some(t) => format!("{} {}{}, Sir.", if t.subject.is_empty() { "An exam" } else { &t.subject }, crate::pim::on_day(t.date, today), t.start.map(|at| format!(" at {}", at.format("%-H:%M"))).unwrap_or_default()),
+                None => format!("No {}exam is announced for {when}, Sir.", args["subject"].as_str().and_then(crate::pim::english_subject).map(|name| name + " ").unwrap_or_default()),
             };
+            Ok(say(&line, &line))
+        }
+        "homework_add" => {
+            let subject = args["subject"].as_str().ok_or("Which subject, Sir?")?;
+            let said = args["day"].as_str().unwrap_or("");
+            let next_week = matches!(said, "next week" | "nächste woche");
+            let day = match crate::pim::parse_day(said, today).filter(|_| !next_week) {
+                Some(day) if matches!(said, "today" | "heute") => day,
+                // ("For Monday", on a Monday.)
+                Some(day) if day <= today => today + Days::days(7),
+                Some(day) => day,
+                // (By its next lesson, where the timetable knows one, else by the next school day.)
+                None => {
+                    let mut from = if next_week { week_of(today, true) } else { today + Days::days(1) };
+                    from = holiday_on(&ctx.pim.holidays().await, from).map_or(from, school_after);
+                    let lessons = ctx.pim.lessons(from, from + Days::days(13)).await.unwrap_or_default();
+                    let its = lessons.iter().filter(|l| l.status != LessonStatus::Cancelled && self::subject(&l.display_subject()).as_deref() == Some(subject));
+                    while matches!(from.weekday(), chrono::Weekday::Sat | chrono::Weekday::Sun) {
+                        from += Days::days(1);
+                    }
+                    its.map(|l| l.date).min().unwrap_or(from)
+                }
+            };
+            note_homework(subject, args["text"].as_str().unwrap_or(""), day, today)
+        }
+        "homework_drop" => {
+            let line = drop_homework(args["key"].as_str());
+            Ok(say(&line, &line))
+        }
+        "homework_back" => {
+            let (key, kept) = DROPPED.lock().unwrap_or_else(|e| e.into_inner()).take().ok_or("There is no homework to bring back, Sir.")?;
+            crate::kit::put(HOMEWORK_OWN, &key, &kept)?;
+            Ok(say("It is back.", "That homework is back, Sir."))
+        }
+        "homework_open" => {
+            let (key, ..) = crate::kit::list(HOMEWORK_DONE).pop().ok_or("There is no homework ticked off, Sir.")?;
+            crate::kit::remove(HOMEWORK_DONE, &key);
+            Ok(say("It is open again.", "That homework is open again, Sir."))
+        }
+        "holidays" => {
+            let all = ctx.pim.holidays().await;
+            if let Some(why) = ctx.pim.config().missing(crate::pim_config::WEBUNTIS).filter(|_| all.is_empty()) {
+                return Err(why);
+            }
+            let line = holidays_line(&all, args["ask"].as_str().unwrap_or("start"), args["which"].as_str(), today);
+            Ok(say(&line, &line))
+        }
+        "hours" if matches!(args["ask"].as_str(), Some("have" | "when" | "where" | "who")) => {
+            let (ask, subject) = (args["ask"].as_str().unwrap_or("when"), args["subject"].as_str().ok_or("Which subject, Sir?")?);
+            let asked = args["day"].as_str().and_then(|day| crate::pim::parse_day(day, today));
+            // (In the holidays: the first lesson after them.)
+            let first = holiday_on(&ctx.pim.holidays().await, today).map_or(today, school_after);
+            let (from, to) = asked.map_or((first, first + Days::days(14)), |day| (day, day));
+            let lessons = ctx.pim.lessons(from, to).await;
+            // (A music lesson of his own stands in his calendar.)
+            if !lessons.iter().flatten().any(|l| self::subject(&l.display_subject()).as_deref() == Some(subject)) {
+                let _ = ctx.pim.schedule(today, today + Days::days(14)).await;
+                let (now, last) = (chrono::Local::now().naive_local(), today + Days::days(if asked.is_some() { 14 } else { 30 }));
+                let its = |e: &crate::calendar_client::CalEvent| asked.is_none_or(|day| e.start.date() == day) && is_about(&e.title, subject);
+                if let Some(e) = ctx.pim.calendar().events_between(now, last.and_time(now.time())).into_iter().filter(|e| !e.all_day && e.start > now).find(its) {
+                    let place = if e.location.trim().is_empty() { String::new() } else { format!(", {}", e.location.trim()) };
+                    let line = format!("In your calendar, Sir: {} {} at {}{place}.", e.title, crate::pim::on_day(e.start.date(), today), e.start.format("%-H:%M"));
+                    return Ok(say(&line, &line));
+                }
+            }
+            let lessons = lessons?;
+            let free = match asked {
+                Some(day) => ctx.pim.no_school(day).await,
+                None => None,
+            };
+            let line = free.map_or_else(|| about_one(ask, subject, &lessons, asked, chrono::Local::now().naive_local()), |why| format!("No, Sir. {}", crate::pim::capitalise(&why)));
             Ok(say(&line, &line))
         }
         "hours" => {
@@ -524,26 +919,33 @@ pub async fn school(ctx: &crate::tools::ToolContext, args: &Value) -> Result<Str
                 lessons => lessons?,
             };
             // ("When does school start?" in the evening is about the next school day.)
-            if asked.is_none() && ask == "start" && !lessons.iter().any(|l| l.date == day && l.start > now.time()) {
+            if asked.is_none() && matches!(ask, "start" | "changed") && !lessons.iter().any(|l| l.date == day && l.start > now.time()) {
                 day += Days::days(1);
                 while matches!(day.weekday(), chrono::Weekday::Sat | chrono::Weekday::Sun) {
                     day += Days::days(1);
                 }
                 lessons = ctx.pim.lessons(day, day).await?;
             }
-            let line = match hours_line(ask, &lessons, day, now) {
+            // ("When is my next free period?" may be about tomorrow, or Monday.)
+            if asked.is_none() && ask == "gap" {
+                lessons = ctx.pim.lessons(today, today + Days::days(7)).await?;
+                day = (0..=7).map(|n| today + Days::days(n)).find(|day| !free_periods(&lessons, *day, now).is_empty()).unwrap_or(today);
+            }
+            let told = if ask == "changed" { changed_line(&lessons, args["subject"].as_str(), day, today) } else { hours_line(ask, &lessons, day, now) };
+            let line = match told {
                 Some(line) => line,
-                None if ask == "next" => {
+                None if matches!(ask, "next" | "who_next") => {
                     let _ = ctx.pim.schedule(today, today + Days::days(7)).await;
                     let next = ctx.pim.calendar().events_between(now, now + Days::days(7)).into_iter().find(|e| !e.all_day && e.start > now);
                     match next {
-                        Some(e) => format!("No more lessons today, Sir. In your calendar: {}, {} at {}.", e.title, on_day(e.start.date(), today), e.start.format("%-H:%M")),
+                        Some(e) => format!("No more lessons today, Sir. In your calendar: {}, {} at {}.", e.title, crate::pim::on_day(e.start.date(), today), e.start.format("%-H:%M")),
                         None => "Nothing more today, Sir.".to_string(),
                     }
                 }
                 None => match ctx.pim.no_school(day).await {
-                    Some(why) => format!("No, Sir. {why}"),
-                    None => format!("No school {}, Sir.", on_day(day, today)),
+                    Some(why) if ask == "any" => format!("No, Sir. {why}"),
+                    Some(why) => crate::pim::capitalise(&why),
+                    None => format!("No school {}, Sir.", crate::pim::on_day(day, today)),
                 },
             };
             Ok(say(&line, &line))
@@ -689,12 +1091,155 @@ mod tests {
             ("What lesson do I have right now?", json!({"action": "hours", "ask": "now", "day": null})),
             ("When is my next exam?", json!({"action": "hours", "ask": "exam", "day": null})),
             ("Wann ist meine nächste Klausur?", json!({"action": "hours", "ask": "exam", "day": null})),
+            ("Which lessons are cancelled?", json!({"action": "hours", "ask": "changed", "day": null})),
+            ("Is anything cancelled tomorrow?", json!({"action": "hours", "ask": "changed", "day": "tomorrow"})),
+            ("Do I have a substitute teacher tomorrow?", json!({"action": "hours", "ask": "changed", "day": "tomorrow"})),
+            ("What's cancelled today?", json!({"action": "hours", "ask": "changed", "day": "today"})),
+            ("Welche Stunden fallen morgen aus?", json!({"action": "hours", "ask": "changed", "day": "tomorrow"})),
+            ("Fällt morgen was aus?", json!({"action": "hours", "ask": "changed", "day": "tomorrow"})),
+            ("Is my math lesson cancelled?", json!({"action": "hours", "ask": "changed", "day": null, "subject": "mathematics"})),
+            ("Is maths off tomorrow?", json!({"action": "hours", "ask": "changed", "day": "tomorrow", "subject": "mathematics"})),
+            ("Is physics cancelled on Monday?", json!({"action": "hours", "ask": "changed", "day": "monday", "subject": "physics"})),
+            ("Fällt Mathe morgen aus?", json!({"action": "hours", "ask": "changed", "day": "tomorrow", "subject": "mathematics"})),
+            ("What do I have first tomorrow?", json!({"action": "hours", "ask": "start", "day": "tomorrow"})),
+            ("Was habe ich morgen in der ersten Stunde?", json!({"action": "hours", "ask": "start", "day": "tomorrow"})),
+            ("When does school start again?", json!({"action": "hours", "ask": "start", "day": null})),
+            ("What's my last lesson today?", json!({"action": "hours", "ask": "end", "day": "today"})),
+            ("How long do I still have school?", json!({"action": "hours", "ask": "until", "day": null})),
+            ("Wie lange habe ich noch Schule?", json!({"action": "hours", "ask": "until", "day": null})),
+            ("Where is my next lesson?", json!({"action": "hours", "ask": "next", "day": null})),
+            ("Which room do I have next?", json!({"action": "hours", "ask": "next", "day": null})),
+            ("Who do I have next?", json!({"action": "hours", "ask": "who_next", "day": null})),
+            ("Do I have PE tomorrow?", json!({"action": "hours", "ask": "have", "day": "tomorrow", "subject": "sports"})),
+            ("Hab ich morgen Sport?", json!({"action": "hours", "ask": "have", "day": "tomorrow", "subject": "sports"})),
+            ("When is my next maths lesson?", json!({"action": "hours", "ask": "when", "day": null, "subject": "mathematics"})),
+            ("When do I have computer science?", json!({"action": "hours", "ask": "when", "day": null, "subject": "computer science"})),
+            ("Wann habe ich wieder Mathe?", json!({"action": "hours", "ask": "when", "day": null, "subject": "mathematics"})),
+            ("What room is physics in on Monday?", json!({"action": "hours", "ask": "where", "day": "monday", "subject": "physics"})),
+            ("In welchem Raum habe ich Mathe?", json!({"action": "hours", "ask": "where", "day": null, "subject": "mathematics"})),
+            ("Who teaches maths?", json!({"action": "hours", "ask": "who", "day": null, "subject": "mathematics"})),
+            ("Who is my English teacher?", json!({"action": "hours", "ask": "who", "day": null, "subject": "english"})),
+            ("Wer ist mein Mathelehrer?", json!({"action": "hours", "ask": "who", "day": null, "subject": "mathematics"})),
+            ("When are the next holidays?", json!({"action": "holidays", "ask": "next", "which": null})),
+            ("When do the holidays start?", json!({"action": "holidays", "ask": "start", "which": null})),
+            ("How many days until the summer holidays?", json!({"action": "holidays", "ask": "next", "which": "sommer"})),
+            ("How long until Christmas break?", json!({"action": "holidays", "ask": "next", "which": "weihnacht"})),
+            ("Wann fangen die Sommerferien an?", json!({"action": "holidays", "ask": "start", "which": "sommer"})),
+            ("Wie lange noch bis zu den Ferien?", json!({"action": "holidays", "ask": "next", "which": null})),
+            ("When do the Christmas holidays end?", json!({"action": "holidays", "ask": "end", "which": "weihnacht"})),
+            ("Wie lange gehen die Ferien noch?", json!({"action": "holidays", "ask": "end", "which": null})),
+            ("When is my next day off?", json!({"action": "holidays", "ask": "off", "which": null})),
+            ("How many lessons do I have tomorrow?", json!({"action": "hours", "ask": "count", "day": "tomorrow"})),
+            ("Wie viele Stunden habe ich morgen Schule?", json!({"action": "hours", "ask": "count", "day": "tomorrow"})),
+            ("Do I have a free period today?", json!({"action": "hours", "ask": "gap", "day": "today"})),
+            ("Habe ich morgen eine Freistunde?", json!({"action": "hours", "ask": "gap", "day": "tomorrow"})),
+            ("Do I have a test this week?", json!({"action": "hours", "ask": "exam", "day": "this week"})),
+            ("Schreibe ich morgen eine Arbeit?", json!({"action": "hours", "ask": "exam", "day": "tomorrow"})),
+            ("When is the maths exam?", json!({"action": "hours", "ask": "exam", "day": null, "subject": "mathematics"})),
+            ("Do we have an English test tomorrow?", json!({"action": "hours", "ask": "exam", "day": "tomorrow", "subject": "english"})),
+            ("Wann schreiben wir die Mathearbeit?", json!({"action": "hours", "ask": "exam", "day": null, "subject": "mathematics"})),
+            ("Did I do all my homework?", json!({"action": "homework"})),
         ] {
             assert_eq!(school_command(&crate::intents::normalize_phrase(said)), Some(want.clone()), "{said}");
         }
-        for not in ["what do i need", "the homework of the dog", "for you i need nothing", "my week was long", "what a week", "i have to do my homework", "help me with my homework", "remind me to do my homework", "start homework mode"] {
+        for not in ["is the music off", "is the computer off", "is my music off now", "what do i need", "the homework of the dog", "for you i need nothing", "my week was long", "what a week", "i have to do my homework", "help me with my homework", "remind me to do my homework", "start homework mode"] {
             assert_eq!(school_command(&crate::intents::normalize_phrase(not)), None, "{not}");
         }
+    }
+
+    #[test]
+    fn homework_told_by_word_is_kept_with_its_day() {
+        let add = |subject: &str, text: &str, day: Option<&str>| Some(json!({"action": "homework_add", "subject": subject, "text": text, "day": day}));
+        for (said, want) in [
+            ("I have maths homework for Monday: page 45, exercise 3.", add("mathematics", "page 45, exercise 3", Some("monday"))),
+            ("add math homework page 45 for monday", add("mathematics", "page 45", Some("monday"))),
+            ("Add homework for physics by Friday, read chapter 4", add("physics", "read chapter 4", Some("friday"))),
+            ("Note my homework: maths page 45", add("mathematics", "page 45", None)),
+            ("We've got English homework for tomorrow, write a text about Berlin", add("english", "write a text about Berlin", Some("tomorrow"))),
+            ("I have maths homework for Monday", add("mathematics", "", Some("monday"))),
+            ("Wir haben in Mathe Seite 45 auf", add("mathematics", "Seite 45", None)),
+            ("Ich habe in Physik Aufgabe 3 bis Montag auf", add("physics", "Aufgabe 3", Some("montag"))),
+            ("Mathehausaufgaben für Montag, Seite 45", add("mathematics", "Seite 45", Some("montag"))),
+            ("I have maths homework for next week, page 45", add("mathematics", "page 45", Some("next week"))),
+            ("Add maths homework for today, page 45", add("mathematics", "page 45", Some("today"))),
+            ("I have physics homework due January 15th, exercise 3", add("physics", "exercise 3", Some("january 15th"))),
+            ("Add physics homework for the 15th of January", add("physics", "", Some("the 15th of january"))),
+            ("Mathehausaufgaben bis 15. Januar, Seite 45", add("mathematics", "Seite 45", Some("15. januar"))),
+            // (Those are done.)
+            ("Ich habe Mathehausaufgaben für morgen gemacht", Some(json!({"action": "homework_done", "subject": "mathematics"}))),
+            ("Ich habe die Mathehausaufgaben bis Montag schon erledigt", Some(json!({"action": "homework_done", "subject": "mathematics"}))),
+        ] {
+            assert_eq!(homework_command(&crate::intents::normalize_phrase(said), said), want, "{said}");
+        }
+        for not in ["I have to do my homework", "I have maths homework but no time", "write down my homework", "what's my maths homework for monday", "remind me to do my maths homework tomorrow", "In Mathe haben wir nichts auf", "I got homework in maths", "the homework is on page 45", "add milk to my shopping list", "I have a maths exam on Monday"] {
+            assert_eq!(homework_command(&crate::intents::normalize_phrase(not), not), None, "{not}");
+        }
+        assert_eq!(crate::phrasings::route("Write down my homework").map(|(tool, _)| tool).as_deref(), Some(crate::missing::TOOL), "no note of those words");
+        let _guard = crate::kit::test_lock();
+        // (A countdown of his own is not the school's.)
+        let until = "how many days until my holidays";
+        assert_eq!(school_command(until).map(|args| args["action"].clone()), Some(json!("holidays")));
+        crate::countdowns::run(&json!({"action": "set", "name": "holidays", "date": "2999-07-01", "mine": true})).unwrap();
+        assert_eq!(school_command(until), None);
+        crate::countdowns::run(&json!({"action": "delete", "name": "holidays"})).unwrap();
+        crate::kit::clear(HOMEWORK_OWN);
+        let line = note_homework("mathematics", "page 45", d(23), d(17)).unwrap();
+        assert!(line.starts_with("Noted, Sir: Mathematics for Monday"), "{line}");
+        assert!(line.contains(", page 45."), "{line}");
+        let own = own_homework(d(17), d(30));
+        assert_eq!((own.len(), own[0].subject.as_str(), own[0].date, own[0].exam), (1, "Mathematics", d(23), false));
+        assert_eq!(homework_of(&open_homework(&own, &[]), "mathematics").map(|t| t.id.clone()), Some(own[0].id.clone()), "ticked off as the school's own");
+        assert!(own_homework(d(24), d(30)).is_empty());
+        // Taken back by its key, and the one he deleted comes back.
+        let first = noted_last();
+        note_homework("physics", "exercise 3", d(24), d(17)).unwrap();
+        assert_eq!(drop_homework(first.as_deref()), "The Mathematics homework is gone, Sir.");
+        assert_eq!(own_homework(d(17), d(30)).iter().map(|t| t.subject.as_str()).collect::<Vec<_>>(), ["Physics"]);
+        let (key, kept) = DROPPED.lock().unwrap().take().unwrap();
+        crate::kit::put(HOMEWORK_OWN, &key, &kept).unwrap();
+        assert_eq!(own_homework(d(17), d(30)).len(), 2);
+        assert_eq!(drop_homework(Some("no such")), "I have noted no homework of yours, Sir.");
+        // (Long over: gone with the next one that is noted.)
+        note_homework("physics", "", d(17) + Days::days(60), d(17) + Days::days(59)).unwrap();
+        assert_eq!(crate::kit::list(HOMEWORK_OWN).len(), 1);
+        crate::kit::clear(HOMEWORK_OWN);
+    }
+
+    #[test]
+    fn a_subject_is_told_by_its_room_its_teacher_and_its_next_lesson() {
+        let lesson = |day: u32, start: NaiveTime, subject: &str, teacher: &str, status: LessonStatus| Lesson {
+            date: d(day), start, end: start + chrono::Duration::minutes(90), subject: subject.into(), subject_long: subject.into(), teachers: vec![teacher.into()], rooms: vec!["204".into()], original_rooms: Vec::new(), original_teachers: Vec::new(), status, note: String::new(),
+        };
+        use LessonStatus::{Cancelled, Regular};
+        let all = [lesson(17, t(8, 0), "Mathematik", "MUS", Regular), lesson(18, t(9, 50), "Mathematik", "MUS", Cancelled), lesson(19, t(9, 50), "Mathematik", "", Regular), lesson(17, t(9, 50), "Physik", "BSP", Regular)];
+        let told = |ask: &str, wanted: &str, day: Option<u32>, h: u32| about_one(ask, wanted, &all, day.map(d), d(17).and_time(t(h, 0)));
+        assert_eq!(told("have", "physics", Some(17), 7), "Yes, Sir, today at 9:50 in room 204.");
+        assert_eq!(told("have", "mathematics", Some(18), 7), "Mathematics is cancelled tomorrow, Sir.");
+        assert_eq!(told("have", "physics", Some(18), 7), "No Physics tomorrow, Sir.");
+        assert_eq!(told("where", "mathematics", None, 7), "In room 204, Sir, today at 8:00.");
+        assert_eq!(told("who", "mathematics", None, 7), "MUS, Sir. Mathematics is today at 8:00 in room 204.");
+        let next = told("when", "mathematics", None, 12);
+        assert!(next.starts_with("On Thursday") && next.ends_with("at 9:50 in room 204, Sir."), "today's is over and tomorrow's cancelled: {next}");
+        assert!(told("who", "mathematics", None, 12).starts_with("Your timetable names no teacher, Sir."));
+        assert_eq!(told("when", "latin", None, 7), "I see no Latin in the next two weeks, Sir.");
+    }
+
+    #[test]
+    fn the_holidays_are_told_with_their_days() {
+        let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let holiday = |name: &str, from, to| Holiday { name: name.into(), from, to };
+        let all = [
+            holiday("Weihnachtsferien", day(2026, 12, 21), day(2027, 1, 8)),
+            holiday("Beweglicher Ferientag", day(2027, 2, 5), day(2027, 2, 5)),
+            holiday("Osterferien", day(2027, 3, 30), day(2027, 4, 9)),
+        ];
+        let told = |ask: &str, which: Option<&str>, today| holidays_line(&all, ask, which, today);
+        assert_eq!(told("start", None, day(2026, 12, 14)), "The Christmas holidays start on Monday 21 December, Sir, in 7 days.");
+        assert_eq!(told("start", None, day(2026, 12, 26)), "The Christmas holidays last until Friday 8 January, Sir. School starts again on Monday 11 January, in 16 days.");
+        assert_eq!(told("next", None, day(2026, 12, 26)), "The Easter holidays start on Tuesday 30 March, Sir, in 13 weeks.");
+        assert_eq!(told("end", Some("oster"), day(2026, 12, 26)), "The Easter holidays end on Friday 9 April, Sir. They start on Tuesday 30 March, in 13 weeks.");
+        assert_eq!(told("off", None, day(2027, 2, 1)), "Friday 5 February, Sir, in 4 days: Beweglicher Ferientag.");
+        assert_eq!(told("start", Some("sommer"), day(2026, 12, 26)), "Your timetable names none yet, Sir.");
     }
 
     #[test]
@@ -715,6 +1260,30 @@ mod tests {
         assert_eq!(told("next", 17, 10, 0).as_deref(), Some("German in room 204 at 11:30, Sir."));
         assert_eq!(told("next", 17, 12, 0), None, "the calendar's turn");
         assert_eq!(told("now", 17, 14, 0).as_deref(), Some("No more lessons today, Sir."));
+        assert_eq!(told("until", 17, 10, 0).as_deref(), Some("3 hours more, Sir, until 13:00."));
+        assert_eq!(told("until", 17, 10, 45).as_deref(), Some("2 hours and 15 minutes more, Sir, until 13:00."));
+        assert_eq!(told("until", 17, 7, 0).as_deref(), Some("Today from 9:50 to 13:00, Sir."));
+        assert_eq!(told("until", 17, 13, 5).as_deref(), Some("School is over for today, Sir."));
+        assert_eq!(told("count", 17, 7, 0).as_deref(), Some("2 lessons, Sir, today from 9:50 to 13:00."));
+        assert_eq!(told("gap", 17, 7, 0).as_deref(), Some("No free period today, Sir."), "ten minutes are a break");
+        let holes = [lesson(18, t(8, 0), t(9, 30), "Physik", Regular), lesson(18, t(9, 50), t(11, 20), "Mathematik", Cancelled), lesson(18, t(11, 30), t(13, 0), "Deutsch", Regular), lesson(18, t(14, 0), t(15, 30), "Sport", Regular)];
+        assert_eq!(hours_line("gap", &holes, d(18), d(17).and_time(t(20, 0))).as_deref(), Some("Tomorrow from 9:30 to 11:30 and from 13:00 to 14:00, Sir."));
+        assert_eq!(hours_line("gap", &holes, d(18), d(18).and_time(t(12, 0))).as_deref(), Some("Today from 13:00 to 14:00, Sir."), "the first one is over");
+        // (Asked for the next one, he looks through the days to come.)
+        let free = |day: u32, now: (u32, u32)| free_periods(&holes, d(day), d(now.0).and_time(t(now.1, 0))).len();
+        assert_eq!([free(17, (17, 8)), free(18, (17, 8)), free(18, (18, 12)), free(18, (18, 20))], [0, 2, 1, 0]);
+        // WebUntis gives the subject of an exam as a code. The timetable knows its name.
+        let mut exams = [Task { id: "1".into(), exam: true, date: d(20), start: None, subject: "XM1".into(), text: String::new() }];
+        name_subjects(&mut exams, &[Lesson { subject: "XM1".into(), ..lesson(18, t(8, 0), t(9, 30), "Mathematik", Regular) }]);
+        assert_eq!(subject(&exams[0].subject).as_deref(), Some("mathematics"));
+        // A music lesson of his own stands in his calendar, not in the timetable.
+        assert!(is_about("Music lesson with Max", "music") && is_about("Mathe-Nachhilfe", "mathematics") && !is_about("Dentist", "music"));
+        assert_eq!(exam_days(Some("this week"), d(18)), (d(18), d(22), "this week".into()));
+        assert_eq!(exam_days(Some("next week"), d(18)), (d(23), d(29), "next week".into()));
+        assert_eq!(exam_days(Some("tomorrow"), d(18)), (d(19), d(19), "tomorrow".into()));
+        assert_eq!(exam_days(None, d(18)), (d(18), d(18) + Days::days(21), "the next three weeks".into()));
+        assert_eq!(told("who_next", 17, 10, 0).as_deref(), Some("Your timetable names no teacher, Sir. It is German in room 204 at 11:30."));
+        assert_eq!(told("who_next", 17, 12, 0), None);
     }
 
     #[test]

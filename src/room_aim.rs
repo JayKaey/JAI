@@ -156,6 +156,12 @@ impl Finger {
         stands
     }
 
+    /// Where the whole of his hand is held: as high as the middle of the palm, for an open hand's
+    /// fingers go up and one that points lies flat; across, at the first finger, as when it points.
+    pub fn whole(&self, hand: &Hand, size: Vec2, turn: Turn) -> Posture {
+        self.stands(pos2(hand.points[5].x, (hand.roots().y + hand.points[0].y) / 2.), size, turn)
+    }
+
     /// How far his finger is in the picture of `now` from where it counts, and how far on it goes
     /// until the pointer gets there, so many milliseconds later (centimetres).
     pub fn goes(&mut self, now: u64, late: f32) -> [Vec2; 2] {

@@ -76,6 +76,8 @@ pub const TOOLS: &[&str] = &[
     crate::states::TOOL,
     crate::missing::TOOL,
     crate::light_talk::TOOL,
+    crate::batteries::TOOL,
+    crate::printer_link::TOOL,
     crate::target_practice::TOOL,
     crate::light_pen::TOOL,
     crate::voice_memos::TOOL,
@@ -139,6 +141,7 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::frames::command(s).map(|a| (crate::frames::TOOL, a)))
         .or_else(|| crate::brain::before_the_sound(original))
         .or_else(|| crate::journal::command(s).map(|a| (crate::journal::TOOL, a)))
+        .or_else(|| crate::printer_link::command(s).map(|a| (crate::printer_link::TOOL, a)))
         .or_else(|| crate::printing::command(s, original).map(|a| (crate::printing::TOOL, a)))
         .or_else(|| crate::esp32::command(s, original).map(|a| (crate::esp32::TOOL, a)))
         .or_else(|| crate::smart_home::command(s).map(|a| (crate::smart_home::TOOL, a)))
@@ -170,7 +173,7 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::calc::equation_command(original).map(|a| ("equation", a)))
         .or_else(|| crate::commute_advisor::wear_command(s).map(|a| ("what_to_wear", a)))
         .or_else(|| crate::kit_school::grades_command(s).map(|a| ("grades", a)))
-        .or_else(|| crate::kit_school::school_command(s).map(|a| ("school_day", a)))
+        .or_else(|| crate::kit_school::school_command(s).or_else(|| crate::kit_school::homework_command(s, original)).map(|a| ("school_day", a)))
         // (A desktop setting by its words before the PC helper's orders: "turn on night light".)
         .or_else(|| crate::pc_settings::command(s).map(|a| (crate::pc_settings::TOOL, a)))
         .or_else(|| crate::kit_pc::command(s).map(|a| ("pc_helper", a)))
@@ -182,6 +185,8 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::kit_typing::dictation_command(s).map(|a| ("take_dictation", a)))
         .or_else(|| crate::kit_typing::snippet_command(s, original).map(|a| ("type_snippet", a)))
         .or_else(|| crate::kit_typing::keys_command(s).map(|a| ("press_keys", a)))
+        // ("Write down my homework": its subject first, no note that says "my homework".)
+        .or_else(|| crate::missing::command(s).filter(|a| a["tool"] == "school_day").map(|a| (crate::missing::TOOL, a)))
         .or_else(|| crate::kit_notes::notebook_command(s, original).map(|a| ("notebook", a)))
         // (Before the things he put away: "my brother's birthday is on the 20th of April".)
         .or_else(|| crate::kit_notes::birthday_command(original).map(|a| ("birthdays", a)))
@@ -213,6 +218,8 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         // (Putting an order off is not asked here: `later::order` reads the whole sentence,
         // before every other rule. These are the list and the orders that drop one.)
         .or_else(|| crate::later::command(s).map(|a| (crate::later::TOOL, a)))
+        // ("How much battery does my mouse have?", "does anything need charging?")
+        .or_else(|| crate::batteries::command(s).map(|a| (crate::batteries::TOOL, a)))
         // ("Is <any switch of his> on?")
         .or_else(|| crate::states::command(s).map(|a| (crate::states::TOOL, a)))
         // ("Tell me a joke", "a riddle", and the answer to it.)
@@ -310,6 +317,8 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::states::TOOL => crate::states::run(ctx, args).await,
         crate::missing::TOOL => crate::missing::run(args),
         crate::light_talk::TOOL => crate::light_talk::run(args),
+        crate::batteries::TOOL => crate::batteries::run(args).await,
+        crate::printer_link::TOOL => crate::printer_link::run(ctx, args).await,
         other => Err(format!("The kit has no tool called '{other}'.")),
     }
 }
@@ -339,12 +348,13 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == crate::finish_together::TOOL && action == "plan")
             || (name == crate::printing::TOOL && crate::printing::only_looks(action))
             || (name == crate::esp32::TOOL && crate::esp32::only_looks(action))
+            || (name == crate::printer_link::TOOL && crate::printer_link::only_looks(action))
             || (matches!(name, crate::smart_home::TOOL | crate::room_camera::TOOL) && action == "setup")
             || (name == crate::room_camera::TOOL && (matches!(action, "describe" | "recall" | "fingers" | "holding" | "look" | "people" | "history" | "gesture_list" | "hand") || action == "game" && args["score"] == true))
             || (name == crate::party_lyrics::TOOL && action == "export_status")
             || (name == crate::loans::TOOL && action == "history")
             || (name == crate::target_practice::TOOL && action == "best")
-            || matches!(name, crate::unit_price::TOOL | crate::docs::TOOL | crate::frames::TOOL | crate::missing::TOOL | crate::light_talk::TOOL)
+            || matches!(name, crate::unit_price::TOOL | crate::docs::TOOL | crate::frames::TOOL | crate::missing::TOOL | crate::light_talk::TOOL | crate::batteries::TOOL)
             // (An order that looks first how things stand is one all the same: `toggles`.)
             || (name == crate::states::TOOL && args["choose"].is_null())
             || (name == crate::chess::TOOL && matches!(action, "hint" | "turn" | "elo" | "review" | "stands" | "opening" | "puzzle" | "solution" | "puzzle_rating"))
@@ -371,7 +381,7 @@ pub fn stays_inside(name: &str, args: &Value) -> bool {
         || (name == crate::read_later::TOOL && matches!(action, "save" | "remove" | "clear"))
         || (name == "accounts" && action == "close")
         || name == "admin"
-        || (name == "school_day" && matches!(action, "teach_pack" | "homework_done")) || (matches!(name, "type_snippet" | "whenever_rule" | "desk_layout") && matches!(action, "save" | "add" | "delete" | "remove" | "insist"))
+        || (name == "school_day" && matches!(action, "teach_pack" | "homework_done" | "homework_open" | "homework_add" | "homework_drop" | "homework_back")) || (matches!(name, "type_snippet" | "whenever_rule" | "desk_layout") && matches!(action, "save" | "add" | "delete" | "remove" | "insist"))
 }
 
 /// Tools that press keys or type in the app in front, or answer aloud about who is in the

@@ -91,6 +91,28 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 /// Every change, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        date: "2026-12-27",
+        name: "Flick a window away, and nod to him",
+        entries: &[
+            new("Two fingers swipe, too", "Hold up two fingers and flick them aside: it does what the open hand does.", "hand_swipe"),
+            better_see("A swipe takes what your hand means", "The window your hand is held before, framed first. No pointing, wherever the pointer is.", "hand_swipe"),
+            fixed("“Activate my camera and show it to me”", "He only asked back. Now he starts watching and opens his window at once."),
+            new("“How's the print going?”", "Your ELEGOO printer tells him how far it is. He also holds it, or lets it go on.", "printer_link"),
+            new("“Tell me when the print is done”", "He looks every half minute, and also tells you when it stops halfway, out of filament.", "printer_link"),
+            new("“What room is maths in?”", "When a subject is, where and with whom, and whether you have it that day.", "school_hours"),
+            new("“How long until the holidays?”", "When they begin and end, and when school starts again, from your timetable.", "school_hours"),
+            new("“I have maths homework for Monday”", "He notes it beside what your school announces, and ticks it off in the same way.", "own_homework"),
+            new("Nod for yes, shake for no", "While he watches, your head answers what he asks. A nod never deletes, sends or shuts down.", "nods"),
+            new("“How much battery does my mouse have?”", "The mouse, the keyboard, a headset or a controller. “What needs charging?” asks for all.", "device_batteries"),
+            better("“Which lessons are cancelled?”", "He tells at once, from your timetable: for a day, or for one subject."),
+            better("“What can you do?”", "He opens the Feature Lab, where everything he can do has a button to try it."),
+            fixed("“How far is my 3D print?”", "He looked for it on the map and measured the way there."),
+            new("“Tell me when I slouch”", "He knows how high you hold your head at work, and says so when it has sunk for a while.", "posture"),
+            better("“Dim the lights”, “a bit brighter”", "At once, and from how bright the lamps are now. “More” goes on, “too dark” goes back."),
+            better("Less work beside your games", "A tiny ear listens for his name first. Much of what isn't for him is no longer written down."),
+        ],
+    },
+    Release {
         date: "2026-12-26",
         name: "A word is enough to put an order right",
         entries: &[
@@ -1848,8 +1870,8 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "school_hours",
         title: "When school starts, and what comes next",
-        what: "Your timetable from WebUntis, one question at a time: whether there is school on a day, from when to when, which lesson is on and in which room, what comes next and when the next exam is. Lessons that are cancelled do not count, so \"when does school start tomorrow?\" is the first one that takes place.",
-        say: &["Jay, do I have school tomorrow?", "Jay, when does school start on Monday?", "Jay, when is school over?", "Jay, what do I have next?", "Jay, when is my next exam?"],
+        what: "Your timetable from WebUntis, one question at a time: whether there is school on a day, from when to when, which lesson is on and in which room, what comes next and when the next exam is; when, where and with whom a subject is; and when the holidays are. Lessons that are cancelled do not count, so \"when does school start tomorrow?\" is the first one that takes place.",
+        say: &["Jay, do I have school tomorrow?", "Jay, when is school over?", "Jay, what do I have next?", "Jay, when is my next exam?", "Jay, do I have sport tomorrow?", "Jay, what room is maths in?", "Jay, how long until the holidays?"],
         know: "It needs your WebUntis sign-in. In the evening \"when does school start?\" means the next day. After the last lesson \"what do I have next?\" tells the next entry of your calendar.",
     },
     Explanation {
@@ -1973,10 +1995,10 @@ pub const EXPLANATIONS: &[Explanation] = &[
     },
     Explanation {
         id: "hand_swipe",
-        title: "A swipe of your open hand",
-        what: "While your hand steers, hold it open and still for a moment, then swing it to the left or right: the window you point at flies to the next screen on that side. Where there is none it goes out of sight. Swing back, and it is where it was. Up or down turns the page, the way your hand goes, as on a phone.",
+        title: "A swipe of your hand",
+        what: "While your hand steers, hold it open before a window, or two fingers of it, and a frame closes round the window. Flick it to the left or right: the window flies to the next screen on that side. Where there is none it goes out of sight. Flick back, and it is where it was. The open hand up or down turns the page, as on a phone.",
         say: &["Jay, turn on gestures.", "Jay, edit my gestures.", "Jay, when I swipe left, move the window aside."],
-        know: "A flick of the wrist is enough: he goes by your fingertips. The way back counts for nothing. If you have changed your list of gestures before, the four swipes are added to it once, but for one that means something already. On the page of the gestures you can change them or take them out.",
+        know: "A flick of the wrist is enough: he goes by your fingertips. Two fingers need a little more swing, for they also scroll. The way back counts for nothing. The mouse pointer has no say in it, once he was shown your screens (Jay, calibrate my hand). If you have changed your list of gestures before, the swipes are added to it once, but for one that means something already. On the page of the gestures you can change them or take them out.",
     },
     Explanation {
         id: "hand_windows",
@@ -2147,9 +2169,44 @@ pub const EXPLANATIONS: &[Explanation] = &[
         know: "One webcam he finds himself. A Tapo needs a camera account made in its app and a trusted network. First use downloads about 98 MB of models. Pictures stay in the memory of this PC: none is kept or sent. Beside a game he looks about once a second.",
     },
     Explanation {
+        id: "nods",
+        title: "Answering with your head",
+        what: "For twenty seconds after J.A.I. has asked you something he watches your face more closely: nod twice for yes, shake your head for no. He goes by how your nose moves against your eyes and mouth, so a look at the keys or a rocking chair is no answer.",
+        say: &["Jay, start watching.", "Jay, stop watching."],
+        know: "He must be watching and see your face. It works beside a game too, where your hands have no say. A nod says yes to nothing that can't be taken back, such as deleting or sending: there he wants your thumb or your word, and for the PC's power always your word. The gestures' page has a switch for it.",
+    },
+    Explanation {
+        id: "printer_link",
+        title: "Your 3D printer on the network",
+        what: "He asks your ELEGOO Centauri how far a print is: how much is done, how long it still takes, the layer, and how hot the nozzle and the bed are. He can pause a print, let it go on, or stop it, and tell you when it is done or stands still.",
+        say: &["Jay, how's the print going?", "Jay, how long until the print is done?", "Jay, tell me when the print is done.", "Jay, pause the print.", "Jay, when the print is done, turn off the desk lamp."],
+        know: "It is made for the Centauri Carbon 2 and the Centauri 2, by what others found out about them; not every version of the printer's own program has been tried. The printer must be in LAN mode, which you switch on in its network settings. If it shows an access code there, type it in the integrations hub, under 3D printer. He never starts a print, and nothing leaves your home network.",
+    },
+    Explanation {
+        id: "own_homework",
+        title: "Homework by word",
+        what: "Tell him what you have to do and for when, and he keeps it. It stands with the homework from WebUntis and itslearning, in the week ahead as well, until you say that it is done. Without a day he takes the subject's next lesson.",
+        say: &["Jay, I have maths homework for Monday, page 45.", "Jay, add physics homework by Friday, read chapter 4.", "Jay, what homework is left?", "Jay, maths homework done."],
+        know: "It stays on this PC; nothing of it goes to your school. What is a month past its day is forgotten.",
+    },
+    Explanation {
+        id: "device_batteries",
+        title: "Batteries of your devices",
+        what: "He tells how much charge is left in your wireless mouse, keyboard, headset or controller, and names the one that wants its cable.",
+        say: &["Jay, how much battery does my mouse have?", "Jay, is my keyboard charged?", "Jay, what needs charging?"],
+        know: "A device must tell the PC its charge. On Linux most wireless mice, keyboards and controllers do, and Bluetooth headsets. On Windows he reads it from Bluetooth devices only. A device that says nothing is named as such.",
+    },
+    Explanation {
+        id: "posture",
+        title: "Your posture",
+        what: "While he watches with the camera he picks up how high you hold your head when you work. When you let yourself sink by some six centimetres for 20 seconds, he says so, and then leaves you alone for five minutes.",
+        say: &["Jay, tell me when I slouch.", "Jay, am I slouching?", "Jay, I'm sitting up straight.", "Jay, whenever I slouch, dim the desk lamp.", "Jay, stop watching my posture."],
+        know: "He must be watching. There is nothing to teach: he follows you up within seconds and down over half an hour. If he has it wrong, tell him that you're sitting up straight, and he goes by that. It compares, and it is no medical advice.",
+    },
+    Explanation {
         id: "camera_triggers",
         title: "Camera triggers for protocols",
-        what: "Choose Camera under Starts when in a protocol: you stand up, sit down, leave, return, take your headset off or put it on, someone else comes in, or you hold up a sign with your hand. Combine it with other conditions and several steps.",
+        what: "Choose Camera under Starts when in a protocol: you stand up, sit down, slouch, leave, return, take your headset off or put it on, someone else comes in, or you hold up a sign with your hand. Combine it with other conditions and several steps.",
         say: &["Jay, start watching.", "Jay, lock the PC when I leave the room.", "Jay, whenever I take my headset off, pause the music.", "Jay, when I stand up, turn on the desk lamp.", "Jay, whenever I leave the room with my headset off, turn off the desk lamp."],
         know: "He must be watching. One webcam at your desk is enough and nothing has to be taught. He is sure that you left after two to seven seconds. A bad angle, poor light or something in the way can fool him, so use these triggers for low-risk tasks only.",
     },
@@ -2157,7 +2214,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
         id: "smart_home",
         title: "Smart home",
         what: "Find a Shelly on Wi-Fi or enter its address. Connect WLED directly, or use a local Home Assistant hub for sensors, lights, switches, fans, blinds, thermostats and scenes. Read devices, select what to control, give each a spoken name and save.",
-        say: &["Jay, open smart home.", "Jay, list my smart home devices.", "Jay, turn on the desk lamp.", "Jay, turn off all the lights.", "Jay, mach das Licht an."],
+        say: &["Jay, open smart home.", "Jay, list my smart home devices.", "Jay, turn on the desk lamp.", "Jay, dim the lights.", "Jay, turn off all the lights.", "Jay, mach das Licht an."],
         know: "Connections are local. Enter passwords and access tokens in the setup window. Select only devices safe for voice control. Include a relay in all lights only if it controls a lamp. A Shelly 1 Mini Gen3 switches power on or off.",
     },
     Explanation {

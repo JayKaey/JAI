@@ -685,6 +685,19 @@ impl Engine {
         Ok(true)
     }
 
+    /// His face alone and close up, where it is known to be: how high it is and its points, a few
+    /// thousandths of its height sure. None: it is not there any more.
+    pub(super) fn face(&mut self, image: &ColorImage, person: &mut Person) -> ort::Result<Option<(f32, [Pos2; 7])>> {
+        let whole = Rect::from_min_size(Pos2::ZERO, vec2(image.width() as f32, image.height() as f32));
+        let Some(known) = person.face else { return Ok(None) };
+        // (Never cut at the picture's edge: a face near the camera would come out larger than the net knows.)
+        let near = Rect::from_center_size(known.center(), Vec2::splat(known.height() * 2.4));
+        let away = |face: &Proposal| face.rect.center().distance(known.center());
+        let Some(face) = faces(&mut self.faces, image, near)?.into_iter().min_by(|a, b| away(a).total_cmp(&away(b))).filter(|face| away(face) < known.height() * 0.8) else { return Ok(None) };
+        (person.face, person.eyes) = (Some(face.rect.intersect(whole)), Eyes::of(&face.points[..5]));
+        Ok(Some((face.rect.height(), face.points)))
+    }
+
     pub(super) fn look(&mut self, image: &ColorImage, want: Want, found: &mut Found) -> ort::Result<Look> {
         let size = vec2(image.width() as f32, image.height() as f32);
         let bounds = Rect::from_min_size(Pos2::ZERO, size);

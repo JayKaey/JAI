@@ -138,6 +138,10 @@ pub fn clauses(text: &str) -> Vec<(String, bool)> {
             carried |= staged;
             continue;
         }
+        if let Some((last, _)) = out.last_mut().filter(|(last, _)| crate::kit_school::same_homework(last, &clause)) {
+            *last = format!("{last}, {clause}");
+            continue;
+        }
         out.push((clause, (staged || carried) && !out.is_empty()));
         carried = false;
     }
@@ -517,6 +521,14 @@ mod tests {
             assert!(plan(said, &idle()).is_none(), "{said}: one order");
             assert_eq!(resolve_one(said, &idle()), Some(("configure_interface".to_string(), json!({"hud_palette": "mono"}))), "{said}");
         }
+        // What homework is made of belongs to it ("page 45" alone turned a page, 2026-12-27).
+        for said in ["I have maths homework for Monday, page 45", "Add physics homework by Friday, read chapter 4", "Mathehausaufgaben für Montag, Seite 45 und Aufgabe 3", "Note my maths homework, page 45, exercise 3 and 4"] {
+            assert_eq!(clauses(said).len(), 1, "{said}: {:?}", clauses(said));
+        }
+        let homework = clauses("I have maths homework for Monday, page 45, and set a timer for ten minutes");
+        assert_eq!(homework.iter().map(|(clause, _)| clause.as_str()).collect::<Vec<_>>(), ["I have maths homework for Monday, page 45", "set a timer for ten minutes"]);
+        assert_eq!(clauses("I have maths homework for Monday, read my notifications").len(), 2);
+        assert_eq!(clauses("Open the image viewer, page 3").len(), 2);
         let list = clauses("Open the mixer and switch to the black and white theme and then close it");
         assert_eq!(list, vec![("Open the mixer".to_string(), false), ("switch to the black and white theme".to_string(), false), ("close it".to_string(), true)]);
     }

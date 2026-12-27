@@ -469,6 +469,12 @@ fn hours_asked(said: &str) -> Option<(String, String, String)> {
 /// "do I have anything planned on Friday?", "am I free on Saturday at four?", "when is my next
 /// meeting?".
 fn his_day(text: &str) -> Option<Value> {
+    // (Lessons and exams: `kit_school::HOURS`.)
+    let lower = text.to_lowercase();
+    let exam = [" exam", " test", "klausur", "arbeit"].iter().any(|word| lower.contains(word));
+    if lower.contains("have first") || exam && crate::kit_school::school_command(&crate::intents::normalize_phrase(text)).is_some_and(|args| args["ask"] == "exam") {
+        return None;
+    }
     // (Only words of time may stand behind it: "anything on my shopping list today" is another matter.)
     const WHEN: &str = r"(?P<when>(?: (?:for|on|in|at|the|this|next|coming|upcoming|later|now|else|again|rest|of|my|day|days|today|tonight|tomorrow|after|morning|afternoon|evening|night|noon|weeks?|weekend|month|a\.?m|p\.?m|oclock|\w+day|january|february|march|april|may|june|july|august|september|october|november|december|januar|februar|märz|mai|juni|juli|oktober|dezember|\d{1,2}(?:st|nd|rd|th|\.)?|\d{1,2}[:.]\d{2}|heute|morgen|früh|abend|nachmittag|vormittag|wochenende|woche|am|um|uhr|diese[ns]?|nächste[ns]?|für|den|der|\w+tag|mittwoch))*)";
     static ASKED: std::sync::LazyLock<Vec<(crate::pattern::Regex, &str)>> = std::sync::LazyLock::new(|| {
@@ -564,6 +570,10 @@ fn one_of_his(text: &str) -> Option<Value> {
     let about = c.name("about").or_else(|| c.name("engaged")).map_or("", |m| m.as_str()).trim();
     // ("When is the next event": the next one of all.)
     if matches!(about, "next" | "nächste" | "nächster" | "nächsten" | "first" | "last") || about.split(' ').any(|w| matches!(w, "s" | "school" | "exam" | "test")) {
+        return None;
+    }
+    // (A lesson stands in the timetable, not in his calendar.)
+    if crate::kit_school::school_command(&crate::intents::normalize_phrase(text)).is_some() {
         return None;
     }
     let about = if with { format!("{about} {}", rest.get(1)?).trim().to_string() } else { about.to_string() };
@@ -1109,7 +1119,7 @@ mod tests {
             assert_eq!(between(said), Some([day, ask, from, to].map(str::to_string)), "{said}");
         }
         for other in [
-            "What's on tonight?", "What's happening today?", "what's on my screen", "do I have time", "what do I have in my pocket", "am I free to go", "what's my day been like", "do I have anything on my shopping list today", "is there anything on Netflix tonight",
+            "Do I have a test this week?", "What's on tonight?", "What's happening today?", "what's on my screen", "do I have time", "what do I have in my pocket", "am I free to go", "what's my day been like", "do I have anything on my shopping list today", "is there anything on Netflix tonight",
             "every day at 7:30 open my calendar", "clear my calendar", "what are you doing tomorrow", "what's the plan", "do I have school tomorrow", "what's planned", "my schedule is a mess", "what have I got in my hand", "do I have new messages", "what's next", "how's my day",
         ] {
             assert_eq!(asked(other), None, "{other}");

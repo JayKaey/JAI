@@ -361,7 +361,7 @@ static WAITING: Mutex<Option<Waiting>> = Mutex::new(None);
 /// Sir may mean another one, and the window's keys or "how far are you?" are left.
 static ASKED: Mutex<Option<Instant>> = Mutex::new(None);
 
-fn asked_lately() -> bool {
+pub(crate) fn asked_lately() -> bool {
     lock(&WAITING).is_some() && lock(&ASKED).is_some_and(|at| at.elapsed() < Duration::from_secs(180))
 }
 

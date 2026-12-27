@@ -1490,6 +1490,21 @@ and keep clear of moving and hot parts.
 clearances in the slicer. A bounding box can overestimate the footprint of an irregular part.
 The desk reads estimates only. It never runs G-code or sends a print.
 
+**The printer on your network** (`printer_link.rs`). "How's the print going?", "how long until the
+print is done?", "what layer is it on?" and "how hot is the nozzle?" ("wie weit ist der Druck?") ask
+the printer itself. "Pause the print" and "resume the print" do so at once, "stop the print" asks
+first. "Tell me when the print is done" looks every half minute, and also tells you when it stands
+still halfway, out of filament say; "when the print is done, turn off the desk lamp" waits for it
+with an order. He never starts a print.
+
+This is made for ELEGOO's second generation (the Centauri Carbon 2, and the Centauri 2 so far as it
+speaks the same), after what the
+[elegoo-homeassistant](https://github.com/danielcherubini/elegoo-homeassistant) project found out: a
+call on UDP port 52700 finds the printer, and it runs an MQTT broker of its own on port 1883. The
+printer has to be in LAN mode, which its own network settings switch on. Where it shows an access
+code there, type that in the integrations hub under 3D printer; it is kept in the vault. Nothing
+leaves the home network.
+
 ## ESP32 workbench
 
 1. "Detect my ESP32" or "Open the ESP32 workbench". With one positively identified board,
@@ -1886,7 +1901,9 @@ him once more after the first start (or after moving him). Music and media keys 
 power and sleep over logind, the lock to KDE's own lock screen, and his tray icon is a
 StatusNotifierItem. Other desktops get what works without KDE (`wmctrl` and `xdotool` on X11,
 `hyprctl` on Hyprland, `xprintidle` for the idle time). The Wi-Fi, Bluetooth and airplane mode
-switch through `rfkill` (util-linux, which every Arch has), dark or light through
+switch through `rfkill` (util-linux, which every Arch has), the charge of a wireless mouse,
+keyboard, headset or controller ("how much battery does my mouse have?", "does anything need
+charging?") from the kernel and, where it runs, from BlueZ, dark or light through
 `plasma-apply-colorscheme` (Breeze), and the power plans through `powerprofilesctl`:
 power-profiles-daemon, which Plasma's battery applet uses too. It is not in the list above, as it
 cannot stand beside TLP; without it he says so.
@@ -2120,14 +2137,18 @@ window. Keep device ports inside your network.
 Try “Jay, list my smart home devices”, “Jay, turn on the desk lamp”, “Jay, is the desk lamp on?”,
 “Jay, mach das Licht an” or “Jay, schalte das Licht im Wohnzimmer aus”. With compatible devices,
 try “Dim the desk lamp to 40 percent”, “Make the desk lamp red”, “Close the bedroom blinds” or
-“Set the hall thermostat to 21 degrees”. For a custom name use “Smart home turn off Aurora”.
+“Set the hall thermostat to 21 degrees”. “Dim the lights”, “make the lamp a bit brighter” and “turn
+the kitchen lights down” go from how bright each lamp is now, by 30 percent, 15 for a bit and 50 for
+a lot, and never quite out. “A bit more” and “too dark” go on from there. For a custom name use
+“Smart home turn off Aurora”.
 “All lights” includes only the selected lights and marked relays. A generic name needs one
 unambiguous match. If an address changes, read the device at its new address and save it again.
 
 ## Room camera
 
 He watches through a USB webcam, a Tapo camera or both, for as long as you like and with no
-window open. Say **“Jay, start watching”** once (or “watch me”, “beobachte mich”): from then on he
+window open (“activate my room camera and show it to me” opens it as well). Say **“Jay, start
+watching”** once (or “watch me”, “beobachte mich”): from then on he
 sees you whenever he runs, also after a restart. **“Jay, stop watching me”** ends it for good, as
 do “don't observe me anymore”, “give me some privacy”, “beobachte mich nicht mehr” and the Stop
 watching button. The camera's own light shows whether it is on, and so does **ROOM WATCH ON** in
@@ -2179,6 +2200,9 @@ learnt from them, no picture.
 | “What am I doing?”, “What am I wearing?”, “How do I look?” | He looks at you and says so in a sentence. |
 | “What colour is my shirt?”, “Is my door open?”, “What's behind me?” | Any question about the picture. |
 | “Am I alone?”, “Can you see me?”, “Am I wearing my headset?” | Who is there, and how he sees you. |
+| “Tell me when I slouch”, “Watch my posture”, “Remind me to sit up straight” | He says so once your head has been too low for 20 seconds, and then leaves you alone for five minutes. |
+| “Am I slouching?”, “How's my posture?” | Slouching or upright, as he sees you now. |
+| “I'm sitting up straight” | From then on he goes by how you sit at that moment. |
 | “Do you see my hand?”, “Why don't my gestures work?” | How well he sees it, how it went when it last steered, or what stands in the way. |
 | “What can you see?” | The people and the things in view. |
 | “Take a photo of me”, “Take a selfie in ten seconds” | You see yourself as in a mirror while he counts down, three seconds if you name none. He keeps the clearest of six pictures in Pictures/JAI and shows it. “Another one” takes the next. |
@@ -2225,7 +2249,7 @@ edge of the screen shows your hand as he reads it. Then:
 | Two fingers up, moving | Scrolls: above where you began up, below it down. |
 | Three fingers up, moving | Volume, up or down. |
 | Closing the open hand | Pauses or plays. |
-| Swinging the open hand to the left or right | The window you point at flies out of the way, to the next screen on that side. Where there is none it goes out of sight. Swing back, and it is where it was. |
+| Swinging the open hand, or two fingers, to the left or right | The window [your hand is held before](#swiping-a-window-out-of-the-way) flies to the next screen on that side. Where there is none it goes out of sight. Swing back, and it is where it was. |
 | Swinging the open hand up or down | The page goes on by about a screenful, the way your hand goes, as on a phone. |
 | Taking your hands down | Lets go after two and a half seconds. So does eight seconds of doing nothing. |
 
@@ -2233,13 +2257,21 @@ Without taking hold first, the open hand silences him while he speaks, and a thu
 answers a question of his. Every other sign that no resting hand makes works without it too: the
 peace sign, three or four fingers, the little finger, the OK sign, the horns and a phone hand.
 
+Your head answers him as well. For twenty seconds after he has asked you something he looks at your
+face twenty times a second: nod twice for yes, shake it for no. He goes by how your nose moves
+against your eyes and mouth, to and fro at the pace of a nod, so a look at the keys, a turn to the
+other screen or a rocking chair is no answer. It works beside a game too, where your hands have no
+say. A nod says yes to nothing that can't be taken back, such as deleting or sending: there he wants
+your thumb or your word, and for the PC's power always your word. **Nod for yes, shake for no** under
+your gestures switches it off.
+
 While a hand steers he reads it in every picture the webcam sends, whatever else he looks at
 meanwhile: a second hand, your face, the room. A hand he loses he looks for at once, first where it
 was and about your head, then to both sides. He weighs a few pictures before he acts, so one bad
 picture does nothing, and a clear sign counts within a tenth of a second. As your fingers close the
 pointer goes back to where it stood just before, so you get what you pointed at. Your thumb may
 stand off while you point, or lie beside the finger: the nearer it rests, the longer he looks before
-he takes it for a pinch. A swipe begins with an open hand that stands still for a moment, and a flick
+he takes it for a pinch. A swipe begins with a hand that stands still for a moment, and a flick
 of the wrist is enough, for he goes by your fingertips. The way back counts for nothing. The hand
 that works steers: one that lies on the desk in the picture has
 no say, and after three seconds of rest it is no second pinching hand either. Your hand may be close to
@@ -2280,6 +2312,21 @@ where it will stand once you open your fingers:
 
 If he guessed wrong, take the window again right away: this time it stays exactly where you put it. “Guess where
 a window goes” on the page of the gestures switches this off.
+
+### Swiping a window out of the way
+
+Hold your open hand up before a window, or two fingers of it, and the same brackets close round the
+window. They stay as long as your hand does. Move your hand over to another one, and they go along.
+Then flick it aside. Where your mouse pointer stands makes no difference, and you need not point at
+anything first: he goes by the middle of your palm, on the same map of your screens as when you
+point ([show him your screens once](#where-your-finger-points); before that the pointer's window is
+meant). A hand that swings out a little first still means the window it stood before.
+
+Flick back within five seconds, and the window comes back to where it was. Later the flick takes
+whatever stands there by then, and brings the other one back once nothing does. Two fingers need a
+little more swing than the open hand, for they also scroll; what they do in the first second after a
+swipe scrolls nothing. The page your hand turns, and what two fingers scroll, is that of the framed
+window too: the pointer goes into it by itself.
 
 ### What you are about to click
 
@@ -2395,8 +2442,8 @@ as the hands that make it, beside what it does.
 
 What you change counts at once. **Undo** takes it back step by step, and **Put the originals back**
 restores the list above. The sign that takes hold of the PC and the speed of the pointer are at the
-bottom of the page. A list you changed before there were swipes gets those four once, but for one
-that means something already.
+bottom of the page. A list you changed before there were swipes gets them once, but for one that
+means something already.
 
 By voice: “When I make a fist, open Spotify”, “take a screenshot when I swipe up”, “when I make a
 fist and then open my hand, lock the PC” or “wenn ich mit zwei Fingern nach links wische, nächstes
@@ -2424,8 +2471,8 @@ files, and deleting them undoes it: `/etc/modprobe.d/jai-camera.conf` and
 
 ### Camera protocols
 
-In the protocol window choose **Camera** under **Starts when**: you stand up, sit down, take your
-headset off or put it on, leave (with the headset on or off), return, someone else comes in, or
+In the protocol window choose **Camera** under **Starts when**: you stand up, sit down, slouch, take
+your headset off or put it on, leave (with the headset on or off), return, someone else comes in, or
 you hold up a sign with your hand. Under **Only if**, combine posture or headset state with other
 conditions. Add orders under **Then I do**. You can also say a rule in one sentence.
 
@@ -2436,6 +2483,7 @@ conditions. Add orders under **Then I do**. You can also say a rule in one sente
 - “Pause the music when I leave the room.”
 - “Lock the PC when I leave the room.”
 - “Tell me when someone comes into my room.”
+- “Whenever I slouch, dim the desk lamp.”
 
 They run while he is watching. One webcam at your desk is enough, and nothing has to be taught: he
 knows how high your shoulders are while you type, and higher is standing. The first looks only
@@ -2443,7 +2491,10 @@ tell him how things are. A change must last over several looks. You have left on
 every view for two seconds after you stood up or walked out at the side, or for seven after you
 vanished from the middle of the picture, because then you may just be bending down; keys you press
 meanwhile say that you are there. A lost picture, the dark or a turning camera say nothing. A face
-that has not moved at all within a minute is a photo or a figure to him, and nobody. Light, angle and
+that has not moved at all within a minute is a photo or a figure to him, and nobody. How high you
+hold your head he picks up while you work: slouching is a face three tenths of its own height lower
+than that (about six centimetres), near the camera or far, for 20 seconds. He follows you up within
+seconds and down over half an hour, so a raised chair or a moved webcam needs no word. Light, angle and
 things in the way can fool him, so use camera protocols for conveniences, and keep access control
 and safety independent of them.
 
@@ -2757,6 +2808,19 @@ no name, title or number has to be told from another like it ("what time is it?"
 timer"), is carried out from that at once: the card stays with the game, and the answer comes sooner.
 A document index waits while a game is on a screen.
 
+Before anybody writes a sentence down, an ear that knows a single word listens to it (`name_ear.rs`):
+his name. It takes about a fortieth of the work, and what surely holds no call of him is not written
+down at all, nor is it asked whose voice it was. In talk that isn't for him that is about every second
+sentence. In standby, too, he only listens for his name. That ear spares work and decides nothing:
+where it is not sure he hears the sentence as before, and it is not asked at all after 20 seconds of
+quiet, while he waits for an answer or you are talking with him, while he watches with the camera or
+shows your words as you speak, or when you call him by another name than Jay. How low one of your
+calls may come out it learns from your own calls on this PC, and it keeps their scores alone. What it
+passed over stays in memory as sound for 25 seconds, so that "Jay, do that" still finds the words
+before it. The net under it is Google's speech embedding (Apache-2.0, 1.3 MB, as in
+[openWakeWord](https://github.com/dscripka/openWakeWord)); what it listens for was taught here, with
+made-up voices.
+
 "How are my frames?" ("wie viele FPS habe ich?") counts the game's pictures for two seconds and
 tells the frame rate and the slowest hundredth. "Why is my game lagging?" ("warum ruckelt mein
 Spiel?") adds what holds it back and what helps: the card's memory (and which program holds how much
@@ -3004,7 +3068,17 @@ take the language model a few seconds.
 - **School.** "Do I have school tomorrow?", "when does school start on Monday?", "when is school
   over?", "what lesson do I have now?", "what do I have next?", "when is my next exam?", "habe ich
   morgen Schule?" are answered from WebUntis's timetable in one sentence. A cancelled lesson does
-  not count; after the last one "what do I have next?" tells the next entry of the calendar.
+  not count; after the last one "what do I have next?" tells the next entry of the calendar. "Which
+  lessons are cancelled?", "is anything cancelled tomorrow?", "do I have a substitute teacher?",
+  "is maths cancelled on Monday?" and "fällt morgen was aus?" tell what differs from the timetable.
+  One subject is told by "do I have sport tomorrow?", "when is my next maths lesson?", "what room is
+  physics in?" and "who teaches English?"; "how long do I still have school?" counts to the last
+  bell. "How long until the holidays?", "when do the Easter holidays end?", "when does school start
+  again?" and "when is my next day off?" come from the timetable's own holidays.
+- **Homework by word.** "I have maths homework for Monday, page 45", "add physics homework by
+  Friday", "wir haben in Mathe Seite 45 auf" keep it on this PC, beside what WebUntis and
+  itslearning announce: "what homework is left?" and the week ahead show both, "maths homework done"
+  ticks it off. Without a day it is due by the subject's next lesson. "Undo that" takes it back.
 - **What today holds.** "What do I have to do today?" tells what still stands there: your calendar,
   school, reminders and the open items of your to-do list. With nothing there he offers to plan the day.
 - **Plan my day.** Today's events, WebUntis lessons, due reminders and flashcards, with the free

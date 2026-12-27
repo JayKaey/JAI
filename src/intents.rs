@@ -1463,6 +1463,9 @@ fn assistant_command(s: &str, original: &str) -> Option<Intent> {
                 Some((last, rest)) if !rest.is_empty() && matches!(*last, "file" | "files" | "document" | "documents" | "datei" | "dateien" | "dokument") => rest.join(" "),
                 _ => what.to_string(),
             };
+            // ("Find the file homework", "the document called taxes".)
+            static A_FILE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:files?|documents?|datei|dokument) (?:called |named |with the name |namens |mit dem namen )?(.{2,})$"));
+            let query = A_FILE.captures(&query).map_or(query.clone(), |c| c[1].to_string());
             return tool("find_files", json!({ "query": query }));
         }
     }
@@ -2578,7 +2581,7 @@ fn panel_args(text: &str, s: &str, up: PanelsUp) -> Option<Value> {
         ))
     });
     static NOT_ON_EARTH: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"\b(?:moon|mond|sun|sonne|mars|venus|jupiter|saturn|mercury|merkur|pluto|stars?|space|weltall|iss|download|update|upload|install|installation|progress|render|build|workshop|coding|code|job|compile|copy|backup|scan|research|mission|timer|movie|film|game|song|episode|book|task|along|it|that|this|es|das)\b")
+        re(r"\b(?:moon|mond|sun|sonne|mars|venus|jupiter|saturn|mercury|merkur|pluto|stars?|space|weltall|iss|print|3d|printer|druck|drucker|download|update|upload|install|installation|progress|render|build|workshop|coding|code|job|compile|copy|backup|scan|research|mission|timer|movie|film|game|song|episode|book|task|along|it|that|this|es|das)\b")
     });
     if let Some(c) = HOW_FAR.captures(s).filter(|_| crate::location_engine::upfront(text).is_none()) {
         let g = |i: usize| c.get(i).map(|m| m.as_str());
@@ -5916,7 +5919,9 @@ pub fn parse_as_said(text: &str) -> Option<Intent> {
         if let Some(c) = re.captures(&s) {
             // "Close the Earth, you", "close Spotify for me now": what follows a name is no part
             // of it (2026-11-08: Windows was asked for programs called "Earth You", "Up", "Off").
-            let named = strip_article(&c[1]);
+            // ("Close all my browser windows": the browser.)
+            static EVERY: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"^(?:all|every|alle|jedes) (?:of )?(?:my |the |meine )?(\S.*?)[ -]?(?:windows?|fenster)$"));
+            let named = strip_article(EVERY.captures(&c[1]).as_ref().map_or(&c[1], |every| every.get(1).map_or("", |app| app.as_str())));
             // ("Close yourself" / "quit you" name JAI himself: that stays as it was said.)
             let app = if crate::tools::names_jai(&named) { named } else { strip_article(&crate::intent_engine::strip_close_fillers(&named)) };
             if app.is_empty() {

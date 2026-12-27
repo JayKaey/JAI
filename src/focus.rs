@@ -19,6 +19,8 @@ const APP_FOCUS_TTL: Duration = Duration::from_secs(10 * 60);
 const FILE_FOCUS_TTL: Duration = Duration::from_secs(2 * 60 * 60);
 /// "Yes, do that" answers an offer for this long.
 const OFFER_TTL: Duration = Duration::from_secs(3 * 60);
+/// How long after it a plain yes or no is about what he asked, whatever else is said.
+const JUST: Duration = Duration::from_secs(20);
 /// The longest a turn waits for the foreground capture on the shared Win32 thread.
 #[cfg_attr(not(windows), allow(dead_code))]
 const FOREGROUND_WAIT: Duration = Duration::from_millis(250);
@@ -252,7 +254,7 @@ impl FocusTracker {
         });
         let reads = |within: Duration| self.read(|s| s.offer.as_ref().is_some_and(|o| o.fresh(within) && o.value.tool == crate::away_mode::TOOL));
         let words = crate::intents::raw_words(text);
-        crate::intents::is_affirmation(text) || reads(OFFER_TTL) && READS[0].is_match(&words) || reads(Duration::from_secs(20)) && READS[1].is_match(&words)
+        crate::intents::is_affirmation(text) || reads(OFFER_TTL) && READS[0].is_match(&words) || reads(JUST) && READS[1].is_match(&words)
     }
 
     /// Whether an offer of his waits for that "yes".
@@ -263,7 +265,17 @@ impl FocusTracker {
     /// He has only just asked: a plain yes or no in the next moments answers that, with his name
     /// or without.
     pub fn just_asked(&self) -> bool {
-        self.read(|s| s.offer.as_ref().is_some_and(|o| o.fresh(Duration::from_secs(20))))
+        self.asked_at().is_some()
+    }
+
+    /// When he asked it.
+    pub fn asked_at(&self) -> Option<Instant> {
+        self.read(|s| s.offer.as_ref().filter(|o| o.fresh(JUST)).map(|o| o.at))
+    }
+
+    /// What he has only just offered.
+    pub fn just_offered(&self) -> Option<PendingOffer> {
+        self.read(|s| s.offer.as_ref().filter(|o| o.fresh(JUST)).map(|o| o.value.clone()))
     }
 
     pub fn clear_offer(&self) {

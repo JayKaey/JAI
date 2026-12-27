@@ -788,13 +788,20 @@ pub fn voice(his: bool, score: f32, bar: f32) -> bool {
 
 static AWAITED: AtomicBool = AtomicBool::new(false);
 static WORDS_AWAITED: AtomicBool = AtomicBool::new(false);
+static OTHERS_AWAITED: AtomicBool = AtomicBool::new(false);
 static WATCHED: Mutex<Option<Instant>> = Mutex::new(None);
 
-/// Whether a rule or a protocol waits on a sound, and whether one waits for words right after
-/// it (`kit_notes` looks every few seconds).
-pub fn set_awaited(on: bool, words: bool) {
+/// Whether a rule or a protocol waits on a sound, whether one waits for words right after it,
+/// and whether one waits for a voice that is not Sir's (`kit_notes` looks every few seconds).
+pub fn set_awaited(on: bool, words: bool, others: bool) {
     AWAITED.store(on, Ordering::Release);
     WORDS_AWAITED.store(words, Ordering::Release);
+    OTHERS_AWAITED.store(others, Ordering::Release);
+}
+
+/// Whether a rule waits for somebody else to talk: then every voice is judged.
+pub fn others_awaited() -> bool {
+    OTHERS_AWAITED.load(Ordering::Acquire)
 }
 
 /// Whether a protocol waits for words right after a sound.

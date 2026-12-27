@@ -18,6 +18,7 @@ pub fn definition() -> Value {
             "action":{"type":"string","enum":["setup","list","status","on","off","brightness","color","speed","temperature","open","close","stop","activate"]},
             "target":{"type":"string","description":"The selected device's spoken name, or all lights"},
             "percent":{"type":"integer","minimum":0,"maximum":100},
+            "by":{"type":"integer","minimum":-100,"maximum":100,"description":"brightness: brighter by so many percent than now, or darker (below 0)"},
             "color":{"type":"string","description":"Light color in English or German"},
             "degrees":{"type":"number","description":"Thermostat target in the hub's own unit"}
         }}
@@ -371,16 +372,27 @@ impl Device {
         }
         let level = || args["percent"].as_u64().filter(|n| *n <= 100).ok_or("Choose a whole percentage from 0 to 100.");
         let modes = a["supported_color_modes"].as_array();
+        let dims = || if modes.is_some_and(|m| m.iter().all(|v| v == "onoff")) { Err(format!("{} cannot dim.", self.name())) } else { Ok(()) };
         let action = args["action"].as_str().unwrap_or("");
         let mut data = json!({});
         let service = match (self.domain(), action) {
             ("light" | "switch" | "fan", "on") => "turn_on",
             ("light" | "switch" | "fan", "off") => "turn_off",
+            // (From how bright it is now: never quite out, and one that is off gets no darker.)
+            ("light", "brightness") if args["by"].is_i64() => {
+                dims()?;
+                let by = args["by"].as_i64().unwrap_or(0).clamp(-100, 100);
+                let now = if self.state == "on" { a["brightness"].as_f64().map_or(100, |b| (b * 100.0 / 255.0).round() as i64) } else { 0 };
+                if now == 0 && by <= 0 {
+                    "turn_off"
+                } else {
+                    data["brightness_pct"] = json!((now + by).clamp(5, 100));
+                    "turn_on"
+                }
+            }
             ("light", "brightness") if level()? == 0 => "turn_off",
             ("light", "brightness") => {
-                if modes.is_some_and(|m| m.iter().all(|v| v == "onoff")) {
-                    return Err(format!("{} cannot dim.", self.name()));
-                }
+                dims()?;
                 data["brightness_pct"] = json!(level()?);
                 "turn_on"
             }
@@ -558,39 +570,39 @@ async fn execute(homes: &[Home], args: &Value) -> Result<String, String> {
     let ready = futures_util::future::try_join_all(selected.into_iter().map(|(home, ids)| async move {
         let client = home.client().await?;
         let devices = home.read(&client, &ids).await?;
-        let command = if status {
-            None
-        } else {
-            let call = devices[0].service(args)?;
-            for d in &devices[1..] {
-                if d.service(args)? != call {
-                    return Err("Those lights need different commands.".to_string());
-                }
+        let mut calls: Vec<(Vec<Device>, Option<(&str, Value)>)> = Vec::new();
+        for d in devices {
+            // (Lamps that shine differently get an order each when they are to be a bit darker.)
+            let call = if status { None } else { Some(d.service(args)?) };
+            match calls.iter_mut().find(|(_, same)| *same == call) {
+                Some((devices, _)) => devices.push(d),
+                None => calls.push((vec![d], call)),
             }
-            Some(call)
-        };
-        Ok((home, client, devices, command))
+        }
+        Ok::<_, String>((home, client, calls))
     }))
     .await?;
     let mut lines = Vec::new();
-    for (home, client, devices, command) in ready {
-        let Some((service, data)) = command else {
-            for d in devices {
-                lines.push(format!("{} is {}.", home.devices[&d.entity_id].name, d.reading()));
+    for (home, client, calls) in ready {
+        for (devices, command) in calls {
+            let Some((service, data)) = command else {
+                for d in devices {
+                    lines.push(format!("{} is {}.", home.devices[&d.entity_id].name, d.reading()));
+                }
+                continue;
+            };
+            match home.apply(&client, &devices, service, data).await {
+                Ok(state) if count == 1 => {
+                    let name = &home.devices[&devices[0].entity_id].name;
+                    return Ok(match state {
+                        Some(state) => format!("{name} is {state}."),
+                        None => format!("{} accepted the command for {name}.", home.kind.label()),
+                    });
+                }
+                Ok(_) => {}
+                Err(e) if count > 1 => return Err(format!("{e} Some lights may already have changed.")),
+                Err(e) => return Err(e),
             }
-            continue;
-        };
-        match home.apply(&client, &devices, service, data).await {
-            Ok(state) if count == 1 => {
-                let name = &home.devices[&devices[0].entity_id].name;
-                return Ok(match state {
-                    Some(state) => format!("{name} is {state}."),
-                    None => format!("{} accepted the command for {name}.", home.kind.label()),
-                });
-            }
-            Ok(_) => {}
-            Err(e) if count > 1 => return Err(format!("{e} Some lights may already have changed.")),
-            Err(e) => return Err(e),
         }
     }
     if status {
@@ -637,6 +649,40 @@ fn article(s: &str) -> &str {
 /// What is switched on and off, and never opened or closed.
 static SWITCHED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:\b(?:lights?|lamps?|plugs?|sockets?|outlets?|fans?)|licht(?:er)?|lampen?|beleuchtung|steckdosen?|\bstecker|ventilator)(?:$| (?:in|im|on|auf|am) )").unwrap());
 
+static LAMP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:\b(?:lights?|lamps?|strip)|licht(?:er)?|lampen?|beleuchtung)$").unwrap());
+/// ("Turn off the kitchen": its lights.)
+static ROOM: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:living ?room|bed ?room|dining ?room|kids ?room|kitchen|bath ?room|hallway|basement|(?:wohn|schlaf|ess|kinder|arbeits|gäste|bade)zimmer|bad|küche|flur|keller)$").unwrap()
+});
+
+/// "Dim the lights", "make the lamp a bit brighter", "turn the kitchen lights down", "mach das
+/// Licht heller": by so much from how bright they are now.
+fn dimmed(s: &str, explicit: bool) -> Option<Value> {
+    static AMOUNT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r" (?:(?P<bit>a (?:little )?bit|a little|slightly|a touch|etwas|ein wenig|ein (?:kleines )?bisschen|leicht)|(?P<lot>a lot|much|way|far|viel|deutlich)|(?:by|um) (?P<n>\d{1,2})(?: ?(?:%|percent|prozent))?)(?: more| mehr)?( |$)").unwrap()
+    });
+    static STEP: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:(?:make|turn|mach|mache|dreh|drehe|stell|stelle) (?P<a>.+) (?:(?P<a_up>brighter|up|heller|hoch)|darker|dimmer|down(?: low)?|dunkler|runter)|(?:(?P<b_up>turn up|brighten(?: up)?|raise)|turn down|dim(?: down)?|darken|lower|dimm|dimme) (?P<b>.+?)(?: up| down| runter)?)$").unwrap()
+    });
+    // ("Lights at 50 percent", "turn the lamp down to 20". "Turn the lights down at 8" is a time.)
+    static TO: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:(?:dim|lower|raise|change|bring|brighten|darken|turn|put|set|make|dimm|dimme|mach|mache|dreh|drehe|stell|stelle|setz|setze) )?(?P<name>.+?)(?P<step> (?:up|down|hoch|runter|brighter|darker|heller|dunkler))? (?P<to>at|on|to|auf) (?P<n>\d{1,3})(?P<unit> ?(?:%|percent|prozent))?$").unwrap()
+    });
+    if let Some(c) = TO.captures(s).filter(|c| c.name("unit").is_some() || c.name("step").is_some() && matches!(&c["to"], "to" | "auf")) {
+        let device = target(&c["name"], explicit).filter(|name| LAMP.is_match(name) && !name.split(' ').any(|w| matches!(w, "to" | "me" | "when" | "whenever")))?;
+        return Some(json!({"action":"brightness","target":device,"percent":c["n"].parse::<u64>().ok()?}));
+    }
+    let (rest, by) = match AMOUNT.captures(s) {
+        Some(c) => (AMOUNT.replace(s, "$4").trim_end().to_string(), if c.name("bit").is_some() { 15 } else if c.name("lot").is_some() { 50 } else { c["n"].parse().ok()? }),
+        None => (s.to_string(), 30),
+    };
+    let c = STEP.captures(&rest)?;
+    let name = c.name("a").or(c.name("b"))?.as_str();
+    let device = target(name, explicit).or_else(|| ROOM.is_match(article(name)).then(|| format!("{} lights", article(name))))?;
+    let up = c.name("a_up").or(c.name("b_up")).is_some();
+    (explicit || LAMP.is_match(&device)).then(|| json!({"action":"brightness","target":device,"by":if up { by } else { -by }}))
+}
+
 /// "Hallo, ich möchte das Licht im Flur ausschalten": what is said around it is no name.
 fn bare(s: &str) -> &str {
     static AROUND: LazyLock<Regex> = LazyLock::new(|| {
@@ -650,6 +696,8 @@ fn bare(s: &str) -> &str {
 /// A custom name without a device noun needs the explicit "smart home" prefix.
 fn target(raw: &str, explicit: bool) -> Option<String> {
     let raw = article(bare(raw));
+    // ("The brightness of the lamp".)
+    let raw = ["brightness of ", "helligkeit von ", "helligkeit vom ", "helligkeit "].into_iter().find_map(|of| raw.strip_prefix(of)).map_or(raw, article);
     // (Nor is a time one: "um neun Uhr das Licht ausschalten" is not for now.)
     if raw.is_empty()
         || raw.split(' ').any(|w| matches!(w, "uhr" | "oclock" | "minutes" | "minuten" | "hours" | "stunden" | "and" | "und" | "or" | "oder" | "then" | "dann" | "if" | "wenn" | "not" | "nicht" | "dont" | "never" | "kein" | "keine"))
@@ -704,11 +752,11 @@ pub fn command(s: &str) -> Option<Value> {
     }
     let prefixed = ["smart home ", "smarthome ", "smart-home ", "home assistant "].into_iter().find_map(|h| s.strip_prefix(h));
     let (s, explicit) = (prefixed.unwrap_or(s), prefixed.is_some());
+    if let Some(step) = dimmed(s, explicit) {
+        return Some(step);
+    }
     let (verb, rest) = s.split_once(' ')?;
-    // ("Turn off the kitchen": its lights.)
-    static ROOM: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?:living ?room|bed ?room|dining ?room|kids ?room|kitchen|bath ?room|hallway|basement|(?:wohn|schlaf|ess|kinder|arbeits|gäste|bade)zimmer|bad|küche|flur|keller)$").unwrap()
-    });
+
     let lights = |action: &str, name: &str| (matches!(action, "on" | "off") && ROOM.is_match(article(name))).then(|| format!("{} lights", article(name)));
     let call = |action: &str, name: &str| Some(json!({"action":action,"target":target(name, explicit).or_else(|| lights(action, name))?}));
     let power = |value: &str| match value {
@@ -783,9 +831,13 @@ pub fn command(s: &str) -> Option<Value> {
         "deactivate" | "disable" | "deaktiviere" => return call("off", rest),
         "set" | "make" | "dim" | "dimm" | "dimme" | "stell" | "stelle" | "setz" | "setze" => {}
         _ if !matches!(verb, "i" | "he" | "she" | "it" | "they" | "we" | "you" | "keep" | "leave" | "did" | "should" | "why" | "how" | "ich" | "wir" | "lass") => {
+
             let (name, state) = s.rsplit_once(' ')?;
             if name.split_whitespace().count() > 4 || name.split_whitespace().any(|w| matches!(w, "is" | "are" | "was" | "ist" | "sind" | "turn" | "switch")) {
                 return None;
+            }
+            if matches!(state, "brighter" | "darker" | "dimmer" | "heller" | "dunkler") {
+                return dimmed(&format!("make {s}"), explicit);
             }
             // ("Esszimmer ausschalten".)
             let state = match state {
@@ -808,8 +860,9 @@ pub fn command(s: &str) -> Option<Value> {
         return Some(json!({"action":"temperature","target":device,"degrees":degrees}));
     }
     let value = value.strip_suffix('%').or_else(|| value.strip_suffix(" percent")).or_else(|| value.strip_suffix(" prozent")).unwrap_or(value).trim();
-    let level = match value {
-        "one hundred" | "einhundert" => 100,
+    let level = match article(value).trim_start_matches("a ") {
+        "one hundred" | "einhundert" | "full" | "full brightness" | "maximum" | "max" => 100,
+        "minimum" | "min" => 1,
         _ => value.parse::<u64>().ok().or_else(|| crate::intents::spoken_level(value))?,
     };
     let action = if device.ends_with("fan") || device.ends_with("ventilator") { "speed" } else { "brightness" };

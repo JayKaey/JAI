@@ -357,7 +357,8 @@ fn readings(ui: &mut Ui, preview: &camera::Preview) {
             Some(false) => "not in view".into(),
             None => "looking".into(),
         });
-        super::row(ui, "Posture", format!("{}{}", yes(reading.standing, "standing", "sitting"), time(preview.posture_for.filter(|_| reading.standing.is_some()))));
+        let sits = if reading.slouching == Some(true) { "slouching" } else { "sitting" };
+        super::row(ui, "Posture", format!("{}{}", yes(reading.standing, "standing", sits), time(preview.posture_for.filter(|_| reading.standing.is_some()))));
         super::row(ui, "Headset", yes(reading.wearing, "on", "off"));
         super::row(ui, "Others", if preview.guests == 0 { "nobody".into() } else { preview.guests.to_string() });
         let hands: Vec<_> = preview.views.iter().flatten().max_by_key(|view| view.hands.len()).into_iter().flat_map(|view| &view.hands).collect();
@@ -762,7 +763,7 @@ fn marks(ctx: &egui::Context, steers: bool, ppp: f32) {
     }
     overlay(ctx, MARK_TITLE, &MARKS, at, |ctx, _| {
         if let Some((mark, since)) = camera::guessed() {
-            let next = marked(&ctx.layer_painter(egui::LayerId::background()), ctx.screen_rect(), mark.goes, since.elapsed().as_secs_f32());
+            let next = marked(&ctx.layer_painter(egui::LayerId::background()), ctx.screen_rect(), mark.goes, mark.held, since.elapsed().as_secs_f32());
             if let Some(next) = next {
                 ctx.request_repaint_after(Duration::from_secs_f32(next.max(0.033)));
             }
@@ -771,7 +772,7 @@ fn marks(ctx: &egui::Context, steers: bool, ppp: f32) {
 }
 
 /// A mark that has been there for so long, and when the next picture of it is due.
-fn marked(p: &Painter, r: Rect, goes: bool, gone: f32) -> Option<f32> {
+fn marked(p: &Painter, r: Rect, goes: bool, held: bool, gone: f32) -> Option<f32> {
     let t = holo::theme();
     if goes {
         // (A place he only passes over is not shown.)
@@ -787,13 +788,14 @@ fn marked(p: &Painter, r: Rect, goes: bool, gone: f32) -> Option<f32> {
         }
         return (gone < 0.3).then_some(0.08 - gone);
     }
-    // (Once the finger rests on it, and not for long.)
-    let (comes, goes) = (phase(gone, 0.25, 0.5), phase(gone, 1.5, 1.9));
+    // (Once the finger rests on it, and not for long. The whole hand has no pointer to go by.)
+    let (comes, goes) = (phase(gone, 0.25, 0.5), if held { 0. } else { phase(gone, 1.5, 1.9) });
     if comes > 0. && goes < 1. {
         crate::screen_marks::corners(p, r, ease_out_cubic(comes), holo::a(t.ink(), 0.85 * (1. - goes)));
     }
     match gone {
         ..0.25 => Some(0.25 - gone),
+        0.5.. if held => None,
         0.5..1.5 => Some(1.5 - gone),
         ..1.9 => Some(0.),
         _ => None,
@@ -964,7 +966,7 @@ mod tests {
             overview: false,
             info: "Watching".into(),
             mode: "Watching you".into(),
-            reading: Reading { present: Some(true), standing: Some(false), wearing: Some(true) },
+            reading: Reading { present: Some(true), standing: Some(false), wearing: Some(true), slouching: None },
             here_for: Some(72 * 60_000),
             posture_for: Some(12 * 60_000),
             guests: 1,
@@ -1152,22 +1154,22 @@ mod tests {
     fn snapshot_what_his_hand_control_guesses() {
         let _look = crate::holo_theme::look_for_pictures();
         let size = vec2(420., 260.);
-        let shots = [(false, 0.32), (false, 1.), (true, 0.14), (true, 2.)];
+        let shots = [(false, false, 0.32), (false, true, 30.), (true, false, 0.14), (true, false, 2.)];
         let mut stage = Stage::new(vec2(size.x * shots.len() as f32, size.y));
         let frame = stage.frames(1, &mut |ctx| {
             let p = ctx.layer_painter(egui::LayerId::background());
             p.rect_filled(ctx.screen_rect(), 0., Color32::from_gray(38));
-            for (i, (goes, gone)) in shots.into_iter().enumerate() {
+            for (i, (goes, held, gone)) in shots.into_iter().enumerate() {
                 let r = Rect::from_min_size(pos2(i as f32 * size.x, 0.), size).shrink(16.);
                 if !goes {
                     p.rect_filled(r, 0., Color32::from_gray(90));
                 }
-                marked(&p, r.shrink(3.), goes, gone);
+                marked(&p, r.shrink(3.), goes, held, gone);
             }
         });
         stage.raster(&frame).save("hand_marks");
         // When the next picture of a mark is due: none once it stands or is gone.
-        let due = |goes, gone| marked(&egui::Context::default().debug_painter(), Rect::from_min_size(Pos2::ZERO, size), goes, gone);
+        let due = |goes, gone| marked(&egui::Context::default().debug_painter(), Rect::from_min_size(Pos2::ZERO, size), goes, false, gone);
         assert!(due(false, 0.).is_some_and(|due| due > 0.2) && due(false, 0.3).is_some() && due(false, 1.).is_some_and(|due| due > 0.4) && due(false, 2.).is_none());
         assert!(due(true, 0.1).is_some() && due(true, 0.5).is_none());
     }

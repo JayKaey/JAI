@@ -14,11 +14,13 @@ pub enum Event {
     Return,
     /// Someone besides Sir.
     Visitor,
+    /// He has sat with his head low for a while.
+    Slouch,
     Sign(Sign),
 }
 
 impl Event {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Stand,
         Self::Sit,
         Self::PutOn,
@@ -28,6 +30,7 @@ impl Event {
         Self::Leave(None),
         Self::Return,
         Self::Visitor,
+        Self::Slouch,
         Self::Sign(Sign::ThumbUp),
         Self::Sign(Sign::ThumbDown),
         Self::Sign(Sign::Two),
@@ -47,6 +50,7 @@ impl Event {
             Self::Leave(None) => "I leave the room",
             Self::Return => "I return to the room",
             Self::Visitor => "someone else comes in",
+            Self::Slouch => "I slouch",
             Self::Sign(sign) => sign.words(),
         }
     }
@@ -62,6 +66,7 @@ impl Event {
             Self::Leave(None) => "You left my view.",
             Self::Return => "You're back in view.",
             Self::Visitor => "Someone else is in the room, Sir.",
+            Self::Slouch => "You're slouching, Sir.",
             Self::Sign(_) => "I saw your sign.",
         }
     }
@@ -216,6 +221,14 @@ impl Event {
                     "jemand reinkommt",
                 ],
             ),
+            (
+                Slouch,
+                &[
+                    "i slouch", "i am slouching", "im slouching", "i start slouching", "i start to slouch", "i begin to slouch", "i slump", "i am slumping", "im slumping", "i sit hunched over",
+                    "i hunch over", "im hunched over", "i am hunched over", "i sit badly", "i have bad posture", "i have a bad posture", "ich krumm sitze", "ich krumm dasitze", "ich schlecht sitze",
+                    "ich einen buckel mache",
+                ],
+            ),
             (Sign(super::hands::Sign::ThumbUp), &["i give a thumbs up", "i give you a thumbs up", "i show a thumbs up", "i do a thumbs up", "i put my thumb up", "ich den daumen hoch mache", "ich daumen hoch zeige", "ich einen daumen hoch zeige", "ich dir einen daumen hoch gebe"]),
             (Sign(super::hands::Sign::ThumbDown), &["i give a thumbs down", "i give you a thumbs down", "i show a thumbs down", "i do a thumbs down", "i put my thumb down", "ich den daumen runter mache", "ich daumen runter zeige", "ich einen daumen runter zeige"]),
             (Sign(super::hands::Sign::Two), &["i show a peace sign", "i make a peace sign", "i do a peace sign", "i show the peace sign", "i make the peace sign", "i do the peace sign", "i make a victory sign", "i show two fingers", "ich ein peace zeichen mache", "ich das peace zeichen mache", "ich peace zeige", "ich zwei finger zeige"]),
@@ -241,6 +254,8 @@ pub struct Reading {
     pub present: Option<bool>,
     pub standing: Option<bool>,
     pub wearing: Option<bool>,
+    /// His head is low for how he sits when he sits upright.
+    pub slouching: Option<bool>,
 }
 
 /// Something he sees that is so or is not. It is held for `KEEP` milliseconds after the last
@@ -284,6 +299,11 @@ impl<const KEEP: u64> Stable<KEEP> {
     }
 }
 
+/// He slouches once his head has been low this long, not when he looks at the keys for a moment.
+/// Then he is not told again for a while.
+const SLOUCHES: u64 = 20_000;
+const LEFT_ALONE: u64 = 300_000;
+
 /// The longest he may be without a look and still know what happened in between.
 pub(super) const GAP: u64 = 4000;
 
@@ -296,19 +316,23 @@ pub(super) struct Edges {
     posture: Stable<5000>,
     /// (What he wears is looked at closely now and then only: `watch`.)
     gear: Stable<20_000>,
+    /// Whether his head is low, since when, and from when on that may be told (again).
+    low: Stable<5000>,
+    sunk: Option<u64>,
+    tells: u64,
 }
 
 impl Edges {
     /// The looks were broken off: what he did meanwhile is unknown. That he was out is still so,
     /// unless another camera with another view came or went.
     pub fn interrupted(&mut self, other_view: bool) {
-        *self = Self { here: self.here.filter(|here| !here && !other_view), ..Self::default() };
+        *self = Self { here: self.here.filter(|here| !here && !other_view), tells: self.tells, ..Self::default() };
     }
 
     pub fn reading(&self, now: u64) -> Reading {
         let fresh = self.last.is_some_and(|t| now.saturating_sub(t) <= GAP);
         match self.here.filter(|_| fresh) {
-            Some(true) if self.leaving.is_none() => Reading { present: Some(true), standing: self.posture.recent(now), wearing: self.gear.recent(now) },
+            Some(true) if self.leaving.is_none() => Reading { present: Some(true), standing: self.posture.recent(now), wearing: self.gear.recent(now), slouching: self.low.recent(now) },
             Some(false) => Reading { present: Some(false), ..Reading::default() },
             _ => Reading::default(),
         }
@@ -354,6 +378,13 @@ impl Edges {
             }
             if let Some(on) = self.gear.update(now, seen.wearing) {
                 events.push(if on { Event::PutOn } else { Event::TakeOff });
+            }
+            self.low.update(now, seen.slouching);
+            self.sunk = self.sunk.or(Some(now)).filter(|_| self.low.recent(now) == Some(true));
+            // (Not of one whose face is out of sight now: he may be getting up.)
+            if seen.slouching == Some(true) && self.sunk.is_some_and(|since| now - since >= SLOUCHES) && now >= self.tells {
+                self.tells = now + LEFT_ALONE;
+                events.push(Event::Slouch);
             }
             return events;
         }

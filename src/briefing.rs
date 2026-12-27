@@ -335,7 +335,7 @@ fn day_words(day: NaiveDate, today: NaiveDate) -> (String, String) {
 }
 
 /// (`some_over`: part of the day's lessons are behind him and left out.)
-fn school_lines(lessons: &[Lesson], day_word: &str, some_over: bool) -> (String, Vec<String>) {
+pub(crate) fn school_lines(lessons: &[Lesson], day_word: &str, some_over: bool) -> (String, Vec<String>) {
     if lessons.is_empty() {
         return if some_over { (format!("No more lessons {day_word}."), vec![format!("No more lessons {day_word}.")]) } else { (format!("No lessons {day_word} on WebUntis."), vec!["No lessons.".into()]) };
     }

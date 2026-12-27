@@ -22,6 +22,8 @@ mod hands;
 mod game;
 #[path = "room_log.rs"]
 mod log;
+#[path = "room_nod.rs"]
+mod nod;
 #[path = "room_objects.rs"]
 mod objects;
 #[path = "room_photo.rs"]
@@ -403,7 +405,7 @@ impl Live {
         if !clear && (self.moving || now < self.next_move) {
             // While the camera turns, he is there if he is seen. That he is not says nothing,
             // nor does how high he stands in the picture.
-            (reading.present, reading.standing) = (reading.present.filter(|here| *here), None);
+            (reading.present, reading.standing, reading.slouching) = (reading.present.filter(|here| *here), None, None);
         }
         let mut events = self.edges.update(now, reading, patience);
         if self.guests.update(now, self.scenes.iter().any(|scene| scene.fresh(now) && scene.guests > 0)) {
@@ -420,7 +422,8 @@ impl Live {
             Some(false) => (self.here, self.posture) = (None, None),
             None => {}
         }
-        for event in &events {
+        // (How he sits is told to him alone, when he has asked for it.)
+        for event in events.iter().filter(|event| **event != Event::Slouch) {
             self.tell(event.news());
         }
         events
@@ -544,6 +547,8 @@ struct Session {
     always: AtomicBool,
     hands_off: AtomicBool,
     plays_on: AtomicBool,
+    /// Sir says that he sits upright now: the next look goes by that.
+    upright: AtomicBool,
     /// The next picture of the webcam is wanted: only then it is decoded.
     wanted: AtomicBool,
     /// One of Sir's hands is followed in every picture (`steer`): the rest of the room can wait.
@@ -783,6 +788,7 @@ fn start(tools: &ToolContext, rt: &Handle, always: bool) -> Result<Arc<Session>,
         always: AtomicBool::new(always),
         hands_off: AtomicBool::new(setup.hands_off),
         plays_on: AtomicBool::new(setup.plays_on),
+        upright: AtomicBool::new(false),
         wanted: AtomicBool::new(false),
         follows: AtomicBool::new(false),
         asked: AtomicBool::new(false),
@@ -953,10 +959,11 @@ pub fn reading() -> Reading {
 
 pub fn definition() -> Value {
     json!({"type":"function","function":{"name":TOOL,
-        "description":"His eyes: the webcam and a Tapo camera in the room. watch: observe Sir all the time without a window, until stop. fingers: count the fingers he holds up. holding: say what he has in his hand or holds up. look: answer a question about what the camera shows (what is he doing, wearing). people: is he alone, who is here, is he sitting or standing, is his headset on. describe: what can you see. history: when did he leave, how long was he away, who was in the room, what did he show. photo: take a photo or selfie of him with the webcam and keep it. game: play rock, paper, scissors with him. gestures: control the PC with his hands, on or off. gesture_list: see and edit all his hand gestures. hand: how well his hand is seen, why hand control or a gesture does not work. teach_gesture: a hand gesture of his own (make a fist, swipe left, draw a shape) gives an order; without gesture he shows it. calibrate: learn where his screens are, so his finger points at the right place (uncalibrate: forget it). videos: pause a video while he is out of the room, on or off. learn / unlearn: remember or forget a face. share: let Discord use the camera at the same time. Locate opens the clearest live view and highlights an object. Recall its last known location. Never request credentials.",
+        "description":"His eyes: the webcam and a Tapo camera in the room. watch: observe Sir all the time without a window, until stop. fingers: count the fingers he holds up. holding: say what he has in his hand or holds up. look: answer a question about what the camera shows (what is he doing, wearing). people: is he alone, who is here, is he sitting or standing, is he slouching, how is his posture, is his headset on. upright: he sits up straight now, his good posture. describe: what can you see. history: when did he leave, how long was he away, who was in the room, what did he show. photo: take a photo or selfie of him with the webcam and keep it. game: play rock, paper, scissors with him. gestures: control the PC with his hands, on or off. gesture_list: see and edit all his hand gestures. hand: how well his hand is seen, why hand control or a gesture does not work. teach_gesture: a hand gesture of his own (make a fist, swipe left, draw a shape) gives an order; without gesture he shows it. calibrate: learn where his screens are, so his finger points at the right place (uncalibrate: forget it). videos: pause a video while he is out of the room, on or off. learn / unlearn: remember or forget a face. share: let Discord use the camera at the same time. Locate opens the clearest live view and highlights an object. Recall its last known location. Never request credentials.",
         "parameters":{"type":"object","required":["action"],"additionalProperties":false,"properties":{
-            "action":{"type":"string","enum":["setup","watch","preview","hide","status","describe","people","fingers","holding","look","history","photo","game","gestures","gesture_list","hand","teach_gesture","calibrate","uncalibrate","videos","learn","unlearn","share","aim","follow","find","locate","recall","clear_locations","forget","manual","stop"]},
+            "action":{"type":"string","enum":["setup","watch","preview","hide","status","describe","people","upright","fingers","holding","look","history","photo","game","gestures","gesture_list","hand","teach_gesture","calibrate","uncalibrate","videos","learn","unlearn","share","aim","follow","find","locate","recall","clear_locations","forget","manual","stop"]},
             "overview":{"type":"boolean","description":"Show both views together in preview."},
+            "show":{"type":"boolean","description":"watch: open the camera's window as well."},
             "on":{"type":"boolean","description":"gestures, videos, calibrate: on or off."},
             "question":{"type":"string","description":"look: the question, in English."},
             "seconds":{"type":"integer","description":"photo: how long he has to get ready."},
@@ -1022,7 +1029,12 @@ fn people(preview: &Preview) -> String {
     if here {
         let mut seen = "I see you".to_string();
         if let Some(standing) = reading.standing {
-            seen.push_str(if standing { ", standing" } else { ", sitting" });
+            seen.push_str(match reading.slouching {
+                _ if standing => ", standing",
+                Some(true) => ", slouching",
+                Some(false) => ", sitting upright",
+                None => ", sitting",
+            });
         }
         if let Some(on) = reading.wearing {
             seen.push_str(if on { ", with your headset on" } else { ", without your headset" });
@@ -1473,6 +1485,10 @@ pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
             let already = session().is_some_and(|s| s.always.load(Ordering::Acquire) && !s.blind.load(Ordering::Acquire));
             set(vault, |setup| setup.always = true)?;
             start(tools, &rt, true)?;
+            if args["show"] == true {
+                open();
+                return Ok("Here is what I see.".into());
+            }
             return Ok(match (already, Setup::load(vault).usb.is_some() && !shared()) {
                 (true, _) => "I'm watching already.",
                 (_, false) => "I'm watching.",
@@ -1507,6 +1523,11 @@ pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
             } else {
                 "Hand control is on, but I'm not watching. Shall I start watching?".to_string()
             });
+        }
+        "upright" => {
+            let session = session().filter(|_| watching()).ok_or(OFF)?;
+            session.upright.store(true, Ordering::Release);
+            return Ok("Noted, Sir. I'll go by how you sit now.".into());
         }
         "hand" => return Ok(hand().await),
         "photo" => return photo::take(tools, args["seconds"].as_u64().unwrap_or(3)).await,

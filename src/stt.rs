@@ -451,6 +451,11 @@ impl SttEngine {
         ask(&self.scout, pcm, voiced_ms, called_off, None, false).await
     }
 
+    /// Whether the good ear runs on the graphics card (or is about to be loaded onto it).
+    pub fn on_card(&self) -> bool {
+        self.model_name().contains(ON_CARD)
+    }
+
     pub fn model_name(&self) -> String {
         self.model.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
@@ -551,7 +556,8 @@ fn start_scout(cfg: &JaiConfig, settings: &Settings) -> (mpsc::Sender<Job>, Arc<
             } else if played.elapsed() > Duration::from_secs(60) {
                 failed = false;
                 if engine.take().is_some() {
-                    info!("[STT] The game is over: the scout rests.");
+                    let (heard, spared) = crate::name_ear::tally();
+                    info!("[STT] The game is over: the scout rests ({spared} of {heard} clips held no name and were not written down).");
                 }
             }
             on_duty.store(engine.is_some(), Ordering::Release);

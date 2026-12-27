@@ -387,6 +387,11 @@ pub fn real_name_word(word: &str) -> bool {
     !w.is_empty() && BUILT_IN.form(&w).0 != Form::None
 }
 
+/// Whether a word sounds as his name does, however it is spelt ("JAI", "Jaye", "Dschey").
+pub fn sounds_like_jay(word: &str) -> bool {
+    SOUNDS.contains(&phonetic(word).as_str())
+}
+
 /// Whether a word can stand where his name stands: his name, a near miss of it, or how it
 /// arrives in an accented voice.
 pub fn name_word(word: &str) -> bool {

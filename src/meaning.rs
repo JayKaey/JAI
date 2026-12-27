@@ -102,14 +102,6 @@ fn numbers(text: &str) -> Vec<i64> {
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 static LAST_ASKED: AtomicU64 = AtomicU64::new(0);
 
-fn open() -> Result<Session, String> {
-    let env = crate::config::ort_env().map_err(|e| e.to_string())?;
-    crate::config::lean(Session::builder(env).map_err(|e| e.to_string())?)
-        .with_intra_threads(1)
-        .unwrap_or_else(|e| e.recover())
-        .commit_from_memory(NET)
-        .map_err(|e| e.to_string())
-}
 
 /// The point of a sentence, of length one.
 fn point_by(session: &mut Session, text: &str) -> Result<[f32; W], String> {
@@ -135,7 +127,7 @@ fn point_by(session: &mut Session, text: &str) -> Result<[f32; W], String> {
 fn point(text: &str) -> Option<[f32; W]> {
     let mut slot = SESSION.lock().unwrap_or_else(|e| e.into_inner());
     if slot.is_none() {
-        match open() {
+        match crate::config::built_in_net(NET) {
             Ok(session) => *slot = Some(session),
             Err(e) => {
                 static TOLD: OnceLock<()> = OnceLock::new();
@@ -297,7 +289,7 @@ impl Known {
                 None => {
                     new += 1;
                     if session.is_none() {
-                        session = Some(open()?);
+                        session = Some(crate::config::built_in_net(NET)?);
                     }
                     small(&point_by(session.as_mut().ok_or("no net")?, wording)?)
                 }

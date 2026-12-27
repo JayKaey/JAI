@@ -121,7 +121,7 @@ impl Scene {
             (Some(false), Some(false)) => Some(false),
             _ => None,
         };
-        Reading { present, standing: f.standing.or(r.standing), wearing: f.wearing.or(r.wearing) }
+        Reading { present, standing: f.standing.or(r.standing), wearing: f.wearing.or(r.wearing), slouching: f.slouching.or(r.slouching) }
     }
 
     pub fn person(&self) -> Option<&Person> {
@@ -178,6 +178,8 @@ pub(super) struct Tracker {
     things: Vec<Mark>,
     things_at: u64,
     seat: Option<Seat>,
+    /// How high he holds his face sitting upright (`sinks`), and when that was last looked at.
+    tall: Option<(f32, u64)>,
     patience: u64,
     /// Where photos and figures show a face.
     pictures: Vec<Rect>,
@@ -194,6 +196,8 @@ pub(super) struct Besides {
     pub typing: bool,
     /// The camera has not moved: a height in the picture is a height in the room.
     pub fixed: bool,
+    /// Sir says that he sits upright now.
+    pub upright: bool,
 }
 
 impl Tracker {
@@ -211,6 +215,9 @@ impl Tracker {
     pub fn update(&mut self, mut look: Look, besides: Besides, profiles: &Profiles, now: u64) -> Scene {
         let size = look.size;
         let mut scene = Scene { at: Some(now), fresh_things: besides.things.is_some(), patience: self.patience.max(2000), ..Scene::default() };
+        if besides.upright || !besides.fixed {
+            self.tall = None;
+        }
         if look.dark {
             scene.look = Arc::new(look);
             return scene;
@@ -336,6 +343,7 @@ impl Tracker {
         if let Some(i) = scene.sir {
             let (person, rect) = (&look.people[i], unit(look.people[i].rect, size));
             scene.reading.standing = self.standing(person, size, &besides);
+            scene.reading.slouching = self.sinks(person, size, &besides, scene.reading.standing, now);
             // Out at the side of the picture he walks away; gone from its middle he may only
             // have bent down, or the look missed him.
             let away = rect.left() < 0.04 || rect.right() > 0.96 || scene.reading.standing == Some(true);
@@ -409,6 +417,27 @@ impl Tracker {
             Some(false)
         } else {
             None
+        }
+    }
+
+    /// Whether he lets himself sink at his desk: his face stands lower than where he holds it when
+    /// he sits upright, by three tenths of its own height (some six centimetres). How high that is
+    /// he picks up by himself while Sir works: he follows him up within seconds, down within half
+    /// an hour. (In 28 minutes of strangers at a desk nobody was that low for longer than 6 s.)
+    fn sinks(&mut self, person: &Person, size: Vec2, besides: &Besides, standing: Option<bool>, now: u64) -> Option<bool> {
+        let face = person.face.filter(|face| standing == Some(false) && face.height() > size.y * 0.12)?;
+        // (Over the middle of the picture, in heights of his face: the same near the camera and far.)
+        let high = (size.y / 2.0 - face.center().y) / face.height();
+        let (tall, at) = self.tall.get_or_insert((high, now));
+        let passed = now.saturating_sub(*at).min(1000) as f32;
+        *at = now;
+        if besides.typing {
+            *tall += (high - *tall) * passed / if high > *tall { 10_000.0 } else { 1_800_000.0 };
+        }
+        match *tall - high {
+            low if low > 0.3 => Some(true),
+            low if low < 0.2 => Some(false),
+            _ => None,
         }
     }
 }

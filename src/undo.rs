@@ -237,6 +237,18 @@ pub fn way_back(tool: &str, args: &Value, said: &str, before: &Snapshot, after: 
             step.calls.push(("sleep_timer", json!({ "action": "cancel" })));
             step.done = "the sleep timer is off";
         }
+        ("school_day", "homework_add") => {
+            step.calls.push(("school_day", json!({ "action": "homework_drop", "key": crate::kit_school::noted_last() })));
+            step.done = "that homework is gone";
+        }
+        ("school_day", "homework_drop") => {
+            step.calls.push(("school_day", json!({ "action": "homework_back" })));
+            step.done = "that homework is back";
+        }
+        ("school_day", "homework_done") => {
+            step.calls.push(("school_day", json!({ "action": "homework_open" })));
+            step.done = "that homework is open again";
+        }
         ("whenever_rule", "add") => {
             step.calls.push(("whenever_rule", json!({ "action": "remove", "last": true })));
             step.done = "that rule is gone";
@@ -557,6 +569,10 @@ mod tests {
         assert_eq!(back("notebook", json!({"action": "add", "text": "x"})), Some((vec![("notebook", json!({"action": "delete_last"}))], "that note is gone")));
         assert_eq!(back("sleep_timer", json!({"action": "set", "minutes": 30})), Some((vec![("sleep_timer", json!({"action": "cancel"}))], "the sleep timer is off")));
         assert_eq!(back("whenever_rule", json!({"action": "add"})), Some((vec![("whenever_rule", json!({"action": "remove", "last": true}))], "that rule is gone")));
+        let homework = |action: &str| back("school_day", json!({ "action": action })).map(|(calls, done)| (calls[0].1["action"].as_str().unwrap().to_string(), done));
+        assert_eq!(homework("homework_add"), Some(("homework_drop".into(), "that homework is gone")));
+        assert_eq!(homework("homework_drop"), Some(("homework_back".into(), "that homework is back")));
+        assert_eq!(homework("homework_done"), Some(("homework_open".into(), "that homework is open again")));
         assert_eq!(back("scheduled_order", json!({"action": "set", "order": "play music", "in_s": 60})), Some((vec![("scheduled_order", json!({"action": "cancel", "which": "last"}))], "that order is no longer planned")));
         assert_eq!(back("scheduled_order", json!({"action": "list"})), None);
         assert_eq!(back("type_snippet", json!({"action": "save", "name": "address"})).map(|(calls, _)| calls), Some(vec![("type_snippet", json!({"action": "delete", "name": "address"}))]));

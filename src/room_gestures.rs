@@ -106,8 +106,8 @@ pub enum Deed {
     PlayPause,
     Next,
     Previous,
-    /// The window at the pointer goes out of the way: to the next screen on that side, or out of
-    /// sight.
+    /// The window the hand is held before goes out of the way: to the next screen on that side, or
+    /// out of sight.
     Aside,
     /// The page goes on by nearly as much as there is to see.
     Page,
@@ -227,11 +227,15 @@ pub struct Moves {
     pub guess: bool,
     /// What he may be about to click draws the pointer.
     pub draws: bool,
+    /// He answers with his head: a nod is a yes, a shake a no.
+    pub nods: bool,
     /// The signs of his own he has shown him.
     pub shapes: Vec<Shape>,
-    /// It knows of the open hand's swipes (`with_swipes`).
+    /// It knows of the open hand's swipes, and of those with two fingers (`with_swipes`).
     #[serde(default)]
     pub swipes: bool,
+    #[serde(default)]
+    pub two_swipe: bool,
 }
 
 impl Default for Moves {
@@ -252,6 +256,8 @@ impl Default for Moves {
                 one(Sign::Three, Way::Free, Deed::Volume),
                 one(Sign::Palm, Way::Left, Deed::Aside),
                 one(Sign::Palm, Way::Right, Deed::Aside),
+                one(Sign::Two, Way::Left, Deed::Aside),
+                one(Sign::Two, Way::Right, Deed::Aside),
                 one(Sign::Palm, Way::Up, Deed::Page),
                 one(Sign::Palm, Way::Down, Deed::Page),
                 one(Sign::Fist, Way::Still, Deed::PlayPause),
@@ -261,21 +267,22 @@ impl Default for Moves {
             speed: 1.,
             guess: true,
             draws: true,
+            nods: true,
             shapes: Vec::new(),
             swipes: true,
+            two_swipe: true,
         }
     }
 }
 
 impl Moves {
-    /// The open hand's swipes come into a list from before there were any, but for what is one of
-    /// its gestures already.
+    /// The swipes come into a list from before there were any, but for what is one of its gestures
+    /// already.
     pub fn with_swipes(mut self) -> Self {
-        if !std::mem::replace(&mut self.swipes, true) {
-            let swipes = Self::default().all.into_iter().filter(|gesture| matches!(gesture.does, Deed::Aside | Deed::Page));
-            let new: Vec<Gesture> = swipes.filter(|new| !self.all.iter().any(|gesture| gesture.steps.first() == new.steps.first())).collect();
-            self.all.extend(new);
-        }
+        let knows = [&mut self.swipes, &mut self.two_swipe].map(|knows| std::mem::replace(knows, true));
+        let swipes = Self::default().all.into_iter().filter(|gesture| matches!(gesture.does, Deed::Aside | Deed::Page) && !knows[usize::from(gesture.steps[0].hand == Sign::Two)]);
+        let new: Vec<Gesture> = swipes.filter(|new| !self.all.iter().any(|gesture| gesture.steps.first() == new.steps.first())).collect();
+        self.all.extend(new);
         self
     }
 
@@ -333,6 +340,8 @@ pub enum Act {
     Move(Vec2),
     /// The pointer stands there on the desktop.
     Point(Vec2),
+    /// A hand that may swipe is held before that place on the desktop.
+    Means(Vec2),
     /// The next of these two, for a window that is carried: it is so far ahead of the finger, and
     /// goes so far for a hand's length.
     Carries { ahead: Vec2, hand: f32 },
@@ -385,6 +394,8 @@ pub struct Seen {
     pub closing: bool,
     /// Where it points.
     pub aim: Option<Points>,
+    /// Which place on the desktop the whole of it is held before, once he was shown his screens.
+    pub over: Option<Vec2>,
 }
 
 /// Where a hand points (`room_aim`): along which line, at which place on the desktop, and how far
@@ -418,6 +429,7 @@ impl Seen {
             raised: if hand.facing && way.y < -0.6 * way.length() { hand.open } else { 0. },
             closing: false,
             aim: None,
+            over: None,
         }
     }
 
@@ -507,6 +519,8 @@ const FIRST: f32 = 0.6;
 
 /// Fingers that measure something go so far within half a second (in hands).
 const SLOWLY: f32 = 0.15;
+/// So far up or down from where it began a hand scrolls nothing.
+const LEVEL: f32 = 0.25;
 
 /// Which finger the thumb touches in it: the first or the middle one.
 fn finger(sign: Sign) -> Option<usize> {
@@ -916,22 +930,32 @@ struct Track {
     came: f32,
 }
 
-/// A look at a hand: where the middle of its fingertips was, what it showed, and how far the tips
-/// were from the palm.
+/// A look at a hand: where the middle of its fingertips was, what it showed then and steadily
+/// before, how far the tips were from the palm, and what the hand was held before.
 struct Late {
     now: u64,
     at: Vec2,
     says: Says,
+    shown: Option<Sign>,
     long: f32,
+    over: Option<Vec2>,
 }
 
 /// A swipe: the fingertips of a hand that stood fly so far (in lengths of the hand) within that time
 /// (milliseconds). (Strangers who throw something aside go two to three in 200, with a palm that
-/// hardly moves.)
+/// hardly moves.) Two fingers also point, and go quickly from one thing to the next: they fly
+/// farther. So no stranger throws anything in 16 minutes of pointing with two of them, and every
+/// second one who means to does.
 const FLUNG: f32 = 1.8;
+const FLUNG_TWO: f32 = 2.;
 const FLIES: u64 = 330;
 /// No hand is faster (lengths in a millisecond).
 const LEAPS: f32 = 0.048;
+/// More than four pictures of a webcam (milliseconds).
+const UNSEEN: u64 = 140;
+/// A hand that has come no farther within `RESTED` is held before something (lengths of the hand).
+/// By the time it has, it is on its way.
+const DRIFTS: f32 = 0.5;
 
 /// What a hand did under a sign it no longer shows.
 struct Past {
@@ -965,7 +989,7 @@ impl Track {
         }
         (self.last, self.seen) = (points, now);
         self.late.retain(|look| gone < RESTED && now - look.now <= 2 * FLIES);
-        self.late.push(Late { now, at: self.at[TIPS], says: hand.says, long: (hand.tips - hand.palm).length() / hand.size });
+        self.late.push(Late { now, at: self.at[TIPS], says: hand.says, shown: self.shown, long: (hand.tips - hand.palm).length() / hand.size, over: hand.over });
         // (The way from an open hand or a fist to another sign measures nothing.)
         let whole = matches!(self.shown, Some(Sign::Palm | Sign::Four | Sign::Fist));
         self.gaps.retain(|(at, _)| !whole && now - at <= 800);
@@ -997,8 +1021,9 @@ impl Track {
     }
 
     /// Which way its fingertips have just flown, and what the hand showed as it stood before. (On the
-    /// way itself it is a blur.)
-    fn flung(&self, now: u64) -> Option<(Way, Says)> {
+    /// way itself it is a blur. Two fingers often close a little before: that they were shown counts.)
+    /// And from when and where on the desktop it flew off.
+    fn flung(&self, now: u64) -> Option<(Way, Sign, u64, Option<Vec2>)> {
         let here = self.late.last()?;
         self.late.iter().enumerate().filter(|(_, from)| (60..=FLIES).contains(&(now - from.now))).find_map(|(i, from)| {
             let by = here.at - from.at;
@@ -1006,9 +1031,12 @@ impl Track {
             let stood: Vec<&Late> = self.late[..=i].iter().filter(|look| from.now - look.now <= RESTED).collect();
             let stands = stood.len() >= 4 && stood.iter().all(|look| (look.at - from.at).length() < 1.);
             // (Its fingers stay long: it is far, too, from an open hand to a finger that points. And no
-            // hand flies as far from a look to the next as one that was read the wrong way round.)
-            let leaps = self.late[i..].windows(2).any(|two| (two[1].at - two[0].at).length() > LEAPS * (two[1].now - two[0].now) as f32);
-            if far < FLUNG || across > far * 0.5 || here.long < 0.7 * from.long || leaps || !stands {
+            // hand flies as far from a look to the next as one that was read the wrong way round. One
+            // that was out of sight has not swung up: it was down, and is raised again.)
+            let up = -by.y > by.x.abs();
+            let leaps = self.late[i..].windows(2).any(|two| (two[1].at - two[0].at).length() > LEAPS * (two[1].now - two[0].now) as f32 || up && two[1].now - two[0].now > UNSEEN);
+            let two = from.shown == Some(Sign::Two);
+            if far < if two { FLUNG_TWO } else { FLUNG } || across > far * 0.5 || here.long < 0.7 * from.long || leaps || !stands {
                 return None;
             }
             let way = match (by.x.abs() > by.y.abs(), by.x > 0., by.y < 0.) {
@@ -1017,7 +1045,9 @@ impl Track {
                 (_, _, true) => Way::Up,
                 _ => Way::Down,
             };
-            Some((way, std::array::from_fn(|sign| stood.iter().map(|look| look.says[sign]).sum::<f32>() / stood.len() as f32)))
+            let says = |sign: Sign| stood.iter().map(|look| look.says[sign as usize]).sum::<f32>() / stood.len() as f32;
+            let sign = if two { Some(Sign::Two) } else { Sign::ALL.into_iter().find(|sign| says(*sign) > 0.4) };
+            sign.map(|sign| (way, sign, from.now, from.over))
         })
     }
 
@@ -1171,6 +1201,8 @@ pub struct Control {
     /// When the hand flew down, and what it showed before. It is a swipe once it stands there: it
     /// also goes down to the desk.
     fell: Option<(u64, Sign)>,
+    /// The place it was last held before while it could swipe, and when.
+    meant: Option<(u64, Vec2)>,
     /// The sign the hand makes: since when, and whether it was told.
     sums: Sums,
     sign: Option<(Sign, u64, bool)>,
@@ -1282,6 +1314,8 @@ impl Control {
     /// The hand that steered is the other one from now on: each goes on from where it was.
     pub fn changes_hands(&mut self) {
         self.hands.swap(0, 1);
+        // (No swipe leads from the one to the other.)
+        self.hands[0].late.clear();
         (self.quiet, self.fell) = (true, None);
         self.aimed.place = None;
     }
@@ -1346,7 +1380,28 @@ impl Control {
         if now.saturating_sub(self.used) > RESTS {
             acts.extend(self.let_go(now));
         }
+        acts.extend(self.means(now).map(Act::Means));
         acts
+    }
+
+    /// What a hand is held before that may swipe next: the window there is the one it means.
+    fn means(&mut self, now: u64) -> Option<Vec2> {
+        let (hand, second) = (&self.hands[0], self.second(now));
+        // (While it scrolls it is held higher or lower than it means.)
+        let level = self.going.as_ref().is_none_or(|going| going.value.abs() < LEVEL);
+        let sign = hand.shown.filter(|sign| level && self.may_swipe(*sign) && now >= self.after && self.fell.is_none_or(|(since, _)| now - since >= 400))?;
+        let swipes = self.awaits(|i, step| matches!(self.moves.all[i].does, Deed::Aside | Deed::Page) && step.fits(sign, second));
+        // (The middle of all that: many a hand swings out a little first.)
+        let late: Vec<&Late> = hand.late.iter().filter(|look| now - look.now <= RESTED && !swipes.is_empty()).collect();
+        let mid = |axis: fn(Vec2) -> f32| {
+            let mut all: Vec<f32> = late.iter().filter_map(|look| look.over.map(axis)).collect();
+            all.sort_by(f32::total_cmp);
+            all.get(all.len() / 2).copied()
+        };
+        let stands = late.len() >= 4 && (late[late.len() - 1].at - late[0].at).length() < DRIFTS;
+        let over = vec2(mid(|at| at.x)?, mid(|at| at.y)?);
+        self.meant = stands.then_some((now, over)).or(self.meant);
+        stands.then_some(over)
     }
 
     /// A hand as his gestures have it: a sign none of them uses is the one it resembles, and
@@ -1543,13 +1598,11 @@ impl Control {
             self.hands[0].late.clear();
             return;
         }
-        if self.going.is_none() {
-            self.swings(now, second, acts);
-        }
+        self.swings(now, second, acts);
         let hand = &self.hands[0];
-        // (The palm hardly moves as an open hand swings. In the middle of a gesture it does not
-        // stand first.)
-        let Some(sign) = hand.shown.filter(|sign| (*sign != Sign::Palm || goes_on) && !self.may_draw(*sign, second)) else { return };
+        // (The palm hardly moves as a hand swings, and goes quickly from one window to the next. In
+        // the middle of a gesture it does not stand first.)
+        let Some(sign) = hand.shown.filter(|sign| (!matches!(sign, Sign::Palm | Sign::Two) || goes_on) && !self.may_draw(*sign, second)) else { return };
         let quick = if sign == Sign::Palm { 350 } else { 600 };
         let late: Vec<Vec2> = hand.way.iter().filter(|(at, _)| now - at <= quick).map(|(_, p)| *p).collect();
         let ([first, .., last], true) = (&late[..], late.len() >= 3) else { return };
@@ -1562,18 +1615,27 @@ impl Control {
         }
     }
 
+    /// Nothing is under way that goes with a hand to the side: only what goes by how high it is. (On
+    /// their way two fingers often look like one that points.)
+    fn may_swipe(&self, sign: Sign) -> bool {
+        self.does().is_none_or(|does| matches!(does, Deed::Scroll | Deed::Volume) || sign == Sign::Two && *does == Deed::Pointer)
+    }
+
     /// A hand that stands and then swings to one side, by its fingertips.
     fn swings(&mut self, now: u64, second: Option<Sign>, acts: &mut Vec<Act>) {
         let hand = &self.hands[0];
-        if let Some((_, sign)) = self.fell.filter(|(since, _)| (100..400).contains(&(now - since))) {
+        if let Some((_, sign)) = self.fell.filter(|(since, sign)| (100..400).contains(&(now - since)) && self.may_swipe(*sign)) {
             let here = hand.late.last().map_or(Vec2::ZERO, |look| look.at);
             let followed = hand.late.first().is_some_and(|look| now - look.now > 100);
             if followed && hand.late.iter().filter(|look| now - look.now <= 100).all(|look| (look.at - here).length() < 0.3 && look.says[sign as usize] > 0.4) {
                 return self.swept(now, sign, second, Way::Down, acts);
             }
         }
-        let Some((way, says)) = hand.flung(now) else { return };
-        let Some(sign) = Sign::ALL.into_iter().find(|sign| says[*sign as usize] > 0.4 && !self.may_draw(*sign, second)) else { return };
+        let Some((way, sign, from, over)) = hand.flung(now).filter(|(_, sign, ..)| self.may_swipe(*sign) && !self.may_draw(*sign, second)) else { return };
+        // (It stood too short where it flew off for that to be told before.)
+        if self.meant.is_none_or(|(then, _)| from > then + RESTED) {
+            self.meant = over.map(|over| (now, over));
+        }
         if way != Way::Down {
             self.swept(now, sign, second, way, acts);
         } else if self.fell.is_none_or(|(since, _)| now - since >= 400) {
@@ -1584,6 +1646,9 @@ impl Control {
     fn swept(&mut self, now: u64, sign: Sign, second: Option<Sign>, way: Way, acts: &mut Vec<Act>) {
         let steps = self.awaits(|_, step| step.way == way && step.fits(sign, second));
         if !steps.is_empty() {
+            self.leave(now, acts);
+            // (Whatever it has shown on its way.)
+            acts.extend(self.meant.take().filter(|(then, _)| now - then < 1000).map(|(_, over)| Act::Means(over)));
             (self.after, self.fell) = (now + 800, None);
             self.hands[0].way.clear();
             self.hands[0].late.clear();
@@ -1667,6 +1732,8 @@ impl Control {
     fn begins(&self, now: u64, which: usize) -> bool {
         let (step, hand) = (self.last(which), &self.hands[0]);
         match step.way {
+            // (The way back from a swipe turns no page.)
+            Way::Free if now < self.after && matches!(self.moves.all[which].does, Deed::Scroll | Deed::Volume) => false,
             // (The same sign held still says something else, also where that was just done and
             // waits for more: moving it decides.)
             Way::Free => hand.moved || {
@@ -1782,7 +1849,7 @@ impl Control {
             Deed::Scroll => {
                 // Above where it began the page goes up, below it down, and the farther the faster.
                 let off = -going.value;
-                going.owed += (off.abs() - 0.25).max(0.) * off.signum() * 14. * dt;
+                going.owed += (off.abs() - LEVEL).max(0.) * off.signum() * 14. * dt;
                 if going.owed.abs() >= 0.25 {
                     acts.push(Act::Scroll(std::mem::take(&mut going.owed)));
                 }
@@ -2061,7 +2128,7 @@ mod tests {
         let aim = Some(Points { line: at / 10., to: at * 7., ahead: Vec2::ZERO, hand: 700., known: false });
         let closed = [says[Sign::Ok as usize] + says[Sign::Pinch as usize], says[Sign::PinchMiddle as usize]];
         let tips = at - vec2(0., if matches!(sign, Some(Sign::Palm | Sign::Four)) { 150. } else { 60. });
-        Seen { says, gap, second, closed, palm: at, knuckles: at, tip: at, tips, size: 100., raised: says[Sign::Palm as usize], closing: false, aim }
+        Seen { says, gap, second, closed, palm: at, knuckles: at, tip: at, tips, size: 100., raised: says[Sign::Palm as usize], closing: false, aim, over: None }
     }
 
     impl Player {
@@ -2081,6 +2148,17 @@ mod tests {
                 self.acts.extend(acts);
             }
             self.acts[from..].to_vec()
+        }
+
+        /// The hand stands and swings to his right from the wrist, with fingers so long: its palm
+        /// hardly moves, and on the way no sign can be read.
+        fn swings(&mut self, sign: Sign, long: f32) -> Vec<Act> {
+            let looks = |t: f32| {
+                let palm = seen((!(0.2..0.9).contains(&t)).then_some(sign), 30. * t, 0.);
+                Seen { tips: palm.palm + vec2((t * 2.2 - 1.1).sin(), -(t * 2.2 - 1.1).cos()) * long, ..palm }
+            };
+            self.plays(300, |_| Some(looks(0.)));
+            self.plays(200, |t| Some(looks(t)))
         }
 
         fn holds(&mut self, ms: u64, sign: Sign, x: f32, y: f32) -> Vec<Act> {
@@ -2209,23 +2287,73 @@ mod tests {
 
     #[test]
     fn a_hand_that_swings_from_the_wrist_swipes_too() {
-        // Its palm hardly moves, and on the way no sign can be read.
-        let swings = |player: &mut Player, sign: Option<Sign>, long: f32| {
-            let looks = |t: f32| {
-                let palm = seen(if (0.2..0.9).contains(&t) { None } else { sign }, 30. * t, 0.);
-                Seen { tips: palm.palm + eframe::egui::vec2((t * 2.2 - 1.1).sin(), -(t * 2.2 - 1.1).cos()) * long, ..palm }
-            };
-            player.plays(300, |_| Some(looks(0.)));
-            let acts = player.plays(200, |t| Some(looks(t)));
-            player.plays(1200, |_| Some(looks(1.)));
-            acts
-        };
         let mut player = held();
-        assert_eq!(swings(&mut player, Some(Sign::Palm), 130.), [Act::Aside(Way::Right)]);
+        assert_eq!(player.swings(Sign::Palm, 130.), [Act::Aside(Way::Right)]);
+        player.holds(1200, Sign::Palm, 30., 0.);
+        // One that was down for a moment and comes up again has not swung up.
+        let up = |gone: u64| {
+            let mut player = held();
+            player.holds(600, Sign::Palm, 0., 0.);
+            player.plays(gone, |_| None);
+            player.goes(166, Sign::Palm, (0., -190.), (0., -200.))
+        };
+        assert_eq!((up(99), up(165)), (vec![Act::Page(Way::Up)], vec![]));
         // One that points does nothing by it, nor does one whose fingers close.
-        assert!(done(swings(&mut player, Some(Sign::Point), 130.)).is_empty());
+        assert!(done(player.swings(Sign::Point, 130.)).is_empty());
         player.holds(900, Sign::Palm, 0., 0.);
-        assert!(done(swings(&mut player, Some(Sign::Palm), 60.)).is_empty());
+        assert!(done(player.swings(Sign::Palm, 60.)).is_empty());
+    }
+
+    #[test]
+    fn two_fingers_swipe_too_and_scroll_nothing_by_it() {
+        let scrolls = |acts: &[Act]| acts.iter().any(|act| matches!(act, Act::Scroll(_)));
+        let mut player = held();
+        assert_eq!(done(player.swings(Sign::Two, 130.)), [Act::Aside(Way::Right)]);
+        // On the way back, higher or lower, they turn nothing. Then they do.
+        assert!(done(player.goes(600, Sign::Two, (30., 0.), (0., -80.))).is_empty());
+        player.holds(400, Sign::Two, 0., -80.);
+        assert!(scrolls(&player.goes(700, Sign::Two, (0., -80.), (0., 0.))));
+        // While they scroll, too.
+        assert_eq!(done(player.swings(Sign::Two, 130.)).last(), Some(&Act::Aside(Way::Right)));
+        player.holds(1200, Sign::Two, 30., 0.);
+        // They go quickly from one thing to the next: that is none, nor is the whole hand's way.
+        assert!(!player.swings(Sign::Two, 90.).contains(&Act::Aside(Way::Right)));
+        player.holds(1200, Sign::Two, 30., 0.);
+        assert!(!player.goes(400, Sign::Two, (30., 0.), (230., 0.)).contains(&Act::Aside(Way::Right)));
+    }
+
+    #[test]
+    fn a_hand_that_may_swipe_means_what_it_is_held_before() {
+        let looks = |sign: Sign, x: f32, over: f32| Some(Seen { over: Some(vec2(over, 500.)), ..seen(Some(sign), x, 0.) });
+        let means = |acts: &[Act]| acts.iter().filter_map(|act| if let Act::Means(at) = act { Some(at.x) } else { None }).collect::<Vec<f32>>();
+        for sign in [Sign::Palm, Sign::Two] {
+            let mut player = held();
+            let meant = means(&player.plays(600, |_| looks(sign, 0., 700.)));
+            assert!(meant.len() > 5 && meant.iter().all(|x| *x == 700.), "{sign:?} {meant:?}");
+            // It goes over slowly: so does what it means.
+            assert_eq!(means(&player.plays(900, |t| looks(sign, 100. * (t * 2.).min(1.), 700. + 800. * (t * 2.).min(1.)))).last(), Some(&1500.));
+            // It swings out a little and swipes: it means what it stood before, not what it flies over.
+            player.plays(66, |t| looks(sign, 100. - 25. * t, 1500. - 200. * t));
+            let acts = player.plays(260, |t| looks(sign, 75. + 280. * t, 1300. + 2200. * t));
+            let at = acts.iter().position(|act| *act == Act::Aside(Way::Right)).expect("a swipe");
+            assert_eq!(means(&acts[..=at]).last(), Some(&1500.), "{sign:?}");
+            // Until it is back it means nothing.
+            assert!(means(&player.plays(660, |t| looks(sign, 355. - 355. * t, 3500. - 2800. * t))).is_empty());
+            assert_eq!(means(&player.plays(600, |_| looks(sign, 0., 700.))).last(), Some(&700.));
+            // A finger that points has the pointer for that.
+            player.plays(200, |_| looks(Sign::Point, 0., 700.));
+            assert!(means(&player.plays(600, |t| looks(Sign::Point, 60. * t, 700. + 400. * t))).is_empty());
+            // It goes on to the next window and swipes at once: it means where it flew off.
+            player = held();
+            player.plays(600, |_| looks(sign, 0., 700.));
+            assert!(means(&player.plays(1300, |t| looks(sign, 420. * t, 700. + 1300. * t))).iter().all(|x| *x < 1200.));
+            let acts = player.plays(260, |t| looks(sign, 420. + 280. * t, 2000. + 1500. * t));
+            let at = acts.iter().position(|act| *act == Act::Aside(Way::Right)).expect("a swipe");
+            assert!(means(&acts[..=at]).last().is_some_and(|x| (1700. ..2300.).contains(x)), "{sign:?} {acts:?}");
+            // It lets go of the PC as ever.
+            player.plays(900, |_| looks(sign, 0., 700.));
+            assert_eq!(player.plays(12_000, |_| looks(sign, 0., 700.)).iter().filter(|act| **act == Act::Hold(false)).count(), 1);
+        }
     }
 
     #[test]
@@ -2234,20 +2362,24 @@ mod tests {
         let old = |mut moves: Moves| {
             moves.all.retain(|gesture| !matches!(gesture.does, Deed::Aside | Deed::Page));
             let mut kept = serde_json::json!(moves);
-            kept.as_object_mut().unwrap().remove("swipes");
+            kept.as_object_mut().unwrap().retain(|knows, _| !["swipes", "two_swipe"].contains(&knows.as_str()));
             serde_json::from_value::<Moves>(kept).unwrap()
         };
-        assert_eq!(of(&old(Moves::default()).with_swipes()), 4);
+        assert_eq!(of(&old(Moves::default()).with_swipes()), 6);
         // What a swipe of his does already it goes on doing.
         let mut his = Moves::default();
         his.all.push(Gesture { steps: vec![Step::new(Sign::Palm, Way::Left)], does: Deed::Previous });
         let his = old(his).with_swipes();
-        assert_eq!((of(&his), his.all.iter().filter(|gesture| gesture.does == Deed::Previous).count()), (3, 1));
+        assert_eq!((of(&his), his.all.iter().filter(|gesture| gesture.does == Deed::Previous).count()), (5, 1));
         // What he took out of it stays out.
         let mut without = his;
         without.all.retain(|gesture| gesture.does != Deed::Page);
         let kept: Moves = serde_json::from_value(serde_json::json!(without)).unwrap();
-        assert_eq!(of(&kept.with_swipes()), 1);
+        assert_eq!(of(&kept.with_swipes()), 3);
+        // One that knows the open hand's gets those with two fingers.
+        without.all.retain(|gesture| gesture.steps[0].hand != Sign::Two || gesture.does != Deed::Aside);
+        without.two_swipe = false;
+        assert_eq!((of(&without), of(&without.with_swipes())), (1, 3));
         // Chosen for a sign that was held still, it gets a way it goes with.
         for (deed, way) in [(Deed::Aside, Way::Left), (Deed::Page, Way::Up), (Deed::Click, Way::Still), (Deed::Pointer, Way::Free)] {
             let mut new = Gesture { steps: vec![Step::new(Sign::Fist, Way::Still)], does: Deed::Nothing };

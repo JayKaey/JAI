@@ -419,8 +419,9 @@ fn at_level(last: &Last, level: i64) -> Option<String> {
     })
 }
 
-/// "More", "a bit darker", "too far", "back" after what goes by steps: the light of the screens, a
-/// page, the place in a song, the size of his interface. (The volume has its own: `intents`.)
+/// "More", "a bit darker", "too far", "back" after what goes by steps: the light of the screens and
+/// of a lamp, a page, the place in a song, the size of his interface. (The volume has its own:
+/// `intents`.)
 fn stepped(last: &Last, said: &str) -> Option<String> {
     // ("No more" is enough of it.)
     if ["no more", "no further"].iter().any(|enough| said.to_lowercase().contains(enough)) {
@@ -435,16 +436,20 @@ fn stepped(last: &Last, said: &str) -> Option<String> {
     let c = STEP.captures(said)?;
     let of_size = ["big", "large", "small", "größ", "groß", "klein"].iter().any(|word| said.to_lowercase().contains(word));
     let action = last.args["action"].as_str().unwrap_or("");
+    let to = |up: bool| if c.name("up").is_some() { true } else if c.name("down").is_some() { false } else { up == c.name("more").is_some() };
+    let brighter = last.args["by"].as_i64().is_none_or(|by| by > 0);
+    if (last.tool.as_str(), action) == ("smart_home", "brightness") && !of_size {
+        return Some(format!("make the {} {}", last.args["target"].as_str()?, if to(brighter) { "brighter" } else { "darker" }));
+    }
     // (Up or down, and the words for each: what more of the last one is.)
     let (up, orders) = match (last.tool.as_str(), action) {
-        ("monitor_brightness", "set" | "step") if !of_size && last.args["monitors"].as_str().is_none_or(|which| which == "all") => (last.args["by"].as_i64().is_none_or(|by| by > 0), ["make the screen darker", "make the screen brighter"]),
+        ("monitor_brightness", "set" | "step") if !of_size && last.args["monitors"].as_str().is_none_or(|which| which == "all") => (brighter, ["make the screen darker", "make the screen brighter"]),
         ("press_keys", _) if last.args["keys"].as_str().is_some_and(|keys| keys.starts_with("scroll_")) && c.name("up").is_none() && c.name("down").is_none() => (last.args["keys"].as_str()?.starts_with("scroll_down"), ["scroll up", "scroll down"]),
         ("control_music", "seek") if last.args["position"].as_str().is_some_and(|to| to.starts_with(['+', '-'])) && c.name("up").is_none() && c.name("down").is_none() => (last.args["position"].as_str()?.starts_with('+'), ["go back 10 seconds", "go forward 10 seconds"]),
         ("configure_interface", _) if last.args["scale"].is_string() && (of_size || c.name("up").is_none() && c.name("down").is_none()) => (last.args["scale"] == "bigger", ["zoom out", "zoom in"]),
         _ => return None,
     };
-    let to = if c.name("up").is_some() { true } else if c.name("down").is_some() { false } else { up == c.name("more").is_some() };
-    Some(orders[to as usize].to_string())
+    Some(orders[to(up) as usize].to_string())
 }
 
 #[cfg(test)]
@@ -497,6 +502,8 @@ mod tests {
             ("Set the brightness to 50", "too bright", "make the screen darker"),
             ("Make the screen brighter", "a bit more", "make the screen brighter"),
             ("Make the screen brighter", "too much", "make the screen darker"),
+            ("Dim the desk lamp", "a bit more", "make the desk lamp darker"),
+            ("Dim the desk lamp", "too dark", "make the desk lamp brighter"),
             ("Make the screen brighter", "no, 80 percent", "set the brightness to 80 percent"),
             ("Set Discord to 40 percent", "no, Spotify", "Set Spotify to 40 percent"),
             ("Set Discord to 40 percent", "make it 60", "Set Discord to 60 percent"),

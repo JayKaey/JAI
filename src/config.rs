@@ -1181,6 +1181,15 @@ pub fn lean(builder: ort::session::builder::SessionBuilder) -> ort::session::bui
         .unwrap_or_else(|e| e.recover())
 }
 
+/// Opens a net that is built into the program, on one thread.
+pub fn built_in_net(net: &[u8]) -> Result<ort::session::Session, String> {
+    lean(ort::session::Session::builder(ort_env().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?)
+        .with_intra_threads(1)
+        .unwrap_or_else(|e| e.recover())
+        .commit_from_memory(net)
+        .map_err(|e| e.to_string())
+}
+
 /// Measured on an 8-core/16-thread desktop: ¾ of the logical cores (12) beat both the physical
 /// core count (8) and all logical cores (16, SMT contention ~3× slower). Without SMT (e.g. a
 /// Raspberry Pi 5) every core is used.

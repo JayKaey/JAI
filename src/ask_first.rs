@@ -139,6 +139,7 @@ fn guess(order: &[String], tool: &str, args: &Value) -> Option<(String, Vec<&'st
             let target = quoted(&["target"], "that device");
             let deed = match action {
                 "on" | "off" => format!("turn {target} {action}"),
+                "brightness" if args["by"].is_i64() => format!("make {target} {}", if args["by"].as_i64() < Some(0) { "darker" } else { "brighter" }),
                 "brightness" | "speed" => format!("set {target} to {} percent", args["percent"]),
                 "color" => format!("set {target} to {}", text(&["color"])),
                 "temperature" => format!("set {target} to {} degrees", args["degrees"]),
@@ -345,6 +346,11 @@ pub fn pending() -> Option<(String, f32)> {
     waiting(|held| held.as_ref().filter(|h| h.until > Instant::now()).map(|h| (h.question.clone(), ((h.until - Instant::now()).as_secs_f32() / WAITS.as_secs_f32()).clamp(0.0, 1.0))))
 }
 
+/// Until when what he asked waits for a yes.
+pub fn waits_until() -> Option<Instant> {
+    waiting(|held| held.as_ref().map(|h| h.until).filter(|until| *until > Instant::now()))
+}
+
 /// The question is withdrawn (his `[ NO ]`, or his next order came instead of an answer).
 pub fn drop_it() {
     waiting(|held| *held = None);
@@ -402,6 +408,25 @@ fn repeats(question: &str, text: &str) -> bool {
     };
     let of_it = said.len() == 2 && matches!(said[1].as_str(), "it" | "them" | "that" | "this" | "es" | "sie" | "das");
     said.len() > 1 && (asked.contains(&format!("shall i {} ", said.join(" "))) || (of_it && asked.contains(&format!("shall i {verb} "))))
+}
+
+/// Whether what waits for his yes cannot be taken back.
+pub fn weighs() -> bool {
+    waiting(|held| held.as_ref().is_some_and(|h| h.until > Instant::now() && weighty(&h.tool, &h.args)))
+}
+
+/// Whether a call is more than a nod may say yes to: all but a look, a state with a way back, and
+/// a few that only open, play, plan or note something.
+pub fn weighty(tool: &str, args: &Value) -> bool {
+    const LIGHT: &[&str] = &[
+        "open_application", "open_website", "control_music", "read_aloud", "file_helper", "reminders", "create_or_update_widget",
+        "web_search", "create_calendar_event", crate::away_mode::TOOL, crate::day_plan::TOOL, crate::finish_together::TOOL,
+        crate::hud_board::TOOL, crate::light_talk::TOOL, crate::room_camera::TOOL, crate::smart_home::TOOL,
+    ];
+    let action = args["action"].as_str().unwrap_or("").to_lowercase().replace([' ', '-'], "_");
+    let light = LIGHT.contains(&tool) || crate::tools::only_looks(tool, args) || crate::undo::has_way_back(tool, args);
+    // (`confirmed`: what is asked about because it is for good.)
+    !light || args["confirmed"] == true || deletes(tool, &action) || risk_line(tool, args).is_some() || (tool, action.as_str()) == (crate::room_camera::TOOL, "share")
 }
 
 /// Whether a sentence would answer a call that waits (without taking it): the fast path's

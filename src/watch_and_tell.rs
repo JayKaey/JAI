@@ -20,6 +20,7 @@ use crate::crash_guard::lock;
 use crate::kit_games::{self, Game};
 use crate::music::NowPlaying;
 use crate::pattern::{re, Regex};
+use crate::printer_link;
 use crate::tools::str_arg;
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -75,6 +76,8 @@ enum Kind {
     Over { app: String, title: String },
     /// The game he is in.
     Played,
+    /// What his 3D printer prints.
+    Print,
 }
 
 #[derive(Debug, Clone)]
@@ -339,6 +342,7 @@ fn describe(w: &Watch) -> String {
         Kind::Online { .. } => format!("{} to come back up", w.label),
         Kind::Over { .. } => format!("{} to end", w.label),
         Kind::Played => "your game to end".into(),
+        Kind::Print => "your print to finish".into(),
     }
 }
 
@@ -381,7 +385,7 @@ async fn check() -> Vec<String> {
             Kind::Closes { process } if w.label.starts_with("the ") => when(!running(&programs, process), format!("{} is done, Sir.", capitalised(&w.label))),
             Kind::Closes { process } => when(!running(&programs, process), format!("{} has closed, Sir.", w.label)),
             Kind::Starts { process } => when(running(&programs, process), format!("{} is running now, Sir.", w.label)),
-            Kind::Online { .. } if w.last_try.is_some_and(|t| t.elapsed() < ONLINE_EVERY) => Seen::NotYet,
+            Kind::Online { .. } | Kind::Print if w.last_try.is_some_and(|t| t.elapsed() < ONLINE_EVERY) => Seen::NotYet,
             Kind::Online { url } => {
                 tried(Some(Instant::now()));
                 when(reachable(url).await, format!("{} is back up, Sir.", w.label))
@@ -400,6 +404,19 @@ async fn check() -> Vec<String> {
                 when(left.is_some(), format!("{} is over, Sir.", capitalised(&w.label)))
             }
             Kind::Played => when(kit_games::playing().is_none(), "Your game is over, Sir.".into()),
+            Kind::Print => {
+                tried(Some(Instant::now()));
+                match tokio::task::spawn_blocking(printer_link::look).await {
+                    Ok(printer_link::Look::Done) => Seen::Done("Your print is done, Sir.".into()),
+                    Ok(printer_link::Look::Stopped(line)) => Seen::Gone(line),
+                    // (Out of filament, say: told, and watched on.)
+                    Ok(printer_link::Look::Paused(line)) => {
+                        said.extend(w.tell.then_some(line));
+                        Seen::NotYet
+                    }
+                    _ => Seen::NotYet,
+                }
+            }
         };
         match seen {
             Seen::NotYet => {}
@@ -461,6 +478,11 @@ static DOWNLOAD_DONE: LazyLock<Regex> = LazyLock::new(|| {
         r"^(?:when|once|after|if|as soon as) (?:(?:the|my|this|that|these|those|all|both) )*(?:(?:steam |browser )?downloads?|downloading)(?: (?:is|are|has|have))?{ALL}(?: been)? (?:done|finished|completed?|over|ready|through|finishes|finish|completes|ends|end)$|^(?:when|once|after|if|as soon as) (?:(?:the|my|this|that|these|those|all|both) )*(?:files?|everything|it|its|they|theyre|that|thats|movies?|films?|videos?|games?|updates?)(?: (?:is|are|has|have))?{ALL}(?: been)? (?:downloaded|(?:done|finished) downloading|finishes downloading)$|^(?:when|once|after) (?:youre|you are|im|i am) (?:done|finished) downloading$|^after (?:(?:the|my|this|that|these|those|all) )*downloads?$|^(?:wenn|sobald|nachdem|falls) (?:(?:der|die|mein|meine|dieser|diese|alle|beide) )*downloads? (?:(?:komplett|ganz|endlich|vollständig|alle) )*(?:fertig|abgeschlossen|durch|beendet|vorbei|komplett|vollständig)(?: (?:ist|sind|hat|haben))?$|^(?:wenn|sobald|nachdem|falls) (?:(?:der|die|das|mein|meine|alle) )*(?:datei|dateien|alles|er|es|sie|film|video|spiel|spiele|update) (?:(?:fertig|komplett|ganz|vollständig) )*(?:heruntergeladen|runtergeladen|gedownloadet|geladen)(?: (?:ist|sind|hat|haben|wurde|wurden))?$|^nach (?:dem|meinem|den|meinen|diesem) downloads?$"
     ))
 });
+/// "The print is done", "my printer has finished", "der Druck fertig ist"; after "after" the
+/// print alone.
+static PRINT_DONE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:when|once|after|if|as soon as) (?:(?:the|my|this|that) )*(?:3 ?d )?(?:print|print job|printing|printer)(?: (?:is|has|has been))?(?: (?:all|finally|completely))? (?:done|finished|finishes|complete|completed|over|ready|through)$|^after (?:(?:the|my|this|that) )+(?:3 ?d )?print$|^(?:wenn|sobald|nachdem|falls) (?:(?:der|mein|dieser) )+(?:3 ?d )?(?:druck|drucker) (?:fertig|durch|vorbei)(?: ist)?$")
+});
 /// "The build is done", "the installation has finished", "das Update fertig ist".
 static WORK_DONE: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:when|once|after|if|as soon as|wenn|sobald|nachdem|falls) (?:(?:the|my|this|der|die|das|mein|meine|dieser|dieses|diese|system) )*(?P<what>build|compile|compiling|compilation|installation|install|update|updates|kompilieren|aktualisierung) (?:is |are |has |have )?(?:done|finished|completed?|over|ready|through|finishes|completes|fertig(?: ist| sind)?|durch(?: ist)?|abgeschlossen(?: ist)?)$")
@@ -497,6 +519,9 @@ static OTHER_DONE: LazyLock<Regex> = LazyLock::new(|| {
 pub fn happening(words: &str) -> Option<Value> {
     if DOWNLOAD_DONE.is_match(words) {
         return Some(json!({"watch": "download"}));
+    }
+    if PRINT_DONE.is_match(words) {
+        return Some(json!({"watch": "print"}));
     }
     if WORK_DONE.is_match(words) {
         return Some(json!({"watch": "work", "target": WORK_DONE.captures(words)?["what"].to_string()}));
@@ -638,6 +663,10 @@ pub async fn look(watch: &str, target: &str) -> Result<Wait, Nothing> {
             Some(_) => wait(Kind::Played, "your game", "when you are done playing".into(), None),
             None => no("No game is running".into()),
         },
+        "print" => match tokio::task::spawn_blocking(printer_link::prints).await {
+            Ok(Err(line)) => no(line.split(" Shall I").next().unwrap_or_default().replace(", Sir", "").trim_end_matches('.').to_string()),
+            _ => wait(Kind::Print, "your print", "when your print is done".into(), None),
+        },
         _ => no(format!("I can't tell when {target} is done")),
     }
 }
@@ -658,7 +687,7 @@ pub fn definitions() -> Vec<Value> {
         "name": TOOL,
         "description": "Keeps an eye on something and tells Sir once it happens. download: the download in his browser or in Steam finishes (`target`: one Steam game). closes: the application `target` exits (a render, an export, a game's update). work: the build or installation that runs is done. starts: `target` starts. online: the website `target` answers again. over: the song or film that plays ends. played: his game ends. list: what is being watched. cancel: stop watching (`target`, or everything).",
         "parameters": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["download", "closes", "work", "starts", "online", "over", "played", "list", "cancel"]},
+            "action": {"type": "string", "enum": ["download", "closes", "work", "starts", "online", "over", "played", "print", "list", "cancel"]},
             "target": {"type": "string", "description": "the application, website or game"}
         }, "required": ["action"]}
     }})]
@@ -680,11 +709,13 @@ pub fn intent(s: &str) -> Option<Value> {
     if let Some(site) = back_online(rest) {
         return Some(json!({ "action": "online", "target": site }));
     }
-    if let Some(app) = finished_program(rest) {
+    // ("… when this song is over", "… wenn der Build fertig ist".)
+    let happens = happening(&format!("when {rest}")).or_else(|| happening(&format!("wenn {rest}"))).filter(|what| what["watch"] != "unknown");
+    // (A print is no program, though one that begins so may run.)
+    if let Some(app) = finished_program(rest).filter(|_| happens.as_ref().is_none_or(|what| what["watch"] != "print")) {
         return Some(json!({ "action": "closes", "target": app }));
     }
-    // ("… when this song is over", "… wenn der Build fertig ist".)
-    happening(&format!("when {rest}")).or_else(|| happening(&format!("wenn {rest}"))).filter(|what| what["watch"] != "unknown").map(|what| json!({ "action": what["watch"], "target": what["target"] }))
+    happens.map(|what| json!({ "action": what["watch"], "target": what["target"] }))
 }
 
 pub async fn run(args: &Value) -> Result<String, String> {
@@ -699,7 +730,7 @@ pub async fn run(args: &Value) -> Result<String, String> {
     match action {
         "closes" | "starts" if target.is_empty() => Ok(spoken("Which application?", "Which application, Sir?")),
         "online" if target.is_empty() => Ok(spoken("Which website?", "Which website, Sir?")),
-        "download" | "closes" | "work" | "starts" | "online" | "over" | "played" => match look(action, &target).await {
+        "download" | "closes" | "work" | "starts" | "online" | "over" | "played" | "print" => match look(action, &target).await {
             Err(Nothing::Already(line) | Nothing::No(line)) => Ok(spoken(&line, format!("{line}, Sir."))),
             Ok(found) => {
                 let told = found.told.clone();

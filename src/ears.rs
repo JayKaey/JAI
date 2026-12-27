@@ -440,28 +440,32 @@ impl RollingSpeechTranscriptBuffer {
         self.push_at(text, ignored, Instant::now());
     }
 
-    fn push_at(&mut self, text: &str, ignored: bool, at: Instant) {
+    /// (What was written down later than it was said stands where it was said.)
+    pub fn push_at(&mut self, text: &str, ignored: bool, at: Instant) {
         let text = text.trim();
         if text.is_empty() {
             return;
         }
-        self.segments.push_back(HeardSegment { text: text.to_string(), at, ignored });
+        let place = self.segments.partition_point(|s| s.at <= at);
+        self.segments.insert(place, HeardSegment { text: text.to_string(), at, ignored });
         while self.segments.len() > Self::CAPACITY {
             self.segments.pop_front();
         }
-        self.segments.retain(|s| at.duration_since(s.at) <= Self::MAX_AGE);
+        let newest = self.segments.back().map_or(at, |s| s.at);
+        self.segments.retain(|s| newest.duration_since(s.at) <= Self::MAX_AGE);
+    }
+
+    /// Whether something that was not for him was said lately enough to be meant by "do that".
+    pub fn referable(&self, now: Instant) -> bool {
+        self.segments.iter().rev().find(|s| s.ignored).is_some_and(|s| now.duration_since(s.at) <= Self::REFERENCE_WINDOW)
     }
 
     /// The ignored speech a bare "JAI" / "JAI, do that for me" refers to: every ignored
     /// segment of the last 25 s (oldest first), when the newest is at most 12 s old. Taken out of
     /// the buffer so it is never acted on twice.
-    pub fn take_referenced(&mut self) -> Option<String> {
-        self.take_referenced_at(Instant::now())
-    }
-
-    fn take_referenced_at(&mut self, now: Instant) -> Option<String> {
-        let newest = self.segments.iter().rev().find(|s| s.ignored)?;
-        if now.duration_since(newest.at) > Self::REFERENCE_WINDOW {
+    /// (`now`: when he said "do that". What was written down for it took its time.)
+    pub fn take_referenced(&mut self, now: Instant) -> Option<String> {
+        if !self.referable(now) {
             return None;
         }
         let picked: Vec<String> = self
@@ -614,10 +618,15 @@ mod relevance_tests {
         let start = Instant::now();
         buf.push_at("Turn the music down a bit", true, start);
         buf.push_at("and open Discord", true, start + Duration::from_secs(3));
-        assert_eq!(buf.take_referenced_at(start + Duration::from_secs(8)).as_deref(), Some("Turn the music down a bit. and open Discord"));
-        assert!(buf.take_referenced_at(start + Duration::from_secs(9)).is_none(), "taken once");
+        assert_eq!(buf.take_referenced(start + Duration::from_secs(8)).as_deref(), Some("Turn the music down a bit. and open Discord"));
+        assert!(buf.take_referenced(start + Duration::from_secs(9)).is_none(), "taken once");
+        // Written down later than what came after it: it stands where it was said.
+        buf.push_at("and open Discord", true, start + Duration::from_secs(3));
+        buf.push_at("Turn the music down a bit", true, start);
+        assert!(buf.referable(start + Duration::from_secs(8)));
+        assert_eq!(buf.take_referenced(start + Duration::from_secs(8)).as_deref(), Some("Turn the music down a bit. and open Discord"));
         buf.push_at("Turn the music down", true, start);
-        assert!(buf.take_referenced_at(start + Duration::from_secs(30)).is_none(), "too old to refer to");
+        assert!(buf.take_referenced(start + Duration::from_secs(30)).is_none(), "too old to refer to");
         for i in 0..8 {
             buf.push_at(&format!("line {i}"), false, start);
         }

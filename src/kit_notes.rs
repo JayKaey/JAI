@@ -929,6 +929,9 @@ static RULE_LIST: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:list|show)\s+(?:me
 static RULE_REMOVE: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:delete|remove|forget|drop)\s+(?:the\s+|my\s+)?rule\s+(?:number\s+)?(?:the\s+)?(?P<n>\d+|one|two|three|four|five|first|second|third|fourth|fifth|last)(?:\s+(?:one|rule))?$|^(?:delete|remove|forget|drop)\s+(?:the\s+|my\s+)?(?P<nth>first|second|third|fourth|fifth|last)\s+rule$|^(?:delete|remove|forget|drop)\s+(?:the\s+|my\s+)?rule\s+(?:about|for|with)\s+(?P<about>.+)$|^(?:delete|remove|forget)\s+(?P<all>all)\s+(?:my\s+)?rules$|^lösche?\s+regel\s+(?P<n2>\d+)$|^(?:(?:delete|remove|forget|drop|cancel)\s+(?:that|this|the)\s+rule|lösche?\s+(?:die|diese)\s+regel)$")
 });
+static POSTURE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:(?P<off>stop|dont|don t|do not|hör auf)\s+)?(?:(?:watch|watching|track|tracking|mind|minding|monitor|monitoring|keep\s+an\s+eye\s+on|keeping\s+an\s+eye\s+on|pay\s+attention\s+to|paying\s+attention\s+to|look\s+after|looking\s+after)\s+(?:my\s+posture|how\s+i\s+sit)|(?:remind|reminding|tell|telling)\s+me\s+(?:to\s+sit\s+(?:up\s+)?(?:straight|upright)(?:ly)?(?:\s+when(?:ever)?\s+i(?:\s+a)?m?\s+slouch(?:ing)?)?|(?:when|if|that)\s+i(?:\s+a)?m?\s+slouch(?:ing)?)|(?:achte|pass)\s+auf\s+meine\s+haltung(?:\s+auf)?|(?:auf\s+)?meine\s+haltung\s+zu\s+achten|erinner(?:e)?\s+mich\s+(?:daran\s+)?(?:gerade|aufrecht)\s+zu\s+sitzen(?:\s+wenn\s+ich\s+krumm\s+sitze)?)(?:\s+(?:please|for\s+me|from\s+now\s+on|any\s*more|today|bitte|ab\s+jetzt))*$")
+});
 static RULE_WHEN: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:whenever|every\s+time|each\s+time|when|as\s+soon\s+as|immer\s+wenn|jedes\s+mal\s+wenn|sobald|wenn)\s+(.+)$"));
 static RULE_IF: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:if|falls)\s+(.+)$"));
 static RULE_SUBJECT: LazyLock<Regex> = LazyLock::new(|| {
@@ -1063,7 +1066,7 @@ pub fn parse_rule(s: &str) -> Option<(When, String)> {
         if is_tell_me(order) {
             return Some((When::Sees(event), "tell me".into()));
         }
-        return (crate::ears::COMMAND_VERBS.contains(&first) && !first.starts_with("remind") && !first.starts_with("erinner")).then(|| (When::Sees(event), order.into()));
+        return ((first == "say" || crate::ears::COMMAND_VERBS.contains(&first)) && !first.starts_with("remind") && !first.starts_with("erinner")).then(|| (When::Sees(event), order.into()));
     }
     // A sound (said with "if" too: "if I clap twice, turn on the lights").
     if let Some((sound, order)) = RULE_WHEN.captures(s).or_else(|| RULE_IF.captures(s)).and_then(|c| crate::sound_sense::said(c.get(1)?.as_str())) {
@@ -1104,13 +1107,20 @@ pub fn rule_command(s: &str) -> Option<Value> {
             None => json!({"action": "remove", "about": c.name("about").map_or("", |about| about.as_str().trim())}),
         });
     }
+    // "Watch my posture" is "tell me when I slouch", and "stop watching my posture" takes that back.
+    if let Some(c) = POSTURE.captures(s) {
+        let when = When::Sees(crate::room_camera::Event::Slouch);
+        return Some(if c.name("off").is_some() { json!({"action": "remove", "about": when.words()}) } else { json!({"action": "add", "when": when.to_json(), "then": "tell me"}) });
+    }
     // "Always tell me that, even when you're not listening": the message rule he has just made.
     if RULE_INSIST.is_match(s) {
         return Some(json!({"action": "insist"}));
     }
     let (when, order) = parse_rule(s)?;
+    // ("Tell me to sit up straight when I slouch".)
+    let order = if POSTURE.is_match(&order) { "tell me".to_string() } else { order };
     // (Only what he can carry out is a rule: "when Discord closes I feel lonely" is talk.)
-    (!order.is_empty() && (is_tell_me(&order) || is_read_out(&order) || crate::ear::is_order(&order) || crate::system_power::power_request(&order).is_some())).then(|| json!({"action": "add", "when": when.to_json(), "then": order}))
+    (!order.is_empty() && (is_tell_me(&order) || is_read_out(&order) || crate::ear::is_order(&order) || crate::light_talk::said_aloud(&order).is_some() || crate::system_power::power_request(&order).is_some())).then(|| json!({"action": "add", "when": when.to_json(), "then": order}))
 }
 
 /// His rules: (the key each is kept by, when, what then).
@@ -1174,8 +1184,10 @@ pub fn rule(args: &Value) -> Result<String, String> {
                 return Err("And what shall I do then, Sir?".to_string());
             }
             let kept = rules();
+            // (What nobody watches for never comes.)
+            let blind = if matches!(when, When::Sees(_)) && !crate::room_camera::watching() { " I'm not watching, though. Shall I start watching?" } else { "" };
             if kept.iter().any(|(_, w, t)| *w == when && *t == then) {
-                return Ok(say("That rule is kept already.", "I have that rule already, Sir."));
+                return Ok(say("That rule is kept already.", format!("I have that rule already, Sir.{blind}")));
             }
             // The same order once more, with or without its "always": it takes the old one's place.
             if let Some((key, ..)) = kept.iter().find(|(_, w, t)| *w == when && bare(t).0 == bare(&then).0) {
@@ -1187,7 +1199,9 @@ pub fn rule(args: &Value) -> Result<String, String> {
             let (tell, read) = (is_tell_me(&then), is_read_out(&then));
             let will = if tell { "tell you" } else if read { "read it out" } else { then.as_str() };
             let always = if (tell || read) && insists(&then) { ", whatever mode I am in" } else { "" };
-            Ok(say(format!("Rule kept: {} → {then}", when.words()), format!("Understood, Sir. {}, I'll {will}{always}.", capitalised(&when.words()))))
+            // (Said to Sir it is he who does it.)
+            let whenever = capitalised(&when.words()).replace("Whenever I ", "Whenever you ").replace(" my ", " your ");
+            Ok(say(format!("Rule kept: {} → {then}", when.words()), format!("Understood, Sir. {whenever}, I'll {will}{always}.{blind}")))
         }
         "remove" => {
             let Some(gone) = rules_to_go(args) else {
@@ -1380,7 +1394,7 @@ async fn set_off(tools: &crate::tools::ToolContext, when: &When) -> bool {
     let protocols = tools.protocols.list().into_iter().filter(|p| p.when.iter().any(|line| when_of(line).as_ref().is_some_and(matches))).collect();
     // At departure the live views are already empty. Use the last confident reading at the exit.
     let view = match when {
-        When::Sees(crate::room_camera::Event::Leave(wearing)) => crate::room_camera::Reading { present: Some(false), wearing: *wearing, standing: None },
+        When::Sees(crate::room_camera::Event::Leave(wearing)) => crate::room_camera::Reading { present: Some(false), wearing: *wearing, ..Default::default() },
         _ => crate::room_camera::reading(),
     };
     let (orders, protocols) = crate::conditions::due(Some(tools), orders, protocols, view).await;
@@ -1456,7 +1470,8 @@ pub fn start(tools: crate::tools::ToolContext, stop: tokio_util::sync::Cancellat
             let waiting: Vec<When> = all.iter().map(|(_, when, _)| when.clone()).chain(protocols.iter().flat_map(|p| &p.when).filter_map(|line| when_of(line))).collect();
             // (The radar listens for every kind of sound while something waits on one.)
             let sounds = waiting.iter().any(|when| matches!(when, When::Hears(_)));
-            crate::sound_sense::set_awaited(sounds, sounds && protocols.iter().any(crate::conditions::waits_for_words));
+            let others = waiting.iter().any(|when| matches!(when, When::Hears(crate::sound_sense::Sound::SomeoneElse)));
+            crate::sound_sense::set_awaited(sounds, sounds && protocols.iter().any(crate::conditions::waits_for_words), others);
             // What the other PCs did, and the game on this one ("i": the first look only learns it).
             let mut pcs = crate::fleet::events();
             let game = crate::vram_guard::game_now().map(|(game, _)| game);

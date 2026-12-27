@@ -17,6 +17,7 @@ use super::{
 };
 use crate::{
     audio_mixer,
+    focus::FocusTracker,
     monitors::{self, Monitor},
     music,
     stark::StarkEvent,
@@ -647,7 +648,7 @@ impl Remote {
             }
             return;
         }
-        if let (Some(seen), Some(stands), true) = (seen.as_mut(), stands, self.control.held()) {
+        if let (Some(seen), Some(hand), Some(stands), true) = (seen.as_mut(), hand, stands, self.control.held()) {
             seen.closing = self.finger.closing;
             self.late += (self.session.now().saturating_sub(at).min(75) as f32 - self.late) * 0.05;
             let [is, ahead] = self.finger.goes(at, CAMERA + self.late + (EVERY * STEPS.into()).as_millis() as f32);
@@ -656,6 +657,7 @@ impl Remote {
                 let (line, mut reach) = (map.line(stands), lock(&REACH));
                 reach.follow(at, self.finger.reach(&map, main, look.size, turn), map.free(line));
                 let to = map.at(line + is, &mut reach);
+                seen.over = Some(map.at(map.line(self.finger.whole(hand, look.size, turn)), &mut { *reach }));
                 Points { line, to, ahead: map.at(line + is + ahead, &mut reach) - to, hand: (PALM * map.far(line) * reach.times().max_elem()).max(1.), known: true }
             });
             // (He was not shown them yet: the pointer goes as far as Sir's finger would have it.)
@@ -803,6 +805,9 @@ fn note(session: &Session, what: &str) {
 /// (`room_foresee`).
 const CAMERA: f32 = 40.;
 
+/// A hand that is held before a window tells so with every look. So long the last time counts.
+const MEANS: Duration = Duration::from_millis(400);
+
 /// What the hand does to the pointer and to windows. Everything else goes on to `slow`.
 fn steer(note: &dyn Fn(&str), acts: &mpsc::Receiver<Act>, slow: &UnboundedSender<Act>) {
     let (mut grip, mut guess) = (Grip::default(), Guess::default());
@@ -812,19 +817,35 @@ fn steer(note: &dyn Fn(&str), acts: &mpsc::Receiver<Act>, slow: &UnboundedSender
     // (Where the pointer stands, once he put it there.)
     let mut stands: Option<Vec2> = None;
     let mut pushes = false;
+    // (What a hand is held before that may swipe, as long as it is and does nothing else.)
+    let mut before: Option<(Instant, Vec2)> = None;
     let mut held: Option<InHand> = None;
     let mut rolls = 0f32;
     loop {
         let next = match steps {
             0 if rolls != 0. => acts.recv_timeout(EVERY),
             // (What he holds still is going nowhere any more.)
-            0 if guess.waits() => acts.recv_timeout(EVERY * 20),
+            0 if guess.waits() || before.is_some() => acts.recv_timeout(EVERY * 20),
             0 => acts.recv().map_err(|_| RecvTimeoutError::Disconnected),
             _ => acts.recv_timeout(EVERY),
         };
         // (Whatever the hand does next holds the page.)
         rolls = if next.is_ok() { 0. } else { rolls };
+        let meant = before.is_some();
+        before = match &next {
+            Ok(Act::Means(to)) => Some((Instant::now(), *to / scale())),
+            Ok(Act::Aside(_) | Act::Page(_) | Act::Scroll(_)) | Err(_) => before.filter(|(then, _)| then.elapsed() < MEANS),
+            Ok(_) => None,
+        };
+        let passes = meant && before.is_none();
+        if passes {
+            guess.passes();
+        }
+        // (The frame goes. It does not leap to where the pointer happens to stand.)
+        let idle = passes && next.is_err();
+        let before = before.map(|(_, to)| to);
         let act = match next {
+            Ok(Act::Means(_)) => None,
             Ok(Act::Move(by)) => {
                 if stands.take().is_some() {
                     way = Vec2::ZERO;
@@ -891,14 +912,23 @@ fn steer(note: &dyn Fn(&str), acts: &mpsc::Receiver<Act>, slow: &UnboundedSender
                 grip.moved();
             }
         }
-        let at = stands.map(|at| at / scale()).or_else(that::here);
+        let pointer = stands.map(|at| at / scale()).or_else(that::here);
+        let at = before.or(pointer);
         let Some(act) = act else {
-            if let Some(at) = at {
+            if let Some(at) = at.filter(|_| !idle) {
                 let by = if stands.is_some() { scale() } else { 1. };
-                guess.goes(at, ahead[0] / by, long / by, grip.stands());
+                guess.goes(at, before.is_some(), ahead[0] / by, long / by, grip.stands());
             }
             continue;
         };
+        // (The wheel turns what is under the pointer: so that goes into the window the hand means.)
+        if let Some(to) = before.filter(|_| matches!(act, Act::Page(_) | Act::Scroll(_))).and_then(|to| guess.under(to, pointer.or_else(|| that::pointer().ok()))) {
+            that::went(None);
+            stands = Some(to * scale());
+            if let Err(e) = point_at(to) {
+                tracing::debug!("[camera] The pointer: {e}");
+            }
+        }
         let done = match &act {
             Act::Press(down) => desk::button(false, *down),
             Act::Scroll(notches) => desk::wheel((*notches).into()),
@@ -969,9 +999,9 @@ fn steer(note: &dyn Fn(&str), acts: &mpsc::Receiver<Act>, slow: &UnboundedSender
                     Way::Up => Vec2::UP,
                     _ => Vec2::DOWN,
                 };
-                match at.or_else(|| that::pointer().ok()).and_then(|at| Some((at, guess.aside(at, way)?))) {
-                    Some((at, (window, Sent::To(goal)))) => grip.take(&window, true, Some(at)).map(|_| grip.let_go(Some(&goal))),
-                    Some((_, (window, Sent::Hidden(hidden)))) => {
+                match at.or_else(|| that::pointer().ok()).and_then(|at| guess.aside(at, way)) {
+                    Some((window, Sent::To(goal))) => grip.take(&window, true, None).map(|_| grip.let_go(Some(&goal))),
+                    Some((window, Sent::Hidden(hidden))) => {
                         that::hide(&window, hidden);
                         Ok(())
                     }
@@ -1117,7 +1147,7 @@ async fn does(tools: &ToolContext, deed: &Deed) -> Result<Option<String>, String
         Deed::Next => player(tools, "next").await?,
         Deed::Previous => player(tools, "previous").await?,
         Deed::Yes | Deed::No => {
-            let Some(answer) = asked(deed) else { return Ok(None) };
+            let Some(answer) = asked(&tools.focus, *deed == Deed::Yes) else { return Ok(None) };
             tracing::info!("[camera] Sir's hand answers: {answer}");
             say("thumb", answer, false)?;
         }
@@ -1132,9 +1162,32 @@ async fn does(tools: &ToolContext, deed: &Deed) -> Result<Option<String>, String
 }
 
 /// The word a thumb says, while a question waits for it.
-fn asked(deed: &Deed) -> Option<&'static str> {
-    let word = if *deed == Deed::Yes { "yes" } else { "no" };
-    (crate::ask_first::would_answer(word) || crate::workshop::would_answer(word)).then_some(word)
+fn asked(focus: &FocusTracker, yes: bool) -> Option<&'static str> {
+    let word = if yes { "yes" } else { "no" };
+    (crate::ask_first::would_answer(word) || crate::workshop::would_answer(word) || focus.just_asked()).then_some(word)
+}
+
+/// The word his head says. (A nod is quickly made: it says yes to nothing that cannot be taken
+/// back, nor to the Workshop. A shake says no to anything.)
+fn nodded(focus: &FocusTracker, yes: bool) -> Option<&'static str> {
+    let weighs = || crate::ask_first::weighs() || crate::workshop::would_answer("yes") || focus.just_offered().is_some_and(|offer| offer.terminate.is_some() || crate::ask_first::weighty(&offer.tool, &offer.args));
+    asked(focus, yes).filter(|_| !yes || !weighs())
+}
+
+/// The questions that wait, by their moments: another question has another one.
+pub(super) type Waits = (Option<std::time::Instant>, Option<std::time::Instant>, bool);
+
+/// What waits that he may answer with his head.
+pub(super) fn waits_for_a_nod(tools: &ToolContext) -> Option<Waits> {
+    let waits = (crate::ask_first::waits_until(), tools.focus.asked_at(), crate::workshop::would_answer("no"));
+    (moves().nods && waits != (None, None, false)).then_some(waits)
+}
+
+/// He has nodded, or shaken his head. Whether that was an answer.
+pub(super) fn nods(tools: &ToolContext, yes: bool) -> bool {
+    let Some(answer) = nodded(&tools.focus, yes) else { return false };
+    tracing::info!("[camera] Sir's head answers: {answer}");
+    tools.stark.events.send(StarkEvent::RunMacro { name: "nod".into(), steps: vec![answer.into()], quiet: false }).is_ok()
 }
 
 /// A sign held up: Sir's own rules and protocols for it first. With none, what his gestures have
@@ -1145,7 +1198,7 @@ async fn signed(session: &Session, tools: &ToolContext, sign: Sign) -> Option<De
     }
     let deed = moves().sign(sign)?.clone();
     if matches!(deed, Deed::Yes | Deed::No) {
-        asked(&deed)?;
+        asked(&tools.focus, deed == Deed::Yes)?;
         tokio::time::sleep(MEANT).await;
         lock(&session.data).hands.iter().flatten().any(|hand| hand.sign() == Some(sign)).then_some(())?;
     }
@@ -1156,7 +1209,42 @@ async fn signed(session: &Session, tools: &ToolContext, sign: Sign) -> Option<De
 mod tests {
     use super::*;
     use crate::room_camera::vision::Person;
+    use crate::focus::PendingOffer;
     use eframe::egui::{pos2, vec2, Rect};
+    use serde_json::json;
+
+    /// A thumb and a head answer what he asks, "Shall I …?" too. But a nod deletes nothing, closes
+    /// nothing and leaves the PC on.
+    #[test]
+    fn a_nod_says_yes_to_nothing_that_cannot_be_taken_back() {
+        let focus = FocusTracker::new();
+        let says = |focus: &FocusTracker| [asked(focus, true), nodded(focus, true), nodded(focus, false)];
+        assert_eq!(says(&focus), [None; 3], "nobody has asked anything");
+        let offer = |tool: &str, args, terminate: Option<&str>| focus.note_offer(PendingOffer { tool: tool.into(), args, terminate: terminate.map(Into::into) });
+        offer("open_application", json!({ "app_name": "spotify" }), None);
+        assert_eq!(says(&focus), [Some("yes"), Some("yes"), Some("no")]);
+        offer("close_application", json!({ "app_name": "spotify" }), Some("spotify"));
+        assert_eq!(says(&focus), [Some("yes"), None, Some("no")]);
+        focus.clear_offer();
+        for (tool, args, nods) in [
+            ("open_application", json!({ "app_name": "spotify" }), Some("yes")),
+            ("modify_or_delete_calendar_event", json!({ "action": "delete", "title": "Dentist" }), None),
+            ("shutdown_jai", json!({}), None),
+            ("discord_bot", json!({ "action": "send", "to": "Max", "message": "hi", "send_immediately": true }), None),
+            ("github_installer", json!({ "action": "install", "target": "a/b", "confirmed": true }), None),
+            ("close_application", json!({ "app_name": "spotify" }), None),
+            ("reminders", json!({ "action": "cancel", "id": 1 }), None),
+            ("file_helper", json!({ "action": "free_space", "what": "bin", "confirmed": true }), None),
+            ("reminders", json!({ "action": "set", "text": "tea" }), Some("yes")),
+            (crate::room_camera::TOOL, json!({ "action": "share" }), None),
+            (crate::room_camera::TOOL, json!({ "action": "gestures", "on": true }), Some("yes")),
+            (crate::away_mode::TOOL, json!({ "action": "digest" }), Some("yes")),
+        ] {
+            crate::ask_first::hold("an order", tool, &args, "Shall I?");
+            assert_eq!(says(&focus), [Some("yes"), nods, Some("no")], "{tool}");
+            crate::ask_first::drop_it();
+        }
+    }
 
     fn person(x: f32) -> Person {
         Person { rect: Rect::from_center_size(pos2(x, 400.), vec2(200., 500.)), score: 0.9, face: Some(Rect::from_center_size(pos2(x, 200.), vec2(80., 100.))), eyes: None, print: Vec::new(), body: None }

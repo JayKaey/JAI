@@ -25,6 +25,31 @@ fn smart_home_orders_reach_the_right_tool_in_both_languages() {
         ("What is the status of the desk lamp?", json!({"action":"status","target":"desk lamp"})),
         ("Dim the desk lamp to forty five percent", json!({"action":"brightness","target":"desk lamp","percent":45})),
         ("Setze die Küchenlampe auf fünfzig Prozent", json!({"action":"brightness","target":"küchenlampe","percent":50})),
+        ("Dim the lights", json!({"action":"brightness","target":"lights","by":-30})),
+        ("Can you dim the desk lamp a bit?", json!({"action":"brightness","target":"desk lamp","by":-15})),
+        ("Dim the lights by 20 percent", json!({"action":"brightness","target":"lights","by":-20})),
+        ("Make the lights in the kitchen much brighter", json!({"action":"brightness","target":"kitchen lights","by":50})),
+        ("Make the lamp a little bit darker", json!({"action":"brightness","target":"lamp","by":-15})),
+        ("Turn the lights down", json!({"action":"brightness","target":"lights","by":-30})),
+        ("Turn up the lights in the living room", json!({"action":"brightness","target":"living room lights","by":30})),
+        ("Turn the brightness of the lamp down", json!({"action":"brightness","target":"lamp","by":-30})),
+        ("Mach das Licht etwas heller", json!({"action":"brightness","target":"licht","by":15})),
+        ("Dimme die Küchenlampe", json!({"action":"brightness","target":"küchenlampe","by":-30})),
+        ("Dim down the lights", json!({"action":"brightness","target":"lights","by":-30})),
+        ("Dim the living room", json!({"action":"brightness","target":"living room lights","by":-30})),
+        ("Dim the desk lamp by 10", json!({"action":"brightness","target":"desk lamp","by":-10})),
+        ("Desk lamp a bit brighter", json!({"action":"brightness","target":"desk lamp","by":15})),
+        ("Dreh das Licht runter", json!({"action":"brightness","target":"licht","by":-30})),
+        ("Dim the lamp to a minimum", json!({"action":"brightness","target":"lamp","percent":1})),
+        ("Set the lights to full brightness", json!({"action":"brightness","target":"lights","percent":100})),
+        ("Lights at 50 percent", json!({"action":"brightness","target":"lights","percent":50})),
+        ("Lower the lights to 30 percent", json!({"action":"brightness","target":"lights","percent":30})),
+        ("Turn the lamp down to 20", json!({"action":"brightness","target":"lamp","percent":20})),
+        ("Bring the kitchen lights up to 80 percent", json!({"action":"brightness","target":"kitchen lights","percent":80})),
+        ("Set the brightness of the desk lamp to 40 percent", json!({"action":"brightness","target":"desk lamp","percent":40})),
+        ("Dreh das Licht runter auf 30 Prozent", json!({"action":"brightness","target":"licht","percent":30})),
+        ("Set the bedroom fan to 40 percent", json!({"action":"speed","target":"bedroom fan","percent":40})),
+        ("Dim the lights to 30 percent", json!({"action":"brightness","target":"lights","percent":30})),
         ("Make the desk lamp red", json!({"action":"color","target":"desk lamp","color":"red"})),
         ("Set the bedroom fan to 60%", json!({"action":"speed","target":"bedroom fan","percent":60})),
         ("Set the hall thermostat to 21.5 degrees", json!({"action":"temperature","target":"hall thermostat","degrees":21.5})),
@@ -76,6 +101,22 @@ fn smart_home_never_guesses_a_change_or_claims_pc_controls() {
         "what is a fan",
         "what is light",
         "play back in black",
+        // What gets darker, lower or louder and is no lamp of his.
+        "dim the screen",
+        "make the monitor darker",
+        "make the night light darker",
+        "turn the volume down",
+        "turn down the heating",
+        "lower the blinds",
+        "make it brighter",
+        "volume at 50 percent",
+        "the lights are too bright",
+        "the light gets darker",
+        "is the light brighter",
+        "raise the blinds",
+        "turn the lights down at 8",
+        "remind me to dim the lights to 50 percent",
+        "turn the brightness down to 20 percent",
     ] {
         assert_eq!(command(&crate::intents::normalize_phrase(words)), None, "{words}");
     }
@@ -148,6 +189,14 @@ fn smart_home_validates_device_class_capabilities_and_limits() {
     }
     assert_eq!(light.service(&json!({"action":"brightness","percent":0})).unwrap().0, "turn_off");
     assert!(device("switch.fan", "unavailable", Value::Null).service(&json!({"action":"on"})).is_err());
+    // From how bright a lamp is now.
+    let to = |state: &str, attributes: Value, by: i64| device("light.desk", state, attributes).service(&json!({"action":"brightness","by":by}));
+    assert_eq!(to("on", json!({"brightness":128}), -30).unwrap(), ("turn_on", json!({"brightness_pct":20})));
+    assert_eq!(to("on", json!({"brightness":26}), -30).unwrap(), ("turn_on", json!({"brightness_pct":5})), "never quite out");
+    assert_eq!(to("on", json!({"brightness":230}), 30).unwrap(), ("turn_on", json!({"brightness_pct":100})));
+    assert_eq!(to("off", json!({"brightness":230}), 30).unwrap(), ("turn_on", json!({"brightness_pct":30})));
+    assert_eq!(to("off", json!({"brightness":230}), -30).unwrap(), ("turn_off", json!({})));
+    assert!(to("on", json!({"supported_color_modes":["onoff"]}), -30).unwrap_err().contains("cannot dim"));
 }
 
 /// A scripted peer on loopback. Keep every request, including the ones a
@@ -277,6 +326,21 @@ async fn smart_home_hub_only_sends_selected_ids_and_preflights_the_whole_group()
     assert_eq!(requests[5].0, "GET /api/states");
     assert_eq!(requests[6].0, "POST /api/services/light/turn_off");
     assert_eq!(requests[6].2, json!({"entity_id":["light.one","light.two"]}));
+}
+
+#[tokio::test]
+async fn smart_home_dims_each_lamp_of_a_group_from_where_it_stands() {
+    let lamp = |id: &str, state: &str, brightness: i32| json!({"entity_id":id,"state":state,"attributes":{"brightness":brightness}});
+    let states = (200, json!([lamp("light.one", "on", 255), lamp("light.two", "on", 128), lamp("light.three", "on", 255)]));
+    let (url, server) = peer(vec![states, (200, json!([])), (200, json!([]))]).await;
+    let mut hub = Home::connection(&[], Kind::Assistant, &url, "sample").unwrap();
+    for (id, name) in [("light.one", "Desk"), ("light.two", "Kitchen"), ("light.three", "Shelf")] {
+        hub.devices.insert(id.into(), select(name, false));
+    }
+    assert!(execute(&[hub], &command("dim all the lights").unwrap()).await.unwrap().contains("3 selected"));
+    let mut sent: Vec<String> = server.await.unwrap()[1..].iter().map(|(_, _, body)| body.to_string()).collect();
+    sent.sort();
+    assert_eq!(sent, [json!({"brightness_pct":20,"entity_id":"light.two"}).to_string(), json!({"brightness_pct":70,"entity_id":["light.one","light.three"]}).to_string()]);
 }
 
 #[tokio::test]
