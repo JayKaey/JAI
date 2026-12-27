@@ -64,6 +64,8 @@
 # profiles measured from them are caches keyed to the exact clip files.
 *.mp3
 *.wav
+# (The clips the tests listen to: made-up voices.)
+!/tests/fixtures/*.wav
 *.avi
 *.mp4
 *.mkv
