@@ -49,8 +49,8 @@ The models and runtimes are too large for git and are not in this repository:
   graphics card is needed, and the model takes about 2.3 GB of RAM.
   A larger one for the graphics card (`Qwen3.5-4B-Q4_K_M.gguf`, 2.7 GB) is fetched only when you
   switch it on (see "How he understands you").
-- Instant Replay ("clip that") records the screen only once its rolling buffer is
-  switched on in the Integrations window.
+- Instant Replay ("clip that") keeps the screen only once you have switched it on (“turn on instant
+  replay”, or the Integrations window).
 - `runtime\llama` and `runtime\espeak-ng`: when they are missing, `tools\package.ps1` fetches
   llama.cpp's server (release b12774, checked by its SHA-256; only the server and its libraries
   are kept) and copies eSpeak NG from a local install.
@@ -571,6 +571,29 @@ the PC goes off in the middle, only its last seconds are missing. On KDE the pic
 screen cast, and the graphics card encodes it (NVIDIA, AMD or Intel); without such a card the processor
 does, at 30 pictures a second. On Windows ffmpeg films 30 pictures a second, and a game that owns the
 whole screen may come out black; that part is only compiled so far, never tried on a Windows PC.
+
+With an NVIDIA card on KDE the picture of a whole monitor stays on the card on its way from KWin to the
+encoder, which takes about a third of the processor's work it took before. Where the card refuses that,
+he copies the picture as he did, and the film goes on.
+
+#### “Clip that”
+
+“Turn on instant replay” (“schalte die Sofortwiederholung ein”) keeps the last minute of the monitor you
+use in memory, with everything the PC plays. **“Clip that”**, or “clip the last thirty seconds”, writes it
+to `Videos/JAI_Clips` in its own folder, as a film with sound and the transcript of what you and he said.
+Nothing touches the drive before that, and “turn off instant replay” forgets what was kept. “Set instant
+replay to two minutes” says how far back it goes, 10 seconds to 5 minutes; the Integrations window has it
+as a setting, too. Your microphone is not on it.
+
+**“Play the last clip”**, **“where are my clips?”** and **“delete the last clip”** do for clips what they do
+for recordings, and “is instant replay on?” tells you.
+
+- It is off until you want it. When you ask for a clip while it is off, he asks whether to keep your
+  screen from now on.
+- With an NVIDIA card on KDE it is a film of up to 60 pictures a second: the card encodes it, and it costs
+  about a tenth of one processor core. Everywhere else he keeps up to five pictures a second without
+  sound, so a game never pays for it.
+- When the monitor goes off or KWin starts anew, he goes on by himself as soon as there is a picture.
 
 ### The light pen
 

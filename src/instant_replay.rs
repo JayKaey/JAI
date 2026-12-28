@@ -11,12 +11,13 @@
 
 use crate::config::ConfigStore;
 use crate::features::{num_arg, spoken, user_folder};
+use crate::pattern::{re, Regex};
 use crate::tools::ToolContext;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
@@ -48,9 +49,56 @@ struct Frame {
     jpeg: Vec<u8>,
 }
 
+/// What is said about the kept screen: on, off and how long ("turn on instant replay", "keep the last two minutes of
+/// my screen"), whether it is on, a clip of it ("mach einen Clip davon"), and the clips there are ("play the last clip").
+pub(crate) fn asked(said: &str) -> Option<Value> {
+    static WORDS: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
+        const IT: &str = r"(?:the |my |die |das |den )?(?:instant[ -]?replays?|replay buffer|replay recorder|sofort[ -]?(?:wiederholung|replay)|replay)";
+        const CLIP: &str = r"(?:the |my |that |den |das |die |meinen? )?(?:(?:last|latest|newest|letzten?|neue?sten?) )?(?:(?:saved|screen) )?clip";
+        const CLIPS: &str = r"(?:the |my |all (?:the |my )?|die |meine |alle )?(?:saved )?clips(?: folder)?";
+        const SCREEN: &str = r"(?:of (?:my|the) screen|meines bildschirms|vom bildschirm)";
+        [
+            ("on", format!(r"^(?:(?:turn|switch) on {IT}|(?:turn|switch) {IT} on|(?:start|enable|activate|aktiviere?) {IT}|(?:schalte?|mache?|dreh) {IT} (?:ein|an))$")),
+            ("off", format!(r"^(?:(?:turn|switch) off {IT}|(?:turn|switch) {IT} off|(?:stop|disable|deactivate|deaktiviere?) {IT}|(?:schalte?|mache?|dreh) {IT} (?:aus|ab)|stop keeping (?:the last .+ {SCREEN}|(?:my|the) screen))$")),
+            ("long", format!(r"^(?:(?:set|change|stelle?) {IT} (?:to|auf)|(?:always keep|keep|behalte?|merk dir)(?: immer)? (?:the last|die letzten?)) (?P<span>.+?)(?: (?:{SCREEN}|instead|stattdessen)(?: ready| from now on| ab jetzt)?)?$")),
+            ("status", format!(r"^(?:is {IT} (?:still )?(?:on|running|active)|are you (?:still )?keeping (?:my|the) screen|ist {IT} (?:noch )?(?:an|aktiv|eingeschaltet)|läuft {IT}(?: noch)?)$")),
+            ("play", format!(r"^(?:play|show(?: me)?|open|watch|spiele?|zeige?(?: mir)?|öffne) {CLIP}(?: again| ab)?$")),
+            ("folder", format!(r"^(?:where (?:are|is) (?:{CLIPS}|{CLIP})(?: saved| stored)?|(?:open|show(?: me)?|zeige?(?: mir)?|öffne) {CLIPS}|wo (?:sind|ist|liegen|liegt) (?:{CLIPS}|{CLIP}))$")),
+            ("trash", format!(r"^(?:(?:delete|remove|trash|lösche?|entferne?) {CLIP}|throw {CLIP} away)$")),
+            ("clip", r"^(?:(?:make|take|create|save|mache?|erstelle?)(?: me| mir)? (?:a|einen|nen) clip(?: (?:of (?:that|this|it)|davon|daraus))?|clippe?(?: mal)? (?:das|es)(?: mal)?|(?:speichere?|sichere?) die letzten? (?P<span>.+?)(?: (?:als clip|als video|vom bildschirm))?)$".to_string()),
+        ]
+        .into_iter()
+        .map(|(what, words)| (what, re(&words)))
+        .collect()
+    });
+    let (what, c) = WORDS.iter().find_map(|(what, words)| Some((*what, words.captures(said)?)))?;
+    // ("The last minute", "die letzten zwei Minuten".)
+    let span = c.name("span").map(|span| {
+        let words: Vec<&str> = span.as_str().split_whitespace().collect();
+        crate::listening_lock::span_in(&words).filter(|(_, at)| *at == (0..words.len())).map(|(span, _)| span.as_secs()).or_else(|| matches!(words[..], ["minute"]).then_some(60))
+    });
+    Some(match what {
+        "on" | "off" => json!({ "keep": what == "on" }),
+        "long" => json!({ "keep": true, "seconds": span?? }),
+        "clip" => json!({ "seconds": span.map_or(Some(None), |span| span.map(Some))? }),
+        _ => json!({ "action": what }),
+    })
+}
+
+/// How much of the screen is kept, in words.
+fn kept_for(tools: &ToolContext) -> String {
+    crate::reminders::spoken_duration(tools.config.read(|c| c.features.replay_seconds.clamp(10, 300) as i64))
+}
+
 /// The rolling in-memory buffer and its recorder thread.
 #[derive(Default)]
 struct Recorder {
+    /// Whether anything is to be kept, and that what is being kept now ends (another length, or nothing more).
+    wanted: AtomicBool,
+    stop: Arc<AtomicBool>,
+    /// The film of the last while, where the graphics card makes one (there are no `frames` then).
+    #[cfg(target_os = "linux")]
+    ring: Mutex<crate::screen_ring::Ring>,
     frames: Mutex<VecDeque<Frame>>,
     bytes: AtomicU64,
     running: AtomicBool,
@@ -59,6 +107,40 @@ struct Recorder {
 }
 
 impl Recorder {
+    /// The film of the last `span` and how long it is.
+    fn film(&self, span: Duration) -> Option<(Vec<u8>, f32)> {
+        #[cfg(target_os = "linux")]
+        return self.ring.lock().unwrap_or_else(|e| e.into_inner()).last(span, Instant::now()).map(|(film, long)| (film, long.as_secs_f32())).filter(|(_, long)| *long >= 2.0);
+        #[cfg(not(target_os = "linux"))]
+        return { let _ = span; None };
+    }
+
+    /// Keeps what the graphics card films until it is told to stop; false where none does.
+    #[cfg(target_os = "linux")]
+    fn films(&self, keep: Duration) -> bool {
+        let (mut known, mut tries) = (false, 0);
+        loop {
+            let began = Instant::now();
+            let why = match crate::screen_recorder::roll(&self.ring, keep, &self.stop) {
+                Ok(done) => return done,
+                Err(why) => why,
+            };
+            // (A monitor that was switched off, or KWin started anew: it goes on when the picture is back.)
+            known |= began.elapsed() > Duration::from_secs(20);
+            tries += 1;
+            if tries > 2 && !known {
+                warn!("[REPLAY] The graphics card films nothing ({why}): single pictures instead.");
+                return false;
+            }
+            for _ in 0..50 {
+                if self.stop.load(Ordering::Acquire) {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+
     fn push(&self, frame: Frame, keep: Duration) {
         let mut frames = self.frames.lock().unwrap_or_else(|e| e.into_inner());
         self.bytes.fetch_add(frame.jpeg.len() as u64, Ordering::Relaxed);
@@ -68,6 +150,15 @@ impl Recorder {
             if let Some(old) = frames.pop_front() {
                 self.bytes.fetch_sub(old.jpeg.len() as u64, Ordering::Relaxed);
             }
+        }
+    }
+
+    fn forget(&self) {
+        self.frames.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.bytes.store(0, Ordering::Relaxed);
+        #[cfg(target_os = "linux")]
+        {
+            *self.ring.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
         }
     }
 
@@ -102,25 +193,81 @@ impl Replay {
             info!("[REPLAY] Rolling recorder off: a test session never records Sir's screen.");
             return;
         }
-        if self.recorder.running.swap(true, Ordering::AcqRel) {
+        self.recorder.wanted.store(true, Ordering::SeqCst);
+        // (It runs already: it begins anew with the settings as they are now.)
+        if self.recorder.running.swap(true, Ordering::SeqCst) {
+            self.recorder.stop.store(true, Ordering::SeqCst);
             return;
         }
-        // At most 5 frames a second in the background: plenty for a replay, light on the GPU.
-        let fps = settings.replay_fps.clamp(1.0, 5.0);
-        let keep = Duration::from_secs(settings.replay_seconds.clamp(10, 300) as u64 + 2);
-        let width = settings.replay_width.clamp(320, 1920);
         let recorder = Arc::clone(&self.recorder);
-        let spawned = std::thread::Builder::new().name("jai-replay".into()).spawn(move || {
-            capture::run(&recorder, fps, width, keep);
-            recorder.running.store(false, Ordering::Release);
+        let spawned = std::thread::Builder::new().name("jai-replay".into()).spawn(move || loop {
+            recorder.stop.store(false, Ordering::SeqCst);
+            if !recorder.wanted.load(Ordering::SeqCst) {
+                recorder.running.store(false, Ordering::SeqCst);
+                // (Switched on again at this very moment.)
+                if !recorder.wanted.load(Ordering::SeqCst) || recorder.running.swap(true, Ordering::SeqCst) {
+                    break;
+                }
+            }
+            let settings = config.read(|c| c.features.clone());
+            let keep = Duration::from_secs(settings.replay_seconds.clamp(10, 300) as u64 + 2);
+            #[cfg(target_os = "linux")]
+            let films = recorder.films(keep);
+            #[cfg(not(target_os = "linux"))]
+            let films = false;
+            if !films {
+                // At most 5 frames a second in the background: plenty for a replay, light on the GPU.
+                capture::run(&recorder, settings.replay_fps.clamp(1.0, 5.0), settings.replay_width.clamp(320, 1920), keep);
+            }
+            recorder.forget();
+            // (It ended by itself: nothing here can be kept.)
+            if !recorder.stop.load(Ordering::SeqCst) {
+                recorder.wanted.store(false, Ordering::SeqCst);
+            }
         });
         match spawned {
-            Ok(_) => info!("[REPLAY] Rolling recorder: {fps} fps, {width} px wide, {} s in memory", keep.as_secs() - 2),
+            Ok(_) => info!("[REPLAY] Rolling recorder: the last {} s in memory", settings.replay_seconds.clamp(10, 300)),
             Err(e) => {
                 self.recorder.running.store(false, Ordering::Release);
                 warn!("[REPLAY] The recorder thread could not start: {e}");
             }
         }
+    }
+
+    /// Whether it is on, and what is done with the clips there are.
+    fn clips(&self, action: &str, args: &Value, tools: &ToolContext) -> Result<String, String> {
+        if action == "status" {
+            let on = tools.config.read(|c| c.features.replay_enabled) && self.is_running();
+            return Ok(if on { spoken("Instant Replay is on.", format!("Yes, Sir. I keep the last {} of your screen.", kept_for(tools))) } else { spoken("Instant Replay is off.", "No, Sir.") });
+        }
+        // (A test opens nothing on his screen.)
+        if crate::platform::hands_off() || crate::live_self_tester::dry() {
+            return Ok(spoken(format!("The clips: {action}."), "Very good, Sir."));
+        }
+        let all = user_folder("Videos").join("JAI_Clips");
+        let film = |folder: PathBuf| ["clip.mp4", "clip.avi"].map(|name| folder.join(name)).into_iter().find(|file| file.is_file());
+        let newest = std::fs::read_dir(&all).ok().and_then(|entries| entries.flatten().filter_map(|entry| film(entry.path())).max_by_key(|file| file.metadata().and_then(|about| about.modified()).ok()));
+        let Some(newest) = newest else { return Ok(spoken("There is no clip yet.", "There is no clip yet, Sir.")) };
+        match action {
+            "play" => {
+                tools.focus.note_file(&newest);
+                crate::platform::open(&newest.to_string_lossy())?;
+                Ok(spoken(format!("Playing {}", newest.display()), "Here it is, Sir."))
+            }
+            // (With what was said meanwhile, which lies beside it.)
+            "trash" => crate::kit_files::trash_newest(tools, args, newest.parent().unwrap_or(&all).to_path_buf(), "clip", "save_instant_replay"),
+            _ => {
+                crate::platform::open(&all.to_string_lossy())?;
+                Ok(spoken(format!("Clips: {}", all.display()), "In your videos, Sir. I've opened the folder."))
+            }
+        }
+    }
+
+    /// Keeps nothing any more, and forgets what is there.
+    pub fn stop(&self) {
+        self.recorder.wanted.store(false, Ordering::SeqCst);
+        self.recorder.stop.store(true, Ordering::SeqCst);
+        self.recorder.forget();
     }
 
     pub fn is_running(&self) -> bool {
@@ -129,18 +276,39 @@ impl Replay {
 
     /// `save_instant_replay`: the last `seconds` of screen and conversation.
     pub async fn save(&self, tools: &ToolContext, args: &Value) -> Result<String, String> {
+        if let Some(keep) = args["keep"].as_bool() {
+            tools.config.update(|c| {
+                c.features.replay_enabled = keep;
+                if let Some(secs) = args["seconds"].as_u64() {
+                    c.features.replay_seconds = secs.clamp(10, 300) as _;
+                }
+            });
+            if keep {
+                self.start(tools.config.clone());
+                return Ok(spoken("Instant Replay on.", format!("From now on I keep the last {} of your screen, Sir.", kept_for(tools))));
+            }
+            self.stop();
+            return Ok(spoken("Instant Replay off.", "I keep nothing of your screen any more, Sir."));
+        }
+        if let Some(action) = args["action"].as_str().filter(|action| *action != "clip") {
+            return self.clips(action, args, tools);
+        }
         let settings = tools.config.read(|c| c.features.clone());
         let seconds = num_arg(args, &["seconds", "duration", "last_seconds"]).unwrap_or(settings.replay_seconds as f64).clamp(5.0, 300.0);
-        let (frames, covered) = self.recorder.recent(Duration::from_secs_f64(seconds));
+        let span = Duration::from_secs_f64(seconds);
+        let film = self.recorder.film(span);
+        let (frames, covered) = film.as_ref().map_or_else(|| self.recorder.recent(span), |(_, long)| (Vec::new(), *long));
         let transcript: Vec<String> = {
             let t = TRANSCRIPT.lock().unwrap_or_else(|e| e.into_inner());
             let from = chrono::Local::now() - chrono::Duration::seconds(seconds as i64 + 30);
             t.iter().filter(|(at, _, _)| *at >= from).map(|(at, who, text)| format!("[{}] {who}: {text}", at.format("%H:%M:%S"))).collect()
         };
-        if frames.len() < 2 {
-            return Err(if !settings.replay_enabled {
-                "Instant Replay is off, Sir: switch on its rolling buffer in the Integrations window and I keep the screen from then on.".into()
-            } else if self.is_running() {
+        if film.is_none() && frames.len() < 2 && !settings.replay_enabled {
+            tools.focus.note_offer(crate::focus::PendingOffer { tool: "save_instant_replay".into(), args: json!({"keep": true}), terminate: None });
+            return Ok(spoken("Instant Replay is off: nothing of the screen was kept.", "I did not keep your screen, Sir. Shall I keep its last moments from now on?"));
+        }
+        if film.is_none() && frames.len() < 2 {
+            return Err(if self.is_running() {
                 "The replay buffer is still filling, Sir; give it a few seconds.".into()
             } else {
                 "The screen recorder is not running, so there is nothing to clip yet.".into()
@@ -154,13 +322,17 @@ impl Replay {
         let mut video: Option<PathBuf> = None;
         if let Some(ffmpeg) = crate::features::find_tool("ffmpeg") {
             let mp4 = folder.join("clip.mp4");
-            match encode_mp4(&ffmpeg, &frames, fps, &mp4).await {
+            let done = match &film {
+                Some((film, _)) => write_mp4(&ffmpeg, &["-f", "mpegts"], &["-c:v", "copy", "-c:a", "aac", "-b:a", "192k"], film, &mp4).await,
+                None => encode_mp4(&ffmpeg, &frames, fps, &mp4).await,
+            };
+            match done {
                 Ok(()) if file_size(&mp4) >= MIN_VIDEO_BYTES => video = Some(mp4),
                 Ok(()) => notes.push(format!("ffmpeg wrote only {} KB", file_size(&mp4) / 1024)),
                 Err(e) => notes.push(format!("ffmpeg failed: {e}")),
             }
         }
-        if video.is_none() {
+        if video.is_none() && film.is_none() {
             let avi = folder.join("clip.avi");
             let bytes = mjpeg_avi(&frames, fps).ok_or("The buffered frames could not be read as JPEG.")?;
             std::fs::write(&avi, bytes).map_err(|e| format!("{} could not be written: {e}", avi.display()))?;
@@ -179,10 +351,10 @@ impl Replay {
         let size_mb = file_size(&video) as f64 / 1_048_576.0;
         info!("[REPLAY] Saved {} frames ({covered:.1} s at {fps:.1} fps, {size_mb:.1} MB) to {}", frames.len(), video.display());
         tools.stark.pulse(&["brain", "replay", "vision"], false);
+        let pictures = if film.is_some() { "with the PC's sound".to_string() } else { format!("{} frames at {fps:.1} fps", frames.len()) };
         let display = format!(
-            "Instant Replay saved: the last {:.0} s ({} frames at {fps:.1} fps, {size_mb:.1} MB{}).\nVideo: {}\nFolder: {}",
+            "Instant Replay saved: the last {:.0} s ({pictures}, {size_mb:.1} MB{}).\nVideo: {}\nFolder: {}",
             covered.max(1.0),
-            frames.len(),
             if transcript.is_empty() { String::new() } else { ", with transcript".into() },
             video.display(),
             folder.display(),
@@ -197,11 +369,16 @@ fn file_size(path: &Path) -> u64 {
 
 /// ffmpeg reads the JPEG frames from a pipe (`image2pipe`) and writes an H.264 MP4.
 async fn encode_mp4(ffmpeg: &Path, frames: &[Vec<u8>], fps: f32, out: &Path) -> Result<(), String> {
-    use tokio::io::AsyncWriteExt;
     let rate = format!("{fps:.3}");
+    let x264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2"];
+    write_mp4(ffmpeg, &["-f", "image2pipe", "-c:v", "mjpeg", "-framerate", &rate], &x264, &frames.concat(), out).await
+}
+
+/// ffmpeg reads `film` from a pipe, as `form` says, and writes it to `out` as `how` says.
+async fn write_mp4(ffmpeg: &Path, form: &[&str], how: &[&str], film: &[u8], out: &Path) -> Result<(), String> {
+    use tokio::io::AsyncWriteExt;
     let mut cmd = tokio::process::Command::new(ffmpeg);
-    cmd.args(["-y", "-loglevel", "error", "-f", "image2pipe", "-c:v", "mjpeg", "-framerate", &rate, "-i", "-"])
-        .args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-movflags", "+faststart"])
+    cmd.args(["-y", "-loglevel", "error"]).args(form).args(["-i", "-"]).args(how).args(["-movflags", "+faststart"])
         .arg(out)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
@@ -210,9 +387,8 @@ async fn encode_mp4(ffmpeg: &Path, frames: &[Vec<u8>], fps: f32, out: &Path) -> 
     crate::shell::hide_console(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
     let mut stdin = child.stdin.take().ok_or("no pipe to ffmpeg")?;
-    let data: Vec<u8> = frames.concat();
     let write = async move {
-        stdin.write_all(&data).await?;
+        stdin.write_all(film).await?;
         stdin.shutdown().await
     };
     let fed = tokio::time::timeout(Duration::from_secs(120), write).await;
@@ -416,7 +592,7 @@ mod capture {
         let mut surface: Option<Surface> = None;
         let mut checked = Instant::now() - Duration::from_secs(10);
         let mut logged = Instant::now();
-        loop {
+        while !recorder.stop.load(std::sync::atomic::Ordering::Acquire) {
             let started = Instant::now();
             // The primary monitor (re-read every few seconds: resolution or layout changes).
             if surface.is_none() || checked.elapsed() > Duration::from_secs(5) {
@@ -482,7 +658,7 @@ mod capture {
     pub(super) fn run(recorder: &Recorder, fps: f32, width: u32, keep: Duration) {
         let interval = Duration::from_secs_f32(1.0 / fps);
         let mut logged = Instant::now() - Duration::from_secs(60);
-        loop {
+        while !recorder.stop.load(std::sync::atomic::Ordering::Acquire) {
             let started = Instant::now();
             let shot = crate::plasma::outputs().into_iter().next().map_or(crate::kde::Shot::Workspace, crate::kde::Shot::Screen);
             match crate::kde::screenshot(&shot).and_then(|s| encode(&s, width)) {
@@ -593,7 +769,9 @@ pub fn tool_definition() -> Value {
         "name": "save_instant_replay",
         "description": "Instant Replay: save the last minute (or `seconds`) of the screen as a real video (MP4, or AVI without ffmpeg) plus the conversation's transcript in Videos\\JAI_Clips. Use for 'clip that', 'clip the last 30 seconds', 'save that', 'instant replay'.",
         "parameters": {"type": "object", "properties": {
-            "seconds": {"type": "integer", "description": "How far back (default: the whole buffer, 60 s)"}
+            "seconds": {"type": "integer", "description": "How far back (default: the whole buffer, 60 s)"},
+            "keep": {"type": "boolean", "description": "Only to turn Instant Replay on (true: keep the last minute of the screen from now on) or off (false)"},
+            "action": {"type": "string", "enum": ["clip", "play", "folder", "trash", "status"], "description": "clip (default), or play, find or delete the last clip"}
         }}
     }})
 }
@@ -601,6 +779,34 @@ pub fn tool_definition() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// By hand, in a hidden KWin: `JAI_REPLAY_OUT=<folder> cargo test the_screen_is_kept_and_clipped -- --ignored --nocapture`.
+    #[test]
+    #[cfg(target_os = "linux")]
+    #[ignore = "films a real screen"]
+    fn the_screen_is_kept_and_clipped() {
+        let out = PathBuf::from(std::env::var("JAI_REPLAY_OUT").expect("JAI_REPLAY_OUT names a folder"));
+        let secs = std::env::var("JAI_REPLAY_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(14);
+        let recorder = Arc::new(Recorder::default());
+        let films = std::thread::spawn({
+            let recorder = Arc::clone(&recorder);
+            move || recorder.films(Duration::from_secs(10))
+        });
+        let ffmpeg = crate::features::find_tool("ffmpeg").expect("ffmpeg");
+        let run = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        for clip in 1..=2 {
+            std::thread::sleep(Duration::from_secs(secs));
+            let began = Instant::now();
+            let (film, long) = recorder.film(Duration::from_secs(8)).expect("a film of the last seconds");
+            let file = out.join(format!("clip{clip}.mp4"));
+            run.block_on(write_mp4(&ffmpeg, &["-f", "mpegts"], &["-c:v", "copy", "-c:a", "aac", "-b:a", "192k"], &film, &file)).expect("the clip");
+            println!("clip {clip}: {long:.2} s, {} KB in memory, written in {} ms", film.len() / 1024, began.elapsed().as_millis());
+        }
+        let began = Instant::now();
+        recorder.stop.store(true, Ordering::Release);
+        assert!(films.join().unwrap(), "it ended because it was told to");
+        println!("ended in {} ms", began.elapsed().as_millis());
+    }
 
     #[cfg(windows)]
     #[test]

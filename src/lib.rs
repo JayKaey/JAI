@@ -330,6 +330,8 @@ mod screen;
 mod screen_context;
 mod screen_marks;
 mod screen_recorder;
+#[cfg(target_os = "linux")]
+mod screen_ring;
 mod screen_sense;
 mod screen_time;
 mod screenshot;

@@ -336,7 +336,7 @@ fn both_times(text: &str) -> Option<[String; 2]> {
     static TIMES: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
         let time = r"(?:(?:half|(?:a )?quarter) (?:past|to) |halb |dreiviertel |viertel (?:vor|nach) )?(?:\d{1,2}(?::\d\d)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|ein|eins|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf|fünfzehn|zwanzig|dreißig)(?: uhr(?: \d\d)?| ?[ap]\.?m\.?| o'?clock| thirty| fifteen)?";
         let unit = r"seconds?|minutes?|hours?|sekunden?|minuten?|stunden?";
-        crate::pattern::re(&format!(r"(?i)^(?P<head>.*?\b(?:at|um|for|für|in)) (?P<a>{time})(?: (?P<of>{unit}))?,? (?:and|und) (?:(?:another|one|a second|noch einen?|einen?)(?: one)? )?(?:(?:at|um|for|für|in) )?(?P<b>{time})(?: (?P<also>{unit}))?(?P<tail>(?:,? (?:to|that|about|tomorrow|tonight|today|on|every|an|ans|daran|dass|morgen|heute|jeden)\b.*)?)[.!]?$"))
+        crate::pattern::re(&format!(r"(?i)^(?P<head>.*?\b(?:at|um|for|für|in|(?:timer|wecker) auf)) (?P<a>{time})(?: (?P<of>{unit}))?,? (?:and|und) (?:(?:another|one|a second|noch einen?|einen?)(?: one)? )?(?:(?:at|um|for|für|in) )?(?P<b>{time})(?: (?P<also>{unit}))?(?P<tail>(?:,? (?:to|that|about|tomorrow|tonight|today|on|every|an|ans|daran|dass|morgen|heute|jeden)\b.*)?)[.!]?$"))
     });
     let c = TIMES.captures(text.trim())?;
     let (of, also) = (c.name("of").map(|m| m.as_str()), c.name("also").map(|m| m.as_str()));
@@ -345,7 +345,13 @@ fn both_times(text: &str) -> Option<[String; 2]> {
         return None;
     }
     let unit = of.or(also).map_or(String::new(), |unit| format!(" {unit}"));
-    Some(["a", "b"].map(|which| format!("{} {}{unit}{}", &c["head"], &c[which], &c["tail"])))
+    // ("Set timers for ten and twenty minutes", "set two alarms, one at eight and one at nine": one, and one.)
+    static SEVERAL: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"(?i)\b(?:(?:two |both )?(?:(?P<timers>timers)|(?P<alarms>alarms))|zwei (?P<zwei>wecker|timer))(?:,? (?:one|einen))?(?P<at> (?:at|for|um|für|auf))$"));
+    let head = SEVERAL.replace(&c["head"], |c: &regex::Captures<'_>| {
+        let one = if c.name("timers").is_some() { "a timer".to_string() } else { c.name("zwei").map_or("an alarm".to_string(), |what| format!("einen {}", what.as_str())) };
+        format!("{one}{}", &c["at"])
+    });
+    Some(["a", "b"].map(|which| format!("{head} {}{unit}{}", &c[which], &c["tail"])))
 }
 
 /// How a song is to be played, said behind its name ("play Bohemian Rhapsody on repeat", "… quietly", "… at half
@@ -754,7 +760,11 @@ mod tests {
             ("Weck mich um acht und um neun", "Weck mich um acht", "Weck mich um neun"),
             ("Remind me at eight and at nine to take my pills", "Remind me at eight to take my pills", "Remind me at nine to take my pills"),
             ("Set a timer for ten minutes and one for twenty", "Set a timer for ten minutes", "Set a timer for twenty minutes"),
-            ("Set timers for ten and twenty minutes", "Set timers for ten minutes", "Set timers for twenty minutes"),
+            ("Set timers for ten and twenty minutes", "Set a timer for ten minutes", "Set a timer for twenty minutes"),
+            ("Set two alarms, one at eight and one at nine", "Set an alarm at eight", "Set an alarm at nine"),
+            ("Set two alarms for 7 and 8 tomorrow", "Set an alarm for 7 tomorrow", "Set an alarm for 8 tomorrow"),
+            ("Stell zwei Timer auf zehn und zwanzig Minuten", "Stell einen Timer auf zehn Minuten", "Stell einen Timer auf zwanzig Minuten"),
+            ("Stell zwei Wecker, einen um acht und einen um neun", "Stell einen Wecker um acht", "Stell einen Wecker um neun"),
         ] {
             assert_eq!(both_times(said), Some([one.to_string(), two.to_string()]), "{said}");
         }
@@ -763,6 +773,9 @@ mod tests {
         }
         let two = plan("Wake me at eight and at nine", &idle()).expect("two alarms");
         assert!(two.calls.len() == 2 && two.calls.iter().all(|call| call.tool == "set_smart_morning_alarm"), "{:?}", two.calls);
+        for (said, tool) in [("Set timers for ten and twenty minutes", "create_or_update_widget"), ("Set two alarms, one at eight and one at nine", "set_smart_morning_alarm"), ("Stell zwei Timer auf zehn und zwanzig Minuten", "create_or_update_widget"), ("Stell zwei Wecker, einen um acht und einen um neun", "set_smart_morning_alarm")] {
+            assert_eq!(plan(said, &idle()).map(|plan| plan.calls.iter().map(|call| call.tool).collect::<Vec<_>>()), Some(vec![tool; 2]), "{said}");
+        }
     }
 
     /// His beeps are his in a compound too: "start the metronome" is no program to open there.

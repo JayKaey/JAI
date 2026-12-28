@@ -95,8 +95,10 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-28",
         name: "Called in the middle of talk",
         entries: &[
-            fixed("“… until I say stop”", "“Turn on night light until I say stop” switched it off. The end of a sentence is no order."),
-            fixed("Reminders in days and hours", "“In 1 day 2 hours” counts the hours, too."),
+            new("“Clip that”, smooth and with sound", "The last minute as a real film. The graphics card does the work, so a game barely notices.", "clip_that"),
+            better("Two timers in one order", "“Set timers for ten and twenty minutes” and “set two alarms, one at eight and one at nine”."),
+            better("Recording the screen", "It costs a third of the processor's work with an NVIDIA card: the picture stays on the card."),
+            fixed("“Turn off instant replay”", "He saved a clip instead. Now it stops, and “turn on instant replay” starts it."),
             better("“Rook B1” in the party lyrics", "Turned wooden men on a brown board, moved as if by a hand, with motion blur."),
             better("“Turn off the music and the lights”", "One verb for both, also in German: “mach Musik und Licht aus” turned the music on before."),
             better("“Play Bohemian Rhapsody on repeat”", "“… quietly”, “… at half volume”, “… on shuffle”: he no longer looks for a song of that name."),
@@ -2614,6 +2616,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "Play one of these songs and choose changing styles. In Painkiller a rider of steel flies on a dragon with saw blades for wheels. Madhouse is a padded cell. Nightrider follows a motorcycle down a road at night, and three riders pass the fires in Hell Bent for Leather. The dog in Black Dog watches the words from the mist. Dr. Stein wakes his creature in the laboratory. A samurai stands before a red sun in Samouraï de l'univers. Every word of Tarot Woman is a card that turns over. In the solo of Stonehenge the stones come down on ropes, rather small. Emerald Sword tells the whole quest, from the castle past the dragon to the way home. Drink is a tavern on a rolling ship. In Dead Skin Mask a man lifts his chainsaw in front of the sunset.",
         say: &["Jay, party lyrics in changing styles.", "Jay, party lyrics in the Tarot style.", "Jay, party lyrics in the Quest style."],
         know: "In a long solo the title moves up and the figure comes closer. You can have the lettering on any song by its name: Sawblade, Padded Cell, Headlight, Leather, Hound, Stitches, Katana, Tarot, Megalith, Quest, Tavern and Chainsaw. The steel rider and the man with the saw are drawn by J.A.I. himself. They are not pictures from the album cover or the film.",
+    },
+    Explanation {
+        id: "clip_that",
+        title: "“Clip that”, smooth and with sound",
+        what: "Once Instant Replay is on, J.A.I. keeps the last minute of your screen in memory, with everything the PC plays. “Clip that” writes it to a film in Videos, in JAI_Clips. With an NVIDIA card on KDE the film has 60 pictures a second: the card encodes them itself and they never pass through the processor. Elsewhere he keeps a few pictures a second without sound, as before.",
+        say: &["Jay, clip that.", "Jay, clip the last thirty seconds.", "Jay, turn on instant replay.", "Jay, set instant replay to two minutes.", "Jay, play the last clip.", "Jay, where are my clips?"],
+        know: "It is off until you want it. If you ask for a clip while it is off, he asks whether to keep your screen from now on. Nothing is written to the drive before you ask for a clip, and turning it off forgets what was kept. He keeps 10 seconds to 5 minutes, as you say or as the Integrations window says. It films the monitor you use when it starts.",
     },
     Explanation {
         id: "party_lyrics_rook",

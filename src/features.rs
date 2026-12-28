@@ -334,7 +334,10 @@ pub fn route_text(text: &str) -> Option<Route> {
     }
 
     // ---- Instant Replay ----
-    if has(&lower, &["clip that", "clip this", "clip it", "clipped it", "clipped that", "save that clip", "save the clip", "instant replay", "save a replay", "save the replay", "save the last", "clip the last", "clip das", "speicher das als clip", "nimm das auf"]) {
+    if let Some(args) = crate::instant_replay::asked(lead.trim_end_matches(['.', '!', '?'])) {
+        return verbatim("save_instant_replay", args);
+    }
+    if !lead.starts_with("set ") && has(&lower, &["clip that", "clip this", "clip it", "clipped it", "clipped that", "save that clip", "save the clip", "instant replay", "save a replay", "save the replay", "save the last", "clip the last", "clip das", "speicher das als clip", "nimm das auf"]) {
         let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
         let span = crate::listening_lock::span_in(&words).map(|(span, _)| span.as_secs());
         let seconds = span.or_else(|| has(&lower, &["last minute", "letzte minute"]).then_some(60));
@@ -1144,6 +1147,24 @@ mod tests {
         let net = route_text("Diagnose my network").unwrap();
         assert_eq!((net.tool, net.args["action"].as_str()), ("diagnose_network_and_ping", Some("full")));
         assert_eq!(route_text("clip it").unwrap().tool, "save_instant_replay");
+        for (said, keep) in [
+            ("Turn on instant replay", Some(true)), ("JAI, turn instant replay off.", Some(false)), ("stop instant replay", Some(false)), ("enable the replay buffer", Some(true)),
+            ("Keep the last minute of my screen", Some(true)), ("always keep the last five minutes of my screen", Some(true)), ("stop keeping the last minute of my screen", Some(false)),
+            ("Set instant replay to two minutes", Some(true)), ("Keep the last five minutes instead", Some(true)), ("Schalte die Sofortwiederholung ein", Some(true)), ("Schalte die Sofortwiederholung aus", Some(false)), ("instant replay", None), ("clip the last 30 seconds", None), ("save the replay", None),
+        ] {
+            assert_eq!(route_text(said).filter(|route| route.tool == "save_instant_replay").and_then(|route| route.args["keep"].as_bool()), keep, "{said}");
+        }
+        for (said, key, value) in [
+            ("Is instant replay on?", "action", json!("status")), ("Are you keeping my screen?", "action", json!("status")), ("Play the last clip", "action", json!("play")), ("Show me the last clip.", "action", json!("play")),
+            ("Spiel den letzten Clip ab", "action", json!("play")), ("Where are my clips?", "action", json!("folder")), ("Open my clips", "action", json!("folder")), ("Wo sind meine Clips?", "action", json!("folder")),
+            ("Delete the last clip", "action", json!("trash")), ("Lösch den letzten Clip", "action", json!("trash")), ("Make a clip", "seconds", Value::Null), ("Mach einen Clip davon", "seconds", Value::Null),
+            ("Clippe das", "seconds", Value::Null), ("Speicher die letzten 30 Sekunden", "seconds", json!(30)), ("Speichere die letzte Minute", "seconds", json!(60)), ("Set instant replay to two minutes", "seconds", json!(120)),
+        ] {
+            assert_eq!(route_text(said).filter(|route| route.tool == "save_instant_replay").map(|route| route.args[key].clone()), Some(value), "{said}");
+        }
+        for said in ["Set instant replay to loud", "Speicher die letzten Änderungen", "Play the clip from the zoo", "Keep the last cookie"] {
+            assert!(route_text(said).is_none_or(|route| route.tool != "save_instant_replay"), "{said}");
+        }
         assert_eq!(route_text("JAI clipped it").unwrap().tool, "save_instant_replay");
         for (said, secs) in [("save the last 30 seconds", json!(30)), ("clip the last minute", json!(60)), ("save the last two minutes", json!(120)), ("clip the last half a minute", json!(30)), ("clip that", json!(null))] {
             assert_eq!(route_text(said).unwrap().args["seconds"], secs, "{said}");

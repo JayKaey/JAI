@@ -498,9 +498,78 @@ fn record(job: &Job, ready: &mpsc::Sender<Result<(), String>>) -> Result<Option<
     }
     let (line, fast) = encoder().ok_or("no encoder")?;
     let _ = std::fs::write(&job.log, "");
+    let began = *job.began.get_or_init(Instant::now);
+    let card = stays_on_the_card(job, line);
+    let end = film(&mut cast, job, line, fast, card);
+    if card && end.is_err() && began.elapsed() < Duration::from_secs(6) {
+        COPIED.store(true, Ordering::Relaxed);
+        return film(&mut cast, job, line, fast, false);
+    }
+    end
+}
+
+/// Whether the graphics card failed to take KWin's pictures from its own memory here: they are copied since.
+#[cfg(target_os = "linux")]
+static COPIED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the pictures need not leave the graphics card on their way from KWin to its encoder (NVIDIA's, and a
+/// whole screen, whose size is right as it is): a third of the processor's work.
+#[cfg(target_os = "linux")]
+fn stays_on_the_card(job: &Job, encoder: &str) -> bool {
+    encoder.starts_with("nvh264enc") && matches!(job.target, Target::Screen(_)) && !COPIED.load(Ordering::Relaxed) && has_part("glupload")
+}
+
+/// Starts what turns the cast into a stream of film.
+#[cfg(target_os = "linux")]
+fn source(node: u32, job: &Job, encoder: &str, fast: bool, card: bool) -> Result<Child, String> {
+    let errors = std::fs::OpenOptions::new().append(true).create(true).open(&job.log).map_or_else(|_| Stdio::null(), Stdio::from);
+    child(Command::new("gst-launch-1.0").args(["-q", "-e"]).args(pipeline(node, job, encoder, fast, card).split_whitespace()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(errors))
+}
+
+/// Keeps the last `keep` of the screen in use in `ring` until `stop`, with the PC's sound. Only where the graphics
+/// card does it all (else false): on the processor it would cost a game its pictures.
+#[cfg(target_os = "linux")]
+pub(crate) fn roll(ring: &Mutex<crate::screen_ring::Ring>, keep: Duration, stop: &Arc<AtomicBool>) -> Result<bool, String> {
+    use std::io::Read;
+    /// (Three minutes at the most it is allowed to need, and more of a quiet picture.)
+    const MOST: usize = 256 << 20;
+    let Some((line, _)) = encoder().filter(|_| PARTS.iter().all(|(name, _)| has_part(name))) else { return Ok(false) };
+    let job = Job { target: target("")?.0, pc: true, aloud: false, microphone: None, file: PathBuf::new(), log: std::env::temp_dir().join("jai-replay.log"), began: Arc::default(), stop: Arc::clone(stop) };
+    if !stays_on_the_card(&job, line) {
+        return Ok(false);
+    }
+    let _ = std::fs::write(&job.log, "");
+    let mut cast = cast::open(&job.target)?;
+    let mut gst = source(cast.node, &job, &line.replace("const-quality=23 max-bitrate=50000", "const-quality=27 max-bitrate=16000"), true, true)?;
+    let mut from = gst.stdout.take().ok_or("no pipe")?;
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            let mut part = vec![0; 1 << 16];
+            while let Ok(n @ 1..) = from.read(&mut part) {
+                ring.lock().unwrap_or_else(|e| e.into_inner()).push(&part[..n], Instant::now(), keep, MOST);
+            }
+        });
+        let end = loop {
+            cast.wait(500);
+            if job.stopped() {
+                break Ok(true);
+            }
+            if cast.over() || matches!(gst.try_wait(), Ok(Some(_))) {
+                break Err(job.fault());
+            }
+        };
+        // SAFETY: a signal to his own child, which is not waited for yet.
+        unsafe { libc::kill(gst.id() as i32, libc::SIGINT) };
+        finish(&mut gst, Duration::from_secs(2));
+        end
+    })
+}
+
+/// Films the cast into the job's file until it is stopped or ends by itself (why).
+#[cfg(target_os = "linux")]
+fn film(cast: &mut cast::Cast, job: &Job, encoder: &str, fast: bool, card: bool) -> Result<Option<String>, String> {
+    let mut gst = source(cast.node, job, encoder, fast, card)?;
     let errors = || std::fs::OpenOptions::new().append(true).create(true).open(&job.log).map_or_else(|_| Stdio::null(), Stdio::from);
-    let mut gst = child(Command::new("gst-launch-1.0").args(["-q", "-e"]).args(pipeline(cast.node, job, line, fast).split_whitespace()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(errors()))?;
-    let _ = job.began.set(Instant::now());
     let from = gst.stdout.take().ok_or("no pipe")?;
     let ffmpeg = crate::features::find_tool("ffmpeg").ok_or("ffmpeg is missing")?;
     // (Written in pieces that are whole each, so the file plays even where he was cut off.)
@@ -531,14 +600,19 @@ fn record(job: &Job, ready: &mpsc::Sender<Result<(), String>>) -> Result<Option<
 
 /// The way from KWin's picture and the sound server to the writer's pipe.
 #[cfg(target_os = "linux")]
-fn pipeline(node: u32, job: &Job, encoder: &str, fast: bool) -> String {
+fn pipeline(node: u32, job: &Job, encoder: &str, fast: bool, card: bool) -> String {
     let rate = if fast { 60 } else { 30 };
     // (H.264 wants even sizes, and a film keeps its size when the window changes its own.)
     let size = match &job.target {
         Target::Window(_, [w, h]) => format!("videoscale add-borders=true ! video/x-raw,width={},height={},pixel-aspect-ratio=1/1 ! ", w & !1, h & !1),
         Target::Screen(_) => String::new(),
     };
-    let mut line = format!("pipewiresrc path={node} do-timestamp=true keepalive-time=200 always-copy=true ! video/x-raw,max-framerate={rate}/1 ! {size}{encoder} ! h264parse config-interval=-1 ! queue ! m. ");
+    let (copy, picture) = if card {
+        ("", format!("video/x-raw(memory:DMABuf),max-framerate={rate}/1 ! glupload ! glcolorconvert ! video/x-raw(memory:GLMemory),format=NV12"))
+    } else {
+        (" always-copy=true", format!("video/x-raw,max-framerate={rate}/1"))
+    };
+    let mut line = format!("pipewiresrc path={node} do-timestamp=true keepalive-time=200{copy} ! {picture} ! {size}{encoder} ! h264parse config-interval=-1 ! queue ! m. ");
     let pc = "pipewiresrc stream-properties=props,stream.capture.sink=true do-timestamp=true";
     let microphone = job.microphone.as_ref().map(|source| if source.is_empty() { "pipewiresrc do-timestamp=true".to_string() } else { format!("pipewiresrc target-object={source} do-timestamp=true") });
     let heard = |from: &str| format!("{from} ! audio/x-raw,rate=48000 ! queue ! audioconvert ! audioresample ! audio/x-raw,channels=2 ! ");
@@ -895,7 +969,7 @@ mod tests {
     #[test]
     fn the_way_of_picture_and_sound_fits_what_is_recorded() {
         let job = |target, pc, microphone: Option<&str>| Job { target, pc, aloud: false, microphone: microphone.map(str::to_string), file: PathBuf::new(), log: PathBuf::new(), began: Arc::default(), stop: Arc::default() };
-        let window = |pc, microphone| pipeline(7, &job(Target::Window("{id}".into(), [801, 601]), pc, microphone), "nvh264enc", true);
+        let window = |pc, microphone| pipeline(7, &job(Target::Window("{id}".into(), [801, 601]), pc, microphone), "nvh264enc", true, false);
         let line = window(true, None);
         assert!(line.starts_with("pipewiresrc path=7 ") && line.contains("max-framerate=60/1 ! videoscale") && line.contains("width=800,height=600,"), "even sizes: {line}");
         assert!(line.ends_with("mpegtsmux name=m ! fdsink") && line.contains("stream.capture.sink=true") && !line.contains("audiomixer"), "{line}");
@@ -905,7 +979,10 @@ mod tests {
         assert!(line.contains("pipewiresrc do-timestamp=true ! audio") && !line.contains("capture.sink") && line.matches("! m. ").count() == 2, "the standard microphone alone: {line}");
         assert_eq!(window(false, None).matches("! m. ").count(), 1, "no sound at all");
         let screen = crate::monitors::Monitor { index: 1, name: "DP-1".into(), rect: [0, 0, 2560, 1440], work: [0, 0, 2560, 1440], primary: true };
-        assert!(!pipeline(7, &job(Target::Screen(screen), true, None), "x264enc", false).contains("videoscale"));
+        let screen = job(Target::Screen(screen), true, None);
+        assert!(!pipeline(7, &screen, "x264enc", false, false).contains("videoscale"));
+        let line = pipeline(7, &screen, "nvh264enc", true, true);
+        assert!(line.contains("memory:DMABuf),max-framerate=60/1 ! glupload") && line.contains("format=NV12 ! nvh264enc ! h264parse") && !line.contains("always-copy"), "the picture stays on the card: {line}");
     }
 
     #[test]
