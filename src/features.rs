@@ -590,9 +590,14 @@ pub fn route_text(text: &str) -> Option<Route> {
             if let Some(at) = CLOCK.captures(&lower).and_then(|c| time(c, &lower)) {
                 args["wake_time"] = json!(at);
             }
-            // ("My alarm for tomorrow": that day's, no other. "All" are all.)
-            if let Some(day) = day().filter(|_| !lower.contains(" all ")) {
+            // ("My alarm for tomorrow": that day's, no other. "My next alarm": it alone, the rest stay set.)
+            let said = |any: &[&str]| ws.iter().any(|w| any.contains(&w.as_str()));
+            if let Some(day) = day() {
                 args["day"] = json!(day);
+            } else if args["wake_time"].is_null() && said(&["next", "first", "nächsten", "ersten"]) {
+                args["which"] = json!("next");
+            } else if args["wake_time"].is_null() && said(&["last", "latest", "letzten"]) {
+                args["which"] = json!("last");
             }
             return verbatim("set_smart_morning_alarm", args);
         }
@@ -1086,6 +1091,10 @@ mod tests {
         assert!(route_text("Wake me every second Tuesday at 7").is_none());
         assert_eq!(args("Cancel the 7 pm alarm").1, json!({"action": "cancel", "wake_time": "19:00"}));
         assert_eq!(args("cancel my alarms").1, json!({"action": "cancel"}));
+        assert_eq!(args("Delete all my alarms.").1, json!({"action": "cancel"}));
+        assert_eq!(args("Delete my next alarm").1, json!({"action": "cancel", "which": "next"}));
+        assert_eq!(args("Delete the last alarm").1, json!({"action": "cancel", "which": "last"}));
+        assert_eq!(args("Delete all my alarms for Sunday").1, json!({"action": "cancel", "day": "sunday"}));
         assert_eq!(args("Cancel my alarm for tomorrow, I don't have school.").1, json!({"action": "cancel", "day": "tomorrow"}));
         assert_eq!(args("cancel the 7 o'clock alarm on Saturday").1, json!({"action": "cancel", "day": "saturday", "wake_time": "07:00"}));
         assert_eq!(args("move my alarm to half past seven").1, json!({"action": "move", "wake_time": "07:30"}));

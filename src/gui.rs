@@ -82,6 +82,8 @@ mod party_view;
 #[cfg(any(windows, target_os = "linux"))]
 pub(crate) use party_view::export as party_video;
 pub(crate) use party_view::wake as wake_lyrics;
+/// (The wooden board and the turned men of "Rook B1" stand in his chess window, too.)
+pub(crate) use party_view::{Deep as DeepBoard, Placed as DeepMan};
 /// The duplicate files Sir asked for.
 #[path = "gui_duplicates.rs"]
 mod duplicates_view;

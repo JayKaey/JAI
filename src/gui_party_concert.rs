@@ -38,6 +38,7 @@ mod dark;
 mod chess;
 
 pub(super) use lettering::{heading, sing};
+pub(crate) use chess::{Deep, Placed};
 
 #[derive(Clone, Copy, Default)]
 struct Cues {

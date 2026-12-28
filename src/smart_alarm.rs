@@ -248,6 +248,15 @@ impl AlarmClock {
         }
     }
 
+    /// "My next alarm", "the last one I set": that one, not all.
+    fn the_one(&self, which: &str) -> Option<Alarm> {
+        match which {
+            "next" => self.list().into_iter().next(),
+            "last" => self.list().into_iter().max_by_key(|a| a.id),
+            _ => None,
+        }
+    }
+
     /// The alarms as they stood before his last order about them.
     fn bring_back(&self) -> Result<(), String> {
         let db = self.db();
@@ -407,7 +416,9 @@ impl AlarmClock {
             "cancel" | "delete" | "off" | "remove" => {
                 let at = str_arg(args, &["wake_time", "time"]).and_then(parse_time);
                 let today = Local::now().date_naive();
-                if let Some(date) = str_arg(args, &["day", "date"]).and_then(|day| crate::pim::parse_day(day, today)) {
+                let one = str_arg(args, &["which"]).and_then(|which| self.the_one(which));
+                let day = || str_arg(args, &["day", "date"]).and_then(|day| crate::pim::parse_day(day, today));
+                if let Some((date, at)) = one.map(|a| (a.date, Some(a.wake))).or_else(|| Some((day()?, at))) {
                     let skipped = self.skip(date, at);
                     let day = day_word(date, today);
                     let Some(first) = skipped.first() else { return Ok(spoken(format!("No alarm is set {day}."), format!("There is no alarm set {day}, Sir."))) };
@@ -636,6 +647,7 @@ pub fn tool_definition() -> Value {
             "playlist_name": {"type": "string"},
             "day": {"type": "string"},
             "repeat": {"type": "string"},
+            "which": {"type": "string", "enum": ["next", "last"]},
             "action": {"type": "string", "enum": ["set", "list", "cancel", "move", "snooze"]}
         }}
     }})
@@ -726,6 +738,8 @@ mod tests {
         assert_eq!(clock.change(None, Some(day(4)), at(8, 0), None, None).map(|a| (a.id, a.date)), Some((daily.id, day(4))));
         assert!(crate::kit::remove(SKIPPED, &format!("{} {}", daily.id, day(4))));
         assert_eq!(clock.list().iter().map(|a| (a.wake, a.repeat.as_str())).collect::<Vec<_>>(), [(at(23, 59), "daily"), (at(8, 0), "once")]);
+        // "Delete my next alarm" is that one alone.
+        assert_eq!(["next", "last", "all"].map(|which| clock.the_one(which).map(|a| a.wake)), [Some(at(23, 59)), Some(at(8, 0)), None]);
         assert_eq!([day_word(day(0), day(0)), day_word(day(1), day(0))], ["today", "tomorrow"]);
     }
 

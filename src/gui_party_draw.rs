@@ -592,6 +592,15 @@ impl Canvas {
         self.mesh.texture_id = texture;
     }
 
+    /// All of it as one mesh, to be kept and laid down again.
+    pub fn whole(mut self) -> Mesh {
+        self.clip(Rect::EVERYTHING);
+        self.done.into_iter().fold(Mesh::default(), |mut all, (_, mesh)| {
+            all.append(mesh);
+            all
+        })
+    }
+
     pub fn paint(mut self, p: &Painter) {
         self.clip(Rect::EVERYTHING);
         p.extend(std::mem::take(&mut self.under));

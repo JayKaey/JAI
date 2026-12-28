@@ -17,6 +17,8 @@ use std::sync::{Arc, Mutex};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Look {
+    /// The board stands before him as a thing of wood, with turned men on it.
+    pub deep: bool,
     /// The light and the dark squares; none: black glass in his theme.
     pub squares: Option<[[u8; 3]; 2]>,
     pub stuff: Stuff,
@@ -37,7 +39,7 @@ pub struct Look {
 
 impl Default for Look {
     fn default() -> Self {
-        Self { squares: BOARDS[0].squares, stuff: BOARDS[0].stuff, pieces: SETS[0].name.into(), moves: MOVES[0].0.into(), names: true, ways: true, last: true, bar: false, sounds: true }
+        Self { deep: false, squares: BOARDS[0].squares, stuff: BOARDS[0].stuff, pieces: SETS[0].name.into(), moves: MOVES[0].0.into(), names: true, ways: true, last: true, bar: false, sounds: true }
     }
 }
 

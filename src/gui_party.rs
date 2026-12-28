@@ -25,6 +25,8 @@ mod styles;
 #[path = "gui_party_type.rs"]
 mod type_;
 
+pub(crate) use styles::{Deep, Placed};
+
 /// What one frame shows.
 struct Shown<'a> {
     title: &'a str,

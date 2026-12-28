@@ -51,6 +51,7 @@ mod rock;
 #[path = "gui_party_drawing.rs"]
 mod drawing;
 use drawing::Drawing;
+pub(crate) use concert::{Deep, Placed};
 #[path = "gui_party_concert.rs"]
 mod concert;
 // (The scene kit: the rest of the Focus playlist, each song a recipe of `party_scenes`.)

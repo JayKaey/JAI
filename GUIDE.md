@@ -3110,6 +3110,11 @@ front of it, for ten minutes after the last one. One game is kept, across a rest
   Marble, Icy Sea, Newspaper and more) and J.A.I.'s black glass, or any two colours. There are eight
   sets of pieces, and switches for the squares' names, a piece's ways and the last move. By voice:
   "make the chess board blue", "use wooden chess pieces", "turn the board around".
+- **In depth.** IN DEPTH in LOOK, or "make the chess board 3D" ("mach das Schachbrett 3D"), puts a wooden
+  board with turned men before you, seen from your side: the one "Rook B1" is played on
+  (`concert_chess.rs`, `Deep`). You take a man where you see him, by his head as well, and he stays in the
+  hand where you took him. The squares keep the colours of the board you chose. "Make the chess board
+  flat" brings chess.com's back, which is what you start with.
 - **How the pieces move.** At chess.com's speeds: MEDIUM (0.18 s), FAST (0.1 s), SLOW (0.5 s), DYNAMIC
   or not at all. A taken piece fades as the other arrives. With DYNAMIC it bursts, the marks grow and a
   king in check shivers. A move that would leave your king in check makes its square blink three times

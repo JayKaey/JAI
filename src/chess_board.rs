@@ -6,14 +6,16 @@
 
 use crate::chess::{self, Clock, Game, CLOCKS};
 use crate::chess_engine::{mate_in, Kind, Move, Opponent, Position, OPPONENTS};
-use crate::chess_look::{self as look, arrows, Look, Mark, Pieces, BOARDS, INKS, MOVES, SETS};
+use crate::chess_look::{self as look, arrows, Look, Mark, Pieces, Stuff, BOARDS, INKS, MOVES, SETS};
+use crate::gui::{DeepBoard, DeepMan};
 use crate::chess_puzzles::{Puzzle, State};
 use crate::chess_review::{self as review, Class, Review, CLASSES};
 use crate::game_sounds::{self as sounds, Sound};
 use crate::holo::{self, a, mix, Face};
 use crate::holo_motion::bezier;
 use crate::{holo_block, holo_ui};
-use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, Id, Key, Mesh, Modifiers, PointerButton, Pos2, Rect, Response, RichText, Sense, Shape, Stroke, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType};
+use eframe::egui::{self, epaint::Vertex, layers::ShapeIdx, pos2, vec2, Align2, Color32, CursorIcon, Id, Key, Mesh, Modifiers, PointerButton, Pos2, Rect, Response, RichText, Sense, Shape, Stroke, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType};
+use std::cell::RefCell;
 use std::f32::consts::{PI, TAU};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -66,6 +68,9 @@ struct Hand {
     /// The piece he has taken up; and whether he had it already when he pressed on it again.
     from: Option<u8>,
     again: bool,
+    /// What he pressed on; and in depth how far the man's foot was from there: he is held where he was taken.
+    pressed: Option<u8>,
+    grip: Vec2,
     /// The pawn that arrives with this move: he is asked what it becomes.
     arrives: Option<Move>,
     marks: Vec<Mark>,
@@ -273,8 +278,10 @@ fn board(ui: &mut Ui, g: &Game, hand: &mut Hand, r: Rect, look: &Look) {
     touch.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "Chess board"));
     let p = ui.painter_at(r);
     let (cell, ppp, below) = (r.width() / 8.0, ui.ctx().pixels_per_point(), g.white != g.turned);
+    // (In depth everything is reckoned on the flat board all the same, and `laid` as it is seen.)
+    let deep = look.deep.then(|| DeepBoard::new(r));
     let at = |s: u8| place(r, s, below);
-    let under = |pos: Option<Pos2>| (0..64u8).find(|s| pos.is_some_and(|pos| at(*s).contains(pos)));
+    let square = |pos: Pos2| (0..64u8).find(|s| at(*s).contains(pos));
     let shown = hand.back.unwrap_or(g.moves.len());
     let (now, last) = (g.after(shown), shown.checked_sub(1).map(|i| g.moves[i]));
     // (While the other side thinks he may make his next move already.)
@@ -285,6 +292,17 @@ fn board(ui: &mut Ui, g: &Game, hand: &mut Hand, r: Rect, look: &Look) {
         _ => Vec::new(),
     };
     let mine = |s: u8| !legal.is_empty() && now.board[s as usize].is_some_and(|(_, white)| white == if early { g.white } else { now.white });
+    let taken_up = hand.from;
+    let under = |pos: Option<Pos2>| {
+        let (pos, Some(deep)) = (pos?, &deep) else { return square(pos?) };
+        let ground = square(deep.flat(pos));
+        // (A man is taken by his head as well, but where the one taken up may go is meant before that.)
+        if ground.is_some_and(|s| legal.iter().any(|m| Some(m.from) == taken_up && m.to == s)) {
+            return ground;
+        }
+        let seen = (0..64u8).filter(|s| now.board[*s as usize].is_some_and(|(kind, _)| deep.hides(at(*s).center(), kind, pos)));
+        seen.max_by(|a, b| at(*a).top().total_cmp(&at(*b).top())).or(ground)
+    };
     let (time, lively) = (ui.input(|i| i.time), look.moves == "Dynamic");
 
     // The right button: a square marked, or an arrow from one to another.
@@ -312,15 +330,23 @@ fn board(ui: &mut Ui, g: &Game, hand: &mut Hand, r: Rect, look: &Look) {
         hand.marks.clear();
         hand.ahead = None;
         let own = under(origin).filter(|s| hand.arrives.is_none() && mine(*s));
-        (hand.again, hand.from) = (own.is_some() && own == hand.from, own.or(hand.from));
+        (hand.again, hand.from, hand.pressed) = (own.is_some() && own == hand.from, own.or(hand.from), under(origin));
+        hand.grip = deep.as_ref().zip(own.zip(origin)).map_or(Vec2::ZERO, |(deep, (s, pos))| deep.seen(at(s).center(), 0.0).0 - pos);
     }
+    let grip = hand.grip;
+    let flat = |pos: Pos2| deep.as_ref().map_or(pos, |deep| deep.flat(pos + grip));
+    let choice = |m: Move| {
+        let by = deep.as_ref().map_or(Vec2::ZERO, |deep| deep.seen(at(m.to).center(), 0.0).0 - at(m.to).center());
+        becomes(r, m, &legal, below).into_iter().map(|(tile, m)| (tile.translate(by), m)).collect::<Vec<_>>()
+    };
     let mut landed = None;
-    if let Some(there) = under(touch.interact_pointer_pos()).filter(|_| touch.clicked() || dropped) {
+    let there = if dropped { touch.interact_pointer_pos().and_then(|pos| square(flat(pos))) } else { hand.pressed };
+    if let Some(there) = there.or(hand.arrives.map(|m| m.to)).filter(|_| touch.clicked() || dropped) {
         let from = hand.from.filter(|from| mine(*from));
         // (A pawn that arrives has four ways to.)
         let ways: Vec<Move> = legal.iter().filter(|m| Some(m.from) == from && m.to == there).copied().collect();
         if let Some(asked) = hand.arrives.take() {
-            if let Some((_, m)) = becomes(r, asked, &legal, below).into_iter().find(|(tile, _)| touch.interact_pointer_pos().is_some_and(|pos| tile.contains(pos))) {
+            if let Some((_, m)) = choice(asked).into_iter().find(|(tile, _)| touch.interact_pointer_pos().is_some_and(|pos| tile.contains(pos))) {
                 chess::play(m);
             }
             hand.from = None;
@@ -352,7 +378,7 @@ fn board(ui: &mut Ui, g: &Game, hand: &mut Hand, r: Rect, look: &Look) {
     }
     let took = (time - hand.took) as f32;
     // (What he has just let go is already where it goes, though this frame still draws the old board.)
-    let dragged = from.filter(|_| held && touch.is_pointer_button_down_on() && under(origin) == from).zip(pointer).or(landed);
+    let dragged = from.filter(|_| held && touch.is_pointer_button_down_on() && hand.pressed == from).zip(pointer.map(flat)).or(landed);
     let over = under(pointer).filter(|_| touch.hovered() && hand.arrives.is_none());
     crate::room_camera::takes_hold(&touch, over.is_some_and(mine), 0.0);
     if let Some(over) = over {
@@ -390,7 +416,11 @@ fn board(ui: &mut Ui, g: &Game, hand: &mut Hand, r: Rect, look: &Look) {
 
     // The squares: the last move and the piece taken up, a king that is in check, and Sir's marks.
     let (paint, glass) = (look.board(), look.glass());
-    look.paint_squares(&p, r, 8, "board");
+    match &deep {
+        None => look.paint_squares(&p, r, 8, "board"),
+        Some(deep) => deep.board(&p, paint, look.stuff == Stuff::Wood, look.names.then_some(below)),
+    }
+    let lies = p.add(Shape::Noop);
     // (In a review the last move wears the colour of what it was.)
     let was = g.review.as_ref().zip(shown.checked_sub(1)).map(|(review, i)| &review.moves[i]);
     let light = was.map_or(LAST, |was| was.class.colour());
@@ -402,7 +432,7 @@ fn board(ui: &mut Ui, g: &Game, hand: &mut Hand, r: Rect, look: &Look) {
         }
         if glass {
             holo::corner_ticks(&p, at(s).shrink(3.0), cell * 0.18, if from == Some(s) || last.is_some_and(|m| m.to == s) { t.accent() } else { a(t.accent(), 0.5) });
-        } else if lively && since < 0.2 {
+        } else if lively && since < 0.2 && deep.is_none() {
             p.with_clip_rect(at(s)).circle_filled(at(s).center(), cell / 2.0 * egui::lerp(0.4..=1.4142, crate::holo_motion::ease_out_cubic(since / 0.2)), a(light, 0.5));
         } else {
             lights.add_colored_rect(at(s), a(if from == Some(s) { LAST } else { light }, 0.5));
@@ -423,7 +453,7 @@ fn board(ui: &mut Ui, g: &Game, hand: &mut Hand, r: Rect, look: &Look) {
         lights.add_colored_rect(at(s), a(AHEAD, 0.6));
     }
     p.add(Shape::mesh(lights));
-    if look.names {
+    if look.names && deep.is_none() {
         let size = (cell * 0.224).max(9.0);
         for i in 0..8u8 {
             let (rank, file) = if below { (i * 8, i) } else { (i * 8 + 7, 56 + i) };
@@ -435,11 +465,17 @@ fn board(ui: &mut Ui, g: &Game, hand: &mut Hand, r: Rect, look: &Look) {
 
     // The pieces: first those that are taken, which fade as the other comes near. (Lively: they burst.)
     let pieces = Pieces::new(ui.ctx(), "board", look, cell * ppp);
+    let men = RefCell::new(Vec::new());
+    // (`r`: where he stands on the flat board, larger when he is held up.)
+    let put = |r: Rect, kind: Kind, white: bool, alpha: f32, angle: f32, lift: f32| match &deep {
+        None => pieces.put(&p, r, kind, white, alpha, angle),
+        Some(_) => men.borrow_mut().push(DeepMan { kind, white, at: r.center(), lift: lift + (r.width() / cell - 1.0).max(0.0), tip: angle, seen: alpha }),
+    };
     for (s, (kind, white)) in &hand.gone {
         let burst = bezier((age / 0.4).min(1.0), EASE);
         let (by, alpha) = if lively { (1.0 + burst, 1.0 - burst) } else { (1.0, (4.0 * (1.0 - age / takes)).clamp(0.0, 1.0)) };
         if alpha > 0.0 {
-            pieces.put(&p, grown(at(*s), by, vec2(0.5, 0.9)), *kind, *white, alpha, 0.0);
+            put(grown(at(*s), by, if deep.is_some() { vec2(0.5, 0.5) } else { vec2(0.5, 0.9) }), *kind, *white, alpha, 0.0, 0.0);
         }
     }
     let on_its_way = |s: u8| hand.go.iter().find(|(_, to)| *to == s);
@@ -455,12 +491,12 @@ fn board(ui: &mut Ui, g: &Game, hand: &mut Hand, r: Rect, look: &Look) {
         if lively && last.is_some_and(|m| m.becomes.is_some() && m.to == s) && on_its_way(s).is_some() {
             by += 0.35 * ((age - takes) / 0.2 * PI).clamp(0.0, PI).sin();
         }
-        pieces.put(&p, grown(at(s), by, vec2(0.5, 0.5)), kind, white, 1.0, angle);
+        put(grown(at(s), by, vec2(0.5, 0.5)), kind, white, 1.0, angle, 0.0);
     }
-    // (Over those they pass.)
+    // (Over those they pass. In depth a hand lifts them, a knight over the others' heads.)
     for (from, to) in hand.go.iter().filter(|_| far < 1.0) {
         if let Some((kind, white)) = now.board[*to as usize] {
-            pieces.paint(&p, at(*from).translate((at(*to).min - at(*from).min) * far), kind, white);
+            put(at(*from).translate((at(*to).min - at(*from).min) * far), kind, white, 1.0, 0.0, if kind == Kind::Knight { 1.1 } else { 0.35 } * (PI * far).sin());
         }
     }
     if let Some(from) = from.filter(|_| look.ways && hand.arrives.is_none()) {
@@ -476,29 +512,47 @@ fn board(ui: &mut Ui, g: &Game, hand: &mut Hand, r: Rect, look: &Look) {
         }
     }
 
+    if let Some(deep) = &deep {
+        laid(&p, deep, lies);
+        deep.men(&p, men.take());
+    }
+    let lies = p.add(Shape::Noop);
+
     // (Green: his advice, and in a review the move that would have been better.)
     let better = was.and_then(|was| was.better).filter(|_| hand.page == Page::Review);
     let advice = g.hint.filter(|_| hand.back.is_none()).or(better).map(|m| Mark { from: m.from, to: m.to, ink: 1 });
     let marks: Vec<Mark> = hand.marks.iter().copied().chain(hand.draws).chain(advice).collect();
     arrows(&p, r, &marks, r.width() * ppp, |s| stands(s, below) + vec2(0.5, 0.5));
+    if let Some(deep) = &deep {
+        laid(&p, deep, lies);
+    }
+    // (Where the signs on a square stand.)
+    let spot = |s: u8| deep.as_ref().map_or(at(s), |deep| deep.beside(at(s).center()));
     if let (Some(was), Some(m), true) = (was, last, far >= 1.0) {
         let size = cell * 0.2;
-        badge(&p, corner_of(at(m.to), r, size), size, was.class);
+        badge(&p, corner_of(spot(m.to), r, size), size, was.class);
     }
     if let Some((s, right)) = g.puzzle.as_ref().and_then(|puzzle| puzzle.sign).filter(|_| hand.back.is_none()) {
         let size = cell * 0.2;
-        badge(&p, corner_of(at(s), r, size), size, if right { Class::Good } else { Class::Blunder });
+        badge(&p, corner_of(spot(s), r, size), size, if right { Class::Good } else { Class::Blunder });
     }
 
     if let Some(((kind, white), pos)) = dragged.and_then(|(from, pos)| Some((now.board[from as usize]?, pos))) {
-        if let Some(over) = under(Some(pos)).filter(|_| held) {
+        let lies = p.add(Shape::Noop);
+        if let Some(over) = square(pos).filter(|_| held) {
             p.rect_stroke(at(over).shrink(cell * 0.025), 0.0, Stroke::new(cell * 0.05, a(Color32::WHITE, 0.65)));
         }
-        pieces.paint(&p, Rect::from_center_size(pos, vec2(cell, cell)), kind, white);
+        if let Some(deep) = &deep {
+            laid(&p, deep, lies);
+        }
+        put(Rect::from_center_size(pos, vec2(cell, cell)), kind, white, 1.0, 0.0, if held { 0.3 } else { 0.0 });
+        if let Some(deep) = &deep {
+            deep.men(&p, men.take());
+        }
     }
 
     // A pawn arrives: from its square on the four pieces it may become, and a strip that closes them.
-    let tiles = hand.arrives.map_or_else(Vec::new, |m| becomes(r, m, &legal, below));
+    let tiles = hand.arrives.map_or_else(Vec::new, choice);
     if let [(first, _), .., (end, _)] = tiles[..] {
         let way = (end.center().y - first.center().y).signum();
         let open = |tile: Rect| {
@@ -531,7 +585,7 @@ fn board(ui: &mut Ui, g: &Game, hand: &mut Hand, r: Rect, look: &Look) {
     if let Some(age) = over {
         let (won, mate) = (g.won, now.check() && now.legal().is_empty());
         for s in (0..64u8).filter(|s| now.board[*s as usize].is_some_and(|(kind, _)| kind == Kind::King)) {
-            sign(&p, r, at(s), won.map(|won| now.board[s as usize] == Some((Kind::King, won))), mate, (age / 0.15).clamp(0.0, 1.0));
+            sign(&p, r, spot(s), won.map(|won| now.board[s as usize] == Some((Kind::King, won))), mate, (age / 0.15).clamp(0.0, 1.0));
         }
         if g.who.is_some() && won == Some(g.white) {
             paper(&p, r, age);
@@ -540,6 +594,38 @@ fn board(ui: &mut Ui, g: &Game, hand: &mut Hand, r: Rect, look: &Look) {
     if age < takes.max(if lively { 0.6 } else { 0.0 }) || lively && took < 0.6 || alarm.is_some() || over.is_some_and(|age| age < PAPER) {
         ui.ctx().request_repaint();
     }
+}
+
+/// What was drawn flat since `from` lies on the board as it is seen in depth.
+fn laid(p: &egui::Painter, deep: &DeepBoard, from: ShapeIdx) {
+    /// Each corner where it is seen; what is large in parts, or a picture on it would bend.
+    fn lay(deep: &DeepBoard, [a, b, c]: [Vertex; 3], most: f32, to: &mut Mesh) {
+        let half = |a: &Vertex, b: &Vertex| Vertex { pos: a.pos.lerp(b.pos, 0.5), uv: a.uv.lerp(b.uv, 0.5), color: a.color };
+        if [(a, b), (b, c), (c, a)].iter().any(|(a, b)| a.pos.distance(b.pos) > most) && a.color == b.color && b.color == c.color {
+            let (ab, bc, ca) = (half(&a, &b), half(&b, &c), half(&c, &a));
+            return [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]].into_iter().for_each(|part| lay(deep, part, most, to));
+        }
+        let first = to.vertices.len() as u32;
+        to.vertices.extend([a, b, c].map(|v| Vertex { pos: deep.seen(v.pos, 0.0).0, ..v }));
+        to.indices.extend([first, first + 1, first + 2]);
+    }
+    let (ctx, to) = (p.ctx(), p.add(Shape::Noop));
+    let (ppp, options, font) = (ctx.pixels_per_point(), ctx.tessellation_options(|o| *o), ctx.fonts(|f| f.font_image_size()));
+    let most = p.clip_rect().width() / 12.0;
+    ctx.graphics_mut(|all| {
+        let list = all.entry(p.layer_id());
+        for i in from.0..to.0 {
+            list.mutate_shape(ShapeIdx(i), |shape| {
+                let mut flat = Mesh::default();
+                egui::epaint::Tessellator::new(ppp, options, font, Vec::new()).tessellate_shape(std::mem::replace(&mut shape.shape, Shape::Noop), &mut flat);
+                let mut mesh = Mesh::with_texture(flat.texture_id);
+                for three in flat.indices.chunks_exact(3) {
+                    lay(deep, [three[0], three[1], three[2]].map(|i| flat.vertices[i as usize]), most, &mut mesh);
+                }
+                shape.shape = Shape::mesh(mesh);
+            });
+        }
+    });
 }
 
 /// The sign on a king as the game is over: a crown for the one who won; "#" for mate or a white
@@ -1136,6 +1222,14 @@ fn looks(ui: &mut Ui, hand: &mut Hand, was: Look) {
     holo_block::faded(ui, area, |ui| {
         said(ui, "The board", Face::Head, 16.0, t.ink());
         ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            for (name, deep) in [("FLAT", false), ("IN DEPTH", true)] {
+                if holo_ui::key_on(ui, name, was.deep == deep).clicked() {
+                    new.deep = deep;
+                }
+            }
+        });
+        ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
             for board in &BOARDS {
@@ -1220,7 +1314,6 @@ fn looks(ui: &mut Ui, hand: &mut Hand, was: Look) {
 mod tests {
     use super::*;
     use crate::visual_ui_verifier::{self as visual, Stage};
-    use std::cell::RefCell;
 
     const STAGE: Vec2 = vec2(960.0, 700.0);
     /// Where the board stands on it.
@@ -1464,6 +1557,53 @@ mod tests {
             stage.click(middle(38), PointerButton::Primary, &mut window);
             let frame = stage.frames(3, &mut window);
             picture(&stage, &frame, &format!("panel_chess_{}", board.to_lowercase().replace(' ', "_")));
+        }
+        look::set_look(Look::default());
+        chess::forget();
+    }
+
+    /// The board in depth: what is seen somewhere is taken there, a man by his head as well, and he stays in the
+    /// hand where he was taken.
+    #[test]
+    fn a_board_in_depth_is_played_on() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let _one = crate::kit::test_lock();
+        let deep = DeepBoard::new(SQUARES);
+        for s in 0..64 {
+            let (at, _) = deep.seen(middle(s), 0.0);
+            assert!(SQUARES.contains(at) && deep.flat(at).distance(middle(s)) < 0.05, "{s}: {at:?}");
+        }
+        let (foot, head) = (|s: u8| deep.seen(middle(s), 0.0).0, |s: u8| deep.seen(middle(s), 0.95).0);
+        look::set_look(Look { deep: true, ..Look::default() });
+        chess::for_pictures(&MIDDLE, true, Some("Clara"));
+        let (mut stage, seen) = (Stage::new(STAGE), RefCell::default());
+        let mut window = window(&seen);
+        let moves = || chess::view(|g| g.moves.len()).unwrap();
+        stage.frames(2, &mut window);
+        let began = std::time::Instant::now();
+        let frame = stage.frames(4, &mut window);
+        println!("a frame in depth: {:.1} ms", began.elapsed().as_secs_f32() * 250.0);
+        picture(&stage, &frame, "panel_chess_deep");
+        // (The head of the pawn on d2 is seen over d3, where it may go.)
+        stage.click(head(11), PointerButton::Primary, &mut window);
+        assert_eq!((seen.borrow().from, moves()), (Some(11), 10));
+        let frame = stage.frames(STILL, &mut window);
+        picture(&stage, &frame, "panel_chess_deep_taken_up");
+        // Shaken a little he stays; carried on he takes what stands on f7.
+        stage.drag(head(38), vec2(9.0, -4.0), 4, &mut window);
+        assert_eq!((seen.borrow().from, moves()), (Some(38), 10));
+        stage.drag(head(38), foot(53) - foot(38), 6, &mut window);
+        assert_eq!(moves(), 11);
+        chess::for_pictures(&MIDDLE, true, Some("Clara"));
+        stage.frames(2, &mut window);
+        stage.click(foot(38), PointerButton::Primary, &mut window);
+        stage.click(foot(53), PointerButton::Primary, &mut window);
+        assert_eq!(moves(), 11);
+        for (board, white) in [("Brown", true), ("Walnut", false), ("Blue", true), ("Stark", true), ("Marble", false)] {
+            chess::for_pictures(&MIDDLE, white, Some("Clara"));
+            look::set_look(Look { deep: true, ..Look::default().on(BOARDS.iter().find(|known| known.name == board).unwrap()) });
+            let frame = stage.frames(STILL, &mut window);
+            picture(&stage, &frame, &format!("panel_chess_deep_{}", board.to_lowercase()));
         }
         look::set_look(Look::default());
         chess::forget();

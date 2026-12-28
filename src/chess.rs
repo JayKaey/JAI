@@ -1062,6 +1062,11 @@ fn looks(words: &[&str], open: bool) -> Option<Value> {
     if let Some((_, what)) = switch {
         return Some(json!({ "action": "look", *what: !has(&["off", "aus", "hide", "mute", "without", "no", "ohne"]) }));
     }
+    // ("Make the chess board 3D", "a flat chess board".)
+    const DEEP: [&[&str]; 2] = [&["3d", "dreidimensional", "depth", "tiefe"], &["2d", "flat", "flach", "flaches", "zweidimensional"]];
+    if named && DEEP.iter().any(|said| has(said)) && words.iter().all(|w| [ASK, PIECES, SQUARES, WAYS, DEEP[0], DEEP[1]].iter().any(|list| list.contains(w))) {
+        return Some(json!({ "action": "look", "deep": has(DEEP[0]) != has(&["off", "aus", "hide", "without", "no", "ohne"]) }));
+    }
     if has(MOVING) {
         // ("Faster" alone may mean anything.)
         let about = words.iter().any(|w| w.starts_with("animation") || w.starts_with("schach")) || has(PIECES) || has(BOARD);
@@ -1278,6 +1283,7 @@ fn order(args: &Value) -> Result<String, String> {
             match [&args["board"], &args["pieces"], &args["moves"]].map(Value::as_str) {
                 _ if args["sounds"].is_boolean() => look.sounds = args["sounds"] == true,
                 _ if args["bar"].is_boolean() => look.bar = args["bar"] == true,
+                _ if args["deep"].is_boolean() => look.deep = args["deep"] == true,
                 [Some(board), ..] => look = look.on(BOARDS.iter().find(|known| known.name.eq_ignore_ascii_case(board)).ok_or_else(|| format!("I have no board called {board}, Sir."))?),
                 [_, Some(set), _] => look.pieces = own_sets().into_iter().chain(SETS.iter().map(|known| known.name.into())).find(|known| known.eq_ignore_ascii_case(set)).ok_or_else(|| format!("I have no pieces called {set}, Sir."))?,
                 [.., Some(moves)] => look.moves = MOVES.iter().find(|(known, _)| known.eq_ignore_ascii_case(moves)).ok_or("They can go slowly, at medium speed, fast, lively or at once, Sir.")?.0.into(),
@@ -1765,6 +1771,13 @@ mod tests {
             ("Schachgeräusche an", json!({"action": "look", "sounds": true})),
             ("show the chess evaluation bar", json!({"action": "look", "bar": true})),
             ("hide the chess evaluation bar", json!({"action": "look", "bar": false})),
+            ("make the chess board 3D", json!({"action": "look", "deep": true})),
+            ("show me the chess board in 3D", json!({"action": "look", "deep": true})),
+            ("mach das Schachbrett dreidimensional", json!({"action": "look", "deep": true})),
+            ("zeig das Schachbrett in 3D", json!({"action": "look", "deep": true})),
+            ("turn off the 3D chess board", json!({"action": "look", "deep": false})),
+            ("make the chess board flat", json!({"action": "look", "deep": false})),
+            ("mach das Schachbrett wieder flach", json!({"action": "look", "deep": false})),
         ] {
             assert_eq!(routed(said), args, "{said}");
             assert!(!crate::intents::beyond_the_question(said, TOOL, &args), "{said}: as a question it would do nothing");

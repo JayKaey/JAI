@@ -95,6 +95,8 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-28",
         name: "Called in the middle of talk",
         entries: &[
+            new("A chess board in 3D", "A wooden board with turned men, seen from your side: LOOK, or “make the chess board 3D”.", "chess_deep"),
+            fixed("“Delete my next alarm”", "It switched off every alarm, and so did “delete all my alarms for Sunday”. Now only those go."),
             new("“Clip that”, smooth and with sound", "The last minute as a real film. The graphics card does the work, so a game barely notices.", "clip_that"),
             better("Two timers in one order", "“Set timers for ten and twenty minutes” and “set two alarms, one at eight and one at nine”."),
             better("Recording the screen", "It costs a third of the processor's work with an NVIDIA card: the picture stays on the card."),
@@ -2616,6 +2618,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "Play one of these songs and choose changing styles. In Painkiller a rider of steel flies on a dragon with saw blades for wheels. Madhouse is a padded cell. Nightrider follows a motorcycle down a road at night, and three riders pass the fires in Hell Bent for Leather. The dog in Black Dog watches the words from the mist. Dr. Stein wakes his creature in the laboratory. A samurai stands before a red sun in Samouraï de l'univers. Every word of Tarot Woman is a card that turns over. In the solo of Stonehenge the stones come down on ropes, rather small. Emerald Sword tells the whole quest, from the castle past the dragon to the way home. Drink is a tavern on a rolling ship. In Dead Skin Mask a man lifts his chainsaw in front of the sunset.",
         say: &["Jay, party lyrics in changing styles.", "Jay, party lyrics in the Tarot style.", "Jay, party lyrics in the Quest style."],
         know: "In a long solo the title moves up and the figure comes closer. You can have the lettering on any song by its name: Sawblade, Padded Cell, Headlight, Leather, Hound, Stitches, Katana, Tarot, Megalith, Quest, Tavern and Chainsaw. The steel rider and the man with the saw are drawn by J.A.I. himself. They are not pictures from the album cover or the film.",
+    },
+    Explanation {
+        id: "chess_deep",
+        title: "A chess board in 3D",
+        what: "The chess board can stand before you as a real thing: a board on a table, with turned wooden men that throw shadows and shine in its polish, seen from your side. You play on it as before. Click a man, or take him where you see him and carry him to his square. Where he may go, the last move, your arrows and the signs lie on the board as you see it.",
+        say: &["Jay, make the chess board 3D.", "Jay, make the chess board flat.", "Jay, let's play chess."],
+        know: "LOOK beside the board has the same two: FLAT, as on chess.com, and IN DEPTH. The squares take the colours of the board you chose. The men are always these ones; the sets of pieces belong to the flat board.",
     },
     Explanation {
         id: "clip_that",

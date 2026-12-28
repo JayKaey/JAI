@@ -340,10 +340,12 @@ struct Eye {
     turn: Rot2,
     mid: Vec2,
     scale: f32,
+    /// Sine and cosine of how steeply it looks down.
+    down: (f32, f32),
 }
 
 impl Eye {
-    /// Sine and cosine of how steeply it looks down, and how far off it is (squares).
+    /// In the show, and how far off it is (squares).
     const DOWN: (f32, f32) = (0.74, 0.673);
     const FAR: f32 = 12.;
 
@@ -355,8 +357,8 @@ impl Eye {
     /// The same for a point as far from the middle of the view as `q`, along and across it.
     fn seen(&self, q: Vec2, high: f32) -> (Vec2, f32) {
         // (What is high would lean outwards near the edges, as in a wide lens: a quarter of that is enough.)
-        let s = self.scale / (1. + (q.y * Self::DOWN.1 - 0.25 * high * Self::DOWN.0) / Self::FAR).max(0.2);
-        (self.mid + v(q.x, -(q.y * Self::DOWN.0 + high * Self::DOWN.1)) * s, s)
+        let s = self.scale / (1. + (q.y * self.down.1 - 0.25 * high * self.down.0) / Self::FAR).max(0.2);
+        (self.mid + v(q.x, -(q.y * self.down.0 + high * self.down.1)) * s, s)
     }
 
     fn quad(&self, mid: Vec2, r: Vec2) -> [Vec2; 4] {
@@ -463,6 +465,120 @@ static HORSE: LazyLock<(String, Vec<Vec<Vec2>>)> = LazyLock::new(|| {
 });
 
 /// A man as he stands now.
+/// How high he is, in squares.
+fn tall(kind: Kind) -> f32 {
+    TURNED[kind as usize].last().map_or(0., |ring| ring.high[0]) + if kind == Kind::Knight { 0.75 } else { 0. }
+}
+
+/// The board of his chess window in depth: the same wood and the same turned men. Where something is, is told in
+/// points of the flat board `r`, the viewer's side below.
+pub(crate) struct Deep {
+    r: Rect,
+    eye: Eye,
+}
+
+/// A man on it: where the middle of his foot is on the flat board, how high he is held (squares), how far he leans
+/// over, and how much is seen of him.
+pub(crate) struct Placed {
+    pub kind: Kind,
+    pub white: bool,
+    pub at: Pos2,
+    pub lift: f32,
+    pub tip: f32,
+    pub seen: f32,
+}
+
+impl Deep {
+    pub(crate) fn new(r: Rect) -> Self {
+        Self { r, eye: Eye { to: v(4., 4.), turn: Rot2::IDENTITY, mid: v(0., -0.072 * r.height()), scale: r.width() / 11.6, down: (0.87, 0.493) } }
+    }
+
+    /// Where a point of the flat board is seen, `high` above it, and how large a square is there.
+    pub(crate) fn seen(&self, flat: Pos2, high: f32) -> (Pos2, f32) {
+        let p = (flat - self.r.min) * (8. / self.r.width());
+        let (at, s) = self.eye.on(v(p.x, 8. - p.y), high);
+        (self.r.center() + at, s)
+    }
+
+    /// The point of the flat board that is seen there.
+    pub(crate) fn flat(&self, seen: Pos2) -> Pos2 {
+        let (q, (sin, cos), scale) = (seen - self.r.center() - self.eye.mid, self.eye.down, self.eye.scale);
+        let y = -q.y / (scale * sin + q.y * cos / Eye::FAR);
+        let p = v(q.x * (1. + y * cos / Eye::FAR) / scale, y) + self.eye.to;
+        self.r.min + v(p.x, 8. - p.y) * (self.r.width() / 8.)
+    }
+
+    /// Whether a man there is seen at this point: he hides what lies behind him.
+    pub(crate) fn hides(&self, at: Pos2, kind: Kind, point: Pos2) -> bool {
+        let ((foot, s), (head, _)) = (self.seen(at, 0.), self.seen(at, tall(kind)));
+        (point.x - foot.x).abs() < 0.3 * s && (head.y..foot.y + 0.25 * s).contains(&point.y)
+    }
+
+    /// The square in which the signs about a man there stand, upright before him.
+    pub(crate) fn beside(&self, at: Pos2) -> Rect {
+        let (mid, s) = self.seen(at, 0.6);
+        Rect::from_center_size(mid, Vec2::splat(0.9 * s))
+    }
+
+    /// The bare board on its table, its squares in these colours (light and dark). `names`: whether White is below.
+    pub(crate) fn board(&self, p: &Painter, squares: [Color32; 2], grain: bool, names: Option<bool>) {
+        type Kept = ((Rect, f32, [Color32; 2], bool, Option<bool>), eframe::egui::Mesh);
+        // (It stands still while the men move: drawn once and kept, until it is another one.)
+        thread_local!(static KEPT: std::cell::RefCell<Option<Kept>> = const { std::cell::RefCell::new(None) });
+        let this = (self.r, p.ctx().pixels_per_point(), squares, grain, names);
+        if let Some(mesh) = KEPT.with_borrow(|kept| kept.as_ref().filter(|(of, _)| *of == this).map(|(_, mesh)| mesh.clone())) {
+            p.add(mesh);
+            return;
+        }
+        let mesh = self.drawn(p, |art, eye| {
+            let half = self.r.size() * 0.5;
+            art.wash(Vec2::ZERO, half * 2., ink(HALL), ink(0x26180D));
+            art.board(eye, squares, grain, std::slice::from_ref(eye));
+            art.halo(v(-0.3 * half.x, 0.1 * half.y), v(2.6, 1.3) * eye.scale, a(ink(0xFFEBCB), 0.16));
+            for i in 0..8usize {
+                let Some(white) = names else { break };
+                let k = if white { i } else { 7 - i };
+                for (name, at) in [(&"abcdefgh"[k..=k], v(i as f32 + 0.5, -0.33)), (&"12345678"[k..=k], v(-0.33, i as f32 + 0.5))] {
+                    let (at, s) = eye.on(at, 0.);
+                    art.label(Face::Heavy, name, at, 0.3 * s, ink(0xD9CDA8));
+                }
+            }
+        });
+        let mesh = mesh.whole();
+        KEPT.set(Some((this, mesh.clone())));
+        p.add(mesh);
+    }
+
+    /// The men, those farther off first.
+    pub(crate) fn men(&self, p: &Painter, mut men: Vec<Placed>) {
+        men.sort_by(|a, b| a.at.y.total_cmp(&b.at.y));
+        let cell = self.r.width() / 8.;
+        let men: Vec<(Stands, Color32)> = men
+            .iter()
+            .map(|m| {
+                let at = (m.at - self.r.min) / cell;
+                let at = v(at.x, 8. - at.y);
+                (Stands { kind: m.kind, white: m.white, at, lift: m.lift, turn: m.tip, squash: 0., seen: m.seen, ghost: None }, blend(WHITE, BLACK, (0.045 * (at - self.eye.to).length()).min(0.5)))
+            })
+            .collect();
+        self.drawn(p, |art, eye| {
+            for (m, lamp) in &men {
+                art.mirrored(eye, m, *lamp);
+            }
+            for (m, lamp) in &men {
+                art.man(eye, m, *lamp, 1.);
+            }
+        })
+        .paint(p);
+    }
+
+    fn drawn(&self, p: &Painter, draw: impl FnOnce(&mut Art<'_>, &Eye)) -> Canvas {
+        let mut out = Canvas::new(p);
+        draw(&mut Art { out: &mut out, mid: self.r.center(), u: 1., t: 0., cues: Cues::default() }, &self.eye);
+        out
+    }
+}
+
 struct Stands {
     kind: Kind,
     white: bool,
@@ -542,68 +658,18 @@ impl Art<'_> {
                 turn: Rot2::from_angle((turn + spin + 2.2 * (0.23 * t).sin()).to_radians()),
                 mid: v(shake * (61. * t).sin(), if h.x > 0.9 * h.y { 0.14 } else { 0.24 } * h.y + shake * (47. * t).cos()),
                 scale: near * (1. + 0.02 * landed) * (0.176 * h.y).min(0.168 * h.x),
+                down: Eye::DOWN,
             }
         };
         let (eye, was) = (eye_at(t), eye_at(t - OPEN));
         // How often what goes this far while the shutter is open is drawn, and how strongly each time.
         let u = self.u;
         let times = |far: f32| (far * u / 3.5).round().clamp(1., 9.) as usize;
-        let strong = |n: usize| if n == 1 { 1. } else { 1. - 0.03f32.powf(1. / n as f32) };
         let since = |k: usize, n: usize| t - OPEN * k as f32 / n as f32;
         let lamp = |p: Vec2, c: u32| blend(ink(c), BLACK, (0.045 * (p - eye.to).length()).min(0.5));
-        let edge = |a: f32| [v(-a, -a), v(8. + a, -a), v(8. + a, 8. + a), v(-a, 8. + a)];
-        // The table, and the board on it: a frame of four pieces with an inlay, the dark squares as one and the
-        // light ones on them, each with its own grain.
-        let mid = self.mid;
-        let table: Vec<Pos2> = (0..56).map(|i| mid + eye.on(v(4., 4.) + Vec2::angled(TAU * i as f32 / 56.) * 8.6, -0.6).0 * u).collect();
-        self.out.fill(&table, ink(0x1D1009));
-        self.out.stroke(&table, true, 0.05 * eye.scale * u, a(ink(0xFFC98A), 0.22));
-        let foot = eye.on(v(4., 4.), -0.6).0;
-        self.halo(foot, v(9.6, 7.4) * eye.scale, a(ink(0xC98A4C), 0.3));
-        self.halo(foot + v(0.5, 0.5) * eye.scale, v(8.4, 6.2) * eye.scale, a(BLACK, 0.85));
-        // (Its sides, and the light on the edge they share with the top.)
-        for i in 0..4 {
-            let [from, to] = [edge(0.62)[i], edge(0.62)[(i + 1) % 4]];
-            for (top, low, c) in [(0., -0.24, 0x4A2B17), (-0.24, -0.6, 0x2B170C)] {
-                self.shape([eye.on(from, top).0, eye.on(to, top).0, eye.on(to, low).0, eye.on(from, low).0], lamp((from + to) * 0.5, c));
-            }
-        }
-        self.shape(edge(0.05).map(|p| eye.on(p, 0.).0), ink(0x140B06));
-        self.out.net(9, 9, &|x, y| { let p = v(8. * x, 8. * y); (mid + eye.on(p, 0.).0 * u, lamp(p, DARK)) });
         let whole = Vec2::splat(0.5);
-        let n = times(edge(0.).iter().map(|p| (eye.on(*p, 0.).0 - was.on(*p, 0.).0).length()).fold(0., f32::max));
-        for k in (0..n).rev() {
-            let eye = eye_at(since(k, n));
-            for i in (0..64).filter(|i| (i % 8 + i / 8) % 2 == 1) {
-                let p = v((i % 8) as f32 + 0.5, (i / 8) as f32 + 0.5);
-                self.shape(eye.quad(p, whole), a(lamp(p, LIGHT), strong(n)));
-            }
-        }
-        for i in 0..64 {
-            let (corner, light) = (v((i % 8) as f32, (i / 8) as f32), (i % 8 + i / 8) % 2 == 1);
-            self.shape(eye.quad(corner + whole, whole), a(if rnd(i, 60) < 0.5 { BLACK } else { ink(0xFFE2B8) }, 0.09 * rnd(i, 61)));
-            for k in 0..5 {
-                let (x, bow) = (0.04 + 0.19 * (k as f32 + 0.85 * rnd(i, 62 + k)), 0.06 * (rnd(i, 72 + k) - 0.5));
-                let points = [0.02, 0.35, 0.68, 0.98].map(|y: f32| { let x = x + bow * (PI * y).sin(); self.at(eye.on(corner + if light { v(x, y) } else { v(y, x) }, 0.).0) });
-                self.out.stroke(&points, false, (0.006 + 0.026 * rnd(i, 82 + k)) * eye.scale * u, a(ink(if light { 0x9A6B3C } else { 0x4E2C14 }), (0.1 + 0.12 * rnd(i, 92 + k)) / n as f32));
-            }
-        }
-        for i in 0..4 {
-            let [a1, b1, b2, a2] = [edge(0.62)[i], edge(0.62)[(i + 1) % 4], edge(0.05)[(i + 1) % 4], edge(0.05)[i]];
-            // (Which of the four lie towards the lamp.)
-            let way = eye.turn * (a1 + b1 - v(8., 8.)).normalized();
-            let c = lamp((a1 + b1) * 0.5, 0x5B3720);
-            self.shape([a1, b1, b2, a2].map(|p| eye.on(p, 0.).0), blend(c, if way.x + 0.6 * way.y < 0. { ink(0xFFD9A8) } else { BLACK }, 0.14));
-            for k in 0..4 {
-                let (x, long) = (0.1 + 0.2 * (k as f32 + 0.6 * rnd(k, 40 + i as u32)), 0.1 + 0.7 * rnd(k, 50 + i as u32));
-                let put = |along: f32, x: f32| { let (p, q) = (a1 + (b1 - a1) * along, a2 + (b2 - a2) * along); self.at(eye.on(p + (q - p) * x, 0.).0) };
-                let line = [put(long * 0.5, x), put(0.5 * long + 0.45, x + 0.03)];
-                self.out.stroke(&line, false, 0.022 * eye.scale * u, a(BLACK, 0.16));
-            }
-        }
-        let round = |r: f32| edge(r).map(|p| mid + eye.on(p, 0.).0 * u);
-        self.out.stroke(&round(0.6), true, 0.03 * eye.scale * u, a(ink(0xFFD9A8), 0.5));
-        self.out.stroke(&round(0.1), true, 0.045 * eye.scale * u, lamp(v(4., 4.), 0xD8A650));
+        let n = times([v(0., 0.), v(8., 0.), v(8., 8.), v(0., 8.)].iter().map(|p| (eye.on(*p, 0.).0 - was.on(*p, 0.).0).length()).fold(0., f32::max));
+        self.board(&eye, [LIGHT, DARK].map(ink), true, &(0..n).rev().map(|k| eye_at(since(k, n))).collect::<Vec<_>>());
         // (The lamp on the polish.)
         self.halo(v(-0.16 * h.x, 0.22 * h.y), v(2.6, 1.1) * eye.scale, a(ink(0xFFEBCB), 0.2));
         // The last move, the square that is named, and what is marked.
@@ -730,6 +796,63 @@ impl Art<'_> {
         self.wash(v(0., -0.44 * h.y), v(2. * h.x, 0.2 * h.y), dark(0.66), dark(0.));
     }
 
+    /// The table, and the board on it in these colours (its light squares and its dark ones): a frame of four pieces
+    /// with an inlay, the dark squares as one and the light ones on them, each with its own grain. `blurs`: the light
+    /// ones are smeared over what these eyes see.
+    fn board(&mut self, eye: &Eye, [light, dark]: [Color32; 2], grain: bool, blurs: &[Eye]) {
+        let (mid, u) = (self.mid, self.u);
+        let lamp = |p: Vec2, c: Color32| blend(c, BLACK, (0.045 * (p - eye.to).length()).min(0.5));
+        let edge = |a: f32| [v(-a, -a), v(8. + a, -a), v(8. + a, 8. + a), v(-a, 8. + a)];
+        let table: Vec<Pos2> = (0..56).map(|i| mid + eye.on(v(4., 4.) + Vec2::angled(TAU * i as f32 / 56.) * 8.6, -0.6).0 * u).collect();
+        self.out.fill(&table, ink(0x1D1009));
+        self.out.stroke(&table, true, 0.05 * eye.scale * u, a(ink(0xFFC98A), 0.22));
+        let foot = eye.on(v(4., 4.), -0.6).0;
+        self.halo(foot, v(9.6, 7.4) * eye.scale, a(ink(0xC98A4C), 0.3));
+        self.halo(foot + v(0.5, 0.5) * eye.scale, v(8.4, 6.2) * eye.scale, a(BLACK, 0.85));
+        // (Its sides, and the light on the edge they share with the top.)
+        for i in 0..4 {
+            let [from, to] = [edge(0.62)[i], edge(0.62)[(i + 1) % 4]];
+            for (top, low, c) in [(0., -0.24, 0x4A2B17), (-0.24, -0.6, 0x2B170C)] {
+                self.shape([eye.on(from, top).0, eye.on(to, top).0, eye.on(to, low).0, eye.on(from, low).0], lamp((from + to) * 0.5, ink(c)));
+            }
+        }
+        self.shape(edge(0.05).map(|p| eye.on(p, 0.).0), ink(0x140B06));
+        self.out.net(9, 9, &|x, y| { let p = v(8. * x, 8. * y); (mid + eye.on(p, 0.).0 * u, lamp(p, dark)) });
+        let (whole, n) = (Vec2::splat(0.5), blurs.len());
+        let strong = if n == 1 { 1. } else { 1. - 0.03f32.powf(1. / n as f32) };
+        for eye in blurs {
+            for i in (0..64).filter(|i| (i % 8 + i / 8) % 2 == 1) {
+                let p = v((i % 8) as f32 + 0.5, (i / 8) as f32 + 0.5);
+                self.shape(eye.quad(p, whole), a(lamp(p, light), strong));
+            }
+        }
+        for i in 0..64 {
+            let (corner, pale) = (v((i % 8) as f32, (i / 8) as f32), (i % 8 + i / 8) % 2 == 1);
+            self.shape(eye.quad(corner + whole, whole), a(if rnd(i, 60) < 0.5 { BLACK } else { ink(0xFFE2B8) }, 0.09 * rnd(i, 61)));
+            for k in 0..if grain { 5 } else { 0 } {
+                let (x, bow) = (0.04 + 0.19 * (k as f32 + 0.85 * rnd(i, 62 + k)), 0.06 * (rnd(i, 72 + k) - 0.5));
+                let points = [0.02, 0.35, 0.68, 0.98].map(|y: f32| { let x = x + bow * (PI * y).sin(); self.at(eye.on(corner + if pale { v(x, y) } else { v(y, x) }, 0.).0) });
+                self.out.stroke(&points, false, (0.006 + 0.026 * rnd(i, 82 + k)) * eye.scale * u, a(ink(if pale { 0x9A6B3C } else { 0x4E2C14 }), (0.1 + 0.12 * rnd(i, 92 + k)) / n as f32));
+            }
+        }
+        for i in 0..4 {
+            let [a1, b1, b2, a2] = [edge(0.62)[i], edge(0.62)[(i + 1) % 4], edge(0.05)[(i + 1) % 4], edge(0.05)[i]];
+            // (Which of the four lie towards the lamp.)
+            let way = eye.turn * (a1 + b1 - v(8., 8.)).normalized();
+            let c = lamp((a1 + b1) * 0.5, ink(0x5B3720));
+            self.shape([a1, b1, b2, a2].map(|p| eye.on(p, 0.).0), blend(c, if way.x + 0.6 * way.y < 0. { ink(0xFFD9A8) } else { BLACK }, 0.14));
+            for k in 0..4 {
+                let (x, long) = (0.1 + 0.2 * (k as f32 + 0.6 * rnd(k, 40 + i as u32)), 0.1 + 0.7 * rnd(k, 50 + i as u32));
+                let put = |along: f32, x: f32| { let (p, q) = (a1 + (b1 - a1) * along, a2 + (b2 - a2) * along); self.at(eye.on(p + (q - p) * x, 0.).0) };
+                let line = [put(long * 0.5, x), put(0.5 * long + 0.45, x + 0.03)];
+                self.out.stroke(&line, false, 0.022 * eye.scale * u, a(BLACK, 0.16));
+            }
+        }
+        let round = |r: f32| edge(r).map(|p| mid + eye.on(p, 0.).0 * u);
+        self.out.stroke(&round(0.6), true, 0.03 * eye.scale * u, a(ink(0xFFD9A8), 0.5));
+        self.out.stroke(&round(0.1), true, 0.045 * eye.scale * u, lamp(v(4., 4.), ink(0xD8A650)));
+    }
+
     /// Two bars across a square.
     fn cross(&mut self, eye: &Eye, p: Vec2, r: f32, strong: f32) {
         for way in [v(1., 1.), v(1., -1.)] {
@@ -769,12 +892,12 @@ impl Art<'_> {
     fn man(&mut self, eye: &Eye, m: &Stands, lamp: Color32, still: f32) {
         let (k, q, mark) = (m.kind as usize, eye.turn * (m.at - eye.to), self.out.mark());
         let (rings, s, lit) = (&TURNED[k], eye.seen(q, 0.).1, f32::from(lamp.r()) / 255.);
-        let tall = rings[rings.len() - 1].high[0] + if m.kind == Kind::Knight { 0.75 } else { 0. };
+        let tall = tall(m.kind);
         // His shadow falls away from the lamp, and is darkest at his foot.
         for (along, r, strong) in [(0.5 * tall, v(0.3 + 0.4 * tall, 0.3), 0.34), (0.05, v(0.44, 0.42), 0.6)] {
             let lies = m.turn.sin();
             let at = eye.seen(q + v(0.72, 0.3) * (along * (1. - lies.abs()) + m.lift) + v(0.5 * tall * lies, 0.), 0.).0;
-            self.glow(at, v(r.x + 0.3 * lies.abs(), r.y * Eye::DOWN.0) * s * (1. + 0.4 * m.lift), a(BLACK, strong / (1. + 1.6 * m.lift)));
+            self.glow(at, v(r.x + 0.3 * lies.abs(), r.y * eye.down.0) * s * (1. + 0.4 * m.lift), a(BLACK, strong / (1. + 1.6 * m.lift)));
         }
         // (He tips over the edge of his foot.)
         let ((sin, cos), edge, wide) = (m.turn.sin_cos(), 0.33 * m.turn.signum(), 1. + 0.5 * m.squash);
