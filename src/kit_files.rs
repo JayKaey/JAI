@@ -31,7 +31,7 @@ const DAS: &str = r"(?:(?:die|diese|das|dieses|den|diesen)\s+(?:datei|dateien|bi
 const PIC: &str = r"(?:this|that|these|those|the|the selected|my|the last|my last)\s+(?:pictures?|images?|photos?|screenshots?|pics?)";
 const BILD: &str = r"(?:das|die|dieses|diese)\s+(?:bild|bilder|foto|fotos|screenshot)";
 
-fn re(pattern: &str) -> Regex {
+pub(crate) fn re(pattern: &str) -> Regex {
     Regex::new(&pattern.replace("{THIS}", THIS).replace("{DAS}", DAS).replace("{PIC}", PIC).replace("{BILD}", BILD)).expect("a valid file phrase")
 }
 
@@ -141,7 +141,7 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
     if let Some(args) = s.contains("pdf").then(|| crate::pdf_kit::command(s, original)).flatten() {
         return Some(args);
     }
-    if let Some(args) = crate::cut_out::command(s) {
+    if let Some(args) = crate::cut_out::command(s).or_else(|| crate::picture_edit::command(s)) {
         return Some(args);
     }
     // (A screenshot he names is his newest, unless he selected one.)
@@ -242,6 +242,8 @@ pub fn only_looks(args: &Value) -> bool {
         // (Nothing goes without his click in the window.)
         "duplicates" | "folder_size" => true,
         "pdf" => args["do"] == "count",
+        "describe_picture" => true,
+        "read_picture" => args["copy"] != true,
         // (Without `confirmed` he only asks.)
         "trash_screenshot" => args["confirmed"] != true,
         _ => false,
@@ -289,6 +291,8 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         "shrink" => pictures(ctx, None, args["shot"].as_str()).await,
         "convert" => pictures(ctx, args["to"].as_str(), args["shot"].as_str()).await,
         "cut_out" => crate::cut_out::run(ctx, args).await,
+        "edit_picture" => crate::picture_edit::run(ctx, args).await,
+        "read_picture" | "describe_picture" => crate::picture_edit::look(ctx, args).await,
         "print" => print(ctx, args["copies"].as_u64().unwrap_or(1).clamp(1, 10), args["shot"].as_str()).await,
         "duplicates" => duplicates(args).await,
         "pdf" => crate::pdf_kit::run(ctx, args).await,
@@ -700,22 +704,34 @@ const PICTURES: [&str; 8] = ["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", 
 /// A smaller copy (half the size, at most 1920 pixels across) or one in another format, beside
 /// the original: its path.
 fn picture_copy(src: &Path, to: Option<&str>) -> Result<PathBuf, String> {
-    use image::{DynamicImage, ImageFormat};
-    let img = image::open(src).map_err(|e| format!("I can't read {} as a picture, Sir: {e}", name_of(src)))?;
-    let stem = src.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let alpha = img.color().has_alpha();
-    let (img, ext, tail) = match to {
-        Some(ext) => (img, ext, ""),
+    let img = open_picture(src)?;
+    match to {
+        Some(ext) => save_picture(src, img, "", Some(ext)),
         None => {
             let long = img.width().max(img.height());
             let target = (long / 2).min(1920);
             if target < 16 {
                 return Err(format!("{} is tiny already, Sir.", name_of(src)));
             }
-            // (A picture with see-through parts stays a PNG: a JPEG would fill them with black.)
-            (img.resize(target, target, image::imageops::FilterType::Lanczos3), if alpha { "png" } else { "jpg" }, " (small)")
+            let ext = if img.color().has_alpha() { "png" } else { "jpg" };
+            save_picture(src, img.resize(target, target, image::imageops::FilterType::Lanczos3), " (small)", Some(ext))
         }
-    };
+    }
+}
+
+/// A picture the way up its camera meant. (A phone's photo made smaller lay on its side.)
+pub(crate) fn open_picture(src: &Path) -> Result<image::DynamicImage, String> {
+    let bytes = std::fs::read(src).map_err(|e| format!("I can't read {}, Sir: {e}", name_of(src)))?;
+    crate::image_viewer::load_upright(&bytes).ok_or_else(|| format!("I can't read {} as a picture, Sir.", name_of(src)))
+}
+
+/// Saves a picture made from `src` beside it, `tail` behind its name: its path. (`ext`: else a PNG stays one,
+/// and so does what has see-through parts, which a JPEG would fill with black.)
+pub(crate) fn save_picture(src: &Path, img: image::DynamicImage, tail: &str, ext: Option<&str>) -> Result<PathBuf, String> {
+    use image::{DynamicImage, ImageFormat};
+    let stem = src.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let photo = src.extension().is_some_and(|ext| ["jpg", "jpeg"].iter().any(|jpg| ext.eq_ignore_ascii_case(jpg)));
+    let ext = ext.unwrap_or(if photo { "jpg" } else { "png" });
     let out = unique(src.with_file_name(format!("{stem}{tail}.{ext}")));
     let written = match ext {
         "jpg" => std::fs::File::create(&out).map_err(image::ImageError::IoError).and_then(|file| {

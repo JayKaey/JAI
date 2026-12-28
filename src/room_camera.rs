@@ -1273,6 +1273,12 @@ fn showing() -> bool {
     })
 }
 
+/// What his picture model says to `question` about a picture; `otherwise`: what he says when it has no answer.
+pub(crate) async fn about_picture(tools: &ToolContext, picture: &image::RgbaImage, question: &str, otherwise: &str) -> Result<String, String> {
+    let picture = ColorImage::from_rgba_unmultiplied([picture.width() as usize, picture.height() as usize], picture);
+    eyes::ask(&tools.config.snapshot(), &models(tools), &picture, Rect::EVERYTHING, question).await.map_err(|e| wordless(tools, &e, otherwise))
+}
+
 /// Why his picture model has no answer, for Sir: it is still on its way, or `otherwise`.
 fn wordless(tools: &ToolContext, why: &str, otherwise: &str) -> String {
     tracing::info!("[camera] His picture model did not answer: {why}");

@@ -1,8 +1,8 @@
 //! "Translate that", "copy that", "what's that?": the words under Sir's finger on the screen, or
 //! under the mouse where he has nothing selected, and what a picture there shows.
-use super::{eyes, models, that, wordless};
+use super::that;
 use crate::{monitors, screen, tools::ToolContext};
-use eframe::egui::{vec2, ColorImage, Pos2, Rect, Vec2};
+use eframe::egui::{vec2, Pos2, Rect, Vec2};
 use image::RgbaImage;
 
 /// How much of the screen about the place is read, and how far from a line he may point.
@@ -93,8 +93,7 @@ pub async fn copy() -> Result<String, String> {
 pub(super) async fn what(tools: &ToolContext) -> Result<String, String> {
     let shown = tokio::task::spawn_blocking(|| place(true).map(|at| piece(at, SHOWN))).await.map_err(|e| e.to_string())?;
     let (picture, ..) = shown.ok_or("I don't see your finger, Sir.")??;
-    let picture = ColorImage::from_rgba_unmultiplied([picture.width() as usize, picture.height() as usize], &picture);
-    eyes::ask(&tools.config.snapshot(), &models(tools), &picture, Rect::EVERYTHING, WHAT).await.map_err(|e| wordless(tools, &e, "I can't tell what that is, Sir."))
+    super::about_picture(tools, &picture, WHAT, "I can't tell what that is, Sir.").await
 }
 
 #[cfg(test)]

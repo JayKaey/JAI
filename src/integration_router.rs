@@ -355,8 +355,11 @@ pub fn route_text(text: &str) -> Option<Route> {
     let sending = fuzzy_has(&ws, &["send", "schick", "schicke", "reply", "antworte", "write", "schreib", "forward", "text"]);
     // (His link's own orders, "is WhatsApp linked?", "read my WhatsApp messages out", are the
     // kit's door's: `whatsapp_client::order`.)
-    if whatsapp && crate::whatsapp_client::order(&crate::intents::normalize_phrase(text), text).is_some() {
-        return None;
+    match crate::whatsapp_client::order(&crate::intents::normalize_phrase(text), text) {
+        // ("What should I answer him?": the model says it, with the messages before it.)
+        Some((tool @ "check_whatsapp_messages", args)) => return route(tool, args, Mode::Phrase),
+        Some(_) if whatsapp => return None,
+        _ => {}
     }
     // His messages are read when he asks for them, not when the talk is about them: "I hate
     // getting emails from school", "is WhatsApp down?", "how do you say email in German?".

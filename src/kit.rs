@@ -373,7 +373,7 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == crate::larger_mind::TOOL && matches!(args["use"].as_str(), Some("status" | "better")))
             || (name == crate::voice_memos::TOOL && matches!(action, "count" | "words"))
             || (name == crate::screen_recorder::TOOL && (matches!(action, "folder" | "pause") || action == "trash" && args["confirmed"] != true))
-            || (name == crate::music_memory::TOOL && (matches!(action, "last" | "count" | "top" | "heard" | "time" | "never_list" | "have") || action == "forget" && args["confirmed"] != true))
+            || (name == crate::music_memory::TOOL && (matches!(action, "last" | "count" | "first_heard" | "last_heard" | "top" | "heard" | "time" | "never_list" | "have") || action == "forget" && args["confirmed"] != true))
             // ("What is SOS in Morse?", "what does dot dot dot mean?" are answered in beeps and words.)
             || (name == crate::tones::TOOL && matches!(action, "morse" | "decode"))
             || (name == crate::journal::TOOL && matches!(action, "day" | "week"))

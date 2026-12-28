@@ -5402,11 +5402,12 @@ fn music_command(s: &str) -> Option<Intent> {
         return Some(Intent::Answer(line));
     }
     // "Which album is this?", "how long is this song?", "how much of this song is left?"
-    static ONE_THING: LazyLock<[(Regex, &str); 4]> = LazyLock::new(|| {
+    static ONE_THING: LazyLock<[(Regex, &str); 5]> = LazyLock::new(|| {
         [
             (re(r"^(?:what|which) album (?:is|was) (?:this|that|it)(?: (?:song|track))?(?: (?:from|on|off))?$|^(?:what|which) album is (?:this|that|the) (?:song|track) (?:from|on|off)$|^whats (?:this|the) album(?: called)?$|^(?:von|aus|auf) welchem album ist (?:das|dieses lied|der song)$|^welches album ist das$"), "album"),
             (re(r"^who (?:is|was) (?:this|that) by$|^who (?:sings|sang|performs) (?:this|that|the) (?:song|track)$|^(?:who is|whos) (?:the|this) (?:artist|band|singer)(?: of (?:this|that) (?:song|track))?$|^(?:what|which) (?:band|artist|singer) is (?:this|that|it)$|^who (?:wrote|made|recorded) (?:this|that|the) (?:song|track)$|^is (?:this|that)(?: song| track)? by .+$|^von wem ist (?:das|dieses|das lied|dieses lied|der song)$|^wer singt (?:das|dieses|das lied|dieses lied|hier|da)$"), "artist"),
             (re(r"^how much (?:of (?:this|the|that) (?:song|track) is (?:still )?left|time is (?:still )?left (?:in|of|on) (?:this|the|that) (?:song|track)|longer (?:is|does) (?:this|the|that) (?:song|track)(?: (?:go(?: on)?|last|run))?)$|^how long (?:until|till|before) (?:this|the|that) (?:song|track) (?:ends|is over|finishes|is done)$|^wie lange? (?:geht|läuft|dauert) (?:das|dieses|der) (?:lied|song) noch$"), "left"),
+            (re(r"^when did (?:this|that|the) (?:song|track) come out$|^when was (?:this|that|the) (?:song|track) (?:released|made|recorded|written)$|^(?:what|which) year (?:is|was) (?:this|that|the) (?:song|track)(?: from| released| made)?$|^how old is (?:this|that|the) (?:song|track)$|^wie alt ist (?:das|dieses|der|dieser) (?:lied|song)$|^wann kam (?:das|dieses|der|dieser) (?:lied|song) (?:raus|heraus)$|^(?:von wann|aus welchem jahr) ist (?:das|dieses|der|dieser) (?:lied|song)$"), "year"),
             (re(r"^how long (?:is|does) (?:this|the|that|the current) (?:song|track)(?: (?:go|last|run))?(?: for)?$|^wie lange? (?:ist|geht|dauert) (?:das|dieses|der) (?:lied|song)$"), "long"),
         ]
     });
@@ -6503,7 +6504,7 @@ pub fn board_command(text: &str, active: bool, spotlight: bool) -> Option<Intent
         }
     }
     // ("Copy the text of this window" is his window, read by OCR: not a block.)
-    if let Some(c) = BLOCK_MENU.captures(&s).filter(|_| !COPY_TEXT.is_match(&s)) {
+    if let Some(c) = BLOCK_MENU.captures(&s).filter(|_| !COPY_TEXT.is_match(&s) && crate::picture_edit::command(&s).is_none()) {
         let verb = &c[1];
         let target = c[2].trim().trim_start_matches("the ").trim();
         // Only what is a block: a board noun, a block header's words or an open in-app window;

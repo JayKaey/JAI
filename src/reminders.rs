@@ -1517,7 +1517,10 @@ pub fn parse_before(text: &str, now: DateTime<Local>) -> Option<Value> {
         return Some(args);
     };
     let due = moment_before(date.and_time(hour.unwrap_or(NaiveTime::MIN)), hour.is_none(), minutes)?;
-    let due = Local.from_local_datetime(&due).earliest().filter(|due| *due > now)?;
+    let due = Local.from_local_datetime(&due).earliest()?;
+    // ("Ten minutes before 5 pm", said in the evening: tomorrow's.)
+    let passed = due <= now && hour.is_some() && crate::integration_router::day_phrase(&about).is_none();
+    let due = Some(if passed { due + chrono::Duration::days(1) } else { due }).filter(|due| *due > now)?;
     let is = match (date - due.date_naive()).num_days() {
         _ if hour.is_some() => String::new(),
         1 => " is tomorrow".to_string(),
@@ -2204,6 +2207,7 @@ mod tests {
         let args = read("remind me the evening before Christmas").unwrap();
         assert_eq!((args["text"].as_str(), args["due_ms"].as_i64()), (Some("Christmas is tomorrow"), Some(when(24, 19, 0))), "{args}");
         assert_eq!(read("remind me ten minutes before 5 pm").unwrap()["due_ms"].as_i64(), Some(at(16, 50).timestamp_millis()));
+        assert_eq!(read("remind me ten minutes before 8 am").unwrap()["due_ms"].as_i64(), Some((at(7, 50) + chrono::Duration::days(1)).timestamp_millis()));
         for other in ["remind me before I leave", "remind me ten minutes before the film ends", "remind me an hour before I have to go", "remind me in an hour to call Max", "remind me to call Max before the film"] {
             assert_eq!(read(other), None, "{other}");
         }

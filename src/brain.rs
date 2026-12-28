@@ -1259,6 +1259,9 @@ impl Brain {
                 },
                 Err(why) => why,
             })
+        } else if let Some(ask) = crate::song_words::wanted(&text).await {
+            // "What is this song about?", "translate that line": from the words of the song that plays.
+            Some(crate::song_words::answer(&self.inner.llm, ask).await)
         } else if let Some((words, into)) = crate::translate::parse(&text) {
             if kept {
                 crate::corrections::note(crate::corrections::TRANSLATED, &json!({ "words": words, "into": into }), true);
@@ -1888,7 +1891,7 @@ impl Brain {
                     self.inner.history.lock().await.push(json!({ "role": "assistant", "content": line }));
                     model_used = "instant".to_string();
                     interrupted = req.cancel.is_cancelled();
-                } else if verbatim && st.last_tool.is_some() {
+                } else if st.last_tool.as_ref().is_some_and(|(tool, out)| verbatim || tool == "check_whatsapp_messages" && out.contains("\nSpoken: ")) {
                     // JAI reads the result himself: no model can drop or invent a lesson.
                     let (tool, output) = st.last_tool.clone().unwrap_or_default();
                     let line = self.read_verbatim(&tool, &output);

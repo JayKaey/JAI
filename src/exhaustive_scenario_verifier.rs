@@ -2270,6 +2270,7 @@ mod tests {
                     Some(crate::intents::Intent::Date) => "(the date)".to_string(),
                     Some(crate::intents::Intent::Answer(answer)) => format!("(answered) {answer}"),
                     _ if crate::anti_repeat::explicit_repeat_requested(line) => "(his last reply again)".to_string(),
+                    _ if crate::song_words::asked(line).is_some() => "(from the song's words)".to_string(),
                     _ if crate::translate::parse(line).is_some() => "(translated by the model)".to_string(),
                     _ => match crate::location_engine::upfront(line)
                         .or_else(|| Some(("web_search", json!({ "query": crate::intents::live_info_query(line)? }))))

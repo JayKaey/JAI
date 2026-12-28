@@ -1389,6 +1389,7 @@ impl MusicEngine {
             // ("How long is this song?", "which album is this?")
             "what_is_playing" if matches!(args["ask"].as_str(), Some("tempo" | "key" | "both")) => crate::song_sound::told(args["ask"].as_str().unwrap_or("")).await.map(|line| format!("{line}\nSpoken: {line}")),
             "what_is_playing" if args["ask"].is_string() => Ok(match now_playing().await {
+                Some(np) if args["ask"] == "year" => format!("Now playing: {}.\nSpoken: {}", np.describe(), crate::song_words::came_out(&np.title, &np.artist).await),
                 Some(np) => format!("Now playing: {}.\nSpoken: {}", np.describe(), np.told(args["ask"].as_str().unwrap_or(""))),
                 None => "Nothing is playing right now (no active media session).".into(),
             }),
@@ -2045,6 +2046,19 @@ fn repeat_mode(said: &str) -> &'static str {
     }
 }
 
+/// The song that plays, where it is (s) and its words.
+pub(crate) async fn song_and_words() -> Result<(crate::lyric_source::Song, f32, crate::lyric_source::Lyrics), String> {
+    let now = now_playing().await.ok_or("Nothing is playing right now, Sir.")?;
+    let here = now.here();
+    let song = crate::lyric_source::Song { title: now.title, artist: now.artist, length: now.length };
+    let lyrics = match crate::lyric_source::from_sonora(&song).or_else(|| crate::lyric_source::kept(&song)) {
+        Some(lyrics) => Some(lyrics),
+        None => crate::lyric_source::find(&song, |_| ()).await,
+    };
+    let lyrics = lyrics.ok_or("I don't know this song's words, Sir.")?;
+    Ok((song, here, lyrics))
+}
+
 /// Where a part of the song that plays begins (`place_of`), a moment before it.
 async fn part_of_song(part: &str) -> Result<crate::sonora::Seek, String> {
     Ok(crate::sonora::Seek::To((place_of(part).await?.0 - 1.0).max(0.0) as u64))
@@ -2053,14 +2067,7 @@ async fn part_of_song(part: &str) -> Result<crate::sonora::Seek, String> {
 /// Where a part of the song that plays lies (from, until, in s), by its words: its next chorus, the one last sung, the one
 /// sung now ("this_chorus", else the next), its solo.
 async fn place_of(part: &str) -> Result<(f32, f32), String> {
-    let now = now_playing().await.ok_or("Nothing is playing right now, Sir.")?;
-    let here = now.here();
-    let song = crate::lyric_source::Song { title: now.title, artist: now.artist, length: now.length };
-    let lyrics = match crate::lyric_source::from_sonora(&song).or_else(|| crate::lyric_source::kept(&song)) {
-        Some(lyrics) => Some(lyrics),
-        None => crate::lyric_source::find(&song, |_| ()).await,
-    };
-    let lyrics = lyrics.ok_or("I don't know this song's words, Sir, so I can't tell where that begins.")?;
+    let (_, here, lyrics) = song_and_words().await?;
     let (choruses, solo) = crate::party_shows::places(&lyrics);
     let at = match part {
         // ("Skip the intro": never back to it.)

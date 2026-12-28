@@ -1128,7 +1128,9 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
                 } else {
                     "JAI is not linked to WhatsApp."
                 };
-                return Ok(format!("No WhatsApp messages{}. {how}", filter.map(|f| format!(" from {f}")).unwrap_or_default()));
+                // (Nothing to put into words: a model asked to made an answer up.)
+                let from = filter.map(|f| format!(" from {f}")).unwrap_or_default();
+                return Ok(format!("No WhatsApp messages{from}. {how}\nSpoken: Nothing{from} on WhatsApp, Sir."));
             }
             let newest = list[0].clone();
             let known = tools.stark.contacts.resolve(&newest.sender).ok();
@@ -1253,7 +1255,9 @@ static READ: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// "What did mom write me?", "was hat Mama mir geschrieben?".
 static WROTE: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(r"^(?:what (?:did|has) (?P<a>.+?) (?:write|wrote|written|text|texted|message|messaged|say|said)(?P<me> me)?(?P<wa> (?:on|in) {WA})?|was hat (?P<b>.+?)(?P<mir> mir)? (?:geschrieben|geschickt))$")
+    pattern(
+        r"^(?:what (?:did|has) (?P<a>.+?) (?:just )?(?:write|wrote|written|text|texted|message|messaged|say|said|answer|answered|reply|replied)(?P<me> (?:to )?me)?(?P<lately> (?:last|today|yesterday|just now|this morning|now))?(?P<wa> (?:on|in) {WA})?|(?:did|has) (?P<c>.+?) (?:already |just )?(?:write|written|text|texted|message|messaged|answer|answered|reply|replied)(?: (?:to )?me)?(?: back)?(?: yet| today| already| again| yesterday)?(?: (?:on|in) {WA})?|was hat (?:der |die )?(?P<b>.+?)(?P<mir> mir)?(?P<neulich> (?:heute|gestern|zuletzt|gerade|eben))? (?:geschrieben|geschickt|geantwortet)|hat (?:der |die )?(?P<d>.+?)(?: mir)?(?: (?:schon|heute|gerade|eben|inzwischen))? (?:geschrieben|geantwortet))$",
+    )
 });
 /// "What should I answer mom?", "what do you think about Tim's message?", "was soll ich Mama antworten?".
 static ADVICE: LazyLock<Regex> = LazyLock::new(|| {
@@ -1294,9 +1298,9 @@ fn plainly(original: &str) -> Option<String> {
 }
 
 /// Words in a person's place that are none ("tell me that …", "write a note that …").
-const NOBODY: [&str; 34] = [
+const NOBODY: [&str; 51] = [
     "me", "us", "him", "her", "them", "it", "you", "yourself", "everyone", "everybody", "all", "a", "an", "the", "this", "that", "these", "those", "his", "its", "your", "from", "to", "in", "on", "about", "for", "down", "up", "mir",
-    "uns", "ihm", "ihr", "ihnen",
+    "uns", "ihm", "ihr", "ihnen", "he", "she", "they", "we", "i", "er", "sie", "es", "du", "wir", "ich", "anyone", "anybody", "someone", "somebody", "jemand", "who",
 ];
 
 /// What stands where a person would as one: "my mom" → "mom"; None when it is none.
@@ -1376,9 +1380,14 @@ pub fn order(s: &str, original: &str) -> Option<(&'static str, Value)> {
         return asked.then(|| (LINK_TOOL, json!({"action": "read", "from": from})));
     }
     if let Some(c) = WROTE.captures(s) {
-        let from = person(&group(&c, &["a", "b"])?)?;
+        let who = group(&c, &["a", "b", "c", "d"])?;
+        // ("Did he answer?": whoever wrote last.)
+        if matches!(who.as_str(), "he" | "she" | "they" | "er" | "sie") {
+            return ["me", "mir", "wa", "c", "d"].iter().any(|name| c.name(name).is_some()).then(|| (LINK_TOOL, json!({"action": "read"})));
+        }
+        let from = person(&who)?;
         // ("What did Goethe write?" is a question for the model.)
-        let his = c.name("me").is_some() || c.name("mir").is_some() || c.name("wa").is_some() || kin(&from);
+        let his = ["me", "mir", "wa", "lately", "neulich", "c", "d"].iter().any(|name| c.name(name).is_some()) || kin(&from);
         return his.then(|| (LINK_TOOL, json!({"action": "read", "from": from})));
     }
     if let Some(c) = ADVICE.captures(s) {

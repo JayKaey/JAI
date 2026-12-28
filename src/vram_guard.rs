@@ -145,6 +145,8 @@ static DORMANT: AtomicBool = AtomicBool::new(false);
 /// first answer waits for nothing.
 static STAYS: AtomicBool = AtomicBool::new(false);
 static FLUSH_EPOCH: AtomicU64 = AtomicU64::new(0);
+/// His ears or his voice came or went: what that left lying about goes back to the PC at the next look.
+static LEFT_OVER: AtomicBool = AtomicBool::new(false);
 
 /// The running game and how long it has run.
 pub fn game_now() -> Option<(String, Duration)> {
@@ -251,6 +253,7 @@ pub fn voice_wake_allowed() -> bool {
 
 pub fn report_stt(loaded: bool) {
     guard().stt_loaded = loaded;
+    LEFT_OVER.store(true, Ordering::Release);
     if loaded {
         crate::startup_sequence::up(1);
     }
@@ -258,6 +261,7 @@ pub fn report_stt(loaded: bool) {
 
 pub fn report_tts(loaded: bool) {
     guard().tts_loaded = loaded;
+    LEFT_OVER.store(true, Ordering::Release);
     if loaded {
         crate::startup_sequence::up(2);
     }
@@ -545,7 +549,7 @@ async fn watchdog(controls: Arc<AudioControls>, config: VramGuardConfig, may_sta
     let poll = config.poll_secs.max(1);
     // The first tick looks at once.
     let mut n: u64 = poll - 1;
-    let (mut away, mut last_idle, mut give_at) = (false, 0u64, 60);
+    let (mut away, mut last_idle, mut give_at) = (false, 0u64, 0);
     loop {
         tick.tick().await;
         n += 1;
@@ -586,9 +590,9 @@ async fn watchdog(controls: Arc<AudioControls>, config: VramGuardConfig, may_sta
         if decision.is_some() || (is_dormant() && guard().by_himself) {
             STAYS.store(may_stay && found.is_none() && free_memory() >= if STAYS.load(Ordering::Acquire) { AMPLE / 2 } else { AMPLE }, Ordering::Release);
         }
-        // What he has freed goes back to the PC: a minute after his start (loading his models
-        // leaves a few hundred MB lying about), every ten minutes from then on, and as a game begins.
-        if (n >= give_at && !busy) || matches!(changed, Some((_, Some(_)))) {
+        // What he has freed goes back to the PC: once his models have come or gone (a gigabyte lay
+        // about in standby, 2026-12-28), every ten minutes besides, and as a game begins.
+        if (!busy && (LEFT_OVER.swap(false, Ordering::AcqRel) || n >= give_at)) || matches!(changed, Some((_, Some(_)))) {
             give_at = n + 600;
             tokio::task::spawn_blocking(give_memory_back);
         }

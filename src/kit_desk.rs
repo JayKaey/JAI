@@ -449,7 +449,10 @@ mod tests {
             ("recent_files", &["file_helper"]),
             ("file_orders", &["file_helper"]),
             ("picture_copies", &["file_helper"]),
+            // ("" is `song_words::asked`, which the turn reads itself.)
+            ("song_words", &["control_music", "music_memory", ""]),
             ("cut_out", &["file_helper"]),
+            ("picture_edits", &["file_helper"]),
             ("qr_code", &["desk_helper"]),
             ("path_and_folder", &["file_helper"]),
         ] {

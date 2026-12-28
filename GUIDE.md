@@ -1002,6 +1002,12 @@ Only music players are watched, never what a browser plays.
   may play it again" takes it back, as "undo that" does right after. "Which songs do you skip?"
 - "How many songs do I have?", "do I have any songs by …?", "which songs by … do I have?" read your
   library.
+- "What did he just sing?", "what does this line mean?", "translate that line (into German)", "translate the
+  lyrics into German", "what is this song about?" ("was singt er da?", "worum geht es in dem Lied?"): from the
+  words the Party Lyrics show and the place the player tells. What they mean is told by the language model from
+  these words alone.
+- "When did this song come out?" ("how old is this song?", "wann kam das Lied raus?") asks MusicBrainz, a free
+  music database, by title and artist, and Apple's catalogue where that is too busy to answer. "When did I first (last) hear this song?" is his own record.
 - "How many BPM does this song have?", "what key is this song in?" ("welche Tonart hat das Lied?"): he
   listens to what the PC plays for eleven seconds and measures it himself (`song_sound.rs`); nothing is
   looked up, and a song without a clear beat or key gets that answer.
@@ -3083,6 +3089,13 @@ pictures", "merge these PDFs into one called Homework", "take pages 2 to 5 out o
 PDF", "split this PDF", "rotate this PDF", "make this PDF smaller", "convert this PDF to text", "how many pages does
 this PDF have?" ("mach aus diesen Bildern ein PDF", "füge die PDFs zusammen"). What he makes is a new file beside the
 old one. It needs no other program and nothing leaves the PC.
+
+**Pictures by word**, for the same pictures as below: "turn this picture to the left" ("… around", "… by 90 degrees"),
+"mirror this photo", "flip it" upside down, "make this picture black and white" ("… brighter", "… darker", "… sharper",
+"… more colourful"), "crop this picture to a square", "put these pictures side by side" ("… below each other", "make a
+collage of these pictures"; "dreh das Bild nach links", "mach das Foto heller", "leg die Bilder nebeneinander"). Each
+makes a new file beside the old one (`picture_edit.rs`). "What does this picture say?" and "copy the text from this
+picture" read its words on this PC; "describe this picture" asks the small picture model the room camera uses.
 
 **A picture's background by word**, for the picture open in front, those selected in the file manager or "my last
 screenshot": "remove the background of this picture" ("cut me out of this picture", "stell das Bild frei") saves the

@@ -196,7 +196,7 @@ async fn netease(http: &reqwest::Client, song: &Song) -> Option<Option<Lyrics>> 
 }
 
 /// The first of the artists a player names: "Max Mustermann, Erika Musterfrau", "Max feat. Erika".
-fn lead(artist: &str) -> &str {
+pub(crate) fn lead(artist: &str) -> &str {
     static GUEST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\s*[,&/;]\s*|\s+(?:feat|ft|featuring)\b").expect("valid guest regex"));
     GUEST.split(artist.trim()).next().unwrap_or("")
 }

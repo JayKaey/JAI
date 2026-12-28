@@ -92,6 +92,21 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 /// Every change, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        date: "2026-12-29",
+        name: "What a song says",
+        entries: &[
+            new("What a song says", "“What did he just sing?”, “translate that line”, “what is this song about?”.", "song_words"),
+            new("Pictures changed and read by word", "“Turn this picture to the left”, “put these side by side”, “what does this photo say?”.", "picture_edits"),
+            better("More about a song", "“When did this song come out?”, “when did I first hear this song?”."),
+            better("Who wrote to you", "“Did Max write to me?” and “what did Max write today?” read his last messages."),
+            better("Orders read faster", "Finding out what a sentence asks for takes 40 % less time, and far less memory."),
+            better("Less memory", "What his ears and voice leave behind goes back to the PC in seconds, not in ten minutes."),
+            fixed("“What should I answer him?”", "He only said “Done”. He answers from the messages, and says so when there are none."),
+            fixed("A phone's photo made smaller", "The smaller one lay on its side."),
+            fixed("“Remind me ten minutes before 5 pm”", "Said in the evening, he did not understand it. It is tomorrow's 5 pm."),
+        ],
+    },
+    Release {
         date: "2026-12-28",
         name: "Called in the middle of talk",
         entries: &[
@@ -2714,6 +2729,20 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "While a game runs he listens for laughing, shouting and cheering, from you and from friends in your call, and saves the last half minute as a clip, without a word and without a window. A clip begins some 24 seconds before the moment and ends six after it.",
         say: &["Jay, save my highlights automatically.", "Jay, clip it whenever I scream.", "Jay, are highlights on?", "Jay, stop saving my highlights automatically.", "Jay, delete my highlights."],
         know: "It is off until you want it, and it turns instant replay on, which keeps the screen in memory. At most one clip a minute and fifteen a game. The clips have the PC's sound, so friends in your call are heard in them: tell them. Deleting asks you first, and a clip you gave a name stays.",
+    },
+    Explanation {
+        id: "song_words",
+        title: "What a song says",
+        what: "\"What did he just sing?\" gives you the last line or two, \"what does this line mean?\" what they say in plain words, and \"translate that line\" puts them into German, or into English where the song is German. \"What is this song about?\" tells it in two sentences.",
+        say: &["Jay, what is this song about?", "Jay, what did he just sing?", "Jay, what does this line mean?", "Jay, translate that line into German.", "Jay, translate the lyrics into German.", "Jay, when did this song come out?", "Jay, when did I first hear this song?"],
+        know: "It needs the song's words, the ones the Party Lyrics show, and a player that says where the song is. The meaning is his language model's reading of these words alone; a poet may have meant something else. The day a song came out is looked up in the free music database MusicBrainz by its title and artist, or in Apple's catalogue where that is too busy.",
+    },
+    Explanation {
+        id: "picture_edits",
+        title: "Pictures changed and read by word",
+        what: "Turned to the left or right, mirrored, black and white, brighter, darker, sharper, with more colour or cropped to a square; and several put side by side or below each other, more than three as a collage. He also reads out or copies the words in a picture, and tells you what it shows. He takes the picture that is open in front, or those you selected.",
+        say: &["Jay, turn this picture to the left.", "Jay, make this picture black and white.", "Jay, crop this picture to a square.", "Jay, mirror this photo.", "Jay, put these pictures side by side.", "Jay, make a collage of these pictures.", "Jay, what does this picture say?", "Jay, copy the text from this picture.", "Jay, describe this picture."],
+        know: "The original stays as it is; the new picture lies beside it, with what was done in its name. What a picture shows is told by a small model on this PC, so take it as a first look.",
     },
     Explanation {
         id: "cut_out",

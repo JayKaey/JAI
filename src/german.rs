@@ -106,10 +106,10 @@ impl<'a> Said<'a> {
     /// Where one of these stands ("a|b c": words and phrases), the longest first, among what is not used yet.
     pub fn find(&self, any: &str) -> Option<Range<usize>> {
         let found = |i: usize| {
-            let long = |phrase: &str| {
-                let n = phrase.split(' ').count();
-                (i + n <= self.w.len() && phrase.split(' ').zip(i..).all(|(p, k)| !self.used[k] && fits(p, self.w[k]))).then_some(n)
-            };
+            if self.used[i] {
+                return None;
+            }
+            let long = |phrase: &str| phrase.split(' ').zip(i..).try_fold(0, |n, (p, k)| (k < self.w.len() && !self.used[k] && fits(p, self.w[k])).then_some(n + 1));
             any.split('|').filter_map(long).max().map(|n| i..i + n)
         };
         (0..self.w.len()).find_map(found)

@@ -401,6 +401,9 @@ pub fn command(s: &str) -> Option<Value> {
     static COUNT: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^how (?:often|many times) (?:have|did|do) i (?:already )?(?:listen(?:ed)? to|hear[d]?|play(?:ed)?) (?P<en>.+?)(?: already)?$|^wie oft (?:habe|hab|höre) ich (?P<de>.+?)(?: schon)?(?: (?:gehört|angehört|gespielt))?$")
     });
+    static SINCE: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^when did i (?:(?P<l>last|first) )?(?:hear|listen to|play) (?P<en>.+?)(?: for the (?P<l2>first|last) time)?$|^since when do i know (?P<en2>.+)$|^wann (?:habe|hab) ich (?P<de>.+?) (?:zum (?P<l3>ersten|letzten)(?: mal)?|(?P<l4>zuletzt|zuerst)) (?:gehört|angehört)$")
+    });
     static TOP: LazyLock<[Regex; 2]> = LazyLock::new(|| {
         const OF: &str = "(?P<of>songs?|tracks?|music|artists?|bands?|singers?|musicians?|albums?|lied(?:er)?|künstler|interpreten?|musiker)";
         [
@@ -561,6 +564,15 @@ pub fn command(s: &str) -> Option<Value> {
             }
             told
         };
+        if let Some(c) = SINCE.captures(s) {
+            let which = ["l", "l2", "l3", "l4"].iter().find_map(|name| c.name(name)).map(|m| m.as_str());
+            let what = ["en", "en2", "de"].iter().find_map(|name| c.name(name))?.as_str();
+            if which.is_some() || c.name("en2").is_some() {
+                let what = if re(&format!("^{THIS}$")).is_match(what) { Some(json!({})) } else { whom(what) };
+                let ask = if which.is_some_and(|which| which.contains("last") || which.contains("letzt")) { "last_heard" } else { "first_heard" };
+                return what.map(|what| with(args(ask), what));
+            }
+        }
         if let Some(c) = COUNT.captures(s) {
             let what = c.name("en").or_else(|| c.name("de"))?.as_str();
             static THAT: LazyLock<Regex> = LazyLock::new(|| re(&format!("^{THIS}$")));
@@ -602,7 +614,7 @@ pub fn definition() -> Value {
     json!({"type":"function","function":{"name":TOOL,
     "description":"What Sir listened to: the last song, how often he heard one, his most played songs and artists, what he listened to yesterday; plays those again or something similar; songs he never wants to hear again; how many songs of an artist he has.",
     "parameters":{"type":"object","properties":{
-        "action":{"type":"string","enum":["last","count","top","heard","time","play","similar","recommend","more","again","never","allow","never_list","have","keep","forget"]},
+        "action":{"type":"string","enum":["last","count","first_heard","last_heard","top","heard","time","play","similar","recommend","more","again","never","allow","never_list","have","keep","forget"]},
         "song":{"type":"string","description":"none: the one that plays"},
         "artist":{"type":"string"},
         "when":{"type":"string","description":"yesterday, this week, last month"},
@@ -651,7 +663,7 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
             let line = format!("{}, Sir.", named(&last.title, &last.artist));
             Ok(say(format!("{}  \u{00B7}  {line}", last.at.format("%H:%M")), if ago.is_some() { format!("That was {line}") } else { line }))
         }
-        "count" => {
+        "count" | "first_heard" | "last_heard" => {
             let rows = rows();
             let (what, found): (String, Vec<Heard>) = match (&song, &artist) {
                 (None, Some(artist)) => {
@@ -669,6 +681,20 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
                     (found.first().map_or(this.title.clone(), |row| crate::music_lyrics::clean_title(&row.title)), found)
                 }
             };
+            if args["action"] != "count" {
+                let (last, on) = (args["action"] == "last_heard", with(|s| s.on.as_ref().map(|on| on.song.at)));
+                let times = found.iter().map(|row| row.at).filter(|at| Some(*at) != on);
+                let Some(at) = (if last { times.max() } else { times.min() }) else {
+                    let now = song.is_none() && artist.is_none() && on.is_some();
+                    return Ok(if now { "This is the first time, as far as I remember, Sir.".into() } else { format!("I remember no time you heard {what}, Sir.") });
+                };
+                let day = match crate::pim::spoken_day(at.date_naive(), now.date_naive()) {
+                    day if day == "today" || day == "yesterday" => day,
+                    day => format!("on {day}"),
+                };
+                let line = format!("{day} at {}", at.format("%H:%M"));
+                return Ok(say(format!("{what}: {line}."), if last { format!("{}, Sir.", crate::pim::capitalise(&line)) } else { format!("The first time I noted was {line}, Sir.") }));
+            }
             let spoken = match found.len() {
                 0 => format!("Not once {told}, Sir."),
                 n => format!("{} {told}, Sir.", crate::pim::capitalise(&times(n))),
@@ -882,6 +908,9 @@ mod tests {
             ("How often have I listened to this song?", json!({"action": "count"})),
             ("How many times did I play this song today?", json!({"action": "count", "when": "today"})),
             ("Wie oft habe ich das Lied gehört?", json!({"action": "count"})),
+            ("When did I first hear this song?", json!({"action": "first_heard"})),
+            ("When did I last listen to anything by Judas Priest?", json!({"action": "last_heard", "artist": "judas priest"})),
+            ("Wann habe ich das Lied zum ersten Mal gehört?", json!({"action": "first_heard"})),
             ("How often have I listened to anything by Judas Priest this month?", json!({"action": "count", "artist": "judas priest", "when": "this month"})),
             ("Which song do I play the most?", json!({"action": "top", "of": "song"})),
             ("What are my most played songs this week?", json!({"action": "top", "of": "song", "when": "this week"})),

@@ -1125,8 +1125,8 @@ fn local_picture(path: &Path, modified: SystemTime) -> Picture {
 /// Sir's newest screenshot (blocking: walks folders).
 pub fn latest_screenshot() -> Option<PathBuf> {
     // (Not what he made of one: "… (cut out).png", "… (small).png".)
-    let made = |path: &Path| path.file_stem().is_some_and(|stem| [" (cut out)", " (small)", " background)"].iter().any(|end| stem.to_string_lossy().contains(end)));
-    collect_local(&LocalAsk::LatestScreenshot).ok()?.into_iter().filter_map(|picture| picture.local).find(|path| !made(path))
+
+    collect_local(&LocalAsk::LatestScreenshot).ok()?.into_iter().filter_map(|picture| picture.local).find(|path| !crate::picture_edit::is_made(path))
 }
 
 /// Sir's pictures for a request, newest first (blocking: walks folders).
