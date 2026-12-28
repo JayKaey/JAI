@@ -17,6 +17,8 @@ const KEPT: &str = "lyrics";
 /// Whose times Sonora's own are, and who hands the same ones on: nobody has better ones.
 pub const EXACT: &str = "Apple Music";
 const BETTER: &str = "Better Lyrics";
+/// Whose words nobody timed: each line stands where it may be sung until it was heard (`lyric_ear`).
+pub(crate) const UNTIMED: &str = "LRCLIB, untimed";
 
 /// A line, when it begins (s), and from when to when each of its words is sung (one for each
 /// word between blanks; empty when only the line is timed).
@@ -41,6 +43,17 @@ impl Lyrics {
     /// The words themselves are timed (a line or two without may be among them).
     pub fn by_word(&self) -> bool {
         self.lines.iter().filter(|l| !l.words.is_empty()).count() * 10 >= self.lines.len() * 9
+    }
+
+    /// Nobody timed them, and he has not heard them all yet, or not the song to its end.
+    pub fn guessed(&self) -> bool {
+        self.source == UNTIMED && !(self.placed && self.by_word())
+    }
+
+    /// Nobody timed them, and he has not heard the song to its end, or less than half of its lines:
+    /// good enough for the party lyrics, where he hears them right, and for nothing else.
+    pub fn rough(&self) -> bool {
+        self.source == UNTIMED && !(self.placed && self.lines.iter().filter(|l| !l.words.is_empty()).count() * 2 >= self.lines.len())
     }
 
     /// Apple's own times.
@@ -90,12 +103,19 @@ pub fn from_sonora(song: &Song) -> Option<Lyrics> {
     (!lyrics.lines.is_empty() && lyrics.by_word()).then_some(lyrics)
 }
 
+/// What was kept of `song`'s words.
+pub fn kept(song: &Song) -> Option<Lyrics> {
+    let kept: Lyrics = serde_json::from_value(crate::kit::get(KEPT, &song.key())?).ok()?;
+    Some(Lyrics { lines: only_sung(song, kept.lines), ..kept })
+}
+
 /// The timed words of `song`: the kept ones, else the best of what is found now. LRCLIB answers at
-/// once and NetEase takes seconds: `early` gets the first one's lines meanwhile.
+/// once and NetEase takes seconds: `early` gets the first one's lines meanwhile. Words that nobody
+/// timed come last, with the times he has heard by now.
 pub async fn find(song: &Song, early: impl Fn(Lyrics) + Send + Sync) -> Option<Lyrics> {
-    let key = song.key();
-    if let Some(kept) = crate::kit::get(KEPT, &key).and_then(|v| serde_json::from_value::<Lyrics>(v).ok()) {
-        return Some(Lyrics { lines: only_sung(song, kept.lines), ..kept });
+    let heard = kept(song);
+    if heard.as_ref().is_some_and(|l| !l.guessed()) {
+        return heard;
     }
     let http = reqwest::Client::builder().timeout(Duration::from_secs(8)).user_agent("hud-lyrics/1.0").build().ok()?;
     if let Some(exact) = better_lyrics(&http, song).await {
@@ -104,16 +124,17 @@ pub async fn find(song: &Song, early: impl Fn(Lyrics) + Send + Sync) -> Option<L
     }
     let (netease, lrclib) = tokio::join!(netease(&http, song), async {
         let lines = lrclib(&http, song).await;
-        lines.iter().cloned().for_each(&early);
+        lines.iter().filter(|l| !l.guessed()).cloned().for_each(&early);
         lines
     });
+    let (timed, untimed) = if lrclib.as_ref().is_some_and(Lyrics::guessed) { (None, lrclib) } else { (lrclib, None) };
     let answered = netease.is_some();
     let best = match netease.flatten() {
         Some(words) if words.by_word() => words,
-        lines => lrclib.or(lines)?,
+        lines => timed.or(lines).or(heard).or(untimed)?,
     };
     // (Where NetEase gave no answer, the next time may bring the words' own times.)
-    if answered {
+    if answered && !best.guessed() {
         keep(song, &best);
     }
     Some(best)
@@ -121,7 +142,7 @@ pub async fn find(song: &Song, early: impl Fn(Lyrics) + Send + Sync) -> Option<L
 
 /// The songs whose words are kept: each one's `Song::key` and they (`song_quiz`).
 pub fn all_kept() -> Vec<(String, Lyrics)> {
-    crate::kit::list(KEPT).into_iter().filter_map(|(key, value, _)| Some((key, serde_json::from_value(value).ok()?))).collect()
+    crate::kit::list(KEPT).into_iter().filter_map(|(key, value, _)| Some((key, serde_json::from_value(value).ok().filter(|l: &Lyrics| !l.rough())?))).collect()
 }
 
 /// Keeps a song's lyrics, as they are now (not where the player told no length: they may be
@@ -177,6 +198,7 @@ async fn netease(http: &reqwest::Client, song: &Song) -> Option<Option<Lyrics>> 
 async fn lrclib(http: &reqwest::Client, song: &Song) -> Option<Lyrics> {
     let title = clean_title(&song.title);
     let both = format!("{title} {}", song.artist);
+    let mut without_times = None;
     for query in [&[("track_name", title.as_str()), ("artist_name", song.artist.trim())][..], &[("q", both.as_str())][..]] {
         let Some(found) = ask(http, "https://lrclib.net/api/search", query).await else { continue };
         // (With no length to go by, the service's own first.)
@@ -188,8 +210,42 @@ async fn lrclib(http: &reqwest::Client, song: &Song) -> Option<Lyrics> {
         if !lines.is_empty() {
             return Some(Lyrics { lines, source: "LRCLIB".into(), placed: false });
         }
+        without_times = without_times.or_else(|| untimed(song, &found));
     }
-    None
+    without_times
+}
+
+/// The words of a song that LRCLIB has without times.
+fn untimed(song: &Song, found: &Value) -> Option<Lyrics> {
+    // (Another pressing has the same words: the names tell, and the length only which is nearest.)
+    let named = Song { length: None, ..song.clone() };
+    let off = |hit: &&Value| song.length.map_or(0.0, |ours| (hit["duration"].as_f64().unwrap_or(0.0) - f64::from(ours)).abs());
+    let text = |hit: &Value| hit["plainLyrics"].as_str().filter(|t| !t.trim().is_empty()).map(str::to_owned);
+    // ("Angel of Death" fits "Angel", too.)
+    let other = |hit: &&Value| plain(hit["trackName"].as_str().unwrap_or("")) != plain(&song.title);
+    let hits = found.as_array()?.iter().filter(|hit| text(hit).is_some() && fits(&named, hit["trackName"].as_str().unwrap_or(""), &[hit["artistName"].as_str().unwrap_or("")], None));
+    let hit = hits.min_by(|a, b| other(a).cmp(&other(b)).then(off(a).total_cmp(&off(b))))?;
+    let length = song.length.or(hit["duration"].as_f64().map(|s| s as f32)).filter(|s| *s > 0.0)?;
+    let lyrics = Lyrics { lines: only_sung(song, by_guess(&text(hit)?, length)), source: UNTIMED.into(), placed: false };
+    // (Chinese and Japanese he could not tell apart by ear.)
+    (!lyrics.lines.is_empty() && !lyrics.in_signs()).then_some(lyrics)
+}
+
+/// Words without times: the song's length shared out among the lines by their letters. A blank line
+/// is a rest, and before the first one the band plays. ("[Chorus]" nobody sings.)
+pub(crate) fn by_guess(text: &str, length: f32) -> Vec<Line> {
+    let share = |line: &str| if line.trim().is_empty() { 40.0 } else { 14.0 + line.trim().chars().count() as f32 };
+    let sung: Vec<&str> = text.trim().lines().filter(|line| !(line.trim().starts_with('[') && line.trim().ends_with(']'))).collect();
+    let all: f32 = sung.iter().map(|line| share(line)).sum();
+    let mut at = 0.07 * length;
+    let mut lines = Vec::new();
+    for line in sung {
+        if !line.trim().is_empty() {
+            lines.push(Line { at, text: line.trim().into(), words: Vec::new() });
+        }
+        at += 0.85 * length * share(line) / all;
+    }
+    lines
 }
 
 /// A name's letters and digits alone, without what players add to it.
@@ -502,6 +558,37 @@ mod tests {
         let video = song("MAX MUSTERMANN - Night Lamps (Clip Officiel)", "A Label", 200.0);
         assert!(fits(&video, "Night Lamps", &["Max Mustermann"], Some(200.0)), "a video names its artist in its title");
         assert!(fits(&Song { length: None, ..plays }, "Night Lamps", &["Max Mustermann"], Some(90.0)), "a player that tells no length");
+    }
+
+    #[test]
+    fn words_without_times_are_better_than_none() {
+        let ours = song("The Long Way Home (Remastered 2011)", "Max Mustermann", 200.0);
+        let hit = |title: &str, artist: &str, length: f64, words: Value| serde_json::json!({ "trackName": title, "artistName": artist, "duration": length, "plainLyrics": words, "syncedLyrics": null });
+        let found = serde_json::json!([
+            hit("The Long Way Home (Live)", "Max Mustermann", 200.0, "Another take".into()),
+            hit("The Long Way Home", "Somebody Else", 200.0, "Another song".into()),
+            hit("The Long Way Home", "Max Mustermann", 200.0, Value::Null),
+            hit("The Long Way Home Again", "Max Mustermann", 200.0, "Another one of his".into()),
+            hit("The Long Way Home", "Max Mustermann", 231.0, "A longer cut".into()),
+            hit("The Long Way Home", "Max Mustermann", 207.0, "Lyrics by: Erika Musterfrau\nThe road is long\nand the lamps are low\n\n[Refrain]\nWalk with me tonight\n".into()),
+        ]);
+        let lyrics = untimed(&ours, &found).expect("the words without times");
+        assert!(lyrics.guessed() && !lyrics.exact() && lyrics.lines[0].text == "The road is long", "{lyrics:?}");
+        assert!(lyrics.lines.windows(2).all(|l| l[0].at < l[1].at) && lyrics.lines[0].at > 5.0 && lyrics.lines.last().unwrap().at < 190.0, "{lyrics:?}");
+        let rest = |i: usize| lyrics.lines[i + 1].at - lyrics.lines[i].at;
+        assert!(rest(1) > 1.5 * rest(0), "a blank line is a rest: {lyrics:?}");
+        assert_eq!(untimed(&ours, &serde_json::json!([hit("The Long Way Home", "Max Mustermann", 200.0, "你好 世界\n你好 世界".into())])), None, "nothing he could tell apart");
+        assert_eq!(untimed(&ours, &serde_json::json!([])), None);
+        // (As soon as he has heard nearly all of them they are as good as any.)
+        let timed = Lyrics { lines: lyrics.lines.iter().map(|l| Line { words: vec![(l.at, l.at + 0.3)], ..l.clone() }).collect(), ..lyrics };
+        assert!(timed.guessed() && timed.by_word(), "what is sung behind the last line he has not heard");
+        assert!(!Lyrics { placed: true, ..timed.clone() }.guessed());
+        // (Half of its lines heard, and the others between them: he goes on listening, but they are of use.)
+        let mut half = Lyrics { placed: true, ..timed };
+        (0..half.lines.len() / 2).for_each(|l| half.lines[l].words.clear());
+        assert!(half.guessed() && !half.rough() && Lyrics { placed: false, ..half.clone() }.rough());
+        half.lines.iter_mut().for_each(|l| l.words.clear());
+        assert!(half.rough());
     }
 
     #[test]

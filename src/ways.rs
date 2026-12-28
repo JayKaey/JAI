@@ -58,7 +58,9 @@ pub fn bare(s: &str) -> String {
         " please", " for me", " now", " right now", " right", " just", " real quick", " quickly", " if you can", " if possible", " thanks", " thank you", " would be nice", " would be great",
         " for a sec", " for a second", " will you", " would you", " can you", " okay", " ok", " alright", " again please", " bitte", " mal", " für mich", " jetzt", " sofort", " schnell", " danke",
         " wenn du kannst", " wenn möglich", " ja", " thx", " mate", " bro", " man", " dude", " digga", " alter", " already", " then", " dann", " cheers", " if you dont mind", " if you would",
-        " when you can", " for a moment", " i guess", " i think", " or something", " from now on", " here", " hier",
+        " when you can", " whenever you can", " when youre done", " when you are done", " when youre ready", " when you are ready", " when youre finished", " when you have time", " when you have a moment",
+        " when you have a second", " when you have a minute", " when you get a chance", " when possible", " wenn du fertig bist", " wenn du zeit hast", " wenn du magst", " wenn es geht", " wenns geht",
+        " for a moment", " i guess", " i think", " or something", " from now on", " here", " hier",
     ];
     // (Hesitations are no words of an order, wherever they stand; a hyphen joins two; what is
     // clipped in speech is the word it was.)

@@ -366,6 +366,12 @@ fn beside_the_game(s: &str) -> Option<String> {
     WHILE_HE_PLAYS.iter().find(|p| spaced.contains(**p)).map(|p| spaced.replacen(p, " ", 1).trim().to_string())
 }
 
+/// "Disable gestures while I play" is a setting of the hands: no order until he has played, and no rule for
+/// the moment a game starts.
+pub(crate) fn hands_in_games(text: &str) -> bool {
+    while_playing(&Said::of(&crate::intents::normalize_phrase(text))).is_some()
+}
+
 /// "Turn on hand control in games", "deactivate game mode": whether his hands steer while he
 /// plays, too (a game in front keeps them out otherwise).
 fn while_playing(said: &Said) -> Option<Value> {
@@ -377,7 +383,7 @@ fn while_playing(said: &Said) -> Option<Value> {
 
     let hands = said.any(&["hand", "hands", "gestures", "gesten", "hände", "handsteuerung", "gestensteuerung", "handgesten"])
         && said.any(&["turn", "switch", "control", "use", "let", "read", "reading", "track", "tracking", "steer", "work", "keep", "enable", "disable", "activate", "deactivate", "gestures", "gesten", "nutze", "benutze", "benutzen", "nutzen", "steuern", "lass", "lies", "erkenne", "handsteuerung", "gestensteuerung"])
-        && !said.any(&["how", "what", "why", "when", "wie", "was", "warum"]);
+        && !said.any(&["how", "what", "why", "wie", "was", "warum"]) && !said.begins(&["when do", "when does", "when will", "when can", "when is", "when are"]);
     let there = || beside_the_game(said.s).is_some() || said.holds(&["control games", "control my games", "control the game", "control this game", "control minecraft", "control roblox"]);
     if said.words.len() <= 10 && hands && (told || asks) && there() {
         return Some(if asks { json!({ "action": "hand", "games": true }) } else { json!({ "action": "gestures", "in_games": !said.any(&OFF) }) });

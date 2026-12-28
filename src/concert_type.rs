@@ -17,7 +17,7 @@ fn face(set: Concert) -> Face {
         Brimstone => Face::Serif,
         Weightless => Face::Plain,
         Sawblade => Face::HeavySlanted,
-        Padded | Leather => Face::Heavy,
+        Padded | Leather | Gambit => Face::Heavy,
         Headlight => Face::WideSlanted,
         Hound => Face::Retro,
         Stitches | Tarot | Megalith | Quest => Face::Serif,
@@ -46,8 +46,8 @@ pub(in super::super) fn heading(cx: &mut Cx, s: &Scene, set: Concert) -> f32 {
     let wide = measure(cx);
     let high = if set == MusicTv { (1.22 * cx.half.y).min(615.) } else { (0.76 * cx.half.y).min(386.) } * (1. - 0.5 * up);
     let wide = wide * (1. - 0.4 * up);
-    // (The words' part of the screen is about half of it. A lamp or a shelf keeps its place.)
-    let roof = if matches!(set, Padded | Tavern) { 1. } else { 1.8 };
+    // (The words' part of the screen is about half of it. A lamp, a shelf or the board keeps its place.)
+    let roof = if matches!(set, Padded | Tavern | Gambit) { 1. } else { 1.8 };
     let top = mix(-0.15 * cx.half.y, 0.5 * high - roof * cx.half.y, up);
     let rows = if set == MusicTv && words.len() > 1 {
         let cut = words.len() - 1;

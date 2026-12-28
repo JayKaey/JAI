@@ -131,7 +131,7 @@ pub const OWN: &str = "chess-pieces";
 
 /// Pawn, knight, bishop, rook, queen, king: the outline of each, its shaded side and the lines on
 /// it, in hundredths of its square.
-const SHAPES: [[&str; 3]; 6] = [
+pub(crate) const SHAPES: [[&str; 3]; 6] = [
     [
         "M50 18C58.3 18 65 24.7 65 33C65 37.6 62.9 41.7 59.6 44.4C62.8 45.2 65.5 46.6 65.5 48.7C65.5 51 62.4 52.5 58.4 53C59.8 62.5 64 68.5 69.5 73.5C73.8 77.4 76 81.5 76 86.5C76 88.4 74.8 89.5 73 89.5H27C25.2 89.5 24 88.4 24 86.5C24 81.5 26.2 77.4 30.5 73.5C36 68.5 40.2 62.5 41.6 53C37.6 52.5 34.5 51 34.5 48.7C34.5 46.6 37.2 45.2 40.4 44.4C37.1 41.7 35 37.6 35 33C35 24.7 41.7 18 50 18Z",
         "M57 16C61 28 57.5 39.5 46 45.5C52 47.5 59 46.5 66 44V30ZM41 52C47 54.5 54 54.5 66 51V60L80 92H63.5C64 76 55 63 41 56.5Z",
@@ -165,7 +165,7 @@ const SHAPES: [[&str; 3]; 6] = [
 ];
 
 /// What they all stand on but the pawn.
-const SLAB: &str = "M27 76H73C77 76 79.5 79 79.5 82.5V87.5C79.5 88.6 78.6 89.5 77.5 89.5H22.5C21.4 89.5 20.5 88.6 20.5 87.5V82.5C20.5 79 23 76 27 76Z";
+pub(crate) const SLAB: &str = "M27 76H73C77 76 79.5 79 79.5 82.5V87.5C79.5 88.6 78.6 89.5 77.5 89.5H22.5C21.4 89.5 20.5 88.6 20.5 87.5V82.5C20.5 79 23 76 27 76Z";
 
 static LOOK: Mutex<Option<Look>> = Mutex::new(None);
 

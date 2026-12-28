@@ -47,6 +47,7 @@ pub(super) fn print(cx: &mut Cx, set: Concert, name: &str, face: Face, at: Vec2,
         Quest => gilded(cx, &w),
         Tavern => poured(cx, &w),
         Chainsaw => patched(cx, &w),
+        Gambit => played(cx, &w),
         _ => sawn(cx, &w),
     }
 }
@@ -119,6 +120,34 @@ fn tones(w: &Word, [top, mid, low]: [Color32; 3]) -> impl Fn(Vec2) -> Color32 + 
         let y = ((p.y + up) / (up + down)).clamp(0., 1.);
         if y < 0.5 { blend(top, mid, 2. * y) } else { blend(mid, low, 2. * y - 1.) }
     }
+}
+
+/// "Rook B1": the cream of a white piece. The sung word stands on the colour of the last move, and a
+/// square that is named is one of the board.
+fn played(cx: &mut Cx, w: &Word) {
+    let light = w.own.and_then(|_| chess::light(w.name));
+    let hot = w.hot && w.own.is_some();
+    let (cream, green, fade) = (ink(0xEBECD0), ink(0x739552), cx.fade);
+    let tile = if hot { Some(ink(0xF6F04A)) } else { light.map(|light| if light { cream } else { green }) };
+    if let Some(c) = tile {
+        let come = if hot { spring(w.since + 0.05, 0.28, 0.6).max(0.3) } else { 1. };
+        let r = v(w.half + 0.15, (0.5 * (w.up + w.down) + 0.14) * come);
+        for (off, c) in [(0.07, a(BLACK, 0.5 * fade)), (0., a(c, fade))] {
+            let mid = v(off, off + 0.5 * (w.down - w.up));
+            let corners = [v(-r.x, -r.y), v(r.x, -r.y), r, v(-r.x, r.y)].map(|p| w.on(cx, mid + p));
+            cx.out.fill(&corners, c);
+        }
+    }
+    let tone = match (hot, light) {
+        (true, _) => [0x3C4A22, 0x1E2610, 0x10150A],
+        (_, Some(true)) => [0x6C8E4A, 0x55743A, 0x3F582A],
+        (_, Some(false)) => [0xFFFFF4, 0xF1F2DC, 0xD6D8B8],
+        _ => w.state([0xFFFFF4, 0xEBECD0, 0xC3C6A0], [0xFFFFF4, 0xEBECD0, 0xC3C6A0], [0xB2C396, 0x8EA470, 0x6A7F50]),
+    }.map(ink);
+    let dark = ink(0x10150A);
+    let edge = if tile.is_some() { (a(dark, 0.), 0.) } else { (dark, 0.07) };
+    let under: &[(Vec2, Color32)] = if tile.is_some() { &[] } else { &[(v(0.045, 0.075), a(dark, 0.75))] };
+    w.set(cx, tones(w, tone), edge, under);
 }
 
 /// "Madhouse": letters stuffed like the wall, a button in the middle of every stem. The sung one

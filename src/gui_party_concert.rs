@@ -34,6 +34,8 @@ mod quest;
 mod ship;
 #[path = "concert_dark.rs"]
 mod dark;
+#[path = "concert_chess.rs"]
+mod chess;
 
 pub(super) use lettering::{heading, sing};
 
@@ -222,6 +224,7 @@ pub(super) fn stage(screen: Vec2, set: Concert) -> Vec2 {
         Scanner if h < 0.79 * w => 0.54,
         Weightless if h < 0.79 * w => 0.58,
         Cinders if h < 0.95 * w => 0.71,
+        Gambit => return v(0.86 * w, if w < h { 0.2 } else { 0.27 } * h),
         _ => 0.88,
     };
     v(span * w, if w < h { 0.43 } else { 0.49 } * h)
@@ -229,7 +232,7 @@ pub(super) fn stage(screen: Vec2, set: Concert) -> Vec2 {
 
 pub(super) fn paint(cx: &mut Cx, set: Concert) {
     let half = cx.half;
-    let cues = cues(cx, set);
+    let (cues, score) = (cues(cx, set), cx.score);
     let mut scene = Art { out: &mut cx.out, mid: cx.mid, u: cx.u, t: cx.t, cues };
     match set {
         Marionette => scene.cemetery(half),
@@ -257,6 +260,10 @@ pub(super) fn paint(cx: &mut Cx, set: Concert) {
         Megalith => scene.megalith(half),
         Quest => scene.quest(half),
         Tavern => scene.tavern(half),
+        Gambit => {
+            scene.t = chess::clock(score, scene.t);
+            scene.chess(half);
+        }
     }
     // Subdue the bright parts behind the words without darkening the edges.
     if matches!(set, Brimstone | Chrome | Cinders | Scanner | Strike | Voltage) {

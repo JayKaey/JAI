@@ -953,8 +953,8 @@ fn calendar_create_sentence(text: &str, calendar_word: bool) -> Option<Route> {
         });
         UNTIL.captures(&body).and_then(|c| crate::pim::parse_datetime(&format!("at {}", &c[1]), start)).map(|(t, _)| start.date().and_time(t.time())).filter(|e| *e > start && timed)
     };
-    const LEAD: &[&str] = &["a", "an", "the", "my", "ein", "eine", "einen", "der", "die", "das", "den", "mein", "meinen", "meine", "for", "für", "fuer", "to", "zu", "on", "at", "am", "um", "and", "und", ":", "-"];
-    const TRAIL: &[&str] = &["on", "at", "for", "to", "am", "um", "zum", "zur", "for", "from", "von", "in", "and", "und", "with", ":", "-", "ein", "hinzu", "an"];
+    const LEAD: &[&str] = &["mir", "uns", "a", "an", "the", "my", "ein", "eine", "einen", "der", "die", "das", "den", "mein", "meinen", "meine", "for", "für", "fuer", "to", "zu", "on", "at", "am", "um", "and", "und", ":", "-"];
+    const TRAIL: &[&str] = &["on", "at", "for", "to", "am", "um", "zum", "zur", "für", "from", "von", "in", "and", "und", "with", ":", "-", "ein", "hinzu", "an"];
     let mut title: Vec<String> = title_tokens.iter().map(|t| t.trim_matches(|c: char| matches!(c, ',' | ';' | ':' | '"' | '\'')).to_string()).filter(|t| !t.is_empty()).collect();
     // ("The party for tomorrow at Max's": the day took nothing but its own words.)
     while let Some(left) = title.windows(2).position(|two| ["for", "on", "für", "am"].contains(&two[0].as_str()) && ["at", "in", "with", "im", "bei", "mit"].contains(&two[1].as_str())) {

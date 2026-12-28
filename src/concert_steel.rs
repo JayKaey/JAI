@@ -359,20 +359,22 @@ impl Art<'_> {
             let shine = 0.5 * side.abs().powi(3) * (1. - 0.6 * y) + 0.5 * (-(side / 0.3).powi(2)).exp() * (1. - y).powi(2);
             (mid + v(side * w, down) * u, blend(blend(ink(0x1A1216), ink(0x0A080C), y), orange, 0.8 * shine))
         });
+        // (They ride towards us, so the road runs away from us under their wheels.)
         for i in 0..10 {
-            let f = (i as f32 / 10. + 0.24 * t).fract();
+            let f = (i as f32 / 10. - 0.24 * t).rem_euclid(1.);
             let ends = [f, (f + 0.04).min(1.)].map(|f| road(f.powf(2.4)));
             let [near, on] = ends.map(|(w, y)| (v(-0.014 * w, y), v(0.014 * w, y)));
             self.shape([near.0, near.1, on.1, on.0], a(ink(0xFFE2B0), 0.75 * smooth(f * 5.)));
         }
+        let gone = (0.96 * t).ceil();
         for i in 0..16 {
-            // (From far to near: the last are drawn over the others.)
-            let f = ((i / 2) as f32 + (0.24 * t * 4.).fract()) / 8.;
+            // (From far to near: the last are drawn over the others, and come in from beside the screen.)
+            let f = 0.15 * ((i / 2) as f32 + gone - 0.96 * t);
             let (w, y) = road(f.powf(2.1));
             let foot = v(w * if i % 2 == 0 { -1.12 } else { 1.12 }, y);
-            let tall = 0.42 * w + 12.;
+            let tall = (0.42 * w + 12.) * smooth(6. * f);
             self.halo(foot - v(0., 0.3 * tall), v(0.8, 0.7) * tall, a(orange, 0.35));
-            self.flame(foot, 0.17 * tall, tall, i);
+            self.flame(foot, 0.17 * tall, tall, (i + 2 * gone.max(0.) as usize) % 64);
         }
         let s = (h.y / 500.).min(h.x / 520.);
         let near = mix(0.56, 0.96, free);

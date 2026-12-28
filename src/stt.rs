@@ -100,6 +100,8 @@ thread_local! {
 #[derive(Debug, Clone, Default)]
 pub struct Transcript {
     pub text: String,
+    /// What Whisper wrote where it was too unsure of it to act on (`text` is empty then).
+    pub unsure: String,
     pub language: String,
     pub language_prob: f32,
     pub stt_ms: u64,
@@ -839,21 +841,9 @@ impl WordEar {
         Some(Self { state: ctx.create_state().ok()?, eot: ctx.token_eot(), threads: cfg.whisper_thread_count().min(4) })
     }
 
-    /// The words sung in a clip (16 kHz), and from when to when (s into it); `known` is what is
-    /// sung there, as its lyrics have it.
-    pub fn hear(&mut self, pcm: &[f32], known: &str, called_off: &Arc<AtomicBool>) -> Vec<crate::lyric_ear::Heard> {
-        let hits = |heard: &[crate::lyric_ear::Heard]| crate::lyric_ear::hits(known, heard);
-        let told = self.pass(pcm, known, called_off);
-        // (Told what is sung, Whisper times it best; but one time in three it takes it as said
-        // already, and hears next to nothing or one line over and over. Then once more, untold.)
-        if hits(&told) * 10 >= known.split_whitespace().count() * 9 || called_off.load(Ordering::Relaxed) {
-            return told;
-        }
-        let untold = self.pass(pcm, "", called_off);
-        if hits(&untold) > hits(&told) { untold } else { told }
-    }
-
-    fn pass(&mut self, pcm: &[f32], told: &str, called_off: &Arc<AtomicBool>) -> Vec<crate::lyric_ear::Heard> {
+    /// The words sung in a clip (16 kHz), and from when to when (s into it); `told` is what is sung
+    /// there, as far as that is known, and `language` what it is sung in.
+    pub fn hear(&mut self, pcm: &[f32], told: &str, language: Option<&str>, called_off: &Arc<AtomicBool>) -> Vec<crate::lyric_ear::Heard> {
         // (The stamps of whisper.cpp's alignment are the words' ends, 0.05 s early: measured on
         // speech whose times were known to the sample. A word begins as the one before it ends,
         // but is no longer than its letters take: a rest lies between them.)
@@ -869,7 +859,7 @@ impl WordEar {
         params.set_single_segment(true);
         params.set_max_tokens(200);
         params.set_n_threads(self.threads);
-        params.set_language(Some("auto"));
+        params.set_language(Some(language.unwrap_or("auto")));
         params.set_no_context(true);
         params.set_token_timestamps(true);
         params.set_temperature(0.0);
@@ -1120,6 +1110,7 @@ fn subtitle_pass(engine: &mut WhisperEngine, pcm: &[f32], translate: bool, s: &S
     }
     Ok(Transcript {
         text,
+        unsure: String::new(),
         language: language.to_string(),
         language_prob: 0.0,
         stt_ms: started.elapsed().as_millis() as u64,
@@ -1372,7 +1363,7 @@ fn transcribe(
 ) -> Result<Transcript, String> {
     let started = Instant::now();
     let audio_ms = (pcm.len() * 1000 / SAMPLE_RATE) as u64;
-    let nothing = |started: Instant| Transcript { text: String::new(), language: "-".into(), language_prob: 0.0, stt_ms: started.elapsed().as_millis() as u64, audio_ms, avg_logprob: 0.0, no_speech: 1.0, passes: 0 };
+    let nothing = |started: Instant| Transcript { text: String::new(), unsure: String::new(), language: "-".into(), language_prob: 0.0, stt_ms: started.elapsed().as_millis() as u64, audio_ms, avg_logprob: 0.0, no_speech: 1.0, passes: 0 };
     if let Some(why) = energy_gate(&pcm, voiced_ms) {
         info!("[STT] Skipped {audio_ms} ms of audio without Whisper: {why} (breath, hiss or a click)");
         return Ok(nothing(started));
@@ -1399,7 +1390,7 @@ fn transcribe(
             decoded.avg_logprob,
             started.elapsed().as_millis()
         );
-        return Ok(nothing(started));
+        return Ok(Transcript { unsure: normalize_stt_transcript(&filter_hallucinations(&raw, prompt, true)), ..nothing(started) });
     }
     let text = normalize_stt_transcript(&filter_hallucinations(&raw, prompt, voiced_ms < 1500));
     let lang = language
@@ -1417,6 +1408,7 @@ fn transcribe(
     );
     Ok(Transcript {
         text,
+        unsure: String::new(),
         language: lang,
         language_prob,
         stt_ms,
@@ -1451,7 +1443,7 @@ fn transcribe_carefully(engine: &mut WhisperEngine, pcm: &[f32], voiced_ms: u32,
     let text = if discarded(no_speech, decoded.avg_logprob) { String::new() } else { normalize_stt_transcript(&filter_hallucinations(&decoded.text, &prompt, voiced_ms < 1500)) };
     let stt_ms = started.elapsed().as_millis() as u64;
     info!("[STT] Heard again, carefully: {audio_ms} ms of audio in {stt_ms} ms [{language}, no-speech {no_speech:.2}, logprob {:.2}, beam {CAREFUL_BEAM}]: {}", decoded.avg_logprob, words_for_the_log(&text));
-    Ok(Transcript { text, language: language.to_string(), language_prob: 1.0, stt_ms, audio_ms, avg_logprob: decoded.avg_logprob, no_speech, passes: 1 })
+    Ok(Transcript { text, unsure: String::new(), language: language.to_string(), language_prob: 1.0, stt_ms, audio_ms, avg_logprob: decoded.avg_logprob, no_speech, passes: 1 })
 }
 
 fn normalize(s: &str) -> String {

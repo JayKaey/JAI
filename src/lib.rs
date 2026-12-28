@@ -279,6 +279,7 @@ mod media;
 mod media_grabber;
 mod meaning;
 mod memory;
+mod mid_talk;
 mod mind_activity;
 mod missing;
 mod minecraft_doctor;
@@ -325,6 +326,7 @@ mod satellite;
 mod screen;
 mod screen_context;
 mod screen_marks;
+mod screen_recorder;
 mod screen_sense;
 mod screen_time;
 mod screenshot;
@@ -1658,6 +1660,7 @@ async fn shutdown_sequence(app: app::Jai, store: ConfigStore, llm: Arc<runtime::
     // Plasma its wallpapers back counted as stopped unexpectedly and was started again.
     llm.shutdown();
     larger_mind::end();
+    screen_recorder::end();
     app.announce_shutdown();
     room_camera::end();
     gui::remember_placement(&store);

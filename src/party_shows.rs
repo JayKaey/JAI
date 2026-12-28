@@ -63,7 +63,7 @@ macro_rules! concert {
 }
 
 /// Songs with their own staging.
-pub const SHOWS: [Show; 50] = [
+pub const SHOWS: [Show; 51] = [
     Show {
         title: "fairy",
         artist: "johnmichaelhowell",
@@ -160,6 +160,18 @@ pub const SHOWS: [Show; 50] = [
         look(0xFFD66B, 0xFFF1D2, 0xC09A6E, 0xE8951E, 0x120803, 0x5A3212, [0xFFB23C, 0x8A4A1E, 0x2E6E86], 0x120A05, Air::Haze, Type::Sign)),
     concert!("deadskinmask", "slayer", Chainsaw, Recoil, Slant, Closer,
         look(0xFFD9A6, 0xEFD2AE, 0xB07F5C, 0xB3201A, 0x140804, 0x5C2A14, [0xFF8A2E, 0xB3201A, 0xFFD07A], 0x120804, Air::Grain, Type::Narrow)),
+    Show {
+        title: "rookb1",
+        artist: "piechess",
+        look: Some(look(0xF6F04A, 0xEBECD0, 0x93A878, 0x9BD84A, 0x141A0C, 0x4E6A34, [0x9BD84A, 0xF6C945, 0x5A7A3A], 0x12170C, Air::Clear, Type::Heavy)),
+        // The board tells what is sung: no answering style, or words would leave its tiles.
+        verse: &[style(Kind::Concert(Concert::Gambit))],
+        chorus: &[style(Kind::Concert(Concert::Gambit))],
+        last: None,
+        backdrop: Some(Backdrop::Concert(Concert::Gambit)),
+        stage: Stage::Concert(Concert::Gambit),
+        exit: Exit::Fade,
+    },
 ];
 
 /// Lamplight on cream paper, blue-green shadows and the red of the recording eye.
@@ -663,6 +675,7 @@ mod tests {
             ("Emerald Sword", "Rhapsody Of Fire", Quest),
             ("Drink", "Alestorm", Tavern),
             ("Dead Skin Mask", "Slayer", Chainsaw),
+            ("Rook B1", "PIEchess, GothamChess", Gambit),
         ] {
             let show = of(title, artist).unwrap_or_else(|| panic!("{title} by {artist}"));
             let lead = Kind::Concert(set);

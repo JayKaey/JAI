@@ -764,7 +764,11 @@ pub(crate) fn ordinal_digits(phrase: &str) -> String {
         "eighteenth", "nineteenth", "twentieth", "twenty first", "twenty second", "twenty third", "twenty fourth", "twenty fifth", "twenty sixth", "twenty seventh", "twenty eighth", "twenty ninth",
         "thirtieth", "thirty first",
     ];
-    const GERMAN: [&str; 12] = ["erste", "zweite", "dritte", "vierte", "fünfte", "sechste", "siebte", "achte", "neunte", "zehnte", "elfte", "zwölfte"];
+    const GERMAN: [&str; 31] = [
+        "erste", "zweite", "dritte", "vierte", "fünfte", "sechste", "siebte", "achte", "neunte", "zehnte", "elfte", "zwölfte", "dreizehnte", "vierzehnte", "fünfzehnte", "sechzehnte", "siebzehnte", "achtzehnte",
+        "neunzehnte", "zwanzigste", "einundzwanzigste", "zweiundzwanzigste", "dreiundzwanzigste", "vierundzwanzigste", "fünfundzwanzigste", "sechsundzwanzigste", "siebenundzwanzigste", "achtundzwanzigste",
+        "neunundzwanzigste", "dreißigste", "einunddreißigste",
+    ];
     let mut spoken = format!(" {} ", phrase.to_lowercase().replace('-', " "));
     // (The compounds first: "twenty first" is no "first".)
     for (at, word) in ENGLISH.iter().enumerate().rev() {

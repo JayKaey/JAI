@@ -48,13 +48,16 @@ impl PowerAction {
 
     /// The double-check question. `when`: "right now", "in 30 minutes", "at 23:00".
     pub fn question(self, when: &str) -> String {
-        let deed = match self {
+        format!("Sir, please confirm: would you like me to {} {when}?", self.wish())
+    }
+
+    pub fn wish(self) -> &'static str {
+        match self {
             Self::Shutdown => "shut down your PC",
             Self::Restart => "restart your PC",
             Self::Sleep => "put your PC to sleep",
             Self::Lock => "lock your PC",
-        };
-        format!("Sir, please confirm: would you like me to {deed} {when}?")
+        }
     }
 
     /// The confirmation card's main button.
@@ -116,7 +119,8 @@ impl PowerAction {
         match self {
             Self::Restart => "Restart aborted, Sir.",
             Self::Sleep => "Your PC stays awake, Sir.",
-            _ => "Shutdown aborted, Sir.",
+            Self::Lock => "Your PC stays unlocked, Sir.",
+            Self::Shutdown => "Shutdown aborted, Sir.",
         }
     }
 
@@ -283,10 +287,84 @@ static EXPLANATION: LazyLock<Regex> =
 /// The power action Sir asks for, if any ("shut down my PC", "fahre meinen PC herunter",
 /// "restart the computer", "put my PC to sleep", "lock my screen").
 pub fn power_request(text: &str) -> Option<PowerAction> {
+    let action = power_meant(text)?;
+    // ("Lock my PC when I leave the room" is a rule for later, not for now; nor is "shut down my
+    // PC when the download is done". Nor "tonight" or "every evening", which he asks the hour of,
+    // nor a moment he cannot tell.)
+    // ("If I say good night, lock the PC" makes a protocol.)
+    let ruled = || crate::kit_notes::parse_rule(&crate::intents::normalize_phrase(text)).is_some() || crate::kit_notes::tied(text).is_some() || crate::conditions::command(text).is_some() || crate::reminders::every_in(&text.to_lowercase(), chrono::Local::now()).is_some();
+    (crate::later::once(text).is_none() && !ruled() && crate::later::hourless(text).is_none() && crate::later::unheard_moment(text).is_none()).then_some(action)
+}
+
+/// The PC's power as it stands in `text`: what is said before it in its own clause, and what behind.
+/// ("Before I forget, lock the PC and open Discord": nothing, and nothing.)
+fn around(text: &str) -> Vec<(String, String)> {
+    // What goes on behind an "and": "remind me to save my work and lock the PC".
+    static CONTENT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\b(?:remind\w*|erinner\w*|how) (?:\S+ ){0,8}?(?:to|daran)\b|\b(?:tell|ask|text) (?:\w+ ){1,3}?to\b|\b(?:he|she|they|er|sie) (?:should|must|has to|have to|needs? to|soll\w*|muss|müssen)\b").expect("valid words of others")
+    });
+    static JOINED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:.*\b(?:and|und|then|dann|so|but|aber|also)\b)?\s*").expect("valid links"));
+    static GOES_ON: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:and|und|then|dann|but|aber)\b.*$").expect("valid links"));
+    let find = |part: &str| [&*RESTART_PC, &*SHUTDOWN_PC, &*SLEEP_PC, &*LOCK_PC].iter().find_map(|phrase| phrase.find(part)).map(|found| found.range());
+    let parts: Vec<String> = text.split([',', ';', '.', '!', '?']).map(words).filter(|part| find(part).is_some()).collect();
+    let parts = if parts.is_empty() { vec![words(text)] } else { parts };
+    let of = |part: &String| {
+        let at = find(part)?;
+        let (lead, behind) = (part[..at.start].trim(), part[at.end..].trim());
+        let lead = if CONTENT.is_match(lead) { lead.into() } else { JOINED.replace(lead, "") };
+        Some((lead.into_owned(), GOES_ON.replace(behind, "").trim().to_string()))
+    };
+    parts.iter().filter_map(of).collect()
+}
+
+/// Whether the PC's power is only spoken of: in a reminder, a message, a note, a search, by somebody.
+/// ("Remind me to lock the PC" locked it at once.)
+pub(crate) fn only_spoken_of(text: &str) -> bool {
+    static SAYS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"^(?:(?:hey|jai|jay|ok|okay|please|bitte|can you|could you|would you|will you|kannst du) )*(?:(?:at|um|in|on|am|every|jeden) \S+ (?:\S+ ){0,3}?)?",
+            r"(?:text|message|write|note|jot|add|search|google|look up|type|say|tell|ask|email|mail|dictate|translate|schreibe?|notiere?|suche?|sage?|frage?|füge?|trage?|übersetze?|diktiere?|merke?|whatsapp)\b"
+        ))
+        .expect("valid words of others")
+    });
+    static OF_IT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"\b(?:remind\w*|erinner\w*)\b|\b(?:how|forgot|forget|forgotten|remember\w*)\b.*\bto$|\bhow (?:do|can|could|should) (?:i|you|we)\b|\bwie (?:man|ich|du)\b",
+            r"|\b(?:he|she|they|er|sie) (?:should|must|has to|have to|needs? to|can|could|soll\w*|muss|müssen|kann|könnte)$"
+        ))
+        .expect("valid words of others")
+    });
+    static KEPT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:to|on|onto|in|auf|zu|zur) (?:my |the |a |meiner? |die |der |den )?(?:\w+ ){0,2}(?:list|liste|notes?|notizen|calendar|kalender|clipboard|zwischenablage)\b").expect("valid places of words"));
+    let spoken = |(lead, behind): &(String, String)| {
+        let said: Vec<&str> = lead.split_whitespace().collect();
+        // ("Max said I should lock it", "I told Max to lock it"; not "I told you to lock it", "as I said".)
+        let somebody = said.iter().enumerate().any(|(at, word)| {
+            let mine = said[at.saturating_sub(3)..at].iter().any(|who| ["i", "i've", "i'd", "ve", "ich", "we", "you", "wir", "du", "as"].contains(who));
+            ["said", "says", "told", "asked", "sagt", "sagte", "meint", "meinte"].contains(word) && !mine || ["told", "asked", "tell", "ask"].contains(word) && said.get(at + 1).is_some_and(|whom| *whom != "you") && said.last() == Some(&"to")
+        });
+        // ("Sag mal, sperr den PC", heard without its comma.)
+        let to_him = ["sag mal", "sag doch mal", "tell you what"].contains(&lead.as_str());
+        somebody || !to_him && SAYS.is_match(lead) || OF_IT.is_match(lead) || KEPT.is_match(behind)
+    };
+    let around = around(text);
+    !around.is_empty() && around.iter().all(spoken)
+}
+
+/// Whether it is asked for every so often ("lock the PC every hour"), not something else beside it.
+pub(crate) fn so_often(text: &str) -> bool {
+    const OFTEN: &str = r"(?:(?:every|each|jede[nrsm]?) (?:\S+ ){0,2}?(?:minutes?|minuten?|hours?|stunden?|days?|tage?|nights?|nacht|mornings?|afternoons?|evenings?|morgen|abend|weeks?|woche|weekends?|months?|monat|mittwoch|\w+(?:day|tag))|(?:(?:on|at) )?(?:weekdays|weekends|school ?days|\w+days)|daily|nightly|hourly|täglich|stündlich|werktags|abends|morgens|nachts|mittwochs|\w+tags)";
+    static FRONT: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"^(?:(?:hey|jai|jay|ok|okay|please|bitte|and|und|so) )*{OFTEN} (\S+)")).expect("valid spans"));
+    static BESIDE: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"^(?:(?:again|please|bitte|now|jetzt) )*{OFTEN}\b|\b{OFTEN}$")).expect("valid spans"));
+    let first = words(text);
+    FRONT.captures(&first).is_some_and(|c| crate::ears::COMMAND_VERBS.contains(&&c[1]) || matches!(&c[1], "sperr" | "sperre" | "fahr" | "fahre")) || around(text).iter().any(|(lead, behind)| BESIDE.is_match(lead) || BESIDE.is_match(behind))
+}
+
+/// What these words ask of the PC's power, whenever that is to be.
+pub(crate) fn power_meant(text: &str) -> Option<PowerAction> {
     let s = words(text);
     // "Should I lock my PC?", "is it safe to restart the computer?": a question, never the deed
     // (2026-11-07: sleep and lock run without a double-check).
-    if s.is_empty() || NEGATED.is_match(&s) || EXPLANATION.is_match(&s) || CALLS_OFF.is_match(&s) || crate::intents::only_asks(text) {
+    if s.is_empty() || NEGATED.is_match(&s) || EXPLANATION.is_match(&s) || CALLS_OFF.is_match(&s) || only_spoken_of(text) || crate::intents::only_asks(text) || crate::intents::tells_a_habit(text) {
         return None;
     }
     let action = if RESTART_PC.is_match(&s) {
@@ -303,10 +381,7 @@ pub fn power_request(text: &str) -> Option<PowerAction> {
     if matches!(action, PowerAction::Sleep | PowerAction::Lock) && crate::later::is_idle_setting(text) {
         return None;
     }
-    // ("Lock my PC when I leave the room" is a rule for later, not for now; nor is "shut down my
-    // PC when the download is done".)
-    // (Nor "tonight" or "every evening", which he asks the hour of.)
-    (crate::later::once(text).is_none() && crate::kit_notes::parse_rule(&crate::intents::normalize_phrase(text)).is_none() && crate::later::hourless(text).is_none()).then_some(action)
+    Some(action)
 }
 
 /// The power action Sir asks for, and, if he names a time ("shut down my PC in half an hour",
@@ -483,6 +558,27 @@ mod tests {
         // An order in good manners is still the order.
         assert_eq!(power_request("Can you lock my PC?"), Some(PowerAction::Lock));
         assert_eq!(power_request("Lock my PC when I leave the room"), None, "a rule, not for now");
+        for t in [
+            "Remind me to lock the PC", "Remind me at eleven to lock the PC", "Remind me every night at eleven to lock the PC", "Set a daily reminder to lock the PC", "Erinnere mich daran, den PC zu sperren", "Tell me to lock the PC at eleven",
+            "Write down that I have to lock the PC", "Add lock the PC to my list", "Note: lock the PC every night", "Text Max that he should lock the PC", "Search how to lock the PC", "Show me how to lock the PC", "I forgot to lock my PC",
+            "Max said I should lock the PC", "Max told me to lock the PC", "I told Max to lock the PC", "Tell Max, he should lock the PC", "Remind me to save my work and lock the PC", "Text Max that he should go home and lock the PC", "I lock the PC daily at eleven", "On weekdays I lock my PC at ten", "I lock the PC at night",
+            // Every so often: at no hour he knows.
+            "Lock the PC daily", "Lock the PC every single night", "Lock the PC on weekdays", "Lock the PC on Mondays", "Sperr den PC jede Nacht", "Sperr montags den PC", "Sperr abends den PC", "Lock the PC every hour", "Every hour, lock the PC", "Every hour pause the music and lock the PC", "Every ten minutes lock the PC", "Lock the PC hourly", "Lock the PC at weekends", "Lock the PC in the evening every day",
+        ] {
+            assert_eq!(request(t), None, "{t}");
+        }
+        for t in [
+            "Send the PC to sleep", "In that case put my PC to sleep", "OK, then lock the PC", "I want you to lock the PC", "I'm going to bed, lock the PC", "I go to school now, lock my PC", "I told you to lock the PC", "As I said, lock the PC",
+            "Before I forget, lock the PC", "Before I forget lock the PC", "I forgot my lunch, shut down the PC", "Sag mal, sperr den PC", "Sag mal sperr den PC", "Tell you what, lock the PC", "I've told you to lock the PC", "We told you to lock the PC",
+            "Like you said lock the PC", "Nothing left on my to-do list, shut down the PC", "Type hello and lock my PC", "Tell Max I'm leaving and lock the PC", "Play my daily mix and lock the PC", "Lock the PC and open my daily notes", "My mum says good night, lock the PC",
+        ] {
+            assert!(power_request(t).is_some(), "{t}");
+        }
+        // (Every evening at ten: `reasons::order_alone` turns it into a rule.)
+        assert_eq!(request("Sperr den PC abends um zehn"), None);
+        for t in ["Lock the PC tonight at eleven", "Sperr den PC um zehn abends"] {
+            assert!(request(t).is_some_and(|(_, ahead)| ahead.is_some()), "{t}");
+        }
         assert_eq!(power_request("Could you restart the computer?"), Some(PowerAction::Restart));
         // Sir's own words (2026-11-07): his system, a shutdown mode, and "shut on" as heard.
         for t in ["Please shutdown my system.", "shut down my system", "Can you put my PC into shutdown mode?", "can you shut on my PC please?", "restart the whole system"] {

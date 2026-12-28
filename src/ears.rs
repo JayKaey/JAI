@@ -144,7 +144,7 @@ pub(crate) const COMMAND_VERBS: &[&str] = &[
     "schreibe", "schick", "schicke", "wechsel", "wechsle", "pausiere", "leiser", "lauter", "entferne", "versteck", "verstecke", "blende", "lösche",
 ];
 /// Openings of a question.
-const QUESTION_WORDS: &[&str] = &[
+pub(crate) const QUESTION_WORDS: &[&str] = &[
     "what", "whats", "when", "how", "where", "who", "whos", "why", "which", "is", "are", "can", "could", "would", "will", "do", "does", "did", "should",
     "have", "has", "am", "wie", "wann", "wo", "was", "wer", "warum", "welche", "welcher", "welches", "hab", "habe", "hast", "kannst", "könntest",
     "ist", "sind", "gibt", "hat", "brauche", "muss",
@@ -1063,6 +1063,17 @@ pub fn failed_over_to() -> Option<String> {
     FAILED_OVER.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// The microphone he hears Sir with, as a recorder opens it: its number in the sound server, on
+/// Windows its name.
+pub fn heard_by(preferred: Option<String>) -> Option<String> {
+    let (input, name) = select_input_devices(failed_over_to().or(preferred).as_deref()).into_iter().next()?;
+    match input {
+        #[cfg(target_os = "linux")]
+        Input::Pulse(index) => Some(index.to_string()),
+        Input::Cpal(_) => cfg!(windows).then_some(name),
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct AudioLevel {
     pub rms: f32,
@@ -1096,9 +1107,9 @@ pub enum AudioEvent {
     /// A pause that may be the end of the utterance: the words so far, exactly as `Utterance`
     /// will carry them if nothing more is said, so Whisper can start on them now.
     Paused { pcm: Vec<f32>, speech_ms: u32 },
-    /// While Sir is still speaking: the words so far, for the live line on the HUD (sent every
-    /// `hud_lines::LIVE_EVERY`; nothing waits for their transcript).
-    SoFar { pcm: Vec<f32>, speech_ms: u32 },
+    /// While Sir is still speaking: the speech so far, in case he is called in the middle of it
+    /// (sent every `mid_talk::EVERY`), and now and then (`words`) for the live line on the HUD.
+    SoFar { pcm: Vec<f32>, speech_ms: u32, words: bool },
     /// Sir carried on after such a pause.
     Resumed,
     Utterance(Utterance),
@@ -1509,8 +1520,8 @@ fn vad_thread(
     let mut scratch = vec![0.0f32; 8192];
     let mut mic_test: Option<Vec<f32>> = None;
     let mut last_level = Instant::now();
-    // When the words so far last went to the live line (None between utterances).
-    let mut live_at: Option<Instant> = None;
+    // When the speech so far was last handed over, and how often (None between utterances).
+    let mut live_at: Option<(Instant, u32)> = None;
     let mut started_in_window = false;
     let mut muted_reported = false;
 
@@ -1764,13 +1775,14 @@ fn vad_thread(
             if machine.in_utterance() {
                 crate::conditions::speaking();
             }
-            // The live line: while he speaks, the words so far go out now and then.
+            // While he speaks, the speech so far goes out now and then.
+            let (at, times) = *live_at.get_or_insert_with(|| (Instant::now(), 1));
             if !machine.in_utterance() {
                 live_at = None;
-            } else if live_at.get_or_insert_with(Instant::now).elapsed() >= crate::hud_lines::LIVE_EVERY {
-                live_at = Some(Instant::now());
+            } else if at.elapsed() >= crate::mid_talk::EVERY {
+                live_at = Some((Instant::now(), times + 1));
                 if let Some((pcm, speech_ms)) = machine.so_far() {
-                    let _ = events.send(AudioEvent::SoFar { pcm, speech_ms });
+                    let _ = events.send(AudioEvent::SoFar { pcm, speech_ms, words: times % crate::hud_lines::LIVE_EVERY == 0 });
                 }
             }
 

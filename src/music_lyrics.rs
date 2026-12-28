@@ -216,7 +216,7 @@ async fn look_for(song: Song) {
             found = crate::lyric_source::find(&song, |lines| show(Some(lines), false)).await;
         }
         let tell = |found: &Option<Lyrics>| {
-            let what = found.as_ref().map_or("none of this version".to_string(), |l| format!("{} lines from {}, timed by the {}", l.lines.len(), l.source, if l.by_word() { "word" } else { "line" }));
+            let what = found.as_ref().map_or("none of this version".to_string(), |l| format!("{} lines from {}, timed by {}", l.lines.len(), l.source, if l.by_word() { "the word" } else if l.guessed() { "nobody" } else { "the line" }));
             tracing::info!("[MUSIC] Lyrics for '{}': {what}", song.title);
         };
         tell(&found);
@@ -250,7 +250,7 @@ fn kept_timing(song: &Song, lyrics: &Lyrics) -> Vec<(f32, f32)> {
 #[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn for_export(song: &Song) -> Option<Arc<Lyrics>> {
     // (Not while better ones are still being asked for: a film keeps what it begins with.)
-    lock(&WORDS).as_ref().filter(|w| w.searched && !w.joined && w.song == *song)?.found.clone().filter(|l| !l.lines.is_empty())
+    lock(&WORDS).as_ref().filter(|w| w.searched && !w.joined && w.song == *song)?.found.clone().filter(|l| !l.lines.is_empty() && !l.rough())
 }
 
 /// Keep the same corrections for every frame even if another song starts. The
@@ -373,7 +373,7 @@ fn position() -> (f32, bool) {
 
 /// Which song plays, where it is (s), its lyrics, and how much later than their times its words are
 /// sung there, for what listens along (`lyric_ear`).
-pub fn to_hear() -> Option<(String, f32, Arc<Lyrics>, f32)> {
+pub fn to_hear() -> Option<(Song, f32, Arc<Lyrics>, f32)> {
     let song = lock(&TRACK).as_ref().filter(|t| t.playing && is_music_player(&t.app)).map(Track::song)?;
     let (place, running) = sounding();
     if !running {
@@ -381,7 +381,16 @@ pub fn to_hear() -> Option<(String, f32, Arc<Lyrics>, f32)> {
     }
     let words = lock(&WORDS);
     let words = words.as_ref().filter(|w| w.song == song)?;
-    Some((song.key(), place, words.found.clone()?, late_at(&words.late, place)))
+    let (found, late) = (words.found.clone()?, late_at(&words.late, place));
+    Some((song, place, found, late))
+}
+
+/// Words that he heard only later (`lyric_ear::PutBy`): kept, and shown if the song plays again.
+pub async fn learnt(song: Song, lyrics: Lyrics) {
+    if let Some(words) = lock(&WORDS).as_mut().filter(|w| w.song == song && w.found.as_ref().is_some_and(|found| found.source == lyrics.source)) {
+        words.found = Some(Arc::new(lyrics.clone()));
+    }
+    let _ = tokio::task::spawn_blocking(move || crate::lyric_source::keep(&song, &lyrics)).await;
 }
 
 /// Works what was heard into `of`, if these lyrics still show (the second service's may have come
@@ -485,7 +494,8 @@ async fn follow() {
                 search = Some(tokio::spawn(look_for(song)));
             }
             let found = lock(&WORDS).as_ref().and_then(|w| w.found.clone());
-            line = found.filter(|_| track.playing).and_then(|l| line_at(&l.lines, position().0).map(str::to_string));
+            // (Lines at guessed places are for the party lyrics alone, where he hears them right.)
+            line = found.filter(|l| track.playing && !l.rough()).and_then(|l| line_at(&l.lines, position().0).map(str::to_string));
         }
         crate::hud_feel::publish_lyric_line(line);
         tokio::time::sleep(if crate::party_lyrics::is_on() { ASKED_FOR_PARTY } else if words { ASKED_FOR_LINE } else { ASKED_FOR_LIGHT }).await;
@@ -501,7 +511,7 @@ async fn follow() {
 
 /// Whether lyrics were looked for and none were found for the playing track (he says so once).
 pub fn none_found() -> bool {
-    timed().is_some_and(|t| t.searched && t.lyrics.is_none())
+    timed().is_some_and(|t| t.searched && t.lyrics.is_none_or(|l| l.rough()))
 }
 
 /// The song the party lyrics show (a paused one stands still), where it is (s), and its words

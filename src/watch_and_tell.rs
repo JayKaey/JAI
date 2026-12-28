@@ -493,7 +493,7 @@ static OVER: LazyLock<Regex> = LazyLock::new(|| {
     const EN: &str = "song|track|tune|video|clip|film|movie|episode|show|podcast";
     const DE: &str = "lied|song|titel|track|video|clip|film|folge|episode|podcast|serie";
     re(&format!(
-        r"^(?:when|once|after|if|as soon as) (?:(?:this|the|that|current) )+(?P<en>{EN}) (?:is (?:over|done|finished|through)|has (?:ended|finished)|ends|finishes|stops)$|^after (?:(?:this|the|that|current) )+(?P<en2>{EN}|one)$|^(?:wenn|sobald|nachdem|falls) (?:(?:dieses|dieser|diese|das|der|die|aktuelle|laufende) )+(?P<de>{DE}) (?:(?:vorbei|zu ende|aus|fertig|durch|rum)(?: ist)?|endet|aufhört)$|^nach (?:(?:diesem|dieser|dem|der|aktuellen|laufenden) )+(?P<de2>{DE})$"
+        r"^(?:when|once|after|if|as soon as) (?:(?:this|the|that|current) )+(?P<en>{EN}|one) (?:is (?:over|done|finished|through)|has (?:ended|finished)|ends|finishes|stops)$|^after (?:(?:this|the|that|current) )+(?P<en2>{EN}|one)$|^(?:wenn|sobald|nachdem|falls) (?:(?:dieses|dieser|diese|das|der|die|aktuelle|laufende) )+(?P<de>{DE}) (?:(?:vorbei|zu ende|aus|fertig|durch|rum)(?: ist)?|endet|aufhört)$|^nach (?:(?:diesem|dieser|dem|der|aktuellen|laufenden) )+(?P<de2>{DE})$"
     ))
 });
 /// "I'm done playing", "I stop playing", "after this game", "ich fertig gespielt habe".
@@ -826,6 +826,7 @@ mod tests {
             ("wenn das update fertig ist", "work", "update"),
             ("when this song is over", "over", "song"),
             ("after this one", "over", "song"),
+            ("when this one is over", "over", "song"),
             ("nach diesem lied", "over", "song"),
             ("wenn der film vorbei ist", "over", "film"),
             ("after this episode", "over", "episode"),

@@ -1144,8 +1144,9 @@ impl Brain {
             None => text,
         };
         // "I bought 3 shirts at 12 euros and a cap at 9. What did it cost?" is a sum told as a
-        // story: no order to cut out of it or to put off, and no entry in his books.
-        let story = crate::word_sums::told(&text);
+        // story: no order to cut out of it or to put off, and no entry in his books. (Nor is there
+        // one in what he does as a rule.)
+        let story = intents::no_order(&text);
         // "Close Discord, it's lagging": the order is what is carried out, not its reason.
         let text = match crate::reasons::order_alone(&text).filter(|_| !story) {
             Some(order) => {
@@ -1338,7 +1339,8 @@ impl Brain {
         // 2026-11-13 the music rule took "music in one minute" for a song and played "One".
         // (What Sir taught as a trigger is his order as it stands, and an answer in an oral
         // exam is an answer.)
-        let put_off: Option<Value> = crate::later::route(&text).filter(|_| {
+        // ("Lock the PC when I close Discord": its moment comes later, too: `kit_notes::tied`.)
+        let put_off: Option<(&'static str, Value)> = crate::later::route(&text).map(|args| (crate::later::TOOL, args)).or_else(|| Some(("whenever_rule", crate::kit_notes::tied(&text)?))).or_else(|| Some((crate::missing::TOOL, crate::later::unheard_moment(&text)?))).filter(|_| {
             !story
                 && selection_answer.is_none()
                 && at_hand.is_none()
@@ -1404,13 +1406,13 @@ impl Brain {
             // "Shut down my PC" → "please confirm"; "yes" → goodbye and shutdown; "no" → aborted.
             self.inner.tools.focus.clear_offer();
             Some(intent)
-        } else if let Some(args) = put_off {
+        } else if let Some((name, args)) = put_off {
             // (After the PC's power dialogue, so that a question of its own still open is
             // withdrawn by this order as by any other; before "cancel that" is taken for the
             // conversation's.)
             self.inner.tools.focus.clear_offer();
             info!("[LATER] '{text}' → {args}");
-            Some(Intent::Tool { name: crate::later::TOOL, args })
+            Some(Intent::Tool { name, args })
         } else if let Some((name, args)) = before_the_sound(&text) {
             self.inner.tools.focus.clear_offer();
             Some(Intent::Tool { name, args })
@@ -2271,7 +2273,9 @@ impl Brain {
                 }
             }
         }
-        let (action, later) = power::request(text)?;
+        // ("Shut down the PC when I'm asleep": a moment he cannot tell, so he asks about now.)
+        let unheard = power::power_meant(text).and_then(|action| Some((action, crate::later::unheard_moment(text)?)));
+        let (action, later) = unheard.as_ref().map(|(action, _)| (*action, None)).or_else(|| power::request(text))?;
         // (Someone else, or whoever sits at another PC of Sir's: only what Sir allowed them.)
         let allowed = match self.inner.tools.caller.guest() {
             Some(name) => crate::accounts::get(&self.inner.config.read(|c| c.memory_db_path.clone()), name).is_some_and(|a| a.here.allows(crate::accounts::POWER)),
@@ -2281,7 +2285,7 @@ impl Brain {
             info!("[POWER] '{text}' for {:?}: not allowed", self.inner.tools.caller);
             return Some(Intent::Answer(crate::admin::NOT_YOURS.into()));
         }
-        if !action.needs_confirmation() && !(guessed && action == PowerAction::Sleep) {
+        if !action.needs_confirmation() && unheard.is_none() && !(guessed && action == PowerAction::Sleep) {
             info!("[POWER] '{text}' → PC {} {}", action.id(), later.as_ref().map_or("now".to_string(), |args| args.to_string()));
             if let Some(args) = later {
                 return Some(Intent::Tool { name: crate::later::TOOL, args });
@@ -2299,7 +2303,8 @@ impl Brain {
             PowerAction::Sleep => "put it to sleep",
             _ => "shut down",
         };
-        let question = crate::ask_first::power_question(verb, &action.question(when.as_deref().unwrap_or("right now")), work);
+        let asks = unheard.as_ref().and_then(|(_, asks)| asks["question"].as_str().map(String::from));
+        let question = crate::ask_first::power_question(verb, &asks.unwrap_or_else(|| action.question(when.as_deref().unwrap_or("right now"))), work);
         *pending = Some(power::Open { action, id: id.clone(), closes: Instant::now() + power::CONFIRM_WINDOW, later, busy, planned: false });
         drop(pending);
         card(&id, action, "pending");
@@ -3374,9 +3379,11 @@ impl Brain {
                 let what = args["of"].as_str().map_or_else(|| crate::reminders::addressed_to_sir(args["text"].as_str().unwrap_or("that").trim_end_matches('.')), str::to_string);
                 // ("Don't let me forget the milk": of a thing.)
                 let to = if args["of"].is_string() || crate::reminders::is_thing(&what) { "of" } else { "to" };
-                let repeats = due.and_then(|due| crate::reminders::code_of(&args["repeat"], due)).map(crate::reminders::repeats);
+                let repeats = due.and_then(|due| crate::reminders::code_of(&args["repeat"], due).map(|code| crate::reminders::repeats_at(code, due)));
                 match due {
-                    Some(due) if repeats.is_some() => format!("Very good, Sir. I'll remind you {} at {} {to} {what}.", repeats.unwrap_or_default(), due.format("%H:%M")),
+                    Some(_) if repeats.is_some() && args["text"] == "what time it is" => format!("Very good, Sir. I'll tell you the time {}.", repeats.unwrap_or_default()),
+                    // ("Until he answers": he cannot see that.)
+                    Some(_) if repeats.is_some() => format!("Very good, Sir. I'll remind you {} {to} {what}{}.", repeats.unwrap_or_default(), if args["open"] == true { ", until you stop me" } else { "" }),
                     Some(due) if due - now < chrono::Duration::hours(3) => {
                         format!("Very good, Sir. I'll remind you in {} {to} {}.", crate::reminders::spoken_in(due, now), what)
                     }
@@ -3541,7 +3548,7 @@ impl Brain {
         // (Nor for a question about the world: shown one, it looked at the weather for "why is the
         // sky blue?" and into the mail for "who wrote Faust?", 2026-12-25.)
         // (Nor for a sum told as a story, whose words are about games, trains and money.)
-        let mut routed = if st.last_tool.is_none() && !piece && !intents::asks_of_the_world(request) && !crate::word_sums::told(request) { self.route(request, &tools, history_mark, st).await } else { None };
+        let mut routed = if st.last_tool.is_none() && !piece && !intents::asks_of_the_world(request) && !intents::no_order(request) { self.route(request, &tools, history_mark, st).await } else { None };
         if st.req.cancel.is_cancelled() {
             return (model, true);
         }
@@ -4601,6 +4608,28 @@ pub(crate) fn fast_as_said(text: &str) -> Option<Fast> {
 /// which is heard as "fifty"). A small ear hears such a one as well as the good one
 /// (`Jai::hear_sparing`).
 pub(crate) fn nothing_to_spell(order: &str) -> bool {
+    let sounds_like_another = |word: &str| match word.parse::<u32>() {
+        Ok(n) => (13..=19).contains(&(n % 100)) || (n % 10 == 0 && (30..=90).contains(&(n % 100))),
+        Err(_) => ["teen", "ty", "ßig", "zig"].iter().any(|end| word.ends_with(end)) || (word.ends_with("zehn") && word != "zehn"),
+    };
+    !order.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(sounds_like_another) && asked_of(order).is_some_and(|asked| asked.plain)
+}
+
+/// What a few words ask of him on the fast path.
+pub(crate) struct Asked {
+    /// The call as it would be made: two wordings of one order are the same here.
+    pub call: String,
+    /// No name, no title and no text of Sir's in it: only words the tool's own definition holds.
+    pub plain: bool,
+    /// It names a program he has.
+    pub named: bool,
+    /// More than he does on a nod (`ask_first::weighty`).
+    pub weighty: bool,
+}
+
+/// The order `text` is on the fast path. None for what lacks something, and for a rule that takes
+/// whatever words follow for a name nobody knows.
+pub(crate) fn asked_of(text: &str) -> Option<Asked> {
     use std::collections::{HashMap, HashSet};
     type Words = HashSet<String>;
     fn add(text: &str, to: &mut Words) {
@@ -4614,13 +4643,6 @@ pub(crate) fn nothing_to_spell(order: &str) -> bool {
             _ => {}
         }
     }
-    let sounds_like_another = |word: &str| match word.parse::<u32>() {
-        Ok(n) => (13..=19).contains(&(n % 100)) || (n % 10 == 0 && (30..=90).contains(&(n % 100))),
-        Err(_) => ["teen", "ty", "ßig", "zig"].iter().any(|end| word.ends_with(end)) || (word.ends_with("zehn") && word != "zehn"),
-    };
-    if order.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(sounds_like_another) {
-        return false;
-    }
     static OWN: std::sync::LazyLock<HashMap<String, Words>> = std::sync::LazyLock::new(|| {
         let tool = |def: Value| {
             let mut own = Words::new();
@@ -4629,18 +4651,50 @@ pub(crate) fn nothing_to_spell(order: &str) -> bool {
         };
         tools::definitions_with(Vec::new()).into_iter().filter_map(tool).collect()
     });
-    let (tool, args) = match fast_as_said(order) {
-        Some(Fast::Intent(Intent::Stop | Intent::Time | Intent::Date)) => return true,
-        Some(Fast::Intent(Intent::Tool { name, args })) => (name, args),
-        Some(Fast::Intent(Intent::Silent(action))) => (action.tool, action.args),
-        Some(Fast::Route(route)) => (route.tool, route.args),
-        _ => return false,
+    let clauses = crate::compound_planner::clauses(text);
+    if let Some(all) = (clauses.len() > 1).then(|| clauses.iter().map(|(clause, _)| asked_of(clause)).collect::<Option<Vec<_>>>()).flatten() {
+        return Some(Asked {
+            call: all.iter().map(|a| a.call.as_str()).collect::<Vec<_>>().join(" + "),
+            plain: all.iter().all(|a| a.plain),
+            named: all.iter().all(|a| a.plain || a.named),
+            weighty: all.iter().any(|a| a.weighty),
+        });
+    }
+    let found = fast_as_said(text).or_else(|| own_sound_order(text).map(|(name, args)| Fast::Intent(Intent::Tool { name, args })))?;
+    let named = matches!(&found, Fast::Intent(intent) if intents::name_taken(intent).is_some_and(|(_, name)| intents::known_app(&name)));
+    let anything = found.takes_any_name() && !named;
+    let (tool, args) = match found {
+        Fast::Intent(Intent::Tool { name, .. }) if name == crate::missing::TOOL => return None,
+        Fast::Intent(Intent::Tool { name, args }) => (name, args),
+        Fast::Intent(Intent::Silent(action)) => (action.tool, action.args),
+        Fast::Route(route) => (route.tool, route.args),
+        Fast::Intent(intent @ (Intent::Stop | Intent::Time | Intent::Date)) => return Some(Asked { call: format!("{intent:?}"), plain: true, named, weighty: false }),
+        Fast::Intent(Intent::Answer(line)) => return Some(Asked { call: line, plain: false, named, weighty: false }),
+        Fast::Selection(_) | Fast::Other => return Some(Asked { call: String::new(), plain: false, named, weighty: true }),
     };
     let (mut said, mut asked) = (Words::new(), Words::new());
-    add(order, &mut said);
+    add(text, &mut said);
     strings(&args, &mut asked);
     // (A tool of the kit has no definition: nothing Sir said may stand in its arguments.)
-    asked.intersection(&said).all(|word| OWN.get(tool).is_some_and(|own| own.contains(word)))
+    let plain = asked.intersection(&said).all(|word| OWN.get(tool).is_some_and(|own| own.contains(word)));
+    let call = format!("{tool} {args}");
+    // ("Pause the music and open Discord my mum": of two orders only the first was read. "A timer for
+    // an hour and a half" is one.)
+    let bids = |clause: &str| crate::ear::words(clause).first().is_some_and(|first| crate::ears::COMMAND_VERBS.contains(&first.as_str()));
+    if plain && clauses.len() > 1 && (clauses[1..].iter().any(|(clause, _)| bids(clause)) || asked_of(&clauses[0].0).is_some_and(|first| first.call == call)) {
+        return None;
+    }
+    (plain || !anything).then(|| Asked { call, plain, named, weighty: crate::ask_first::weighty(tool, &args) })
+}
+
+/// Whether nothing said behind this order would change it ("pause", "next song", "turn it down"):
+/// he carries it out at once, and whatever is said next is another matter.
+pub(crate) fn stands_alone(order: &str) -> bool {
+    const DONE: &[&str] = &[
+        "Stop", "stop_activity ", r#"control_music {"action":"pause"}"#, r#"control_music {"action":"stop_all"}"#, r#"control_music {"action":"next_track"}"#, r#"control_music {"action":"previous_track"}"#,
+        r#"control_audio_mixer {"action":"change_"#, r#"media_and_volume_control {"action":"volume_"#,
+    ];
+    asked_of(order).is_some_and(|asked| asked.plain && DONE.iter().any(|call| asked.call.starts_with(call)))
 }
 
 #[cfg(test)]
@@ -4655,8 +4709,9 @@ fn fast_before_the_parser(text: &str) -> Option<Fast> {
     if let Some(name) = crate::protocols::his_phrase(text) {
         return tool("manage_stark_protocol", json!({ "action": "execute_protocol", "protocol_name": name }));
     }
-    // A sum told as a story: the calculator's, or the model writes it down (`word_sums`).
-    if crate::word_sums::told(text) {
+    // A sum told as a story: the calculator's, or the model writes it down (`word_sums`). What he
+    // does as a rule is no order either.
+    if intents::no_order(text) {
         return Some(crate::calc::try_answer(text).map_or(Fast::Other, |line| Fast::Intent(Intent::Answer(line))));
     }
     // An order with a delay ("play music in one minute"), the one just put off dropped again
@@ -4664,6 +4719,12 @@ fn fast_before_the_parser(text: &str) -> Option<Fast> {
     // sentence's words for a song, the calendar or the conversation (`later`).
     if let Some(args) = crate::later::route(text) {
         return tool(crate::later::TOOL, args);
+    }
+    if let Some(args) = crate::kit_notes::tied(text) {
+        return tool("whenever_rule", args);
+    }
+    if let Some(args) = crate::later::unheard_moment(text) {
+        return tool(crate::missing::TOOL, args);
     }
     // "Toggle mute", "if I'm unmuted, mute, if I'm muted, unmute": how things stand picks the order.
     if let Some(args) = crate::toggles::command(text) {
@@ -4830,7 +4891,9 @@ pub(crate) fn another_way_knowing(text: &str, parsed: Option<&Option<Intent>>) -
     // (And a protocol's own phrase is his order as it stands: "wake up daddys home".)
     // (And one more of what he has just told: "another one" is the next joke, not the next song.)
     // (And a sum told as a story is no order at all.)
-    if !rewording() && (crate::light_talk::again(text).is_some() || crate::word_sums::told(text) || crate::later::order(text).is_some() || crate::fleet::command(text).is_some() || crate::phone_link::command(text, crate::phone_link::app_turn()).is_some() || crate::protocols::his_phrase(text).is_some()) {
+    // (And an order for a moment is not reworded: "pause the music when the ad comes" became a rule about a program "ad comes".)
+    let for_a_moment = || crate::kit_notes::tied(text).is_some() || crate::later::unheard_moment(text).is_some();
+    if !rewording() && (crate::light_talk::again(text).is_some() || intents::no_order(text) || crate::later::order(text).is_some() || for_a_moment() || crate::fleet::command(text).is_some() || crate::phone_link::command(text, crate::phone_link::app_turn()).is_some() || crate::protocols::his_phrase(text).is_some()) {
         return None;
     }
     if REWORDING.with(|inside| inside.replace(true)) {
@@ -5001,8 +5064,9 @@ pub(crate) fn own_sound_order(text: &str) -> Option<(&'static str, Value)> {
 fn precision_music_intent(text: &str) -> Option<Intent> {
     if !integration_router::has_music_language(text) { return None; }
     let normalized = intents::normalize_phrase(text);
-    // ("Play my playlist when I make a fist", "… when I leave the room": not now. "Play GTA 5": a game.)
-    if crate::kit_notes::rule_command(&normalized).is_some() || crate::room_camera::command(&normalized).is_some() || crate::kit_games::by_name(&normalized).is_some() {
+    // ("Play my playlist when I make a fist", "… when I leave the room": not now. "Play GTA 5": a game.
+    // "Play the last recording": a film of the screen.)
+    if crate::kit_notes::rule_command(&normalized).is_some() || crate::room_camera::command(&normalized).is_some() || crate::kit_games::by_name(&normalized).is_some() || crate::screen_recorder::command(&normalized).is_some() {
         return None;
     }
     // "Play a random song from my Focus playlist", "spiel ein zufälliges Lied aus meiner Focus

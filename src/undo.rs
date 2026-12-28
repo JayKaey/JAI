@@ -59,7 +59,8 @@ pub fn has_way_back(tool: &str, args: &Value) -> bool {
         crate::smart_home::TOOL => matches!(action, "on" | "off"),
         "monitor_brightness" => matches!(action, "set" | "step" | "off"),
         "subtitle_place" => action == "set",
-        "take_dictation" => action == "start",
+        "take_dictation" | crate::screen_recorder::TOOL => action == "start",
+        "pc_helper" => action == "awake",
         "control_jai_lifecycle" => action == "mute_tts",
         "hud_board" => matches!(action, "close" | "close_board"),
         crate::pc_settings::TOOL => action == "set",
@@ -332,6 +333,11 @@ pub fn way_back(tool: &str, args: &Value, said: &str, before: &Snapshot, after: 
                 step.done = "I listen as I did before";
             }
         }
+
+        ("pc_helper", "awake") => {
+            step.calls.push(("pc_helper", json!({ "action": "awake_off" })));
+            step.done = "the PC may sleep again";
+        }
         ("take_dictation", "start") => {
             step.calls.push(("take_dictation", json!({ "action": "stop" })));
             step.done = "dictation is off";
@@ -413,6 +419,12 @@ pub fn take() -> Option<Step> {
 /// misheard), never an older change.
 pub fn take_within(max: Duration) -> Option<Step> {
     LAST.lock().unwrap_or_else(|e| e.into_inner()).take_within(max)
+}
+
+/// What a kept step would take back is over already (a recording he stopped by word): "undo that" is
+/// not said of it any more.
+pub fn forget(over: impl Fn(&Step) -> bool) {
+    LAST.lock().unwrap_or_else(|e| e.into_inner()).0.take_if(|(step, _)| over(step));
 }
 
 /// How long ago the kept step was made, while one is kept and fresh (the [ UNDO ] chip shows
@@ -697,6 +709,7 @@ mod tests {
         for (tool, args) in [("close_application", json!({"app_name": "discord"})), ("control_music", json!({"action": "pick_music", "style": "jazz"})), (crate::larger_mind::TOOL, json!({"use": "small"})), (crate::room_camera::TOOL, json!({"action": "stop"}))] {
             assert!(has_way_back(tool, &args), "{tool} {args}");
         }
+        assert!(has_way_back("pc_helper", &json!({"action": "awake"})) && !has_way_back("pc_helper", &json!({"action": "awake_off"})));
         assert!(!has_way_back("close_application", &json!({"app_name": "it"})) && !has_way_back(crate::larger_mind::TOOL, &json!({"use": "status"})) && !has_way_back(crate::room_camera::TOOL, &json!({"action": "look"})));
         assert!(crate::ask_first::weighty("close_application", &json!({"app_name": "discord"})), "a nod closes nothing");
         for (tool, args) in [("notebook", json!({"action": "add"})), ("control_music", json!({"action": "next_track"})), ("reminders", json!({"action": "set"})), ("control_audio_mixer", json!({"action": "list"})), ("scheduled_order", json!({"action": "set"}))] {

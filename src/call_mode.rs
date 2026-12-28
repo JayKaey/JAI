@@ -88,8 +88,9 @@ pub fn start(config: crate::config::ConfigStore, stop: tokio_util::sync::Cancell
             }
             QUIET.store(config.read(|c| c.call_mode), Ordering::Relaxed);
             let before = muted();
-            let recorders = mixer::recorders().await;
-            let call = call_app(&recorders.iter().flatten().map(|s| s.name.clone()).collect::<Vec<_>>());
+            // (A sound server that does not answer says nothing about the call: it stays as it was.)
+            let Some(recorders) = mixer::recorders().await else { continue };
+            let call = call_app(&recorders.iter().map(|s| s.name.clone()).collect::<Vec<_>>());
             match debounce.step(call.is_some()) {
                 Some(true) => {
                     info!("[CALL] {} is in a call: his load steps back", call.as_deref().unwrap_or("?"));
@@ -101,7 +102,7 @@ pub fn start(config: crate::config::ConfigStore, stop: tokio_util::sync::Cancell
                 }
                 None => {}
             }
-            if let (false, Some(recorders)) = (before.is_empty(), recorders) {
+            if !before.is_empty() {
                 // (Muted or unmuted by him while this looked: what it saw is no longer so.)
                 let still = muted();
                 for one in before.into_iter().filter(|one| still.contains(one)) {

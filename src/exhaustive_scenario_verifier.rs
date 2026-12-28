@@ -2251,8 +2251,9 @@ mod tests {
             // (In the order of `Brain::run_turn`: the power and "in an hour" before the plan, what
             // is fetched for the model to tell at the very end.)
             let story = crate::word_sums::told(line).then(|| crate::calc::try_answer(line).map_or("(a sum: the model writes it, the calculator works it out)".to_string(), |line| format!("(answered) {line}")));
+            let story = story.or_else(|| crate::intents::tells_a_habit(line).then(|| "-> THE LANGUAGE MODEL (he only tells it)".to_string()));
             let put_off = story.or_else(|| crate::toggles::choice(line).map(|choice| format!("(he looks first) {choice:?}")));
-            let put_off = put_off.or_else(|| crate::system_power::request(line).map(|asked| format!("(the PC's power) {asked:?}"))).or_else(|| crate::later::route(line).map(|args| format!("later {args}")));
+            let put_off = put_off.or_else(|| crate::system_power::request(line).map(|asked| format!("(the PC's power) {asked:?}"))).or_else(|| crate::later::route(line).map(|args| format!("later {args}"))).or_else(|| crate::kit_notes::tied(line).map(|args| format!("whenever_rule {args}"))).or_else(|| crate::later::unheard_moment(line).map(|args| format!("asks {args}")));
             let plan = crate::compound_planner::plan(line, &ctx);
             let one = put_off.is_none() && plan.is_none();
             let went = match (&plan, crate::compound_planner::resolve_one(line, &ctx)) {

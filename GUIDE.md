@@ -157,8 +157,10 @@ playing, pause it, otherwise play it", "turn on the desk lamp unless a game is r
 Call bin, mach die Musik leiser, sonst lauter". What may stand behind "if": whatever can be toggled ("the
 light is on", "I'm muted"), music, a game, a call, a program that is open, the time and the day, your
 headset and whether you stand (these two while the camera watches), and several of them joined by "and".
-He looks once, at that moment, and then carries out the one that fits; if none does he says so and leaves
-it. If he can't tell how the thing stands, he says that and does nothing.
+It may stand behind the order, too, and "it" is then the program you named: "close Discord if it's still
+open", "start Steam if it isn't running", "lock the PC if no game is running". He looks once, at that
+moment, and then carries out the one that fits; if none does he says so and leaves it. If he can't tell
+how the thing stands, he says that and does nothing.
 
 "Whenever" stays a rule that waits for something to happen. Both kinds work wherever an order does: said
 or typed, as what a gesture does, as a step of a protocol, and as a command of your own ("when I say
@@ -220,6 +222,17 @@ goes on from his last pause. "Hold on" keeps him quiet, and "go on" has him fini
 **His name.** It may stand in front, in the middle or at the end, with or without a comma: "Jay my
 headphones are empty", "Show me where my keyboard is Jay". Of several sentences only the one with
 his name is his ("He gets it wrong again. Jay, close yourself.").
+
+**In the middle of talk or song.** While you talk with somebody or sing he listens along for his name.
+"… and then we drove home, Jay, pause, because the car …": a second or two after it he has read that
+one moment by itself, does what you asked and leaves out the rest, before and behind. "Jay, pause. What
+did you say?" pauses and answers nothing: that was for the other person. What goes on for him still
+does ("Jay, pause and tell me a joke"), and a plain "Jay, pause" or "Jay, next song" is done the moment
+it is said, however soon you go on talking. Two calls in one long sentence are both his. Talk about
+somebody called Jay is no call ("I told Jay to pause the game", "if Jay calls"). As the recogniser
+often writes such an order as a report ("Jay paused the music"), one like that counts too, but only for
+light things such as music and volume; whatever needs more care he does only for a plain order. He does
+not listen along while the listening lock is on, over his own voice, or under another name than Jay.
 
 On 153 invented sentences in English and German, 80 of them meant for somebody else
 (`tests/fixtures/addressee.json`), he is right nine times out of ten. `jai.log` says for every sentence what
@@ -532,6 +545,29 @@ More of your windows by word (your programs' windows, not his own):
 "Take a screenshot" ("mach einen Screenshot") keeps a picture of the monitor you are using in
 Pictures/Screenshots; add "of this window", "of my second monitor" or "of everything". His own
 windows are in it on Linux; Windows leaves them out.
+
+### Recording the screen
+
+“Record my screen” (“nimm meinen Bildschirm auf”) makes a film of the monitor you are using, with
+everything the PC plays. “Record this window” or “record Discord” films one window, “record the left
+monitor” that monitor. “With my microphone” puts your voice on it, “without sound” leaves the PC's
+out. He begins when he has said so, so his own “Recording, Sir” is not on it, and the board reads
+RECORDING until it ends.
+
+- **“Stop recording”** saves it, **“discard the recording”** does not. “Record my screen for two
+  minutes” or “until six” ends by itself, and “record the game when I open Minecraft” is a rule like
+  any other.
+- **“Play the recording”** opens the last one, **“where are my recordings?”** the folder,
+  `Videos/JAI_Recordings`. **“Delete the last recording”** puts it into the trash, once you have said
+  yes. A recording cannot be paused.
+- He ends it himself when the window is closed or the drive has less than 1.5 GB left. In a call he
+  says that the others will be on it.
+
+The film is an MP4 (H.264 and AAC) with up to 60 pictures a second. It is whole at every moment: if
+the PC goes off in the middle, only its last seconds are missing. On KDE the picture is KWin's own
+screen cast, and the graphics card encodes it (NVIDIA, AMD or Intel); without such a card the processor
+does, at 30 pictures a second. On Windows ffmpeg films 30 pictures a second, and a game that owns the
+whole screen may come out black; that part is only compiled so far, never tried on a Windows PC.
 
 ### The light pen
 
@@ -1139,7 +1175,14 @@ every recording, so he listens to the music itself (`lyric_sound.rs`, `lyric_ear
 sounds begin tells how far the words are off, mostly within the first lines, and they glide to where
 they are sung, all through the song and from its first word the next time it plays. Where only the
 lines are timed, Whisper listens along as well, on this PC (never while a game runs), lays what it
-hears against the known words and so finds when each one is sung. The clock
+hears against the known words and so finds when each one is sung. Where nobody timed them at all he
+takes LRCLIB's plain words: they are laid over the song by their length, every line he hears gets its
+time, and those still to come move with it; a refrain that is sung once more than it is written stands
+there once more. So the first time a line can come too early or too late, and the next time it fits.
+While a game runs he only keeps such a song's sound, in memory, and listens to it when the game is
+over, as he does with what is left of a song that ended before he had heard it all. (The line under
+the emblem, the song quiz and the film of the party lyrics take such words once he has heard the song
+to its end.) The clock
 (`lyric_clock.rs`) runs by itself between the player's words for its place: it leans towards them
 where it is a little off. Pausing holds the words, effects and lighting still. You can seek to
 another line while paused. Playback resumes from there. "The lyrics are too
@@ -1206,6 +1249,17 @@ do. In a long solo the title moves up and the hero comes closer.
 
 The steel rider and the man with the saw are drawn by J.A.I. himself. They are not pictures from
 the album cover or the film.
+
+#### The chess song
+
+"Rook B1" by PIEchess has a chess board under its words, and the board plays what they tell
+(`concert_chess.rs`): the endgame that White throws away with one step of the king, what would
+have won it up to the mate, the rook that goes to b1 instead of castling, and the knight that
+shuts in its own bishop. A square that is named lights up on the board and stands in the line as
+one of its tiles. The bar at the side shows who stands better. Every move is legal chess; where
+the song leaves a position open, the rest of the board is his own. The board follows the squares
+as they are sung, so another version of the song keeps time as well. The lettering is called
+Gambit.
 
 ### Sounds and music
 
@@ -1351,6 +1405,8 @@ An order can wait for something to happen instead of a time, said before it or b
 - "When Blender is done …", "when the build is done …", "when the update is finished …": the
   program, the build or the installation that runs now.
 - "When GitHub is back up, open it": a website that does not answer now.
+- "Wait until the song is over, then open the mixer", "wait ten minutes and then …", "warte, bis der
+  Download fertig ist, und …" is the same order said the other way round.
 - "When the pasta timer is done, play music": one of your running timers.
 - "When everything is done, shut down the PC": the downloads, else the build or the installation.
 
@@ -1360,7 +1416,15 @@ minute before, with the same ways out as above. "What is scheduled?" lists such 
 that" and "cancel everything scheduled" drop it. If there is nothing to wait for (no download, no
 game) he says so and plans nothing. If the download is cancelled, the order is called off and he
 tells you; one that is only stuck he goes on waiting for, seven days at most. A restart of his ends
-the waiting, and he says so. "When Discord closes, mute the music" stays a rule for every time.
+the waiting, and he says so. "When Discord closes, mute the music" stays a rule for every time, and so
+does "when I start Terraria, open Discord", though he knows no program of that name (he says that he
+does not); a game counts by its own name, whatever its program is called (Minecraft's is "java"). "The
+next time Discord closes, …" and "wait until I'm back, then play music" are for once. The moment may
+stand in front or behind: "lock the PC when I close Discord", "turn on do not disturb whenever I play",
+"lower the music when Discord starts". Where he cannot tell the moment ("pause the music when the ad
+comes") he says so and asks whether to do it now; "when you're done", "if possible" and "when you have a
+minute" are only polite. What you tell of yourself is no order: "I always pause the music when somebody
+calls", "I turn off the PC when I go to bed".
 
 The quick settings run straight away too: "turn off the Wi-Fi", "Bluetooth on", "airplane mode
 on" (every radio off), "switch to high performance mode" (or balanced, or power saving: Windows'
@@ -1648,9 +1712,12 @@ did not.
 An order he can take back may say for how long, or until when: "make the HUD red for an hour", "set
 Discord to 20 percent for half an hour", "turn on night light until six", "play jazz until it gets
 dark" (the music pauses then), "mach das HUD für eine Stunde rot". It is done now and put back by itself when the time is up: only what that order changed,
-and what Sir changed since stays. These ends are listed in "what is scheduled?"; "cancel that"
+and what Sir changed since stays. The end may also be something that happens: "mute Discord until
+the film is over", "do not disturb while I'm playing", "turn the lights off until the download is
+done", "pause the music until the timer rings", "nicht stören, solange der Film läuft". When there
+is nothing of the kind (no film plays), he says so and changes nothing. These ends are listed in "what is scheduled?"; "cancel that"
 keeps the change, "undo that" puts it back at once. Orders with a time of their own keep it
-("mute for ten minutes", the sleep timer, timers, keeping the PC awake). A restart drops the
+("mute for ten minutes", the sleep timer, timers, "keep the PC awake for two hours"). A restart drops the
 putting back and says so once.
 
 ## Phone page
@@ -1855,11 +1922,12 @@ the microphone), `tesseract` with its English and German data (reading the scree
 `pacman-contrib` and `discover` (app updates), `geoclue` (where the PC is), `xdg-utils`, `yt-dlp`
 and `ffmpeg` (the media grabber), `wl-clipboard` (the selection in Dolphin), `polkit` (`pkexec`: the rights to write a J.A.I.OS stick)
 `webkit2gtk-4.1` (the sign-in window), `at-spi2-core` (browser accessibility), `pipewire-audio` (`pw-record` for the
-party lyrics and the light that moves with the music) and `arduino-cli` for the
-[ESP32 workbench](#esp32-workbench). The NVIDIA driver's `nvidia-smi` tells him the video memory.
+party lyrics and the light that moves with the music), `gst-plugin-pipewire`, `gst-plugins-base`,
+`gst-plugins-bad` and `gst-plugin-va` (recording the screen; he offers to install them where they are
+missing) and `arduino-cli` for the [ESP32 workbench](#esp32-workbench). The NVIDIA driver's `nvidia-smi` tells him the video memory.
 
 ```
-sudo pacman -S --needed espeak-ng vulkan-icd-loader libpulse tesseract tesseract-data-eng tesseract-data-deu pacman-contrib discover geoclue xdg-utils yt-dlp ffmpeg wl-clipboard polkit webkit2gtk-4.1 at-spi2-core pipewire pipewire-audio arduino-cli
+sudo pacman -S --needed espeak-ng vulkan-icd-loader libpulse tesseract tesseract-data-eng tesseract-data-deu pacman-contrib discover geoclue xdg-utils yt-dlp ffmpeg wl-clipboard polkit webkit2gtk-4.1 at-spi2-core pipewire pipewire-audio gst-plugin-pipewire gst-plugins-base gst-plugins-bad gst-plugin-va arduino-cli
 ```
 
 Desktop settings by word and the Workshop need nothing more. The settings use `qdbus6` and
@@ -2896,6 +2964,10 @@ before it. The net under it is Google's speech embedding (Apache-2.0, 1.3 MB, as
 [openWakeWord](https://github.com/dscripka/openWakeWord)); what it listens for was taught here, with
 made-up voices.
 
+The same ear goes along with everything that is being said, every part of it once: about a
+twenty-fifth of one core while somebody speaks, nothing while it is quiet. Only where it finds his name
+does the good ear read the few seconds around it, up to five times until the order is clear.
+
 "How are my frames?" ("wie viele FPS habe ich?") counts the game's pictures for two seconds and
 tells the frame rate and the slowest hundredth. "Why is my game lagging?" ("warum ruckelt mein
 Spiel?") adds what holds it back and what helps: the card's memory (and which program holds how much
@@ -3078,7 +3150,7 @@ take the language model a few seconds.
 ## Reminders, habits and your day
 
 - **Alarms.** "Wake me at 6:30 every weekday", "set an alarm for 7 on Saturday to call Max",
-  "wake me tomorrow at quarter to 8 with playlist Morning", "weck mich jeden Werktag um halb sieben".
+  "wake me tomorrow at quarter to 8 with playlist Morning", "wake me with Highway to Hell at seven", "weck mich jeden Werktag um halb sieben".
   A time may be said in words anywhere: "half past six", "seven fifteen", "viertel vor acht".
   So may a date, a feast or your school days: "on January 3rd at 9", "on New Year's Day at 10", "on
   school days at 6:30". "Make sure I'm up by six" and "don't let me sleep past seven" set one, "I need
@@ -3119,10 +3191,21 @@ take the language model a few seconds.
 - **Your day, told.** "What's my schedule tomorrow", "am I free at four", "am I busy this weekend",
   "what do I have between one and three pm", "when is my next meeting", "when is my dentist
   appointment": from your calendar and the timetable together, in one sentence.
-- **An order for another day.** "Open Spotify tomorrow at eight", "on Friday at six play some jazz" is
-  carried out on that day and hour, also when he was started again in between. "Shut down the PC
-  tonight" lacks its hour: he asks for it instead of doing it now. "Every day at 7:30 open my calendar"
-  becomes a rule on the protocols' page.
+- **An order for another day.** "Open Spotify tomorrow at eight", "on Friday at six play some jazz",
+  "the day after tomorrow at eight, open Discord", "in two weeks at eight …" is
+  carried out on that day and hour, also when he was started again in between. The time may come first,
+  with a pause behind it ("in ten minutes, turn the music off", "until six, mute Discord") and with his
+  name there ("at eight, Jay, lock the PC"). A time said roughly is that time ("in about ten minutes",
+  "around eight", "an hour from now", "so um acht"), "a couple of minutes" are two and "a few" five
+  (hours, days and weeks: three), and "on the first of January" or "on the first Monday of the month" is a
+  date like "on January 1st": so it is for alarms, reminders and the calendar, too. "Shut down the PC
+  tonight" and "in the evening, turn the volume down" lack their hour: he asks for it instead of doing it
+  now, and at "later, turn the music off" or "in a bit" he asks when. "Every day at 7:30 open my calendar"
+  becomes a rule on the protocols' page, in whatever order you say it ("every morning play music at
+  seven", "mach jeden Abend um zehn die Musik aus", "mach abends um zehn …"; "um zehn abends" is only
+  today's); at "lock the PC every night" he asks for the hour,
+  and "every hour" he says he can't do that so often and asks whether to do it now. What a reminder, a
+  message, a note or a search says about the PC's power never touches it ("remind me to lock the PC").
 - **By the sun.** "Turn on night light at sunset", "do not disturb until sunrise", "remind me to water
   the plants when it gets dark": the next sunset or sunrise at your home, worked out on this PC.
   "How long is the day today?" tells how long the sun is up.
@@ -3131,6 +3214,19 @@ take the language model a few seconds.
   happens, once. With "whenever" or "every time" it is each time ("list my rules" shows both).
   The words may stand in any order: "at six, remind me to stretch", "tell me in ten minutes to check
   the oven", "kannst du mich um sechs an die Wäsche erinnern?".
+- **Every so often.** "Remind me every hour to drink water", "remind me every 20 minutes until six to
+  look away from the screen", "erinnere mich alle zwei Stunden ans Lüften": he says it each time, to
+  the end you name or until "cancel the water reminder". While nobody seems to be at the PC (half an
+  hour without a key or the mouse, nothing playing, nobody before the camera) he keeps quiet and goes
+  on when you are back. What comes every four hours or more, such as pills, he says all the same.
+  "Every two days at six", "every other day" and "every two weeks on Friday" work too (at nine without
+  a time), and "every month" is the first. "Starting at six" or "ab sechs" is when it begins, "every
+  hour at half past" the minute. A day beside it bounds it: "every hour tomorrow morning", "tomorrow
+  from nine to five", "every 20 minutes this evening" (a whole day is nine until ten at night). "Make
+  the water reminder every two hours" changes it, and "a daily reminder at six" is one, too. An end
+  only you can see, "until he answers", is none to him: he goes on until you stop him, and says so.
+- **The time itself.** "Tell me the time every hour", "sag mir jede halbe Stunde die Uhrzeit": he says
+  it on the hour and the half hour, until "stop telling me the time".
 - **Reminders and timers.** "Remind me at 3" is the next 3 o'clock by day: this afternoon, or
   tomorrow's; the night only if you say so ("at 3 am", "tonight at 1"). A day without a time is at
   nine ("tomorrow", "the day after tomorrow", "next week on Friday", "this weekend"), "in the

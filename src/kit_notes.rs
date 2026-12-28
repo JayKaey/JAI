@@ -889,7 +889,7 @@ fn pc_event(s: &str, whole: bool) -> Option<(When, String)> {
     let words: Vec<&str> = s.split_whitespace().collect();
     let who = *words.first()?;
     let pc = words.get(1).is_some_and(|w| matches!(*w, "pc" | "computer" | "laptop" | "rechner"));
-    let me = matches!(who, "i" | "ich");
+    let me = matches!(who, "i" | "im" | "ich");
     // (A program's own name is the app rule's: "discord starts".)
     if (!pc && !me && known_app(who)) || !who.chars().all(char::is_alphanumeric) {
         return None;
@@ -911,7 +911,13 @@ fn pc_event(s: &str, whole: bool) -> Option<(When, String)> {
     let (what, order) = match rest {
         [is, "online", after @ ..] if !me && matches!(*is, "comes" | "goes" | "is" | "kommt" | "ist") => (PcEvent::Online, after.join(" ")),
         [is, "offline", after @ ..] if !me && matches!(*is, "goes" | "is" | "geht" | "ist") => (PcEvent::Offline, after.join(" ")),
-        [start, "a", "game", after @ ..] if matches!(*start, "starts" | "start") => (PcEvent::Plays(String::new()), after.join(" ")),
+        [start, "a", "game", after @ ..] if matches!(*start, "starts" | "start" | "plays" | "play" | "playing") => (PcEvent::Plays(String::new()), after.join(" ")),
+        ["play"] if who == "i" => (PcEvent::Plays(String::new()), String::new()),
+        // ("When I'm playing …")
+        ["gaming" | "playing", after @ ..] if who == "im" => {
+            let (game, order) = named(after, false)?;
+            (PcEvent::Plays(game), order)
+        }
         [start, "gaming" | "playing", after @ ..] if matches!(*start, "starts" | "start" | "is" | "am") => {
             let (game, order) = named(after, false)?;
             (PcEvent::Plays(game), order)
@@ -920,6 +926,8 @@ fn pc_event(s: &str, whole: bool) -> Option<(When, String)> {
             let (game, order) = named(after, false)?;
             (PcEvent::Stops(game), order)
         }
+        // ("When I play, turn on do not disturb": whatever he plays.)
+        [play, verb, after @ ..] if matches!(*play, "plays" | "play") && !whole && crate::ears::COMMAND_VERBS.contains(verb) && !known_app(verb) => (PcEvent::Plays(String::new()), format!("{verb} {}", after.join(" "))),
         [play, after @ ..] if !after.is_empty() && matches!(*play, "plays" | "play" | "spielt" | "spiele") => {
             let (game, order) = named(after, true)?;
             (PcEvent::Plays(game), order)
@@ -942,8 +950,12 @@ fn pc_event(s: &str, whole: bool) -> Option<(When, String)> {
 /// A protocol's WHEN line ("Minecraft starts", "every day at 7:30", "Max comes online", "I start
 /// a game"): the rules' grammar, without an order.
 pub fn when_of(line: &str) -> Option<When> {
-    let said = crate::ear::words(line).join(" ");
+    // ("When you see me leave": when I leave.)
+    let said = crate::ear::words(line).join(" ").replace("you see me ", "i ").replace("you see that i ", "i ");
     let s = RULE_WHEN.captures(&said).and_then(|c| c.get(1)).map_or(said.as_str(), |m| m.as_str());
+    // ("… when I start a game from now on": a rule is that anyhow.)
+    static ANYHOW: LazyLock<Regex> = LazyLock::new(|| re(r"(?: (?:from now on|again|too|as well|always|ab jetzt|ab sofort|von jetzt an|wieder|auch|immer))+$"));
+    let s = ANYHOW.find(s).map_or(s, |tail| &s[..tail.start()]);
     if let Some((event, rest)) = crate::room_camera::Event::said(s) {
         return rest.is_empty().then_some(When::Sees(event));
     }
@@ -954,7 +966,14 @@ pub fn when_of(line: &str) -> Option<When> {
         return Some(when);
     }
     // (The rules' grammar wants an order after it: one is lent.)
-    parse_rule(&format!("{s} then x")).or_else(|| parse_rule(&format!("when {s} then x"))).map(|(when, _)| when)
+    // (And nothing but it may be left: "Discord starts a call", "I close Discord and Steam" are other moments.)
+    let read = parse_rule(&format!("{s} then x")).or_else(|| parse_rule(&format!("when {s} then x"))).filter(|(_, order)| order.trim_start_matches("then ") == "x").map(|(when, _)| when);
+    // ("I start Lampfall Racer": a name he does not know, to its end.)
+    let named = |c: &regex::Captures| {
+        let words: Vec<&str> = c["rest"].split(' ').collect();
+        (2..=4).contains(&words.len()) && !words.iter().any(|w| matches!(*w, "the" | "my" | "a" | "and" | "und" | "or" | "oder" | "die" | "der" | "das" | "den"))
+    };
+    read.or_else(|| RULE_I.captures(s).filter(named).map(|c| if c.name("starts").is_some() { When::Starts(c["rest"].into()) } else { When::Closes(c["rest"].into()) }))
 }
 
 static RULE_LIST: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:list|show)\s+(?:me\s+)?(?:my\s+|the\s+|all\s+)?rules$|^what\s+rules\s+(?:do\s+(?:i|you)\s+have|are\s+there)$|^(?:zeig\s+(?:mir\s+)?)?meine\s+regeln$"));
@@ -965,21 +984,34 @@ static POSTURE: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:(?P<off>stop|dont|don t|do not|hör auf)\s+)?(?:(?:watch|watching|track|tracking|mind|minding|monitor|monitoring|keep\s+an\s+eye\s+on|keeping\s+an\s+eye\s+on|pay\s+attention\s+to|paying\s+attention\s+to|look\s+after|looking\s+after)\s+(?:my\s+posture|how\s+i\s+sit)|(?:remind|reminding|tell|telling)\s+me\s+(?:to\s+sit\s+(?:up\s+)?(?:straight|upright)(?:ly)?(?:\s+when(?:ever)?\s+i(?:\s+a)?m?\s+slouch(?:ing)?)?|(?:when|if|that)\s+i(?:\s+a)?m?\s+slouch(?:ing)?)|(?:achte|pass)\s+auf\s+meine\s+haltung(?:\s+auf)?|(?:auf\s+)?meine\s+haltung\s+zu\s+achten|erinner(?:e)?\s+mich\s+(?:daran\s+)?(?:gerade|aufrecht)\s+zu\s+sitzen(?:\s+wenn\s+ich\s+krumm\s+sitze)?)(?:\s+(?:please|for\s+me|from\s+now\s+on|any\s*more|today|bitte|ab\s+jetzt))*$")
 });
 static RULE_WHEN: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:whenever|every\s+time|each\s+time|when|as\s+soon\s+as|immer\s+wenn|jedes\s+(?:mal\s+)?wenn|sobald|wenn)\s+(.+)$"));
+/// What he plays that is no game of the PC's.
+static NO_GAME: LazyLock<Regex> = LazyLock::new(|| {
+    re(concat!(
+        r"^(?:(?:an?|the|my|some|any|die|das|den|meine?|ein|eine|etwas) )?(?:music|musik|songs?|lied|lieder|videos?|films?|filme|movies?|playlists?|albums?|(?:a )?tricks?|sports?|cards|karten|catch|outside|draußen",
+        r"|piano|guitar|drums|violin|bass|keyboard|ukulele|flute|trumpet|cello|sax(?:ophone)?|gitarre|klavier|schlagzeug|geige|flöte|trompete|football|soccer|basketball|volleyball|tennis|golf|fußball|handball)\b"
+    ))
+});
 static RULE_IF: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:if|falls)\s+(.+)$"));
 static RULE_SUBJECT: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?P<app>.+?)\s+(?:(?P<starts>starts|opens|launches|is\s+started|is\s+opened|comes\s+up|is\s+running|startet|aufgeht|geöffnet\s+wird|läuft)|(?P<closes>closes|quits|exits|ends|is\s+closed|shuts\s+down|zugeht|geschlossen\s+wird|beendet\s+wird))\s+(?:then\s+|dann\s+)?(?P<order>.+)$")
+    re(r"^(?P<app>.+?)\s+(?:(?P<starts>(?:starts|opens)\s+up|starts|opens|launches|(?:has|is|has\s+been)\s+(?:started|opened)|is\s+open|comes\s+up|is\s+running|startet|aufgeht|(?:geöffnet|gestartet)\s+(?:wird|ist|wurde)|offen\s+ist|läuft)|(?P<closes>closes|quits|exits|ends|(?:is|has|has\s+been)\s+closed|shuts\s+down|zugeht|(?:geschlossen|beendet)\s+(?:wird|ist|wurde)))\s+(?:then\s+|dann\s+)?(?P<order>.+)$")
 });
-static RULE_I: LazyLock<Regex> = LazyLock::new(|| re(r"^i\s+(?:(?P<starts>start|open|launch|run)|(?P<closes>close|quit|exit|leave))\s+(?P<rest>.+)$"));
+static RULE_I: LazyLock<Regex> = LazyLock::new(|| re(r"^i\s+(?:(?P<starts>start|open|launch|run)|(?P<closes>close|quit|exit|leave|shut))(?:\s+(?:up|down))?\s+(?P<rest>.+)$"));
 /// "Every day at 7:30 open my calendar", "play music every Friday evening at 8", "jeden Werktag um
 /// 7 …": the days, the time and the order, which may stand first.
-static RULE_DAILY: LazyLock<[Regex; 3]> = LazyLock::new(|| {
+static RULE_DAILY: LazyLock<[Regex; 6]> = LazyLock::new(|| {
     const DAY: &str = r"(?:mon|tues|wednes|thurs|fri|satur|sun)days?|(?:mon|diens|donners|frei|sams|sonn)tags?|mittwochs?";
-    let days = format!(r"(?P<days>(?:every|each|jeden|jede)\s+(?:single\s+)?(?:day|week\s?day|work\s?day|week\s?end|school\s?day|tag|werktag|wochentag|schultag|wochenende|{DAY})(?:(?:\s+(?:and|und))?(?:\s+(?:every|jeden))?\s+(?:{DAY}))*|(?:every|each|jeden|jede)\s+(?P<part_of_all>morning|afternoon|evening|night|morgen|nachmittag|abend|nacht)|daily|täglich|werktags|(?:on\s+)?(?:week\s?days|week\s?ends|school\s?days)|on\s+(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days)(?:(?:\s+and)?\s+(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days))*|(?:montags|dienstags|mittwochs|donnerstags|freitags|samstags|sonntags))(?:\s+(?P<part>morning|afternoon|evening|night|morgen|nachmittag|abend))?");
+    let days = format!(r"(?P<days>(?:every|each|jeden|jede)\s+(?:single\s+)?(?:day|week\s?day|work\s?day|week\s?end|school\s?day|tag|werktag|wochentag|schultag|wochenende|{DAY})(?:(?:\s+(?:and|und))?(?:\s+(?:every|jeden))?\s+(?:{DAY}))*|(?:every|each|jeden|jede)\s+(?:single\s+)?(?P<part_of_all>morning|afternoon|evening|night|morgen|vormittag|nachmittag|abend|nacht)|daily|täglich|werktags|(?:(?:on|at)\s+)?(?:week\s?days|week\s?ends|school\s?days)|on\s+(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days)(?:(?:\s+and)?\s+(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days))*|(?:montags|dienstags|mittwochs|donnerstags|freitags|samstags|sonntags))(?:\s+(?P<part>morning|afternoon|evening|night|morgen|nachmittag|abend))?");
     const TIME: &str = r"(?:at|um)\s+(?P<h>\d{1,2})(?:\s*[:.]?\s*(?P<m>\d{2}))?\s*(?P<half>am|pm|a\.m\.?|p\.m\.?)?(?:\s+(?:uhr|oclock))?";
+    // ("Fahr den PC jeden Abend um elf herunter", "every morning play music at seven".)
+    const OFF: &str = r"(?:\s+(?P<off>herunter|hinunter|runter|aus|an|auf|ab|zu|ein|leiser|lauter))?";
     [
         re(&format!(r"^{days}\s+{TIME}\s+(?:then\s+|dann\s+)?(?P<order>.+)$")),
-        re(&format!(r"^(?P<order>.+?)\s+{days}\s+{TIME}$")),
-        re(&format!(r"^(?P<order>.+?)\s+{TIME}\s+{days}$")),
+        re(&format!(r"^{TIME}\s+{days}\s+(?:then\s+|dann\s+)?(?P<order>.+)$")),
+        re(&format!(r"^(?P<order>.+?)\s+{days}\s+{TIME}{OFF}$")),
+        re(&format!(r"^(?P<order>.+?)\s+{TIME}\s+{days}{OFF}$")),
+        re(&format!(r"^{days}\s+(?P<order>.+?)\s+{TIME}{OFF}$")),
+        // ("Mach jeden Abend um zehn die Musik aus".)
+        re(&format!(r"^(?P<verb>[a-zäöüß]+)\s+{days}\s+{TIME}\s+(?P<order>.+)$")),
     ]
 });
 
@@ -992,11 +1024,16 @@ pub fn comes_again(text: &str) -> bool {
 fn daily(s: &str) -> Option<(When, String)> {
     // ("At half past seven", "um acht": in figures.)
     let s = crate::listening_lock::hours_in_figures(s);
-    let (leads, c) = RULE_DAILY.iter().enumerate().find_map(|(at, rule)| Some((at == 0, rule.captures(&s)?)))?;
-    let (order, said) = (c["order"].trim(), c["days"].to_string());
+    let (leads, c) = RULE_DAILY.iter().enumerate().find_map(|(at, rule)| Some((at < 2, rule.captures(&s)?)))?;
+    let part = |name: &str| c.name(name).map_or("", |part| part.as_str());
+    let (order, said) = (format!("{} {} {}", part("verb"), part("order").trim(), part("off")), c["days"].to_string());
+    let order = order.trim();
     // (An order that stands first has to begin like one; alarms and reminders repeat by themselves.)
     let first = order.split(' ').next().unwrap_or("");
-    if !leads && (!crate::ears::COMMAND_VERBS.contains(&first) || first.starts_with("remind") || first.starts_with("erinner") || ["alarm", "wecker", "reminder", "erinnerung"].iter().any(|own| order.contains(own))) {
+    // ("Every day at eight I open Discord" tells something, "… I want you to open it" does not.)
+    let told = crate::wake::TOLD.contains(&first) && !order.split(' ').nth(1).is_some_and(|second| ["want", "wanna", "need", "would", "like", "möchte", "will"].contains(&second));
+    let ordered = || crate::ears::COMMAND_VERBS.contains(&first) || !crate::ears::QUESTION_WORDS.contains(&first) && crate::later::carries_out(order);
+    if told || !leads && (!ordered() || ["remind", "erinner", "wake", "weck"].iter().any(|own| first.starts_with(own)) || ["alarm", "wecker", "reminder", "erinnerung"].iter().any(|own| order.contains(own))) {
         return None;
     }
     // ("Add gym to my calendar every Monday at six" is an entry, no order of that hour.)
@@ -1004,7 +1041,9 @@ fn daily(s: &str) -> Option<(When, String)> {
         return None;
     }
     let part = c.name("part_of_all").or(c.name("part")).map_or("", |part| part.as_str());
-    let days = if c.name("part_of_all").is_some() || said.ends_with(" day") || said.ends_with(" tag") { 127 } else { crate::reminders::days_mask(&said.replace("school day", "weekday").replace("schultag", "werktag").replace("single ", "").replace("week day", "weekday").replace("week end", "weekend").replace("work day", "workday"))? };
+    // (Every school day is not every day.)
+    let said = said.trim_start_matches("at ").replace("school day", "weekday").replace("schoolday", "weekday").replace("schultag", "werktag").replace("single ", "").replace("week day", "weekday").replace("week end", "weekend").replace("work day", "workday");
+    let days = if c.name("part_of_all").is_some() || said.ends_with(" day") || said.ends_with(" tag") { 127 } else { crate::reminders::days_mask(&said)? };
     let (mut h, m): (u32, u32) = (c["h"].parse().ok()?, c.name("m").map_or(Some(0), |m| m.as_str().parse().ok())?);
     let half = c.name("half").map_or("", |half| &half.as_str()[..1]);
     match (half, part) {
@@ -1061,25 +1100,90 @@ fn names(who: &str) -> String {
 /// Whether `name` is exactly what a program J.A.I. knows of is called (a built-in one by its
 /// name or one of its other names, or an installed one).
 pub(crate) fn known_app(name: &str) -> bool {
-    crate::apps::find_spec(name).is_some_and(|spec| spec.id == name || spec.display.eq_ignore_ascii_case(name) || spec.aliases.contains(&name)) || crate::appindex::is_known(name)
+    // (Two games whose program is called otherwise: `vram_guard::game_title`.)
+    matches!(name, "minecraft" | "roblox") || crate::apps::find_spec(name).is_some_and(|spec| spec.id == name || spec.display.eq_ignore_ascii_case(name) || spec.aliases.contains(&name)) || crate::appindex::is_known(name)
+}
+
+/// Whether `app` stands in his words as a name, though no program here is called so: "when I start
+/// Terraria", but not "when I start cooking", "when I close the door".
+fn by_its_name(text: &str, app: &str) -> bool {
+    const DONE: &[&str] = &["start", "open", "launch", "run", "close", "quit", "exit", "up", "down", "ich"];
+    const NO_NAME: &[&str] = &[
+        "to", "an", "all", "another", "new", "ein", "eine", "einen", "mein", "meine", "meinen", "it", "them", "this", "that", "some", "something", "anything", "everything", "again", "over", "out", "late", "early", "work", "school", "homework", "dinner", "lunch", "breakfast", "class", "practice", "presents", "gifts", "doors", "windows",
+        "tabs", "files", "mails", "emails", "pictures", "photos", "es", "sie", "ihn", "etwas", "alles", "arbeit", "schule", "hausaufgaben", "kochen", "essen", "fenster", "türen", "geschenke", "licht", "dateien", "bilder", "fotos",
+    ];
+    let said: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
+    let first = app.split(' ').next().unwrap_or_default();
+    let Some(at) = said.iter().position(|word| word.to_lowercase() == first).filter(|at| *at > 0) else { return false };
+    // ("Discord at night" is Discord.)
+    let words: Vec<&str> = app.split(' ').collect();
+    if (1..words.len()).any(|n| ["at", "in", "on", "after", "before", "with", "um", "am", "im", "nach", "vor", "mit"].contains(&words[n]) && known_app(&words[..n].join(" "))) {
+        return false;
+    }
+    // (In German every thing has a capital.)
+    let name = said[at].starts_with(|c: char| c.is_uppercase() || c.is_numeric()) && !crate::brain::looks_german(text);
+    DONE.contains(&said[at - 1].to_lowercase().as_str()) && (name || !(app.split(' ').any(|word| NO_NAME.contains(&word)) || first.ends_with("ing") || NO_GAME.is_match(app)))
+}
+
+/// "Wenn ich Steam öffne", "sobald ich ein Spiel starte", "immer wenn ich spiele", as the rules have it:
+/// "when i open steam", "whenever i start a game".
+fn done_by_me(s: &str) -> std::borrow::Cow<'_, str> {
+    static ICH: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"\b(?:(?P<each>(?:immer|jedes)(?: mal)? wenn)|wenn|sobald|falls) ich (?:(?P<playing>spiele|zocke)|(?:(?P<game>(?:ein|das|mein) spiel)|(?P<app>.+?)) ",
+            r"(?:(?P<on>öffne|starte|aufmache|anmache)|(?P<plays>spiele|zocke)|schließe|schliesse|beende|zumache|ausmache))\b"
+        ))
+    });
+    // ("When I play games", "when I'm playing online with friends": whatever he plays.)
+    static ANY: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"\bi(?P<am>m| am)? (?:start(?:ing)? )?(?:play(?:ing)?|gaming) (?:(?:(?:any|some|a|my|video|computer|pc|online) ){0,3}games?|(?:something |games? )?(?:online|alone|solo|with (?:my |a |some )?(?:friends?|buddies|others|someone|people)))(?: online)?(?: with (?:my |a |some )?(?:friends?|buddies|others|someone|people))?\b")
+    });
+    static WHATEVER: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:irgendein|irgend ein|online|video|computer)? ?spiele?|etwas|was|irgendwas|online|alleine?|(?:online )?mit (?:meinen? )?(?:freund(?:en)?|kumpels?|anderen|jemandem))$"));
+    let s = ANY.replace(s, "i start a game");
+    ICH.replace(&s, |c: &regex::Captures| {
+        let done = match c.name("app").map(|app| app.as_str()) {
+            Some(app) if c.name("plays").is_some() && WHATEVER.is_match(app) => "start a game".to_string(),
+            Some(app) if c.name("plays").is_some() => format!("play {app}"),
+            Some(app) => format!("{} {app}", if c.name("on").is_some() { "open" } else { "close" }),
+            None if c.name("playing").or(c.name("on")).or(c.name("plays")).is_some() => "start a game".to_string(),
+            None => "stop gaming".to_string(),
+        };
+        format!("{} i {done}", if c.name("each").is_some() { "whenever" } else { "when" })
+    }).into_owned().into()
+}
+
+/// "Play jazz when I open Steam", "spiel Jazz, wenn ich Steam öffne": the rule with its music in
+/// front, for a program he knows. (Songs have such names, too: "Wake Me Up When September Ends".)
+fn play_first(s: &str) -> Option<(When, String)> {
+    static PLAY: LazyLock<Regex> = LazyLock::new(|| re(r"^(?P<order>(?:play|put on|spiele?) .+) (?P<when>(?:whenever|every ?time|each time|any ?time|when|as soon as|if|once) (?:i|the|a|any|my) .+)$"));
+    let c = PLAY.captures(s)?;
+    let (when, order) = parse_rule(&format!("{} {}", &c["when"], &c["order"]))?;
+    let known = match &when {
+        When::Starts(app) | When::Closes(app) => known_app(app),
+        When::Pc(..) => true,
+        _ => false,
+    };
+    (known && order == c["order"]).then_some((when, order))
 }
 
 /// "I start <app> <order>" has no comma once it is normalised: the app is the longest run of
-/// words that names a program he knows (one word when none does).
+/// words that names a program he knows.
 fn split_app(rest: &str) -> Option<(String, String)> {
     let words: Vec<&str> = rest.split_whitespace().filter(|w| !matches!(*w, "then" | "dann")).collect();
     let words: Vec<&str> = if matches!(words.first(), Some(&("the" | "my" | "a"))) { words[1..].to_vec() } else { words };
     if words.len() < 2 {
         return None;
     }
-    let take = (1..=words.len().saturating_sub(1).min(3)).rev().find(|n| known_app(&words[..*n].join(" "))).unwrap_or(1);
+    let known = (1..=words.len().saturating_sub(1).min(3)).rev().find(|n| known_app(&words[..*n].join(" ")));
+    // (A name he does not know ends where an order begins: "lampfall racer open discord".)
+    let take = known.or_else(|| (1..words.len().min(5)).find(|n| crate::ears::COMMAND_VERBS.contains(&words[*n]))).unwrap_or(1);
     Some((words[..take].join(" "), words[take..].join(" ")))
 }
 
 /// "Remind me to take my keys" as the order of something that waits (a rule, a planned order, a
 /// protocol's step): what he says once its moment has come. None where it names a time itself.
 pub(crate) fn reminded(order: &str) -> Option<String> {
-    static REMIND: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:please |bitte )?(?:remind me|erinnere? mich)(?: please| bitte)?,? (?:to|that|about|of|an|ans|daran),? (?P<what>.+?)[.!\s]*$"));
+    static REMIND: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:please |bitte )?(?:(?:remind me|erinnere? mich)(?: please| bitte)?,? (?:to|that|about|of|an|ans|daran),?|tell me to) (?P<what>.+?)[.!\s]*$"));
     let c = REMIND.captures(order.trim())?;
     crate::reminders::parse_when(&c["what"], chrono::Local::now()).is_none().then(|| format!("You asked me to remind you: {}, Sir.", to_him(&c["what"])))
 }
@@ -1101,8 +1205,85 @@ fn had_its_moment(fits: impl Fn(&When) -> bool, then: &str) {
     }
 }
 
+/// "The next time I open Minecraft, play jazz" ("wait until I'm back, then …"): the same as a rule for
+/// each time. ("Open Spotify, the next time close Spotify" is a protocol's.)
+fn next_time(s: &str) -> Option<String> {
+    static NEXT: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:(?P<de>(?:das )?nächstes? wenn) |(?P<ich>wenn ich das nächste) |(?:the )?next time (?:that |when )?)(?P<rest>.+)$"));
+    let c = NEXT.captures(s).filter(|c| c["rest"].split(' ').next().is_none_or(|first| !crate::ears::COMMAND_VERBS.contains(&first)))?;
+    let when = if c.name("de").is_some() { "wenn" } else if c.name("ich").is_some() { "wenn ich" } else { "when" };
+    let front = s[..c.get(0)?.start()].trim_end();
+    // ("Remind me the next time I open Steam to …" stays as it is; another order in front goes behind.)
+    let (before, behind) = if ["remind me", "erinnere mich", "erinner mich"].contains(&front) { (front, "") } else { ("", front) };
+    Some(format!("{before} {when} {} {behind}", &c["rest"]).trim().to_string())
+}
+
+/// An order and the moment it is for, wherever that stands ("lock the PC when I close Discord", "when I
+/// start a game, turn on do not disturb"): its rule, where he knows both. Asked before every router that
+/// would carry the order out at once.
+pub(crate) fn tied(text: &str) -> Option<Value> {
+    const LEAD: &str = r"(?:whenever|(?:every|each|any) ?time|(?:the )?next time(?: that| when)?|when|as soon as|if|(?:(?:immer|jedes(?: mal)?|(?:das )?nächstes?(?: mal)?),? )?wenn|sobald|falls)";
+    static BEHIND: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^(?:(?P<order>.+?) )?(?P<lead>{LEAD}) (?P<moment>.+)$")));
+    static FRONT: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)^(?:(?:(?:hey |ok |okay )?(?:jai|jay)|please|bitte)[\s,]+)*(?P<lead>{LEAD}) (?P<moment>[^,]+),\s*(?:then |dann )?(?P<order>.+)$")));
+    static MAKES: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:rules?|protocols?|routines?|automations?|regeln?|protokolle?)\b"));
+
+    if text.len() > 240 || crate::intents::only_asks(text) || crate::later::a_setting(text) {
+        return None;
+    }
+    let s = crate::intents::normalize_phrase(text);
+    let behind = BEHIND.captures(&s)?;
+    // ("When I give a thumbs up, play my playlist" is a gesture, "pause my video when I leave" the camera's own.)
+    if crate::room_camera::command(&s).is_some() {
+        return None;
+    }
+    let plain = |words: &str| crate::intents::normalize_phrase(words);
+    // The two parts where a comma or the word for "when" stands between them; else what the rules read.
+    let parted = FRONT.captures(text.trim()).map(|c| (plain(&c["lead"]), plain(&c["moment"]), plain(&c["order"])));
+    let leads = parted.is_some();
+    let parted = parted.or_else(|| Some((behind["lead"].to_string(), behind["moment"].to_string(), behind.name("order")?.as_str().to_string())));
+    let sure = |rule: &Value, parted: bool| {
+        let order = rule["then"].as_str().unwrap_or("");
+        let known = match When::of(&rule["when"]) {
+            Some(When::Starts(app) | When::Closes(app)) => known_app(&app) || parted && by_its_name(text, &app),
+            Some(When::Pc(_, PcEvent::Plays(game) | PcEvent::Stops(game))) => game.is_empty() || known_app(&game) || parted && !NO_GAME.is_match(&game),
+            Some(When::Pc(who, _)) => !NO_PROGRAM.is_match(&who),
+            Some(When::At(..) | When::On(..)) | None => false,
+            Some(_) => true,
+        };
+        known && !is_tell_me(order) && !is_read_out(order) && reminded(order).is_none() && !MAKES.is_match(order) && crate::later::carries_out(order)
+    };
+    // ("If Discord is open, …", "wenn Discord offen ist, schließ es": how things stand now.)
+    let now = |(lead, moment, order): &(String, String, String)| (["if", "falls"].contains(&lead.as_str()) || lead == "wenn" && crate::toggles::of_itself(order)) && crate::conditions::conditions(moment).is_some();
+    if parted.as_ref().is_some_and(now) {
+        return None;
+    }
+    let rule = parted.and_then(|(lead, moment, order)| {
+        // ("Google why my PC gets slow when I open Steam": its words.)
+        if !leads && crate::later::ends_in_its_text(&order) {
+            return None;
+        }
+        let next = lead.contains("next") || lead.contains("nächste") || moment.contains("das nächste ");
+        let german = ["wenn", "sobald", "falls"].iter().any(|word| lead.ends_with(word));
+        let when = when_of(&done_by_me(&format!("{} {}", if german { "wenn" } else { "when" }, moment.replace("das nächste ", ""))))?;
+        let mut rule = json!({"action": "add", "when": when.to_json(), "then": order});
+        if next {
+            rule["once"] = true.into();
+        }
+        sure(&rule, true).then_some(rule)
+    });
+    rule.or_else(|| rule_command(&s).filter(|rule| sure(rule, false) && (leads || !crate::later::ends_in_its_text(rule["then"].as_str().unwrap_or("")))))
+}
+
+/// No program and no PC is called that ("stop the music when it's over", "close Discord when you're done").
+static NO_PROGRAM: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:its?|you|youre|your|hes?|shes?|they|theyre|we|i|im|ive|some(?:one|body|thing)|any(?:one|body|thing)|no(?:body|thing)|every(?:one|body|thing)|theres?|this|thats?|es|er|sie|du|wir|ich|jemand|niemand|etwas|alles)\b")
+});
+
 /// The rule in a sentence: when it fires and what is then to be done.
 pub fn parse_rule(s: &str) -> Option<(When, String)> {
+    if let Some(turned) = next_time(s) {
+        return parse_rule(&turned);
+    }
+    let s = &*done_by_me(s);
     if let Some(found) = daily(s) {
         return Some(found);
     }
@@ -1131,7 +1312,7 @@ pub fn parse_rule(s: &str) -> Option<(When, String)> {
     // "Remind me to eat when I open Steam", "remind me when I open Steam to eat".
     static REMINDED: LazyLock<[Regex; 2]> = LazyLock::new(|| {
         const WHEN: &str = "(?P<when>(?:whenever|every time|each time|when|as soon as|if|immer wenn|jedes (?:mal )?wenn|wenn|sobald) .+";
-        [re(&format!("^(?P<ask>remind me|erinnere? mich) (?P<what>.+) {WHEN})$")), re(&format!("^(?P<ask>remind me|erinnere? mich) {WHEN}?) (?P<what>(?:to|that|about|of|an|ans|daran) .+)$"))]
+        [re(&format!("^(?P<ask>remind me|tell me|erinnere? mich) (?P<what>.+) {WHEN})$")), re(&format!("^(?P<ask>remind me|tell me|erinnere? mich) {WHEN}?) (?P<what>(?:to|that|about|of|an|ans|daran) .+)$"))]
     });
     let parted = REMINDED.iter().filter_map(|way| way.captures(s)).map(|c| (c["when"].to_string(), format!("{} {}", &c["ask"], &c["what"])));
     if let Some((event, order)) = parted.into_iter().find(|(_, order)| reminded(order).is_some()) {
@@ -1140,12 +1321,21 @@ pub fn parse_rule(s: &str) -> Option<(When, String)> {
         let strange = matches!(&when, When::Starts(app) | When::Closes(app) if !known_app(app));
         return (!strange).then_some((when, order));
     }
+    if let Some(found) = play_first(s) {
+        return Some(found);
+    }
     // A sound (said with "if" too: "if I clap twice, turn on the lights").
     if let Some((sound, order)) = RULE_WHEN.captures(s).or_else(|| RULE_IF.captures(s)).and_then(|c| crate::sound_sense::said(c.get(1)?.as_str())) {
         return Some((When::Hears(sound), order));
     }
-    let as_it_is = [" is running", " läuft"].iter().any(|now| s.contains(now));
+    let as_it_is = [" is running", " is open", " läuft", " offen ist"].iter().any(|now| s.contains(now));
     let rest = RULE_WHEN.captures(s).or_else(|| RULE_IF.captures(s).filter(|_| !as_it_is))?.get(1)?.as_str();
+    // ("When the game starts, turn the lights off": whichever he plays.)
+    static A_GAME: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:the|a|any|my|das|ein|mein) (?:game|spiel) (?:(?P<on>starts|opens|launches|begins|is (?:started|running)|startet|läuft|beginnt)|closes|ends|quits|is (?:over|closed)|endet|zugeht)\b")
+    });
+    let of_a_game = A_GAME.replace(rest, |c: &regex::Captures| if c.name("on").is_some() { "i start a game" } else { "i stop gaming" });
+    let rest = of_a_game.as_ref();
     if let Some(found) = pc_event(rest, false) {
         return Some(found);
     }
@@ -1191,14 +1381,19 @@ pub fn rule_command(s: &str) -> Option<Value> {
     if RULE_INSIST.is_match(s) {
         return Some(json!({"action": "insist"}));
     }
-    let (when, order) = parse_rule(s)?;
+    let nothing_of_his = |when: &When| match when {
+        When::Starts(app) | When::Closes(app) => NO_PROGRAM.is_match(app) && !known_app(app),
+        When::Pc(_, PcEvent::Plays(game) | PcEvent::Stops(game)) => NO_GAME.is_match(game),
+        _ => false,
+    };
+    let (when, order) = parse_rule(s).filter(|(when, _)| !nothing_of_his(when))?;
     // ("Tell me to sit up straight when I slouch".)
     let order = if POSTURE.is_match(&order) { "tell me".to_string() } else { order };
     // (Only what he can carry out is a rule: "when Discord closes I feel lonely" is talk.)
     (!order.is_empty() && (is_tell_me(&order) || is_read_out(&order) || crate::ear::is_order(&order) || crate::light_talk::said_aloud(&order).is_some() || crate::system_power::power_request(&order).is_some())).then(|| {
         let mut rule = json!({"action": "add", "when": when.to_json(), "then": order});
         // ("When I leave, remind me to take my keys": the next time, not each time.)
-        if reminded(&order).is_some() && !each_time(s) {
+        if next_time(s).is_some() || reminded(&order).is_some() && !each_time(s) {
             rule["once"] = json!(true);
         }
         rule
@@ -1330,7 +1525,7 @@ fn is_app(app: &str, process: &str) -> bool {
     // (The program itself or a build of it, "discordptb", "codeinsiders": not a helper whose
     // name merely begins the same, "steamwebhelper".)
     const BUILDS: &[&str] = &["ptb", "canary", "beta", "dev", "development", "nightly", "insiders", "preview", "x64", "64", "32", "portable"];
-    compact.len() >= 3 && (running == compact || running.strip_prefix(compact.as_str()).is_some_and(|rest| BUILDS.contains(&rest)) || (named == "minecraft" && running == "javaw"))
+    compact.len() >= 3 && (running == compact || running.strip_prefix(compact.as_str()).is_some_and(|rest| BUILDS.contains(&rest)))
 }
 
 /// "Tell me", "let me know", "sag mir Bescheid": the order of a rule or a protocol's step that
@@ -1435,8 +1630,11 @@ pub async fn wrote(tools: &crate::tools::ToolContext, m: &crate::whatsapp_client
             StarkEvent::Alert(line)
         });
     }
-    for then in orders.into_iter().filter(|o| !says(o)) {
+    for then in orders {
         had_its_moment(from, &then);
+        if says(&then) {
+            continue;
+        }
         crate::hud_notify::record(&format!("Rule: a message from {} → {then}", m.sender), false);
         let _ = tools.stark.events.send(StarkEvent::RunMacro { name: format!("rule (a message from {})", m.sender), steps: vec![then], quiet: false });
     }
@@ -1820,7 +2018,19 @@ mod tests {
         // In a rule the order follows.
         assert_eq!(parse_rule("whenever max comes online play my playlist"), Some((pc("max", PcEvent::Online), "play my playlist".into())));
         assert_eq!(parse_rule("whenever max starts a game then mute the music"), Some((pc("max", PcEvent::Plays(String::new())), "mute the music".into())));
-        assert_eq!(parse_rule("when i start a game open discord"), Some((pc("i", PcEvent::Plays(String::new())), "open discord".into())));
+        for said in ["when i start a game open discord", "when the game starts open discord", "whenever a game starts open discord", "wenn das spiel startet open discord"] {
+            assert_eq!(parse_rule(said), Some((pc("i", PcEvent::Plays(String::new())), "open discord".into())), "{said}");
+        }
+        assert_eq!(parse_rule("whenever a game closes open discord"), Some((pc("i", PcEvent::Stops(String::new())), "open discord".into())));
+        // The music in front, for a program he knows; a song's own "when" is none.
+        for said in ["play my gym playlist when i open steam", "play my gym playlist every time i start steam"] {
+            assert_eq!(parse_rule(said), Some((When::Starts("steam".into()), "play my gym playlist".into())), "{said}");
+        }
+        assert_eq!(parse_rule("spiel jazz wenn ich steam schließe"), Some((When::Closes("steam".into()), "spiel jazz".into())));
+        assert_eq!(parse_rule("play something loud when the game starts"), Some((pc("i", PcEvent::Plays(String::new())), "play something loud".into())));
+        for song in ["play wake me up when september ends", "play when i come around", "play only when i sleep", "play what if i start over"] {
+            assert_eq!(parse_rule(song), None, "{song}");
+        }
         assert_eq!(parse_rule("when i open spotify set the volume to 30"), Some((When::Starts("spotify".into()), "set the volume to 30".into())), "his own program stays the app rule");
         // Fired by what the PC did: its name as said ("maxs": Max's), any game or the one named.
         let heard = [("max".to_string(), PcEvent::Plays("Minecraft: Java Edition".into()))];
@@ -1937,6 +2147,55 @@ mod tests {
     }
 
     #[test]
+    fn an_order_waits_for_its_moment_wherever_that_stands() {
+        let _one = crate::kit::test_lock();
+        for (said, when, then) in [
+            ("Lock the PC when I close Discord", "whenever discord closes", "lock the pc"),
+            ("Shut down the PC when Discord closes", "whenever discord closes", "shut down the pc"),
+            ("Pause the music when Discord closes", "whenever discord closes", "pause the music"),
+            ("Set the music to 20 percent when I start a game", "whenever I start a game", "set the music to 20 percent"),
+            ("Turn on do not disturb whenever I play", "whenever I start a game", "turn on do not disturb"),
+            ("Mute Discord when I start a game from now on", "whenever I start a game", "mute discord"),
+            ("When I start a game, turn on do not disturb", "whenever I start a game", "turn on do not disturb"),
+            ("When I play Minecraft, turn on do not disturb", "whenever I play minecraft", "turn on do not disturb"),
+            ("When Discord opens, turn on night light", "whenever discord starts", "turn on night light"),
+            ("Mute the music and open the mixer when Discord opens", "whenever discord starts", "mute the music and open the mixer"),
+            ("Mach die Musik aus, wenn ich Discord öffne", "whenever discord starts", "mach die musik aus"),
+            ("Öffne den Mixer, wenn Discord startet", "whenever discord starts", "öffne den mixer"),
+            ("Wenn ich ein Spiel starte, mach die Musik leiser", "whenever I start a game", "mach die musik leiser"),
+            ("The next time I play a game, turn on do not disturb", "whenever I start a game", "turn on do not disturb"),
+            ("Turn on do not disturb when I play a game", "whenever I start a game", "turn on do not disturb"),
+            ("When I'm playing, turn on do not disturb", "whenever I start a game", "turn on do not disturb"),
+            ("When I play Red Dead Redemption, turn on do not disturb", "whenever I play red dead redemption", "turn on do not disturb"),
+            ("Open Discord when Max plays Minecraft", "whenever Max plays minecraft", "open discord"),
+            ("Pause the music when I play games", "whenever I start a game", "pause the music"),
+            ("When I'm playing online with friends, open Discord", "whenever I start a game", "open discord"),
+            ("Mach die Musik aus, wenn ich mit Freunden spiele", "whenever I start a game", "mach die musik aus"),
+            ("Lower the music when I open up Discord", "whenever discord starts", "lower the music"),
+            ("Close Spotify when Discord is open", "whenever discord starts", "close spotify"),
+            ("Close Spotify when Discord has started", "whenever discord starts", "close spotify"),
+            ("Turn on do not disturb, wenn ich Minecraft spiele", "whenever I play minecraft", "turn on do not disturb"),
+            ("The next time Discord opens, turn on night light", "whenever discord starts", "turn on night light"),
+        ] {
+            let rule = tied(said).unwrap_or_else(|| panic!("{said}"));
+            let words = When::of(&rule["when"]).map(|when| when.words()).unwrap_or_default();
+            assert_eq!((words.as_str(), rule["then"].as_str(), rule["once"] == true), (when, Some(then), said.starts_with("The next time")), "{said}");
+            assert_eq!(crate::phrasings::route(said).map(|(tool, _)| tool).as_deref(), Some("whenever_rule"), "{said}");
+            assert!(crate::system_power::power_request(said).is_none(), "{said}");
+        }
+        for no in [
+            "Tell me when Discord closes", "What happens when I open Discord", "Remind me when I open Discord to call Max", "Create a protocol that opens Discord when I start a game",
+            "Stop the music when it's over", "Close Discord when you're done", "Turn the music down when someone talks", "Do you mute the music when I open Discord?",
+            "Lower the lights when I play music", "Turn on do not disturb", "When I open Discord, Steam and Spotify, that's a lot",
+            "Pause the music when Discord starts a call", "Shut down the PC when I close Discord and Steam", "Shut down the PC when I close Discord at night", "Pause the music when I play guitar", "Mute Discord, wenn ich Gitarre spiele",
+            "Google why my PC gets slow when I open Steam", "Take a note that the game crashes when I start a game", "Tell me to sit up straight when I slouch", "Close Steam if Discord is open",
+            "Start Steam if Steam is closed", "Falls Discord geschlossen ist, öffne es", "Mute Discord if I'm playing", "Wenn Discord offen ist, schließ es", "I always lock the PC when I leave",
+        ] {
+            assert!(tied(no).is_none(), "{no}: {:?}", tied(no));
+        }
+    }
+
+    #[test]
     fn a_rule_says_when_and_what_and_fires_on_the_change() {
         let _one = crate::kit::test_lock();
         assert_eq!(parse_rule("whenever discord starts mute the music"), Some((When::Starts("discord".into()), "mute the music".into())));
@@ -1954,12 +2213,27 @@ mod tests {
             ("turn on night mode every night at 11", When::At(23, 0), "turn on night mode"),
             ("open discord on weekends at 10", When::On(96, 10, 0), "open discord"),
             ("jeden montag um acht mach musik an", When::On(1, 8, 0), "mach musik an"),
+            ("every morning play music at 7", When::At(7, 0), "play music"),
+            ("every evening dim the lights at 8", When::At(20, 0), "dim the lights"),
+            ("every night lock the pc at 11", When::At(23, 0), "lock the pc"),
+            ("at 11 every night lock the pc", When::At(23, 0), "lock the pc"),
+            ("fahr den pc jeden abend um 11 herunter", When::At(23, 0), "fahr den pc herunter"),
+            ("mach jeden abend um 10 die musik aus", When::At(22, 0), "mach die musik aus"),
+            ("spiel jeden morgen um 7 musik", When::At(7, 0), "spiel musik"),
+            ("lock the pc every single night at 11", When::At(23, 0), "lock the pc"),
+            ("lock the pc at weekends at 11", When::On(96, 11, 0), "lock the pc"),
+            ("at weekends open discord at 10", When::On(96, 10, 0), "open discord"),
+            ("every school day at 7 open my calendar", When::On(31, 7, 0), "open my calendar"),
+            ("every day at 8 i want you to open discord", When::At(8, 0), "i want you to open discord"),
         ] {
             assert_eq!(parse_rule(said), Some((when.clone(), order.into())), "{said}");
             assert_eq!(When::of(&when.to_json()), Some(when), "{said}");
         }
+        for said in ["Every evening at eight, turn on night light", "Turn on do not disturb every night at ten", "Jeden Abend um acht mach das Nachtlicht an", "At eight every evening, turn on night light"] {
+            assert_eq!(crate::phrasings::route(said).map(|(tool, _)| tool).as_deref(), Some("whenever_rule"), "{said}");
+        }
         // (What he tells of, an alarm and a reminder are no rules of the PC's.)
-        for said in ["add gym to my calendar every monday at 6 pm", "i go to school every day at 8", "remind me every day at 8 to eat", "set an alarm every weekday at 7", "what happens every monday at 8"] {
+        for said in ["add gym to my calendar every monday at 6 pm", "i go to school every day at 8", "remind me every day at 8 to eat", "set an alarm every weekday at 7", "what happens every monday at 8", "every day wake me at 7", "every day i go to school at 8", "every night remind me to lock the pc at 11", "what do i have every monday at 8", "is discord open every day at 8", "we close discord every day at 8", "every day at 8 i open discord", "i lock the pc daily at 11", "am i free every monday at 8", "whats on my calendar every monday at 8", "every day at school i have lunch at 12"] {
             assert_eq!(parse_rule(said), None, "{said}");
         }
         assert!(When::On(96, 10, 0).words() == "on weekends at 10:00" && When::On(127, 7, 30).fires(&[], &[], Some((7, 30)), &[]) && !When::On(127, 7, 30).fires(&[], &[], Some((7, 31)), &[]));
@@ -1974,6 +2248,12 @@ mod tests {
             ("remind me when i leave the room to take my keys", leave.clone(), "remind me to take my keys", true),
             ("remind me to take my keys whenever i leave the room", leave.clone(), "remind me to take my keys", false),
             ("jedes wenn ich den raum verlasse erinnere mich an die schlüssel", leave, "erinnere mich an die schlüssel", false),
+            ("the next time i come back play music", back.clone(), "play music", true),
+            ("remind me the next time i open steam to update my games", json!({"kind": "starts", "app": "steam"}), "remind me to update my games", true),
+            ("next time i start discord open the mixer", json!({"kind": "starts", "app": "discord"}), "open the mixer", true),
+            ("open the mixer the next time discord opens", json!({"kind": "starts", "app": "discord"}), "open the mixer", true),
+            ("das nächste wenn discord startet öffne den mixer", json!({"kind": "starts", "app": "discord"}), "öffne den mixer", true),
+            ("wenn ich das nächste discord öffne öffne den mixer", json!({"kind": "starts", "app": "discord"}), "öffne den mixer", true),
             ("every time i come back remind me to wash my hands", back, "remind me to wash my hands", false),
             ("remind me to eat when i open steam", json!({"kind": "starts", "app": "steam"}), "remind me to eat", true),
             ("if discord opens remind me to eat", json!({"kind": "starts", "app": "discord"}), "remind me to eat", true),
@@ -2015,7 +2295,7 @@ mod tests {
         assert_eq!(fired(&["notepad".into()], &["spotify".into()], None, &[]).len(), 1);
         assert_eq!(fired(&[], &[], Some((7, 30)), &[]), [(When::At(7, 30), "open my calendar".to_string())]);
         assert!(fired(&[], &[], Some((7, 31)), &[]).is_empty() && fired(&["discordptb".into()], &[], None, &[]).len() == 1);
-        assert!(is_app("minecraft", "javaw") && is_app("Discord", "discord") && !is_app("discord", "disk"));
+        assert!(is_app("minecraft", "minecraft") && is_app("Discord", "discord") && !is_app("discord", "disk"));
         assert!(rule(&json!({"action": "list"})).unwrap().contains("1.  Whenever discord starts"));
         // ("Delete that rule" with several of them: which one, before whether.)
         let risk = |args: Value| crate::ask_first::risk_line("whenever_rule", &args);

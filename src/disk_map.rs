@@ -490,7 +490,7 @@ impl Drive {
 
 /// The total and free bytes of the volume `path` is on.
 #[cfg(windows)]
-fn disk_space(path: &Path) -> Option<(u64, u64)> {
+pub(crate) fn disk_space(path: &Path) -> Option<(u64, u64)> {
     use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;
     use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
@@ -502,7 +502,7 @@ fn disk_space(path: &Path) -> Option<(u64, u64)> {
 }
 
 #[cfg(not(windows))]
-fn disk_space(path: &Path) -> Option<(u64, u64)> {
+pub(crate) fn disk_space(path: &Path) -> Option<(u64, u64)> {
     use std::os::unix::ffi::OsStrExt;
     let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
     // SAFETY: `c` is NUL-terminated and `st` is a statvfs the call fills.

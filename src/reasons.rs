@@ -93,11 +93,58 @@ fn only_says_why(why: &str, tool: &str) -> bool {
     (LEST.is_match(&first) || !ASKS.is_match(&first)) && (of_first.as_deref().is_none_or(|other| other == tool || other == crate::missing::TOOL) || COMPLAINT.is_match(&first)) && clauses.all(|(clause, _)| about(reads(&clause)).is_none() && !ASKS.is_match(&clause))
 }
 
-/// The order in a sentence that holds its reason as well. None: it is no such sentence.
+/// The order in a sentence that holds its reason as well, or a pause beside its time. None: it is no such
+/// sentence.
 pub fn order_alone(text: &str) -> Option<String> {
+    let whole = crate::later::its_time_plain(text);
+    let said = whole.as_deref().unwrap_or(text);
+    alone(said).or_else(|| of_its_day(said)).or(whole)
+}
+
+/// "What's the weather in three days?", "add the dentist to my calendar in two weeks at eight": whoever is
+/// asked about a day knows it by its name or its date. (It was today's weather, and today's appointment.)
+fn of_its_day(text: &str) -> Option<String> {
+    let of_a_day = |tool: &str| ["get_precise_location_weather", "check_school_schedule", "school_day", "get_calendar_schedule", "create_calendar_event"].contains(&tool);
+    let asks = |said: &String| match crate::brain::fast_as_said(said) {
+        Some(Fast::Intent(Intent::Tool { name, args })) => of_a_day(name) || args["offer"]["tool"].as_str().is_some_and(of_a_day),
+        Some(Fast::Route(route)) => of_a_day(route.tool),
+        _ => false,
+    };
+    let dated = crate::later::by_its_date(text);
+    let text = dated.as_deref().unwrap_or(text);
+    // ("On Friday at three, add dentist to my calendar": the calendar reads its day behind the order.)
+    dated.clone().filter(asks).or_else(|| {
+        let (time, order) = text.split_at(crate::later::time_in_front(text)?);
+        let (time, order) = (time.trim().to_lowercase(), order.trim_matches([' ', ',', '.', '!']));
+        let behind = order.strip_suffix(" ein").map_or_else(|| format!("{order} {time}"), |entered| format!("{entered} {time} ein"));
+        Some(behind).filter(|behind| crate::brain::fast_as_said(text).is_none() && asks(behind))
+    })
+}
+
+fn alone(text: &str) -> Option<String> {
     let said = text.trim().trim_end_matches(['.', '!']);
+    if let Some(order) = crate::later::waited(said.trim_end_matches('?')).or_else(|| crate::later::at_leisure(said)) {
+        return Some(order);
+    }
     if said.len() > 240 || said.ends_with('?') || crate::protocols::his_phrase(said).is_some() {
         return None;
+    }
+    // ("Mach abends um zehn die Musik aus": every evening. An entry and an alarm read it themselves.)
+    static EVENINGS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?P<part>morgens|mittags|abends|nachts) (?P<at>um \S+)"));
+    static OF_A_DAY: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:heute|gestern|(?:über)?morgen|\w+tags?|mittwochs?|sonnabends?|am|trage?|termin|kalender|weck\w*)\b"));
+    if let Some(c) = EVENINGS.captures(said).filter(|_| !OF_A_DAY.is_match(&said.to_lowercase().replace("mittags", ""))) {
+        let day = match c["part"].to_lowercase().as_str() {
+            "morgens" => "jeden Morgen",
+            "mittags" => "jeden Tag",
+            "abends" => "jeden Abend",
+            _ => "jede Nacht",
+        };
+        let turned = said.replacen(&c[0], &format!("{day} {}", &c["at"]), 1);
+        // ("Schreib Max, ich komme abends um acht": his words.)
+        static TEXTS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:hey|jai|bitte),? )*(?:schreibe?|schicke?|sende?|antworte|sage?|notiere?|diktiere?|googl?e|suche?|übersetze?)\b"));
+        if turned.to_lowercase().contains("erinner") || !TEXTS.is_match(said) && !crate::later::ends_in_its_text(said) && crate::kit_notes::comes_again(&turned) {
+            return Some(turned);
+        }
     }
     // ("I have to call Max, remind me at five": what he told is what the reminder is for.)
     if let Some(order) = crate::reminders::of_remark(said, chrono::Local::now()) {
@@ -136,6 +183,24 @@ fn better(order: &str, why: &str, tool: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_evening_in_german_is_every_evening() {
+        let _one = crate::kit::test_lock();
+        for (said, tool) in [
+            ("Mach abends um zehn die Musik aus", "whenever_rule"),
+            ("Sperr den PC abends um zehn", "whenever_rule"),
+            ("Spiel morgens um sieben Musik", "whenever_rule"),
+            ("Mach mittags um zwölf die Musik an", "whenever_rule"),
+            ("Erinnere mich abends um acht an die Tabletten", "reminders"),
+            ("Mach um zehn abends die Musik aus", crate::later::TOOL),
+        ] {
+            assert_eq!(crate::phrasings::route(said).map(|(found, _)| found).as_deref(), Some(tool), "{said}");
+        }
+        for no in ["Trag Training abends um acht ein", "Schreib Max, ich komme abends um acht", "Weck mich morgens um sieben", "Mach morgen abends um zehn die Musik aus", "Was mache ich abends um zehn?"] {
+            assert_eq!(order_alone(no), None, "{no}");
+        }
+    }
 
     #[test]
     fn an_order_is_carried_out_without_its_reason() {
@@ -203,6 +268,36 @@ mod tests {
             "mute for ten minutes",
         ] {
             assert_eq!(order_alone(said), None, "{said}");
+        }
+        // A day counted ahead is known by its date.
+        let day = |days: i64| (chrono::Local::now().date_naive() + chrono::Duration::days(days)).to_string();
+        for (said, tool, key, days) in [
+            ("What's the weather in three days?", "get_precise_location_weather", "day", 3),
+            ("Will it rain in two days?", "get_precise_location_weather", "day", 2),
+            ("Add dentist to my calendar in two weeks at eight", "create_calendar_event", "start_time", 14),
+            ("Trag in zwei Wochen um acht Zahnarzt ein", "create_calendar_event", "start_time", 14),
+            ("Schedule a meeting with Max in two days at four", "create_calendar_event", "start_time", 2),
+            // The day in front, and rough ones.
+            ("In two days at three, add dentist to my calendar", "create_calendar_event", "start_time", 2),
+            ("In zwei Tagen um drei trag mir Zahnarzt ein", "create_calendar_event", "start_time", 2),
+            ("Add dentist to my calendar two weeks from now at eight", "create_calendar_event", "start_time", 14),
+        ] {
+            let (name, args) = crate::phrasings::route(said).unwrap_or_else(|| panic!("{said}"));
+            assert_eq!((name.as_str(), args[key].as_str().and_then(|at| at.split(' ').next())), (tool, Some(day(days).as_str())), "{said}");
+            assert!(args["title"].as_str().is_none_or(|title| ["Dentist", "Zahnarzt", "Meeting with Max"].contains(&title)), "{said}: {args}");
+        }
+        for said in ["Write Max that I'm coming in two days", "Remind me in two days to call Max", "Note that the test is in two weeks", "In two weeks is Christmas"] {
+            assert_eq!(order_alone(said), None, "{said}");
+        }
+        // Its hour stays with it, without the pause.
+        for (said, whole) in [
+            ("In ten minutes, turn the music off", "In ten minutes turn the music off"),
+            ("OK, in half an hour, turn the music off", "OK in half an hour turn the music off"),
+            ("Every evening at eight, turn the music down", "Every evening at eight turn the music down"),
+            ("Turn the music off, in ten minutes", "Turn the music off in ten minutes"),
+            ("Um acht, mach die Musik aus", "Um acht mach die Musik aus"),
+        ] {
+            assert_eq!(order_alone(said).as_deref(), Some(whole), "{said}");
         }
     }
 }

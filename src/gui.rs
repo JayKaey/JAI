@@ -3967,12 +3967,13 @@ pub(crate) fn pill_word(state: &str, muted: bool, asleep: bool) -> &'static str 
         "thinking" => "THINKING",
         "speaking" => "SPEAKING",
         _ if muted => "MUTED",
+        _ if crate::screen_recorder::recording() => "RECORDING",
         _ => "LISTENING",
     }
 }
 
 /// Every word the status pill shows (`pill_word`).
-pub(crate) const PILL_WORDS: [&str; 7] = ["LISTENING", "THINKING", "SEARCHING THE WEB", "LOADING BRAIN", "SPEAKING", "MUTED", "STANDBY"];
+pub(crate) const PILL_WORDS: [&str; 8] = ["LISTENING", "THINKING", "SEARCHING THE WEB", "LOADING BRAIN", "SPEAKING", "MUTED", "RECORDING", "STANDBY"];
 
 /// Whether `word` is one of the waits (he is working on it).
 fn pill_works(word: &str) -> bool {
@@ -3986,7 +3987,7 @@ pub(crate) fn pill_colours(word: &str) -> [Color32; 4] {
     let t = holo::theme();
     match word {
         "LISTENING" => [t.ink(), t.accent(), Color32::TRANSPARENT, holo::a(t.ink(), 0.34)],
-        _ if pill_works(word) => [t.hot(), t.accent(), holo::a(t.accent(), 0.10), t.accent()],
+        _ if pill_works(word) || word == "RECORDING" => [t.hot(), t.accent(), holo::a(t.accent(), 0.10), t.accent()],
         "SPEAKING" => [Color32::BLACK, Color32::BLACK, t.accent(), t.accent()],
         "MUTED" => [t.alert(), t.alert(), Color32::TRANSPARENT, holo::a(t.alert(), 0.70)],
         _ => [t.muted(), t.faint(), Color32::TRANSPARENT, holo::a(t.ink(), 0.20)],
@@ -4012,6 +4013,7 @@ fn pill_tip(word: &str) -> &'static str {
         "THINKING" => "Thinking: working on your request.",
         "SPEAKING" => "Speaking (Esc interrupts).",
         "MUTED" => "The microphone is off (F1 or Ctrl+M turns it on).",
+        "RECORDING" => "A film of your screen is being made (\"stop recording\" saves it).",
         "SEARCHING THE WEB" => "Searching the web for your request.",
         "LOADING BRAIN" => "Loading the brain: the answer follows once the model is ready.",
         _ => "Standby: say \"JAI\" or click the emblem to wake him.",

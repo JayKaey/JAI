@@ -1104,6 +1104,10 @@ fn his_hands_are_let_into_his_games_by_word() {
         ("Gestures on while gaming", true),
         ("Let me control Minecraft with my hands", true),
         ("Ich will meine Hände im Spiel benutzen", true),
+        ("Disable gestures while I play.", false),
+        ("When I play, turn hand control off.", false),
+        ("Turn hand control on when I play", true),
+        ("Read my hands while I'm gaming", true),
     ] {
         assert_eq!(asks(said), Some(json!({"action": "gestures", "in_games": on})), "{said}");
     }

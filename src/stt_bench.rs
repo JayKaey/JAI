@@ -204,6 +204,147 @@ fn variants() -> Vec<Variant> {
     ]
 }
 
+/// The settings `SttEngine::start` takes from the configuration.
+fn the_apps_settings(cfg: &JaiConfig) -> Settings {
+    Settings {
+        threads: cfg.whisper_thread_count(),
+        beam_size: cfg.whisper_beam_size,
+        prompt: String::new(),
+        languages: cfg.whisper_languages.clone(),
+        dynamic_ctx: cfg.whisper_dynamic_audio_ctx,
+        min_ctx: cfg.whisper_min_audio_ctx.clamp(64, 1500),
+        whole_window: false,
+        fast: cfg.whisper_fast_decode,
+        ear: "",
+        sot: 0,
+        no_speech: 0,
+        eot: 0,
+    }
+}
+
+/// Orders in the middle of other talk: every kept clip in the folder `JAI_CLIPS` is said between
+/// two pieces of the talk in `JAI_TALK` (16 kHz WAVs of other people) and heard as the app hears
+/// it while that goes on (`mid_talk`). What he makes of the clip alone is what he should do.
+/// Then that talk alone, `JAI_MINUTES` of it: what he does there is wrong. The clips are Sir's own:
+/// numbers only. `JAI_WHISPER` names the model's file, `JAI_PART=<n>/<of>` a share of the work.
+///
+/// `cargo test --release --lib his_orders_in_the_middle -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn his_orders_in_the_middle_of_talk() {
+    use crate::mid_talk::{Look, Moment, Talk, LEADS};
+    let recordings = |key: &str| -> Vec<Vec<f32>> {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(env_or(key, "")).into_iter().flatten().flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "wav")).collect();
+        files.sort();
+        files.iter().filter_map(|p| crate::voice_clips::unwav(&std::fs::read(p).ok()?)).collect()
+    };
+    let level = |pcm: &[f32]| (pcm.iter().map(|x| x * x).sum::<f32>() / pcm.len().max(1) as f32).sqrt();
+    // (Without the quiet before and after it.)
+    let voiced = |pcm: &[f32]| -> Vec<f32> {
+        let levels: Vec<f32> = pcm.chunks(320).map(level).collect();
+        let loud = levels.iter().copied().fold(0.0, f32::max) / 12.0;
+        let (Some(from), Some(to)) = (levels.iter().position(|l| *l > loud), levels.iter().rposition(|l| *l > loud)) else { return Vec::new() };
+        pcm[from * 320..((to + 1) * 320).min(pcm.len())].to_vec()
+    };
+    let (part, of) = env_or("JAI_PART", "0/1").split_once('/').map(|(n, of)| (n.parse::<usize>().unwrap(), of.parse::<usize>().unwrap())).unwrap();
+    let mut cfg = JaiConfig::default();
+    cfg.whisper_threads = env_or("JAI_THREADS", "4").parse().unwrap();
+    let mut s = the_apps_settings(&cfg);
+    let model = models_dir().join(env_or("JAI_WHISPER", "ggml-small.bin")).to_string_lossy().replace('\\', "/");
+    let mut engine = WhisperEngine::load(&[model], cfg.whisper_flash_attn.unwrap_or(false), false, &mut s).expect("Whisper loads");
+    let wake = crate::wake::WakeWordMatcher::new(&cfg.wake_words, cfg.wake_word_similarity_threshold);
+    let mut hear = |clip: Vec<f32>| {
+        let ms = (clip.len() / 16) as u32;
+        transcribe(&mut engine, clip, ms, &s, crate::config::WHISPER_DOMAIN_PROMPT, None).expect("transcribed")
+    };
+    let mut looks = 0;
+    let mut looked_at = |moment: &Moment, hear: &mut dyn FnMut(Vec<f32>) -> Transcript| -> Look {
+        looks += 1;
+        let mut look = Look::Nothing;
+        for lead in LEADS {
+            let t = hear(moment.clip(lead));
+            let found = moment.judge(if moment.sure && t.text.is_empty() { &t.unsure } else { &t.text }, &wake);
+            if matches!(found, Look::Waits | Look::Order(_)) {
+                return found;
+            }
+            if look == Look::Nothing {
+                look = found;
+            }
+            if look == Look::Nothing && !moment.sure {
+                break;
+            }
+        }
+        look
+    };
+    // When (samples) he does what, and how he knew.
+    let mut listen = |pcm: &[f32]| -> Option<(usize, String, &'static str)> {
+        let mut talk = Talk::default();
+        talk.begins(1, true, false);
+        for to in (4800..=pcm.len()).step_by(4800) {
+            let Some(moment) = talk.goes_on(1, &pcm[..to]) else { continue };
+            let look = looked_at(&moment, &mut hear);
+            if let (true, Look::Order(called)) = (talk.looked(&moment, &look), look) {
+                return Some((to, called.order, if moment.last { "by the last look" } else { "by an earlier look" }));
+            }
+        }
+        talk.ends(1, pcm);
+        let whole = hear(pcm.to_vec()).text;
+        if let Some(order) = wake.out_of_talk(&whole) {
+            return Some((pcm.len(), order, "from the whole"));
+        }
+        if wake.is_his(&whole) {
+            return Some((pcm.len(), wake.evaluate(&whole).command, "all of it is his"));
+        }
+        while let Some(moment) = talk.open(1, 1) {
+            if let Look::Order(called) = looked_at(&moment, &mut hear) {
+                return Some((pcm.len(), called.order, "by a look at the end"));
+            }
+            talk.judged(&moment, false);
+        }
+        None
+    };
+    let call = |order: &str| crate::brain::asked_of(order).map(|asked| asked.call);
+    let talk: Vec<f32> = recordings("JAI_TALK").iter().flat_map(|clip| voiced(clip)).collect();
+    let about = level(&talk);
+    let (mut asked, mut right, mut other, mut missed, mut waits) = (0, 0, 0, 0, Vec::new());
+    let mut ways: std::collections::BTreeMap<&str, Vec<u64>> = Default::default();
+    for (i, clip) in recordings("JAI_CLIPS").iter().enumerate().filter(|(i, _)| i % of == part) {
+        let clip = voiced(clip);
+        // (Alone he takes it for an order, and his name was in it.)
+        let Some((_, said, _)) = listen(&[&[0.0; 8000][..], &clip, &[0.0; 8000]].concat()) else { continue };
+        let Some(wanted) = call(&said) else { continue };
+        const AROUND: usize = 72_000;
+        let from = (i * 2 * AROUND) % (talk.len() - 2 * AROUND);
+        let loud = level(&clip) / about;
+        let around: Vec<f32> = talk[from..from + 2 * AROUND].iter().map(|x| (x * loud).clamp(-1.0, 1.0)).collect();
+        let heard = listen(&[&around[..AROUND], &[0.0; 1600], &clip, &[0.0; 1600], &around[AROUND..]].concat());
+        asked += 1;
+        match heard {
+            None => missed += 1,
+            Some((at, order, how)) if call(&order).as_ref() == Some(&wanted) => {
+                right += 1;
+                waits.push((at.saturating_sub(AROUND + 1600 + clip.len()) / 16) as u64);
+                ways.entry(how).or_default().extend(waits.last());
+            }
+            Some(_) => other += 1,
+        }
+    }
+    println!("CLIPS {asked} orders with his name: {right} right ({} while the talk went on), {other} other, {missed} missed; after the order's end: median {} ms, 9 of 10 within {} ms", ways.iter().filter(|(how, _)| how.ends_with("er look") || how.ends_with("last look")).map(|(_, all)| all.len()).sum::<usize>(), median(&waits), pct(&waits, 90));
+    for (how, all) in &ways {
+        println!("CLIPS {} {how}, median {} ms", all.len(), median(all));
+    }
+    let minutes: usize = env_or("JAI_MINUTES", "0").parse().unwrap();
+    let (mut wrong, mut heard) = (0, 0);
+    for pcm in talk[..talk.len().min(minutes * 60 * 16_000)].chunks(12 * 16_000).enumerate().filter(|(i, _)| i % of == part).map(|(_, pcm)| pcm) {
+        heard += pcm.len();
+        if let Some((_, order, _)) = listen(pcm) {
+            wrong += 1;
+            println!("WRONG '{order}'");
+        }
+    }
+    println!("TALK {:.1} minutes without a call: {wrong} orders taken out of it; {looks} looks in all", heard as f32 / 960_000.0);
+}
+
 /// The verifier's spoken commands (its matrix F: `SPOKEN` said by its stand-ins) through the
 /// recogniser and the wake word alone, decoded as the app decodes them, without the app: what
 /// was heard, whether his name was, and whether the order survived. Minutes instead of a
@@ -228,21 +369,7 @@ fn spoken_commands_keep_his_name() {
     let audio = verifier::spoken_audio(&cfg, &address).expect("the stand-ins say the commands");
     println!("{} sentences by {} stand-ins synthesised in {} ms (opening: \"{}\")", verifier::SPOKEN.len(), verifier::STAND_INS.len(), t.elapsed().as_millis(), if address.is_empty() { "JAI," } else { &address });
 
-    // The settings `SttEngine::start` takes from the configuration.
-    let mut s = Settings {
-        threads: cfg.whisper_thread_count(),
-        beam_size: cfg.whisper_beam_size,
-        prompt: String::new(),
-        languages: cfg.whisper_languages.clone(),
-        dynamic_ctx: cfg.whisper_dynamic_audio_ctx,
-        min_ctx: cfg.whisper_min_audio_ctx.clamp(64, 1500),
-        whole_window: false,
-        fast: cfg.whisper_fast_decode,
-        ear: "",
-        sot: 0,
-        no_speech: 0,
-        eot: 0,
-    };
+    let mut s = the_apps_settings(&cfg);
     let model = models.join("ggml-small.bin").to_string_lossy().replace('\\', "/");
     let mut engine = WhisperEngine::load(&[model], cfg.whisper_flash_attn.unwrap_or(false), false, &mut s).expect("Whisper loads");
     let wake = crate::wake::WakeWordMatcher::new(&cfg.wake_words, cfg.wake_word_similarity_threshold);

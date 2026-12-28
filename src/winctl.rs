@@ -424,14 +424,17 @@ mod linux {
     /// Brings a window to the front and checks it is there before a key is sent to it, so a key
     /// never lands in another program (or in JAI's own window).
     pub fn to_front(w: &Window) -> Result<(), String> {
-        for wait in [120, 250] {
+        // (Mostly there at the first look; beside a game or a build it may take half a second.)
+        for _ in 0..2 {
             if w.is(state::MINIMIZED) {
                 plasma::set_state(&w.uuid, state::MINIMIZED, false)?;
             }
             plasma::set_state(&w.uuid, state::ACTIVE, true)?;
-            std::thread::sleep(Duration::from_millis(wait));
-            if plasma::active().is_some_and(|a| a.uuid == w.uuid) {
-                return Ok(());
+            for _ in 0..12 {
+                std::thread::sleep(Duration::from_millis(40));
+                if plasma::active().is_some_and(|a| a.uuid == w.uuid) {
+                    return Ok(());
+                }
             }
         }
         Err(format!("KDE would not bring '{}' to the front, so I did not send it a key.", short_title(&w.title)))

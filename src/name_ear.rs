@@ -24,7 +24,7 @@ const BANDS: usize = 32;
 /// The numbers the net puts to a window of 760 ms.
 const W: usize = 96;
 /// Heard as his name beyond doubt from here on.
-const SURE: f32 = 3.0;
+pub const SURE: f32 = 3.0;
 /// However well Sir's calls come out: what scores this or more may always hold his name.
 const MOST: f32 = -5.0;
 /// So many calls tell how low one may come out; the newest `KEPT` count.
@@ -180,15 +180,73 @@ struct Head {
 }
 
 impl Head {
+    /// What it makes of as many windows as it looks at together.
+    fn says(&self, windows: &[[f32; W]]) -> f32 {
+        let seen: Vec<f32> = windows.iter().flat_map(|w| (0..W).map(|i| (w[i] - self.mean[i]) / self.deviation[i])).collect();
+        self.start + self.cells.iter().map(|(weights, bias, says)| (weights.iter().zip(&seen).map(|(a, b)| a * b).sum::<f32>() + bias).max(0.0) * says).sum::<f32>()
+    }
+
     /// The place that sounds most like it.
     fn best(&self, windows: &[[f32; W]]) -> f32 {
-        let seen: Vec<f32> = windows.iter().flat_map(|w| (0..W).map(|i| (w[i] - self.mean[i]) / self.deviation[i])).collect();
-        (0..(windows.len() + 1).saturating_sub(self.span))
-            .map(|at| {
-                let looked = &seen[at * W..(at + self.span) * W];
-                self.start + self.cells.iter().map(|(weights, bias, says)| (weights.iter().zip(looked).map(|(a, b)| a * b).sum::<f32>() + bias).max(0.0) * says).sum::<f32>()
+        windows.windows(self.span).map(|w| self.says(w)).fold(-20.0, f32::max)
+    }
+}
+
+/// A window covers so many bands (10 ms each), the next begins eight later.
+const LONG: usize = 76;
+const FFT: usize = 512;
+/// What scores this or more in running speech may be his name. (In talk without it that is
+/// said some 1.3 times a minute; two of 36 calls came out lower, and one in twenty of Sir's.)
+const MAYBE: f32 = -2.0;
+
+/// The ear going along with speech that is still being said: every part of it is heard once.
+#[derive(Default)]
+pub struct Follower {
+    /// The last windows, and what each head makes of the ones that end with them.
+    windows: Vec<[f32; W]>,
+    said: Vec<Vec<f32>>,
+    /// Which window the first of them is; up to which one its score has been told.
+    first: usize,
+    told: usize,
+    loudest: Option<f32>,
+}
+
+impl Follower {
+    /// Where his name may have been said since it was last asked: the sample it ends at, near
+    /// enough, and the score. `pcm`: the speech up to now, but for the first `gone` samples of it.
+    pub fn go_on(&mut self, pcm: &[f32], gone: usize) -> Vec<(usize, f32)> {
+        // (The heads need not agree on the very same window.)
+        const NEAR: usize = 2;
+        let next = self.first + self.windows.len();
+        let there = (gone + pcm.len() + RATE / 2).checked_sub((LONG - 1) * 160 + FFT).map_or(0, |n| n / 1280 + 1);
+        if there <= next {
+            return Vec::new();
+        }
+        let mut loudest = self.loudest.unwrap_or(f32::MIN);
+        let bands = bands(pcm, RATE / 2 + gone, next * 8..(there - 1) * 8 + LONG, &mut loudest);
+        self.loudest = Some(loudest);
+        let Some(new) = heard(&bands) else { return Vec::new() };
+        for window in new {
+            self.windows.push(window);
+            let upto = self.windows.len();
+            self.said.push(TAUGHT.iter().map(|h| upto.checked_sub(h.span).map_or(-20.0, |from| h.says(&self.windows[from..upto]))).collect());
+        }
+        let ends = self.told..there.saturating_sub(NEAR).max(self.told);
+        self.told = ends.end;
+        let found = ends
+            .filter_map(|end| {
+                let near = &self.said[end.saturating_sub(NEAR).max(self.first) - self.first..=end + NEAR - self.first];
+                let sum: f32 = (0..TAUGHT.len()).map(|h| near.iter().map(|s| s[h]).fold(-20.0, f32::max)).sum();
+                let score = sum / TAUGHT.len() as f32;
+                (score >= MAYBE).then_some(((end * 8 + LONG) * 160 - RATE / 2, score))
             })
-            .fold(-20.0, f32::max)
+            .collect();
+        // (No head looks further back than this.)
+        let old = self.windows.len().saturating_sub(16);
+        self.windows.drain(..old);
+        self.said.drain(..old);
+        self.first += old;
+        found
     }
 }
 
@@ -215,11 +273,14 @@ static LAST_ASKED: AtomicU64 = AtomicU64::new(0);
 /// What the net makes of a clip: 96 numbers for the 760 ms from every 80 ms on, half a second of
 /// silence before and after it.
 fn windows(pcm: &[f32]) -> Option<Vec<[f32; W]>> {
-    const LONG: usize = 76;
     if pcm.len() < RATE * 2 / 5 {
         return None;
     }
-    let bands = bands(pcm);
+    heard(&bands(pcm, RATE / 2, 0..(pcm.len() + RATE - FFT) / 160 + 1, &mut f32::MIN.clone()))
+}
+
+/// The net's numbers for every window that fits into these bands.
+fn heard(bands: &[f32]) -> Option<Vec<[f32; W]>> {
     let count = (bands.len() / BANDS).checked_sub(LONG)? / 8 + 1;
     let input: Vec<f32> = (0..count).flat_map(|i| &bands[i * 8 * BANDS..(i * 8 + LONG) * BANDS]).copied().collect();
     let mut slot = lock(&SESSION);
@@ -240,11 +301,11 @@ fn windows(pcm: &[f32]) -> Option<Vec<[f32; W]>> {
     Some(all.chunks_exact(W).map(|w| std::array::from_fn(|i| w[i])).collect())
 }
 
-/// The clip as the net was taught to see it: 32 bands from 60 to 3,800 Hz, every 10 ms over
-/// 25 ms, in decibels down to 80 below the loudest.
-fn bands(pcm: &[f32]) -> Vec<f32> {
+/// These frames (one every 10 ms) of a clip with `before` samples of silence in front of it, as
+/// the net was taught to see them: 32 bands from 60 to 3,800 Hz over 25 ms, in decibels down to
+/// 80 below the loudest so far.
+fn bands(pcm: &[f32], before: usize, frames: std::ops::Range<usize>, loudest: &mut f32) -> Vec<f32> {
     use std::f32::consts::TAU;
-    const FFT: usize = 512;
     const FRAME: usize = 400;
     static FILTERS: OnceLock<Vec<Vec<(usize, f32)>>> = OnceLock::new();
     let filters = FILTERS.get_or_init(|| {
@@ -262,21 +323,20 @@ fn bands(pcm: &[f32]) -> Vec<f32> {
         };
         (0..BANDS).map(one).collect()
     });
-    let quiet = RATE / 2;
-    let at = |i: usize| i.checked_sub(quiet).and_then(|i| pcm.get(i)).map_or(0.0, |x| x * 32_767.0);
+    let at = |i: usize| i.checked_sub(before).and_then(|i| pcm.get(i)).map_or(0.0, |x| x * 32_767.0);
     let hann: Vec<f32> = (0..FRAME).map(|i| 0.5 - 0.5 * (TAU * i as f32 / FRAME as f32).cos()).collect();
-    let mut out = Vec::with_capacity((pcm.len() + 2 * quiet) / 160 * BANDS);
-    for frame in (0..=pcm.len() + 2 * quiet - FFT).step_by(160) {
+    let mut out = Vec::with_capacity(frames.len() * BANDS);
+    for frame in frames {
         let (mut re, mut im) = ([0f32; FFT], [0f32; FFT]);
         for (i, h) in hann.iter().enumerate() {
             let place = i + (FFT - FRAME) / 2;
-            re[place] = at(frame + place) * h;
+            re[place] = at(frame * 160 + place) * h;
         }
         crate::fish_zero_shot_tts::fft(&mut re, &mut im, false);
         out.extend(filters.iter().map(|f| 10.0 * f.iter().map(|(k, w)| w * (re[*k] * re[*k] + im[*k] * im[*k])).sum::<f32>().max(1e-10).log10()));
     }
-    let loudest = out.iter().copied().fold(f32::MIN, f32::max);
-    out.iter().map(|db| db.max(loudest - 80.0) / 10.0 + 2.0).collect()
+    *loudest = out.iter().copied().fold(*loudest, f32::max);
+    out.iter().map(|db| db.max(*loudest - 80.0) / 10.0 + 2.0).collect()
 }
 
 #[cfg(test)]
@@ -305,6 +365,33 @@ mod tests {
         }
         assert!(score(&vec![0.0; RATE]).is_some_and(|s| s < MOST), "silence is no call");
         assert_eq!(score(&[0.1; 100]), None, "too short to say");
+    }
+
+    /// Going along with speech it finds his name where it finds it in the finished clip, in
+    /// whatever pieces the speech comes, and also when its beginning is no longer at hand.
+    #[test]
+    fn his_name_is_found_while_the_speech_goes_on() {
+        let talk = said(include_bytes!("../tests/fixtures/they_say_no.wav"));
+        let pcm = [&talk[..], &said(include_bytes!("../tests/fixtures/called_stop.wav")), &talk, &talk].concat();
+        let name = talk.len();
+        let best = |places: &[(usize, f32)]| places.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1)).expect("a place");
+        let whole = Follower::default().go_on(&pcm, 0);
+        let (at, score) = best(&whole);
+        assert!(score >= SURE && at > name && at < name + RATE * 2, "{at} for a call from {name} on, {score:.1}");
+        assert!(whole.iter().all(|(other, _)| other.abs_diff(at) < RATE), "and nowhere else: {whole:?}");
+        for step in [4_800, 1_111] {
+            let mut ear = Follower::default();
+            let pieces: Vec<(usize, f32)> = (step..pcm.len())
+                .step_by(step)
+                .flat_map(|to| {
+                    let gone = to.saturating_sub(RATE * 2);
+                    ear.go_on(&pcm[gone..to], gone)
+                })
+                .collect();
+            let (so_far, sure) = best(&pieces);
+            assert!(so_far.abs_diff(at) <= 1280 && (sure - score).abs() < 0.5, "in steps of {step}: {so_far} {sure:.1}, not {at} {score:.1}");
+        }
+        assert!(Follower::default().go_on(&[0.0; 1000], 0).is_empty());
     }
 
     /// The limit lies under Sir's own calls, never above `MOST`, and one odd clip in hundreds

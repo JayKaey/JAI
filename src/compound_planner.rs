@@ -275,7 +275,7 @@ pub fn plan(text: &str, ctx: &ReflexContext) -> Option<Plan> {
     // ("I give up, what is it?" is one answer to his riddle, and "every day at 7 open Discord and
     // play music" is one rule: the music played at once, 2026-12-25. All of "type salt and pepper" is typed.
     // Of "mute me if I'm unmuted and unmute me if I'm muted" only one half is carried out: `toggles`.)
-    if clauses(text).len() < 2 || crate::toggles::choice(text).is_some() || crate::conditions::command(text).is_some() || crate::call_mode::command(text).is_some() || crate::light_talk::would_answer(text) || crate::kit_typing::words_to_type(text).is_some() || one_rule(text) {
+    if clauses(text).len() < 2 || crate::intents::restarts(text) || crate::toggles::choice(text).is_some() || crate::conditions::command(text).is_some() || crate::call_mode::command(text).is_some() || crate::light_talk::would_answer(text) || crate::kit_typing::words_to_type(text).is_some() || one_rule(text) {
         return None;
     }
     // JAI's own words spelt right first, as a single command gets them ("close your car").
@@ -294,7 +294,8 @@ pub fn before_the_power(text: &str, ctx: &ReflexContext) -> Option<(Vec<Call>, S
     let text = crate::typos::normalize_user_input_typos(text.trim());
     let mut parts = clauses(&text);
     // ("In ten minutes pause the music and lock the PC": the time is said of both.)
-    if !(2..=MAX_CLAUSES).contains(&parts.len()) || crate::later::clause(&text).is_some_and(|found| found.leads) {
+    // (Nor is "remind me to save my work and lock the PC" one for now.)
+    if !(2..=MAX_CLAUSES).contains(&parts.len()) || crate::later::clause(&text).is_some_and(|found| found.leads) || crate::system_power::only_spoken_of(&text) {
         return None;
     }
     let (at, action) = parts.iter().enumerate().find_map(|(at, (clause, _))| Some((at, crate::system_power::request(clause)?.0)))?;

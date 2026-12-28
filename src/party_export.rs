@@ -152,7 +152,7 @@ fn words(rt: &Handle, track: &NowPlaying, song: &Song, cancel: &AtomicBool) -> R
         tokio::pin!(find);
         loop {
             tokio::select! {
-                lyrics = &mut find => return lyrics.filter(|l| !l.lines.is_empty()).map(Arc::new).ok_or("I couldn't find timed lyrics for this recording.".into()),
+                lyrics = &mut find => return lyrics.filter(|l| !l.lines.is_empty() && !l.rough()).map(Arc::new).ok_or("I couldn't find timed lyrics for this recording.".into()),
                 _ = tokio::time::sleep(Duration::from_millis(100)) => check(cancel)?,
             }
         }

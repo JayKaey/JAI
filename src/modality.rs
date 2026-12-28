@@ -310,6 +310,8 @@ pub struct ModalityStore {
     conn: Option<Arc<Mutex<Connection>>>,
     mode: Arc<RwLock<VoiceResponseMode>>,
     voice_muted: Arc<AtomicBool>,
+    /// Whether the answer decided on last is spoken.
+    aloud: Arc<AtomicBool>,
     changes: watch::Sender<VoiceResponseMode>,
 }
 
@@ -337,6 +339,7 @@ impl ModalityStore {
             conn: Some(Arc::new(Mutex::new(conn))),
             mode: Arc::new(RwLock::new(mode)),
             voice_muted: Arc::new(AtomicBool::new(false)),
+            aloud: Arc::default(),
             changes,
         })
     }
@@ -348,6 +351,7 @@ impl ModalityStore {
             conn: None,
             mode: Arc::new(RwLock::new(VoiceResponseMode::default())),
             voice_muted: Arc::new(AtomicBool::new(false)),
+            aloud: Arc::default(),
             changes,
         }
     }
@@ -411,7 +415,14 @@ impl ModalityStore {
             fullscreen_app: needs_fullscreen && fullscreen_app_active(),
             voice_muted: self.voice_muted(),
         };
-        gate(&mode, trigger, &ctx)
+        let gate = gate(&mode, trigger, &ctx);
+        self.aloud.store(gate.speaks(), Ordering::Release);
+        gate
+    }
+
+    /// Whether the answer to the order that is being carried out is spoken.
+    pub fn aloud(&self) -> bool {
+        self.aloud.load(Ordering::Acquire)
     }
 }
 
@@ -436,6 +447,17 @@ mod tests {
 
     fn ctx(text: &str) -> GateContext<'_> {
         GateContext { text, hour: 14, fullscreen_app: false, voice_muted: false }
+    }
+
+    #[test]
+    fn it_is_known_whether_the_answer_is_spoken() {
+        let store = ModalityStore::in_memory();
+        assert!(!store.aloud());
+        store.gate(Trigger::Alert, "");
+        assert!(store.aloud());
+        store.set(VoiceResponseMode::TextOnly);
+        store.gate(Trigger::System, "");
+        assert!(!store.aloud());
     }
 
     #[test]

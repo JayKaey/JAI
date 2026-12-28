@@ -231,7 +231,9 @@ fn said_once(mut tokens: Vec<String>) -> Vec<String> {
             *token = word;
         }
     }
-    // "the the", "can you can you", "I want to I want to".
+    // "the the", "can you can you", "I want to I want to". ("Wenn ich Discord öffne, öffne den Mixer", "when I
+    // press play, play …": the second begins the order.)
+    let moment = tokens.first().is_some_and(|t| matches!(core(t).as_str(), "wenn" | "sobald" | "falls" | "immer" | "jedes" | "nächstes" | "das" | "nachdem" | "when" | "whenever" | "if" | "once" | "after" | "every" | "each" | "next"));
     let mut i = 0;
     while i < tokens.len() {
         let mut dropped = false;
@@ -241,7 +243,8 @@ fn said_once(mut tokens: Vec<String>) -> Vec<String> {
             }
             let first: Vec<String> = tokens[i..i + n].iter().map(|t| core(t)).collect();
             let second: Vec<String> = tokens[i + n..i + 2 * n].iter().map(|t| core(t)).collect();
-            if first == second && STUTTERED.contains(&first[0].as_str()) && first.iter().all(|w| !w.is_empty()) {
+            let begins_the_order = moment && n == 1 && i > 1 && tokens[i].ends_with(',') && VERBS.contains(&first[0].as_str());
+            if first == second && STUTTERED.contains(&first[0].as_str()) && first.iter().all(|w| !w.is_empty()) && !begins_the_order {
                 // The first saying stays (its capital), the end of the second its full stop.
                 let end: String = tokens[i + 2 * n - 1].chars().rev().take_while(|c| matches!(c, '.' | '?' | '!')).collect::<Vec<_>>().into_iter().rev().collect();
                 tokens.drain(i + n..i + 2 * n);
@@ -318,7 +321,9 @@ fn corrected(tokens: Vec<String>) -> Vec<String> {
         let dictated = left.iter().any(|t| DICTATION.contains(&core(t).as_str()));
         let asks = left.last().is_some_and(|t| matches!(core(t).as_str(), "what" | "was" | "how" | "wie" | "why" | "warum" | "know" | "weißt"));
         if dictated || asks || right.iter().all(|t| core(t).is_empty()) {
-            return original;
+            // ("Close Discord. No, wait.": taken back, as with "never mind".)
+            let clear = MARKERS.iter().any(|m| m.clear && m.words.len() == len && tokens[at..at + len].iter().zip(m.words).all(|(t, w)| core(t) == *w));
+            return if clear && !dictated && !asks && at + len == tokens.len() && breaks(&tokens[at - 1]) { vec!["never mind".to_string()] } else { original };
         }
         let Some(mut fixed) = applied(left, right) else { return original };
         let rest = tokens[end..].to_vec();
@@ -358,7 +363,7 @@ fn applied(mut left: Vec<String>, right: Vec<String>) -> Option<Vec<String>> {
     // A fix set into the middle of the order leaves its full stop at the clause's end.
     let mark: String = fix.last().map(|t| t.chars().rev().take_while(|c| matches!(c, '.' | '?' | '!')).collect::<Vec<_>>().into_iter().rev().collect()).unwrap_or_default();
     let bare: Vec<String> = fix.iter().map(|t| t.trim_end_matches(['.', '?', '!', '…', ',', ';', ':']).to_string()).collect();
-    if fix_cores.iter().all(|c| matches!(c.as_str(), "danke" | "thanks" | "thank" | "please" | "bitte" | "")) {
+    if fix_cores.iter().all(|c| matches!(c.as_str(), "danke" | "thanks" | "thank" | "please" | "bitte" | "what" | "huh" | "pardon" | "why" | "was" | "wie" | "hä" | "warum" | "")) {
         return None;
     }
     // Taken back: "open Spotify, no wait, don't" → "never mind" (or the order that follows it).
@@ -515,8 +520,12 @@ mod tests {
             ("what's that hmm?", "what's that?"),
             ("Um, open Chrome", "open Chrome"),
             ("Set a timer for, um, ten minutes", "Set a timer for ten minutes"),
+            ("Wenn ich, ich Discord öffne, öffne den Mixer", "Wenn ich Discord öffne, öffne den Mixer"),
         ] {
             assert_eq!(clean(said), meant, "{said}");
+        }
+        for said in ["Wenn ich Discord öffne, öffne den Mixer", "Sobald ich Steam öffne, öffne Discord", "When the lights open, open the door"] {
+            assert_eq!(repaired(said), None, "{said}");
         }
         // German "um" is no filler: "um 15 Uhr", "schalt um", "dreh dich um".
         for said in ["Trag morgen um 15 Uhr Test in meinen Kalender ein", "Was mache ich normalerweise um diese Zeit?", "Schalt auf Spotify um.", "Dreh dich um, und dann öffne Chrome", "Um 15 Uhr erinnere mich"] {
@@ -592,7 +601,7 @@ mod tests {
 
     #[test]
     fn an_order_taken_back_halfway_is_never_mind() {
-        for said in ["Open the... never mind.", "Remind me to, ach, vergiss es.", "Turn off the - forget it", "Set the theme to, doch nicht."] {
+        for said in ["Open the... never mind.", "Remind me to, ach, vergiss es.", "Turn off the - forget it", "Set the theme to, doch nicht.", "Close Discord. No, wait.", "Open Chrome. No. Wait."] {
             assert_eq!(clean(said), "never mind", "{said}");
         }
         // Not taken back: the words go on, or "never mind" leads the order.
@@ -617,7 +626,7 @@ mod tests {
             "That's not what I meant.",
             "Play Africa by Toto. Actually, I love that song.",
             "Play Thriller, no, sorry.",
-            "Open Chrome. No. Wait.",
+
             "Play the new album by Toto. Actually, that's enough.",
             "Do you know what I mean by that?",
             "Play Duran Duran",

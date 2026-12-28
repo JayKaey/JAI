@@ -81,6 +81,7 @@ pub const TOOLS: &[&str] = &[
     crate::qr_read::TOOL,
     crate::processor_share::TOOL,
     crate::larger_mind::TOOL,
+    crate::screen_recorder::TOOL,
     crate::printer_link::TOOL,
     crate::target_practice::TOOL,
     crate::light_pen::TOOL,
@@ -228,13 +229,14 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::qr_read::command(s).map(|a| (crate::qr_read::TOOL, a)))
         .or_else(|| crate::processor_share::command(s).map(|a| (crate::processor_share::TOOL, a)))
         .or_else(|| crate::larger_mind::command(s).map(|a| (crate::larger_mind::TOOL, a)))
+        .or_else(|| crate::screen_recorder::command(s).map(|a| (crate::screen_recorder::TOOL, a)))
         // ("Is <any switch of his> on?")
         .or_else(|| crate::states::command(s).map(|a| (crate::states::TOOL, a)))
         // ("Tell me a joke", "a riddle", and the answer to it.)
         .or_else(|| crate::light_talk::command(s).map(|a| (crate::light_talk::TOOL, a)))
         // ("Set a timer": he asks for how long.)
         // (Not for the time of "a reminder for six: stretch", whose colon `s` has lost.)
-        .or_else(|| crate::missing::command(s).filter(|a| a["tool"] != "reminders" || !crate::reminders::says_when(original)).map(|a| (crate::missing::TOOL, a)))
+        .or_else(|| crate::missing::command(s).filter(|a| a["tool"] != "reminders" || a["question"] == crate::missing::OF_WHAT || !crate::reminders::says_when(original)).map(|a| (crate::missing::TOOL, a)))
         // ("Install <anything>" after everything that knows what it installs.)
         .or_else(|| crate::github_install::by_name_alone(s, original).map(|a| (crate::github_install::TOOL, a)))
 }
@@ -331,6 +333,7 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::qr_read::TOOL => crate::qr_read::run(ctx, args).await,
         crate::processor_share::TOOL => crate::processor_share::run(ctx, args).await,
         crate::larger_mind::TOOL => crate::larger_mind::run(ctx, args).await,
+        crate::screen_recorder::TOOL => crate::screen_recorder::run(ctx, args).await,
         crate::printer_link::TOOL => crate::printer_link::run(ctx, args).await,
         other => Err(format!("The kit has no tool called '{other}'.")),
     }
@@ -355,6 +358,7 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == crate::dualboot::TOOL && crate::dualboot::only_looks(args))
             || (name == crate::larger_mind::TOOL && matches!(args["use"].as_str(), Some("status" | "better")))
             || (name == crate::voice_memos::TOOL && matches!(action, "count" | "words"))
+            || (name == crate::screen_recorder::TOOL && (matches!(action, "folder" | "pause") || action == "trash" && args["confirmed"] != true))
             // ("What is SOS in Morse?", "what does dot dot dot mean?" are answered in beeps and words.)
             || (name == crate::tones::TOOL && matches!(action, "morse" | "decode"))
             || (name == crate::journal::TOOL && matches!(action, "day" | "week"))
@@ -403,7 +407,7 @@ pub fn stays_inside(name: &str, args: &Value) -> bool {
 /// Tools that press keys or type in the app in front, or answer aloud about who is in the
 /// room: without his name they are carried out for no one (`ears::classify_addressee`).
 pub fn acts_for_whoever_speaks(name: &str) -> bool {
-    matches!(name, "press_keys" | "type_snippet" | "take_dictation" | "read_aloud" | "known_guest" | "file_helper" | "where_was_i" | crate::smart_home::TOOL | crate::room_camera::TOOL)
+    matches!(name, "press_keys" | "type_snippet" | "take_dictation" | "read_aloud" | "known_guest" | "file_helper" | "where_was_i" | crate::smart_home::TOOL | crate::room_camera::TOOL | crate::screen_recorder::TOOL)
 }
 
 /// A tool's answer: what stands in the chat, and the one line he says.

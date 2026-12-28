@@ -589,7 +589,9 @@ async fn wake_up(tools: ToolContext, a: Alarm) {
     let mut music = false;
     if let Some(p) = &a.playlist {
         quiet_volume(0.05).await;
-        let out = Box::pin(tools.execute("control_music", &json!({ "action": "play", "playlist_name": p }))).await;
+        // ("Wake me with some music": any of his.)
+        let order = if p == "music" { json!({ "action": "pick_music" }) } else { json!({ "action": "play", "playlist_name": p }) };
+        let out = Box::pin(tools.execute("control_music", &order)).await;
         music = out.success;
         if music {
             // (It rings until the briefing has been read: "stop" and "turn off the alarm" mean it.)

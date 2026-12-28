@@ -48,6 +48,7 @@ mod vision;
 mod watch;
 #[path = "room_words.rs"]
 mod words;
+pub(crate) use words::hands_in_games;
 
 use crate::{
     reminders::spoken_duration,

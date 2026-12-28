@@ -125,7 +125,7 @@ pub(crate) fn number(word: &str) -> Option<f64> {
     })
 }
 
-fn unit_secs(unit: &str) -> Option<i64> {
+pub(crate) fn unit_secs(unit: &str) -> Option<i64> {
     let u = unit.trim_end_matches('s');
     Some(match u {
         "second" | "sec" | "sekunde" | "sekunden" => 1,
@@ -277,8 +277,29 @@ fn code_date(code: i64) -> (u32, u32) {
     ((code >> 20 & 31) as u32, (code >> 25 & 15) as u32)
 }
 
+/// Every so many minutes, above everything else in the same code: what stands below is then the
+/// minute it ends at, counted as the clocks of computers do (0: no end to it).
+fn every_code(mins: i64, end: Option<DateTime<Local>>) -> i64 {
+    mins << 29 | end.map_or(0, |end| end.timestamp() / 60)
+}
+
+/// How many minutes lie between a reminder and its next, where it comes every so often, and when
+/// that ends.
+fn every(code: i64) -> Option<(i64, Option<DateTime<Local>>)> {
+    let end = code & ((1 << 29) - 1);
+    Some((code >> 29, (end > 0).then(|| Local.timestamp_opt(end * 60, 0).single()).flatten())).filter(|(mins, _)| *mins > 0)
+}
+
+/// The weekdays a reminder repeats on.
+fn days_of(code: i64) -> u8 {
+    if every(code).is_some() { 0 } else { code as u8 }
+}
+
 /// When a repeating reminder rings next.
 fn next_of(code: i64, now: DateTime<Local>) -> Option<DateTime<Local>> {
+    if let Some((mins, end)) = every(code) {
+        return Some(now + ChronoDuration::minutes(mins)).filter(|next| end.is_none_or(|end| *next < end + ChronoDuration::minutes(1)));
+    }
     let ((day, month), tod) = (code_date(code), code_tod(code));
     if day == 0 {
         return next_occurrence(code as u8, tod, now);
@@ -294,8 +315,37 @@ fn next_of(code: i64, now: DateTime<Local>) -> Option<DateTime<Local>> {
         .find(|at| *at > now)
 }
 
-/// "Every weekday", "every month on the 1st", "every year on the 5th of March".
+/// `next_of` for one that was due at `due`: what comes every so often keeps its step, and every few
+/// days its time of day, however late it was said.
+fn next_after(code: i64, due: DateTime<Local>, now: DateTime<Local>) -> Option<DateTime<Local>> {
+    let Some((mins, end)) = every(code) else { return next_of(code, now) };
+    let next = if mins % 1440 == 0 {
+        (1..=400).find_map(|n| local_at(due.date_naive() + ChronoDuration::days(n * mins / 1440), due.time()).filter(|at| *at > now))?
+    } else {
+        due + ChronoDuration::minutes(((now - due).num_minutes().max(0) / mins + 1) * mins)
+    };
+    Some(next).filter(|next| end.is_none_or(|end| *next < end + ChronoDuration::minutes(1)))
+}
+
+/// "Every hour", "every 30 minutes until tomorrow at 18:00" (`every_in` reads it again).
+fn so_often((mins, end): (i64, Option<DateTime<Local>>), now: DateTime<Local>) -> String {
+    let until = end.map_or(String::new(), |end| format!(" until {}", spoken_when(end, now).trim_start_matches("at ").trim_start_matches("on ")));
+    const DAY: i64 = 1440;
+    match mins {
+        60 => format!("every hour{until}"),
+        days if days == 7 * DAY => format!("every week{until}"),
+        days if days % (7 * DAY) == 0 => format!("every {} weeks{until}", days / (7 * DAY)),
+        days if days > DAY && days % DAY == 0 => format!("every {} days{until}", days / DAY),
+        hours if hours % 60 == 0 => format!("every {} hours{until}", hours / 60),
+        _ => format!("every {mins} minute{}{until}", if mins == 1 { "" } else { "s" }),
+    }
+}
+
+/// "Every weekday", "every month on the 1st", "every year on the 5th of March", "every 30 minutes".
 pub fn repeats(code: i64) -> String {
+    if let Some(often) = every(code) {
+        return so_often(often, Local::now());
+    }
     match code_date(code) {
         (0, _) => repeat_label(code as u8),
         (day, 0) => format!("every month on the {}", crate::briefing::ordinal(day)),
@@ -303,9 +353,351 @@ pub fn repeats(code: i64) -> String {
     }
 }
 
-/// What `repeat` asks for (a mask of weekdays, their names, "month" or "year"), with the day and
-/// the time `due` holds.
+/// "Every two hours", "make it every half an hour": how often, where nothing else is said.
+pub fn every_said(said: &str) -> Option<String> {
+    static ELSE: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"\b(?:(?:make|set|change|move|mach|stelle?|ändere?) (?:it|that|this|es|das|sie|ihn)(?: to| auf| zu)?|(?:remind me|erinnere? mich)(?: (?:of|about) (?:it|that)| daran)?|instead|please|rather|lieber|stattdessen|bitte)\b")
+    });
+    let now = Local::now();
+    let (code, rest) = every_in(&said.to_lowercase(), now)?;
+    let more = ELSE.replace_all(&rest, "").chars().any(char::is_alphanumeric);
+    every(code).filter(|_| !more).map(|often| so_often(often, now))
+}
+
+/// `repeats` with its time of day, where it has one, and where it begins, when that is not at once:
+/// "every weekday at 07:00", "every hour", "every week on Monday at 18:00", "every hour from 18:00 on".
+pub fn repeats_at(code: i64, due: DateTime<Local>) -> String {
+    let now = Local::now();
+    match every(code) {
+        None => format!("{} at {}", repeats(code), code_tod(code).format("%H:%M")),
+        Some((mins, _)) if mins % (7 * 1440) == 0 => format!("{} {}", repeats(code), due.format("on %A at %H:%M")),
+        Some((mins, _)) if mins % 1440 == 0 => format!("{} at {}", repeats(code), due.format("%H:%M")),
+        Some((mins, _)) if due > now + ChronoDuration::minutes(mins + 1) => format!("{} from {} on", repeats(code), spoken_when(due, now).trim_start_matches("at ")),
+        Some(_) => repeats(code),
+    }
+}
+
+static END: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:until|till|til|(?P<de>bis)) (?:um )?"));
+
+/// The time these words begin with, read as an end is ("six o'clock to stretch"; `hour`: a day's that
+/// has none), and how many of them say it.
+fn time_ahead(german: bool, words: &[&str], hour: i64, now: DateTime<Local>) -> Option<(DateTime<Local>, usize)> {
+    let word = if german { "bis" } else { "until" };
+    let first = |n: usize| words[..n].join(" ").trim_end_matches([',', '.', '!']).to_string();
+    let most = words.len().min(5);
+    // ("3 January at 22:00" is no three o'clock.)
+    let dated = words.iter().take(3).any(|word| crate::pim::month_named(word.trim_end_matches(',')).is_some());
+    let clock = (1..=most).rev().filter(|_| !dated).find_map(|n| crate::later::until(&format!("{word} {}", first(n)), now).map(|at| (at, n)));
+    // (A day only where no clock is named: the "to" of "six to stretch" counts as a word of time.)
+    let hangs = |word: &str| ["on", "onwards", "onward", "an", "to", "at", "um", "the", "of"].contains(&word);
+    clock.or_else(|| (1..=most).rev().filter(|n| !hangs(words[n - 1])).find_map(|n| crate::later::day_ahead(&first(n), hour, now).map(|at| (at, n))))
+}
+
+/// "To call Max every hour until he answers", "every five minutes until the pizza is ready to check
+/// the oven": an end only Sir sees. What is left without it; None: there is none, or it is a time.
+fn without_open_end(rest: &str, now: DateTime<Local>) -> Option<String> {
+    const NO_VERB: [&str; 14] = ["the", "a", "an", "my", "me", "you", "him", "her", "them", "it", "bed", "work", "school", "sleep"];
+    let until = END.captures(rest)?;
+    let whole = until.get(0)?;
+    let words: Vec<&str> = rest[whole.end()..].split_whitespace().collect();
+    if words.is_empty() || time_ahead(until.name("de").is_some(), &words, 7, now).is_some() {
+        return None;
+    }
+    let front = rest[..whole.start()].trim_end_matches([' ', ',']);
+    // (What he is to say stands in front of the end, or behind it.)
+    if every_in(front, now).is_some_and(|(_, rest)| rest.split_whitespace().count() > 1) {
+        return Some(front.to_string());
+    }
+    let behind = match rest[whole.end()..].split_once(", ") {
+        Some((_, behind)) => behind.to_string(),
+        None => words[(1..words.len()).rev().find(|at| words[*at] == "to" && words.get(at + 1).is_some_and(|next| !NO_VERB.contains(next)))?..].join(" "),
+    };
+    Some(format!("{front} {behind}"))
+}
+
+/// "… starting at six", "from six on", "ab sechs": when it is said for the first time, and what is left.
+fn with_beginning(rest: &str, now: DateTime<Local>) -> (Option<DateTime<Local>>, String) {
+    static LEAD: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:(?P<sure>(?:starting|beginning)(?: at| from| on| with)?)|from|(?P<de>ab)(?: um)?) "));
+    let found = LEAD.captures(rest).and_then(|c| {
+        let whole = c.get(0)?;
+        let words: Vec<&str> = rest[whole.end()..].split_whitespace().collect();
+        let (at, n) = time_ahead(c.name("de").is_some(), &words, 9, now)?;
+        // ("From six on"; "from nine to five" has an end of its own.)
+        let on = |at: usize| words.get(at).is_some_and(|word| ["on", "onwards", "onward", "an"].contains(word));
+        (on(n) || c.name("sure").is_some() || c.name("de").is_some()).then(|| (at, format!("{} {}", rest[..whole.start()].trim_end(), words[n + usize::from(on(n))..].join(" "))))
+    });
+    found.map_or((None, rest.to_string()), |(at, rest)| (Some(at), rest))
+}
+
+/// "Every hour" and what stands for it, before the words that say when.
+const OFTEN: &str = r"(?:(?:every|each|alle|jede[nrs]?) (?:\S+ ){0,3}?(?:min(?:ute)?s?|minuten|hours?|stunden?)|hourly|stündlich)";
+
+/// The day an interval goes with ("every hour tomorrow morning"): when that begins (None: it has),
+/// when it ends, and the moment from which its hours are counted.
+struct Day {
+    base: DateTime<Local>,
+    begins: Option<DateTime<Local>>,
+    ends: DateTime<Local>,
+}
+
+/// "Every hour tomorrow", "every 20 minutes this evening", "tomorrow at nine every hour": the day beside
+/// the interval, and the sentence without it (a clock in front of the interval goes behind it).
+fn day_beside(rest: &str, now: DateTime<Local>) -> Option<(Day, String)> {
+    const DAY: &str = concat!(
+        r"(?:(?:on|this|next|am|diesen|nächsten|kommenden|the) )?(?P<day>day after tomorrow|tomorrow|today|tonight|übermorgen|morgen|heute|this|(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:mon|diens|donners|frei|sams|sonn)tag|mittwoch)",
+        r"(?: (?P<part>morning|afternoon|evening|night|morgen|früh|vormittag|mittag|nachmittag|abend|nacht))?"
+    );
+    static BEHIND: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^(?P<front>.*?\b{OFTEN}),? {DAY}\b(?P<more>.*)$")));
+    static BEFORE: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^\s*{DAY}(?P<clock> (?:at|um|from|between|ab|von|zwischen) [^,]+?)?,? (?P<front>{OFTEN})\b(?P<more>.*)$")));
+    // ("From nine to five": with its day that is a beginning and an end.)
+    static FROM_TO: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:(?P<en>from|between)|von|zwischen) (?P<from>\S+(?: \S+){0,3}?) (?:to|until|till|and|bis|und) "));
+    let c = BEFORE.captures(rest).or_else(|| BEHIND.captures(rest))?;
+    let today = now.date_naive();
+    let day = match &c["day"] {
+        "this" if c.name("part").is_none() => return None,
+        "this" | "today" | "tonight" | "heute" => 0,
+        "tomorrow" | "morgen" => 1,
+        "day after tomorrow" | "übermorgen" => 2,
+        // ("On Sunday", said on a Sunday, is the next one.)
+        day => (crate::pim::weekday_named(day)?.num_days_from_monday() as i64 - today.weekday().num_days_from_monday() as i64 + 6).rem_euclid(7) + 1,
+    };
+    let at = |hour: i64| local_at(today + ChronoDuration::days(day + hour / 24), NaiveTime::from_hms_opt(hour as u32 % 24, 0, 0)?);
+    let part = if &c["day"] == "tonight" { "night" } else { c.name("part").map_or("", |part| part.as_str()) };
+    let (base, from, to) = match part {
+        "morning" | "morgen" | "früh" | "vormittag" => (6, 9, 12),
+        "mittag" => (11, 12, 14),
+        "afternoon" | "nachmittag" => (12, 13, 18),
+        "" if day == 0 => (0, 0, if now.hour() < 21 { 22 } else { 24 }),
+        "" => (6, 9, 22),
+        _ => (17, 18, 24),
+    };
+    let (begins, ends) = (at(from)?, at(to)?);
+    let base = (at(base)? - ChronoDuration::minutes(1)).max(now);
+    let more = format!("{}{}", c.name("clock").map_or("", |clock| clock.as_str()), &c["more"]);
+    let more = FROM_TO.replace(&more, |c: &regex::Captures| {
+        let words: Vec<&str> = c["from"].split_whitespace().collect();
+        let (german, all) = (c.name("en").is_none(), &c[0]);
+        match time_ahead(german, &words, 9, base) {
+            Some((_, n)) if n == words.len() && german => format!("ab {} bis ", &c["from"]),
+            Some((_, n)) if n == words.len() => format!("starting at {} until ", &c["from"]),
+            _ => all.to_string(),
+        }
+    });
+    (ends > now).then(|| (Day { base, begins: Some(begins).filter(|at| *at > now), ends }, format!("{}{more}", &c["front"])))
+}
+
+/// "Every four hours at eight", "every hour on the hour", "every hour at half past": the clock right
+/// behind the interval says when it begins, put here as `with_beginning` reads it.
+fn beside(rest: &str, now: DateTime<Local>) -> String {
+    static BESIDE: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^(?P<front>.*?\b{OFTEN}),? (?:(?P<full>on the hour|zur vollen stunde)|(?:at )?(?P<part>half|(?:a )?quarter) (?P<way>past|to)|(?:at|(?P<um>um)))\b(?P<more>.*)$")));
+    let Some(c) = BESIDE.captures(rest) else { return rest.to_string() };
+    let (front, more) = (&c["front"], &c["more"]);
+    let words: Vec<&str> = more.split_whitespace().collect();
+    if c.name("full").is_some() {
+        format!("{front} starting at {}:00{more}", (now.hour() + 1) % 24)
+    } else if let (Some(part), Some(way)) = (c.name("part"), c.name("way")) {
+        // ("At half past six" is a clock, "every hour at half past" a minute.)
+        let minute = match (part.as_str(), way.as_str()) { ("half", _) => 30, (_, "past") => 15, _ => 45 };
+        let clock = words.first().is_some_and(|next| number(next).is_some());
+        if clock { format!("{front} starting at {} {}{more}", part.as_str(), way.as_str()) } else { format!("{front} starting at {}:{minute}{more}", (now.hour() + u32::from(now.minute() >= minute)) % 24) }
+    } else {
+        let german = c.name("um").is_some();
+        if time_ahead(german, &words, 9, now).is_none() { rest.to_string() } else { format!("{front} {}{more}", if german { "ab" } else { "starting at" }) }
+    }
+}
+
+/// How often something comes, from when (None: at once) and until when, and what else is said.
+struct Stretch {
+    mins: i64,
+    begins: Option<DateTime<Local>>,
+    end: Option<DateTime<Local>>,
+    /// It has an end that only Sir sees.
+    open: bool,
+    rest: String,
+}
+
+fn stretch(rest: &str, now: DateTime<Local>) -> Option<Stretch> {
+    let (day, rest) = day_beside(rest, now).map_or((None, rest.to_string()), |(day, rest)| (Some(day), rest));
+    let base = day.as_ref().map_or(now, |day| day.base);
+    let rest = beside(&rest, base);
+    let cut = without_open_end(&rest, base);
+    let (begins, said) = with_beginning(cut.as_deref().unwrap_or(&rest), base);
+    let begins = begins.or_else(|| day.as_ref()?.begins);
+    let (mut code, rest) = every_in(&said, base)?;
+    // ("Starting tomorrow at nine until five", "starting at six for an hour": its end is counted from there.)
+    if let Some(at) = begins.filter(|at| !END.is_match(&said) || every(code).and_then(|(_, end)| end).is_some_and(|end| end <= *at)) {
+        code = every_in(&said, at)?.0;
+    }
+    let (mins, end) = every(code)?;
+    Some(Stretch { mins, begins, end: end.or_else(|| Some(day.filter(|_| cut.is_none())?.ends)), open: cut.is_some(), rest })
+}
+
+/// "Every hour", "every 30 minutes until six", "alle zwei Stunden bis 18 Uhr", "every ten minutes for
+/// an hour": the code, and what else `lower` says.
+pub(crate) fn every_in(lower: &str, now: DateTime<Local>) -> Option<(i64, String)> {
+    static EVERY: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"\b(?:(?P<half>half[- ]hourly|(?:every|each) half(?:[- ]an)?[- ]hour|(?:alle|jede) halbe stunde|halbst(?:ü|ue)ndlich)|(?P<quarter>(?:every|each) quarter(?: of an)?[- ]hour|(?:alle|jede) viertelstunde)",
+            r"|(?P<hour>hourly|once an hour|once every hour|(?:every|each) hour|st(?:ü|ue)ndlich|jede (?:volle )?stunde)(?P<more> and a half)?|(?:every|each|alle|jede) (?P<one>minute)",
+            r"|(?:once )?(?:every|each|alle) (?P<n>[a-zäöüß\d.,]+(?: five)?)(?: of)? (?P<unit>min(?:ute)?s?|minuten|hours?|stunden?)",
+            r"|(?P<week>(?:once )?(?:every|each) week|once a week|weekly|jede woche|wöchentlich|einmal (?:pro|die|in der) woche)|(?:every|each|alle|jeden?) (?P<nth>[a-zäöüß\d]+) (?P<long>days?|tage?n?|weeks?|wochen?))\b"
+        ))
+    });
+    // ("Until I tell you to stop", "from now on", "while I'm at the PC": as it goes without a word.)
+    static ANYWAY: LazyLock<Regex> = LazyLock::new(|| {
+        re(r",? ?\b(?:(?:until|till|til) i (?:say|tell|ask)\b.*?\b(?:stop|otherwise|enough|so)|bis ich .{0,30}?\b(?:sage?|stoppe?)|from now on|starting now|ab (?:jetzt|sofort)|(?:while|when|as long as) i(?:['’]?m| am) (?:at|on|working (?:at|on)) (?:the|my) (?:pc|computer|desk)|(?:solange|wenn) ich am (?:pc|computer|rechner|schreibtisch) (?:bin|sitze|arbeite))\b,?")
+    });
+    static SPAN: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:for|over|during|für|in) "));
+    let lower = &ANYWAY.replace_all(lower, " ");
+    let c = EVERY.captures(lower)?;
+    // ("Renew the hourly rate", "submit this weekly report": that is no repeat.)
+    let before = lower[..c.get(0)?.start()].split_whitespace().last().unwrap_or_default();
+    let behind = lower[c.get(0)?.end()..].split(|c: char| !c.is_alphanumeric()).find(|word| !word.is_empty()).unwrap_or_default();
+    if (c[0].ends_with("hourly") || &c[0] == "weekly") && !before.is_empty() && (["the", "a", "an", "my", "our", "your", "their"].contains(&before) || !["", "at", "on", "to", "from", "until", "till", "starting", "for", "please"].contains(&behind)) {
+        return None;
+    }
+    let mins = if c.name("half").is_some() {
+        30
+    } else if c.name("quarter").is_some() {
+        15
+    } else if c.name("hour").is_some() {
+        if c.name("more").is_some() { 90 } else { 60 }
+    } else if c.name("one").is_some() {
+        1
+    } else if c.name("week").is_some() {
+        7 * 1440
+    } else if let Some(long) = c.name("long") {
+        let n = match &c["nth"] {
+            "other" | "second" | "zweiten" | "zweite" => 2.,
+            "third" | "dritten" | "dritte" | "few" | "paar" => 3.,
+            n => number(n)?,
+        };
+        // ("Every single day" goes by the weekdays.)
+        (n * if long.as_str().starts_with('w') { 7. } else { 1. }).round() as i64 * 1440
+    } else {
+        let n = match &c["n"] {
+            "other" | "second" => 2.,
+            "eineinhalb" | "anderthalb" => 1.5,
+            "few" | "paar" => if c["unit"].starts_with("min") { 5. } else { 3. },
+            n => number(n)?,
+        };
+        (n * unit_secs(&c["unit"])? as f64 / 60.).round() as i64
+    };
+    let all = c.get(0)?;
+    let rest = format!("{} {}", lower[..all.start()].trim_end(), lower[all.end()..].trim_start());
+    let (end, rest) = if let Some(until) = END.captures(&rest) {
+        // (The end is as many of the words behind it as say a time.)
+        let whole = until.get(0)?;
+        let words = rest[whole.end()..].split_whitespace().collect::<Vec<_>>();
+        let (at, n) = time_ahead(until.name("de").is_some(), &words, 7, now)?;
+        (Some(at), format!("{} {}", rest[..whole.start()].trim_end(), words[n..].join(" ")))
+    } else if let Some((c, secs)) = SPAN.find_iter(&rest).find_map(|lead| {
+        let mut words = rest[lead.end()..].split(' ').take(6).collect::<Vec<_>>();
+        let (secs, span) = loop {
+            let span = words.join(" ");
+            // ("Two days", "the next two days", "the next day".)
+            let figure = || {
+                let lead = words.iter().take_while(|w| matches!(**w, "the" | "next" | "coming" | "die" | "den" | "nächste" | "nächsten" | "kommenden")).count();
+                let (count, unit) = match &words[lead..] {
+                    [unit] if lead > 0 => (1.0, unit),
+                    [count, unit] => (number(count)?, unit),
+                    _ => return None,
+                };
+                Some((count * unit_secs(unit)? as f64) as i64)
+            };
+            match crate::later::span_secs(span.trim_end_matches([',', '.', '!'])).or_else(figure) {
+                Some(secs) => break (secs, span),
+                None => {
+                    words.pop()?;
+                }
+            };
+        };
+        // ("Every hour to stretch for five minutes": that is the stretching's. Right behind the interval,
+        // and "for the next hour", never is.)
+        let beside = lead.start() == lower[..all.start()].trim_end().len() + 1;
+        let least = if beside || ["next ", "coming ", "nächste"].iter().any(|next| span.contains(next)) { mins * 60 } else { mins * 120 };
+        (secs >= least).then(|| (lead.start()..lead.end() + span.len(), secs))
+    }) {
+        (Some(now + ChronoDuration::seconds(secs)), format!("{} {}", rest[..c.start].trim_end(), rest[c.end..].trim_start()))
+    } else {
+        (None, rest)
+    };
+    (1..=60 * 1440).contains(&mins).then(|| (every_code(mins, end), rest))
+}
+
+/// "Tell me the time every hour": what he says then is what the clock shows.
+const THE_TIME: &str = "what time it is";
+
+/// "Tell me the time every hour", "every half an hour, say what time it is": the first time on the hour.
+fn the_time_every(lower: &str, now: DateTime<Local>) -> Option<Often> {
+    static CLOCK: LazyLock<Regex> = LazyLock::new(|| {
+        const TELL: &str = r"(?:tell me|say|announce|call out|remind me(?: of)?|sag(?:e)?(?: mir)?(?: an)?|nenne? mir)(?: me)? (?:what time it is|the time|wie spät es ist|die uhrzeit|wie viel uhr es ist)(?: an)?";
+        re(&format!(r"^(?:please |bitte |can you |could you |kannst du )*(?:{TELL} (?P<behind>.+?)|(?P<front>.+?),? {TELL}|sag(?:e)? mir (?P<middle>.+?),? (?:die uhrzeit|wie spät es ist))[\s.!?]*$"))
+    });
+    let c = CLOCK.captures(lower)?;
+    let said = c.name("behind").or(c.name("front")).or(c.name("middle"))?.as_str().replace(" on the hour", "").replace(" zur vollen stunde", "");
+    let Stretch { mins, begins, end, .. } = stretch(&said, now).filter(|said| said.rest.trim().is_empty() && 1440 % said.mins == 0)?;
+    let first = match begins {
+        Some(at) => at,
+        None => local_at(now.date_naive(), NaiveTime::MIN)? + ChronoDuration::minutes(((now.hour() * 60 + now.minute()) as i64 / mins + 1) * mins),
+    };
+    end.is_none_or(|end| first <= end).then(|| Often { first, repeat: so_often((mins, end), now), what: THE_TIME.to_string(), open: false })
+}
+
+/// A reminder that comes every so often, as `parse_every` reads it.
+#[derive(Debug, PartialEq)]
+pub struct Often {
+    pub first: DateTime<Local>,
+    /// "every 30 minutes until 18:00" (`code_of` reads it again).
+    pub repeat: String,
+    pub what: String,
+    /// It has an end that only Sir sees ("until he answers"): it goes on until he stops it.
+    pub open: bool,
+}
+
+/// "Remind me every hour to drink water", "erinnere mich alle 30 Minuten bis sechs ans Dehnen": when
+/// first, how often in words, and what. None for every other reminder, and where the end comes before
+/// the first one.
+pub fn parse_every(text: &str, now: DateTime<Local>) -> Option<Often> {
+    // ("Every hour from nine to five" has a beginning, too: not known here.)
+    static BEGINS: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:from|starting|beginning|between|ab|von|zwischen) (?:at |um )?(?:\d|tomorrow\b|morgen\b|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|eins|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf)\b)"));
+    static KIND: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:a )?(?:recurring|repeating|regular) reminders?\b"));
+    static FROM_NOW: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:from now on|starting now|ab (?:jetzt|sofort))\s*,?\s+"));
+    let lower = text.trim().to_lowercase();
+    let lower = FROM_NOW.replace(&lower, "");
+    if let Some(clock) = the_time_every(&lower, now) {
+        return Some(clock);
+    }
+    let lower = KIND.replace(&lower, "a reminder");
+    let c = REQUEST.captures(&lower)?;
+    let Stretch { mins, begins, end, open, rest } = stretch(c.name("rest")?.as_str(), now)?;
+    let code = every_code(mins, end);
+    // (What comes every few days has a time of day: his own, or nine as every other reminder.)
+    let (first, rest) = match begins {
+        Some(at) => (at, rest),
+        None if mins > 1440 => parse_when(&rest, now).or_else(|| Some((next_occurrence(127, NaiveTime::from_hms_opt(9, 0, 0)?, now)?, rest.clone())))?,
+        None => (next_of(code, now)?, rest),
+    };
+    let (what, repeat) = (clean_message(&rest, text), so_often((mins, end), now));
+    // (Only what the tool reads again as it was meant.)
+    let reads = every_in(&repeat.to_lowercase(), now).is_some_and(|(again, _)| again == code);
+    let good = reads && !what.is_empty() && !BEGINS.is_match(&rest) && end.is_none_or(|end| first <= end);
+    good.then_some(Often { first, repeat, what, open })
+}
+
+/// Whether nobody seems to be at the PC: half an hour without a key or the mouse, nobody before the
+/// camera, and nothing that plays.
+async fn nobody_there() -> bool {
+    let still = crate::platform::idle_seconds().is_some_and(|secs| secs > 1800) || crate::away_mode::desktop_locked();
+    still && crate::room_camera::reading().present != Some(true) && !crate::music::is_playing().await
+}
+
+/// What `repeat` asks for (a mask of weekdays, their names, "month" or "year", "every 30 minutes until
+/// 18:00"), with the day and the time `due` holds.
 pub fn code_of(repeat: &Value, due: DateTime<Local>) -> Option<i64> {
+    if let Some((code, _)) = repeat.as_str().and_then(|said| every_in(&said.to_lowercase(), Local::now())) {
+        return Some(code);
+    }
     match repeat.as_str().map(str::trim) {
         Some("year" | "yearly" | "annually" | "every year") => Some(date_code(due.day(), due.month(), due.time())),
         Some("month" | "monthly" | "every month") => Some(date_code(due.day(), 0, due.time())),
@@ -379,14 +771,26 @@ pub fn parse_repeating(text: &str) -> Option<(u8, NaiveTime, String)> {
 /// month to pay the rent": ("year" or "month", the first time, what).
 pub fn parse_dated(text: &str, now: DateTime<Local>) -> Option<(&'static str, DateTime<Local>, String)> {
     static FIRST: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:on\s+)?(?:every|each)\s+(?P<day>first|\d{1,2}(?:st|nd|rd|th))\s+(?:day\s+)?of\s+the\s+month\b"));
-    static EACH: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:of\s+)?(?:(?:every|each|jede[sn]?)\s+(?P<a>year|month|jahr|monat)|(?P<b>yearly|annually|monthly|jährlich|monatlich))\b"));
+    static EACH: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:of\s+)?(?:(?:every|each|jede[sn]?)\s+(?P<a>year|month|jahr(?:es)?|monat(?:s)?)|(?P<b>yearly|annually|monthly|jährlich|monatlich))\b"));
     // It is the order's own beside its date or right after "remind me": "what I pay every month"
     // is the task.
     static BEFORE: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)(?:^|\b(?:me|mich|reminder|erinnerung|please|bitte|jai)|\d(?:st|nd|rd|th|\.)?|\b(?:first|{}))[\s,]*$", crate::weather_history::MONTHS)));
     static BEHIND: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)^[\s,]*(?:(?:on|at|am|um|the|der|den)\s+)*(?:\d|first|{})", crate::weather_history::MONTHS)));
     let text = FIRST.replace(text, |c: &regex::Captures| format!("on the {} of every month", if c["day"].eq_ignore_ascii_case("first") { "1st" } else { &c["day"] }));
     let c = EACH.captures(&text)?;
-    let (before, behind) = (&text[..c.get(0)?.start()], &text[c.get(0)?.end()..]);
+    // ("On the fifteenth of every month", "jeden Monat am ersten": its day in words.)
+    let in_figures = |text: &str, lead: &str, last: bool| {
+        let (front, words) = if last { text.trim_end().rsplit_once(lead)? } else { ("", text.trim_start().strip_prefix(lead.trim_start())?) };
+        let words: Vec<&str> = words.split_whitespace().collect();
+        (1..=words.len().min(2)).rev().filter(|n| !last || *n == words.len()).find_map(|n| {
+            let day = crate::calc::ordinal_digits(&words[..n].join(" "));
+            let day = day.strip_suffix("th")?.parse::<u32>().ok()?;
+            Some(format!("{front}{lead}{day}{} {}", if lead == " am " { "." } else { "th" }, words[n..].join(" ")))
+        })
+    };
+    let told = |text: &str, last: bool| [" on the ", " the ", " am "].iter().find_map(|lead| in_figures(text, lead, last)).unwrap_or_else(|| text.to_string());
+    let (before, behind) = (told(&text[..c.get(0)?.start()], true), told(&text[c.get(0)?.end()..], false));
+    let (before, behind) = (before.as_str(), behind.as_str());
     if !BEFORE.is_match(before) && !BEHIND.is_match(behind) {
         return None;
     }
@@ -397,7 +801,14 @@ pub fn parse_dated(text: &str, now: DateTime<Local>) -> Option<(&'static str, Da
         Some(c) => format!("{} {}", &c["order"], &c["date"]),
         None => format!("{} {}", before.trim_end(), behind.trim_start()),
     };
-    let (due, what) = parse_request(&said, now)?;
+    // ("Remind me every month to pay the rent": on the first, at nine as every other reminder.)
+    static DATED: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)\b(?:\d{{1,2}}(?:st|nd|rd|th|\.)|first|{})(?:\W|$)", crate::weather_history::MONTHS)));
+    let at_nine = || match (DATED.is_match(&said), each) {
+        (true, _) => parse_request(&format!("{said} at nine"), now),
+        (false, "month") => parse_request(&format!("{said} on the 1st at nine"), now),
+        _ => None,
+    };
+    let (due, what) = parse_request(&said, now).or_else(at_nine)?;
     Some((each, due, what))
 }
 
@@ -422,7 +833,7 @@ pub fn asked(s: &str) -> Option<(&'static str, Option<String>)> {
 /// "what are my recurring reminders", "welche wiederkehrenden erinnerungen habe ich".
 pub fn asks_recurring(s: &str) -> bool {
     static ASK: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^(?:(?:what are|list|show|read|whats|what s)(?: me)? (?:my|all|the|all my) (?:recurring|repeating|regular) reminders|(?:what|which) (?:recurring|repeating) reminders do i have|(?:welche|zeig(?: mir)?|liste) (?:meine |die )?(?:wiederkehrenden|regelmäßigen|regelmaessigen|wiederholenden) erinnerungen(?: habe ich)?)$")
+        re(r"^(?:(?:what are|list|show|read|whats|what s)(?: me)? (?:my|all|the|all my) (?:recurring|repeating|regular) reminders|(?:what|which) (?:recurring|repeating) reminders do i have|(?:what|which) reminders (?:are (?:recurring|repeating)|repeat|(?:keep )?com(?:e|ing) back)|welche erinnerungen wiederholen sich|(?:welche|zeig(?: mir)?|liste) (?:meine |die )?(?:wiederkehrenden|regelmäßigen|regelmaessigen|wiederholenden) erinnerungen(?: habe ich)?)$")
     });
     ASK.is_match(s.trim())
 }
@@ -433,6 +844,23 @@ pub fn cancel_words(s: &str) -> Option<String> {
     static CANCEL: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^(?:cancel|delete|remove|stop|lösche|lösch|entferne|streiche)\s+(?:the\s+|my\s+|die\s+|meine\s+|den\s+|das\s+)?(?:(?:recurring|repeating|wiederkehrende|wiederholende)\s+)?(?:(?P<a>[a-zäöüß]+(?:\s+[a-zäöüß]+){0,2})\s+(?:reminders?|erinnerung)|(?:reminders?|erinnerung)\s+(?:on|for|am|für|zu|an)\s+(?P<b>[a-zäöüß]+))$")
     });
+    // "Stop reminding me to drink water", "don't remind me anymore", "no more water reminders". Without
+    // a word of which: the one he told of last, or the only one.
+    static STOP: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?:you can |you may )?(?:stop|quit) reminding me(?: (?:to|about|of) (?P<a>.+?))?(?: (?:every|each) .+)?(?: anymore| any ?more| any longer| again| now)?",
+            r"|(?:don ?t|do not|never|you (?:don ?t|do not) (?:have|need) to|no need to) remind me(?: (?:(?:to|about|of) (?P<b>.+?)|(?:every|each) .+?))?(?: anymore| any ?more| any longer| again| of (?P<c>it|that))",
+            r"|(?:don ?t|do not|never|you (?:don ?t|do not) (?:have|need) to|no need to) remind me (?:to|about|of) (?P<d>.+)",
+            r"|no more (?P<e>.+?) reminders|no more reminders (?:about|for|of|to) (?P<f>.+)|(?P<all>no more reminders|keine erinnerungen mehr)",
+            r"|(?P<clock>(?:stop|quit) (?:telling me|announcing|saying) (?:the time|what time it is)(?: (?:every|each) .+)?|(?:don ?t|do not) tell me the time (?:every .+|any ?more)|sag mir nicht mehr die uhrzeit|hör auf mir die uhrzeit zu sagen)",
+            r"|hör(?:e)? auf(?: damit)? mich (?:(?:ans?|daran)(?: die| das| den| meinen?)? (?P<g>.+?) )?zu erinnern|erinnere? mich nicht mehr(?: (?:ans?|daran)(?: die| das| den| meinen?)? (?P<h>.+))?",
+            r"|keine erinnerungen mehr (?:ans?|daran)(?: die| das| den| meinen?)? (?P<i>.+)|(?:lösche?|streiche?|entferne?|beende?) (?:die |meine )?erinnerung (?:ans?|daran)(?: die| das| den| meinen?)? (?P<j>.+))$"
+        ))
+    });
+    if let Some(c) = STOP.captures(s.trim()) {
+        let which = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"].iter().find_map(|name| c.name(name)).map(|which| which.as_str());
+        return Some(if c.name("all").is_some() { "all" } else if c.name("clock").is_some() { THE_TIME } else { which.unwrap_or("that") }.to_string());
+    }
     let c = CANCEL.captures(s.trim())?;
     let w = c.name("a").or(c.name("b"))?.as_str();
     (!matches!(w, "all" | "alle" | "my" | "the" | "next" | "last")).then(|| w.to_string())
@@ -464,11 +892,24 @@ pub(crate) fn straight(text: &str) -> Option<String> {
     if !["remind", "erinner", "tell me", "let me know", "sag mir", "gib mir", "vergessen", "shout", "nudge", "poke", "ping", "heads"].iter().any(|word| lower.contains(word)) {
         return None;
     }
+    // ("Set a daily reminder at six to drink", "erstelle eine wöchentliche Erinnerung …": how often, behind it.)
+    static OFTEN: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"(?i)^(?P<ask>(?:.*? )?(?:set|create|add|make|put in|give|need|want|stelle?|erstelle?|mache?|setze?)(?: up| in| me| mir| bitte)*) (?:(?:an?|another|eine)(?: new| neue)? )?",
+            r"(?:(?P<hour>hourly|stündliche)|(?P<day>daily|tägliche)|(?P<week>weekly|wöchentliche)|(?P<month>monthly|monatliche)|yearly|annual|jährliche) (?:reminder|(?P<de>erinnerung))\b(?P<more>.*)$"
+        ))
+    });
+    if let Some(c) = OFTEN.captures(text).filter(|c| every_said(&c["more"]).is_none()) {
+        let (what, every) = if c.name("de").is_some() { ("eine Erinnerung", ["jede Stunde", "jeden Tag", "jede Woche", "jeden Monat", "jedes Jahr"]) } else { ("a reminder", ["every hour", "every day", "every week", "every month", "every year"]) };
+        let often = ["hour", "day", "week", "month"].iter().position(|often| c.name(often).is_some()).unwrap_or(4);
+        let turned = format!("{} {what} {}{}", &c["ask"], every[often], &c["more"]);
+        return Some(straight(&turned).unwrap_or(turned));
+    }
     let now = Local::now();
     // (The words are a time and nothing else.)
     let a_time = |words: &str| {
         let left = |rest: String| rest.split_whitespace().any(|word| !matches!(word.trim_matches(|c: char| !c.is_alphanumeric()), "" | "on" | "at" | "um" | "am" | "uhr" | "oclock" | "o'clock"));
-        parse_when(words, now).is_some_and(|(_, rest)| !left(rest)) || parse_repeating(&format!("remind me {words} to rest")).is_some_and(|(.., what)| what == "rest")
+        parse_when(words, now).is_some_and(|(_, rest)| !left(rest)) || parse_repeating(&format!("remind me {words} to rest")).is_some_and(|(.., what)| what == "rest") || every_in(&words.to_lowercase(), now).is_some_and(|(_, rest)| !left(rest))
     };
     // ("At six tell me to stretch", but not "at six tell me the news".)
     let tells = |c: &regex::Captures| c["ask"].eq_ignore_ascii_case("tell me");
@@ -478,7 +919,7 @@ pub(crate) fn straight(text: &str) -> Option<String> {
     if let Some(c) = TELL.captures(text) {
         let ask = if c.name("de").is_some() { "erinnere mich" } else { "remind me" };
         let turned = match (c.name("to"), c.name("when")) {
-            (Some(to), _) => Some(format!("{ask} {}", to.as_str())).filter(|turned| parse_request(turned, now).is_some()),
+            (Some(to), _) => Some(format!("{ask} {}", to.as_str())).filter(|turned| parse_request(turned, now).is_some() || parse_every(turned, now).is_some()),
             (_, Some(when)) => a_time(when.as_str()).then(|| format!("{ask} {} {}", when.as_str(), c.name("what").map_or("", |what| what.as_str())).trim().to_string()),
             _ => None,
         };
@@ -506,7 +947,7 @@ fn of_task(text: &str, at: &std::ops::Range<usize>) -> bool {
 /// Whether the reminder these words ask for has its time.
 pub(crate) fn says_when(text: &str) -> bool {
     let now = Local::now();
-    straight(text).is_some_and(|plain| parse_request(&plain, now).is_some()) || parse_request(text, now).is_some() || parse_repeating(text).is_some()
+    straight(text).is_some_and(|plain| parse_request(&plain, now).is_some()) || parse_request(text, now).is_some() || parse_repeating(text).is_some() || parse_every(text, now).is_some()
 }
 
 /// When a time expression in `text` points to, and the text with that expression removed.
@@ -1185,6 +1626,8 @@ impl ReminderStore {
     fn named(&self, said: &str) -> impl Fn(&str) -> bool {
         let plain = |s: &str| format!(" {} ", s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "));
         let (part, words) = (said.trim().to_lowercase(), plain(said));
+        // ("The drinking reminder": to drink water.)
+        let part = part.strip_suffix("ing").filter(|stem| stem.chars().count() > 3).unwrap_or(&part).to_string();
         let whole = self.list().into_iter().map(|r| r.text).chain(back_list().into_iter().map(|(_, text)| text)).any(|text| plain(&text).contains(&words));
         move |text| if whole { plain(text).contains(&words) } else { part.chars().count() > 3 && text.to_lowercase().contains(&part) }
     }
@@ -1219,6 +1662,8 @@ impl ReminderStore {
             let told = self.inner.told.lock().unwrap_or_else(|e| e.into_inner()).filter(|(_, at)| at.elapsed() < Duration::from_secs(1800));
             let only = items.len() == 1;
             items.into_iter().filter(|r| told.map_or(only, |(id, _)| r.id == id)).collect()
+        } else if matches!(t.as_str(), "hourly" | "recurring" | "repeating" | "regular" | "stündliche" | "wiederkehrende" | "wiederholende") {
+            items.into_iter().filter(|r| r.repeat != 0 && (every(r.repeat).is_some_and(|(mins, _)| mins == 60) || t != "hourly" && t != "stündliche")).collect()
         } else if matches!(t.as_str(), "last" | "latest") {
             items.into_iter().max_by_key(|r| r.id).into_iter().collect()
         } else if let Ok(id) = t.trim_start_matches('#').parse::<i64>() {
@@ -1229,8 +1674,8 @@ impl ReminderStore {
             match days_mask(&t) {
                 // ("The Monday one": the one that repeats on exactly those days, else any that does on one of them.)
                 Some(d) if by_text.is_empty() => {
-                    let exact: Vec<Reminder> = items.iter().filter(|r| r.repeat != 0 && r.repeat as u8 == d).cloned().collect();
-                    if exact.is_empty() { items.into_iter().filter(|r| r.repeat != 0 && d & r.repeat as u8 != 0).collect() } else { exact }
+                    let exact: Vec<Reminder> = items.iter().filter(|r| r.repeat != 0 && days_of(r.repeat) == d).cloned().collect();
+                    if exact.is_empty() { items.into_iter().filter(|r| r.repeat != 0 && d & days_of(r.repeat) != 0).collect() } else { exact }
                 }
                 _ => by_text,
             }
@@ -1250,7 +1695,12 @@ impl ReminderStore {
     fn shift(&self, args: &Value, now: DateTime<Local>) -> Result<String, String> {
         let target = crate::tools::str_arg(args, &["id", "text", "target"]).unwrap_or("next");
         let r = self.meant(target).into_iter().next().ok_or_else(|| if self.list().is_empty() { "No reminder is pending.".to_string() } else { format!("No reminder matches '{target}'.") })?;
-        let due = if let Some(ms) = args["due_ms"].as_i64() {
+        // ("No, every two hours.")
+        let often = args["repeat"].as_str().and_then(|said| every_in(&said.to_lowercase(), now)).map(|(code, _)| code);
+        let due = if let Some(code) = often {
+            // (Every few days: its day and its time of day stay.)
+            if every(code).is_some_and(|(mins, _)| mins % 1440 == 0) { Some(r.due()).filter(|due| *due > now).or_else(|| next_after(code, r.due(), now)) } else { next_of(code, now) }
+        } else if let Some(ms) = args["due_ms"].as_i64() {
             Local.timestamp_millis_opt(ms).single()
         } else if let Some(minutes) = args["by_minutes"].as_i64() {
             Some(r.due() + ChronoDuration::minutes(minutes))
@@ -1264,12 +1714,14 @@ impl ReminderStore {
         }
         // (One that repeats keeps its days; one of a single day or date goes to the new one.)
         let repeat = match (r.repeat, code_date(r.repeat)) {
+            _ if often.is_some() => often.unwrap_or_default(),
             (0, _) => 0,
+            (code, _) if every(code).is_some() => code,
             (code, (0, _)) => repeat_code(if (code as u8).count_ones() == 1 { 1 << due.weekday().num_days_from_monday() } else { code as u8 }, due.time()),
             (_, (_, month)) => date_code(due.day(), if month == 0 { 0 } else { due.month() }, due.time()),
         };
-        let due = next_of(repeat, now).filter(|_| repeat != 0).unwrap_or(due);
-        let when = if repeat == 0 { spoken_when(due, now) } else { format!("{} at {}", repeats(repeat), due.format("%H:%M")) };
+        let due = next_of(repeat, now).filter(|_| repeat != 0 && every(repeat).is_none()).unwrap_or(due);
+        let when = if repeat == 0 { spoken_when(due, now) } else { repeats_at(repeat, due) };
         self.reschedule(r.id, due.timestamp_millis(), repeat);
         self.told_of(r.id);
         *self.inner.before.lock().unwrap_or_else(|e| e.into_inner()) = (vec![r.clone()], Vec::new());
@@ -1316,17 +1768,24 @@ impl ReminderStore {
                     let once: Vec<i64> = due.iter().filter(|r| r.repeat == 0).map(|r| r.id).collect();
                     store.delete(&once);
                     for r in &due {
-                        match next_of(r.repeat, now).filter(|_| r.repeat != 0) {
+                        match next_after(r.repeat, r.due(), now).filter(|_| r.repeat != 0) {
                             Some(next) => store.reschedule(r.id, next.timestamp_millis(), r.repeat),
                             None if r.repeat != 0 => store.delete(&[r.id]),
                             None => {}
                         }
                     }
-                    for r in due {
+                    // (What comes every few minutes or hours is for while he is there: nothing of what
+                    // fell due while J.A.I. was off, and not a word all night. His pills are.)
+                    let often = |r: &Reminder| every(r.repeat).is_some_and(|(mins, _)| mins < 240);
+                    let missed = |r: &Reminder| r.due_ms < started.timestamp_millis() - 60_000;
+                    let alone = due.iter().any(often) && nobody_there().await;
+                    for r in due.into_iter().filter(|r| !often(r) || !alone && !missed(r)) {
                         store.told_of(r.id);
-                        let missed = r.due_ms < started.timestamp_millis() - 60_000;
+                        let missed = missed(&r);
                         let what = addressed_to_sir(r.text.trim_end_matches('.'));
-                        let message = if missed {
+                        let message = if r.text == THE_TIME {
+                            format!("It's {}, Sir.", crate::brain::spoken_time(now))
+                        } else if missed {
                             format!("Sir, while I was offline you asked to be reminded {}: {what}.", spoken_when(r.due(), now))
                         } else {
                             format!("Sir, a reminder: {what}.")
@@ -1354,6 +1813,7 @@ impl ReminderStore {
         match action.as_str() {
             "set" | "add" | "create" => {
                 let text = crate::tools::str_arg(args, &["text", "message", "what", "reminder"]).ok_or("reminders(set) needs 'text'.")?;
+                let often = args["repeat"].as_str().and_then(|said| every_in(&said.to_lowercase(), now)).map(|(code, _)| code);
                 let due = if let Some(ms) = args.get("due_ms").and_then(Value::as_i64) {
                     Local.timestamp_millis_opt(ms).single().ok_or("invalid due time")?
                 } else if let Some(mins) = args.get("in_minutes").and_then(|v| v.as_f64().or_else(|| v.as_str()?.parse().ok())) {
@@ -1367,14 +1827,17 @@ impl ReminderStore {
                     };
                     let dated = when.matches(['-', '.']).count() > 1;
                     dated.then(as_date).flatten().or_else(|| parse_when(&spec, now).map(|(d, _)| d)).or_else(as_date).ok_or_else(|| format!("I could not understand the time '{when}'."))?
+                } else if let Some(first) = often.and_then(|code| next_of(code, now)) {
+                    first
                 } else {
                     parse_when(text, now).map(|(d, _)| d).ok_or("reminders(set) needs 'in_minutes' or 'at'.")?
                 };
                 // "repeat": it goes off at `due`'s time of day on those days, or on its date.
                 if let Some(code) = code_of(&args["repeat"], due) {
-                    let r = self.add_repeating(text, next_of(code, now).unwrap_or(due), code);
+                    let first = if often.is_some() { due } else { next_of(code, now).unwrap_or(due) };
+                    let r = self.add_repeating(text, first, code);
                     self.told_of(r.id);
-                    return Ok(format!("Reminder #{} set {} at {}: {}", r.id, repeats(code), due.format("%H:%M"), r.text));
+                    return Ok(format!("Reminder #{} set {}: {}", r.id, repeats_at(code, first), r.text));
                 }
                 let r = self.add(text, due);
                 self.told_of(r.id);
@@ -1387,7 +1850,7 @@ impl ReminderStore {
                 Ok(format!("Reminder set for when you are back: {text}"))
             }
             "recurring" => {
-                let items: Vec<String> = self.list().iter().filter(|r| r.repeat != 0).map(|r| format!("#{} {} at {}: {}", r.id, repeats(r.repeat), code_tod(r.repeat).format("%H:%M"), r.text)).collect();
+                let items: Vec<String> = self.list().iter().filter(|r| r.repeat != 0).map(|r| format!("#{} {}: {}", r.id, repeats_at(r.repeat, r.due()), r.text)).collect();
                 if items.is_empty() { Ok("No recurring reminders.".into()) } else { Ok(items.join("\n")) }
             }
             "list" | "show" | "next" => {
@@ -1403,7 +1866,7 @@ impl ReminderStore {
                     .iter()
                     .map(|r| match r.repeat {
                         0 => format!("#{} {} (in {}): {}", r.id, spoken_when(r.due(), now), spoken_in(r.due(), now), r.text),
-                        c => format!("#{} {} at {}: {}", r.id, repeats(c), code_tod(c).format("%H:%M"), r.text),
+                        c => format!("#{} {}: {}", r.id, repeats_at(c, r.due()), r.text),
                     })
                     .chain(back.iter().map(|(_, text)| format!("When you are back: {text}")))
                     .collect::<Vec<_>>()
@@ -1460,7 +1923,7 @@ impl ReminderStore {
 pub fn tool_definition() -> Value {
     json!({"type": "function", "function": {
         "name": "reminders",
-        "description": "Reminders for Sir: action set (text + in_minutes, or at 'HH:MM' / 'tomorrow 9:00'; add repeat 'weekdays' / 'monday' / 'every day' / 'month' / 'year' for a recurring one), before (about: an appointment of his, in_minutes: how long before it), recurring (list those), when_back (text: said when Sir is back at the PC), list, next, move (id or words of the text, and at: the new time), or cancel (id, words of the text, 'next' or 'all'). JAI announces them when due.",
+        "description": "Reminders for Sir: action set (text + in_minutes, or at 'HH:MM' / 'tomorrow 9:00'; add repeat 'weekdays' / 'monday' / 'every day' / 'month' / 'year' / 'every 30 minutes until 18:00' for a recurring one), before (about: an appointment of his, in_minutes: how long before it), recurring (list those), when_back (text: said when Sir is back at the PC), list, next, move (id or words of the text, and at: the new time, or repeat: 'every 2 hours'), or cancel (id, words of the text, 'next' or 'all'). JAI announces them when due.",
         "parameters": {"type": "object", "properties": {
             "action": {"type": "string", "enum": ["set", "before", "when_back", "list", "next", "recurring", "move", "cancel"]},
             "day": {"type": "string", "description": "With list: today, tomorrow, this week, a weekday"},
@@ -1469,7 +1932,7 @@ pub fn tool_definition() -> Value {
             "about": {"type": "string", "description": "With before: the appointment, empty for the next one"},
             "at": {"type": "string", "description": "e.g. 18:30, 6 pm, tomorrow 9:00"},
             "id": {"type": "string"},
-            "repeat": {"type": "string", "description": "days it repeats on, e.g. weekdays, monday, every day; month or year for the same date"}
+            "repeat": {"type": "string", "description": "days it repeats on, e.g. weekdays, monday, every day; month or year for the same date; every hour, every 30 minutes until 18:00"}
         }, "required": ["action"]}
     }})
 }
@@ -1724,6 +2187,11 @@ mod tests {
             ("remind me to pay the rent on the 1st of every month at 8 pm", "month", "2027-01-01 20:00", "pay the rent"),
             ("remind me every first of the month to read the meter", "month", "2027-01-01 09:00", "read the meter"),
             ("Every year on March 5th remind me to buy flowers", "year", "2027-03-05 09:00", "buy flowers"),
+            ("Remind me every month to pay the rent", "month", "2027-01-01 09:00", "pay the rent"),
+            ("Remind me on the first of every month to pay the rent", "month", "2027-01-01 09:00", "pay the rent"),
+            ("Remind me every month on the fifteenth at ten to pay the rent", "month", "2027-01-15 10:00", "pay the rent"),
+            ("Remind me to pay the rent on the twenty first of every month", "month", "2027-01-21 09:00", "pay the rent"),
+            ("Erinnere mich jeden Monat am ersten an die Miete", "month", "2027-01-01 09:00", "die Miete"),
         ] {
             assert_eq!(dated(said), Some((each, due.to_string(), what.to_string())), "{said}");
         }
@@ -1754,6 +2222,163 @@ mod tests {
         assert!(is_thing("the milk") && is_thing("Max's birthday") && !is_thing("call Max"));
         assert_eq!(parse_request("create a reminder for the laundry at 8 pm", now).map(|(_, what)| what).as_deref(), Some("the laundry"));
         assert_eq!(parse_request("don't let me forget the milk at 6 pm", now).map(|(_, what)| what).as_deref(), Some("the milk"));
+    }
+
+    #[test]
+    fn what_comes_every_so_often_is_asked_for_in_many_ways() {
+        let now = Local.with_ymd_and_hms(2026, 12, 28, 14, 10, 20).unwrap();
+        for (said, mins, end, what) in [
+            ("Remind me every hour to drink water", 60, "", "drink water"),
+            ("remind me to stand up every 30 minutes.", 30, "", "stand up"),
+            ("Remind me every half hour until six to stretch", 30, "28 18:00", "stretch"),
+            ("Remind me every two hours until tomorrow at noon to water the plants", 120, "29 12:00", "water the plants"),
+            ("Remind me every hour until Friday at 3 pm to look at the printer", 60, "1 15:00", "look at the printer"),
+            ("Remind me every ten minutes for the next hour to check the oven", 10, "28 15:10", "check the oven"),
+            ("Remind me every 20 minutes for two hours to turn the bread", 20, "28 16:10", "turn the bread"),
+            ("Remind me every hour to stretch for five minutes", 60, "", "stretch for five minutes"),
+            ("Set an hourly reminder to drink water", 60, "", "drink water"),
+            ("Set a recurring reminder every 45 minutes to call Max", 45, "", "call Max"),
+            ("Remind me every hour and a half to rest my eyes", 90, "", "rest my eyes"),
+            ("Remind me every couple of hours to eat something", 120, "", "eat something"),
+            ("Remind me every few hours to drink", 180, "", "drink"),
+            ("From now on remind me every 20 minutes to look away until I tell you to stop", 20, "", "look away"),
+            ("Remind me every hour while I'm at the PC to stand up", 60, "", "stand up"),
+            ("Every hour, remind me to drink water", 60, "", "drink water"),
+            ("Every 30 minutes until six tell me to stretch", 30, "28 18:00", "stretch"),
+            ("Tell me every half an hour to sit straight", 30, "", "sit straight"),
+            ("Erinnere mich jede Stunde daran, Wasser zu trinken", 60, "", "Wasser zu trinken"),
+            ("Erinnere mich alle 30 Minuten bis sechs ans Dehnen", 30, "28 18:00", "Dehnen"),
+            ("Erinnere mich alle zwei Stunden bis 20 Uhr an die Wäsche", 120, "28 20:00", "die Wäsche"),
+            ("Erinnere mich stündlich ans Trinken", 60, "", "Trinken"),
+            ("Alle halbe Stunde erinnere mich ans Aufstehen", 30, "", "Aufstehen"),
+        ] {
+            let text = straight(said).unwrap_or_else(|| said.to_string());
+            let Often { first, repeat: often, what: is, open } = parse_every(&text, now).unwrap_or_else(|| panic!("{said}: {text}"));
+            assert_eq!(open, said.contains("until I tell you"), "{said}");
+            let (every, until) = every(every_in(&often.to_lowercase(), now).unwrap().0).unwrap();
+            assert_eq!((every, until.map_or(String::new(), |until| until.format("%-d %H:%M").to_string()).as_str(), is.as_str()), (mins, end, what), "{said}: {often}");
+            assert_eq!(first, now + ChronoDuration::minutes(mins), "{said}");
+        }
+        // A beginning, an end only Sir sees, every few days and weeks, and the time itself.
+        for (said, first, repeat, what, open) in [
+            ("Remind me every hour starting at six to drink", "28 18:00", "every hour", "drink", false),
+            ("Remind me every two hours from four on to stretch", "28 16:00", "every 2 hours", "stretch", false),
+            ("Erinnere mich ab 16 Uhr jede Stunde ans Trinken", "28 16:00", "every hour", "Trinken", false),
+            ("Remind me to call Max every hour until he answers", "28 15:10", "every hour", "call Max", true),
+            ("Remind me every five minutes until the pizza is ready to check the oven", "28 14:15", "every 5 minutes", "check the oven", true),
+            ("Remind me every hour until the meeting to stretch", "28 15:10", "every hour", "stretch", true),
+            ("Remind me every other day to water the plants", "29 09:00", "every 2 days", "water the plants", false),
+            ("Remind me every two days at six to water the plants", "28 18:00", "every 2 days", "water the plants", false),
+            ("Erinnere mich alle drei Tage um 18 Uhr ans Gießen", "28 18:00", "every 3 days", "Gießen", false),
+            ("Remind me every week to call grandma", "29 09:00", "every week", "call grandma", false),
+            ("Remind me every hour from tomorrow on to drink", "29 09:00", "every hour", "drink", false),
+            ("Sag mir jede halbe Stunde, wie spät es ist", "28 14:30", "every 30 minutes", THE_TIME, false),
+            ("Remind me every two weeks on Friday at five to take the bins out", "1 17:00", "every 2 weeks", "take the bins out", false),
+            ("Remind me every 4 hours at 8 to take my pills", "28 20:00", "every 4 hours", "take my pills", false),
+            ("Remind me every hour on the hour to stretch", "28 15:00", "every hour", "stretch", false),
+            ("Remind me every hour at half past to stretch", "28 14:30", "every hour", "stretch", false),
+            ("Remind me every hour at half past six to stretch", "28 18:30", "every hour", "stretch", false),
+            ("Remind me every ten minutes for the next half hour to check the oven", "28 14:20", "every 10 minutes until 14:40", "check the oven", false),
+            ("Remind me every ten minutes for half an hour to check the oven", "28 14:20", "every 10 minutes until 14:40", "check the oven", false),
+            ("Remind me every 30 minutes for an hour and a half to check the oven", "28 14:40", "every 30 minutes until 15:40", "check the oven", false),
+            ("Remind me every 30 minutes today until six to stretch", "28 14:40", "every 30 minutes until 18:00", "stretch", false),
+            ("Tell me the time every hour tomorrow", "29 09:00", "every hour until tomorrow at 22:00", THE_TIME, false),
+            ("Remind me every hour tomorrow to drink water", "29 09:00", "every hour until tomorrow at 22:00", "drink water", false),
+            ("Remind me to drink water every hour today", "28 15:10", "every hour until 22:00", "drink water", false),
+            ("Erinnere mich morgen jede Stunde ans Trinken", "29 09:00", "every hour until tomorrow at 22:00", "Trinken", false),
+            ("Remind me every two hours on Friday to drink", "1 09:00", "every 2 hours until Friday at 22:00", "drink", false),
+            ("Remind me every hour tomorrow morning to drink", "29 09:00", "every hour until tomorrow at 12:00", "drink", false),
+            ("Tell me the time every hour tomorrow morning", "29 09:00", "every hour until tomorrow at 12:00", THE_TIME, false),
+            ("Remind me every hour tomorrow until six to drink", "29 09:00", "every hour until tomorrow at 18:00", "drink", false),
+            ("Remind me every hour tomorrow from nine to five to drink", "29 09:00", "every hour until tomorrow at 17:00", "drink", false),
+            ("Remind me tomorrow at ten every hour to drink", "29 10:00", "every hour until tomorrow at 22:00", "drink", false),
+            ("Remind me every 30 minutes this evening to drink", "28 18:00", "every 30 minutes until tomorrow at 00:00", "drink", false),
+            ("Remind me every hour on Monday to drink", "4 09:00", "every hour until 4 January at 22:00", "drink", false),
+            ("Erinnere mich übermorgen jede Stunde ans Trinken", "30 09:00", "every hour until Wednesday at 22:00", "Trinken", false),
+            ("Remind me hourly to drink.", "28 15:10", "every hour", "drink", false),
+            ("Remind me every 20 minutes for two and a half hours to turn the bread", "28 14:30", "every 20 minutes until 16:40", "turn the bread", false),
+            ("Remind me every 30 minutes for the next hour and a half to check the oven", "28 14:40", "every 30 minutes until 15:40", "check the oven", false),
+            ("Remind me every hour starting tomorrow at 9 until 5 to drink water", "29 09:00", "every hour until tomorrow at 17:00", "drink water", false),
+            ("Remind me every ten minutes starting at six for an hour to stretch", "28 18:00", "every 10 minutes until 19:00", "stretch", false),
+            ("Remind me every two hours for the next day to stretch", "28 16:10", "every 2 hours until tomorrow at 14:10", "stretch", false),
+            ("Remind me every two hours for the next two days to stretch", "28 16:10", "every 2 hours until Wednesday at 14:10", "stretch", false),
+            ("Remind me every 45 minutes for the next hour to check the oven", "28 14:55", "every 45 minutes until 15:10", "check the oven", false),
+            ("Set a weekly reminder to clean my desk", "29 09:00", "every week", "clean my desk", false),
+            ("Set a weekly reminder on Friday at five to clean my desk", "1 17:00", "every week", "clean my desk", false),
+            ("Erstelle eine stündliche Erinnerung ans Trinken", "28 15:10", "every hour", "Trinken", false),
+            ("Tell me the time every hour", "28 15:00", "every hour", THE_TIME, false),
+            ("Every half an hour, tell me what time it is.", "28 14:30", "every 30 minutes", THE_TIME, false),
+            ("Sag mir jede Stunde die Uhrzeit", "28 15:00", "every hour", THE_TIME, false),
+        ] {
+            let text = straight(said).unwrap_or_else(|| said.to_string());
+            let often = parse_every(&text, now).unwrap_or_else(|| panic!("{said}: {text}"));
+            assert_eq!((often.first.format("%-d %H:%M").to_string().as_str(), often.repeat.as_str(), often.what.as_str(), often.open), (first, repeat, what, open), "{said}");
+        }
+        for (said, plain) in [
+            ("Set a daily reminder at six to drink", "Set a reminder every day at six to drink"),
+            ("Set me up a new monthly reminder to pay the rent.", "Set me up a reminder every month to pay the rent"),
+            ("I need a yearly reminder on the 5th of March to buy flowers", "remind me every year on the 5th of March to buy flowers"),
+            ("Erstelle mir eine tägliche Erinnerung um acht ans Lüften", "Erstelle mir eine Erinnerung jeden Tag um acht ans Lüften"),
+        ] {
+            assert_eq!(straight(said).as_deref(), Some(plain), "{said}");
+            assert!(parse_repeating(plain).is_some() || parse_dated(plain, now).is_some(), "{plain}");
+        }
+        assert_eq!(straight("Cancel the daily reminder"), None);
+        assert_eq!(straight("Make the hourly reminder every two hours"), None);
+        // No reminder of this kind: another repeat, a beginning and an end of every day, none left before the end, or nothing said.
+        for no in [
+            "Remind me every day at 9 to stretch", "Remind me every Monday at 6 pm to call Max", "Remind me in an hour to drink water",
+            "Remind me every hour from nine to five to stretch", "Remind me every hour until half past two to stretch", "Tell me the time", "Tell me the time in Tokyo every day",
+            "Remind me every hour", "Remind me to renew the hourly rate at six", "How often do you remind me every hour?", "Remind me to send my weekly report on Friday at five",
+            "Remind me at five to submit this weekly report", "Remind me tomorrow to cancel that weekly subscription", "Remind me at six about Max's hourly rate",
+        ] {
+            assert!(parse_every(no, now).is_none(), "{no}: {:?}", parse_every(no, now));
+        }
+    }
+
+    #[test]
+    fn what_comes_every_so_often_goes_on_until_its_end() {
+        let at = |h, m| Local.with_ymd_and_hms(2026, 12, 28, h, m, 5).unwrap();
+        let code = every_code(30, Some(at(18, 0)));
+        assert_eq!((next_of(code, at(17, 30)), next_of(code, at(17, 31)), next_of(every_code(60, None), at(23, 30))), (Some(at(18, 0)), None, Some(at(23, 30) + ChronoDuration::minutes(60))));
+        assert_eq!((repeats_at(every_code(60, None), Local::now()), repeats(every_code(120, None)), repeats(every_code(1, None))), ("every hour".into(), "every 2 hours".into(), "every 1 minute".into()));
+        // Said late, it keeps its step; every few days, its time of day.
+        let days = |n: i64| ChronoDuration::days(n);
+        assert_eq!(next_after(every_code(120, None), at(10, 0), at(15, 30)), Some(at(16, 0)));
+        assert_eq!(next_after(every_code(60, None), at(15, 0), at(15, 0) + ChronoDuration::milliseconds(400)), Some(at(16, 0)));
+        assert_eq!(next_after(every_code(2 * 1440, None), at(18, 0), at(20, 30)), Some(at(18, 0) + days(2)));
+        assert_eq!(next_after(every_code(2 * 1440, None), at(18, 0), at(8, 0) + days(5)), Some(at(18, 0) + days(6)));
+        assert_eq!(repeats_at(every_code(2 * 1440, None), at(18, 0)), "every 2 days at 18:00");
+        assert_eq!(repeats_at(every_code(7 * 1440, None), at(18, 0)), "every week on Monday at 18:00");
+        assert_eq!(cancel_words("stop telling me the time").as_deref(), Some(THE_TIME));
+        // The tool: the model's own words do, too, and the reminder is found by its text, never by a day.
+        let store = ReminderStore::in_memory();
+        let told = store.tool(&json!({ "action": "set", "text": "drink water", "repeat": "every 2 hours" })).unwrap();
+        assert!(told.ends_with("set every 2 hours: drink water"), "{told}");
+        let r = store.list().remove(0);
+        assert!((r.due() - Local::now()).num_minutes() >= 118, "{r:?}");
+        assert!(store.tool(&json!({ "action": "recurring" })).unwrap().contains("every 2 hours: drink water"));
+        assert!(store.cancel("monday").is_empty());
+        let told = store.tool(&json!({ "action": "move", "id": "water", "repeat": "every 30 minutes" })).unwrap();
+        assert!(told.ends_with("I'll remind you every 30 minutes instead."), "{told}");
+        assert!((store.list()[0].due() - Local::now()).num_minutes() < 31);
+        assert_eq!((store.cancel("drinking").len(), store.list().len()), (1, 0));
+    }
+
+    #[test]
+    fn he_stops_reminding_when_told_to() {
+        for (said, which) in [
+            ("stop reminding me to drink water", "drink water"), ("stop reminding me", "that"), ("stop reminding me every hour", "that"), ("you can stop reminding me now", "that"),
+            ("dont remind me to drink water anymore", "drink water"), ("dont remind me anymore", "that"), ("dont remind me of the bins", "the bins"), ("you dont need to remind me about the bins anymore", "the bins"),
+            ("no more water reminders", "water"), ("no more reminders about the oven", "the oven"), ("no more reminders", "all"), ("cancel the hourly reminder", "hourly"),
+            ("hör auf mich ans trinken zu erinnern", "trinken"), ("hör auf mich zu erinnern", "that"), ("erinnere mich nicht mehr ans trinken", "trinken"), ("erinnere mich nicht mehr", "that"),
+            ("lösche die erinnerung an die wäsche", "wäsche"), ("keine erinnerungen mehr", "all"),
+        ] {
+            assert_eq!(cancel_words(said).as_deref(), Some(which), "{said}");
+        }
+        for no in ["dont remind me", "stop reading", "remind me to stop", "no more music", "dont let me forget the oven"] {
+            assert_eq!(cancel_words(no), None, "{no}");
+        }
     }
 
     #[test]

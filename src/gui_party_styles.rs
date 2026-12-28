@@ -612,8 +612,9 @@ pub(super) fn picture(half: Vec2) -> f32 {
     (half.x / 2.39).max(if half.x < half.y { 0.8 * half.y } else { 0.0 }).min(half.y)
 }
 
-/// Keep each composition's wrapping and scale, centred on its monitor. Only the bell shares
-/// the stage with the words, beside them on a wide screen and below them on a tall one.
+/// Keep each composition's wrapping and scale, centred on its monitor. Only two share the stage
+/// with the words: the bell, beside them on a wide screen and below them on a tall one, and the
+/// chess board under them.
 fn stage(r: Rect, stage: Stage) -> Rect {
     let (w, h, tall) = (r.width(), r.height(), r.width() < r.height());
     let size = match stage {
@@ -628,11 +629,14 @@ fn stage(r: Rect, stage: Stage) -> Rect {
     if stage == Stage::Belfry {
         at += if tall { vec2(0.0, -0.19 * h) } else { vec2(-0.185 * w, 0.0) };
     }
+    if stage == Stage::Concert(crate::party_styles::Concert::Gambit) {
+        at.y -= 0.34 * h;
+    }
     Rect::from_center_size(at, size)
 }
 
 #[test]
-fn party_lyrics_centre_each_show_except_the_bell() {
+fn party_lyrics_centre_each_show_but_the_bell_and_the_board() {
     use crate::{party_genres, party_scenes, party_shows};
     for (w, h) in [(2560.0, 1440.0), (3440.0, 1440.0), (1080.0, 1920.0), (900.0, 900.0)] {
         let screen = Rect::from_min_size(Pos2::new(-1740.0, 62.0), vec2(w, h));
@@ -642,6 +646,8 @@ fn party_lyrics_centre_each_show_except_the_bell() {
             assert!(screen.contains_rect(words) && words.is_positive(), "{}", show.title);
             if show.title == "hellsbells" {
                 assert!(if w < h { words.center().y < screen.center().y } else { words.center().x < screen.center().x });
+            } else if show.title == "rookb1" {
+                assert!((words.center().x - screen.center().x).abs() < 0.01 && words.bottom() < screen.center().y);
             } else {
                 assert!(words.center().distance(screen.center()) < 0.01, "{} on {w}×{h}", show.title);
             }

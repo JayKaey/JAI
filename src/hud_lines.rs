@@ -17,8 +17,9 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 // ---------------------------------------------------------------------------- live words ----
 
-/// While Sir speaks, the words so far go to Whisper this often.
-pub const LIVE_EVERY: Duration = Duration::from_millis(900);
+/// While Sir speaks, the words so far go to Whisper every so many times they are handed over
+/// (`mid_talk::EVERY`).
+pub const LIVE_EVERY: u32 = 3;
 /// A settled sentence stays this long before it fades.
 const WORDS_STAY: Duration = Duration::from_millis(1400);
 

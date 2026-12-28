@@ -375,19 +375,21 @@ pub fn open(target: &str) -> Result<(), String> {
     opened
 }
 
-/// The names of the programs that run. (On Linux out of `/proc` itself: sysinfo looks at every
-/// thread of every one of them, and takes each thread for a program.)
+/// The names of the programs that run, and of the game that does (Minecraft's program is "java"). (On
+/// Linux out of `/proc` itself: sysinfo looks at every thread of every one of them, and takes each
+/// thread for a program.)
 pub fn programs() -> Vec<String> {
+    let game = crate::vram_guard::game_now().map(|(game, _)| game);
     #[cfg(target_os = "linux")]
     let names = std::fs::read_dir("/proc").into_iter().flatten().flatten().filter(|entry| entry.file_name().to_string_lossy().starts_with(|c: char| c.is_ascii_digit()));
     #[cfg(target_os = "linux")]
-    return names.filter_map(|entry| Some(std::fs::read_to_string(entry.path().join("comm")).ok()?.trim_end().to_string())).collect();
+    return names.filter_map(|entry| Some(std::fs::read_to_string(entry.path().join("comm")).ok()?.trim_end().to_string())).chain(game).collect();
     #[cfg(not(target_os = "linux"))]
     {
         use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
         let mut system = System::new();
         system.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
-        system.processes().values().map(|p| p.name().to_string_lossy().into_owned()).collect()
+        system.processes().values().map(|p| p.name().to_string_lossy().into_owned()).chain(game).collect()
     }
 }
 

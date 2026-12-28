@@ -155,6 +155,12 @@ fn amended(set: &Set, unit: Option<i64>, text: &str, widgets: &[DynamicWidgetSpe
     if let (Set::Entry(_, title), Some(c)) = (set, BEFORE.captures(said)) {
         return crate::intents::parse(&format!("{} the {title}", &c["remind"]));
     }
+    // ("No, every two hours", "make it every half an hour".)
+    if let Set::Reminder(id) = set {
+        if let Some(every) = crate::reminders::every_said(&righted(said).0).filter(|_| reminders.iter().any(|r| r.id == *id)) {
+            return Some(Intent::Tool { name: "reminders", args: json!({ "action": "move", "id": id.to_string(), "repeat": every }) });
+        }
+    }
     let change = change(said)?;
     let now = Local::now().naive_local();
     let tool = |name: &'static str, args: Value| Some(Intent::Tool { name, args });
@@ -329,6 +335,14 @@ pub fn reminder_moved(text: &str) -> Option<Value> {
     static MOVE: LazyLock<Regex> = LazyLock::new(|| {
         re(r"(?i)^(?:jai[,\s]+)?(?:(?:please|bitte|can\s+you|could\s+you|kannst\s+du)\s+)*(?:move|change|shift|push|bring|reschedule|postpone|delay|(?P<set>set)|verschiebe?|verlege?|ändere?)\s+(?:my|the|that|this|meine|die|diese)\s+(?:(?P<named>.+?)\s+)?(?:reminder|erinnerung)\s+(?P<rest>.+)$")
     });
+    // ("Make the hourly reminder every two hours", "change my water reminder to daily".)
+    static OFTEN: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"(?i)^(?:jai[,\s]+)?(?:(?:please|bitte|can\s+you|could\s+you|kannst\s+du)\s+)*(?:make|change|set|turn|switch|mache?|ändere?|stelle?)\s+(?:my|the|that|this|meine|die|diese)\s+(?:(?P<named>.+?)\s+)?(?:reminder|erinnerung)\s+(?:(?:to|into|auf|zu)\s+)?(?:(?:be|come|repeat|ring|go\s+off)\s+)?(?P<often>(?:every|each|alle|jede[nrs]?)\s+.+|hourly|stündlich)$")
+    });
+    if let Some(c) = OFTEN.captures(text.trim().trim_end_matches(['.', '!', '?'])) {
+        let repeat = crate::reminders::every_said(&c["often"])?;
+        return Some(json!({ "action": "move", "id": c.name("named").map_or("next", |named| named.as_str()), "repeat": repeat }));
+    }
     static ABOUT: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:about|for|to|of|that|an|für|zu)\s+(?:(?:the|my|den|die|das|meinen?)\s+)?"));
     let c = MOVE.captures(text.trim().trim_end_matches(['.', '!', '?']))?;
     let (now, rest) = (Local::now().naive_local(), c["rest"].split_whitespace().collect::<Vec<_>>());
@@ -362,6 +376,17 @@ mod tests {
             Intent::Tool { name, args } => (name, args),
             other => panic!("{said}: {other:?}"),
         })
+    }
+
+    #[test]
+    fn how_often_a_reminder_comes_is_changed_by_its_name() {
+        for (said, id, repeat) in [
+            ("Make the hourly reminder every two hours", "hourly", "every 2 hours"),
+            ("Change my water reminder to every 30 minutes.", "water", "every 30 minutes"),
+            ("Can you set the reminder to every three hours?", "next", "every 3 hours"),
+        ] {
+            assert_eq!(reminder_moved(said), Some(json!({"action": "move", "id": id, "repeat": repeat})), "{said}");
+        }
     }
 
     /// Said right after any of these, they are about something else.
@@ -429,6 +454,9 @@ mod tests {
         assert_eq!(of(&Set::Reminder(7), None, "forget it", &[], &reminders), Some(("reminders", json!({ "action": "cancel", "id": "7" }))));
         for said in ["Delete that reminder.", "cancel this reminder", "forget that reminder", "Lösche diese Erinnerung"] {
             assert_eq!(of(&Set::Reminder(7), None, said, &[], &reminders), Some(("reminders", json!({ "action": "cancel", "id": "7" }))), "{said}");
+        }
+        for (said, every) in [("No, every two hours.", "every 2 hours"), ("Make it every half an hour", "every 30 minutes"), ("every 45 minutes instead", "every 45 minutes"), ("Nein, lieber jede Stunde", "every hour")] {
+            assert_eq!(of(&Set::Reminder(7), None, said, &[], &reminders), Some(("reminders", json!({ "action": "move", "id": "7", "repeat": every }))), "{said}");
         }
         assert_eq!(of(&Set::Reminder(7), None, "delete that alarm", &[], &reminders), None, "it set a reminder, no alarm");
         assert_eq!(of(&Set::Reminder(8), None, "at ten", &[], &reminders), None, "gone already");

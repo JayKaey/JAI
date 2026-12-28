@@ -128,6 +128,12 @@ fn toggle(s: &str) -> Option<Choice> {
     Some(either(on, off))
 }
 
+/// "Schließ es": an order about what its own condition names.
+pub(crate) fn of_itself(order: &str) -> bool {
+    static ITSELF: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:schließe?|mache?|öffne|starte|beende) (?:es|ihn|sie)\b"));
+    ITSELF.is_match(order)
+}
+
 /// Orders, and what must hold for each: "if … (then) …", another "if …" or "otherwise …" after it, or the
 /// order first ("mute me if I'm unmuted and unmute me if I'm muted").
 fn cases(text: &str) -> Option<Choice> {
@@ -162,7 +168,9 @@ fn cases(text: &str) -> Option<Choice> {
         if rest.is_empty() && !is_if && !unless && n + 1 < marks.len() {
             continue;
         }
-        let before = cases.first().and_then(|(all, _)| thing(all));
+        // ("Close Discord if it's still open": what the order is about.)
+        let named = || call_of(waits?)?.1["app_name"].as_str().map(str::to_string);
+        let before = cases.first().and_then(|(all, _)| thing(all)).or_else(named);
         // ("Otherwise …", "if not, …", "if it isn't, …": all the rest.)
         let or_else = if is_if && !cases.is_empty() && waits.is_none() { NOT.captures(rest).and_then(|c| ordered(c.get(1)?.as_str(), before.as_deref())) } else { None };
         if or_else.is_some() || !is_if && !unless {
@@ -194,7 +202,7 @@ fn cases(text: &str) -> Option<Choice> {
         return None;
     }
     // ("Wenn Discord startet, …" is a rule as well as this: only what it says of now is this.)
-    if cases.len() == 1 && otherwise.is_none() && marks[0].as_str().eq_ignore_ascii_case("wenn") && crate::kit_notes::rule_command(&crate::intents::normalize_phrase(text)).is_some() {
+    if cases.len() == 1 && otherwise.is_none() && marks[0].as_str().eq_ignore_ascii_case("wenn") && !of_itself(text) && crate::kit_notes::rule_command(&crate::intents::normalize_phrase(text)).is_some() {
         return None;
     }
     let mut choice = Choice { cases, otherwise };
@@ -248,7 +256,7 @@ fn ordered(said: &str, about: Option<&str>) -> Option<String> {
     static AND: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\s*[,;]\s+(?:(?:and|then|und|dann)\s+)*|\s+(?:and\s+then|and|then|und\s+dann|und|dann)\s+"));
     let said = trimmed(said);
     // ("Say good night" is one here.)
-    let one = |order: &str| is_order(order) || crate::light_talk::said_aloud(order).is_some();
+    let one = |order: &str| is_order(order) || crate::light_talk::said_aloud(order).is_some() || crate::system_power::power_meant(order).is_some();
     let known = |order: &str| !order.is_empty() && (one(order) || AND.is_match(order) && AND.split(order).all(one));
     let named = about.filter(|_| IT.is_match(said)).map(|thing| IT.replace(said, regex::NoExpand(thing)).into_owned());
     named.filter(|order| known(order)).or_else(|| known(said).then(|| said.to_string()))
@@ -489,6 +497,14 @@ mod tests {
         either("if it's before 6 am say good night", yes("between 00:00 and 06:00"), "say good night", None);
         either("wenn ich stumm bin, mach mein Mikro an, sonst aus", yes("mute my mic"), "mach mein Mikro an", Some("mach mein Mikro aus"));
         either("Falls das Licht in der Küche an ist, mach es aus", yes("turn on licht in der küche"), "mach das licht in der küche aus", None);
+        either("Close Discord if it's still open", yes("Discord is open"), "Close Discord", None);
+        either("Start Steam if it isn't running", yes("Steam is closed"), "Start Steam", None);
+        either("Open Discord if it's not open yet", yes("Discord is closed"), "Open Discord", None);
+        either("Close Steam if it is still running", yes("Steam is open"), "Close Steam", None);
+        either("Schließ Steam, wenn es noch läuft", yes("Steam is open"), "Schließ Steam", None);
+        either("Falls Discord geschlossen ist, öffne es", yes("Discord is closed"), "öffne discord", None);
+        assert_eq!(read("Lock the PC if no game is running"), Some((vec![(vec![yes("no game is running")], "Lock the PC".into())], None)), "the PC's power as well");
+        either("Wenn Discord offen ist, schließ es", yes("Discord is open"), "schließ discord", None);
         // Several orders for one case, and several things that must hold.
         is("if the music is playing and dark mode is off, pause the music and turn on dark mode", Some((vec![(vec![yes("music is playing"), no("turn on dark mode")], "pause the music and turn on dark mode".into())], None)));
         for other in [

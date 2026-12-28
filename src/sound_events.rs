@@ -46,6 +46,13 @@ fn greeted() -> Result<(Server, u16), String> {
     Ok((server, version))
 }
 
+/// Whether a share records him. (Where the server does not say, it stays as it was.)
+fn look_for_shares() {
+    if let Some(on) = crate::audio_mixer::records_him() {
+        crate::tts::recorded(on);
+    }
+}
+
 /// Listens until the connection breaks.
 fn listen() -> Result<(), String> {
     let failed = |e: ProtocolError| e.to_string();
@@ -55,13 +62,13 @@ fn listen() -> Result<(), String> {
     protocol::read_ack_message(&mut server).map_err(failed)?;
     server.get_ref().set_read_timeout(None).map_err(|e| e.to_string())?;
     crate::audio_mixer::sound_changed(true);
-    crate::tts::recorded(crate::audio_mixer::records_him());
+    look_for_shares();
     loop {
         let (_, Command::SubscribeEvent(event)) = protocol::read_command_message(&mut server, version).map_err(failed)? else { continue };
         crate::audio_mixer::sound_changed(true);
         // (A stream came or went: a share's recording, or the one it records.)
         if matches!(event.event_facility, Of::SourceOutput | Of::SinkInput) && event.event_type != What::Changed {
-            crate::tts::recorded(crate::audio_mixer::records_him());
+            look_for_shares();
         }
     }
 }

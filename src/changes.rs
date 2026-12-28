@@ -92,6 +92,42 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 /// Every change, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        date: "2026-12-28",
+        name: "Called in the middle of talk",
+        entries: &[
+            new("“… and then, Jay, pause, he said …”", "Call him while you talk or sing: he does it within a second or two and leaves out the rest.", "mid_talk"),
+            better("“Jay, pause. What did you say?”", "He pauses, and takes the question for the other person's. Before, he repeated himself."),
+            fixed("Sound for your other programs", "Two minutes after his start the sound server was full. New programs and Discord got no sound."),
+            new("“Record my screen”", "A monitor or a window as a film, with the PC's sound and, if you like, your microphone.", "screen_recorder"),
+            new("“Remind me every hour to …”", "“Every 20 minutes until six”, “alle zwei Stunden”: he says it each time, while you are there.", "remind_every"),
+            better_see("“Tell me the time every hour”", "On the hour, until you stop him. And “every two days at six” or “starting at six” work, too.", "remind_every"),
+            better_see("“Every hour tomorrow morning”", "“From nine to five”, “this evening”, “make it every two hours”: reminders keep to it.", "remind_every"),
+            fixed("“Wait ten minutes, then …”", "He did it at once. Now he waits: for the clock, a download, or the song that is playing."),
+            better_see("“The next time I open Minecraft, …”", "“… play jazz”: a rule for once. “Wait until I'm back, then play music” is one, too.", "rules"),
+            fixed("“Lock the PC when I close Discord”", "He did it at once. Now any order waits for its moment, whether you say that first or last."),
+            better("“Pause the music when the ad comes”", "Where he can't tell the moment he asks whether to do it now, and no longer just does it."),
+            better_see("“Close Discord if it's still open”", "He looks first, and does it or says why not. “Lock the PC if no game is running” works, too.", "toggles"),
+            fixed("“I always lock the PC when I leave”", "He locked it at once. What you only tell him about yourself is no order any more."),
+            fixed("“Remind me to lock the PC”", "He locked it at once. A reminder, a message, a note or a search with such words is just that."),
+            new("“Rook B1” on the board", "In the party lyrics a chess board plays the moves the song names, move by legal move.", "party_lyrics_rook"),
+            fixed("“Hell Bent for Leather”", "In the party lyrics the three riders rode backwards. The road runs away behind them now."),
+            new("Songs whose words nobody timed", "The party lyrics showed nothing for them. Now he hears when each line is sung, and keeps it.", "lyrics_by_ear"),
+            fixed("“Mach abends um zehn die Musik aus”", "He took the whole sentence for a program's name. It is a rule for every evening now."),
+            fixed("“Every night lock the PC at eleven”", "He locked it at once. Now the day may stand first, and without an hour he asks for it."),
+            fixed("“In ten minutes, turn the music off”", "With a pause behind the time he did it at once. Now it waits, and “at eight, Jay, …” does, too."),
+            fixed("“Wake me the day after tomorrow”", "It rang tomorrow. Now that day, “in two days” or “in a week” is the right one, for any order."),
+            fixed("“On the first of January”", "Alarms, the calendar and orders took a date said in words for today. Now it is that day."),
+            fixed("“Remind me every other Friday”", "It was one reminder with a crooked text. “On the first Monday of the month” is a day now, too."),
+            better("“In about ten minutes”, “around eight”", "Times said roughly count, also “an hour from now”, “in a few minutes” and “so um acht”."),
+            new("“Until the film is over”", "“Do not disturb while I'm playing”, “mute Discord until the download is done”: then it ends.", "for_a_while"),
+            better("“When the game starts, …”", "“… turn off the lights”: that is any game now. He took it for a program with that name."),
+            fixed("“Play jazz when I open Minecraft”", "He looked for a song with that whole name. It is a rule for the program now, as with any order."),
+            fixed("“When I start Minecraft, …”", "On Linux that rule never went off, for the game's program is called “java”. Now it does."),
+            fixed("“Wake me with Highway to Hell at seven”", "He kept only the first word. Now the whole song, “my gym playlist” or “some music” wakes you."),
+            better("“Close Discord and open it again”", "One order with one answer now. It was told as two, the opening before the closing."),
+        ],
+    },
+    Release {
         date: "2026-12-27",
         name: "Flick a window away, and nod to him",
         entries: &[
@@ -1958,11 +1994,25 @@ pub const EXPLANATIONS: &[Explanation] = &[
         know: "He takes the moment the sun sets, not the dark half an hour later. It is one time only: for every day, tell him the clock time.",
     },
     Explanation {
+        id: "screen_recorder",
+        title: "Record the screen",
+        what: "He films the monitor you are using, another one or a single window, with everything the PC plays. The graphics card does the work, so what you do meanwhile hardly feels it. The film is an MP4 in your videos, in JAI_Recordings.",
+        say: &["Jay, record my screen.", "Jay, record this window with my microphone.", "Jay, record my screen for two minutes.", "Jay, stop recording.", "Jay, play the recording."],
+        know: "The board reads RECORDING while it runs. If the PC goes off in the middle, the film still plays up to its last seconds. “Discard the recording” saves nothing.",
+    },
+    Explanation {
         id: "remind_moment",
         title: "Reminders for a moment",
         what: "A reminder can wait for something to happen instead of a time: you leaving or entering the room (the camera sees it), a program opening or closing, a message from someone, a download or a game ending. He says it then, once.",
         say: &["Jay, when I leave the room, remind me to take my keys.", "Jay, remind me to eat when I open Steam.", "Jay, remind me to install it when the download is finished."],
         know: "With “whenever” or “every time” he says it each time. “List my rules” shows what waits, and “delete the last rule” takes it back.",
+    },
+    Explanation {
+        id: "remind_every",
+        title: "Reminders every so often",
+        what: "A reminder can come back every few minutes, hours, days or weeks: to drink, to stand up, to water the plants. It goes on until the time you name, or until you cancel it.",
+        say: &["Jay, remind me every hour to drink water.", "Jay, remind me every 20 minutes until six to look away from the screen.", "Jay, remind me every two days at six to water the plants.", "Jay, tell me the time every hour.", "Jay, cancel the water reminder."],
+        know: "While nobody seems to be at the PC he keeps quiet: half an hour without a key or the mouse, nothing playing and nobody before the camera. What comes every four hours or more he says all the same.",
     },
     Explanation {
         id: "larger_mind",
@@ -2528,6 +2578,20 @@ pub const EXPLANATIONS: &[Explanation] = &[
         know: "In a long solo the title moves up and the figure comes closer. You can have the lettering on any song by its name: Sawblade, Padded Cell, Headlight, Leather, Hound, Stitches, Katana, Tarot, Megalith, Quest, Tavern and Chainsaw. The steel rider and the man with the saw are drawn by J.A.I. himself. They are not pictures from the album cover or the film.",
     },
     Explanation {
+        id: "party_lyrics_rook",
+        title: "“Rook B1” on the board",
+        what: "Play the chess song by PIEchess and choose changing styles. Under its words stands a board that plays what they tell: the endgame that White throws away with one step of the king, what would have won it up to the mate, the rook that goes to b1 instead of castling, and the knight that shuts in its own bishop. A square that is named lights up on the board and in the line. The bar at the side shows who stands better, as beside every chess game.",
+        say: &["Jay, party lyrics in changing styles.", "Jay, party lyrics in the Gambit style."],
+        know: "Every move is legal chess. Where the song leaves a position open, the rest of the board is J.A.I.'s own. The board follows the squares as they are sung, so it keeps time in other versions of the song, too. You can have the lettering on any song by its name, Gambit.",
+    },
+    Explanation {
+        id: "lyrics_by_ear",
+        title: "Songs whose words nobody timed",
+        what: "For some songs the words can be found, but not when each line is sung. He takes them all the same and lays them over the song by their length. Then he listens along: every line he hears gets its time, and the lines still to come move with it.",
+        say: &["Jay, party lyrics."],
+        know: "The first time a line can come too early or too late. What he heard is kept on this PC, so the next time it fits. While a game runs he only keeps the song's sound and listens to it when the game is over. Words in Chinese or Japanese signs he cannot time.",
+    },
+    Explanation {
         id: "party_lyrics_deal",
         title: "A card for every word",
         what: "Play Ace of Spades by Motörhead with Party Lyrics in changing styles. The first card slides in from the left. New words join it from the right, with a gold edge around the word being sung. The title brings out the four aces. During the solo the hand clears away.",
@@ -2854,8 +2918,8 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "for_a_while",
         title: "Any change for a while",
-        what: "Add how long to an order, or until when (\"make the HUD red for an hour\", \"set Discord to 20 percent for half an hour\", \"turn on night light until six\") and it is done now and put back by itself when the time is up: only what that order changed. \"What is scheduled?\" lists when, \"cancel that\" keeps the change, and \"undo that\" puts it back at once.",
-        say: &["Jay, make the HUD red for an hour.", "Jay, turn on night light until six.", "Jay, play some music for half an hour.", "Jay, show the radar for ten minutes."],
+        what: "Add how long to an order, or until when (\"make the HUD red for an hour\", \"set Discord to 20 percent for half an hour\", \"turn on night light until six\") and it is done now and put back by itself when the time is up: only what that order changed. The end may be something that happens, too: a film, a game, a download or a timer. \"What is scheduled?\" lists when, \"cancel that\" keeps the change, and \"undo that\" puts it back at once.",
+        say: &["Jay, make the HUD red for an hour.", "Jay, turn on night light until six.", "Jay, play some music for half an hour.", "Jay, do not disturb until the film is over."],
         know: "It works for the orders he can take back: the look, the mixer and the volume, music, his views, the brightness, the desktop's settings. What you changed in the meantime stays as you left it. Orders with a time of their own keep it (\"mute for ten minutes\", the sleep timer, \"keep the PC awake for two hours\"). A restart drops the putting back, and he says so once.",
     },
     Explanation {
@@ -3436,7 +3500,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
         id: "rules",
         title: "Whenever-rules",
         what: "Your own automatic rules: when a program starts or closes, or at a time of day, he carries out an order as if you had just given it. Anything he can do on your word, a rule can do.",
-        say: &["whenever Minecraft starts, set the music to 20 percent", "when Discord closes, unmute the music", "every day at 7:30 open my calendar", "list my rules   ·   delete rule 2"],
+        say: &["whenever Minecraft starts, set the music to 20 percent", "when Discord closes, unmute the music", "every day at 7:30 open my calendar", "the next time I open Minecraft, play jazz", "list my rules   ·   delete rule 2"],
         know: "A rule is only kept when its order is one he knows. Rules fire on a change: a program that is already running when he starts does not count as started.",
     },
     Explanation {
@@ -3564,6 +3628,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "The Simulation Lab works the physics out itself: orbits of the sun, planets, moons and comets, ripples in a tank and through a slit, standing waves on a string, the Doppler effect and a sonic boom, sound as pressure, light through a double slit, a mass on a spring, a double pendulum, balls bouncing in a box, and any formula of x and y as a surface in 3D. Each has sliders you can set by name, and \"simulate it again\" or \"plot it with 3 m\" changes the one just shown.",
         say: &["simulate the sun, the earth and a comet", "zeig mir das Sonnensystem", "show me ripples with a single slit", "simulate standing waves", "simulate the doppler effect", "simuliere den Doppelspalt", "plot z = sin(x) * cos(y)", "set the speed to 200"],
         know: "The solar system uses the planets' real orbits (AU, years and Sun masses); distances are drawn by their square root, or the inner planets would be a dot beside Neptune. Beside a game a running simulation slows to four frames a second.",
+    },
+    Explanation {
+        id: "mid_talk",
+        title: "Call him in the middle of a sentence",
+        what: "While you talk with somebody or sing, a small ear listens along for his name alone. Where it hears it, the good ear reads the few seconds around it by themselves, so \"… and then we drove home, Jay, pause, because the car …\" pauses the music while you go on talking. What you say before and behind is left out, and an order is carried out once.",
+        say: &["Jay, pause", "Jay, next song", "Jay, turn the volume down", "Jay, mute my mic", "Jay, mach die Musik leiser"],
+        know: "Talk about somebody called Jay is no call (\"I told Jay to pause the game\"). A sentence heard as a report (\"Jay paused the music\") counts only for light things such as music and volume. He does not listen along while the listening lock is on, over his own voice, or when you call him by another name than Jay. It takes about a twenty-fifth of one core while somebody speaks, and nothing in the quiet.",
     },
     Explanation {
         id: "background",

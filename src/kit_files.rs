@@ -574,21 +574,26 @@ async fn zip(ctx: &ToolContext) -> Result<String, String> {
 
 const ARCHIVES: [&str; 9] = ["zip", "7z", "rar", "tar", "gz", "tgz", "xz", "bz2", "zst"];
 
-/// The newest screenshot to the trash, on his yes: the very one he was asked about.
+/// The newest screenshot to the trash, on his yes.
 async fn trash_screenshot(ctx: &ToolContext, args: &Value) -> Result<String, String> {
-    use crate::duplicates::{to_trash, BIN};
     let last = tokio::task::spawn_blocking(crate::image_viewer::latest_screenshot).await.map_err(|e| e.to_string())?.ok_or("I found no screenshot of yours, Sir.")?;
+    trash_newest(ctx, args, last, "screenshot", "file_helper")
+}
+
+/// The newest file of a kind to the trash, on his yes: the very one he was asked about.
+pub(crate) fn trash_newest(ctx: &ToolContext, args: &Value, last: PathBuf, kind: &str, tool: &str) -> Result<String, String> {
+    use crate::duplicates::{to_trash, BIN};
     if args["confirmed"] == true {
         if args["path"].as_str().is_none_or(|path| Path::new(path) != last) {
-            return Err("There is a newer screenshot by now, Sir, so I left them alone.".into());
+            return Err(format!("There is a newer {kind} by now, Sir, so I left them alone."));
         }
         to_trash(std::slice::from_ref(&last))?;
         return Ok(say(format!("{} is in the {BIN}.", name_of(&last)), format!("It is in the {BIN}, Sir.")));
     }
     let taken = last.metadata().and_then(|m| m.modified()).map_err(|e| e.to_string())?;
     let ago = crate::earth::spoken_ago((Local::now() - chrono::DateTime::<Local>::from(taken)).num_seconds());
-    ctx.focus.note_offer(crate::focus::PendingOffer { tool: "file_helper".into(), args: json!({"action": "trash_screenshot", "path": last, "confirmed": true}), terminate: None });
-    let asks = format!("Shall I put the screenshot from {ago} into the {BIN}, Sir?");
+    ctx.focus.note_offer(crate::focus::PendingOffer { tool: tool.into(), args: json!({"action": args["action"], "path": last, "confirmed": true}), terminate: None });
+    let asks = format!("Shall I put the {kind} from {ago} into the {BIN}, Sir?");
     Ok(say(format!("{}\n{asks}", name_of(&last)), asks))
 }
 

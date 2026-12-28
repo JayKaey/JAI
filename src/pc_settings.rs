@@ -208,7 +208,8 @@ pub fn command(s: &str) -> Option<Value> {
         return Some(json!({"action": "set", "id": "do_not_disturb", "value": if c.name("on").is_some() { "off" } else { "on" }}));
     }
     // (His own look stays his: "clock with seconds" is the clock on his desktop, not the taskbar's.)
-    let (r, value) = order(s, os(), &mut terminal).filter(|_| crate::hud_feel::command(s).is_none())?;
+    // ("Every evening at eight, turn on night light" is a rule for that hour: `kit_notes`.)
+    let (r, value) = order(s, os(), &mut terminal).filter(|_| crate::hud_feel::command(s).is_none() && !crate::kit_notes::comes_again(s))?;
     Some(match value {
         Some(value) => json!({"action": "set", "id": r.e.id, "value": value}),
         None => json!({"action": "get", "id": r.e.id}),

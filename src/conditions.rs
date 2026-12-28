@@ -74,8 +74,8 @@ pub fn if_of(line: &str) -> Option<If> {
     static AFTER: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^(after|before|nach|vor) {AT}$")));
     static WEEKDAY: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:on |a )?(?:weekdays?|work ?days?|school ?days?)$|^unter der woche$|^werktags$"));
     static WEEKEND: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:at |on |am )?(?:the |a )?(?:weekends?|wochenende)$"));
-    static OPEN: LazyLock<Regex> = LazyLock::new(|| re(r"^(.+?) (?:is |ist )?(not |isnt |nicht )?(?:open|running|offen|läuft)$"));
-    static CLOSED: LazyLock<Regex> = LazyLock::new(|| re(r"^(.+?) (?:is |ist )?(?:closed|geschlossen)$"));
+    static OPEN: LazyLock<Regex> = LazyLock::new(|| re(r"^(.+?) (?:is |ist )?(?:still |already |noch |schon |gerade )?(not |isnt |nicht )?(?:mehr |already )?(?:open|running|offen|läuft)(?: (?:ist|yet|already|anymore|now))?$"));
+    static CLOSED: LazyLock<Regex> = LazyLock::new(|| re(r"^(.+?) (?:is |ist )?(?:still |already |noch |schon )?(?:closed|geschlossen)(?: ist)?$"));
     static CALL: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:im|i am) (not )?(?:in|on) (?:a|any|the|my) (?:\w+ )?call$|^ich (nicht )?(?:im|in einem) (?:\w+ ?)?(?:call|anruf|gespräch) bin$"));
     let said = crate::ear::words(line).join(" ");
     let s = LEAD.replace(&said, "");
@@ -107,7 +107,7 @@ pub fn if_of(line: &str) -> Option<If> {
     if let Some(state) = crate::toggles::state_of(&s) {
         return Some(state);
     }
-    let program = |app: &str| app.split(' ').count() <= 3 && !matches!(app, "it" | "this" | "that" | "i");
+    let program = |app: &str| app.split(' ').count() <= 3 && !matches!(app, "it" | "its" | "this" | "that" | "i" | "es" | "er" | "sie" | "das");
     if let Some(c) = OPEN.captures(&s).filter(|c| program(&c[1])) {
         return Some(If::Open(c[1].to_string(), c.get(2).is_none()));
     }
@@ -339,7 +339,7 @@ fn start(words: &str) -> Option<Protocol> {
 
 /// An order as it can be a step.
 fn known(order: &str) -> bool {
-    is_tell_me(order) || is_read_out(order) || is_order(order)
+    is_tell_me(order) || is_read_out(order) || is_order(order) || crate::system_power::power_meant(order).is_some()
 }
 
 /// The steps in a piece of the sentence: orders joined by "and" are one each.
@@ -440,6 +440,15 @@ pub fn name_for(p: &Protocol, store: &ProtocolStore) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_protocol_may_end_with_the_pcs_power() {
+        for said in ["If I say good night, lock the PC", "When I say good night, pause the music and shut down the PC"] {
+            let p = protocol_of(said).unwrap_or_else(|| panic!("{said}"));
+            assert_eq!((p.trigger_phrases.as_slice(), command(said).is_some()), (&["good night".to_string()][..], true), "{said}");
+            assert_eq!(crate::system_power::power_request(said), None, "{said}");
+        }
+    }
 
     /// Every condition in his words, and as it is kept: read back the same.
     #[test]

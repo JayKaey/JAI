@@ -608,7 +608,7 @@ fn words_of(text: &str) -> Vec<String> {
 }
 
 /// A phrase with an English word in it (his "I" too, which no other language writes large).
-fn looks_english(text: &str) -> bool {
+pub(crate) fn looks_english(text: &str) -> bool {
     text.split(|c: char| c.is_whitespace() || matches!(c, '\'' | '’' | '-')).any(|w| w.trim_matches(|c: char| !c.is_alphanumeric()) == "I" || ENGLISH.contains(&word_key(w).as_str()))
 }
 

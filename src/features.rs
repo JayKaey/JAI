@@ -291,6 +291,24 @@ fn monitor_in(lower: &str) -> Option<String> {
     None
 }
 
+/// The music an alarm is to play: "with Highway to Hell at seven", "at 6:30 with my gym playlist",
+/// "for 7 and play Thunderstruck"; "music": any of his.
+fn wakes_with(text: &str) -> Option<String> {
+    static MUSIC: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)\b(?:with|mit|(?:and|und) (?:play|spiele?)|playing)\s+(?:(?:the|my|some|a|an|meiner?|meinem|dem|der|etwas|einem)\s+)?(?:(?:songs?|playlist|track|lied)\s+(?:(?:called|named|namens)\s+)?)?",
+            r"(?P<what>.+?)(?:\s+playlist)?(?:,?\s+(?:(?:at|for|on|um|am|für)\s+(?:\d|the\b|half\b|quarter\b|noon\b|one\b|two\b|three\b|four\b|five\b|six\b|seven\b|eight\b|nine\b|ten\b|eleven\b|twelve\b|eins\b|zwei\b|drei\b|vier\b|fünf\b|sechs\b|sieben\b|acht\b|neun\b|zehn\b|elf\b|zwölf\b|halb\b|\w+(?:day|tag)s?\b)|tomorrow\b|today\b|every\b|each\b|morgen\b|heute\b|jeden\b|no matter\b|don'?t adjust\b|do not adjust\b|please\b|bitte\b).*)?[.!?\s]*$"
+        )).unwrap()
+    });
+    let what = MUSIC.captures(text)?["what"].trim_matches(['"', '“', '”', '\'']).to_string();
+    match what.to_lowercase().as_str() {
+        "music" | "musik" | "song" | "lied" | "something nice" | "something" => Some("music".into()),
+        // ("With the lights on", "with a quiet tone": no music.)
+        other if other.split(' ').any(|w| matches!(w, "light" | "lights" | "licht" | "tone" | "sound" | "ton" | "alarm" | "news" | "briefing" | "weather" | "label" | "name" | "me" | "you" | "coffee" | "kaffee")) => None,
+        _ => Some(what),
+    }
+}
+
 /// Deterministic routes for the field systems (the small local model rarely calls tools).
 pub fn route_text(text: &str) -> Option<Route> {
     let lower = text.to_lowercase();
@@ -531,6 +549,9 @@ pub fn route_text(text: &str) -> Option<Route> {
                 return verbatim("set_smart_morning_alarm", args);
             }
         }
+        // ("The day after tomorrow", "in two days": no tomorrow.)
+        let dated = crate::later::by_its_date(text);
+        let text = dated.as_deref().unwrap_or(text);
         // ("Half past six", "viertel vor acht", "seven fifteen": read as the figures they are.)
         let figures = crate::listening_lock::times_in_figures(text, if moves { &["from", "to", "von", "auf"] } else { &["at", "by", "um", "for", "für", "auf", "gegen", "alarm", "tomorrow", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] });
         // ("For school days" is "on weekdays"; a day of the calendar, "January 3rd", is out of the
@@ -625,7 +646,7 @@ pub fn route_text(text: &str) -> Option<Route> {
                     return None;
                 }
                 let day = said.iter().find(|w| matches!(w.as_str(), "tomorrow" | "morgen") || (w.len() >= 6 && crate::pim::weekday_named(w).is_some()));
-                let playlist = after(text, &lower, &["playlist ", "play ", "with "]).map(|s| s.split_whitespace().next().unwrap_or(s).trim_end_matches(['.', ',']).to_string());
+
                 let adjust = !has(&lower, &["don't adjust", "do not adjust", "no matter what", "fixed"]);
                 // "… at 7 pm to call mum": what it is for, after the time. ("For school" is
                 // why he gets up, no label: a wake-up stays one.)
@@ -634,6 +655,7 @@ pub fn route_text(text: &str) -> Option<Route> {
                 static CALLED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:called|named|labell?ed|titled|namens)\s+(.+?)\s+(?:for|at|on|um|für)\b").unwrap());
                 let called = CALLED.captures(text).map(|c| c[1].to_string());
                 let label = label.or(called.as_deref());
+                let playlist = label.is_none().then(|| wakes_with(text)).flatten();
                 let mut args = json!({ "wake_time": at, "adjust_for_cancelled_classes": adjust, "playlist_name": playlist, "label": label.unwrap_or("") });
                 if let Some(days) = repeat {
                     args["repeat"] = json!(crate::reminders::repeat_label(days));
@@ -1153,6 +1175,15 @@ mod tests {
         let a = route_text("wake me at 6:30 with JaysRock").unwrap();
         assert_eq!((a.tool, a.args["wake_time"].as_str(), a.args["playlist_name"].as_str()), ("set_smart_morning_alarm", Some("06:30"), Some("JaysRock")));
         assert_eq!(route_text("set an alarm for 7 pm").unwrap().args["wake_time"], "19:00");
+        for (said, at, music) in [
+            ("Wake me up with Highway to Hell at seven", "07:00", json!("Highway to Hell")), ("Wake me at seven with my gym playlist", "07:00", json!("gym")),
+            ("Wake me tomorrow at 6:30 with the song Back in Black.", "06:30", json!("Back in Black")), ("Set an alarm for 7 and play Thunderstruck", "07:00", json!("Thunderstruck")),
+            ("Weck mich um 7 mit Highway to Hell", "07:00", json!("Highway to Hell")), ("Wake me with some music at 8", "08:00", json!("music")),
+            ("Wake me at 7 with the lights on", "07:00", Value::Null), ("Set an alarm for 7 pm to play tennis with Max", "19:00", Value::Null), ("Wake me at 7", "07:00", Value::Null),
+        ] {
+            let args = route_text(said).unwrap_or_else(|| panic!("{said}")).args;
+            assert_eq!((args["wake_time"].as_str(), &args["playlist_name"]), (Some(at), &music), "{said}");
+        }
         let m = route_text("download this video as mp3 from 1:20 to 2:05").unwrap();
         assert_eq!((m.args["format"].as_str(), m.args["start_time"].as_str()), (Some("mp3"), Some("1:20")));
         assert_eq!(route_text("do some deep research on solid state batteries").unwrap().args["depth"], "deep");

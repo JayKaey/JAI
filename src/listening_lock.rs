@@ -312,7 +312,7 @@ pub fn verdict(text: &str, mic_on: bool) -> Verdict {
 
 /// A number below ten thousand as Sir says it or the recogniser writes it: "7", "seven",
 /// "sieben", "twenty", "fünfundvierzig". ("Forty five" is two words: `number_ending_at`.)
-fn number_word(word: &str) -> Option<u64> {
+pub(crate) fn number_word(word: &str) -> Option<u64> {
     if word.chars().all(|c| c.is_ascii_digit()) {
         return word.parse().ok().filter(|n| *n < 10_000);
     }

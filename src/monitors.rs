@@ -167,7 +167,9 @@ pub fn resolve(target: &Value, current: Option<usize>, monitors: &[Monitor]) -> 
         "primary" | "main" | "haupt" | "hauptbildschirm" | "primären" | "primary one" => monitors.iter().find(|m| m.primary).map(|m| m.index).or(Some(1)),
         "left" | "left one" | "linken" | "linke" | "links" => by_x(true),
         "right" | "right one" | "rechten" | "rechte" | "rechts" => by_x(false),
-        "middle" | "middle one" if count % 2 == 1 => {
+        "upper" | "top" | "oberen" | "obere" => monitors.iter().min_by_key(|m| m.rect[1]).map(|m| m.index),
+        "lower" | "bottom" | "unteren" | "untere" => monitors.iter().max_by_key(|m| m.rect[1]).map(|m| m.index),
+        "middle" | "middle one" | "center" | "centre" | "mittleren" | "mittlere" if count % 2 == 1 => {
             let mut sorted: Vec<&Monitor> = monitors.iter().collect();
             sorted.sort_by_key(|m| m.rect[0]);
             Some(sorted[count / 2].index)
@@ -385,6 +387,10 @@ mod tests {
         assert_eq!(resolve(&json!("left"), None, &m), Some(2));
         assert_eq!(resolve(&json!("right"), None, &m), Some(3));
         assert_eq!((resolve(&json!("middle"), None, &m), resolve(&json!("middle"), None, &m[..2])), (Some(1), None));
+        assert_eq!(resolve(&json!("mittleren monitor"), None, &m), Some(1));
+        let mut stacked = m.clone();
+        stacked[2].rect[1] = -1_500;
+        assert_eq!((resolve(&json!("upper monitor"), None, &stacked), resolve(&json!("the bottom screen"), None, &stacked[1..]).is_some()), (Some(3), true));
         assert_eq!(resolve(&json!("primary"), Some(3), &m), Some(1));
         assert_eq!(resolve(&json!("next"), Some(3), &m), Some(1));
         assert_eq!(resolve(&json!("next"), Some(1), &m), Some(2));

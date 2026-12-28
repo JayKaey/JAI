@@ -37,10 +37,29 @@ fn within<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'sta
     rx.recv_timeout(Duration::from_secs(3)).map_err(|_| "the sound server did not answer".to_string())?
 }
 
-fn client() -> Result<pulseaudio::Client, String> {
+/// A connection to the server, which ends with this. (The crate's own thread holds one open for ever, and the
+/// server takes 64 from all programs together: with a look for new microphones every few seconds nobody else
+/// got in two minutes after his start, 3.77 to 3.81.)
+struct Connection(pulseaudio::Client, std::os::unix::net::UnixStream);
+
+impl std::ops::Deref for Connection {
+    type Target = pulseaudio::Client;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        let _ = self.1.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+fn client() -> Result<Connection, String> {
     let socket = pulseaudio::socket_path_from_env().ok_or("no sound server")?;
     let socket = std::os::unix::net::UnixStream::connect(socket).map_err(|e| e.to_string())?;
-    pulseaudio::Client::new_unix(c"J.A.I.", socket, Some(cookie())).map_err(|e| e.to_string())
+    let line = socket.try_clone().map_err(|e| e.to_string())?;
+    pulseaudio::Client::new_unix(c"J.A.I.", socket, Some(cookie())).map(|client| Connection(client, line)).map_err(|e| e.to_string())
 }
 
 /// The cookie the server is greeted with: its file's, else 256 zero bytes. (Without a file the
@@ -82,7 +101,7 @@ pub fn outputs() -> Option<Vec<String>> {
 /// A microphone being heard; dropping it ends the stream.
 pub struct Capture {
     _stream: pulseaudio::RecordStream,
-    _client: pulseaudio::Client,
+    _client: Connection,
 }
 
 /// Opens microphone `index`: its sound, mono at `RATE`, goes to `hear` as it comes, about every

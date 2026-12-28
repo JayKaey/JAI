@@ -2686,10 +2686,10 @@ pub fn sound_changed(listening: bool) {
     known.changed();
 }
 
-/// Whether a screen share records his own stream (`imp::records_him`).
+/// Whether a screen share records his own stream (`imp::records_him`; None: the server does not say).
 #[cfg(target_os = "linux")]
-pub fn records_him() -> bool {
-    imp::records_him().unwrap_or(false)
+pub fn records_him() -> Option<bool> {
+    imp::records_him().ok()
 }
 
 /// The sound server's name for an output known by its description (`imp::sink_node`).
@@ -3528,6 +3528,10 @@ mod tests {
             assert!(outputs().iter().all(|d| d.muted == muted && (d.level - level).abs() < 0.01), "{muted} {level}");
         }
         assert_eq!(crate::sound_events::set(&[("nowhere".to_string(), Set::Mute(true))]).unwrap(), [false]);
+        // (A look for microphones leaves no connection behind: the server takes 64, all programs together.)
+        for look in 1..=100 {
+            assert!(crate::pulse_mic::sources().is_some(), "look {look}");
+        }
     }
 
     /// The machine's output devices as the mixer sees them (nothing is changed, no sound):

@@ -15,13 +15,14 @@ pub enum Concert {
     // (Sir's twelve of 2026-12-24.)
     Sawblade, Padded, Headlight, Leather, Hound, Stitches,
     Katana, Tarot, Megalith, Quest, Tavern, Chainsaw,
+    Gambit,
 }
 
 impl Concert {
     /// Those with lettering of their own (`concert_words`).
     pub(crate) fn told(self) -> bool {
         use Concert::*;
-        matches!(self, Sawblade | Padded | Headlight | Leather | Hound | Stitches | Katana | Tarot | Megalith | Quest | Tavern | Chainsaw)
+        matches!(self, Sawblade | Padded | Headlight | Leather | Hound | Stitches | Katana | Tarot | Megalith | Quest | Tavern | Chainsaw | Gambit)
     }
 }
 
@@ -188,7 +189,7 @@ pub enum Kind {
 }
 
 /// Every style, by the name Sir says it by.
-const NAMES: [(Kind, &str); 99] = [
+const NAMES: [(Kind, &str); 100] = [
     (Kind::Reel, "Reel"),
     (Kind::FisheyeVisual, "Fisheye Visual"),
     (Kind::Ship, "Ship"),
@@ -288,6 +289,7 @@ const NAMES: [(Kind, &str); 99] = [
     (Kind::Concert(Concert::Quest), "Quest"),
     (Kind::Concert(Concert::Tavern), "Tavern"),
     (Kind::Concert(Concert::Chainsaw), "Chainsaw"),
+    (Kind::Concert(Concert::Gambit), "Gambit"),
 ];
 
 /// What Sir keeps to see every style in turn, or only those made for the glow.

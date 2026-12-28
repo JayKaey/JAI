@@ -1356,6 +1356,14 @@ fn assistant_command(s: &str, original: &str) -> Option<Intent> {
     if let Some(what) = crate::reminders::parse_back(original) {
         return tool("reminders", json!({ "action": "when_back", "text": what }));
     }
+    // ("Remind me every hour to drink water.")
+    if let Some(often) = crate::reminders::parse_every(original, chrono::Local::now()) {
+        let mut args = json!({ "action": "set", "text": often.what, "due_ms": often.first.timestamp_millis(), "repeat": often.repeat });
+        if often.open {
+            args["open"] = true.into();
+        }
+        return tool("reminders", args);
+    }
     // "Every weekday at 7 remind me to take my vitamins": before the one-time request, which
     // would take "every Monday at 18:00" for the next Monday only.
     if let Some((mask, tod, what)) = crate::reminders::parse_repeating(original) {
@@ -3453,6 +3461,11 @@ static APP_RESTART: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:restart|relaunch|(?:close|quit)\s+and\s+(?:reopen|restart))\s+(.+?)$|^(?:close|quit)\s+(.+?)\s+and\s+(?:reopen|open|start)\s+it(?:\s+again)?$|^starte?\s+(.+?)\s+neu$")
 });
 
+/// "Close Discord and open it again": one order, not two.
+pub(crate) fn restarts(text: &str) -> bool {
+    APP_RESTART.captures(&normalize_phrase(text)).is_some_and(|c| c.get(2).is_some())
+}
+
 /// "Reopen the last program I closed", "bring back the window I just closed".
 static APP_REOPEN: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:reopen|bring\s+back|open)\s+(?:the\s+)?(?:last\s+)?(?:app|application|program|window)\s+(?:that\s+)?(?:i\s+)?(?:have\s+)?(?:just\s+|last\s+)?closed(?:\s+again)?$|^(?:reopen|bring\s+back|open)\s+(?:the\s+)?(?:last|recently|just)\s+closed\s+(?:app|application|program|window)(?:\s+again)?$|^(?:reopen|bring\s+back)\s+(?:the\s+)?last\s+(?:app|application|program|window)$|^(?:öffne|starte?|mach)\s+das\s+(?:letzte|zuletzt\s+geschlossene)\s+(?:programm|fenster)\s+(?:wieder|nochmal|noch\s+mal)(?:\s+auf)?$")
@@ -3571,7 +3584,7 @@ fn held_back(text: &str) -> bool {
 /// Discord?". A sentence that goes on to an order ("is it open? close it") does not count.
 pub fn only_asks(text: &str) -> bool {
     static ASKING: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^(?:(?:jai|hey|ok|okay|so|well|also|sir|uh|um|und|aber|sag\s+mal)\s+)*(?:is|isn\s?t|are|aren\s?t|am|was|were|did|didn\s?t|does|doesn\s?t|do\s+(?:i|you)|don\s?t\s+(?:i|you)|has|have\s+(?:i|you)|why|what|whats|which|who|whos|whose|when\s+(?:is|are|was|were|did|do|does|will|can|should)|where|wheres|how|hows|will\s+(?:i|it|there|we|he|she|they|the|my)|should\s+i|shall\s+i|must\s+i|ist|sind|bin|war|waren|hast|hat|hatte|hatten|habe\s+ich|warum|wieso|weshalb|welche|welcher|welches|welchen|wer|wann|wo|wie|läuft|laeuft|soll\s+ich|sollte\s+ich|muss\s+ich|darf\s+ich)\b")
+        re(r"^(?:(?:jai|hey|ok|okay|so|well|also|sir|uh|um|und|aber|sag\s+mal)\s+)*(?:is|isn\s?t|are|aren\s?t|am\s+i|was|were|did|didn\s?t|does|doesn\s?t|do\s+(?:i|you)|don\s?t\s+(?:i|you)|has|have\s+(?:i|you)|why|what|whats|which|who|whos|whose|when\s+(?:is|are|was|were|did|do|does|will|can|should)|where|wheres|how|hows|will\s+(?:i|it|there|we|he|she|they|the|my)|should\s+i|shall\s+i|must\s+i|ist|sind|bin|war|waren|hast|hat|hatte|hatten|habe\s+ich|warum|wieso|weshalb|welche|welcher|welches|welchen|wer|wann|wo|wie|läuft|laeuft|soll\s+ich|sollte\s+ich|muss\s+ich|darf\s+ich)\b")
     });
     static SUGGESTS: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^(?:(?:jai|hey|ok|okay|so|well|also|sir|uh|um|und|aber|sag\s+mal)\s+)*(?:how\s+about|what\s+about|why\s+don\s?t\s+you|why\s+not|do\s+you\s+mind|wie\s+wäre\s+es|wie\s+waere\s+es|was\s+ist\s+mit|warum\s+nicht)\b")
@@ -6366,6 +6379,33 @@ pub fn makes_up(text: &str) -> bool {
     MAKES_UP.is_match(&words) && !KNOWN.is_match(&words) || WRITES.is_match(&words) && !ORDERED.is_match(&words)
 }
 
+/// He tells what he or others do ("I always pause the music when somebody calls", "I turn off the PC when
+/// I go to bed"): the parsers would find an order in it, and there is none.
+pub(crate) fn tells_a_habit(text: &str) -> bool {
+    static HABIT: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"(?i)^(?:(?:hey|jai|jay|sir|well|so|and|but|yes|no|yeah|you know|honestly|actually|remember(?: that)?|merk dir|dass|ja|nein|also|und|aber)[\s,]+)*",
+            r"(?:(?:when(?:ever)?|once|after|as soon as|wenn|sobald|nachdem)\s+\w\S*\s+\w\S*[^,]*?[,\s]\s*|(?:(?:every|each|jede[nsr]?)\s+(?:single\s+)?(?:day|morning|afternoon|evening|night|week|weekend|month|year|\w+day|tag|morgen|vormittag|nachmittag|abend|nacht|woche|wochenende|monat|jahr|\w+tag|mittwoch)|(?:(?:on|at)\s+)?(?:weekends|\w+days)|daily|täglich|werktags|\w+tags|mittwochs|abends|morgens|nachts)\s+(?:(?:at|um)\s+\S+\s+(?:(?:uhr|o['’]?clock|am|pm|a\.m\.|p\.m\.)\s+)?)?|(?:dann|danach|immer|meistens|normalerweise)\s+)?",
+            r"(?:(?:ich|wir)\s+(?:werden?|sollten?)|(?:i|we|they|ich|wir)(?:['’]ll)?\s+(?:(?:will|would|should|might)\s+)?(?:(?:always|usually|often|mostly|normally|never|sometimes|generally|typically|immer|meistens|oft|normalerweise|nie|manchmal)\s+)?",
+            r"(?:pause|stop|turn|switch|shut|lock|mute|unmute|play|skip|open|close|put|start|restart|set|dim|hide|show|move|quit|mache?n?|schalten?|sperren?|pausieren?|stoppen?|schließen?|öffnen?|spielen?|starten?|fahren?|stellen?|beenden?)",
+            r"|(?:mache|schalte|sperre|pausiere|stoppe|schließe|öffne|spiele|starte|fahre|stelle|beende)\s+(?:ich|wir))\s"
+        ))
+    });
+    static OFTEN: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:when|whenever|once|as soon as|after|before|until|while|every|each|always|usually|normally|never|daily|weekends|\w+days|at night|in the (?:mornings?|afternoons?|evenings?)|wenn|sobald|nachdem|bevor|bis|während|jede[nrsm]?|immer|meistens|normalerweise|nie|täglich|\w+tags|mittwochs|abends|morgens|nachts)\b"));
+    // ("I lock the door every evening, remind me at ten": there is one behind it.)
+    static THEN: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)(?:[,;.!?]|\b(?:so|then|dann|also))\s+(?:(?:and|so|then|please|can|could|would|you|und|dann|also|bitte|kannst|du)[\s,]+)*(\w+)(?:\s+(i|we|ich|wir)\b)?"));
+    // ("Whenever I'm home and I start a game, dim the lights": any order he knows.)
+    let orders = |c: regex::Captures| {
+        c.get(2).is_none() && (crate::ears::COMMAND_VERBS.contains(&c[1].to_lowercase().as_str()) || c.get(1).is_some_and(|first| crate::brain::asked_of(&text.trim()[first.start()..]).is_some_and(|asked| asked.plain || asked.named)))
+    };
+    HABIT.is_match(text.trim()) && OFTEN.is_match(text) && !THEN.captures_iter(text.trim()).any(orders)
+}
+
+/// He only tells something: a sum as a story, or what he does as a rule.
+pub(crate) fn no_order(text: &str) -> bool {
+    crate::word_sums::told(text) || tells_a_habit(text)
+}
+
 /// He tells something and wants nothing looked up: "the weather was so nice yesterday", "I left
 /// my jacket at school", "don't check the news".
 pub fn only_tells(text: &str) -> bool {
@@ -7172,6 +7212,26 @@ mod tests {
         // (His own messages are no news of the world.)
         assert!(live_info_query("Archiviere meine gelesenen Nachrichten").is_none() && live_info_query("Lies meine Facebook Neuigkeiten").is_none() && live_info_query("Was gibt es Neues in den Nachrichten?").is_some());
         assert!(live_info_query("Show me my local news").is_some() && live_info_query("Zeig mir meine lokalen Nachrichten").is_some());
+    }
+
+    #[test]
+    fn what_he_does_as_a_rule_is_no_order() {
+        for told in [
+            "I always pause the music when somebody calls", "I turn off the PC when I go to bed.", "Jay, I usually turn the music down when Max calls", "Remember that I turn off the PC when I go to bed",
+            "When I go to bed I turn off the PC", "Every evening I shut down my computer", "We always play music when we cook", "Ich sperre den PC immer, wenn ich gehe", "Wenn ich gehe, sperre ich den PC",
+            "Ich mache den PC aus, wenn ich schlafen gehe", "Wenn ich gehe, mache ich den PC aus", "I will lock the PC when I leave", "I'll turn off the PC when I go to bed", "Ich werde den PC sperren, wenn ich gehe",
+        ] {
+            assert!(tells_a_habit(told), "{told}");
+            assert!(crate::phrasings::route(told).is_none_or(|(tool, _)| tool == "(other)") && crate::system_power::power_meant(told).is_none(), "{told}: {:?}", crate::phrasings::route(told));
+        }
+        for order in [
+            "Every time I start a game, dim the lights", "Every time I close Steam, quit Discord", "Whenever I'm home and I start a game, dim the lights",
+            "When I play Minecraft, open Discord", "When I start Minecraft mute Discord", "When I play start Discord", "I lock the door every evening, remind me at ten", "Lock the PC when I leave", "Turn off the PC when I go to bed",
+            "I'm going to bed, turn off the PC", "I want to hear jazz every morning", "I need you to pause the music when Max calls", "Wenn ich Minecraft spiele, starte Discord", "Every evening at ten turn off the PC", "I play Minecraft",
+            "I turn off the music when Max calls, so turn it off now", "I would like to hear jazz when I wake up", "We can pause the music when Max arrives", "Ich würde gern jeden Morgen um sieben geweckt werden",
+        ] {
+            assert!(!tells_a_habit(order), "{order}");
+        }
         // What he only tells is looked up nowhere; an order or a wish is.
         for told in ["The weather was so nice yesterday.", "It rained all day yesterday.", "We had snow in Berlin last weekend.", "Last year's weather was terrible for my tomatoes.", "Gestern hat es den ganzen Tag geregnet.", "I left my jacket at school.", "My umbrella is broken.", "I love riding my motorcycle.", "The news these days is so depressing.", "Yeah, it rained yesterday, so what.", "Don't check the news, I'm not in the mood."] {
             assert!(only_tells(told) && live_info_query(told).is_none(), "{told}");
@@ -8052,7 +8112,10 @@ mod tests {
         // Names Sir's library knows, without saying "playlist" or "song".
         use crate::music::{ItemKind, LibraryItem};
         let item = |kind, name: &str| LibraryItem { kind, name: name.into(), uri: String::new(), artist: String::new(), source: "test" };
-        crate::music::set_snapshot(vec![item(ItemKind::Playlist, "Jays Rock"), item(ItemKind::Track, "Back In Black"), item(ItemKind::Playlist, "Jays Focus")]);
+        crate::music::set_snapshot(vec![item(ItemKind::Playlist, "Jays Rock"), item(ItemKind::Track, "Back In Black"), item(ItemKind::Playlist, "Jays Focus"), item(ItemKind::Track, "Baby, It's Cold Outside")]);
+        // (A comma ends a song's name in talk, unless one of his goes on behind it.)
+        let talk = "We could go now, Jay, play Baby, It's Cold Outside, I love that one.";
+        assert_eq!(crate::wake::WakeWordMatcher::new(&["jay".to_string()], 0.8).out_of_talk(talk).as_deref(), Some("play Baby It's Cold Outside"));
         assert_eq!(m("Play Back in Black in JaysRock"), json!({"action": "play", "song_name": "back in black", "playlist_name": "jaysrock"}));
         assert_eq!(m("Play back in black from my Jays Rock playlist"), json!({"action": "play", "song_name": "back in black", "playlist_name": "jays rock"}));
         // (Its loose name, said as a playlist: the song from it, 2026-12-06.)
