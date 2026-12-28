@@ -238,7 +238,7 @@ static NOT_PAID: LazyLock<Regex> = LazyLock::new(|| {
     )
     .unwrap()
 });
-static CLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(\d{1,2})(?:[:.](\d{2}))?\s*(a\.?m\.?|p\.?m\.?|uhr|o'?clock)?\b").unwrap());
+static CLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(\d{1,2})(?:(?:[:.]| uhr )(\d{2}))?\s*(a\.?m\.?|p\.?m\.?|uhr|o'?clock)?\b").unwrap());
 static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"https?://[^\s"'<>]+"#).unwrap());
 static SPAN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)from\s+(\d{1,2}:\d{2}(?::\d{2})?)\s+(?:to|until|till|-)\s+(\d{1,2}:\d{2}(?::\d{2})?)").unwrap());
 /// "in 20 minutes", "in an hour", "in 1.5 hours", "in einer Stunde".

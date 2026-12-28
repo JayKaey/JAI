@@ -86,6 +86,8 @@ mod traffic;
 mod transit;
 mod weather_history;
 mod shadow_memory;
+#[cfg(target_os = "linux")]
+mod share_guard;
 mod streamdeck_bridge;
 mod discord_bridge;
 #[cfg(target_os = "linux")]
@@ -178,6 +180,7 @@ mod hud_notify;
 mod idle_screen;
 mod live_subtitles;
 mod music_lyrics;
+mod music_memory;
 mod lyric_source;
 mod lyric_sound;
 mod lyric_clock;
@@ -880,6 +883,8 @@ pub fn run() -> ExitCode {
         Some("--greeter") => return os_greeter::run(),
         #[cfg(target_os = "linux")]
         Some("--sign-in-window") => return sign_in_window::run(),
+        #[cfg(target_os = "linux")]
+        Some(share_guard::FLAG) => return share_guard::run(),
         Some("--as-root") => return os_system::run_as_root(&std::env::args().skip(2).collect::<Vec<_>>()),
         _ => {}
     }
@@ -1052,6 +1057,7 @@ pub fn run() -> ExitCode {
                 voice_clips::set_home(&db);
             }
             voice_memos::set_home(&db);
+            music_memory::set_home(&db);
             docs::set_db(&db);
             // What is kept and learnt, said in the log: counted beside the start (a folder
             // and two tables are read), not before the window.
@@ -1587,6 +1593,7 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     // Load the model and cache the prompt prefix as soon as the engine is up (the live self-test
     // asks the model nothing, so it leaves the GPU alone).
     if !cli.live_test {
+        tokio::spawn(music_memory::watch(store.clone()));
         let (warm, engine) = (brain.clone(), Arc::clone(&llm));
         tokio::spawn(async move {
             if engine.settled().await {
@@ -1661,6 +1668,7 @@ async fn shutdown_sequence(app: app::Jai, store: ConfigStore, llm: Arc<runtime::
     llm.shutdown();
     larger_mind::end();
     screen_recorder::end();
+    music_memory::end();
     app.announce_shutdown();
     room_camera::end();
     gui::remember_placement(&store);

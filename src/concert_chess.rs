@@ -143,13 +143,17 @@ const STORY: &str = "
 119.6 bar -1
 ";
 
-const LIGHT: u32 = 0xEBECD0;
-const DARK: u32 = 0x739552;
+const LIGHT: u32 = 0xEFD8B2;
+const DARK: u32 = 0xA87448;
+/// The dark round the table.
+const HALL: u32 = 0x0B0705;
 const GOOD: u32 = 0x9BD84A;
 const BAD: u32 = 0xFA412D;
 const IDEA: u32 = 0xFFB52E;
 /// How long a move takes (s).
 const MOVES: f32 = 0.34;
+/// How long the shutter is open (s): what goes fast is drawn as a blur of its way.
+const OPEN: f32 = 1. / 40.;
 
 /// Where a man comes to stand (`there`) or is taken off, when, and how long that takes.
 struct Key {
@@ -247,8 +251,8 @@ impl Story {
                 free.retain(|k| *k != i);
                 let stood = self.men[i].keys.last().is_some_and(|k| k.there);
                 // (At the very first they come down one after the other.)
-                let wait = if at < 1. { 0.5 * to.x + 0.11 * (3.5 - (to.y - 4.).abs()) } else { 0. };
-                self.men[i].keys.push(Key { at: at + wait, takes: if stood { 0.7 } else { 0.45 }, to, there: true });
+                let wait = if at < 1. { 0.5 * to.x + 0.11 * (3.5 - (to.y - 4.).abs()) } else { 0.02 * to.x };
+                self.men[i].keys.push(Key { at: at + wait, takes: if stood { 0.8 } else { 0.6 }, to, there: true });
             }
         }
         // (No last move to mark in a new position.)
@@ -265,34 +269,50 @@ impl Story {
 
     fn go(&mut self, at: f32, step: &'static str) {
         let (from, to) = (square(&step[..2]), square(&step[2..4]));
+        let (there, way) = (at + MOVES, to - from);
+        let Some(kind_of) = self.on(from).map(|m| m.kind) else { return };
+        // (A longer way takes longer. He stands when the song has him there, so he sets out earlier.)
+        let takes = if kind_of == Kind::Knight { 0.52 } else { (0.38 + 0.045 * way.length()).min(0.6) };
+        let at = there - takes;
         if let Some(taken) = self.on(to) {
-            taken.keys.push(Key { at: at + 0.8 * MOVES, takes: 0.1, to, there: false });
-            self.marks.push(Mark { from: at + 0.8 * MOVES, to: at + 1.6, what: "burst", on: vec![&step[2..4]] });
+            // (Knocked off by whoever comes.)
+            taken.keys.push(Key { at: there - 0.2 * takes, takes: 0.55, to: to + way.normalized() * 1.3, there: false });
+            self.marks.push(Mark { from: there - 0.12 * takes, to: there + 1.2, what: "burst", on: vec![&step[2..4]] });
         }
         let Some(man) = self.on(from) else { return };
-        man.keys.push(Key { at, takes: MOVES, to, there: true });
+        man.keys.push(Key { at, takes, to, there: true });
         let (white, castles) = (man.white, man.kind == Kind::King && (to.x - from.x).abs() > 1.5);
         self.went.push((at, [from, to]));
         if castles {
             let side = if to.x > from.x { (7.5, 5.5) } else { (0.5, 3.5) };
             if let Some(rook) = self.on(v(side.0, to.y)) {
-                rook.keys.push(Key { at: at + 0.1, takes: MOVES, to: v(side.1, to.y), there: true });
+                rook.keys.push(Key { at: at + 0.12, takes, to: v(side.1, to.y), there: true });
             }
         }
         if step.len() > 4 {
-            let there = at + MOVES;
-            self.on(to).expect("the pawn").keys.push(Key { at: there, takes: 0.1, to, there: false });
-            self.men.push(Man { kind: kind(&step[4..]), white, keys: vec![Key { at: there, takes: 0.25, to, there: true }] });
-            self.marks.push(Mark { from: there, to: there + 1.6, what: "burst", on: vec![&step[2..4]] });
+            self.on(to).expect("the pawn").keys.push(Key { at: there, takes: 0.3, to, there: false });
+            self.men.push(Man { kind: kind(&step[4..]), white, keys: vec![Key { at: there, takes: 0.45, to, there: true }] });
+            self.marks.push(Mark { from: there + 0.3, to: there + 1.7, what: "burst", on: vec![&step[2..4]] });
         }
     }
+}
+
+/// How a hand goes from here to there: it gathers way, and comes to rest.
+fn swing(x: f32) -> f32 {
+    let x = x.clamp(0., 1.);
+    x * x * x * (x * (6. * x - 15.) + 10.)
+}
+
+/// A knock `d` seconds ago: quickly there, and gone.
+fn knock(d: f32) -> f32 {
+    if d > 0. { d / 0.06 * (1. - d / 0.06).exp() } else { 0. }
 }
 
 /// Eased from one value to the next.
 fn turned<const N: usize>(turns: &Turns<N>, t: f32, takes: f32) -> [f32; N] {
     let mut now = turns[0].1;
     for (at, to) in turns.iter().take_while(|k| k.0 <= t) {
-        let x = smooth((t - at) / takes);
+        let x = swing((t - at) / takes);
         now = std::array::from_fn(|i| mix(now[i], to[i], x));
     }
     now
@@ -324,13 +344,18 @@ struct Eye {
 
 impl Eye {
     /// Sine and cosine of how steeply it looks down, and how far off it is (squares).
-    const DOWN: (f32, f32) = (0.8, 0.6);
+    const DOWN: (f32, f32) = (0.74, 0.673);
     const FAR: f32 = 12.;
 
     /// Where a point of the board is seen, `high` above it, and how large a square is there.
     fn on(&self, p: Vec2, high: f32) -> (Vec2, f32) {
-        let q = self.turn * (p - self.to);
-        let s = self.scale / (1. + (q.y * Self::DOWN.1 - high * Self::DOWN.0) / Self::FAR).max(0.2);
+        self.seen(self.turn * (p - self.to), high)
+    }
+
+    /// The same for a point as far from the middle of the view as `q`, along and across it.
+    fn seen(&self, q: Vec2, high: f32) -> (Vec2, f32) {
+        // (What is high would lean outwards near the edges, as in a wide lens: a quarter of that is enough.)
+        let s = self.scale / (1. + (q.y * Self::DOWN.1 - 0.25 * high * Self::DOWN.0) / Self::FAR).max(0.2);
         (self.mid + v(q.x, -(q.y * Self::DOWN.0 + high * Self::DOWN.1)) * s, s)
     }
 
@@ -360,28 +385,82 @@ fn lines(svg: &str) -> Vec<Vec<Vec2>> {
                 let (b, c, d) = (v(n[0], n[1]), v(n[2], n[3]), v(n[4], n[5]));
                 line.extend((1..=9).map(|k| { let (t, s) = (k as f32 / 9., 1. - k as f32 / 9.); from * s * s * s + b * 3. * s * s * t + c * 3. * s * t * t + d * t * t * t }));
             }
-            // (The balls of the queen's crown: the long way round, clockwise.)
-            "A" => {
-                let (r, to) = (n[0], v(n[5], n[6]));
-                let way = to - from;
-                let c = from + 0.5 * way + way.rot90().normalized() * (r * r - 0.25 * way.length_sq()).max(0.).sqrt();
-                let (a, b) = ((from - c).angle(), (to - c).angle());
-                line.extend((1..=16).map(|k| c + Vec2::angled(a + (b - a).rem_euclid(TAU) * k as f32 / 16.) * r));
-            }
             _ => {}
         }
     }
     all
 }
 
-/// The men's outlines, from the drawings of his own chess board, as `type_::drawn` reads them.
-static OUTLINES: LazyLock<[String; 6]> = LazyLock::new(|| std::array::from_fn(|k| {
-    let slab = if k == Kind::Pawn as usize { "" } else { crate::chess_look::SLAB };
-    let all = lines(&format!("{}{slab}", crate::chess_look::SHAPES[k][0]));
-    all.iter().map(|line| line.iter().enumerate().map(|(i, p)| format!("{} {} {} ", if i == 0 { "M" } else { "L" }, p.x, p.y)).collect::<String>()).collect()
-}));
-/// The lines on them.
-static CREASES: LazyLock<[Vec<Vec<Vec2>>; 6]> = LazyLock::new(|| std::array::from_fn(|k| lines(crate::chess_look::SHAPES[k][2])));
+/// How many sides a turned man has.
+const ROUND: usize = 24;
+
+/// The men as they are turned: from the foot up, how far from the middle and how high (squares), an edge
+/// between two runs. The last number is how much higher a tooth of it stands.
+type Turned = &'static [&'static [(f32, f32, f32)]];
+const LATHE: [Turned; 6] = [
+    &[&[(0.29, 0., 0.), (0.305, 0.02, 0.), (0.305, 0.06, 0.), (0.285, 0.085, 0.)], &[(0.25, 0.09, 0.), (0.25, 0.11, 0.), (0.205, 0.15, 0.), (0.145, 0.22, 0.), (0.11, 0.3, 0.), (0.095, 0.42, 0.)],
+      &[(0.095, 0.42, 0.), (0.17, 0.435, 0.), (0.178, 0.452, 0.), (0.16, 0.472, 0.), (0.1, 0.482, 0.)], &[(0.103, 0.5, 0.), (0.132, 0.545, 0.), (0.137, 0.587, 0.), (0.128, 0.63, 0.), (0.1, 0.675, 0.), (0.055, 0.708, 0.), (0., 0.72, 0.)]],
+    &[&[(0.32, 0., 0.), (0.335, 0.02, 0.), (0.335, 0.065, 0.), (0.315, 0.09, 0.)], &[(0.275, 0.095, 0.), (0.27, 0.125, 0.), (0.235, 0.16, 0.), (0.215, 0.185, 0.)], &[(0.215, 0.185, 0.), (0., 0.2, 0.)]],
+    &[&[(0.31, 0., 0.), (0.325, 0.02, 0.), (0.325, 0.065, 0.), (0.305, 0.09, 0.)], &[(0.265, 0.095, 0.), (0.262, 0.12, 0.), (0.215, 0.165, 0.), (0.15, 0.25, 0.), (0.113, 0.38, 0.), (0.098, 0.6, 0.)],
+      &[(0.098, 0.6, 0.), (0.18, 0.615, 0.), (0.19, 0.635, 0.), (0.17, 0.655, 0.), (0.11, 0.665, 0.)], &[(0.11, 0.67, 0.), (0.15, 0.72, 0.), (0.168, 0.785, 0.), (0.155, 0.855, 0.), (0.115, 0.92, 0.), (0.035, 0.985, 0.)],
+      &[(0.035, 0.985, 0.), (0.052, 1.01, 0.), (0.046, 1.035, 0.), (0., 1.055, 0.)]],
+    &[&[(0.325, 0., 0.), (0.342, 0.02, 0.), (0.342, 0.07, 0.), (0.32, 0.095, 0.)], &[(0.285, 0.1, 0.), (0.282, 0.13, 0.), (0.24, 0.175, 0.), (0.205, 0.26, 0.), (0.19, 0.4, 0.), (0.195, 0.56, 0.)],
+      &[(0.195, 0.56, 0.), (0.25, 0.58, 0.), (0.268, 0.61, 0.)], &[(0.268, 0.61, 0.), (0.27, 0.72, 0.12)], &[(0.27, 0.72, 0.12), (0.19, 0.72, 0.12)], &[(0.19, 0.72, 0.12), (0.185, 0.71, 0.)], &[(0.185, 0.71, 0.), (0., 0.71, 0.)]],
+    &[&[(0.335, 0., 0.), (0.35, 0.02, 0.), (0.35, 0.075, 0.), (0.33, 0.1, 0.)], &[(0.29, 0.105, 0.), (0.287, 0.135, 0.), (0.235, 0.185, 0.), (0.165, 0.29, 0.), (0.125, 0.44, 0.), (0.108, 0.7, 0.)],
+      &[(0.108, 0.7, 0.), (0.2, 0.715, 0.), (0.21, 0.735, 0.), (0.19, 0.757, 0.), (0.12, 0.767, 0.)], &[(0.118, 0.77, 0.), (0.132, 0.83, 0.), (0.17, 0.92, 0.), (0.232, 1., 0.065)], &[(0.232, 1., 0.065), (0.18, 0.985, 0.)],
+      &[(0.18, 0.985, 0.), (0.12, 1.03, 0.), (0.05, 1.055, 0.)], &[(0.045, 1.055, 0.), (0.072, 1.09, 0.), (0.066, 1.13, 0.), (0., 1.16, 0.)]],
+    &[&[(0.345, 0., 0.), (0.36, 0.02, 0.), (0.36, 0.08, 0.), (0.34, 0.105, 0.)], &[(0.3, 0.11, 0.), (0.297, 0.145, 0.), (0.245, 0.195, 0.), (0.175, 0.3, 0.), (0.135, 0.46, 0.), (0.118, 0.76, 0.)],
+      &[(0.118, 0.76, 0.), (0.21, 0.775, 0.), (0.222, 0.797, 0.), (0.2, 0.82, 0.), (0.13, 0.83, 0.)], &[(0.128, 0.835, 0.), (0.142, 0.9, 0.), (0.18, 1., 0.), (0.212, 1.07, 0.)], &[(0.212, 1.07, 0.), (0.17, 1.115, 0.), (0.09, 1.145, 0.), (0.035, 1.155, 0.)]],
+];
+
+struct Ring {
+    r: f32,
+    /// How high, between two teeth and on one.
+    high: [f32; 2],
+    /// White's colours all round, and Black's.
+    tones: [[Color32; ROUND + 1]; 2],
+}
+
+/// Which way each side of a man looks, and whether a tooth stands there.
+static AROUND: LazyLock<[[(Vec2, usize); ROUND + 1]; 6]> = LazyLock::new(|| std::array::from_fn(|k| std::array::from_fn(|i| {
+    // (A rook's six teeth are upright, the queen's twelve are points.)
+    let (at, tooth) = if k == Kind::Rook as usize { ((i / 4) as f32 * 4. + [0., 2.1, 2.3, 3.8][i % 4], i % 4 < 2) } else { (i as f32, i % 2 == 0) };
+    (Vec2::angled(TAU * at / ROUND as f32), usize::from(tooth))
+})));
+
+/// The sides of a ring: only where a rook has teeth they are not all as wide.
+fn sides(k: usize, teeth: bool) -> &'static [(Vec2, usize); ROUND + 1] {
+    &AROUND[if teeth { k } else { 0 }]
+}
+
+/// Where each kind shines: the middle of a ball of it, how high and how large.
+const GLEAMS: [&[(f32, f32)]; 6] = [&[(0.587, 0.137), (0.12, 0.23)], &[(0.09, 0.27)], &[(0.79, 0.165), (0.13, 0.24)], &[(0.13, 0.26), (0.5, 0.19)], &[(1.1, 0.07), (0.14, 0.26), (0.68, 0.17)], &[(0.14, 0.27), (0.74, 0.18), (1.06, 0.16)]];
+
+static TURNED: LazyLock<[Vec<Ring>; 6]> = LazyLock::new(|| std::array::from_fn(|k| LATHE[k].iter().flat_map(|run| {
+    (0..run.len()).map(move |i| {
+        let (r, high, tooth) = run[i];
+        let (a, b) = (run[i.saturating_sub(1)], run[(i + 1).min(run.len() - 1)]);
+        let out = v(b.1 - a.1, a.0 - b.0).normalized();
+        // (Darker at the foot, and inside a rook.)
+        let open = if k == Kind::Rook as usize && r < 0.2 && high > 0.7 { 0.5 } else { 0.6 + 0.4 * smooth(high / 0.25) };
+        Ring { r, high: [high, high + tooth], tones: [true, false].map(|white| sides(k, tooth > 0.).map(|(way, _)| tint(white, [out.x * way.x, out.x * way.y, out.y], open))) }
+    })
+}).collect()));
+
+/// The colour of polished wood that looks towards `n` (to the right, away from us, up), under the lamp to the
+/// left over us.
+fn tint(white: bool, n: [f32; 3], open: f32) -> Color32 {
+    let to = |way: [f32; 3]| n[0] * way[0] + n[1] * way[1] + n[2] * way[2];
+    let (day, shine, rim) = ((0.5 + 0.5 * to([-0.55, -0.35, 0.76])).max(0.).powf(1.35) * open, to([-0.29, -0.539, 0.791]).max(0.).powi(24), (1. - to([0., -0.673, 0.74]).max(0.)).powi(3));
+    let ([body, dark], gleam, edge) = if white { ([0xFFF3DC, 0x6A4A30].map(ink), 0.8, 0.08) } else { ([0x7A5540, 0x0D0705].map(ink), 0.6, 0.3) };
+    blend(blend(blend(dark, body, day), ink(0xFFF4E0), gleam * shine), ink(0xFFC48A), edge * rim)
+}
+
+/// The knight's head from the side, as `type_::drawn` reads it, and the lines on it.
+static HORSE: LazyLock<(String, Vec<Vec<Vec2>>)> = LazyLock::new(|| {
+    let [head, _, on_it] = crate::chess_look::SHAPES[Kind::Knight as usize];
+    (lines(head).iter().flat_map(|line| line.iter().enumerate().map(|(i, p)| format!("{} {} {} ", if i == 0 { "M" } else { "L" }, p.x, p.y))).collect(), lines(on_it))
+});
 
 /// A man as he stands now.
 struct Stands {
@@ -390,28 +469,48 @@ struct Stands {
     at: Vec2,
     lift: f32,
     turn: f32,
+    /// How much he is pressed together (below nought: drawn out).
+    squash: f32,
     seen: f32,
     /// The colour of what is only thought of.
     ghost: Option<u32>,
 }
 
 impl Man {
-    /// Where he is at `t`, how high above the board, and how much of him is there.
-    fn now(&self, t: f32) -> (Vec2, f32, f32) {
-        let (mut at, mut lift, mut there) = (self.keys[0].to, 0., 0.);
+    /// Where he is at `t`, how high above the board, how much of him is there, how far he leans and is
+    /// pressed together.
+    fn now(&self, t: f32) -> (Vec2, f32, f32, f32, f32) {
+        let (mut at, mut lift, mut there, mut lean, mut squash) = (self.keys[0].to, 0., 0., 0., 0.);
         for (i, key) in self.keys.iter().enumerate().take_while(|(_, k)| k.at <= t) {
             let x = ((t - key.at) / key.takes).clamp(0., 1.);
+            // (What lands gives a little.)
+            let gives = |hard: f32, since: f32| if since > 0. { hard * (-10. * since).exp() * (25. * since).cos() } else { 0. };
             if i == 0 || there < 0.01 && key.there {
-                // (He comes down out of the dark.)
-                (at, lift) = (key.to, 2.6 * (1. - x).powi(2));
-            } else {
-                let way = key.to - at;
-                lift = (PI * x).sin() * (0.1 * way.length()).min(0.45);
-                at += way * smooth(x);
+                // (He drops out of the dark, and hops once.)
+                let hop = (x - 0.74) / 0.26;
+                (at, lean) = (key.to, 0.);
+                lift = if hop < 0. { 2.6 * (1. - (x / 0.74).powi(2)) } else { 0.6 * hop * (1. - hop) };
+                squash = if hop < 0. { -0.1 * x } else { gives(0.13, t - key.at - 0.74 * key.takes) };
+                there = smooth(3. * x);
+                continue;
             }
-            there = mix(there, f32::from(u8::from(key.there)), smooth(x));
+            let way = key.to - at;
+            if key.there {
+                // (Lifted, carried over, put down: what is above his foot lags behind, and swings on.)
+                let high = if self.kind == Kind::Knight { 0.95 } else { (0.11 * way.length()).min(0.42) };
+                lift = high * (PI * x.powf(0.85)).sin().max(0.);
+                lean = (-0.75 * way.x * x * (1. - x) * (1. - 2. * x)).clamp(-0.22, 0.22);
+                squash = gives(0.24 * high, t - key.at - key.takes);
+                at += way * swing(x);
+                there = mix(there, 1., smooth(3. * x));
+            } else {
+                let out = 1. - (1. - x).powi(2);
+                (lift, lean, squash) = ((PI * x).sin() * 0.7 * way.length().min(1.), 1.5 * out * way.length().min(1.) * if way.x < 0. { -1. } else { 1. }, 0.);
+                at += way * out;
+                there *= 1. - smooth(1.5 * x - 0.5);
+            }
         }
-        (at, lift, there)
+        (at, lift, there, lean, squash)
     }
 }
 
@@ -420,43 +519,93 @@ impl Art<'_> {
     pub(super) fn chess(&mut self, h: Vec2) {
         let (t, free, story) = (self.t, self.cues.free, &*TOLD);
         let all = |what: &'static str| story.marks.iter().filter(move |m| m.what == what);
-        let on = |what: &'static str| all(what).filter(move |m| m.from <= t && t < m.to);
+        let on_at = |what: &'static str, t: f32| all(what).filter(move |m| m.from <= t && t < m.to);
+        let on = |what: &'static str| on_at(what, t);
         // How far something that shows for a while has come in (and is not yet going).
         let shows = |m: &Mark| smooth((t - m.from) / 0.22) * smooth((m.to - t) / 0.22);
         // A dark hall, one lamp over the table.
-        self.wash(Vec2::ZERO, h * 2., ink(0x090B06), ink(0x1C2414));
-        self.halo(v(0., 0.3 * h.y), v(1.9, 1.1) * h.y, a(ink(0x9CC060), 0.42));
+        self.wash(Vec2::ZERO, h * 2., ink(HALL), ink(0x26180D));
+        self.halo(v(0., 0.3 * h.y), v(1.9, 1.1) * h.y, a(ink(0xD79A55), 0.36));
         for (wide, strong) in [(0.62, 0.1), (0.34, 0.12)] {
-            self.ray(v(0., -1.25 * h.y), v(0., 1.9 * h.y), wide, a(ink(0xE9F2C8), strong));
+            self.ray(v(0., -1.25 * h.y), v(0., 1.9 * h.y), wide, a(ink(0xFFE9C4), strong));
         }
-        let [file, rank, near, turn] = turned(&story.view, t, 1.3);
-        let spin: f32 = on("spin").map(|m| 360. * smooth((t - m.from) / (m.to - m.from))).sum();
-        let landed: f32 = all("stomp").filter(|m| t >= m.to).map(|m| (-9. * (t - m.to)).exp()).sum();
-        let shake = 0.012 * h.y * (on("shake").map(|m| (m.to - t) / (m.to - m.from)).sum::<f32>() + 1.4 * landed);
-        let eye = Eye {
-            to: v(file, rank),
-            turn: Rot2::from_angle((turn + spin + 2.2 * (0.23 * t).sin()).to_radians()),
-            mid: v(shake * (61. * t).sin(), if h.x > 0.9 * h.y { 0.14 } else { 0.24 } * h.y + shake * (47. * t).cos()),
-            scale: near * (0.176 * h.y).min(0.168 * h.x),
+        let eye_at = |t: f32| {
+            let [file, rank, near, turn] = turned(&story.view, t, 1.6);
+            let spin: f32 = on_at("spin", t).map(|m| 360. * swing((t - m.from) / (m.to - m.from))).sum();
+            let landed: f32 = all("stomp").map(|m| knock(t - m.to)).sum::<f32>() + 0.3 * all("burst").map(|m| knock(t - m.from)).sum::<f32>();
+            let shake = 0.012 * h.y * (on_at("shake", t).map(|m| (m.to - t) / (m.to - m.from)).sum::<f32>() + 1.5 * landed);
+            // (It follows whoever moves a little, and nods at a blow.)
+            let to = v(file, rank);
+            let after: Vec2 = story.went.iter().filter(|w| w.1[0].x > 0. && t > w.0 && t < w.0 + 1.5).fold(Vec2::ZERO, |sum, w| sum + (w.1[1] - to) * 0.09 * (PI * (t - w.0) / 1.5).sin().powi(2));
+            Eye {
+                to: to + after,
+                turn: Rot2::from_angle((turn + spin + 2.2 * (0.23 * t).sin()).to_radians()),
+                mid: v(shake * (61. * t).sin(), if h.x > 0.9 * h.y { 0.14 } else { 0.24 } * h.y + shake * (47. * t).cos()),
+                scale: near * (1. + 0.02 * landed) * (0.176 * h.y).min(0.168 * h.x),
+            }
         };
+        let (eye, was) = (eye_at(t), eye_at(t - OPEN));
+        // How often what goes this far while the shutter is open is drawn, and how strongly each time.
+        let u = self.u;
+        let times = |far: f32| (far * u / 3.5).round().clamp(1., 9.) as usize;
+        let strong = |n: usize| if n == 1 { 1. } else { 1. - 0.03f32.powf(1. / n as f32) };
+        let since = |k: usize, n: usize| t - OPEN * k as f32 / n as f32;
         let lamp = |p: Vec2, c: u32| blend(ink(c), BLACK, (0.045 * (p - eye.to).length()).min(0.5));
         let edge = |a: f32| [v(-a, -a), v(8. + a, -a), v(8. + a, 8. + a), v(-a, 8. + a)];
-        // The board: its frame, the dark squares as one, the light ones on it.
-        let foot = eye.on(v(4., 4.), -0.4).0;
-        self.halo(foot + v(0., 0.5 * eye.scale), v(8.6, 5.6) * eye.scale, a(BLACK, 0.75));
+        // The table, and the board on it: a frame of four pieces with an inlay, the dark squares as one and the
+        // light ones on them, each with its own grain.
+        let mid = self.mid;
+        let table: Vec<Pos2> = (0..56).map(|i| mid + eye.on(v(4., 4.) + Vec2::angled(TAU * i as f32 / 56.) * 8.6, -0.6).0 * u).collect();
+        self.out.fill(&table, ink(0x1D1009));
+        self.out.stroke(&table, true, 0.05 * eye.scale * u, a(ink(0xFFC98A), 0.22));
+        let foot = eye.on(v(4., 4.), -0.6).0;
+        self.halo(foot, v(9.6, 7.4) * eye.scale, a(ink(0xC98A4C), 0.3));
+        self.halo(foot + v(0.5, 0.5) * eye.scale, v(8.4, 6.2) * eye.scale, a(BLACK, 0.85));
+        // (Its sides, and the light on the edge they share with the top.)
         for i in 0..4 {
-            let [a, b] = [edge(0.6)[i], edge(0.6)[(i + 1) % 4]];
-            self.shape([eye.on(a, 0.).0, eye.on(b, 0.).0, eye.on(b, -0.42).0, eye.on(a, -0.42).0], lamp((a + b) * 0.5, 0x2E2418));
+            let [from, to] = [edge(0.62)[i], edge(0.62)[(i + 1) % 4]];
+            for (top, low, c) in [(0., -0.24, 0x4A2B17), (-0.24, -0.6, 0x2B170C)] {
+                self.shape([eye.on(from, top).0, eye.on(to, top).0, eye.on(to, low).0, eye.on(from, low).0], lamp((from + to) * 0.5, c));
+            }
         }
-        self.shape(edge(0.6).map(|p| eye.on(p, 0.).0), lamp(v(4., 0.), 0x4A3A26));
-        self.shape(edge(0.06).map(|p| eye.on(p, 0.).0), ink(0x16110B));
-        let (mid, u) = (self.mid, self.u);
+        self.shape(edge(0.05).map(|p| eye.on(p, 0.).0), ink(0x140B06));
         self.out.net(9, 9, &|x, y| { let p = v(8. * x, 8. * y); (mid + eye.on(p, 0.).0 * u, lamp(p, DARK)) });
         let whole = Vec2::splat(0.5);
-        for i in (0..64).filter(|i| (i % 8 + i / 8) % 2 == 1) {
-            let p = v((i % 8) as f32 + 0.5, (i / 8) as f32 + 0.5);
-            self.shape(eye.quad(p, whole), lamp(p, LIGHT));
+        let n = times(edge(0.).iter().map(|p| (eye.on(*p, 0.).0 - was.on(*p, 0.).0).length()).fold(0., f32::max));
+        for k in (0..n).rev() {
+            let eye = eye_at(since(k, n));
+            for i in (0..64).filter(|i| (i % 8 + i / 8) % 2 == 1) {
+                let p = v((i % 8) as f32 + 0.5, (i / 8) as f32 + 0.5);
+                self.shape(eye.quad(p, whole), a(lamp(p, LIGHT), strong(n)));
+            }
         }
+        for i in 0..64 {
+            let (corner, light) = (v((i % 8) as f32, (i / 8) as f32), (i % 8 + i / 8) % 2 == 1);
+            self.shape(eye.quad(corner + whole, whole), a(if rnd(i, 60) < 0.5 { BLACK } else { ink(0xFFE2B8) }, 0.09 * rnd(i, 61)));
+            for k in 0..5 {
+                let (x, bow) = (0.04 + 0.19 * (k as f32 + 0.85 * rnd(i, 62 + k)), 0.06 * (rnd(i, 72 + k) - 0.5));
+                let points = [0.02, 0.35, 0.68, 0.98].map(|y: f32| { let x = x + bow * (PI * y).sin(); self.at(eye.on(corner + if light { v(x, y) } else { v(y, x) }, 0.).0) });
+                self.out.stroke(&points, false, (0.006 + 0.026 * rnd(i, 82 + k)) * eye.scale * u, a(ink(if light { 0x9A6B3C } else { 0x4E2C14 }), (0.1 + 0.12 * rnd(i, 92 + k)) / n as f32));
+            }
+        }
+        for i in 0..4 {
+            let [a1, b1, b2, a2] = [edge(0.62)[i], edge(0.62)[(i + 1) % 4], edge(0.05)[(i + 1) % 4], edge(0.05)[i]];
+            // (Which of the four lie towards the lamp.)
+            let way = eye.turn * (a1 + b1 - v(8., 8.)).normalized();
+            let c = lamp((a1 + b1) * 0.5, 0x5B3720);
+            self.shape([a1, b1, b2, a2].map(|p| eye.on(p, 0.).0), blend(c, if way.x + 0.6 * way.y < 0. { ink(0xFFD9A8) } else { BLACK }, 0.14));
+            for k in 0..4 {
+                let (x, long) = (0.1 + 0.2 * (k as f32 + 0.6 * rnd(k, 40 + i as u32)), 0.1 + 0.7 * rnd(k, 50 + i as u32));
+                let put = |along: f32, x: f32| { let (p, q) = (a1 + (b1 - a1) * along, a2 + (b2 - a2) * along); self.at(eye.on(p + (q - p) * x, 0.).0) };
+                let line = [put(long * 0.5, x), put(0.5 * long + 0.45, x + 0.03)];
+                self.out.stroke(&line, false, 0.022 * eye.scale * u, a(BLACK, 0.16));
+            }
+        }
+        let round = |r: f32| edge(r).map(|p| mid + eye.on(p, 0.).0 * u);
+        self.out.stroke(&round(0.6), true, 0.03 * eye.scale * u, a(ink(0xFFD9A8), 0.5));
+        self.out.stroke(&round(0.1), true, 0.045 * eye.scale * u, lamp(v(4., 4.), 0xD8A650));
+        // (The lamp on the polish.)
+        self.halo(v(-0.16 * h.x, 0.22 * h.y), v(2.6, 1.1) * eye.scale, a(ink(0xFFEBCB), 0.2));
         // The last move, the square that is named, and what is marked.
         if let Some((at, squares)) = story.went.iter().rev().find(|w| w.0 <= t).filter(|w| w.1[0].x > 0.) {
             for p in squares {
@@ -493,29 +642,49 @@ impl Art<'_> {
             }
         }
         // Who stands on it, from the far side to ours.
-        let laugh: f32 = on("laugh").map(shows).sum();
-        let mut men: Vec<Stands> = story.men.iter().filter_map(|m| {
-            let (mut at, mut lift, seen) = m.now(t);
+        let pose = |m: &Man, t: f32| {
+            let (mut at, mut lift, seen, mut turn, mut squash) = m.now(t);
             let here = |k: &&Mark| (square(k.on[0]) - at).length() < 0.1;
-            let turn = all("fall").filter(|k| k.from <= t && m.white).find(here).map_or(0., |k| 1.5 * (1. - (1. - ((t - k.from) / 0.9).min(1.)).powi(3)));
-            lift += on("stomp").find(here).map_or(0., |k| 1.5 * (PI * (t - k.from) / (k.to - k.from)).sin());
-            if !m.white {
-                lift += 0.3 * laugh * (7. * t + 0.8 * at.x).sin().abs();
+            // (He tips over slowly, then faster, and rocks once he lies.)
+            turn += all("fall").filter(|k| k.from <= t && m.white).find(here).map_or(0., |k| { let y = (t - k.from) / 0.75; if y < 1. { 1.5 * y.powf(2.6) } else { 1.5 - 0.16 * (7. * (y - 1.)).sin().abs() * (-3.5 * (y - 1.)).exp() } });
+            if let Some(k) = all("stomp").filter(|k| k.from <= t && t < k.to + 0.6).find(here) {
+                let x = (t - k.from) / (k.to - k.from);
+                lift += (6. * x * (1. - x)).max(0.);
+                squash += if x < 1. { -0.16 * (1. - 2. * x).abs() } else { 0.3 * (-8. * (t - k.to)).exp() * (20. * (t - k.to)).cos() };
             }
-            if on("shiver").any(|k| here(&k)) {
+            if !m.white {
+                let laugh: f32 = on_at("laugh", t).map(|m| smooth((t - m.from) / 0.22) * smooth((m.to - t) / 0.22)).sum();
+                let beat = (7. * t + 0.8 * at.x).sin();
+                (lift, turn, squash) = (lift + 0.3 * laugh * beat.abs(), turn + 0.09 * laugh * (3.5 * t + 0.4 * at.x).sin(), squash + 0.07 * laugh * (1. - 2. * beat.abs()));
+            }
+            if on_at("shiver", t).any(|k| here(&k)) {
                 at.x += 0.05 * (43. * t).sin();
             }
-            (seen > 0.01).then_some(Stands { kind: m.kind, white: m.white, at, lift, turn, seen, ghost: None })
-        }).collect();
-        men.extend(on("ghost").map(|m| Stands { kind: kind(m.on[0]), white: m.on[0] != "q", at: square(m.on[1]), lift: 0.12 + 0.06 * (3. * t).sin(), turn: 0., seen: 0.62 * shows(m), ghost: Some(if m.on[0] == "q" { BAD } else { GOOD }) }));
-        men.sort_by(|a, b| (eye.turn * b.at).y.total_cmp(&(eye.turn * a.at).y));
-        for m in &men {
-            self.man(&eye, m, lamp(m.at, 0xFFFFFF));
+            (seen > 0.01).then_some(Stands { kind: m.kind, white: m.white, at, lift, turn, squash, seen, ghost: None })
+        };
+        let mut men: Vec<(Stands, Option<&Man>)> = story.men.iter().filter_map(|m| Some((pose(m, t)?, Some(m)))).collect();
+        men.extend(on("ghost").map(|m| (Stands { kind: kind(m.on[0]), white: m.on[0] != "q", at: square(m.on[1]), lift: 0.12 + 0.06 * (3. * t).sin(), turn: 0.05 * (2.1 * t).sin(), squash: 0., seen: 0.7 * shows(m), ghost: Some(if m.on[0] == "q" { BAD } else { GOOD }) }, None)));
+        men.sort_by(|a, b| (eye.turn * b.0.at).y.total_cmp(&(eye.turn * a.0.at).y));
+        // (His foot and his head, as they are seen.)
+        let ends = |eye: &Eye, m: &Stands| { let (foot, s) = eye.on(m.at, 0.); let foot = foot - v(0., m.lift * s); [foot, foot + Rot2::from_angle(m.turn) * v(0., -0.8 * s)] };
+        for (m, _) in &men {
+            self.mirrored(&eye, m, lamp(m.at, 0xFFFFFF));
+        }
+        for (m, man) in &men {
+            let before = man.and_then(|man| pose(man, t - OPEN));
+            let n = before.map_or(1, |b| { let (now, then) = (ends(&eye, m), ends(&was, &b)); times((now[0] - then[0]).length().max((now[1] - then[1]).length())) });
+            let mark = self.out.mark();
+            self.man(&eye, m, lamp(m.at, 0xFFFFFF), 1. / n as f32);
+            if n > 1 {
+                let foot = ends(&eye, m)[0];
+                let way: Vec<Vec2> = (0..n).rev().filter_map(|k| Some((ends(&eye_at(since(k, n)), &pose((*man)?, since(k, n))?)[0] - foot) * u)).collect();
+                self.out.smear(mark, &way);
+            }
         }
         for m in on("arrow") {
             let c = ink(match m.on[0] { "good" => GOOD, "bad" => BAD, _ => IDEA });
             let [from, to] = [m.on[1], m.on[2]].map(square);
-            self.arrow(&eye, from, from + (to - from) * smooth((t - m.from) / 0.3), a(c, 0.82 * shows(m)));
+            self.arrow(&eye, from, from + (to - from) * spring(t - m.from, 0.34, 0.72), a(c, 0.82 * shows(m)));
             if m.on[0] == "bad" && t - m.from > 0.35 && (to - from).length() < 1.5 {
                 self.cross(&eye, to, 0.34, shows(m));
             }
@@ -544,7 +713,7 @@ impl Art<'_> {
             let [better] = turned(&story.bar, t, 0.8);
             let (x, top, low) = (0.1 * h.y - h.x, -0.28 * h.y, 0.9 * h.y);
             let line = low - (low - top) * (0.5 + 0.46 * better);
-            self.box_at(v(x, 0.5 * (top + low)), v(0.056 * h.y, low - top + 8.), 7., ink(0x0A0C07));
+            self.box_at(v(x, 0.5 * (top + low)), v(0.056 * h.y, low - top + 8.), 7., ink(0x0C0805));
             self.box_at(v(x, 0.5 * (top + low)), v(0.044 * h.y, low - top), 4., ink(0x3A3A36));
             self.box_at(v(x, 0.5 * (line + low)), v(0.044 * h.y, low - line), 4., ink(0xF2F2EC));
             self.rect(v(x, 0.5 * (top + low)), v(0.056 * h.y, 2.), ink(BAD));
@@ -553,10 +722,10 @@ impl Art<'_> {
             // (Dust in the light.)
             let f = (0.03 * t * (0.6 + rnd(i, 3)) + rnd(i, 4)).fract();
             let p = v((rnd(i, 5) - 0.5) * 2.4 + 0.08 * (0.5 * t + i as f32).sin(), 1.1 - 2.1 * f) * h.y;
-            self.dot(p, 1.2 + 1.6 * rnd(i, 6), a(ink(0xF4F6D8), 0.4 * (PI * f).sin()));
+            self.dot(p, 1.2 + 1.6 * rnd(i, 6), a(ink(0xFFF1DA), 0.4 * (PI * f).sin()));
         }
         // The words stand in the dark over it.
-        let dark = |alpha: f32| a(ink(0x090B06), alpha * (1. - 0.6 * free));
+        let dark = |alpha: f32| a(ink(HALL), alpha * (1. - 0.6 * free));
         self.wash(v(0., -0.77 * h.y), v(2. * h.x, 0.46 * h.y), dark(0.84), dark(0.66));
         self.wash(v(0., -0.44 * h.y), v(2. * h.x, 0.2 * h.y), dark(0.66), dark(0.));
     }
@@ -579,30 +748,98 @@ impl Art<'_> {
         self.shape([put(to + way * 0.08), put(neck + side * 0.3), put(neck - side * 0.3)], c);
     }
 
-    fn man(&mut self, eye: &Eye, m: &Stands, lamp: Color32) {
-        let (foot, s) = eye.on(m.at, 0.);
-        let base = foot + v(0., 0.13 * s) - v(0., m.lift * s);
-        let (k, size, turn) = (m.kind as usize, s / 92., Rot2::from_angle(m.turn));
-        let lit = f32::from(lamp.r()) / 255.;
-        let mark = self.out.mark();
-        self.oval(foot + v(0.06, 0.15) * s, v(0.4, 0.15) * s * (1. - 0.2 * m.lift.min(2.)), a(BLACK, 0.42 / (1. + 1.6 * m.lift)));
-        let [light, body, shade, line, crease] = match (m.ghost, m.white) {
-            (Some(c), _) => [WHITE, blend(ink(c), WHITE, 0.4), ink(c), ink(c), ink(c)],
-            (_, true) => [0xFFFFFF, 0xF6F3E6, 0xA9A48C, 0x23261A, 0x6E6A56].map(ink),
-            _ => [0x8C8A80, 0x4C4B46, 0x1E1E1B, 0xC9D0B0, 0xA8AA98].map(ink),
-        }.map(|c| blend(BLACK, c, 0.35 + 0.65 * lit));
+    /// A soft light or shadow of a man (so many that `halo` would be too dear).
+    fn glow(&mut self, centre: Vec2, r: Vec2, c: Color32) {
+        let (p, r) = (self.at(centre), r * self.u);
+        self.out.net(13, 4, &|x, y| (p + r * y * Vec2::angled(TAU * x), a(c, (1. - y * y).powi(2))));
+    }
+
+    /// What the polish shows of a man.
+    fn mirrored(&mut self, eye: &Eye, m: &Stands, lamp: Color32) {
+        let (rings, q, k) = (&TURNED[m.kind as usize], eye.turn * (m.at - eye.to), m.kind as usize);
+        let low = rings.iter().take_while(|ring| ring.high[0] < 0.5).count();
+        let (mid, u, lit) = (self.mid, self.u, f32::from(lamp.r()) / 255. * m.seen * (1. - m.turn.abs()).max(0.) / (1. + 2. * m.lift));
+        self.out.net(ROUND / 2 + 1, low, &|x, y| {
+            let (i, ring) = ((x * ROUND as f32).round() as usize, &rings[low - 1 - (y * (low - 1) as f32).round() as usize]);
+            (mid + eye.seen(q + sides(k, false)[i].0 * ring.r, -m.lift - ring.high[0]).0 * u, a(ring.tones[usize::from(!m.white)][i], 0.3 * lit * (1. - ring.high[0] / 0.5)))
+        });
+    }
+
+    /// A man as he stands (`still`: less than 1 while he moves, when no eye sees the line about him).
+    fn man(&mut self, eye: &Eye, m: &Stands, lamp: Color32, still: f32) {
+        let (k, q, mark) = (m.kind as usize, eye.turn * (m.at - eye.to), self.out.mark());
+        let (rings, s, lit) = (&TURNED[k], eye.seen(q, 0.).1, f32::from(lamp.r()) / 255.);
+        let tall = rings[rings.len() - 1].high[0] + if m.kind == Kind::Knight { 0.75 } else { 0. };
+        // His shadow falls away from the lamp, and is darkest at his foot.
+        for (along, r, strong) in [(0.5 * tall, v(0.3 + 0.4 * tall, 0.3), 0.34), (0.05, v(0.44, 0.42), 0.6)] {
+            let lies = m.turn.sin();
+            let at = eye.seen(q + v(0.72, 0.3) * (along * (1. - lies.abs()) + m.lift) + v(0.5 * tall * lies, 0.), 0.).0;
+            self.glow(at, v(r.x + 0.3 * lies.abs(), r.y * Eye::DOWN.0) * s * (1. + 0.4 * m.lift), a(BLACK, strong / (1. + 1.6 * m.lift)));
+        }
+        // (He tips over the edge of his foot.)
+        let ((sin, cos), edge, wide) = (m.turn.sin_cos(), 0.33 * m.turn.signum(), 1. + 0.5 * m.squash);
         let (mid, u) = (self.mid, self.u);
-        // (Hundredths of his square, his foot in the middle of it.)
-        let place = move |p: Vec2| mid + (base + turn * ((p - v(50., 89.)) * size)) * u;
-        let picture = super::super::super::type_::drawn(&OUTLINES[k]);
-        let em = 100. * size * u;
-        self.out.outline(&picture, em, line, (3.4 * size * u).max(1.), 1., &move |p| Some(place(p * 100.)));
-        self.out.shade = Some(Box::new(move |p: Vec2| { let x = p.x; if x < 0.45 { blend(light, body, (x - 0.2) / 0.25) } else { blend(body, shade, (x - 0.45) / 0.32) } }));
-        self.out.word(&picture, em, WHITE, Blur::None, &|_, _| Some(STILL), &move |p| Some(place(p * 100.)));
-        self.out.shade = None;
-        for c in &CREASES[k] {
-            let points: Vec<Pos2> = c.iter().map(|p| place(*p)).collect();
-            self.out.stroke(&points, false, 2.2 * size * u, crease);
+        let seat = move |p: Vec2, high: f32| {
+            let (x, high) = (p.x * wide - edge, high * (1. - m.squash));
+            mid + eye.seen(q + v(edge + x * cos + high * sin, p.y * wide), m.lift + high * cos - x * sin).0 * u
+        };
+        let tone = move |c: Color32| blend(BLACK, m.ghost.map_or(c, |ghost| blend(c, ink(ghost), 0.6)), 0.42 + 0.58 * lit);
+        let (side, rows) = (usize::from(!m.white), (rings.len() - 1) as f32);
+        let [line, plain] = if m.white { [0x3A2616, 0xFFF3DC] } else { [0x050302, 0x5A3E2E] }.map(ink);
+        // (A little larger and dark behind him: the soft line about him.)
+        let (soft, line) = (1.2 / (s * u), tone(line));
+        if still > 0.4 {
+            self.out.skin(ROUND / 2 + 1, rings.len(), &|x, y| {
+                let (i, ring) = ((x * ROUND as f32).round() as usize, &rings[(y * rows).round() as usize]);
+                let around = sides(k, ring.high[1] > ring.high[0]);
+                (seat(around[i].0 * (ring.r + soft), ring.high[around[i].1] * (1. + soft)), a(line, 0.6 * still))
+            });
+        }
+        self.out.skin(ROUND + 1, rings.len(), &|x, y| {
+            let (i, ring) = ((x * ROUND as f32).round() as usize, &rings[(y * rows).round() as usize]);
+            let around = sides(k, ring.high[1] > ring.high[0]);
+            (seat(around[i].0 * ring.r, ring.high[around[i].1]), tone(ring.tones[side][i]))
+        });
+        for (high, r) in GLEAMS[k] {
+            // (The lamp, as his polish shows it.)
+            let at = seat(v(-0.3, -0.56) * *r, high + 0.77 * r) - mid;
+            self.glow(at / u, v(0.42, 0.3) * *r * s, a(ink(0xFFFAEE), if m.white { 0.95 } else { 0.6 } * lit));
+        }
+        match m.kind {
+            Kind::Knight => {
+                // His head is cut from a board: slices of it, from the far side to ours, the outer ones rounded off.
+                let look = eye.turn * Vec2::angled(-0.35);
+                let near = if look.x > 0. { v(look.y, -look.x) } else { v(-look.y, look.x) };
+                let picture = super::super::super::type_::drawn(&HORSE.0);
+                let put = move |p: Vec2, z: f32, more: f32| {
+                    let (round, up) = (1. - 0.1 * z.abs().powi(3) + more, (76. - p.y) * 0.0118);
+                    seat(look * ((p.x - 51.) * 0.0095 * round) + near * (z * (0.125 - 0.05 * up)), 0.19 + (up - 0.4) * round + 0.4)
+                };
+                let [top, low, rim] = [[near.x, near.y, 0.7], [near.x, near.y, -0.3], [-0.5, -0.3, 0.8]].map(|n| tone(tint(m.white, n, 1.)));
+                for i in -1..7 {
+                    let z = (i.max(0) as f32 / 3.) - 1.;
+                    let face = i == 6;
+                    let c = match i { -1 => a(line, 0.6 * still), _ => blend(low, rim, 0.25 + 0.1 * i as f32) };
+                    self.out.shade = Some(Box::new(move |p: Vec2| if face { blend(top, low, (p.y - 0.1) / 0.75) } else { c }));
+                    self.out.word(&picture, 0.8 * s * u, WHITE, Blur::None, &|_, _| Some(STILL), &move |p| Some(put(p * 100., z, if i < 0 { 2. * soft } else { 0. })));
+                }
+                self.out.shade = None;
+                for c in &HORSE.1 {
+                    let points: Vec<Pos2> = c.iter().map(|p| put(*p, 1., 0.)).collect();
+                    self.out.stroke(&points, false, 0.028 * s * u, a(line, 0.8));
+                }
+            }
+            Kind::Bishop => {
+                let cut = [seat(v(0.0, -0.12), 0.925), seat(v(0.115, -0.125), 0.8)];
+                self.out.stroke(&cut, false, 0.03 * s * u, a(line, 0.85));
+            }
+            Kind::King => for (more, c) in [(soft, a(line, 0.7)), (0., tone(plain))] {
+                for (x, low, high) in [(0.038, 1.14, 1.42), (0.1, 1.25, 1.325)] {
+                    let bar = [v(-x - more, high + more), v(x + more, high + more), v(x + more, low - more), v(-x - more, low - more)].map(|p| seat(v(p.x, 0.), p.y));
+                    self.out.fill(&bar, c);
+                }
+            },
+            _ => {}
         }
         self.out.dim(mark, &|_| m.seen);
     }

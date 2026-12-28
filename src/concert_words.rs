@@ -127,8 +127,8 @@ fn tones(w: &Word, [top, mid, low]: [Color32; 3]) -> impl Fn(Vec2) -> Color32 + 
 fn played(cx: &mut Cx, w: &Word) {
     let light = w.own.and_then(|_| chess::light(w.name));
     let hot = w.hot && w.own.is_some();
-    let (cream, green, fade) = (ink(0xEBECD0), ink(0x739552), cx.fade);
-    let tile = if hot { Some(ink(0xF6F04A)) } else { light.map(|light| if light { cream } else { green }) };
+    let (cream, brown, fade) = (ink(0xEFD8B2), ink(0xA87448), cx.fade);
+    let tile = if hot { Some(ink(0xFFD84A)) } else { light.map(|light| if light { cream } else { brown }) };
     if let Some(c) = tile {
         let come = if hot { spring(w.since + 0.05, 0.28, 0.6).max(0.3) } else { 1. };
         let r = v(w.half + 0.15, (0.5 * (w.up + w.down) + 0.14) * come);
@@ -139,12 +139,12 @@ fn played(cx: &mut Cx, w: &Word) {
         }
     }
     let tone = match (hot, light) {
-        (true, _) => [0x3C4A22, 0x1E2610, 0x10150A],
-        (_, Some(true)) => [0x6C8E4A, 0x55743A, 0x3F582A],
-        (_, Some(false)) => [0xFFFFF4, 0xF1F2DC, 0xD6D8B8],
-        _ => w.state([0xFFFFF4, 0xEBECD0, 0xC3C6A0], [0xFFFFF4, 0xEBECD0, 0xC3C6A0], [0xB2C396, 0x8EA470, 0x6A7F50]),
+        (true, _) => [0x4A3012, 0x2A190A, 0x170D05],
+        (_, Some(true)) => [0x9A6638, 0x7C4E28, 0x5E391B],
+        (_, Some(false)) => [0xFFFDF6, 0xF6EAD2, 0xDFC9A2],
+        _ => w.state([0xFFFDF6, 0xF3E3C6, 0xD2B88E], [0xFFFDF6, 0xF3E3C6, 0xD2B88E], [0xC9A67C, 0xA88058, 0x7F5C3C]),
     }.map(ink);
-    let dark = ink(0x10150A);
+    let dark = ink(0x150C06);
     let edge = if tile.is_some() { (a(dark, 0.), 0.) } else { (dark, 0.07) };
     let under: &[(Vec2, Color32)] = if tile.is_some() { &[] } else { &[(v(0.045, 0.075), a(dark, 0.75))] };
     w.set(cx, tones(w, tone), edge, under);

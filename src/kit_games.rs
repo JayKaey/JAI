@@ -283,6 +283,16 @@ fn played_of(s: &str) -> Option<Value> {
             (said, span) = (rest.trim(), means);
         }
     }
+    // (A day that is over: "… yesterday", "gestern …", "letzte Woche …".)
+    let over = crate::music_memory::with_time(said);
+    if let Some((rest, when)) = over.as_ref().filter(|_| span.is_empty()) {
+        (said, span) = (rest, when);
+    } else if let Some(at) = said.match_indices(' ').map(|(at, _)| at).chain([said.len()]).take(2).find(|at| span.is_empty() && crate::music_memory::days(&said[..*at], chrono::Local::now()).is_some()) {
+        (said, span) = (said[at..].trim(), &said[..at]);
+    }
+    if said.is_empty() && !span.is_empty() && c.name("last").is_none() {
+        return Some(json!({ "action": "playtime", "span": span }));
+    }
     let running = lock(&SESSION).as_ref().map(|(title, _)| title.clone());
     let played = crate::kit::list("playtime").into_iter().filter_map(|(key, ..)| key.split_once('|').map(|(_, title)| title.to_string()));
     let game = running.into_iter().chain(played).chain(library().into_iter().map(|g| g.name)).chain(ALSO.map(str::to_string)).find(|title| names(said, title))?;
@@ -348,6 +358,10 @@ pub fn command(s: &str) -> Option<Value> {
     if let Some(c) = PLAYTIME.captures(s) {
         let week = c.name("week").or(c.name("week2")).or(c.name("week3")).is_some();
         return Some(json!({"action": "playtime", "span": if week { "week" } else { "today" }}));
+    }
+    // ("How long did I play yesterday?", "what games did I play last week?")
+    if let Some((_, when)) = crate::music_memory::with_time(s).filter(|(rest, _)| PLAYTIME.is_match(&format!("{rest} today"))) {
+        return Some(json!({"action": "playtime", "span": when}));
     }
     if let Some(asks) = played_of(s) {
         return Some(asks);
@@ -440,7 +454,7 @@ pub async fn run(args: &Value) -> Result<String, String> {
             let since = lock(&SESSION).clone().filter(|(title, _)| title == game).map(|(_, since)| since);
             Ok(game_answer(game, args["span"].as_str().filter(|_| args["action"] == "playtime"), since, chrono::Local::now()))
         }
-        "playtime" => Ok(playtime_answer(args["span"].as_str() == Some("week"), chrono::Local::now())),
+        "playtime" => Ok(playtime_answer(args["span"].as_str().unwrap_or("today"), chrono::Local::now())),
         "unplayed" => {
             let rows: Vec<(String, u64, u64)> = steam_libraries()
                 .iter()
@@ -558,8 +572,8 @@ pub fn on_change(was: Option<String>, now: Option<String>) {
 fn finish(game: &str, at: chrono::DateTime<chrono::Local>) {
     let Some((title, since)) = lock(&SESSION).take() else { return };
     let minutes = (at - since).num_seconds().max(0) as f64 / 60.0;
-    // shortcut: a session past midnight counts on the day it began; split it if he asks for exact days.
-    let key = format!("{}|{title}", since.format("%Y-%m-%d"));
+    // shortcut: a session past five in the morning counts on the day it began; split it if he asks for exact days.
+    let key = format!("{}|{title}", crate::music_memory::his_day(since));
     let before = crate::kit::get("playtime", &key).and_then(|v| v.as_f64()).unwrap_or(0.0);
     let _ = crate::kit::put("playtime", &key, &json!(before + minutes));
     tracing::info!("[GAME] {game}: {minutes:.0} min played");
@@ -681,12 +695,13 @@ fn game_answer(game: &str, span: Option<&str>, since: Option<chrono::DateTime<ch
             *days.entry(day).or_default() += minutes.as_f64().unwrap_or(0.0);
         }
     }
-    let today = now.date_naive();
+    let today = crate::music_memory::his_day(now);
     if let Some(since) = since {
         *days.entry(today).or_default() += (now - since).num_seconds().max(0) as f64 / 60.0;
     }
     let name = plain(game);
     let from = |first: chrono::NaiveDate| days.range(first..).map(|(_, m)| m).sum::<f64>();
+    let asked = span.filter(|span| !span.is_empty()).map(|span| days_of(span, now));
     let line = match (span, days.iter().next_back(), days.keys().next()) {
         (_, None, _) | (_, _, None) => format!("I haven't seen you play {name} yet, Sir."),
         (None, _, _) if since.is_some() => format!("You're playing {name} right now, Sir."),
@@ -697,13 +712,13 @@ fn game_answer(game: &str, span: Option<&str>, since: Option<chrono::DateTime<ch
             };
             format!("You last played {name} {when}, Sir, for {}.", spoken_minutes(*minutes))
         }
-        (Some(span @ ("today" | "week")), ..) => {
-            let (first, said) = if span == "week" { (today - chrono::Duration::days(6), "this week") } else { (today, "today") };
-            match from(first) {
-                0.0 => format!("You haven't played {name} {said}, Sir."),
+        _ if asked.is_some() => match asked.flatten() {
+            None => BY_THE_DAY.to_string(),
+            Some((first, last, said)) => match days.range(first..=last).map(|(_, m)| m).sum::<f64>() {
+                0.0 => format!("You {} {name} {said}, Sir.", if last < today { "didn't play" } else { "haven't played" }),
                 minutes => format!("{} of {name} {said}, Sir.", spoken_minutes(minutes)),
-            }
-        }
+            },
+        },
         (Some(_), _, Some(first)) => {
             let of_today = from(today);
             let and = if of_today > 0.0 && *first != today { format!(", {} of it today", spoken_minutes(of_today)) } else { String::new() };
@@ -713,13 +728,26 @@ fn game_answer(game: &str, span: Option<&str>, since: Option<chrono::DateTime<ch
     say(&line, &line)
 }
 
-fn playtime_answer(week: bool, now: chrono::DateTime<chrono::Local>) -> String {
-    let days = if week { 7 } else { 1 };
-    let since = (now - chrono::Duration::days(days - 1)).format("%Y-%m-%d").to_string();
+/// The days of a span ("today", "week": the last seven, else as he said it: "yesterday", "last
+/// month"), and how they are told.
+fn days_of(span: &str, now: chrono::DateTime<chrono::Local>) -> Option<(chrono::NaiveDate, chrono::NaiveDate, String)> {
+    let today = crate::music_memory::his_day(now);
+    match span {
+        "today" => Some((today, today, "today".to_string())),
+        "week" => Some((today - chrono::Duration::days(6), today, "this week".to_string())),
+        said => crate::music_memory::days(said, now),
+    }
+}
+
+const BY_THE_DAY: &str = "I keep your play time by the day, Sir, not by the hour.";
+
+fn playtime_answer(span: &str, now: chrono::DateTime<chrono::Local>) -> String {
+    let Some((first, last, span)) = days_of(span, now) else { return say(BY_THE_DAY, BY_THE_DAY) };
+    let today = crate::music_memory::his_day(now);
     let mut per: Vec<(String, f64)> = Vec::new();
     for (key, minutes, _) in crate::kit::list("playtime") {
         let Some((day, title)) = key.split_once('|') else { continue };
-        if day >= since.as_str() {
+        if day.parse().is_ok_and(|day| (first..=last).contains(&day)) {
             match per.iter_mut().find(|(t, _)| t == title) {
                 Some((_, m)) => *m += minutes.as_f64().unwrap_or(0.0),
                 None => per.push((title.to_string(), minutes.as_f64().unwrap_or(0.0))),
@@ -727,17 +755,16 @@ fn playtime_answer(week: bool, now: chrono::DateTime<chrono::Local>) -> String {
         }
     }
     // The game running now counts as far as it has got.
-    if let Some((title, start)) = lock(&SESSION).clone() {
+    if let Some((title, start)) = lock(&SESSION).clone().filter(|_| last >= today) {
         let m = (now - start).num_seconds().max(0) as f64 / 60.0;
         match per.iter_mut().find(|(t, _)| *t == title) {
             Some((_, have)) => *have += m,
             None => per.push((title, m)),
         }
     }
-    let span = if week { "this week" } else { "today" };
     let total: f64 = per.iter().map(|(_, m)| m).sum();
     if per.is_empty() {
-        return say(format!("No play time {span}."), format!("You haven't played {span}, Sir."));
+        return say(format!("No play time {span}."), format!("You {} {span}, Sir.", if last < today { "didn't play" } else { "haven't played" }));
     }
     per.sort_by(|a, b| b.1.total_cmp(&a.1));
     let parts: Vec<String> = per.iter().map(|(t, m)| format!("{} {}", plain(t), spoken_minutes(*m))).collect();
@@ -1483,17 +1510,22 @@ not a row
     #[test]
     fn play_time_adds_up_the_days() {
         let _one = crate::kit::test_lock();
-        let now = chrono::Local::now();
+        // (At noon: his day ends at five in the morning.)
+        let now = chrono::Local::now().date_naive().and_hms_opt(12, 0, 0).unwrap().and_local_timezone(chrono::Local).unwrap();
         let today = now.format("%Y-%m-%d").to_string();
         crate::kit::put("playtime", &format!("{today}|Grand Theft Auto V"), &json!(0.25)).unwrap();
-        assert!(playtime_answer(false, now).contains("less than a minute"));
+        assert!(playtime_answer("today", now + chrono::Duration::hours(14)).contains("less than a minute today"), "at two in the morning it is still that day");
+        assert!(playtime_answer("today", now).contains("less than a minute"));
         crate::kit::put("playtime", &format!("{today}|Grand Theft Auto V"), &json!(95.0)).unwrap();
         crate::kit::put("playtime", "2001-01-01|Old Game", &json!(500.0)).unwrap();
-        let said = playtime_answer(false, now);
+        let said = playtime_answer("today", now);
         assert!(said.contains("1 hour 35 minutes today, Sir: Grand Theft Auto V 1 hour 35 minutes."), "{said}");
         // One game by its name, and when it was.
         let yesterday = now.date_naive().pred_opt().unwrap();
         crate::kit::put("playtime", &format!("{yesterday}|Test Quest"), &json!(120.0)).unwrap();
+        assert!(playtime_answer("yesterday", now).contains("2 hours yesterday, Sir: Test Quest 2 hours."), "{}", playtime_answer("yesterday", now));
+        assert!(game_answer("Test Quest", Some("yesterday"), None, now).contains("2 hours of Test Quest yesterday, Sir."));
+        assert!(playtime_answer("yesterday evening", now).contains("by the day"));
         crate::kit::put("playtime", "2026-11-16|Test Quest", &json!(60.0)).unwrap();
         let told = |span, since| game_answer("Test Quest", span, since, now);
         assert!(told(Some("today"), None).contains("You haven't played Test Quest today, Sir."));
@@ -1508,6 +1540,11 @@ not a row
             ("When did I last play Test Quest?", json!({"action": "last_played", "game": "Test Quest"})),
             ("What games did I play today?", json!({"action": "playtime", "span": "today"})),
             ("How much did I play this week?", json!({"action": "playtime", "span": "week"})),
+            ("How long did I play yesterday?", json!({"action": "playtime", "span": "yesterday"})),
+            ("What games did I play last week?", json!({"action": "playtime", "span": "last week"})),
+            ("How long did I play Test Quest last month?", json!({"action": "playtime", "span": "last month", "game": "Test Quest"})),
+            ("Wie lange habe ich gestern Test Quest gespielt?", json!({"action": "playtime", "span": "gestern", "game": "Test Quest"})),
+            ("Wie lange habe ich letzte Woche gespielt?", json!({"action": "playtime", "span": "letzte woche"})),
         ] {
             assert_eq!(command(&crate::intents::normalize_phrase(said)), Some(want), "{said}");
         }

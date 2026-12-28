@@ -252,7 +252,11 @@ enum Resolved {
 pub fn resolve_one(text: &str, ctx: &ReflexContext) -> Option<(String, Value)> {
     let said = crate::typos::normalize_user_input_typos(text.trim());
     let said = said.trim().trim_end_matches(['.', '!', '?']);
-    let resolved = resolve(said, ctx).or_else(|| crate::intent_engine::phonetic_rescue(said, ctx).and_then(|meant| resolve(meant, ctx)))?;
+    let song = || match intents::lone_song(said)? {
+        Intent::Tool { name, args } => Some(Resolved::Call(name, args)),
+        _ => None,
+    };
+    let resolved = resolve(said, ctx).or_else(|| crate::intent_engine::phonetic_rescue(said, ctx).and_then(|meant| resolve(meant, ctx))).or_else(song)?;
     Some(match resolved {
         Resolved::Privacy(cmd) => ("listening_lock".to_string(), json!({ "command": format!("{cmd:?}") })),
         Resolved::Call(tool, args) => (tool.to_string(), args),
@@ -266,6 +270,124 @@ fn one_rule(text: &str) -> bool {
     crate::kit_notes::rule_command(&said).is_some_and(|rule| rule["then"].as_str().is_some_and(|orders| said.ends_with(orders)))
 }
 
+/// "Turn off the music and the lights", "mach Discord und Steam zu": one verb said once for several things, as
+/// an order of its own for each. None where one of them has a verb of its own, or he knows none.
+pub(crate) fn one_each(text: &str) -> Option<Vec<String>> {
+    static FRONT: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"^(?P<verb>(?:turn|switch|shut) (?:on|off|up|down)|mute|unmute|pause|close|quit|open|show(?: me)?|hide|minimi[sz]e|maximi[sz]e|restart|reopen|enable|disable|activate|deactivate|start|stop|lower|raise|dim|öffne|starte|schließe?|beende|minimiere|maximiere|pausiere|zeige?(?: mir)?|aktiviere|deaktiviere) (?P<thing>.+)$"));
+    static SPLIT: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"^(?P<verb>turn|switch|set|put|mache?|schalte?|drehe?|stelle?) (?P<thing>.+)$"));
+    static END: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"^(?P<thing>.+?) (?P<end>on|off|up|down|to \S+(?: percent)?|an|aus|ein|ab|auf|zu|lauter|leiser|heller|dunkler|hoch|runter|auf \S+(?: prozent)?)$"));
+    /// Said alone, these are orders too.
+    const VERBS: &[&str] = &["sleep", "shut", "lock", "next", "skip", "louder", "quieter", "hibernate", "say", "count", "dim", "quit", "toggle", "shuffle", "repeat", "wait", "let", "go", "come", "stay", "keep", "be", "make", "then", "it", "that", "them", "everything", "all", "me", "i", "ill", "im", "ive", "id", "we", "you", "he", "she", "they", "please", "no", "not", "ich", "du", "er", "wir", "bitte", "kein", "keine", "keinen"];
+    /// With more words behind them these are orders of their own ("clear the board", "type hello"); alone they
+    /// may be names ("Code", "Draw").
+    const MORE: &[&str] = &[
+        "clear", "quiet", "silence", "kill", "type", "press", "call", "answer", "hang", "record", "clip", "click", "scroll", "restore", "undo", "redo", "wake", "watch", "draw", "erase", "wipe", "connect", "disconnect", "download", "install",
+        "uninstall", "print", "scan", "reset", "arrange", "snap", "focus", "swap", "share", "paste", "cut", "empty", "eject", "rename", "throw", "roll", "flip", "define", "measure", "test", "ask", "change", "use",
+        "compare", "sort", "buy", "join", "log", "sign", "learn", "forget", "remember", "fix", "code", "build", "describe", "unlock", "expand", "collapse", "reload", "refresh", "rewind", "jump", "queue", "load",
+        "export", "import", "post", "reply", "archive", "snooze", "dismiss", "end", "finish", "continue", "hold", "sing", "speak", "talk", "dictate", "mark", "calibrate", "tidy", "tippe", "tipp", "drück", "drücke",
+        "ruf", "rufe", "nimm", "leere", "räum", "räume", "kopier", "kopiere", "füg", "füge", "scrolle", "klick", "klicke", "verbinde", "trenne", "lad", "lade", "druck", "drucke", "wirf", "wecke", "weck", "beende",
+        "lass", "frag", "frage", "vergiss", "merk", "merke", "notier", "notiere", "übersetz", "übersetze", "berechne", "rechne", "zähl", "zähle", "geh", "gehe", "komm", "hör", "warte", "schau", "gib", "nenn",
+        "nenne", "sperr", "sperre", "dreh", "drehe", "dimm", "dimme", "erhöh", "erhöhe", "minimier", "minimiere", "maximier", "maximiere", "sortier", "sortiere", "zeichne", "antworte", "leg", "lege",
+    ];
+    let mut things: Vec<String> = clauses(text).into_iter().map(|(clause, _)| intents::normalize_phrase(&clause)).collect();
+    // ("Start a chess game, I'll take black" and "open the mixer, no sound" join nothing.)
+    let lower = text.to_lowercase();
+    if !(2..=4).contains(&things.len()) || ![" and ", " und ", " & ", " plus "].iter().any(|join| lower.contains(join)) {
+        return None;
+    }
+    let first = things.first()?.clone();
+    // ("Open Discord and Spotify to 20 percent": the last one is an order of its own. "… and Discord at ten": when, for both.)
+    static OWN: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(concat!(
+        r" (?:to|at|auf|bei|mit|um) \S+(?: ?%| percent| prozent| uhr(?: \S+)?| o'?clock| [ap]\.?m\.?)?$| in (?:\S+ ){1,3}(?:seconds?|minutes?|hours?|sekunden?|minuten?|stunden?)$",
+        r"| (?:until|till|bis|when|once|if|wenn|sobald|falls) \S"
+    )));
+    static FOR: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"^(?P<thing>.+?)(?P<tail> (?:for|für) (?:\S+ ){1,3}(?:seconds?|minutes?|hours?|sekunden?|minuten?|stunden?))$"));
+    let (verb, end) = if let Some(c) = FRONT.captures(&first) {
+        let last = things.last()?.clone();
+        // ("Open Discord at eight and Steam at nine": each has its time.)
+        if OWN.is_match(&last) && !OWN.is_match(&first) {
+            return None;
+        }
+        // ("Mute Discord and Spotify for ten minutes": both of them, unless the first has its own.)
+        let tail = FOR.captures(&last).filter(|_| !FOR.is_match(&first));
+        if let Some(tail) = &tail {
+            *things.last_mut()? = tail["thing"].to_string();
+        }
+        things[0] = c["thing"].to_string();
+        (c["verb"].to_string(), tail.map_or(String::new(), |tail| tail["tail"].to_string()))
+    } else {
+        // ("Mach das Licht aus und die Musik an": each has its own.)
+        let (c, last) = (SPLIT.captures(&first).filter(|c| !END.is_match(&c["thing"]))?, things.last()?.clone());
+        let e = END.captures(&last)?;
+        things[0] = c["thing"].to_string();
+        *things.last_mut()? = e["thing"].to_string();
+        (c["verb"].to_string(), format!(" {}", &e["end"]))
+    };
+    let thing = |said: &String| {
+        let words: Vec<&str> = said.split(' ').collect();
+        words.len() <= 4 && !VERBS.contains(&words[0]) && !crate::ears::COMMAND_VERBS.contains(&words[0]) && (words.len() == 1 || !MORE.contains(&words[0]))
+    };
+    things.iter().all(thing).then(|| things.iter().map(|thing| format!("{verb} {thing}{end}")).collect())
+}
+
+/// "Wake me at eight and at nine", "a timer for ten minutes and one for twenty": the same order for two times, as
+/// a sentence for each.
+fn both_times(text: &str) -> Option<[String; 2]> {
+    static TIMES: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        let time = r"(?:(?:half|(?:a )?quarter) (?:past|to) |halb |dreiviertel |viertel (?:vor|nach) )?(?:\d{1,2}(?::\d\d)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|ein|eins|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf|fünfzehn|zwanzig|dreißig)(?: uhr(?: \d\d)?| ?[ap]\.?m\.?| o'?clock| thirty| fifteen)?";
+        let unit = r"seconds?|minutes?|hours?|sekunden?|minuten?|stunden?";
+        crate::pattern::re(&format!(r"(?i)^(?P<head>.*?\b(?:at|um|for|für|in)) (?P<a>{time})(?: (?P<of>{unit}))?,? (?:and|und) (?:(?:another|one|a second|noch einen?|einen?)(?: one)? )?(?:(?:at|um|for|für|in) )?(?P<b>{time})(?: (?P<also>{unit}))?(?P<tail>(?:,? (?:to|that|about|tomorrow|tonight|today|on|every|an|ans|daran|dass|morgen|heute|jeden)\b.*)?)[.!]?$"))
+    });
+    let c = TIMES.captures(text.trim())?;
+    let (of, also) = (c.name("of").map(|m| m.as_str()), c.name("also").map(|m| m.as_str()));
+    // ("In one hour and thirty minutes" is one time.)
+    if of.zip(also).is_some_and(|(a, b)| a.to_lowercase().chars().next() != b.to_lowercase().chars().next()) {
+        return None;
+    }
+    let unit = of.or(also).map_or(String::new(), |unit| format!(" {unit}"));
+    Some(["a", "b"].map(|which| format!("{} {}{unit}{}", &c["head"], &c[which], &c["tail"])))
+}
+
+/// How a song is to be played, said behind its name ("play Bohemian Rhapsody on repeat", "… quietly", "… at half
+/// volume"), as the orders for it: the words were searched with the title (2026-12-28).
+fn as_played(text: &str) -> Option<Vec<String>> {
+    // (Not "loud", "softly", "again" or "twice": "Thinking Out Loud", "Killing Me Softly", "Here I Go Again".)
+    static HOW: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::pattern::re(concat!(
+            r"^(?P<play>(?:play|put on|spiele?) (?P<what>.+?)),? (?:(?:and|und) )?(?:",
+            r"(?P<repeat>on (?:repeat|loop)|in a loop|and (?:then )?(?:repeat|loop) (?:it|this|that)|and (?:then )?put (?:it|this|that) on (?:repeat|loop)|in (?:der |einer )?(?:dauer|endlos)?schleife|auf wiederholung|und (?:dann )?wiederhole? (?:es|sie|ihn|das))",
+            r"|(?P<shuffle>on shuffle|in (?:a )?random order|in (?:einer )?zufälliger reihenfolge|gemischt)",
+            r"|(?P<low>quietly|(?:ganz |etwas )?leise)|(?P<loud>(?:(?:a (?:little |tiny )?bit|a little|much|etwas|ein bisschen|ein wenig|viel) )?(?:louder|lauter))",
+            r"|(?:at|bei|mit|auf) (?P<level>half|halber|\d{1,3}(?: ?%| percent| prozent))(?: (?:volume|lautstärke))?)$"
+        ))
+    });
+    let said = text.trim().trim_end_matches(['.', '!']).to_lowercase();
+    let c = HOW.captures(&said)?;
+    let (play, what) = (c["play"].to_string(), &c["what"]);
+    // ("Play it quietly": no name. "Play Thunderstruck and set the volume to 30 percent": another order.)
+    let another = clauses(&play).iter().skip(1).any(|(clause, _)| crate::ear::words(clause).first().is_some_and(|first| crate::ears::COMMAND_VERBS.contains(&first.as_str())));
+    if another || matches!(what, "it" | "this" | "that" | "es" | "das" | "music" | "the music" | "musik" | "die musik") || crate::music::called(said.split_once(&play[..play.len() - what.len()])?.1).is_some() {
+        return None;
+    }
+    let one = ["this song", "the song", "this track", "dieses lied", "das lied", "diesen song", "den song"].contains(&what);
+    if one {
+        return c.name("repeat").map(|_| vec!["repeat this song".to_string()]);
+    }
+    let Some(Intent::Tool { name: "control_music", args }) = crate::brain::precision_music_intent(&play).or_else(|| intents::lone_song(&play)) else { return None };
+    Some(if c.name("repeat").is_some() {
+        vec![play, if args["song_name"].is_string() { "repeat this song" } else { "repeat the playlist" }.to_string()]
+    } else if c.name("shuffle").is_some() {
+        vec!["turn on shuffle".to_string(), play]
+    } else if c.name("low").is_some() {
+        vec![play, "turn the music down".to_string()]
+    } else if c.name("loud").is_some() {
+        vec![play, "turn the music up".to_string()]
+    } else {
+        let level: String = c["level"].chars().filter(char::is_ascii_digit).collect();
+        vec![format!("set the music to {} percent", if level.is_empty() { "50" } else { &level }), play]
+    })
+}
+
 /// The plan for a sentence of two to six commands, or None when it is one command, too long a
 /// list, or any clause is not a command on its own.
 pub fn plan(text: &str, ctx: &ReflexContext) -> Option<Plan> {
@@ -275,13 +397,38 @@ pub fn plan(text: &str, ctx: &ReflexContext) -> Option<Plan> {
     // ("I give up, what is it?" is one answer to his riddle, and "every day at 7 open Discord and
     // play music" is one rule: the music played at once, 2026-12-25. All of "type salt and pepper" is typed.
     // Of "mute me if I'm unmuted and unmute me if I'm muted" only one half is carried out: `toggles`.)
-    if clauses(text).len() < 2 || crate::intents::restarts(text) || crate::toggles::choice(text).is_some() || crate::conditions::command(text).is_some() || crate::call_mode::command(text).is_some() || crate::light_talk::would_answer(text) || crate::kit_typing::words_to_type(text).is_some() || one_rule(text) {
+    let played = as_played(text);
+    if clauses(text).len() < 2 && played.is_none() || crate::intents::restarts(text) || crate::toggles::choice(text).is_some() || crate::conditions::command(text).is_some() || crate::call_mode::command(text).is_some() || crate::light_talk::would_answer(text) || crate::kit_typing::words_to_type(text).is_some() || one_rule(text) {
+        return None;
+    }
+    // ("Play Shut Up and Dance": a song he has.)
+    let said = intents::normalize_phrase(text);
+    if ["play ", "put on ", "spiel ", "spiele "].iter().find_map(|lead| said.strip_prefix(lead)).is_some_and(|name| crate::music::called(name).is_some()) {
         return None;
     }
     // JAI's own words spelt right first, as a single command gets them ("close your car").
     let text = crate::typos::normalize_user_input_typos(text.trim());
-    let parts = clauses(&text);
-    if !(2..=MAX_CLAUSES).contains(&parts.len()) {
+    if let Some(each) = both_times(&text) {
+        let tools = ["set_smart_morning_alarm", "reminders", "create_or_update_widget", crate::later::TOOL];
+        let plan = resolved(each.into_iter().map(|one| (one, false)).collect(), ctx);
+        if let Some(plan) = plan.filter(|plan| plan.calls.len() == 2 && plan.calls[0].tool == plan.calls[1].tool && tools.contains(&plan.calls[0].tool)) {
+            return Some(plan);
+        }
+    }
+    // ("Turn off night light and do not disturb": the second alone would turn it on.)
+    if let Some(plan) = one_each(&text).and_then(|each| resolved(each.into_iter().map(|one| (one, false)).collect(), ctx)).filter(|plan| plan.count() >= 2) {
+        return Some(plan);
+    }
+    // ("Open Discord and play Thunderstruck on repeat": three orders.)
+    let of_a_clause = |(clause, then): (String, bool)| match as_played(&clause) {
+        Some(each) => each.into_iter().map(|one| (one, then)).collect(),
+        None => vec![(clause, then)],
+    };
+    let parts: Vec<_> = match played {
+        Some(each) => each.into_iter().map(|one| (one, false)).collect(),
+        None => clauses(&text).into_iter().flat_map(of_a_clause).collect(),
+    };
+    if parts.len() > MAX_CLAUSES {
         return None;
     }
     resolved(parts, ctx).filter(|plan| plan.count() >= 1)
@@ -325,6 +472,8 @@ fn carried(verb: &str, clause: &str, found: &Resolved) -> bool {
     let what = clause[verb.len()..].trim().to_lowercase();
     !verb.is_empty() && match found {
         Resolved::Call("open_application" | "close_application", _) => intents::known_app(what.trim_start_matches("the ").trim_start_matches("my ")),
+        // ("Open Discord and YouTube": a site he knows by its name.)
+        Resolved::Call("open_website", args) => args["platform_or_url"].as_str() == Some(what.as_str()),
         Resolved::Call("open_jai_view" | "hud_board", _) => what.split_whitespace().count() <= 4,
         Resolved::Call("window_management", args) => args["target_window"].is_string(),
         Resolved::Call("move_window_to_monitor", args) => args["app_or_window_name"].as_str().is_some_and(intents::known_app),
@@ -348,10 +497,18 @@ fn told(clause: &str) -> Option<Resolved> {
     Some(Resolved::Call(crate::kit_quick::TOOL, json!({ "action": "tell", "line": line })))
 }
 
+/// "Play Bohemian Rhapsody" beside another order: a song by its name, whether he has it or not.
+fn song(clause: &str) -> Option<Resolved> {
+    match crate::brain::precision_music_intent(clause).or_else(|| intents::lone_song(clause))? {
+        Intent::Tool { name, args } if args["song_name"].is_string() || args["album_name"].is_string() => Some(Resolved::Call(name, args)),
+        _ => None,
+    }
+}
+
 /// What each clause asks for, or None when one of them is no command on its own.
 fn resolved(parts: Vec<(String, bool)>, ctx: &ReflexContext) -> Option<Plan> {
     let mut plan = Plan::default();
-    let mut stage = 0;
+    let (mut stage, mut songs) = (0, 0);
     // A panel opened by a clause is up for the clauses after it: "open the Earth and zoom into
     // New York" (Sir, 2026-12-03; "zoom into New York" means the Earth only while it is up).
     let (mut up, mut opened) = (intents::PanelsUp::now(), false);
@@ -368,6 +525,8 @@ fn resolved(parts: Vec<(String, bool)>, ctx: &ReflexContext) -> Option<Plan> {
             // "Then stop it" after "let the music run for 15 minutes" says how that ends.
             _ if ends_by_itself(plan.calls.last()) && only_stops(&clause, ctx) => continue,
             _ => match resolve(&clause, ctx) {
+                // ("Write a note that says buy milk and play Thunderstruck": only a guess at a song, and its words go on.)
+                Some(Resolved::Call("control_music", args)) if intents::lone_song(&clause).is_some_and(|song| matches!(song, Intent::Tool { args: song, .. } if song == args)) && plan.calls.last().is_some_and(|last| crate::later::ends_in_its_text(&last.clause)) => return None,
                 Some(found) => found,
                 None => {
                     // ("The browser on the left monitor and Discord on the right one": the right monitor.)
@@ -376,15 +535,33 @@ fn resolved(parts: Vec<(String, bool)>, ctx: &ReflexContext) -> Option<Plan> {
                     let said = if monitor { ONE.replace(&clause, "$1 monitor") } else { clause.as_str().into() };
                     let with_verb = format!("{verb} {said}");
                     match resolve(&with_verb, ctx).filter(|found| carried(&verb, &with_verb, found)) {
+                        // ("Mute my mic and Discord at ten": both at ten, not the first at once.)
+                        Some(Resolved::Call("scheduled_order" | "later" | "sleep_timer", _)) => return None,
                         Some(found) => {
                             clause = with_verb;
                             found
                         }
-                        None => told(&clause)?,
+                        None => match told(&clause) {
+                            Some(told) => told,
+                            // ("Remind me at five to feed the cat and play with the dog": its words go on.)
+                            None if plan.calls.last().is_some_and(|last| crate::later::ends_in_its_text(&last.clause)) => return None,
+                            None => {
+                                songs += 1;
+                                song(&clause)?
+                            }
+                        },
                     }
                 }
             },
         };
+        // ("Pause the music and Discord at ten": the hour, no volume. "Spotify at 20 and Discord at 50" and "… and
+        // Discord to 20 percent" are.)
+        static HOUR: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"(?i)^(?P<first>[^\s]+)(?: [^\s]+){0,2} (?:at|um) [^\s%]+(?: uhr| o'?clock| ?[ap]\.?m\.?)?[.!]?$"));
+        let other = plan.privacy.is_some() || plan.calls.last().is_some_and(|last| last.tool != "control_audio_mixer");
+        let an_hour = || HOUR.captures(&clause).is_some_and(|c| !crate::ears::COMMAND_VERBS.contains(&c["first"].to_lowercase().as_str()));
+        if other && matches!(&found, Resolved::Call("control_audio_mixer", args) if args["action"] == "set_apps" && args["apps"][0]["level"].as_u64().is_some_and(|level| level <= 24)) && an_hour() {
+            return None;
+        }
         if let Some(first) = clause.split_whitespace().map(str::to_lowercase).find(|word| CARRIED.contains(&word.as_str())) {
             verb = first;
         }
@@ -410,7 +587,10 @@ fn resolved(parts: Vec<(String, bool)>, ctx: &ReflexContext) -> Option<Plan> {
             }
         }
     }
-    Some(plan)
+    // ("Play Sit Down and Shut Up", "… Turn Around and Count to Ten", "… Kiss and Say Goodbye" and "… Up and
+    // Down" are titles, and two songs cannot play at once.)
+    let beside = |call: &Call| call.tool == "control_music" || ["louder", "lauter", "quieter", "leiser"].contains(&call.clause.as_str()) || call.tool != "stop_activity" && call.args["kind"] != "count" && call.clause.contains(' ') && !call.clause.to_lowercase().starts_with("say ");
+    (songs == 0 || songs == 1 && plan.calls.iter().all(beside)).then_some(plan)
 }
 
 /// The order a plan's calls run in, as indices into `calls`: stages one after another; within a
@@ -484,6 +664,107 @@ mod tests {
         assert_eq!(views("zoom into New York and pause the music"), None, "no Earth up: not the Earth's");
     }
 
+    /// "Play Bohemian Rhapsody and turn it up" was searched for as one name (2026-12-28).
+    #[test]
+    fn a_song_by_its_name_stands_beside_another_order() {
+        for (said, song, other) in [
+            ("Play Bohemian Rhapsody and turn it up", "bohemian rhapsody", "control_audio_mixer"),
+            ("Play Madhouse and open Discord", "madhouse", "open_application"),
+            ("Open Discord and play Never Gonna Give You Up", "never gonna give you up", "open_application"),
+            ("Spiel Highway to Hell und mach Discord zu", "highway to hell", "close_application"),
+            ("Play Yellow Submarine and tell me the time", "yellow submarine", crate::kit_quick::TOOL),
+            ("Play Bohemian Rhapsody and louder", "bohemian rhapsody", "control_audio_mixer"),
+            ("Play Bohemian Rhapsody a bit louder", "bohemian rhapsody", "control_audio_mixer"),
+        ] {
+            let plan = plan(said, &idle()).unwrap_or_else(|| panic!("{said}: no plan"));
+            let songs: Vec<&str> = plan.calls.iter().filter_map(|call| call.args["song_name"].as_str()).collect();
+            assert_eq!((plan.calls.len(), songs), (2, vec![song]), "{said}: {:?}", plan.calls);
+            assert!(plan.calls.iter().any(|call| call.tool == other), "{said}: {:?}", plan.calls);
+        }
+        for said in ["Play Shut Up and Dance", "Play Sit Down and Shut Up", "Play Simon and Garfunkel", "Play Thunderstruck and play Madhouse", "Play Thunderstruck, my mum is calling", "Play Turn Around and Count to Ten", "Play Kiss and Say Goodbye", "Play Up and Down", "Pause the music and Discord at ten", "Mute my mic and Discord at ten", "Remind me at five to feed the cat and play with the dog", "Write a note that says buy milk and play Thunderstruck"] {
+            assert_eq!(plan(said, &idle()), None, "{said}");
+        }
+        for said in ["Pause the music and please turn Discord down to 20", "Mach die Musik aus und Discord auf 20 Prozent", "Pause the music and Discord to 20 percent"] {
+            assert_eq!(plan(said, &idle()).map(|plan| plan.calls.len()), Some(2), "{said}");
+        }
+    }
+
+    /// "Turn off night light and do not disturb" had turned the second on, "mach Musik und Licht aus" played music
+    /// (2026-12-28).
+    #[test]
+    fn one_verb_said_for_two_things_is_an_order_for_each() {
+        for (said, want) in [
+            ("Turn off the music and the lights", vec!["turn off the music", "turn off the lights"]),
+            ("Turn the music and the lights off, please", vec!["turn the music off", "turn the lights off"]),
+            ("Turn off the music, the lights and the heater", vec!["turn off the music", "turn off the lights", "turn off the heater"]),
+            ("Turn off night light and do not disturb", vec!["turn off night light", "turn off do not disturb"]),
+            ("Mach Musik und Licht aus", vec!["mach musik aus", "mach licht aus"]),
+            ("Mach Discord und Steam zu", vec!["mach discord zu", "mach steam zu"]),
+            ("Can you close the weather and the calendar?", vec!["close the weather", "close the calendar"]),
+        ] {
+            assert_eq!(one_each(said), Some(want.into_iter().map(String::from).collect()), "{said}");
+        }
+        for said in [
+            "Turn off the music and lock the PC", "Turn off the music and sleep", "Open Discord and mute it", "Close Discord and shut down the PC", "Turn it off and on again", "Open the door and let him in please now",
+            "Turn off the music and close Discord", "Mach das Licht aus und die Musik an", "Play Simon and Garfunkel", "Stop and go", "Open Discord",
+        ] {
+            assert_eq!(one_each(said), None, "{said}");
+        }
+        let calls = |said: &str| plan(said, &idle()).map(|plan| plan.calls.iter().map(|call| (call.tool, call.args["action"].as_str().or(call.args["value"].as_str()).unwrap_or("").to_string())).collect::<Vec<_>>()).unwrap_or_default();
+        assert_eq!(calls("Mach Musik und Licht aus"), [("control_music", "pause".to_string()), (crate::smart_home::TOOL, "off".to_string())]);
+        assert_eq!(calls("Close Discord and Steam").len(), 2);
+        // (Each at its own time.)
+        assert_eq!(calls("Open Discord at eight and Steam at nine").len(), 2);
+        assert_eq!(calls("Turn off the lights at ten and the music at eleven").len(), 2);
+        assert_eq!(calls("Mute Discord for ten minutes and Spotify for twenty minutes").len(), 2);
+    }
+
+    #[test]
+    fn how_a_song_is_played_is_no_part_of_its_name() {
+        for (said, want) in [
+            ("Play Bohemian Rhapsody on repeat", vec!["play bohemian rhapsody", "repeat this song"]),
+            ("Play Bohemian Rhapsody and put it on repeat.", vec!["play bohemian rhapsody", "repeat this song"]),
+            ("Play Shut Up and Dance on loop", vec!["play shut up and dance", "repeat this song"]),
+            ("Play my gym playlist on repeat", vec!["play my gym playlist", "repeat the playlist"]),
+            ("Play Bohemian Rhapsody quietly", vec!["play bohemian rhapsody", "turn the music down"]),
+            ("Play Bohemian Rhapsody at 30%", vec!["set the music to 30 percent", "play bohemian rhapsody"]),
+            ("Play Bohemian Rhapsody at half volume", vec!["set the music to 50 percent", "play bohemian rhapsody"]),
+            ("Play this song on repeat", vec!["repeat this song"]),
+            ("Spiel Bohemian Rhapsody in Dauerschleife", vec!["spiel bohemian rhapsody", "repeat this song"]),
+            ("Spiel meine Playlist Gym in zufälliger Reihenfolge", vec!["turn on shuffle", "spiel meine playlist gym"]),
+        ] {
+            assert_eq!(as_played(said), Some(want.into_iter().map(String::from).collect()), "{said}");
+        }
+        for said in [
+            "Play On Repeat", "Play Over and Over", "Play Thinking Out Loud", "Play Killing Me Softly", "Play it quietly", "Play music quietly", "Spiel Thunderstruck und stell die Lautstärke auf 30 Prozent", "Play chess on repeat",
+            "Play Bohemian Rhapsody", "Set the volume to 30 percent", "Play Route 66",
+        ] {
+            assert_eq!(as_played(said), None, "{said}");
+        }
+        let calls = |said: &str| plan(said, &idle()).map(|plan| plan.calls.iter().map(|call| (call.tool, call.args["action"].as_str().unwrap_or("").to_string())).collect::<Vec<_>>()).unwrap_or_default();
+        assert_eq!(calls("Play Bohemian Rhapsody on repeat"), [("control_music", "play".to_string()), ("control_music", "set_repeat".to_string())]);
+        assert_eq!(calls("Close Discord and play Bohemian Rhapsody on repeat").len(), 3);
+    }
+
+    #[test]
+    fn one_order_for_two_times_is_two_orders() {
+        for (said, one, two) in [
+            ("Wake me at eight and at nine", "Wake me at eight", "Wake me at nine"),
+            ("Wake me at 7:30 and 8 tomorrow", "Wake me at 7:30 tomorrow", "Wake me at 8 tomorrow"),
+            ("Weck mich um acht und um neun", "Weck mich um acht", "Weck mich um neun"),
+            ("Remind me at eight and at nine to take my pills", "Remind me at eight to take my pills", "Remind me at nine to take my pills"),
+            ("Set a timer for ten minutes and one for twenty", "Set a timer for ten minutes", "Set a timer for twenty minutes"),
+            ("Set timers for ten and twenty minutes", "Set timers for ten minutes", "Set timers for twenty minutes"),
+        ] {
+            assert_eq!(both_times(said), Some([one.to_string(), two.to_string()]), "{said}");
+        }
+        for said in ["Wake me in one hour and thirty minutes", "Remind me at eight to call Max and Anna", "Set a timer for an hour and a half", "Remind me at eight and nine people come", "Wake me at eight"] {
+            assert_eq!(both_times(said), None, "{said}");
+        }
+        let two = plan("Wake me at eight and at nine", &idle()).expect("two alarms");
+        assert!(two.calls.len() == 2 && two.calls.iter().all(|call| call.tool == "set_smart_morning_alarm"), "{:?}", two.calls);
+    }
+
     /// His beeps are his in a compound too: "start the metronome" is no program to open there.
     /// One order of theirs with commas in it stays one order.
     #[test]
@@ -520,6 +801,8 @@ mod tests {
             ("Pause the music, close Discord and shut down my PC in ten minutes.", vec!["control_music", "close_application"], "shut down my PC in ten minutes"),
             ("Lock my PC and set a timer for ten minutes", vec!["create_or_update_widget"], "Lock my PC"),
             ("Weck mich um halb sieben und fahr den PC herunter", vec!["set_smart_morning_alarm"], "fahr den PC herunter"),
+            ("Lock the PC and wake me at seven", vec!["set_smart_morning_alarm"], "Lock the PC"),
+            ("Sperr den PC und weck mich um sieben", vec!["set_smart_morning_alarm"], "Sperr den PC"),
         ] {
             assert_eq!(tools(said), Some((first, power.to_string())), "{said}");
         }

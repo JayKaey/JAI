@@ -292,6 +292,22 @@ impl Canvas {
         }
     }
 
+    /// The same as the skin of a body (`nx` round it, `ny` from its foot up): what looks away from us is left out.
+    pub fn skin(&mut self, nx: usize, ny: usize, at: &dyn Fn(f32, f32) -> (Pos2, Color32)) {
+        let mut kept = self.mesh.indices.len();
+        let first = kept;
+        self.net(nx, ny, at);
+        for i in (first..self.mesh.indices.len()).step_by(3) {
+            let three = [0, 1, 2].map(|k| self.mesh.indices[i + k]);
+            let [a, b, c] = three.map(|k| self.mesh.vertices[k as usize].pos);
+            if (b - a).x * (c - a).y < (b - a).y * (c - a).x {
+                self.mesh.indices[kept..kept + 3].copy_from_slice(&three);
+                kept += 3;
+            }
+        }
+        self.mesh.indices.truncate(kept);
+    }
+
     /// A shape whose edge is as soft as the way from its outline `ring(0.0)` to `ring(1.0)`.
     pub fn haze(&mut self, colour: Color32, ring: &dyn Fn(f32) -> Vec<Pos2>) {
         let rings: Vec<Vec<Pos2>> = (0..=6).map(|k| ring(k as f32 / 6.0)).collect();

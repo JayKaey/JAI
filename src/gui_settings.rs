@@ -106,7 +106,7 @@ macro_rules! warning {
     };
 }
 
-static ROWS: [Row; 78 + cfg!(target_os = "linux") as usize] = [
+static ROWS: [Row; 79 + cfg!(target_os = "linux") as usize] = [
     row("LOOK", "Theme", "The HUD's colours: one click on a swatch changes them.", "colour color palette gold cyan red green farbe farben design", Control::Theme),
     row("LOOK", "Your own theme", "Build a theme from your own colours, name it and save it.", "theme studio custom create", Control::Open(Tool::ThemeStudio, "THEME STUDIO")),
     // (Only Plasma takes a whole colour scheme from him: no row where nothing would read it.)
@@ -238,6 +238,7 @@ static ROWS: [Row; 78 + cfg!(target_os = "linux") as usize] = [
     row("NOTICES", "Rain heads-up", "A note shortly before it rains where you are.", "rain regen weather wetter notification alert", Control::Flag(|c| c.live_layers.rain_heads_up, |c, on| c.live_layers.rain_heads_up = on)),
     row("NOTICES", "Weather warnings", "Official warnings of severe weather where you are.", "storm unwetter wetter warnung notification alert", Control::Flag(|c| c.live_layers.weather_warnings, |c, on| c.live_layers.weather_warnings = on)),
     row("NOTICES", "Knock alert", "When someone knocks, he tells you, a little louder over the music.", "door knocking klopfen notification", Control::Flag(|c| c.acoustic.knock_alert, |c, on| c.acoustic.knock_alert = on)),
+    row("TOOLS", "Remember my music", "The songs you listen to, kept on this PC alone: the last one, the most played, yesterday's.", "music history songs heard listened spotify sonora musik lieder gehört verlauf", Control::Flag(|c| c.music_memory, |c, on| c.music_memory = on)),
     row("TOOLS", "Larger language model", "Smarter answers from the graphics card while no game or call runs. Fetched once, 2.7 GB.", "brain mind smarter bigger model llm gpu vram ai klüger größeres sprachmodell grafikkarte ki", Control::Flag(|c| c.larger_mind, |c, on| c.larger_mind = on)),
     row("TOOLS", "Accounts and services", "E-mail, calendar, school, Discord, the phone link: the Integrations hub.", "integrations hub webuntis itslearning whatsapp", Control::Open(Tool::Hub, "HUB")),
     row("TOOLS", "Protocols", "What you say, or what happens by itself, and what he does then: set up and changed by hand.", "protocol routine automation trigger when whenever rule protokoll routine", Control::Open(Tool::Protocols, "PROTOCOLS")),

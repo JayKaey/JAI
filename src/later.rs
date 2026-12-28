@@ -775,7 +775,12 @@ fn is_known(what: &Value, rest: &str) -> bool {
             || matches!(reading(order), Reading::Call(ref tool, _) if !matches!(tool.as_str(), TOOL | crate::situations::TOOL | "reminders"))
     };
     let clauses = crate::compound_planner::clauses(rest);
-    if clauses.len() < 2 { known(rest) } else { clauses.iter().all(|(clause, _)| known(clause)) }
+    if clauses.len() < 2 {
+        return known(rest);
+    }
+    // ("Open Discord and Steam": the verb is said of both. A reminder has a time of its own.)
+    let both = || crate::compound_planner::plan(rest, &Default::default()).is_some_and(|plan| plan.calls.iter().all(|call| ![TOOL, crate::situations::TOOL, "reminders"].contains(&call.tool)));
+    clauses.iter().all(|(clause, _)| known(clause)) || both()
 }
 
 /// An order that waits for something. All of the sentence waits for it, wherever it is said:
@@ -848,6 +853,10 @@ fn reading(text: &str) -> Reading {
 /// "Play Thunderstruck": one word may be a song, a game or a film, and nothing here tells which. With a time
 /// it waits like any order, and what it is he finds out then. (It looked for a song "thunderstruck at eight".)
 fn plays_one(text: &str) -> Option<Reading> {
+    // ("Spiel Bohemian Rhapsody um acht": a song of several words.)
+    if let Some(Intent::Tool { name, args }) = crate::intents::lone_song(text) {
+        return Some(Reading::Call(name.to_string(), args));
+    }
     static ONE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:please |bitte )?(?:play|spiele?|put on)(?: the song| das lied)? ([\w'’-]{3,})[.!]?$"));
     let name = ONE.captures(text.trim())?[1].to_lowercase();
     (!["that", "this", "them", "das", "ihn", "one", "some", "something", "anything", "nothing"].contains(&name.as_str()) && !only_a_time(&name) && number(&name).is_none()).then(|| Reading::Call("control_music".to_string(), json!({ "action": "play", "song_name": name })))
@@ -864,7 +873,7 @@ fn ends_in_text(order: &str, so: &Reading) -> bool {
     let last = |said: &str| crate::ear::words(said).pop();
     let end = last(order);
     // (A setting's "on" is no text of his.)
-    let texts: &[&str] = if tool == "remember_fact" { &["value"] } else { &["text", "message_text", "target_or_query", "query"] };
+    let texts: &[&str] = if tool == "remember_fact" { &["value"] } else { &["text", "message_text", "target_or_query", "query", "markdown"] };
     end.is_some() && texts.iter().any(|key| args[*key].as_str().is_some_and(|said| last(said) == end))
 }
 
@@ -883,7 +892,7 @@ static POLITE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// A day by its date: "January 4th", "4. Januar".
-fn the_date(day: chrono::NaiveDate, german: bool) -> String {
+pub(crate) fn the_date(day: chrono::NaiveDate, german: bool) -> String {
     use chrono::Datelike as _;
     const MONTHS: [&str; 12] = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
     if german {
@@ -983,6 +992,19 @@ pub(crate) fn said_plainly(text: &str) -> Option<String> {
     for (pattern, plain) in SAME.iter() {
         said = pattern.replace(&said, *plain).into_owned();
     }
+    // ("Um einundzwanzig Uhr dreißig"; the hours up to twelve are known as words.)
+    static HOURS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?P<lead>um|bis|ab|von) (?P<h>[a-zäöüß]+) uhr(?P<tail>(?: (?P<null>null))?(?: (?P<m>[a-zäöüß]+))?)\b"));
+    said = HOURS
+        .replace_all(&said, |c: &regex::Captures| {
+            let number = |name: &str| c.name(name).and_then(|word| crate::listening_lock::number_word(&word.as_str().to_lowercase()));
+            // ("Um acht Uhr zwei Lieder": no minutes; "acht Uhr null zwei" has them.)
+            let minute = number("m").filter(|m| (10..60).contains(m) || *m == 5 || c.name("null").is_some() && (1..10).contains(m));
+            match number("h").filter(|h| *h <= 24 && (*h > 12 || minute.is_some_and(|m| ![5, 10, 15, 20, 30, 45].contains(&m)))) {
+                Some(hour) => format!("{} {} Uhr{}", &c["lead"], hour % 24, minute.map_or(c["tail"].to_string(), |m| format!(" {m:02}"))),
+                None => c[0].to_string(),
+            }
+        })
+        .into_owned();
     // ("Remind me every other Friday", "erinner mich jeden zweiten Freitag".)
     static OTHER: LazyLock<[(Regex, &str); 2]> = LazyLock::new(|| {
         [
@@ -990,9 +1012,12 @@ pub(crate) fn said_plainly(text: &str) -> Option<String> {
             (re(r"(?i)\b(?:jeden zweiten|alle zwei wochen) (?:am )?(?P<day>(?:mon|diens|donners|frei|sams|sonn)tag|mittwoch|sonnabend)s?\b"), "alle zwei Wochen am $day"),
         ]
     });
-    // ("Every second Friday of the month" is another thing.)
+    // ("Every second Friday of the month", "every second Sunday in May" are another thing.)
+    static OF_ONE: LazyLock<Regex> = LazyLock::new(|| {
+        re(&format!(r"(?i)\b(?:\w+day\s+(?:in|of)|(?:\w+tag|mittwoch|sonnabend)\s+(?:im|des))\s+(?:(?:the\s+|every\s+)?(?:year|quarter|term|semester)|jahr(?:es)?|quartals?|halbjahr(?:es)?|{})\b", crate::weather_history::MONTHS))
+    });
     let has = |words: [&str; 2]| words.iter().any(|word| said.to_lowercase().contains(word));
-    if has(["remind", "erinner"]) && !has(["month", "monat"]) {
+    if has(["remind", "erinner"]) && !has(["month", "monat"]) && !OF_ONE.is_match(&said) {
         for (pattern, plain) in OTHER.iter() {
             said = pattern.replace(&said, *plain).into_owned();
         }
@@ -1011,6 +1036,7 @@ pub(crate) fn said_plainly(text: &str) -> Option<String> {
             format!("{} {many} {}", &c["lead"], &c["unit"])
         })
         .into_owned();
+    said = in_minutes(&said).unwrap_or(said);
     if let Some(c) = NEAR.iter().find_map(|pattern| pattern.captures(&said)) {
         let word = c.name("word").map_or(String::new(), |word| word.as_str().to_lowercase());
         // ("Put on Around Midnight" names a song, "play some jazz around eight" a time.)
@@ -1021,7 +1047,7 @@ pub(crate) fn said_plainly(text: &str) -> Option<String> {
         }
     }
     // ("Every first Monday" is a series, and no router knows one of that kind.)
-    let series = ["always", "monthly", "immer", "monatlich"].iter().any(|word| said.to_lowercase().contains(word));
+    let series = ["always", "monthly", "immer", "monatlich", "every year", "each year", "yearly", "annually", "jedes jahr", "jährlich"].iter().any(|word| said.to_lowercase().contains(word));
     if let Some(c) = NTH_DAY.captures(&said).filter(|c| c.name("every").is_none() && !series) {
         if let Some(day) = day_of_a_month(&c["nth"], &c["day"], c.name("next").is_some(), c.name("month").map(|month| month.as_str()), Local::now().date_naive()) {
             said = said.replacen(&c[0], &the_date(day, c["nth"].ends_with("en")), 1);
@@ -1057,13 +1083,53 @@ pub(crate) fn said_plainly(text: &str) -> Option<String> {
     better.then_some(said)
 }
 
+/// "In 1 hour 30 minutes", "in an hour and a half", "in einer Dreiviertelstunde" as "in 90 minutes": most
+/// routers read the first of two numbers only ("wake me in 7 hours 45 minutes" was seven hours).
+fn in_minutes(said: &str) -> Option<String> {
+    let words: Vec<&str> = said.split_whitespace().collect();
+    let bare = |word: &str| word.trim_end_matches(|c: char| !c.is_alphanumeric()).len();
+    let plain: Vec<String> = words.iter().map(|word| word[..bare(word)].to_lowercase()).collect();
+    let w: Vec<&str> = plain.iter().map(String::as_str).collect();
+    (0..w.len()).filter(|i| matches!(w[*i], "in" | "nach" | "after")).find_map(|i| {
+        // ("In 1 Stunde 30 an den Ofen", "in an hour thirty to call Max": what is meant begins there.)
+        let stop = (i + 2..w.len()).find(|k| matches!(w[*k], "to" | "that" | "an" | "ans" | "dass" | "daran")).unwrap_or(w.len());
+        // ("In 1 day 2 hours".)
+        let days = w.get(i + 2).filter(|word| matches!(**word, "day" | "days" | "tag" | "tage" | "tagen")).and_then(|_| crate::listening_lock::number_word(w[i + 1]));
+        let first = if days.is_some() { i + 3 + usize::from(matches!(w.get(i + 3), Some(&("and" | "und")))) } else { i + 1 };
+        let (span, at) = [stop, w.len()].into_iter().filter_map(|end| crate::listening_lock::span_in(w.get(first..end)?)).max_by_key(|(_, at)| at.end)?;
+        let (secs, end) = (span.as_secs() + days.unwrap_or(0) * 24 * 3600, first + at.end);
+        // ("In an hour", "in half an hour" are known everywhere.)
+        let known = days.is_none() && (at.len() == 2 && crate::listening_lock::number_word(w[i + 1]).is_some() && !w[i + 2].ends_with("viertelstunde") || secs <= 1800 && secs % 60 == 0);
+        if at.start != 0 || known || secs >= 7 * 24 * 3600 || days.is_none() && secs >= 24 * 3600 {
+            return None;
+        }
+        let german = w[i + 1..end].iter().any(|word| word.contains("stunde") || word.starts_with("minuten") || word.starts_with("sekunde"));
+        let (n, unit) = if secs % 60 == 0 { (secs / 60, if german { "Minuten" } else { "minutes" }) } else { (secs, if german { "Sekunden" } else { "seconds" }) };
+        let last = words[end - 1];
+        let span = format!("{n} {unit}{}", &last[bare(last)..]);
+        Some(words[..=i].iter().copied().chain([span.as_str()]).chain(words[end..].iter().copied()).collect::<Vec<_>>().join(" "))
+    })
+}
+
 /// An order with its time as every router reads it: said plainly, without the pause beside it, without "today".
 pub(crate) fn its_time_plain(text: &str) -> Option<String> {
     let mut said: Option<String> = None;
-    for step in [said_plainly, for_today, without_the_pause] {
+    for step in [said_plainly, for_today, without_the_pause, until_he_says_so] {
         said = step(said.as_deref().unwrap_or(text)).or(said);
     }
     said
+}
+
+/// "Turn on night light until I say stop", "mach das Nachtlicht an, bis ich stopp sage": the order without that
+/// end, which is no word of the order (the "stop" switched it off).
+fn until_he_says_so(text: &str) -> Option<String> {
+    static UNTIL: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"(?i)^(?P<order>\S+ .+?),? (?:(?:until|till|'?til) I (?:say|tell you)(?: so| (?:to )?stop| otherwise| enough| something else| no)?|bis ich (?:(?:es|dir) )?(?:(?:stopp?|halt|nein|genug|(?:was|etwas) anderes) )?sage?)[.!]?$")
+    });
+    let order = UNTIL.captures(text.trim())?.name("order")?.as_str();
+    // ("Be quiet until I say so" is more than the end of this sentence.)
+    let hush = matches!(reading(order), Reading::Call(tool, _) if tool == "stop_activity");
+    (!asking() && !hush && !ends_in_its_text(order) && carries_out(order)).then(|| order.to_string())
 }
 
 /// "Today open Discord", "heute, mach die Musik aus": now. Not where a router reads the day
@@ -1552,7 +1618,19 @@ fn decide(text: &str, found: &Clause) -> Option<Value> {
     }
     let ctx = crate::intent_engine::ReflexContext::live();
     let clauses = crate::compound_planner::clauses(rest);
-    if clauses.len() >= 2 {
+    // ("Open Discord and Steam at eight": the verb is said once for both, and so is the time.)
+    let last = clauses.last().map_or("", |(clause, _)| clause.as_str());
+    // ("Play some music, remind me at five": the last is an order of its own, and the time is its. Only the mixer
+    // reads "Steam at ten" by itself.)
+    let own = || match crate::compound_planner::clauses(text).last().map_or(Reading::Nothing, |(timed, _)| reading(timed)) {
+        Reading::Call(tool, _) => tool != "control_audio_mixer",
+        so => so == Reading::Whole,
+    };
+    let shared = clauses.len() >= 2 && !found.leads && (crate::intents::known_app(last) || reading(last) == Reading::Nothing && !own() || crate::compound_planner::one_each(rest).is_some());
+    if shared && !understood_whole(text, rest, &found.words) && crate::compound_planner::plan(rest, &ctx).is_some_and(|plan| plan.privacy.is_none() && plan.calls.iter().all(|call| order(call.tool))) {
+        return Some(found.when.args(rest));
+    }
+    if clauses.len() >= 2 && !shared {
         // Several orders. With the time first, all of them are put off ("in ten minutes close
         // the board and show the briefing"). With the time last it is said of the last one
         // alone ("open the mixer and play music in one minute"): the planner reads the
@@ -1621,6 +1699,7 @@ fn until_it_happens(text: &str) -> Option<(String, Value)> {
     // ("While I'm playing, turn on do not disturb.")
     static FRONT: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:jai|please|bitte)[\s,]+)*(?:while|as long as|during|während|solange)\s+(?P<end>[^,]+),\s*(?P<order>.+?)[\s.!?]*$"));
     static PLAYING: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:im|i am) (?:playing|gaming|in (?:the|a|my) game)|i play|(?P<de>ich (?:am )?(?:spiele|zocken?|zocke)))(?: .+)?$"));
+    static CALLING: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:im|i am) (?:in (?:the|a|my|this) (?:\w+ )?(?:call|meeting)|on (?:the phone|(?:a|the|my) call))|ich (?:telefoniere|(?:am telefon|im call|im anruf|im gespräch|im meeting|in einem (?:call|gespräch|meeting)) bin))$"));
     static RUNS: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^(?:(?:the|this|that|my) (?P<en>\w+)(?: (?:is (?:running|on|playing|going)|runs|plays|lasts))?|(?P<de>(?:der|das|die|dieser|dieses|diese|mein|meine) \w+) (?:läuft|spielt|dauert))$")
     });
@@ -1630,6 +1709,8 @@ fn until_it_happens(text: &str) -> Option<(String, Value)> {
         vec![format!("when {end}"), format!("wenn {end}")]
     } else if let Some(c) = PLAYING.captures(&end) {
         vec![if c.name("de").is_some() { "wenn ich fertig gespielt habe" } else { "when im done playing" }.to_string()]
+    } else if CALLING.is_match(&end) {
+        vec!["when the call is over".to_string()]
     } else {
         let c = RUNS.captures(&end)?;
         vec![c.name("en").map_or_else(|| format!("wenn {} vorbei ist", &c["de"]), |what| format!("when the {} is over", what.as_str()))]
@@ -2705,6 +2786,15 @@ mod tests {
             ("pause in 5 minutes", secs("pause", 300)),
             ("night mode at 22:00", clock("night mode", "22:00", false)),
             ("could you kill that sleep timer in ten minutes", secs("could you kill that sleep timer", 600)),
+            // One verb for both: so is the time.
+            ("Open Discord and Steam at eight", clock("Open Discord and Steam", "08:00", true)),
+            ("Close Discord and Steam in ten minutes", secs("Close Discord and Steam", 600)),
+            ("Open Discord and YouTube at eight", clock("Open Discord and YouTube", "08:00", true)),
+            ("Turn off the music and the lights at ten", clock("Turn off the music and the lights", "10:00", true)),
+            ("Turn off night light and do not disturb at ten", clock("Turn off night light and do not disturb", "10:00", true)),
+            ("Öffne Discord und Steam um acht", clock("Öffne Discord und Steam", "08:00", true)),
+            ("Mute Discord and Spotify in ten minutes", secs("Mute Discord and Spotify", 600)),
+            ("Play Simon and Garfunkel in ten minutes", secs("Play Simon and Garfunkel", 600)),
             // Several orders with the time in front: all of them wait.
             ("In ten minutes close the board and open the mixer", secs("close the board and open the mixer", 600)),
         ] {
@@ -2754,6 +2844,9 @@ mod tests {
             "In ten minutes I'm taking a call",
             "Ich gehe schlafen um 22 Uhr",
             "we could go for a walk in an hour",
+            // The time is the last order's own.
+            "Play some music, remind me at five",
+            "Spiel Musik und weck mich um sieben",
             // A setting with a number is no time.
             "set the volume at 5",
             "brightness at 40",
@@ -2857,6 +2950,7 @@ mod tests {
             ("Fahr den PC runter, wenn der Download fertig ist", "Fahr den PC runter", "download"),
             ("Sobald der Download fertig ist, fahr den PC herunter", "fahr den PC herunter", "download"),
             ("Pause the music and shut down the PC when the download is done", "Pause the music and shut down the PC", "download"),
+            ("When the download is done, open Discord and Steam", "open Discord and Steam", "download"),
             ("When the download is done open it", "open it", "download"),
             ("When GitHub is back up, open it", "open it", "online"),
             ("Stop the music after this song", "Stop the music", "over"),
@@ -3103,9 +3197,22 @@ mod tests {
             ("Open Discord at eight sharp", "Open Discord at eight"),
             ("Open Discord in ten minutes or so", "Open Discord in ten minutes"),
             ("Open Discord in a couple of hours", "Open Discord in two hours"),
+            ("Remind me in 1 hour 30 minutes to check the oven", "Remind me in 90 minutes to check the oven"),
+            ("Wake me in 7 hours and 45 minutes.", "Wake me in 465 minutes."),
+            ("Weck mich in anderthalb Stunden", "Weck mich in 90 Minuten"),
+            ("Erinnere mich in einer Dreiviertelstunde an den Ofen", "Erinnere mich in 45 Minuten an den Ofen"),
+            ("Erinnere mich in einer Stunde 30 an den Ofen", "Erinnere mich in 90 Minuten an den Ofen"),
+            ("Remind me in two hours fifteen to check the oven", "Remind me in 135 minutes to check the oven"),
+            ("Turn on night light in 2 hours 15 minutes", "Turn on night light in 135 minutes"),
+            ("Shut down the PC in 1 hour 5 minutes", "Shut down the PC in 65 minutes"),
+            ("Remind me in 2 minutes 30 seconds to check the tea", "Remind me in 150 seconds to check the tea"),
             ("Remind me in a few minutes to check the oven", "Remind me in five minutes to check the oven"),
             ("Remind me around eight to call Max", "Remind me at eight to call Max"),
             ("Erinner mich so um acht an Max", "Erinner mich um acht an Max"),
+            ("Um einundzwanzig Uhr dreißig mach die Musik aus", "Um 21 Uhr 30 mach die Musik aus"),
+            ("Mach die Musik um einundzwanzig Uhr aus", "Mach die Musik um 21 Uhr aus"),
+            ("Mach die Musik um siebzehn Uhr zweiunddreißig aus", "Mach die Musik um 17 Uhr 32 aus"),
+            ("Mach die Musik um einundzwanzig Uhr null fünf aus", "Mach die Musik um 21 Uhr 05 aus"),
             ("Erinner mich in ein paar Minuten an den Ofen", "Erinner mich in fünf Minuten an den Ofen"),
             ("Mach die Musik gegen acht aus", "Mach die Musik um acht aus"),
             ("Öffne Discord in etwa einer Stunde", "Öffne Discord in einer Stunde"),
@@ -3126,11 +3233,17 @@ mod tests {
             ("Heute mach die Musik aus", "mach die Musik aus"),
             ("Today, close Discord and open Steam", "close Discord and open Steam"),
             ("Play some jazz around eight", "Play some jazz at eight"),
+            ("Turn on night light until I say stop", "Turn on night light"),
+            ("Mach das Nachtlicht an, bis ich stopp sage", "Mach das Nachtlicht an"),
+            ("Mute Discord until I tell you otherwise", "Mute Discord"),
+            ("Remind me in 1 day 2 hours to call Max", "Remind me in 1560 minutes to call Max"),
+            ("Erinner mich in zwei Tagen und drei Stunden an den Ofen", "Erinner mich in 3060 Minuten an den Ofen"),
         ] {
             assert_eq!(its_time_plain(said).as_deref(), Some(plain), "{said}");
         }
         for said in [
-            "Set the volume to around 50", "Play something from around 1980", "Play Fourth of July", "Play Around Midnight", "Write Max I'll be there around eight", "Write Max I'll be there in about ten minutes",
+            "Be quiet until I say so", "Sei still, bis ich es sage",
+            "Set the volume to around 50", "Remind me every second Sunday in May to call my mother", "Remind me every second Friday of the quarter to send the report", "Play something from around 1980", "Play Fourth of July", "Play Around Midnight", "Write Max I'll be there around eight", "Write Max I'll be there in about ten minutes",
             "Schreib Max ich komme so um acht", "Note that the train leaves around eight", "Remind me that dinner is around eight", "Tell me about ten countries", "Today cancel my alarm", "Turn the music off in ten minutes",
             "Put Discord on the second monitor", "Open Discord", "Today at five, open Discord on monitor two and close it", "Can you play Fourth of July?", "Put on Around Midnight", "Play the song Around Midnight",
             "Add Fourth of July to the queue", "Remember that I usually eat around eight", "Remind me every second Friday of the month to pay the rent", "Erinner mich an jedem ersten Montag im Monat an die Miete",
@@ -3326,6 +3439,10 @@ mod tests {
             ("Turn on do not disturb while I play", "turn on do not disturb", "played"),
             ("While I'm playing, turn on do not disturb", "turn on do not disturb", "played"),
             ("While the film is running, dim the screen", "dim the screen", "over"),
+            ("Mute Firefox while I'm in a call", "mute firefox", "call"),
+            ("Do not disturb until the call is over", "do not disturb", "call"),
+            ("Pause the music during the meeting", "pause the music", "call"),
+            ("Nicht stören, während ich telefoniere", "nicht stören", "call"),
             ("Turn the lights off until the movie is over", "turn the lights off", "over"),
             ("Pause the music until the timer rings", "pause the music", "timer"),
             ("Dim the screen while the film is running", "dim the screen", "over"),
@@ -3337,7 +3454,7 @@ mod tests {
         ] {
             assert_eq!(until(said), Some((order.to_string(), watch.to_string())), "{said}");
         }
-        for said in ["Play music until I say stop", "Mute Discord until the meeting is over", "What can I do until the film is over?", "I'm busy until the download is done"] {
+        for said in ["Play music until I say stop", "Mute Discord until the pizza is done", "What can I do until the film is over?", "I'm busy until the download is done"] {
             assert_eq!(until(said), None, "{said}");
         }
         // "Wait until …, then …" is that order with its moment in front.

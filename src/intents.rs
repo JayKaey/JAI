@@ -651,7 +651,17 @@ pub fn mixer_command(text: &str) -> Option<Value> {
         re(r"^slowly\s+turn\s+(?:the\s+|my\s+)?([a-z][a-z0-9 ]{1,24}?)\s+(up|down)$|^turn\s+(?:the\s+|my\s+)?([a-z][a-z0-9 ]{1,24}?)\s+(up|down)\s+(?:slowly|gradually|bit\s+by\s+bit)$|^(?:dreh|drehe|mach|mache)\s+(?:die\s+|den\s+|das\s+|meine\s+|mein\s+)?([a-z0-9äöüß ]{2,24}?)\s+langsam\s+(runter|hoch|leiser|lauter)$")
     });
     let is_way = |g: &str| matches!(g, "out" | "in" | "aus" | "ein" | "up" | "down" | "runter" | "hoch" | "leiser" | "lauter");
-    if let Some(c) = FADE.captures(&s).or_else(|| SLOWLY.captures(&s)) {
+    // ("… over the next ten minutes": so long it takes.)
+    static TAKES: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?P<order>.+?)\s+(?:over|within|across|über|innerhalb\s+von)\s+(?:(?:the\s+(?:next|course\s+of)|die\s+nächsten)\s+)?(?P<n>\w+)\s+(?P<unit>seconds?|minutes?|hours?|sekunden?|minuten?|stunden?)$")
+    });
+    let takes = TAKES.captures(&s).and_then(|c| {
+        let secs = crate::reminders::number(&c["n"])? * crate::reminders::unit_secs(&c["unit"])? as f64;
+        (2. ..=7200.).contains(&secs).then(|| (c["order"].to_string(), secs as i64))
+    });
+    let bare = takes.as_ref().map_or(s.as_str(), |(order, _)| order.as_str());
+    let slowly = if takes.is_some() && !bare.contains("slowly") { format!("{bare} slowly") } else { bare.to_string() };
+    if let Some(c) = FADE.captures(bare).or_else(|| SLOWLY.captures(bare)).or_else(|| SLOWLY.captures(&slowly)) {
         let groups: Vec<&str> = c.iter().skip(1).flatten().map(|m| m.as_str().trim()).collect();
         let way = groups.iter().copied().find(|g| is_way(g))?;
         let named = groups.iter().copied().find(|g| !is_way(g)).unwrap_or("it");
@@ -669,6 +679,9 @@ pub fn mixer_command(text: &str) -> Option<Value> {
                 "up" | "hoch" | "lauter" => json!({ "action": "fade", "delta": 20 }),
                 _ => json!({ "action": "fade", "delta": -20 }),
             };
+            if let Some((_, secs)) = takes {
+                call["seconds"] = json!(secs);
+            }
             if let Some(app) = app {
                 call["app"] = json!(app);
             }
@@ -999,6 +1012,8 @@ fn volume_phrase(s: &str) -> Option<Value> {
             "set" | "make" | "makes" | "put" | "bring" | "change" | "adjust" | "get" | "keep" | "have" | "mach" | "mache" | "machen" | "stell" | "stelle" | "stellen" | "setz" | "setze" | "the" | "my"
             | "your" | "a" | "die" | "der" | "das" | "den" | "dem" | "mein" | "meine" | "meinen" | "of" | "for" | "von" | "für" | "again" | "back" | "level" | "all" | "alle" | "more"
             | "noch" | "wieder" | "bitte" | "please" | "ein" | "eine" | "is" | "ist" | "be" | "its" | "s" | "in" | "even" | "still" => {}
+            // ("Mute Spotify in ten minutes": a time, which muted "spotify minutes" at once.)
+            "second" | "seconds" | "minute" | "minutes" | "hour" | "hours" | "sekunde" | "sekunden" | "minuten" | "stunde" | "stunden" => return None,
             _ => match level_at(&words[i..]).filter(|_| level.is_none()) {
                 Some((n, took)) => {
                     level = Some(n);
@@ -1348,6 +1363,10 @@ fn assistant_command(s: &str, original: &str) -> Option<Intent> {
             crate::reminders::Rang::Reminder(text) => tool("reminders", json!({ "action": "set", "text": text, "in_minutes": secs as f64 / 60.0 })),
             crate::reminders::Rang::Timer(name) => tool("create_or_update_widget", timer_command(&format!("set a {name} timer for {secs} seconds").replace("  ", " "))?),
         };
+    }
+    // ("Remind me every first Monday of the month to pay the rent.")
+    if let Some((each, due, what)) = crate::reminders::parse_nth(original, chrono::Local::now()) {
+        return tool("reminders", json!({ "action": "set", "text": what, "due_ms": due.timestamp_millis(), "repeat": each }));
     }
     // ("At six, remind me to stretch", "kannst du mich um sechs an die Wäsche erinnern?")
     let straight = crate::reminders::straight(original);
@@ -3577,6 +3596,8 @@ fn held_back(text: &str) -> bool {
         // I leave" ends what he does unasked.
         && crate::hud_feel::start_order(&normalize(text)).is_none()
         && crate::room_camera::command(&normalize(text)).is_none()
+        // ("Never play this song again.")
+        && crate::music_memory::command(&normalize_phrase(text)).is_none()
 }
 
 /// A plain question: it asks, and asks for nothing to be done. "Can you close Firefox?" is an
@@ -5122,7 +5143,7 @@ static PLAY_ANY: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^{PLAY_ONLY}\s
 
 /// "Pick some good music", "play something", "surprise me": JAI chooses (executive initiative).
 static PICK_MUSIC: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:pick|choose|select|find)\s+(?:me\s+)?(?:(?:an?|any|another|some|really|good|nice|great|cool|the right|something)\s+)*(?:music|songs?|tunes|playlist|something to listen to)(?:\s+for me)?$|^(?:i\s+(?:want|need|would\s+like|d\s+like|feel\s+like)|id\s+like|i\s+wanna|im\s+in\s+the\s+mood\s+for)\s+(?:to\s+)?(?:hear(?:ing)?\s+|listen(?:ing)?\s+to\s+)?(?:some\s+|a\s+bit\s+of\s+)?(?:good\s+)?(?:music|songs|tunes)$|^(?:play|put on)\s+(?:me\s+)?(?:something\s+(?:new|else|different|random)|(?:some\s+|an?\s+)?random\s+(?:music|songs?|tracks?|tunes?|playlist)|(?:whatever|anything|something)\s+you\s+(?:like|want|think\s+(?:is\s+)?(?:good|fits))|(?:some\s+)?(?:background\s+music|music\s+in\s+the\s+background))$|^(?:ich\s+(?:will|möchte)\s+(?:etwas\s+)?musik\s+hören)$|^(?:(?:can we|lets|let s|could you|can you)\s+)?get\s+(?:some|a few)\s+(?:good\s+)?(?:music|tunes|songs)\s+going$|^(?:turn|switch|throw)\s+on\s+some\s+(?:good\s+)?(?:music|tunes|songs)$|^(?:play|put on)\s+(?:me\s+)?(?:something|something good|something nice|something i like|some music|some good music|good music|some songs|some tunes|anything|whatever|(?:an?|any|some)\s+(?:(?:really\s+)?(?:good|nice|great|cool)\s+)?(?:songs?|tunes?|track))$|^surprise me(?:\s+with\s+(?:some\s+)?music)?$|^(?:spiel|leg)\s+(?:mir\s+)?(?:irgendwas|was gutes|etwas gutes|irgendein lied|ein gutes lied|gute musik|irgendeine musik|musik)\s*(?:auf|ab)?$|^(?:such|wähl)\s+(?:mir\s+)?(?:gute\s+)?musik\s+aus$|^(?:give|get)\s+(?:me|us)\s+(?:some|a\s+bit\s+of)\s+(?:(?:good|nice)\s+)?(?:music|tunes)$|^(?:spiele?|mach)\s+(?:(?:mir|uns)\s+)?(?:ein|einen|irgendein|irgendeinen|ein\s+paar|paar|einige)\s+(?:(?:gutes|guten|gute|schönes|schöne)\s+)?(?:lied|lieder|song|songs)(?:\s+an)?$|^(?:ein|einen|ein\s+paar)\s+(?:lied|lieder|song|songs)\s+(?:ab)?spielen$|^ich\s+(?:brauche|hätte\s+gerne?)\s+(?:etwas\s+|ein\s+bisschen\s+)?musik$|^spiele?\s+(?:(?:mir|uns)\s+)?(?:was|etwas)(?:\s+anderes)?$")
+    re(r"^(?:pick|choose|select|find)\s+(?:me\s+)?(?:(?:an?|any|another|some|really|good|nice|great|cool|the right|something)\s+)*(?:music|songs?|tunes|playlist|something to listen to)(?:\s+for me)?$|^(?:i\s+(?:want|need|would\s+like|d\s+like|feel\s+like)|id\s+like|i\s+wanna|im\s+in\s+the\s+mood\s+for)\s+(?:to\s+)?(?:hear(?:ing)?\s+|listen(?:ing)?\s+to\s+)?(?:some\s+|a\s+bit\s+of\s+)?(?:good\s+)?(?:music|songs|tunes)$|^(?:play|put on)\s+(?:me\s+)?(?:something\s+(?:new|else|different|random)|(?:some\s+|an?\s+)?random\s+(?:music|songs?|tracks?|tunes?|playlist)|(?:whatever|anything|something)\s+you\s+(?:like|want|think\s+(?:is\s+)?(?:good|fits))|(?:some\s+)?(?:background\s+music|music\s+in\s+the\s+background))$|^(?:ich\s+(?:will|möchte)\s+(?:etwas\s+)?musik\s+hören)$|^(?:(?:can we|lets|let s|could you|can you)\s+)?get\s+(?:some|a few)\s+(?:good\s+)?(?:music|tunes|songs)\s+going$|^(?:turn|switch|throw)\s+on\s+some\s+(?:good\s+)?(?:music|tunes|songs)$|^(?:play|put on)\s+(?:me\s+)?(?:something|something good|something nice|something i like|some music|some good music|good music|some songs|some tunes|anything|whatever|(?:an?|any|some)\s+(?:(?:really\s+)?(?:good|nice|great|cool)\s+)?(?:songs?|tunes?|track))$|^surprise me(?:\s+with\s+(?:some\s+)?music)?$|^(?:spiele?|leg)\s+(?:mir\s+)?(?:irgendwas|irgendetwas|was gutes|etwas gutes|irgendein lied|ein gutes lied|gute musik|irgendeine musik|musik)\s*(?:auf|ab)?$|^(?:such|wähl)\s+(?:mir\s+)?(?:gute\s+)?musik\s+aus$|^(?:give|get)\s+(?:me|us)\s+(?:some|a\s+bit\s+of)\s+(?:(?:good|nice)\s+)?(?:music|tunes)$|^(?:spiele?|mach)\s+(?:(?:mir|uns)\s+)?(?:ein|einen|irgendein|irgendeinen|ein\s+paar|paar|einige)\s+(?:(?:gutes|guten|gute|schönes|schöne)\s+)?(?:lied|lieder|song|songs)(?:\s+an)?$|^(?:ein|einen|ein\s+paar)\s+(?:lied|lieder|song|songs)\s+(?:ab)?spielen$|^ich\s+(?:brauche|hätte\s+gerne?)\s+(?:etwas\s+|ein\s+bisschen\s+)?musik$|^spiele?\s+(?:(?:mir|uns)\s+)?(?:was|etwas)(?:\s+anderes)?$")
 });
 
 /// "Play something calm", "put on some jazz", "relaxing music please", "spiel was Ruhiges": a
@@ -5186,6 +5207,66 @@ fn wished_style(s: &str) -> Option<&'static str> {
 static ANY_SONG: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:(?:an?|any|some|one|another|the|more|their|your|ein|irgendein)\s+)*(?:(?:good|great|nice|best|top|most\s+popular|popular|biggest|famous|favou?rite|random|new|newest|latest|recent|old|gutes|neues)\s+)*(?:songs?|tracks?|tunes?|music|album|something|anything|stuff|lied|lieder|musik|etwas|was)$")
 });
+
+/// "Play Madhouse", "spiel Painkiller auf Sonora": one word that nothing else here knows is a song's name,
+/// also of one that is not in his library. (The model took it for a style or had no tool for it, Sir, 2026-12-27.)
+pub(crate) fn lone_song(text: &str) -> Option<Intent> {
+    static LONE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:play|spiele?)\s+(?:me\s+|mir\s+)?(\S{2,})(?:\s+(?:on|auf|in)\s+(spotify|sonora))?$"));
+    /// Said with "play" and no song: what he points at, how it is to go on, games, instruments, programs.
+    const OTHER: &[&str] = &[
+        "it", "this", "that", "these", "those", "them", "him", "her", "me", "us", "one", "everything", "nothing", "more", "less", "another", "again", "along", "on", "back", "forward",
+        "the", "my", "some", "any", "our", "your", "an", "der", "ein", "eine", "einen", "mein", "meine", "meinen", "something", "anything", "whatever", "irgendwas", "irgendetwas", "etwas", "was",
+        "quietly", "softly", "loudly", "slowly", "nicely", "properly", "outside", "inside", "here", "there", "random", "randomly", "shuffle", "shuffled", "together", "draußen", "drinnen", "hier",
+        "now", "next", "previous", "last", "first", "louder", "quieter", "softer", "faster", "slower", "loud", "mode", "dead", "nice", "fair", "safe", "dumb", "god", "tag", "catch",
+        "ball", "cards", "card", "game", "games", "chess", "checkers", "schach", "tetris", "snake", "poker", "solitaire", "sudoku", "blackjack", "roulette", "bingo", "football", "soccer", "basketball", "tennis",
+        "golf", "darts", "pool", "trivia", "quiz", "hangman", "hockey", "pong", "piano", "guitar", "drums", "bass", "violin", "radio", "podcast", "podcasts", "audiobook", "spotify",
+        "sonora", "youtube", "netflix", "twitch", "disney", "steam", "video", "videos", "movie", "movies", "film", "films", "trailer", "clip", "clips", "sound", "sounds", "noise",
+        "recording", "recordings", "memo", "memos", "message", "messages", "voicemail", "news", "tunes", "beats", "bangers", "hits", "favorites", "favourites", "christmas", "ab",
+        "weiter", "das", "es", "dies", "diese", "dieses", "diesen", "die", "den", "ihn", "sie", "nochmal", "wieder", "vor", "zurück", "lauter", "leiser", "mit", "los", "alles",
+        "tomorrow", "tonight", "later", "soon", "morgen", "später", "pause", "stop", "music", "musik", "song", "songs", "easier", "harder", "nichts", "mehr", "karten", "fußball", "fussball", "spiele", "verstecken", "fangen", "klavier", "gitarre", "schlagzeug", "hörspiel", "hörbuch", "nachrichten", "weihnachten",
+    ];
+    let s = normalize(text);
+    // ("Spiel Bohemian Rhapsody", "spiel mir die perfekte Welle auf Sonora": only the model read a German
+    // order for a song of several words.)
+    static SPIEL: LazyLock<Regex> = LazyLock::new(|| re(r"^spiele?\s+(?:mir\s+)?(?P<name>\S+(?:\s+\S+){1,7}?)(?:\s+(?:auf|in|mit)\s+(?P<player>spotify|sonora))?$"));
+    /// Words no order for one song holds: what he shall do else, when, and things that are played and no song.
+    const NO_SONG: &[&str] = &[
+        "mit", "gegen", "was", "etwas", "irgendwas", "irgendetwas", "irgendein", "irgendeine", "irgendeinen", "ein", "eine", "einen", "einem", "paar", "nicht", "nichts", "kein", "keine", "keinen", "weiter", "wieder", "noch",
+        "nochmal", "mein", "meine", "meinen", "meiner", "alles", "alle", "mehr", "musik", "lied", "lieder", "song", "songs", "titel", "playlist", "liste", "album", "alben", "video", "videos", "film", "filme", "serie", "radio",
+        "nachrichten", "aufnahme", "aufnahmen", "memo", "notiz", "podcast", "hörbuch", "hörspiel", "schach", "karten", "spiel", "spiele", "runde", "partie", "wenn", "sobald", "falls", "während", "nachdem", "bevor", "bis",
+        "nächste", "nächstes", "nächsten", "letzte", "letztes", "letzten", "vorige", "voriges", "vorigen", "erste", "ersten", "jetzt", "später", "gleich", "leise", "leiser", "laut", "lauter", "von", "aus", "youtube", "netflix", "gewinnt", "fluss",
+    ];
+    // (One word and a player is LONE's.)
+    if let Some(c) = SPIEL.captures(&s).filter(|_| !LONE.is_match(&s)) {
+        let words: Vec<&str> = c["name"].split_whitespace().collect();
+        // ("Spiel den Clown", "spiel das ab" are no songs; "die perfekte Welle" is one.)
+        // ("Spiel deutschen Rap", "ruhigen Jazz": a kind of music. "… um acht", "… in zehn Minuten": when.)
+        static KIND: LazyLock<Regex> = LazyLock::new(|| re(r"^\S+(?:en|em|er|es|e) (?:\S+ )?(?:rap|jazz|rock|pop|metal|techno|klassik|hip-?hop|schlager|blues|punk|house|electro|lo-?fi|reggae|country|soul|funk|trance)$|(?:^| )um (?:\d\S*|eins|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf|halb|viertel|mitternacht)(?: |$)|(?:^| )in \S+ (?:minuten?|stunden?|sekunden?)(?: |$)"));
+        if KIND.is_match(&c["name"]) {
+            return None;
+        }
+        let article = matches!(words[0], "der" | "die" | "das" | "den" | "dem" | "es" | "sie" | "ihn" | "dies" | "diese" | "dieses" | "diesen");
+        // ("Auf uns", "Ein Hoch auf uns" after "das Lied" are asked for by that word.)
+        if article && words.len() < 3 || words.iter().any(|word| NO_SONG.contains(word)) || known_app(&c["name"]) {
+            return None;
+        }
+        let mut args = json!({ "action": "play", "song_name": &c["name"] });
+        if let Some(player) = c.name("player") {
+            args["player_preference"] = json!(player.as_str());
+        }
+        return Some(Intent::Tool { name: "control_music", args });
+    }
+    let c = LONE.captures(&s)?;
+    // ("Play 3" is one of a list; "play 1999" a song.)
+    if OTHER.contains(&&c[1]) || c[1].parse::<u32>().is_ok_and(|n| n < 100) || c[1].contains(['/', '.', '\\']) {
+        return None;
+    }
+    let mut args = json!({ "action": "play", "song_name": &c[1] });
+    if let Some(player) = c.get(2) {
+        args["player_preference"] = json!(player.as_str());
+    }
+    Some(Intent::Tool { name: "control_music", args })
+}
 
 /// Music: playlists and songs from Sir's library, pause / resume / skip on the active player,
 /// "what's playing".
@@ -8697,6 +8778,37 @@ mod tests {
         // Not mixer commands.
         assert_ne!(tool("Set the zoom to 125 percent").map(|(n, _)| n), Some("control_audio_mixer"));
         assert_eq!(tool("Mute your voice").unwrap().1["action"], "mute_tts");
+    }
+
+    #[test]
+    fn one_word_that_nothing_else_knows_is_a_song() {
+        let song = |said: &str| match lone_song(said) {
+            Some(Intent::Tool { name: "control_music", args }) => args["song_name"].as_str().map(String::from),
+            _ => None,
+        };
+        for (said, name) in [("play Madhouse", "madhouse"), ("Spiel Painkiller auf Sonora", "painkiller"), ("Can you play Panic please?", "panic"), ("play 1999", "1999"),
+            ("Spiel Bohemian Rhapsody", "bohemian rhapsody"), ("Spiel mir die perfekte Welle auf Sonora", "die perfekte welle"), ("Spiele Atemlos durch die Nacht", "atemlos durch die nacht"), ("Spiel Auf uns", "auf uns")] {
+            assert_eq!(song(said).as_deref(), Some(name), "{said}");
+        }
+        for said in ["play", "play it", "play poker", "play 3", "play again", "spiel weiter", "play the game", "start Madhouse", "play back in black", "I play guitar", "play my", "play quietly", "spiel eine", "spiele irgendwas"] {
+            assert!(lone_song(said).is_none(), "{said}");
+        }
+        for said in [
+            "Spiel mit mir Schach", "Spiel was von Queen", "Spiel den Clown", "Spiel das nächste Lied", "Spiel meine Playlist Gym", "Spiel ein Spiel mit mir", "Spiel nicht so laut", "Spiel die Nachrichten", "Spiel gegen mich",
+            "Spiel noch mal das von vorhin", "Spiel leise Musik", "Ich spiele Klavier im Keller", "Spiel weiter bis acht", "Spiel um acht Bohemian Rhapsody", "Spiel in zehn Minuten Bohemian Rhapsody",
+        ] {
+            assert!(lone_song(said).is_none(), "{said}");
+        }
+        for said in ["Spiel Bohemian Rhapsody um acht", "Spiel um acht Bohemian Rhapsody", "Spiel Bohemian Rhapsody in zehn Minuten", "Spiel in zehn Minuten Bohemian Rhapsody", "Um acht spiel Bohemian Rhapsody"] {
+            assert_eq!(crate::later::route(said).map(|args| args["order"].as_str().unwrap_or("").to_lowercase()).as_deref(), Some("spiel bohemian rhapsody"), "{said}");
+        }
+        // What is something else stays that, and of two orders each is one.
+        let tool = |said: &str| crate::phrasings::route(said).map(|(tool, _)| tool);
+        for (said, meant) in [("play Madhouse", "control_music"), ("play chess", "chess"), ("play Minecraft", "open_application"), ("play YouTube", "control_youtube")] {
+            assert_eq!(tool(said).as_deref(), Some(meant), "{said}");
+        }
+        let plan = crate::compound_planner::plan("play Madhouse and open Discord", &Default::default()).map(|plan| plan.count());
+        assert_eq!(plan, Some(2));
     }
 
     #[test]

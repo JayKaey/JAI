@@ -40,7 +40,7 @@ fn within<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'sta
 /// A connection to the server, which ends with this. (The crate's own thread holds one open for ever, and the
 /// server takes 64 from all programs together: with a look for new microphones every few seconds nobody else
 /// got in two minutes after his start, 3.77 to 3.81.)
-struct Connection(pulseaudio::Client, std::os::unix::net::UnixStream);
+pub(crate) struct Connection(pulseaudio::Client, std::os::unix::net::UnixStream);
 
 impl std::ops::Deref for Connection {
     type Target = pulseaudio::Client;
@@ -55,7 +55,7 @@ impl Drop for Connection {
     }
 }
 
-fn client() -> Result<Connection, String> {
+pub(crate) fn client() -> Result<Connection, String> {
     let socket = pulseaudio::socket_path_from_env().ok_or("no sound server")?;
     let socket = std::os::unix::net::UnixStream::connect(socket).map_err(|e| e.to_string())?;
     let line = socket.try_clone().map_err(|e| e.to_string())?;

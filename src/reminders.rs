@@ -273,6 +273,11 @@ fn date_code(day: u32, month: u32, tod: NaiveTime) -> i64 {
     repeat_code(0, tod) | (day as i64) << 20 | (month as i64) << 25
 }
 
+/// A weekday counted in every month ("every first Monday of the month") has its count for the day, the
+/// last as the fifth, and this for the month; "every last Sunday in October" the month itself.
+const COUNTED: u32 = 15;
+const COUNTS: [&str; 5] = ["first", "second", "third", "fourth", "last"];
+
 fn code_date(code: i64) -> (u32, u32) {
     ((code >> 20 & 31) as u32, (code >> 25 & 15) as u32)
 }
@@ -285,14 +290,20 @@ fn every_code(mins: i64, end: Option<DateTime<Local>>) -> i64 {
 
 /// How many minutes lie between a reminder and its next, where it comes every so often, and when
 /// that ends.
-fn every(code: i64) -> Option<(i64, Option<DateTime<Local>>)> {
+pub(crate) fn every(code: i64) -> Option<(i64, Option<DateTime<Local>>)> {
     let end = code & ((1 << 29) - 1);
     Some((code >> 29, (end > 0).then(|| Local.timestamp_opt(end * 60, 0).single()).flatten())).filter(|(mins, _)| *mins > 0)
 }
 
 /// The weekdays a reminder repeats on.
 fn days_of(code: i64) -> u8 {
-    if every(code).is_some() { 0 } else { code as u8 }
+    if every(code).is_some() || code_date(code).0 > 0 { 0 } else { code as u8 }
+}
+
+/// The first, second … or last (5) of a weekday in the month that begins with `first`.
+fn counted(nth: u32, day: chrono::Weekday, first: chrono::NaiveDate) -> Option<chrono::NaiveDate> {
+    let at = |nth| chrono::NaiveDate::from_weekday_of_month_opt(first.year(), first.month(), day, nth);
+    at(nth as u8).or_else(|| at(4))
 }
 
 /// When a repeating reminder rings next.
@@ -308,6 +319,10 @@ fn next_of(code: i64, now: DateTime<Local>) -> Option<DateTime<Local>> {
     (0..=12)
         .filter_map(|months| {
             let first = this_month.checked_add_months(chrono::Months::new(months))?;
+            if code as u8 != 0 {
+                let date = counted(day, chrono::Weekday::try_from((code as u8).trailing_zeros() as u8).ok()?, first)?;
+                return (month == COUNTED || date.month() == month).then(|| local_at(date, tod)).flatten();
+            }
             // (The 31st is a shorter month's last day, the 29th of February the 28th.)
             let date = (0..4).find_map(|less| first.with_day(day - less))?;
             (month == 0 || date.month() == month).then(|| local_at(date, tod)).flatten()
@@ -328,7 +343,7 @@ fn next_after(code: i64, due: DateTime<Local>, now: DateTime<Local>) -> Option<D
 }
 
 /// "Every hour", "every 30 minutes until tomorrow at 18:00" (`every_in` reads it again).
-fn so_often((mins, end): (i64, Option<DateTime<Local>>), now: DateTime<Local>) -> String {
+pub(crate) fn so_often((mins, end): (i64, Option<DateTime<Local>>), now: DateTime<Local>) -> String {
     let until = end.map_or(String::new(), |end| format!(" until {}", spoken_when(end, now).trim_start_matches("at ").trim_start_matches("on ")));
     const DAY: i64 = 1440;
     match mins {
@@ -348,6 +363,11 @@ pub fn repeats(code: i64) -> String {
     }
     match code_date(code) {
         (0, _) => repeat_label(code as u8),
+        (nth, COUNTED) => format!("every month on the {} {}", COUNTS[nth as usize - 1], repeat_label(code as u8).trim_start_matches("every ")),
+        (nth, month) if code as u8 != 0 => {
+            format!("every year on the {} {} in {}", COUNTS[nth as usize - 1], repeat_label(code as u8).trim_start_matches("every "), crate::pim::capitalise(crate::calc::MONTHS[month as usize - 1].0))
+        }
+        (31, 0) => "every month on the last day".into(),
         (day, 0) => format!("every month on the {}", crate::briefing::ordinal(day)),
         (day, month) => format!("every year on the {} of {}", crate::briefing::ordinal(day), crate::pim::capitalise(crate::calc::MONTHS[month as usize - 1].0)),
     }
@@ -538,7 +558,7 @@ pub(crate) fn every_in(lower: &str, now: DateTime<Local>) -> Option<(i64, String
     static EVERY: LazyLock<Regex> = LazyLock::new(|| {
         re(concat!(
             r"\b(?:(?P<half>half[- ]hourly|(?:every|each) half(?:[- ]an)?[- ]hour|(?:alle|jede) halbe stunde|halbst(?:ü|ue)ndlich)|(?P<quarter>(?:every|each) quarter(?: of an)?[- ]hour|(?:alle|jede) viertelstunde)",
-            r"|(?P<hour>hourly|once an hour|once every hour|(?:every|each) hour|st(?:ü|ue)ndlich|jede (?:volle )?stunde)(?P<more> and a half)?|(?:every|each|alle|jede) (?P<one>minute)",
+            r"|(?P<hour>hourly|once an hour|once every hour|(?:at )?(?:every|each) (?:full )?hour|on the hour|st(?:ü|ue)ndlich|(?:zu )?jede[rn]? (?:volle[rn]? )?stunde)(?P<more> and a half)?|(?:every|each|alle|jede) (?P<one>minute)",
             r"|(?:once )?(?:every|each|alle) (?P<n>[a-zäöüß\d.,]+(?: five)?)(?: of)? (?P<unit>min(?:ute)?s?|minuten|hours?|stunden?)",
             r"|(?P<week>(?:once )?(?:every|each) week|once a week|weekly|jede woche|wöchentlich|einmal (?:pro|die|in der) woche)|(?:every|each|alle|jeden?) (?P<nth>[a-zäöüß\d]+) (?P<long>days?|tage?n?|weeks?|wochen?))\b"
         ))
@@ -698,6 +718,21 @@ pub fn code_of(repeat: &Value, due: DateTime<Local>) -> Option<i64> {
     if let Some((code, _)) = repeat.as_str().and_then(|said| every_in(&said.to_lowercase(), Local::now())) {
         return Some(code);
     }
+    // ("Every month on the first Monday", "… on the last day", "every year on the last Sunday in October", as
+    // `repeats` tells it.)
+    let said = repeat.as_str().map(str::to_lowercase);
+    if let Some(day) = said.as_deref().and_then(|said| ["every month on the ", "every year on the "].iter().find_map(|lead| said.trim().strip_prefix(lead))) {
+        if day == "last day" {
+            return Some(date_code(31, 0, due.time()));
+        }
+        let (nth, day) = day.split_once(' ')?;
+        let nth = COUNTS.iter().position(|count| *count == nth)? as u32 + 1;
+        let (day, month) = match day.split_once(" in ") {
+            Some((day, month)) => (day, crate::weather_history::month_of(month)?),
+            None => (day, COUNTED),
+        };
+        return Some(date_code(nth, month, due.time()) | 1 << crate::pim::weekday_named(day)?.num_days_from_monday());
+    }
     match repeat.as_str().map(str::trim) {
         Some("year" | "yearly" | "annually" | "every year") => Some(date_code(due.day(), due.month(), due.time())),
         Some("month" | "monthly" | "every month") => Some(date_code(due.day(), 0, due.time())),
@@ -765,6 +800,112 @@ pub fn parse_repeating(text: &str) -> Option<(u8, NaiveTime, String)> {
     let rest = REQUEST.captures(rest.trim())?.name("rest")?.as_str().to_string();
     let message = clean_message(&rest, text);
     Some((mask, tod, if message.is_empty() { "the thing you asked me to remind you about".into() } else { message }))
+}
+
+/// "Remind me every first Monday of the month to pay the rent", "… on the last day of every month",
+/// "erinner mich am letzten Freitag jedes Monats an die Miete": (how it repeats, the first time, what).
+pub fn parse_nth(text: &str, now: DateTime<Local>) -> Option<(String, DateTime<Local>, String)> {
+    static NTH: LazyLock<[Regex; 2]> = LazyLock::new(|| {
+        [
+            re(concat!(
+                r"(?i)\b(?:(?:on )?(?P<each>every |each )?(?:(?:month|year) on )?(?:the )?(?P<nth>first|second|third|fourth|last|1st|2nd|3rd|4th) (?P<day>(?:mon|tues|wednes|thurs|fri|satur|sun)?day)(?: (?:of|in) (?P<of>the|every|each) month)?",
+                r"|(?:at|by) the (?P<end>end) of (?:every|each) month|every month at the end(?: of the month)?)\b"
+            )),
+            re(concat!(
+                r"(?i)\b(?:(?P<each>(?:jeden monat|jedes jahr) am |(?:an )?jede[nm] |am )(?P<nth>ersten|zweiten|dritten|vierten|letzten) (?P<day>(?:mon|diens|donners|frei|sams|sonn)?tag|mittwoch|sonnabend)(?: (?:im|des|(?P<of>jedes|jeden|eines jeden)) monats?)?",
+                r"|(?:am|zum) (?P<end>ende) (?:jedes|eines jeden) monats|jeden monat am ende|jeden (?P<start>(?:monats)?ersten)(?: (?:im|des) monats?)?)\b"
+            )),
+        ]
+    });
+    let (c, german) = NTH.iter().zip([false, true]).find_map(|(pattern, german)| Some((pattern.captures(text)?, german)))?;
+    let said = c[0].to_lowercase();
+    let part = |name: &str| c.name(name).map_or(String::new(), |part| part.as_str().to_lowercase());
+    let (nth, day, monthly) = (part("nth"), part("day"), said.contains("month") || said.contains("monat"));
+    let mut each = nth.is_empty() || ["every", "each", "jede"].iter().any(|each| said.contains(each));
+    let before = &text[..c.get(0)?.start()];
+    let mut behind = &text[c.get(0)?.end()..];
+    // ("… cancel the gym that charges at the end of every month": words of the task itself. And a quarter or a
+    // term is nothing he counts by.)
+    static ITS_TASKS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:to|an|daran)\b.*\b(?:that|which|who|whose|what|when|where|because|was|wenn|weil)\s+(?:\S+\s+){1,6}$"));
+    static OF_ELSE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^\s+(?:(?:of|in)\s+(?:the|every|each)|im|des|jedes|jeden)\s+(?:quarter|term|semester|season|quartals?|halbjahr(?:es)?|semesters)\b"));
+    if ITS_TASKS.is_match(before) || OF_ELSE.is_match(behind) {
+        return None;
+    }
+    let count = match nth.as_str() {
+        "first" | "1st" | "ersten" => 1,
+        "second" | "2nd" | "zweiten" => 2,
+        "third" | "3rd" | "dritten" => 3,
+        "fourth" | "4th" | "vierten" => 4,
+        _ => 5,
+    };
+    // ("Every last Sunday in October", "every last Friday of the year": once a year.)
+    static OF_ONE: LazyLock<Regex> = LazyLock::new(|| {
+        re(&format!(r"(?i)^\s+(?:(?:in|of|im)\s+(?P<month>{})|(?:of|in)\s+(?:the|every|each)\s+year|(?:im|des|jedes)\s+jahr(?:es)?)\b", crate::weather_history::MONTHS))
+    });
+    static EACH_YEAR: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^,?\s+(?:of\s+)?(?:(?:every|each)\s+year|yearly|annually|jedes\s+jahr(?:es)?|jährlich)\b"));
+    let of_year = if count == 5 { 12 } else { 1 };
+    let month = match OF_ONE.captures(behind) {
+        Some(one) => {
+            behind = &behind[one.get(0)?.end()..];
+            if let Some(year) = EACH_YEAR.find(behind) {
+                (behind, each) = (&behind[year.end()..], true);
+            }
+            Some(one.name("month").map_or(Some(of_year), |month| crate::weather_history::month_of(&month.as_str().to_lowercase()))?)
+        }
+        // ("Every year on the last Friday before Christmas": no month he counts in.)
+        None if said.contains("year on") || said.starts_with("jedes jahr") => {
+            let next = behind.split_whitespace().next().unwrap_or_default().to_lowercase();
+            Some((!["of", "in", "before", "after", "im", "des", "vor", "nach"].contains(&next.as_str())).then_some(of_year)?)
+        }
+        None => None,
+    };
+    // ("On the first Monday of the month" comes once.)
+    if !each {
+        return None;
+    }
+    if month.is_some() && matches!(day.as_str(), "" | "day" | "tag") {
+        return None;
+    }
+    let (repeat, month_day): (String, Option<u32>) = if nth.is_empty() {
+        // ("Jeden Ersten an die Miete", but not "jeden ersten Advent".)
+        let next = behind.split_whitespace().next().unwrap_or_default().trim_matches(',').to_lowercase();
+        let first = !part("start").is_empty();
+        if first && !matches!(next.as_str(), "" | "an" | "ans" | "daran" | "dran" | "um" | "zu" | "gegen" | "morgens" | "abends" | "erinner" | "erinnere") {
+            return None;
+        }
+        if first { ("month".into(), Some(1)) } else { ("every month on the last day".into(), Some(31)) }
+    } else if matches!(day.as_str(), "day" | "tag") {
+        match count {
+            1 if monthly => ("month".into(), Some(1)),
+            5 if monthly => ("every month on the last day".into(), Some(31)),
+            _ => return None,
+        }
+    } else {
+        // ("Every third Friday" may as well be every three weeks.)
+        if !monthly && month.is_none() && ![1, 5].contains(&count) {
+            return None;
+        }
+        let day = format!("{} {}", COUNTS[count as usize - 1], repeat_label(1 << crate::pim::weekday_named(&day)?.num_days_from_monday()).trim_start_matches("every ").to_lowercase());
+        (month.map_or(format!("every month on the {day}"), |month| format!("every year on the {day} in {}", crate::calc::MONTHS[month as usize - 1].0)), None)
+    };
+    // The first of them, by its date, and the rest is a reminder like any other.
+    let today = now.date_naive();
+    let date = (0..=12).find_map(|months| {
+        let first = today.with_day(1)?.checked_add_months(chrono::Months::new(months))?;
+        if month.is_some_and(|month| first.month() != month) {
+            return None;
+        }
+        let date = match month_day {
+            Some(day) => (0..4).find_map(|less| first.with_day(day - less))?,
+            None => counted(count, crate::pim::weekday_named(&day)?, first)?,
+        };
+        (date >= today).then_some(date)
+    })?;
+    let dated = format!("{before}{} {}{behind}", if german { "am" } else { "on" }, crate::later::the_date(date, german));
+    let dated = straight(&dated).unwrap_or(dated);
+    let (due, what) = parse_request(&dated, now)?;
+    let due = next_of(code_of(&json!(repeat), due)?, now)?;
+    Some((repeat, due, what))
 }
 
 /// "Remind me every year on the 5th of March to buy flowers", "remind me on the 1st of every
@@ -852,13 +993,15 @@ pub fn cancel_words(s: &str) -> Option<String> {
             r"|(?:don ?t|do not|never|you (?:don ?t|do not) (?:have|need) to|no need to) remind me(?: (?:(?:to|about|of) (?P<b>.+?)|(?:every|each) .+?))?(?: anymore| any ?more| any longer| again| of (?P<c>it|that))",
             r"|(?:don ?t|do not|never|you (?:don ?t|do not) (?:have|need) to|no need to) remind me (?:to|about|of) (?P<d>.+)",
             r"|no more (?P<e>.+?) reminders|no more reminders (?:about|for|of|to) (?P<f>.+)|(?P<all>no more reminders|keine erinnerungen mehr)",
-            r"|(?P<clock>(?:stop|quit) (?:telling me|announcing|saying) (?:the time|what time it is)(?: (?:every|each) .+)?|(?:don ?t|do not) tell me the time (?:every .+|any ?more)|sag mir nicht mehr die uhrzeit|hör auf mir die uhrzeit zu sagen)",
+            r"|(?P<clock>(?:stop|quit) (?:telling me|announcing|saying) (?:the time|what time it is)(?: (?:every|each) .+)?|(?:don ?t|do not) tell me the time (?:every .+|any ?more)|sag mir nicht mehr die uhrzeit|hör auf mir (?:(?:jede|alle) .+ )?die uhrzeit zu sagen)",
+            // ("Tell me to drink water every hour" is kept as one, too.)
+            r"|(?:stop|quit) telling me to (?P<k>.+?) (?:every|each) .+",
             r"|hör(?:e)? auf(?: damit)? mich (?:(?:ans?|daran)(?: die| das| den| meinen?)? (?P<g>.+?) )?zu erinnern|erinnere? mich nicht mehr(?: (?:ans?|daran)(?: die| das| den| meinen?)? (?P<h>.+))?",
             r"|keine erinnerungen mehr (?:ans?|daran)(?: die| das| den| meinen?)? (?P<i>.+)|(?:lösche?|streiche?|entferne?|beende?) (?:die |meine )?erinnerung (?:ans?|daran)(?: die| das| den| meinen?)? (?P<j>.+))$"
         ))
     });
     if let Some(c) = STOP.captures(s.trim()) {
-        let which = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"].iter().find_map(|name| c.name(name)).map(|which| which.as_str());
+        let which = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"].iter().find_map(|name| c.name(name)).map(|which| which.as_str());
         return Some(if c.name("all").is_some() { "all" } else if c.name("clock").is_some() { THE_TIME } else { which.unwrap_or("that") }.to_string());
     }
     let c = CANCEL.captures(s.trim())?;
@@ -1436,6 +1579,13 @@ pub fn more(s: &str) -> Option<Option<Duration>> {
 
 /// A full "remind me …" request: (when, what). None when it is not one or has no time.
 pub fn parse_request(text: &str, now: DateTime<Local>) -> Option<(DateTime<Local>, String)> {
+    // ("Every last Friday of the quarter": he counts by months and years only, and the next Friday is wrong.)
+    static BY_ELSE: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"(?i)\b(?:every|each|jede[nrsm]?)\s+(?:first|second|third|fourth|last|ersten|zweiten|dritten|vierten|letzten)\s+\S+\s+(?:(?:of|in)\s+(?:the|every|each)|im|des|jedes)\s+(?:quarter|term|semester|season|quartals?|halbjahr(?:es)?|semesters)\b")
+    });
+    if BY_ELSE.is_match(text) {
+        return None;
+    }
     // ("Remind me to water the plants at sunset.")
     let by_sun = crate::later::by_the_sun(text);
     let text = by_sun.as_deref().unwrap_or(text);
@@ -1717,6 +1867,20 @@ impl ReminderStore {
             _ if often.is_some() => often.unwrap_or_default(),
             (0, _) => 0,
             (code, _) if every(code).is_some() => code,
+            // (A counted weekday keeps its count, and its day unless another one is named. Moved by a week or to
+            // a date on the same weekday, the first Monday is the second.)
+            (code, (nth, month)) if nth > 0 && code as u8 != 0 => {
+                let (day, was) = (due.date_naive(), r.due().date_naive());
+                let same = day.weekday() == was.weekday();
+                let by_name = crate::tools::str_arg(args, &["at", "when", "time"]).is_some_and(|at| at.to_lowercase().split_whitespace().any(|word| crate::pim::weekday_named(word).is_some()));
+                let (nth, month) = if same && day != was && !by_name {
+                    let last = nth == 5 && (day + ChronoDuration::days(7)).month() != day.month();
+                    (if last { 5 } else { (day.day() - 1) / 7 + 1 }, if month == COUNTED { month } else { day.month() })
+                } else {
+                    (nth, month)
+                };
+                date_code(nth, month, due.time()) | if same { code & 0xff } else { 1 << day.weekday().num_days_from_monday() }
+            }
             (code, (0, _)) => repeat_code(if (code as u8).count_ones() == 1 { 1 << due.weekday().num_days_from_monday() } else { code as u8 }, due.time()),
             (_, (_, month)) => date_code(due.day(), if month == 0 { 0 } else { due.month() }, due.time()),
         };
@@ -2178,6 +2342,65 @@ mod tests {
     }
 
     #[test]
+    fn a_weekday_is_counted_in_every_month() {
+        let now = Local.with_ymd_and_hms(2026, 12, 25, 10, 30, 0).unwrap();
+        let nth = |text: &str| parse_nth(text, now).map(|(each, due, what)| (each, due.format("%Y-%m-%d %H:%M").to_string(), what));
+        for (said, each, due, what) in [
+            ("Remind me every first Monday of the month to pay the rent", "every month on the first monday", "2027-01-04 09:00", "pay the rent"),
+            ("Every first Monday of the month, remind me to pay the rent", "every month on the first monday", "2027-01-04 09:00", "pay the rent"),
+            ("Remind me to pay the rent every first Monday of the month at eight", "every month on the first monday", "2027-01-04 08:00", "pay the rent"),
+            ("Remind me on the last Friday of every month at four to back up my files", "every month on the last friday", "2026-12-25 16:00", "back up my files"),
+            ("Remind me every last Friday to back up my files", "every month on the last friday", "2027-01-29 09:00", "back up my files"),
+            ("Remind me every month on the second Tuesday to water the plants", "every month on the second tuesday", "2027-01-12 09:00", "water the plants"),
+            ("Remind me every second Tuesday of the month to water the plants", "every month on the second tuesday", "2027-01-12 09:00", "water the plants"),
+            ("Remind me on the last day of every month to pay the rent", "every month on the last day", "2026-12-31 09:00", "pay the rent"),
+            ("Remind me at the end of every month to pay the rent", "every month on the last day", "2026-12-31 09:00", "pay the rent"),
+            ("Erinner mich jeden ersten Montag im Monat an die Miete", "every month on the first monday", "2027-01-04 09:00", "die Miete"),
+            ("Erinner mich am letzten Freitag jedes Monats an die Miete", "every month on the last friday", "2027-01-29 09:00", "die Miete"),
+            ("Erinner mich am Ende jedes Monats an die Miete", "every month on the last day", "2026-12-31 09:00", "die Miete"),
+            ("Erinner mich an jedem ersten Montag im Monat an die Miete", "every month on the first monday", "2027-01-04 09:00", "die Miete"),
+            ("Erinner mich jeden Ersten an die Miete", "month", "2027-01-01 09:00", "die Miete"),
+            ("Remind me every last Sunday in October to change the clocks", "every year on the last sunday in october", "2027-10-31 09:00", "change the clocks"),
+            ("Remind me every second Sunday in May to call my mother", "every year on the second sunday in may", "2027-05-09 09:00", "call my mother"),
+            ("Erinner mich jeden letzten Sonntag im Oktober an die Uhren", "every year on the last sunday in october", "2027-10-31 09:00", "die Uhren"),
+            ("Erinner mich jedes Jahr am letzten Sonntag im Oktober an die Uhren", "every year on the last sunday in october", "2027-10-31 09:00", "die Uhren"),
+            ("Remind me every year on the last Friday in November to order gifts", "every year on the last friday in november", "2027-11-26 09:00", "order gifts"),
+            ("Every year on the last Friday in November, remind me to order gifts", "every year on the last friday in november", "2027-11-26 09:00", "order gifts"),
+            ("Remind me on the last Friday in November every year to order gifts", "every year on the last friday in november", "2027-11-26 09:00", "order gifts"),
+            ("Remind me every year on the last Sunday of the year to back up my files", "every year on the last sunday in december", "2026-12-27 09:00", "back up my files"),
+            ("Remind me every last Friday of the year to say thank you", "every year on the last friday in december", "2027-12-31 09:00", "say thank you"),
+        ] {
+            assert_eq!(nth(said), Some((each.to_string(), due.to_string(), what.to_string())), "{said}");
+        }
+        for other in [
+            "Remind me on the first Monday of the month to pay the rent", "Remind me on the last Friday in November to order gifts", "Remind me every second Friday to call Max", "Remind me every third Friday to call Max", "Remind me on Monday to call Max",
+            "Erinner mich jeden ersten Advent an die Kerzen", "Remind me every day at 9 to stretch", "Remind me every last Friday of the quarter to file taxes", "Remind me every second Friday of the quarter to send the report",
+            "Remind me every year on the first Sunday of Advent to buy candles", "Remind me every year on the last Friday before Christmas to call Max",
+            "Remind me tomorrow to cancel the gym that charges at the end of every month",
+        ] {
+            assert_eq!(nth(other), None, "{other}");
+        }
+        let nine = Local.with_ymd_and_hms(2027, 1, 4, 9, 0, 0).unwrap();
+        let first = code_of(&json!("every month on the first Monday"), nine).unwrap();
+        assert_eq!((next_of(first, nine).unwrap().format("%Y-%m-%d %H:%M").to_string(), repeats(first), days_of(first), every(first).is_none()), ("2027-02-01 09:00".into(), "every month on the first Monday".into(), 0, true));
+        let last = code_of(&json!("every month on the last friday"), nine).unwrap();
+        assert_eq!((next_of(last, nine).unwrap().format("%Y-%m-%d").to_string(), repeats(last)), ("2027-01-29".into(), "every month on the last Friday".into()));
+        let clocks = code_of(&json!("every year on the last Sunday in October"), nine).unwrap();
+        let next = next_of(clocks, nine).unwrap();
+        assert_eq!((next.format("%Y-%m-%d").to_string(), repeats(clocks), days_of(clocks)), ("2027-10-31".into(), "every year on the last Sunday in October".into(), 0));
+        assert_eq!(next_of(clocks, next).unwrap().format("%Y-%m-%d").to_string(), "2028-10-29");
+        // It keeps its day when only its hour is moved.
+        let store = ReminderStore::in_memory();
+        store.tool(&json!({"action": "set", "text": "pay the rent", "at": "9:00", "repeat": "every month on the first monday"})).unwrap();
+        store.tool(&json!({"action": "move", "id": "rent", "at": "at ten"})).unwrap();
+        assert_eq!((repeats(store.list()[0].repeat), code_tod(store.list()[0].repeat).format("%H:%M").to_string()), ("every month on the first Monday".into(), "10:00".into()));
+        store.tool(&json!({"action": "move", "id": "rent", "at": "friday"})).unwrap();
+        assert_eq!(repeats(store.list()[0].repeat), "every month on the first Friday");
+        store.tool(&json!({"action": "move", "id": "rent", "by_minutes": 7 * 1440})).unwrap();
+        assert_eq!(repeats(store.list()[0].repeat), "every month on the second Friday");
+    }
+
+    #[test]
     fn a_reminder_of_every_month_or_year_and_questions_about_them() {
         let now = Local.with_ymd_and_hms(2026, 12, 25, 10, 30, 0).unwrap();
         let dated = |text: &str| parse_dated(text, now).map(|(each, due, what)| (each, due.format("%Y-%m-%d %H:%M").to_string(), what));
@@ -2368,7 +2591,7 @@ mod tests {
     #[test]
     fn he_stops_reminding_when_told_to() {
         for (said, which) in [
-            ("stop reminding me to drink water", "drink water"), ("stop reminding me", "that"), ("stop reminding me every hour", "that"), ("you can stop reminding me now", "that"),
+            ("stop reminding me to drink water", "drink water"), ("stop reminding me", "that"), ("stop reminding me every hour", "that"), ("stop telling me to drink water every hour", "drink water"), ("hör auf mir jede stunde die uhrzeit zu sagen", THE_TIME), ("you can stop reminding me now", "that"),
             ("dont remind me to drink water anymore", "drink water"), ("dont remind me anymore", "that"), ("dont remind me of the bins", "the bins"), ("you dont need to remind me about the bins anymore", "the bins"),
             ("no more water reminders", "water"), ("no more reminders about the oven", "the oven"), ("no more reminders", "all"), ("cancel the hourly reminder", "hourly"),
             ("hör auf mich ans trinken zu erinnern", "trinken"), ("hör auf mich zu erinnern", "that"), ("erinnere mich nicht mehr ans trinken", "trinken"), ("erinnere mich nicht mehr", "that"),

@@ -163,7 +163,7 @@ pub const SHOWS: [Show; 51] = [
     Show {
         title: "rookb1",
         artist: "piechess",
-        look: Some(look(0xF6F04A, 0xEBECD0, 0x93A878, 0x9BD84A, 0x141A0C, 0x4E6A34, [0x9BD84A, 0xF6C945, 0x5A7A3A], 0x12170C, Air::Clear, Type::Heavy)),
+        look: Some(look(0xFFD84A, 0xF3E3C6, 0xB99A76, 0xD79A55, 0x170E07, 0x6B4526, [0xD79A55, 0xFFD84A, 0x8A5A34], 0x150D07, Air::Clear, Type::Heavy)),
         // The board tells what is sung: no answering style, or words would leave its tiles.
         verse: &[style(Kind::Concert(Concert::Gambit))],
         chorus: &[style(Kind::Concert(Concert::Gambit))],

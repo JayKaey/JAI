@@ -428,11 +428,13 @@ pub(crate) fn span_in(w: &[&str]) -> Option<(Duration, Range<usize>)> {
         if w.get(next) == Some(&"a") && w.get(next + 1) == Some(&"half") && next > to {
             secs += unit / 2;
             to = next + 2;
-        } else if let Some(smaller) = w.get(next + 1).and_then(|x| unit_secs(x)).filter(|smaller| *smaller < unit) {
-            if let Some(n) = w.get(next).and_then(|x| number_word(x)) {
-                secs += n * smaller;
-                to = next + 2;
-            }
+        } else if let Some((more, end)) = [next + 1, next + 2].into_iter().find_map(|k| {
+            // ("Forty five" are two words.)
+            let smaller = unit_secs(w.get(k)?).filter(|smaller| *smaller < unit)?;
+            number_ending_at(w, k).filter(|(_, from)| *from == next).map(|(n, _)| (n * smaller, k + 1))
+        }) {
+            secs += more;
+            to = end;
         } else if unit > 1 && w.len() == next + 1 {
             // ("A minute thirty", "an hour and twenty": the next smaller unit goes unsaid.)
             if let Some(n) = number_word(w[next]).filter(|n| (5..60).contains(n)) {
@@ -503,6 +505,10 @@ fn minutes_after(w: &[&str], at: usize) -> Option<(u32, usize)> {
         return one(next).map(|m| (m as u32, 2));
     }
     let first = number_word(word)?;
+    // ("Um sechs Uhr fünf", "um 17 Uhr 5 an die Wäsche"; not "um 6 Uhr 2 Eier kochen", nor "um sechs Uhr ein".)
+    if (1..=9).contains(&first) && at > 0 && w[at - 1] == "uhr" && !word.starts_with("ein") && matches!(next, "" | "an" | "ans" | "dass" | "daran") {
+        return Some((first as u32, 1));
+    }
     let (minutes, words) = if word.chars().all(|c| c.is_ascii_digit()) {
         if word.len() != 2 {
             return None;
@@ -565,13 +571,16 @@ pub(crate) fn times_in_figures(text: &str, after: &[&str]) -> Option<String> {
     let letters = |word: &str| word.chars().any(char::is_alphabetic);
     (1..w.len()).filter(|i| after.contains(&w[i - 1])).find_map(|i| {
         let next = at(i + 1);
-        // (In figures already; no time of day: "at a time", "um ein Ei zu kochen".)
-        if !letters(at(i)) && !matches!(next, "to" | "past" | "vor" | "nach") && (next.len() != 2 || letters(next)) || matches!(at(i), "a" | "an" | "ein" | "eine" | "einen" | "einem" | "einer") && !matches!(next, "quarter" | "uhr") {
+        // (In figures already, all but "6 Uhr 45"; no time of day: "at a time", "um ein Ei zu kochen".)
+        // ("Um 6 Uhr, 10 Euro überweisen": what stands behind the comma are no minutes.)
+        let ends = next == "uhr" && raw.get(i + 1).is_some_and(|word| !word.ends_with(char::is_alphanumeric));
+        let split = next == "uhr" && !ends && !letters(at(i + 2)) && (at(i + 2).len() == 2 || minutes_after(&w, i + 2).is_some());
+        if !letters(at(i)) && !split && !matches!(next, "to" | "past" | "vor" | "nach") && (next.len() != 2 || letters(next)) || matches!(at(i), "a" | "an" | "ein" | "eine" | "einen" | "einem" | "einer") && !matches!(next, "quarter" | "uhr") {
             return None;
         }
         // ("At five to call Max": no minutes before an hour.)
         let alone = || Some((Said { hour: number_word(at(i)).filter(|hour| (1..=12).contains(hour))? as u32, minute: 0, late: None, exact: false }, i + 1));
-        let (said, to) = face_said(&w, i).or_else(alone)?;
+        let (said, to) = face_said(if ends { &w[..i + 2] } else { &w[..] }, i).or_else(alone)?;
         // ("For ten minutes", "at one of the cafés" are no time of day.)
         if said.hour > 23 || unit_secs(at(to)).is_some() || matches!(at(to), "of" | "von" | "point" | "percent" | "prozent" | "days" | "weeks" | "months" | "tage" | "wochen" | "monate") {
             return None;
@@ -994,7 +1003,7 @@ mod tests {
         for (span, secs) in [("a minute", 60), ("30 seconds", 30), ("half an hour", 1800), ("eine halbe stunde", 1800), ("twenty five minutes", 1500), ("2 hours", 7200), ("einer viertelstunde", 900), ("zweieinhalb stunden", 9000), ("an hour and twenty minutes", 4800)] {
             assert_eq!(duration_in(span), Some(Duration::from_secs(secs)), "{span}");
         }
-        for (span, secs) in [("a minute thirty", 90), ("an hour and twenty", 4800), ("three quarters of an hour", 2700), ("eine dreiviertelstunde", 2700)] {
+        for (span, secs) in [("a minute thirty", 90), ("an hour and twenty", 4800), ("1 hour 30 minutes", 5400), ("an hour and forty five minutes", 6300), ("three quarters of an hour", 2700), ("eine dreiviertelstunde", 2700)] {
             assert_eq!(duration_in(span), Some(Duration::from_secs(secs)), "{span}");
         }
         assert_eq!(duration_in("the last hour"), None);
@@ -1022,13 +1031,20 @@ mod tests {
             ("Stell den Wecker auf sieben Uhr dreißig", "Stell den Wecker auf 7:30"),
             ("Weck mich um ein Uhr", "Weck mich um 1:00"),
             ("Weck mich um halb eins", "Weck mich um 12:30"),
+            ("Weck mich um 6 Uhr 45", "Weck mich um 6:45"),
+            ("Erinnere mich um 17 Uhr 05, dass ich Max anrufe", "Erinnere mich um 17:05, dass ich Max anrufe"),
+            ("Erinnere mich um 6 Uhr 45 Minuten zu joggen", "Erinnere mich um 6:00 45 Minuten zu joggen"),
+            ("Weck mich um sechs Uhr fünf", "Weck mich um 6:05"),
+            ("Erinnere mich um 17 Uhr 5 an die Wäsche", "Erinnere mich um 17:05 an die Wäsche"),
+            ("Schalt das Licht um sechs Uhr ein", "Schalt das Licht um 6:00 ein"),
+            ("Erinnere mich um sechs Uhr, 10 Euro zu überweisen", "Erinnere mich um 6:00, 10 Euro zu überweisen"),
             ("Remind me at five to call Max", "Remind me at 5:00 to call Max"),
             ("Erinnere mich um sechs nach Hause zu gehen", "Erinnere mich um 6:00 nach Hause zu gehen"),
             ("Remind me at home at six to cook", "Remind me at home at 6:00 to cook"),
         ] {
             assert_eq!(figures(said).as_deref(), Some(want), "{said}");
         }
-        for said in ["Wake me at 6:30", "Wake me at 6", "Set a timer for ten minutes", "Remind me at the station", "Erinnere mich, um ein Ei zu kochen", "one at a time", "Set an alarm"] {
+        for said in ["Wake me at 6:30", "Wake me at 6", "Set a timer for ten minutes", "Remind me at the station", "Erinnere mich, um ein Ei zu kochen", "Erinnere mich um 6 Uhr 2 Eier zu kochen", "Erinnere mich um 6 Uhr, 10 Euro zu überweisen", "one at a time", "Set an alarm"] {
             assert_eq!(figures(said), None, "{said}");
         }
         // Both ends of a span, for the calendar.

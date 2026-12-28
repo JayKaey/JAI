@@ -420,7 +420,7 @@ pub fn weighs() -> bool {
 pub fn weighty(tool: &str, args: &Value) -> bool {
     const LIGHT: &[&str] = &[
         "open_application", "open_website", "control_music", "read_aloud", "file_helper", "reminders", "create_or_update_widget",
-        "web_search", "create_calendar_event", crate::away_mode::TOOL, crate::day_plan::TOOL, crate::finish_together::TOOL,
+        "web_search", "create_calendar_event", "screenshot", crate::away_mode::TOOL, crate::day_plan::TOOL, crate::finish_together::TOOL,
         crate::hud_board::TOOL, crate::light_talk::TOOL, crate::room_camera::TOOL, crate::smart_home::TOOL,
     ];
     let action = args["action"].as_str().unwrap_or("").to_lowercase().replace([' ', '-'], "_");
@@ -496,9 +496,9 @@ pub(crate) fn risk_line(tool: &str, args: &Value) -> Option<String> {
     if tool == "whenever_rule" {
         // (Not before he has said which: the tool asks him that.)
         return match crate::kit_notes::rules_to_go(args)?.as_slice() {
-            [] => None,
-            [(_, when, then)] => Some(format!("That deletes the rule '{then} {}', Sir. Shall I delete it?", when.words())),
-            rules => Some(format!("That deletes {} rules, Sir, and I keep no copy. Shall I delete them?", rules.len())),
+            // (One comes back with "undo that".)
+            [] | [_] => None,
+            rules => Some(format!("That deletes {} rules, Sir. Shall I delete them?", rules.len())),
         };
     }
     Some(match name {

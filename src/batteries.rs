@@ -1,7 +1,7 @@
 //! How much charge is left in what works without a cable: his mouse, his keyboard, a headset, a
 //! controller ("how much battery does my mouse have?", "does anything need charging?"). On Linux
-//! the kernel knows it of each whose driver asks, and BlueZ of Bluetooth's; on Windows only what
-//! Bluetooth's devices tell is there to be read.
+//! the kernel knows it of each whose driver asks, BlueZ of Bluetooth's, and a Logitech headset is
+//! asked itself; on Windows only what Bluetooth's devices tell is there to be read.
 use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::sync::LazyLock;
@@ -119,7 +119,7 @@ fn read() -> Vec<Battery> {
             Some(Battery { kind: kind_by(&keys, &name), percent, charging: told(at.join("status")).as_deref() == Some("Charging"), name })
         })
         .collect();
-    for heard in bluetooth().unwrap_or_default() {
+    for heard in bluetooth().unwrap_or_default().into_iter().chain(headsets()) {
         if !all.iter().any(|b| b.name == heard.name) {
             all.push(heard);
         }
@@ -128,6 +128,67 @@ fn read() -> Vec<Battery> {
     all
 }
 
+/// The charge of Logitech's wireless headsets: the kernel asks only the maker's mice and keyboards. (Where Solaar's
+/// or Steam's rules let programs talk to them.)
+#[cfg(target_os = "linux")]
+fn headsets() -> Vec<Battery> {
+    let nodes = std::fs::read_dir("/sys/class/hidraw").into_iter().flatten().flatten();
+    nodes
+        .filter_map(|node| {
+            let about = std::fs::read_to_string(node.path().join("device/uevent")).ok()?;
+            let of = |key: &str| about.lines().find_map(|line| line.strip_prefix(key));
+            let name = of("HID_NAME=").filter(|name| of("HID_ID=").is_some_and(|id| id.contains(":0000046D:")) && kind_in(&name.to_lowercase()) == Some("headset"))?;
+            let mut device = std::fs::OpenOptions::new().read(true).write(true).open(std::path::Path::new("/dev").join(node.file_name())).ok()?;
+            let (percent, charging) = cell(|asks| exchange(&mut device, asks))?;
+            Some(Battery { kind: "headset", name: name.into(), percent, charging })
+        })
+        .collect()
+}
+
+/// What a device that speaks HID++ 2.0 says of its cell: how full it is, and whether it is being charged.
+/// (`ask`: its feature, by the number it has there, and two bytes beside it.)
+#[cfg(any(target_os = "linux", test))]
+fn cell(mut ask: impl FnMut([u8; 3]) -> Option<[u8; 3]>) -> Option<(u8, bool)> {
+    // (Its own number for the feature 0x1F20, "ADC measurement"; none is 0.)
+    let [feature, ..] = ask([0, 0x1f, 0x20]).filter(|told| told[0] != 0)?;
+    let [high, low, state] = ask([feature, 0, 0]).filter(|told| told[2] & 1 == 1)?;
+    /// Millivolts of a lithium cell, and how full it is then.
+    const FULL: [(u16, u16); 13] =
+        [(4186, 100), (4067, 90), (3989, 80), (3922, 70), (3859, 60), (3811, 50), (3778, 40), (3751, 30), (3717, 20), (3671, 10), (3646, 5), (3579, 2), (3500, 0)];
+    let volts = u16::from_be_bytes([high, low]).clamp(FULL[12].0, FULL[0].0);
+    let step = FULL.windows(2).find(|step| volts >= step[1].0)?;
+    let ((above, more), (below, less)) = (step[0], step[1]);
+    let percent = less + ((volts - below) * (more - less) + (above - below) / 2) / (above - below);
+    Some((percent as u8, state & 2 != 0))
+}
+
+/// One question to it and its answer, within half a second. (It is asked by others, too, and tells of its keys.)
+#[cfg(target_os = "linux")]
+fn exchange(device: &mut std::fs::File, asks: [u8; 3]) -> Option<[u8; 3]> {
+    use std::io::{Read as _, Write as _};
+    use std::os::fd::AsRawFd as _;
+    let mut question = [0u8; 20];
+    question[..6].copy_from_slice(&[0x11, 0xff, asks[0], 0x0b, asks[1], asks[2]]);
+    device.write_all(&question).ok()?;
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    loop {
+        let left = until.checked_duration_since(std::time::Instant::now())?.as_millis() as i32;
+        let mut there = libc::pollfd { fd: device.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        // SAFETY: one descriptor, open as long as `device` is.
+        if unsafe { libc::poll(&mut there, 1, left) } < 1 {
+            return None;
+        }
+        let mut said = [0u8; 64];
+        let length = device.read(&mut said).ok()?;
+        if length >= 7 && said[..4] == question[..4] {
+            return Some([said[4], said[5], said[6]]);
+        }
+        // (An error names the question it is about: the headset is switched off.)
+        if length >= 5 && said[2] == 0xff && said[3..5] == question[2..4] {
+            return None;
+        }
+    }
+}
 /// Bluetooth's devices, as BlueZ knows them. (Where it doesn't run, it isn't woken for this.)
 #[cfg(target_os = "linux")]
 fn bluetooth() -> Option<Vec<Battery>> {
@@ -263,6 +324,22 @@ mod tests {
         assert_eq!(told(&[has("mouse", "M1", 9, false)], Some("mouse")), "Your mouse is at 9 percent, Sir. It wants its cable soon.");
         assert_eq!(told(&[has("mouse", "M1", 9, true)], Some("mouse")), "Your mouse is at 9 percent and charging, Sir.");
         assert_eq!(told(&[has("mouse", "M1", 9, false), has("mouse", "M2", 80, false)], None), "Your M1 is at 9 percent and your M2 is at 80 percent, Sir. Your M1 wants its cable soon.");
+    }
+
+    #[test]
+    fn a_headsets_charge_is_read_from_the_voltage_of_its_cell() {
+        let says = |volts: u16, state: u8| {
+            cell(move |asks| match asks {
+                [0, 0x1f, 0x20] => Some([8, 0, 4]),
+                [8, 0, 0] => Some([(volts >> 8) as u8, volts as u8, state]),
+                _ => None,
+            })
+        };
+        for (volts, state, wanted) in [(3759, 1, Some((33, false))), (4300, 3, Some((100, true))), (3400, 1, Some((0, false))), (3778, 1, Some((40, false))), (3900, 0, None)] {
+            assert_eq!(says(volts, state), wanted, "{volts} mV");
+        }
+        assert_eq!(cell(|_| Some([0, 0, 0])), None, "it knows no such feature");
+        assert_eq!(cell(|_| None), None, "it is switched off");
     }
 
     /// `JAI_BATTERIES=1 … --ignored --nocapture`: what this PC tells of its devices.

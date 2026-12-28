@@ -46,10 +46,14 @@ fn greeted() -> Result<(Server, u16), String> {
     Ok((server, version))
 }
 
-/// Whether a share records him. (Where the server does not say, it stays as it was.)
+/// Whether a share records him, and whether Discord shares any program's sound. (Where the server does not
+/// say, it stays as it was.)
 fn look_for_shares() {
-    if let Some(on) = crate::audio_mixer::records_him() {
-        crate::tts::recorded(on);
+    if let Some(by) = crate::audio_mixer::record_him() {
+        crate::tts::recorded(!by.is_empty());
+    }
+    if let Some(on) = crate::audio_mixer::discord_shares() {
+        crate::share_guard::watch(on);
     }
 }
 

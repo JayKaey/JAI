@@ -114,7 +114,7 @@ fn player_name(app: &str) -> String {
 // ------------------------------------------------------------------------ name matching ----
 
 /// Lower-case letters and digits only ("Jay's Rock!" → "jaysrock").
-fn compact(s: &str) -> String {
+pub(crate) fn compact(s: &str) -> String {
     s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
 }
 
@@ -719,6 +719,118 @@ fn artists_of(tracks: &[IndexedTrack], title: &str) -> Option<Vec<(String, Strin
     (!of.is_empty()).then(|| of.into_iter().map(|(artist, title, _)| (artist, title)).collect())
 }
 
+// ------------------------------------------------ what he remembers of it (`music_memory`) ----
+
+/// The song itself, whatever version of it: its bare title and its first artist.
+fn itself(title: &str, artist: &str) -> (String, String) {
+    (compact(&crate::music_lyrics::clean_title(title)), compact(artist.split([',', ';', '&']).next().unwrap_or_default()))
+}
+
+/// Each song once, by its title.
+fn once_each(tracks: impl Iterator<Item = IndexedTrack>) -> Vec<IndexedTrack> {
+    let mut seen = std::collections::HashSet::new();
+    let mut all: Vec<IndexedTrack> = tracks.filter(|t| seen.insert(itself(&t.title, &t.artist))).collect();
+    all.sort_by_cached_key(|t| t.title.to_lowercase());
+    all
+}
+
+pub(crate) fn all_songs() -> Vec<IndexedTrack> {
+    once_each(indexed_tracks().into_iter())
+}
+
+/// The songs of an artist in his library.
+pub(crate) fn songs_of(who: &str) -> Vec<IndexedTrack> {
+    let want = compact(who);
+    if want.is_empty() {
+        return Vec::new();
+    }
+    once_each(indexed_tracks().into_iter().filter(|t| t.artist.split([',', ';', '&']).any(|a| compact(a) == want)))
+}
+
+/// Those of `songs` (title, artist) his library has, in their order.
+pub(crate) fn in_library(songs: &[(String, String)]) -> Vec<IndexedTrack> {
+    let mut known: HashMap<(String, String), IndexedTrack> = HashMap::new();
+    for t in indexed_tracks() {
+        known.entry(itself(&t.title, &t.artist)).or_insert(t);
+    }
+    songs.iter().filter_map(|(title, artist)| known.remove(&itself(title, artist))).collect()
+}
+
+/// Songs like this one, the likest first: those that stand beside it in his own playlists (a short
+/// list says more than a long one), and its artist's others. An artist's songs, where the song itself is in no list.
+pub(crate) fn like(title: &str, artist: &str) -> Vec<IndexedTrack> {
+    like_among(&indexed_tracks(), title, artist)
+}
+
+fn like_among(tracks: &[IndexedTrack], title: &str, artist: &str) -> Vec<IndexedTrack> {
+    let this = itself(title, artist);
+    let of: Vec<(String, String)> = tracks.iter().map(|t| itself(&t.title, &t.artist)).collect();
+    let mut sizes: HashMap<&str, usize> = HashMap::new();
+    for t in tracks.iter().filter(|t| !t.playlist.is_empty()) {
+        *sizes.entry(&t.playlist).or_default() += 1;
+    }
+    let holds = |is_it: &dyn Fn(&(String, String)) -> bool| -> std::collections::HashSet<&str> {
+        tracks.iter().zip(&of).filter(|(t, one)| !t.playlist.is_empty() && is_it(one)).map(|(t, _)| t.playlist.as_str()).collect()
+    };
+    let mut lists = holds(&|one| *one == this);
+    if lists.is_empty() {
+        lists = holds(&|one| one.1 == this.1 && !this.1.is_empty());
+    }
+    let mut found: HashMap<&(String, String), (f64, &IndexedTrack)> = HashMap::new();
+    for (t, one) in tracks.iter().zip(&of).filter(|(_, one)| **one != this) {
+        let beside = if lists.contains(t.playlist.as_str()) { 1. / (sizes[t.playlist.as_str()] as f64).sqrt() } else { 0. };
+        let his = if one.1 == this.1 && !this.1.is_empty() { 0.03 } else { 0. };
+        if beside + his > 0. {
+            found.entry(one).or_insert((0., t)).0 += beside + his;
+        }
+    }
+    let mut all: Vec<(f64, &IndexedTrack)> = found.into_values().collect();
+    all.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.title.cmp(&b.1.title)));
+    // (Five of one artist at most: else it is that artist's list.)
+    let mut by: HashMap<String, usize> = HashMap::new();
+    all.into_iter().map(|(_, t)| t.clone()).filter(|t| {
+        let n = by.entry(itself("", &t.artist).1).or_default();
+        *n += 1;
+        *n <= 5
+    }).take(60).collect()
+}
+
+/// Plays these songs one after the other: on Sonora, else his own files in the default player,
+/// else the first of them.
+pub(crate) async fn play_songs(songs: &[IndexedTrack], what: &str) -> Result<String, String> {
+    if crate::platform::hands_off() {
+        return Err(HANDS_OFF.into());
+    }
+    use crate::sonora::{link_of, Item};
+    let first = songs.first().ok_or("I know no such song, Sir.")?;
+    let items: Vec<Item> = songs.iter().filter_map(|t| if t.path.starts_with("spotify:") || t.path.starts_with("http") { link_of(&t.path).map(Item::Link) } else { Some(Item::Path(t.path.clone())) }).collect();
+    if let Some(done) = play_on_sonora(&items, what, None, None).await {
+        return done;
+    }
+    let files: Vec<&str> = songs.iter().map(|t| t.path.as_str()).filter(|path| Path::new(path).is_file()).collect();
+    if files.is_empty() {
+        let uri = first.path.clone();
+        return open_uri(&uri).await.map(|()| format!("Playing '{}' by {}.", first.title, first.artist));
+    }
+    let list = std::env::temp_dir().join("jai-songs.m3u8");
+    tokio::fs::write(&list, files.join("\n")).await.map_err(|e| e.to_string())?;
+    crate::file_ops::open_with(&list, None).await.map(|_| format!("Playing {what}: {} songs.", files.len()))
+}
+
+/// Skips what `app` plays.
+pub(crate) async fn next_in(app: &str) -> bool {
+    session_control(SessionOp::Next, &app.to_lowercase()).await.is_ok()
+}
+
+/// The song Sir asked for by its name last, and when.
+static ASKED: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(None);
+
+/// Whether he has just asked for this very song.
+pub(crate) fn asked_for(title: &str) -> bool {
+    let asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+    asked.as_ref().is_some_and(|(said, at)| at.elapsed() < Duration::from_secs(60) && name_score(said, &crate::music_lyrics::clean_title(title)) >= 0.85)
+}
+
 /// Folders that never hold Sir's music (system, games, developer trees, caches).
 fn skip_dir(name: &str) -> bool {
     let n = name.to_lowercase();
@@ -964,6 +1076,12 @@ pub fn set_snapshot(items: Vec<LibraryItem>) {
     last_read().items = items;
 }
 
+/// A fixed index of songs for a test.
+#[cfg(test)]
+pub fn set_tracks(tracks: Vec<IndexedTrack>) {
+    *TRACKS.write().unwrap_or_else(|e| e.into_inner()) = tracks;
+}
+
 /// What a spoken name is in Sir's library, when it clearly is something (a stricter bar than
 /// the music tool's, since a false hit would hijack "play Minecraft").
 pub fn quick_lookup(name: &str) -> Option<ItemKind> {
@@ -1175,6 +1293,10 @@ impl MusicEngine {
                 self.play_track_directly_from_playlist(song, list, artist, &player).await
             }
             "play" | "start" | "play_playlist" | "play_song" | "play_track" | "shuffle" | "play_artist" | "play_album" => {
+                // (The song he repeats at Sir's word is over with the next one he asks for.)
+                if named && ONE_REPEATS.swap(false, std::sync::atomic::Ordering::AcqRel) && player == "sonora" && sonora_up().await.is_some() {
+                    let _ = pipe(crate::sonora::switch("repeat", Some("off")), crate::sonora::QUICK).await;
+                }
                 // "Shuffle my JaysRock playlist": Sonora's shuffle on, then the playlist.
                 if action == "shuffle" && player == "sonora" && sonora_up().await.is_some() {
                     let _ = pipe(crate::sonora::switch("shuffle", Some("on")), crate::sonora::QUICK).await;
@@ -1228,6 +1350,9 @@ impl MusicEngine {
                 };
                 sonora_up().await.ok_or(NO_SONORA)?;
                 pipe(order, crate::sonora::QUICK).await.map_err(|e| said(&e))?;
+                if action == "set_repeat" {
+                    ONE_REPEATS.store(repeat_mode(&state) == "one", std::sync::atomic::Ordering::Release);
+                }
                 let playing = pipe(crate::sonora::playback("current-track"), crate::sonora::QUICK).await.ok().and_then(|v| crate::sonora::describe_current(&v));
                 let done = match action.as_str() {
                     "set_shuffle" => format!("Shuffle is {} on Sonora", on_off(&state).unwrap_or("on")),
@@ -1292,6 +1417,9 @@ impl MusicEngine {
 
     /// Resolves what Sir named and starts it.
     async fn play(&self, song: Option<&str>, playlist: Option<&str>, artist: Option<&str>, album: Option<&str>, player: &str) -> Result<String, String> {
+        if let Some(song) = song {
+            *ASKED.lock().unwrap_or_else(|e| e.into_inner()) = Some((song.to_string(), std::time::Instant::now()));
+        }
         if let (Some(s), Some(p)) = (song, playlist) {
             // A song inside a named playlist: that playlist's own entry, never a search.
             if self.playlist_members(p).await.is_some_and(|(_, m)| !m.is_empty()) {
@@ -1894,6 +2022,9 @@ fn on_off(said: &str) -> Option<&'static str> {
         _ => None,
     }
 }
+
+/// Whether one song is on repeat at Sir's word.
+static ONE_REPEATS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Repeat as Sir says it: one (this song), off, or all (the queue, also when unsaid).
 fn repeat_mode(said: &str) -> &'static str {

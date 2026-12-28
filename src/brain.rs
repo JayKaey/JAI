@@ -1614,6 +1614,8 @@ impl Brain {
             self.inner.tools.focus.clear_offer();
             // (What he taught for the words, or teaches with them, comes first.)
             let taught = || self.inner.tools.skills.match_utterance(&text).is_some() || is_skill_creation_request(&text) || crate::tool_forge::is_forge_request(&text);
+            // ("Play Painkiller" is that song, whatever the model once made of it.)
+            let song = intents::lone_song(&text).filter(|_| !taught());
             let read = stark
                 .macros
                 .match_trigger(&text)
@@ -1630,7 +1632,7 @@ impl Brain {
                 // A sentence the model worked out for him once: carried out again without it
                 // (`examples`; never in a dry run, whose answers must not depend on what he learnt).
                 .or_else(|| {
-                    let (name, args) = (sir && !dry).then(|| crate::examples::remembered(&text)).flatten()?;
+                    let (name, args) = (sir && !dry && song.is_none()).then(|| crate::examples::remembered(&text)).flatten()?;
                     info!("[EXAMPLES] '{text}' is an order learnt from Sir: {name} {args}");
                     Some(Intent::Tool { name: crate::ask_first::lasting_name(&name), args })
                 })
@@ -1642,7 +1644,7 @@ impl Brain {
                     (sir && !dry && !taught()).then(|| crate::facts::unknown(&text, &self.inner.tools.memory, account)).flatten().map(Intent::Answer)
                 });
             // "I want this racket to stop": in words no rule reads, and it can only mean one order.
-            let meant = (read.is_none() && !dry && !taught()).then(|| crate::meaning::order(&text)).flatten().and_then(|order| self.as_meant(&text, &order, events));
+            let meant = (read.is_none() && song.is_none() && !dry && !taught()).then(|| crate::meaning::order(&text)).flatten().and_then(|order| self.as_meant(&text, &order, events));
             match meant {
                 Some(Ok(intent)) => Some(intent),
                 Some(Err(route)) => {
@@ -1661,7 +1663,8 @@ impl Brain {
                 }))
                 // "Show me the moon": nothing of his named, so he picks how to show it (a skill
                 // Sir taught for the words is his first).
-                .or_else(|| self.inner.tools.skills.match_utterance(&text).is_none().then(|| crate::show_me::pick(&text)).flatten()),
+                .or_else(|| self.inner.tools.skills.match_utterance(&text).is_none().then(|| crate::show_me::pick(&text)).flatten())
+                .or(song),
             }
         };
         // A plain question only reads, whichever parser took it for an order ("are you in orb
@@ -4652,7 +4655,9 @@ pub(crate) fn asked_of(text: &str) -> Option<Asked> {
         tools::definitions_with(Vec::new()).into_iter().filter_map(tool).collect()
     });
     let clauses = crate::compound_planner::clauses(text);
-    if let Some(all) = (clauses.len() > 1).then(|| clauses.iter().map(|(clause, _)| asked_of(clause)).collect::<Option<Vec<_>>>()).flatten() {
+    // ("Turn off the music and the lights": the verb is said once for both.)
+    let each = crate::compound_planner::one_each(text).unwrap_or_else(|| clauses.iter().map(|(clause, _)| clause.clone()).collect());
+    if let Some(all) = (each.len() > 1).then(|| each.iter().map(|one| asked_of(one)).collect::<Option<Vec<_>>>()).flatten() {
         return Some(Asked {
             call: all.iter().map(|a| a.call.as_str()).collect::<Vec<_>>().join(" + "),
             plain: all.iter().all(|a| a.plain),
@@ -4660,7 +4665,7 @@ pub(crate) fn asked_of(text: &str) -> Option<Asked> {
             weighty: all.iter().any(|a| a.weighty),
         });
     }
-    let found = fast_as_said(text).or_else(|| own_sound_order(text).map(|(name, args)| Fast::Intent(Intent::Tool { name, args })))?;
+    let found = fast_as_said(text).or_else(|| own_sound_order(text).map(|(name, args)| Fast::Intent(Intent::Tool { name, args }))).or_else(|| intents::lone_song(text).map(Fast::Intent))?;
     let named = matches!(&found, Fast::Intent(intent) if intents::name_taken(intent).is_some_and(|(_, name)| intents::known_app(&name)));
     let anything = found.takes_any_name() && !named;
     let (tool, args) = match found {
@@ -5061,12 +5066,12 @@ pub(crate) fn own_sound_order(text: &str) -> Option<(&'static str, Value)> {
 
 /// Run explicit music requests before integration questions and stale conversation context.
 /// Known names continue using the full intent parser; an uncached multiword song can be searched.
-fn precision_music_intent(text: &str) -> Option<Intent> {
+pub(crate) fn precision_music_intent(text: &str) -> Option<Intent> {
     if !integration_router::has_music_language(text) { return None; }
     let normalized = intents::normalize_phrase(text);
     // ("Play my playlist when I make a fist", "… when I leave the room": not now. "Play GTA 5": a game.
     // "Play the last recording": a film of the screen.)
-    if crate::kit_notes::rule_command(&normalized).is_some() || crate::room_camera::command(&normalized).is_some() || crate::kit_games::by_name(&normalized).is_some() || crate::screen_recorder::command(&normalized).is_some() {
+    if crate::kit_notes::rule_command(&normalized).is_some() || crate::room_camera::command(&normalized).is_some() || crate::kit_games::by_name(&normalized).is_some() || crate::screen_recorder::command(&normalized).is_some() || crate::music_memory::command(&normalized).is_some() {
         return None;
     }
     // "Play a random song from my Focus playlist", "spiel ein zufälliges Lied aus meiner Focus
@@ -5091,7 +5096,26 @@ fn precision_music_intent(text: &str) -> Option<Intent> {
         }
         return Some(Intent::Tool { name: "control_music", args });
     }
-    if let Some(intent @ Intent::Tool { name: "control_music" | crate::missing::TOOL, .. }) = intents::parse_as_said(text) { return Some(intent); }
+    // "Play the album A Night at the Opera by Queen": the player knows albums.
+    static ALBUM: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(
+        r"^(?:play|spiel|spiele|put on)\s+(?:the|das|their)\s+(?:whole\s+|entire\s+|ganze\s+)?album\s+(?P<name>.+?)(?:\s+(?:by|von)\s+(?P<by>.+?))?(?:\s+(?:on|auf|in)\s+(?P<player>spotify|sonora))?$"
+    ));
+    if let Some(c) = ALBUM.captures(&normalized) {
+        let mut args = json!({"action": "play", "album_name": &c["name"]});
+        for (key, group) in [("artist_name", "by"), ("player_preference", "player")] {
+            if let Some(said) = c.name(group) {
+                args[key] = json!(said.as_str());
+            }
+        }
+        return Some(Intent::Tool { name: "control_music", args });
+    }
+    if let Some(Intent::Tool { name: name @ ("control_music" | crate::missing::TOOL), mut args }) = intents::parse_as_said(text) {
+        // ("Play Bohemian Rhapsody from the beginning" was a song by "the beginning": there it begins anyway.)
+        if args["artist_name"].as_str().is_some_and(|by| matches!(by, "the beginning" | "the start" | "the top" | "vorne" | "vorn" | "anfang an")) {
+            args.as_object_mut().map(|args| args.remove("artist_name"));
+        }
+        return Some(Intent::Tool { name, args });
+    }
     static PLAY: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::Regex::new(
         r"^(?:play|spiel|spiele|put on)\s+(?:the song\s+|the track\s+|das lied\s+)?(.+?)(?:\s+(?:on|auf|in)\s+(spotify|sonora))?$"
     ).expect("music request expression"));
@@ -5115,6 +5139,11 @@ fn precision_music_intent(text: &str) -> Option<Intent> {
             name = song.to_string();
         }
         if name.split_whitespace().count() < 2 { return None; }
+        // ("The live version of Bohemian Rhapsody" is found as "Bohemian Rhapsody live".)
+        static VERSION: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"^(?:the|a|an|die|eine)\s+(live|acoustic|instrumental|studio|extended|unplugged|akustik|akustische)[ -]?version\s+(?:of|von)\s+(.+)$"));
+        if let Some(c) = VERSION.captures(&name) {
+            name = format!("{} {}", &c[2], &c[1]);
+        }
         args["song_name"] = json!(name);
     }
     Some(Intent::Tool { name: "control_music", args })

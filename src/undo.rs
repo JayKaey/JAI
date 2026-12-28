@@ -52,7 +52,7 @@ pub fn has_way_back(tool: &str, args: &Value) -> bool {
         "configure_interface" | "open_jai_view" | "spawn_native_window" | "set_listening_mode" => true,
         "control_audio_mixer" => matches!(action, "set_master" | "change_master" | "mute_master" | "unmute_master" | "set_app" | "set_apps" | "change_app" | "mute_app" | "unmute_app" | "mute_others" | "quiet" | "loud" | "match_app" | "set_all_apps" | "no_sound" | "load_mix"),
         "media_and_volume_control" => matches!(action, "set_volume" | "volume_up" | "volume_down" | "mute" | "unmute"),
-        "control_music" => matches!(action, "pause" | "stop_all" | "resume" | "play" | "play_from_playlist" | "pick_music"),
+        "control_music" => matches!(action, "pause" | "stop_all" | "resume" | "play" | "play_from_playlist" | "pick_music") || action == "set_repeat" && args["state"] != "off",
         "close_application" => args["app_name"].as_str().is_some_and(crate::intents::known_app),
         crate::larger_mind::TOOL => matches!(args["use"].as_str(), Some("larger" | "small")),
         crate::room_camera::TOOL => matches!(action, "stop" | "watch") || action == "gestures" && args["on"].is_boolean(),
@@ -65,6 +65,8 @@ pub fn has_way_back(tool: &str, args: &Value) -> bool {
         "hud_board" => matches!(action, "close" | "close_board"),
         crate::pc_settings::TOOL => action == "set",
         "pc_warnings" => matches!(action, "on" | "off"),
+        // ("Don't play this song until tomorrow".)
+        crate::music_memory::TOOL => action == "never",
         _ => false,
     }
 }
@@ -228,6 +230,10 @@ pub fn way_back(tool: &str, args: &Value, said: &str, before: &Snapshot, after: 
             step.calls.push(("control_music", json!({ "action": "pause" })));
             step.done = "the music is paused";
         }
+        ("control_music", "set_repeat") if args["state"] != "off" => {
+            step.calls.push(("control_music", json!({ "action": "set_repeat", "state": "off" })));
+            step.done = "it plays only once again";
+        }
         (crate::smart_home::TOOL, "on" | "off") => {
             step.calls.push((crate::smart_home::TOOL, json!({ "action": if action == "on" { "off" } else { "on" }, "target": args["target"] })));
             step.done = "it is switched back";
@@ -290,6 +296,10 @@ pub fn way_back(tool: &str, args: &Value, said: &str, before: &Snapshot, after: 
         ("whenever_rule", "add") => {
             step.calls.push(("whenever_rule", json!({ "action": "remove", "last": true })));
             step.done = "that rule is gone";
+        }
+        ("whenever_rule", "remove") => {
+            step.calls.push(("whenever_rule", json!({ "action": "back" })));
+            step.done = if args["all"] == true { "your rules are back" } else { "that rule is back" };
         }
         // An order he put off ("play music in one minute"): dropped again.
         ("scheduled_order", "set") => {
@@ -679,6 +689,7 @@ mod tests {
         assert_eq!(back("notebook", json!({"action": "add", "text": "x"})), Some((vec![("notebook", json!({"action": "delete_last"}))], "that note is gone")));
         assert_eq!(back("sleep_timer", json!({"action": "set", "minutes": 30})), Some((vec![("sleep_timer", json!({"action": "cancel"}))], "the sleep timer is off")));
         assert_eq!(back("whenever_rule", json!({"action": "add"})), Some((vec![("whenever_rule", json!({"action": "remove", "last": true}))], "that rule is gone")));
+        assert_eq!(back("whenever_rule", json!({"action": "remove", "number": 2})), Some((vec![("whenever_rule", json!({"action": "back"}))], "that rule is back")));
         let homework = |action: &str| back("school_day", json!({ "action": action })).map(|(calls, done)| (calls[0].1["action"].as_str().unwrap().to_string(), done));
         assert_eq!(homework("homework_add"), Some(("homework_drop".into(), "that homework is gone")));
         assert_eq!(homework("homework_drop"), Some(("homework_back".into(), "that homework is back")));
@@ -710,6 +721,7 @@ mod tests {
             assert!(has_way_back(tool, &args), "{tool} {args}");
         }
         assert!(has_way_back("pc_helper", &json!({"action": "awake"})) && !has_way_back("pc_helper", &json!({"action": "awake_off"})));
+        assert!(has_way_back(crate::music_memory::TOOL, &json!({"action": "never"})) && !has_way_back(crate::music_memory::TOOL, &json!({"action": "forget"})));
         assert!(!has_way_back("close_application", &json!({"app_name": "it"})) && !has_way_back(crate::larger_mind::TOOL, &json!({"use": "status"})) && !has_way_back(crate::room_camera::TOOL, &json!({"action": "look"})));
         assert!(crate::ask_first::weighty("close_application", &json!({"app_name": "discord"})), "a nod closes nothing");
         for (tool, args) in [("notebook", json!({"action": "add"})), ("control_music", json!({"action": "next_track"})), ("reminders", json!({"action": "set"})), ("control_audio_mixer", json!({"action": "list"})), ("scheduled_order", json!({"action": "set"}))] {

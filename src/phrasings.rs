@@ -273,7 +273,7 @@ pub(crate) fn route(text: &str) -> Option<(String, Value)> {
         return Some(road(&found));
     }
     // (His own pick for unclear words is the brain's last rule: "show me the moon".)
-    crate::brain::fast_as_said(text).or_else(|| crate::show_me::pick(text).map(Fast::Intent)).as_ref().map(road)
+    crate::brain::fast_as_said(text).or_else(|| crate::show_me::pick(text).map(Fast::Intent)).or_else(|| crate::intents::lone_song(text).map(Fast::Intent)).as_ref().map(road)
 }
 
 /// Arguments as they are compared: words in small letters, without punctuation.

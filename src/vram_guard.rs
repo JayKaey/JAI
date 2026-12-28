@@ -305,6 +305,14 @@ pub fn apply_worker_action<T>(slot: &mut Option<T>, action: WorkerAction, load: 
     }
 }
 
+/// A standby he fell into by himself, with no game about: nothing else asks for the card.
+pub fn rests_alone() -> bool {
+    is_dormant() && {
+        let g = guard();
+        g.by_himself && g.game.is_none()
+    }
+}
+
 /// Evicts everything JAI holds on the GPU right now.
 pub fn flush_all_vram_now() {
     flush_with_reason("requested by Sir");

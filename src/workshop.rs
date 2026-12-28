@@ -1339,7 +1339,23 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
     if GIVE.is_match(s) && lock(&LAST).as_ref().is_some_and(|j| !written_files(&j.written).is_empty()) {
         return Some(json!({"action": "files"}));
     }
-    (MAKE.is_match(s) || FIX.is_match(s)).then(|| json!({"action": "start", "task": task}))
+    (MAKE.is_match(s) && !only_words(s) || FIX.is_match(s)).then(|| json!({"action": "start", "task": task}))
+}
+
+/// "Write an email to my class", "schreib eine Notiz Milch kaufen und spiel Musik": words, no program ("write a note
+/// app" and "a story generator script" are).
+fn only_words(s: &str) -> bool {
+    static WORDS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)^(?:please\s+)?(?:build|write|make|create|develop|schreib\w*|bau\w*|erstell\w*|entwickl\w*)\s+(?:me\s+|mir\s+)?(?:an?|the|my|some|ein|eine|einen|den|die|das|meine?n?)\s+(?:[\w-]+\s+){0,2}?(?:notes?|notiz|e-?mail|mail|message|nachricht|letter|brief|liste?|reminder|erinnerung|poem|gedicht|story|geschichte|song|lied|essay|aufsatz|summary|zusammenfassung|playlist|post|review|speech|rede|joke|witz|report|bericht|appointment|termin|alarm|timer)\b[:,]?\s*",
+        )
+        .expect("words")
+    });
+    static PROGRAM: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^(?:[\w-]+\s+)?(?:app|application|programm?|script|skript|tool|website|webseite|game|spiel|cli|bot|server|plugin|add-?on|extension|function|funktion|class|klasse|module?|modul|library|bibliothek|api|code|snippet)\b").expect("program")
+    });
+    static ON: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:that|which|to|for|about|with|saying|says|of|on|in|from|and|an|für|über|mit|dass|die|der|das|von|auf|aus|und|zu|zum|zur)\b").expect("on"));
+    WORDS.find(s).map(|found| &s[found.end()..]).is_some_and(|rest| ON.is_match(rest) || !PROGRAM.is_match(rest))
 }
 
 /// Whether a call only looks.
@@ -1489,6 +1505,13 @@ mod tests {
         // (His name is no part of the task; "also …" with no job of late is an order of its own.)
         assert_eq!(command("plan only: a todo app", "JAI, plan only: a todo app").unwrap()["task"], "a todo app");
         assert!(command("also turn off the lights", "Also turn off the lights").is_none());
+        // (2026-12-28: a note with "und spiel …" behind it was a game to write.)
+        for said in ["schreib eine notiz milch kaufen und spiel thunderstruck", "schreib eine notiz: milch kaufen und spiel musik", "write an email to my class", "write a message to my class", "make a list of the game", "write a summary of this script", "write a post for my website", "write a poem about code"] {
+            assert!(command(said, said).is_none(), "{said}");
+        }
+        for said in ["write me a note taking app", "build a reminder app", "schreib mir ein Spiel", "write a story generator script", "write a small script that sends an email", "make a timer app", "code me a game", "schreib ein Notiz Programm"] {
+            assert_eq!(command(said, said).unwrap()["action"], "start", "{said}");
+        }
     }
 
     /// "Give me the file" after a job: one file onto the desktop as it is, more in a folder of the

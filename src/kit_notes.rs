@@ -746,6 +746,8 @@ pub enum When {
     At(u32, u32),
     /// On these days of the week (`reminders::days_mask`) at this hour and minute.
     On(u8, u32, u32),
+    /// Every so many minutes by the clock, counted from midnight: every ten at 9:00, 9:10, 9:20 …
+    Every(u32),
     /// What the PC of an account does (its name as said: "max", "maxs"; "i" is this PC), as
     /// Sir's PC hears it (`fleet::events`).
     Pc(String, PcEvent),
@@ -763,6 +765,7 @@ impl When {
             When::Closes(app) => format!("whenever {app} closes"),
             When::At(h, m) => format!("every day at {h:02}:{m:02}"),
             When::On(days, h, m) => format!("{} at {h:02}:{m:02}", crate::reminders::repeat_label(*days)),
+            When::Every(mins) => crate::reminders::so_often((*mins as i64, None), chrono::Local::now()),
             When::Hears(sound) => format!("whenever {}", sound.words()),
             When::Sees(event) => format!("whenever {}", event.words()),
             When::Writes(who) if who.is_empty() => "whenever someone messages me".to_string(),
@@ -771,6 +774,7 @@ impl When {
                 let me = who == "i";
                 let (who, s) = if me { ("I".to_string(), "") } else { (capitalised(who), "s") };
                 match what {
+                    PcEvent::Online if me => "whenever the PC starts".to_string(),
                     PcEvent::Online => format!("whenever {who}'s PC comes online"),
                     PcEvent::Offline => format!("whenever {who}'s PC goes offline"),
                     PcEvent::Plays(game) if game.is_empty() => format!("whenever {who} start{s} a game"),
@@ -792,6 +796,7 @@ impl When {
             When::Closes(app) => json!({"kind": "closes", "app": app}),
             When::At(h, m) => json!({"kind": "at", "hour": h, "minute": m}),
             When::On(days, h, m) => json!({"kind": "at", "hour": h, "minute": m, "days": days}),
+            When::Every(mins) => json!({"kind": "every", "minutes": mins}),
             When::Pc(who, what) => {
                 let (event, game) = match what {
                     PcEvent::Online => ("online", ""),
@@ -813,6 +818,7 @@ impl When {
             When::Starts(app) => format!("{} has just started, Sir.", capitalised(app)),
             When::Closes(app) => format!("{} has just closed, Sir.", capitalised(app)),
             When::At(h, m) | When::On(_, h, m) => format!("It is {h:02}:{m:02}, Sir."),
+            When::Every(_) => format!("It is {}, Sir.", chrono::Local::now().format("%H:%M")),
             When::Hears(sound) => sound.news().to_string(),
             When::Sees(event) => event.news().to_string(),
             // (What is said of a message names who really wrote it: `message_line`.)
@@ -820,6 +826,7 @@ impl When {
             When::Pc(who, what) => {
                 let who = if who == "i" { "You".to_string() } else { capitalised(who) };
                 match what {
+                    PcEvent::Online if who == "You" => "The PC is up, Sir.".to_string(),
                     PcEvent::Online => format!("{who}'s PC has come online, Sir."),
                     PcEvent::Offline => format!("{who}'s PC has gone offline, Sir."),
                     PcEvent::Plays(game) if game.is_empty() => format!("{who} started a game, Sir."),
@@ -841,6 +848,7 @@ impl When {
                 let (h, m) = (v["hour"].as_u64()? as u32, v["minute"].as_u64()? as u32);
                 Some(v["days"].as_u64().filter(|days| (1..127).contains(days)).map_or(When::At(h, m), |days| When::On(days as u8, h, m)))
             }
+            "every" => v["minutes"].as_u64().filter(|mins| (1..1440).contains(mins)).map(|mins| When::Every(mins as u32)),
             "pc" => {
                 let game = v["game"].as_str().unwrap_or("").to_string();
                 let what = match v["event"].as_str()? {
@@ -868,6 +876,7 @@ impl When {
             When::Closes(app) => closed.iter().any(|p| is_app(app, p)),
             When::At(h, m) => minute == Some((*h, *m)),
             When::On(days, h, m) => minute == Some((*h, *m)) && days >> chrono::Datelike::weekday(&chrono::Local::now()).num_days_from_monday() & 1 == 1,
+            When::Every(mins) => minute.is_some_and(|(h, m)| (h * 60 + m) % mins == 0),
             // (A sound is heard as it happens, `heard`; a message comes in as it does, `wrote`.)
             When::Hears(_) | When::Writes(_) | When::Sees(_) => false,
             When::Pc(who, what) => pcs.iter().any(|(name, done)| {
@@ -886,6 +895,20 @@ impl When {
 /// offline", "max starts a game", "max plays minecraft", "max stops playing", "i start a game"
 /// (this PC). With `whole` the words are that alone (a protocol's line); else the order follows.
 fn pc_event(s: &str, whole: bool) -> Option<(When, String)> {
+    // ("When I turn on the PC, open Discord", "wenn ich mich anmelde, …": his own.)
+    static STARTS: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:i(?: have| ve)? (?:turn|switch|power|boot|start)(?:ed)? (?:up |on )?(?:the |my |this )?(?:pc|computer|laptop)(?: up| on)?|i (?:log|sign) (?:in|on)(?: to (?:the |my )?(?:pc|computer|laptop))?|i boot up",
+            r"|(?:the |my |this )?(?:pc|computer|laptop) (?:starts|boots|turns on|comes on|is (?:turned|switched) on|has (?:started|booted)|is up)(?: up)?",
+            r"|ich (?:den |meinen )?(?:pc|computer|rechner|laptop) (?:starte|hochfahre|anmache|anschalte|einschalte)|ich mich (?:anmelde|einlogge)|(?:der |mein )?(?:pc|computer|rechner|laptop) (?:startet|hochfährt|angeht|an ist))(?: (?:then |dann )?(?P<order>.+))?$"
+        ))
+    });
+    if let Some(c) = STARTS.captures(s) {
+        let order = c.name("order").map_or("", |order| order.as_str());
+        let first = order.split(' ').next().unwrap_or("");
+        let bids = crate::ears::COMMAND_VERBS.contains(&first) || matches!(first, "say" | "dim" | "sperr" | "sperre" | "fahr" | "fahre");
+        return (whole == order.is_empty() && (whole || bids)).then(|| (When::Pc("i".into(), PcEvent::Online), order.to_string()));
+    }
     let words: Vec<&str> = s.split_whitespace().collect();
     let who = *words.first()?;
     let pc = words.get(1).is_some_and(|w| matches!(*w, "pc" | "computer" | "laptop" | "rechner"));
@@ -964,6 +987,9 @@ pub fn when_of(line: &str) -> Option<When> {
     }
     if let Some((when, _)) = pc_event(s, true) {
         return Some(when);
+    }
+    if let Some((mins, None, rest)) = so_often(s) {
+        return rest.is_empty().then_some(When::Every(mins));
     }
     // (The rules' grammar wants an order after it: one is lent.)
     // (And nothing but it may be left: "Discord starts a call", "I close Discord and Steam" are other moments.)
@@ -1139,9 +1165,13 @@ fn done_by_me(s: &str) -> std::borrow::Cow<'_, str> {
         re(r"\bi(?P<am>m| am)? (?:start(?:ing)? )?(?:play(?:ing)?|gaming) (?:(?:(?:any|some|a|my|video|computer|pc|online) ){0,3}games?|(?:something |games? )?(?:online|alone|solo|with (?:my |a |some )?(?:friends?|buddies|others|someone|people)))(?: online)?(?: with (?:my |a |some )?(?:friends?|buddies|others|someone|people))?\b")
     });
     static WHATEVER: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:irgendein|irgend ein|online|video|computer)? ?spiele?|etwas|was|irgendwas|online|alleine?|(?:online )?mit (?:meinen? )?(?:freund(?:en)?|kumpels?|anderen|jemandem))$"));
+    // ("Wenn ich den PC starte": no program of that name.)
+    static PC: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:den|meinen|diesen) )?(?:pc|computer|rechner|laptop)$"));
     let s = ANY.replace(s, "i start a game");
     ICH.replace(&s, |c: &regex::Captures| {
         let done = match c.name("app").map(|app| app.as_str()) {
+            Some(app) if PC.is_match(app) && c.name("on").is_some() => "start the pc".to_string(),
+            Some(app) if PC.is_match(app) => return c[0].to_string(),
             Some(app) if c.name("plays").is_some() && WHATEVER.is_match(app) => "start a game".to_string(),
             Some(app) if c.name("plays").is_some() => format!("play {app}"),
             Some(app) => format!("{} {app}", if c.name("on").is_some() { "open" } else { "close" }),
@@ -1217,6 +1247,87 @@ fn next_time(s: &str) -> Option<String> {
     Some(format!("{before} {when} {} {behind}", &c["rest"]).trim().to_string())
 }
 
+/// Every so many minutes (below a day), until when, and what else the sentence holds.
+fn so_often(s: &str) -> Option<(u32, Option<i64>, String)> {
+    let (code, rest) = crate::reminders::every_in(s, chrono::Local::now())?;
+    let (mins, end) = crate::reminders::every(code).filter(|(mins, _)| *mins < 1440)?;
+    Some((mins as u32, end.map(|end| end.timestamp()), rest.split_whitespace().collect::<Vec<_>>().join(" ")))
+}
+
+/// "Take a screenshot every ten minutes until six", "every hour, turn on night light": a rule by the clock.
+/// "Stop taking a screenshot every ten minutes" ends it.
+fn every_so_often(text: &str, s: &str) -> Option<Value> {
+    /// What repeats by itself, or has hours of its own.
+    static OTHERS: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:remind\w*|erinner\w*|wake|weck\w*|alarms?|timers?|weather|forecast|wetter|vorhersage)\b"));
+    static ENDS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?P<order>stop|quit) (?P<doing>\w+ing\b)?|dont |do not |no more |hör auf |nicht mehr )|\bkein\w*\b.* mehr$|\bnicht mehr$"));
+    let (mins, until, order) = so_often(s)?;
+    let when = When::Every(mins);
+    // ("Tell me to drink water every hour" is one of them.)
+    let reminds = |said: &str| crate::reminders::parse_every(said, chrono::Local::now()).is_some();
+    if OTHERS.is_match(&order) || reminds(text) || crate::reminders::straight(text).is_some_and(|said| reminds(&said)) {
+        return None;
+    }
+    // (Which of them: the one whose order speaks of the same. "Stop the music every hour" is an order itself.)
+    if let Some(ends) = ENDS.captures(&order).filter(|c| c.name("order").is_none() || c.name("doing").is_some() || !crate::later::carries_out(&order)) {
+        // ("Stop telling me the time every hour": he told it as a reminder.)
+        if crate::reminders::cancel_words(s).is_some() {
+            return None;
+        }
+        let what = |said: &str| -> Vec<String> { crate::ear::words(said).into_iter().map(|w| w.trim_end_matches('s').to_string()).filter(|w| w.chars().count() > 3 && !crate::ears::COMMAND_VERBS.contains(&w.as_str())).collect() };
+        let about = what(ends.name("doing").map_or(order.as_str(), |doing| &order[doing.end()..]));
+        let which = rules().iter().position(|(_, its, then)| *its == when && what(then).iter().any(|word| about.contains(word)));
+        // ("Stop taking a screenshot every ten minutes" where none does: there is no rule number 0, and he
+        // says so.)
+        let none = ends.name("doing").is_some() && !about.is_empty();
+        return which.map(|which| which + 1).or(none.then_some(0)).map(|number| json!({"action": "remove", "number": number}));
+    }
+    // ("Play Every Hour" is a song, "I check my mail every hour" tells something, the PC's power is asked about.)
+    let told = order.split(' ').next().is_none_or(|first| crate::wake::TOLD.contains(&first));
+    // ("Every hour write a note that says buy milk": what stands in front is no part of a text.)
+    let behind = order.split(' ').next().is_some_and(|first| s.starts_with(first));
+    let theirs = s.starts_with("play every ") || crate::system_power::power_meant(&order).is_some() || behind && crate::later::ends_in_its_text(&order);
+    // ("Minimize everything every hour": a window is put away, none is closed.)
+    let weighty = |asked: crate::brain::Asked| asked.weighty && !(asked.call.starts_with("window_management ") && !asked.call.contains("\"close"));
+    if told || theirs || !crate::later::carries_out(&order) || crate::brain::asked_of(&order).is_some_and(weighty) {
+        return None;
+    }
+    let mut rule = json!({"action": "add", "when": when.to_json(), "then": order});
+    if let Some(until) = until {
+        rule["until"] = until.into();
+    }
+    Some(rule)
+}
+
+/// "Open Discord at startup", "öffne Discord beim Hochfahren": when the PC starts. (A widget "at startup" is
+/// one that J.A.I. keeps open at his own: `intents::keep_at_start_command`.)
+fn at_startup(s: &str) -> Option<Value> {
+    static AT_START: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?P<order>.+?) (?:(?:at|on|after) (?:the |every |each )?(?:(?:pc|system|computer|windows|linux) )?(?:startup|start up|boot|login|log in|sign in)|(?:at|on|after) (?:the |every |each )?(?:pc|system) start",
+            r"|(?:beim|nach dem|bei jedem) (?:(?:pc|system)\s?)?(?:start|hochfahren|einschalten|anmelden|login)(?: (?:des|vom|von meinem|meines) (?:pcs?|computers?|rechners?|laptops?))?)$"
+        ))
+    });
+    static HIS: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:widgets?|gauges?|windows?|fenster|blocks?|clock|uhr|it|that|this|them|es|dieses)\b|\bdas$"));
+    let order = AT_START.captures(s)?.name("order")?.as_str();
+    let theirs = crate::later::ends_in_its_text(order) || crate::brain::asked_of(order).is_some_and(|asked| asked.weighty);
+    (!HIS.is_match(order) && !is_tell_me(order) && !is_read_out(order) && !theirs && crate::later::carries_out(order)).then(|| json!({"action": "add", "when": When::Pc("i".into(), PcEvent::Online).to_json(), "then": order}))
+}
+
+/// Whether Sir has just logged in to this PC (it was turned on, or he came back to it) and nothing was done
+/// about that yet, however often J.A.I. is started in the meantime.
+fn just_logged_in() -> bool {
+    let mut system = sysinfo::System::new();
+    system.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, sysinfo::ProcessRefreshKind::new());
+    // (The desktop comes up with him.)
+    let desktop = if cfg!(windows) { "explorer.exe" } else { "plasmashell" };
+    let began = system.processes().values().filter(|p| p.name().to_string_lossy().eq_ignore_ascii_case(desktop)).map(|p| p.start_time()).min();
+    let now = chrono::Local::now().timestamp().max(0) as u64;
+    let Some(began) = began.filter(|began| now.saturating_sub(*began) < 300) else { return false };
+    let before = crate::kit::get("pc_start", "last").and_then(|at| at.as_u64());
+    let _ = crate::kit::put("pc_start", "last", &json!(began));
+    before.is_none_or(|before| before.abs_diff(began) > 10)
+}
+
 /// An order and the moment it is for, wherever that stands ("lock the PC when I close Discord", "when I
 /// start a game, turn on do not disturb"): its rule, where he knows both. Asked before every router that
 /// would carry the order out at once.
@@ -1230,6 +1341,13 @@ pub(crate) fn tied(text: &str) -> Option<Value> {
         return None;
     }
     let s = crate::intents::normalize_phrase(text);
+    // ("Start yourself automatically when I log in": his own place in the autostart.)
+    if crate::hud_feel::start_order(&s).is_some() {
+        return None;
+    }
+    if let Some(rule) = at_startup(&s).or_else(|| every_so_often(text, &s)) {
+        return Some(rule);
+    }
     let behind = BEHIND.captures(&s)?;
     // ("When I give a thumbs up, play my playlist" is a gesture, "pause my video when I leave" the camera's own.)
     if crate::room_camera::command(&s).is_some() {
@@ -1245,7 +1363,7 @@ pub(crate) fn tied(text: &str) -> Option<Value> {
         let known = match When::of(&rule["when"]) {
             Some(When::Starts(app) | When::Closes(app)) => known_app(&app) || parted && by_its_name(text, &app),
             Some(When::Pc(_, PcEvent::Plays(game) | PcEvent::Stops(game))) => game.is_empty() || known_app(&game) || parted && !NO_GAME.is_match(&game),
-            Some(When::Pc(who, _)) => !NO_PROGRAM.is_match(&who),
+            Some(When::Pc(who, _)) => who == "i" || !NO_PROGRAM.is_match(&who),
             Some(When::At(..) | When::On(..)) | None => false,
             Some(_) => true,
         };
@@ -1402,7 +1520,13 @@ pub fn rule_command(s: &str) -> Option<Value> {
 
 /// His rules: (the key each is kept by, when, what then).
 pub(crate) fn rules() -> Vec<(String, When, String)> {
-    crate::kit::list(RULE).into_iter().filter_map(|(key, v, _)| Some((key, When::of(&v["when"])?, v["then"].as_str()?.to_string()))).collect()
+    // ("Every ten minutes until six" ends by itself.)
+    let now = chrono::Local::now().timestamp();
+    let (over, kept): (Vec<_>, Vec<_>) = crate::kit::list(RULE).into_iter().partition(|(_, v, _)| v["until"].as_i64().is_some_and(|until| until + 60 < now));
+    for (key, ..) in over {
+        crate::kit::remove(RULE, &key);
+    }
+    kept.into_iter().filter_map(|(key, v, _)| Some((key, When::of(&v["when"])?, v["then"].as_str()?.to_string()))).collect()
 }
 
 /// The rules' card on the board shows them as they are now.
@@ -1417,6 +1541,9 @@ pub(crate) fn drop_rule(key: &str) {
     crate::kit::remove(RULE, key);
     refresh_rules_card();
 }
+
+/// The rules removed last, as they stood in the store: "undo that" brings them back.
+static GONE: Mutex<Vec<(String, Value)>> = Mutex::new(Vec::new());
 
 /// The rules a removal takes. None: "delete that rule", and there are several.
 pub(crate) fn rules_to_go(args: &Value) -> Option<Vec<(String, When, String)>> {
@@ -1469,14 +1596,22 @@ pub fn rule(args: &Value) -> Result<String, String> {
             };
             let once = args["once"] == true;
             // (One kept for the next time only is no rule for each time yet.)
-            if kept.iter().any(|(key, w, t)| *w == when && *t == then && (once || crate::kit::get(RULE, key).is_none_or(|v| v["once"] != true))) {
+            if kept.iter().any(|(key, w, t)| *w == when && *t == then && crate::kit::get(RULE, key).is_none_or(|v| (once || v["once"] != true) && v["until"] == args["until"])) {
                 return Ok(say("That rule is kept already.", format!("I have that rule already, Sir.{blind}")));
             }
             // The same order once more, with or without its "always": it takes the old one's place.
             if let Some((key, ..)) = kept.iter().find(|(_, w, t)| *w == when && bare(t).0 == bare(&then).0) {
                 crate::kit::remove(RULE, key);
             }
-            crate::kit::put(RULE, &crate::kit::stamp(), &if once { json!({"when": when.to_json(), "then": then, "once": true}) } else { json!({"when": when.to_json(), "then": then}) })?;
+            let until = args["until"].as_i64().and_then(|until| chrono::DateTime::from_timestamp(until, 0)).map(|at| at.with_timezone(&chrono::Local));
+            let mut rule = json!({"when": when.to_json(), "then": then});
+            if once {
+                rule["once"] = true.into();
+            }
+            if let Some(until) = until {
+                rule["until"] = until.timestamp().into();
+            }
+            crate::kit::put(RULE, &crate::kit::stamp(), &rule)?;
             refresh_rules_card();
             tracing::info!("[RULES] Kept: {} → {then}", when.words());
             let (tell, read) = (is_tell_me(&then), is_read_out(&then));
@@ -1485,7 +1620,11 @@ pub fn rule(args: &Value) -> Result<String, String> {
             let will = if tell { "tell you" } else if read { "read it out" } else { his.as_str() };
             let always = if (tell || read) && insists(&then) { ", whatever mode I am in" } else { "" };
             // (Said to Sir it is he who does it.)
-            let whenever = capitalised(&when.words()).replace("Whenever I ", "Whenever you ").replace(" my ", " your ");
+            let words = match when {
+                When::Every(mins) if until.is_some() => crate::reminders::so_often((mins as i64, until), chrono::Local::now()),
+                _ => when.words(),
+            };
+            let whenever = capitalised(&words).replace("Whenever I ", "Whenever you ").replace(" my ", " your ");
             let whenever = if once { whenever.replacen("Whenever ", "When ", 1) } else { whenever };
             Ok(say(format!("Rule kept: {} → {then}", when.words()), format!("Understood, Sir. {whenever}, I'll {will}{always}.{blind}")))
         }
@@ -1497,11 +1636,24 @@ pub fn rule(args: &Value) -> Result<String, String> {
             if gone.is_empty() {
                 return Err("I have no such rule, Sir.".to_string());
             }
+            *lock(&GONE) = gone.iter().filter_map(|(key, ..)| Some((key.clone(), crate::kit::get(RULE, key)?))).collect();
             for (key, _, _) in &gone {
                 crate::kit::remove(RULE, key);
             }
             refresh_rules_card();
-            Ok(say(format!("{} rule(s) removed.", gone.len()), if gone.len() == 1 { "That rule is gone, Sir.".to_string() } else { format!("{} rules are gone, Sir.", gone.len()) }))
+            let told = match gone.as_slice() {
+                [(_, when, then)] => format!("The rule '{then} {}' is gone, Sir.", when.words()),
+                all => format!("{} rules are gone, Sir.", all.len()),
+            };
+            Ok(say(format!("{} rule(s) removed.", gone.len()), told))
+        }
+        "back" => {
+            let gone = std::mem::take(&mut *lock(&GONE));
+            for (key, value) in &gone {
+                crate::kit::put(RULE, key, value)?;
+            }
+            refresh_rules_card();
+            Ok(format!("{} rule(s) kept again.", gone.len()))
         }
         _ => {
             let n = rules().len();
@@ -1669,7 +1821,7 @@ pub fn insist(tools: &crate::tools::ToolContext) -> Result<String, String> {
 /// he does what it says without a word of his own, unless it says to say something (Sir,
 /// 2026-11-22).
 fn without_a_word(when: &When) -> bool {
-    matches!(when, When::Hears(_) | When::Sees(_))
+    matches!(when, When::Hears(_) | When::Sees(_) | When::Every(_))
 }
 
 /// Something happened that rules and protocols of his wait on: of those, the ones whose
@@ -1769,6 +1921,11 @@ pub fn start(tools: crate::tools::ToolContext, stop: tokio_util::sync::Cancellat
             if let Some(before) = last_game.replace(game.clone()).filter(|before| *before != game) {
                 pcs.extend(before.map(|g| ("i".to_string(), PcEvent::Stops(g))));
                 pcs.extend(game.map(|g| ("i".to_string(), PcEvent::Plays(g))));
+            }
+            // (By his third look he is up himself.)
+            let starts = When::Pc("i".into(), PcEvent::Online);
+            if ticks == 3 && waiting.contains(&starts) && just_logged_in() {
+                pcs.push(("i".to_string(), PcEvent::Online));
             }
             if waiting.is_empty() {
                 running = None;
@@ -2081,6 +2238,9 @@ mod tests {
         }
         assert_eq!(hears(Sound::Knock).news(), "Sir, someone is knocking.");
         assert_eq!(When::Pc("max".into(), PcEvent::Online).news(), "Max's PC has come online, Sir.");
+        let starts = When::Pc("i".into(), PcEvent::Online);
+        assert_eq!((starts.news().as_str(), starts.line().as_str(), when_of(&starts.line())), ("The PC is up, Sir.", "The PC starts", Some(starts.clone())));
+        assert!(starts.fires(&[], &[], None, &[("i".into(), PcEvent::Online)]) && !starts.fires(&[], &[], None, &[("max".into(), PcEvent::Online)]) && When::of(&starts.to_json()) == Some(starts));
         assert_eq!(When::Starts("minecraft".into()).news(), "Minecraft has just started, Sir.");
     }
 
@@ -2176,6 +2336,20 @@ mod tests {
             ("Close Spotify when Discord has started", "whenever discord starts", "close spotify"),
             ("Turn on do not disturb, wenn ich Minecraft spiele", "whenever I play minecraft", "turn on do not disturb"),
             ("The next time Discord opens, turn on night light", "whenever discord starts", "turn on night light"),
+            ("When I turn on the PC, open Discord and Steam", "whenever the PC starts", "open discord and steam"),
+            ("When I turn the PC on, play music", "whenever the PC starts", "play music"),
+            ("Open Discord when the PC starts", "whenever the PC starts", "open discord"),
+            ("Open Discord every time I start my computer", "whenever the PC starts", "open discord"),
+            ("When I log in, turn the volume to 30", "whenever the PC starts", "turn the volume to 30"),
+            ("Wenn ich den PC starte, öffne Discord", "whenever the PC starts", "öffne discord"),
+            ("Öffne Discord, wenn ich den PC anmache", "whenever the PC starts", "öffne discord"),
+            ("Immer wenn ich meinen Computer starte, öffne Discord", "whenever the PC starts", "öffne discord"),
+            ("Öffne Discord, wenn der PC hochfährt", "whenever the PC starts", "öffne discord"),
+            ("Open Discord at startup", "whenever the PC starts", "open discord"),
+            ("Play music on every boot", "whenever the PC starts", "play music"),
+            ("Öffne Discord beim Hochfahren des PCs", "whenever the PC starts", "öffne discord"),
+            ("Öffne das Terminal beim Hochfahren", "whenever the PC starts", "öffne das terminal"),
+            ("The next time I turn on the PC, open Discord", "whenever the PC starts", "open discord"),
         ] {
             let rule = tied(said).unwrap_or_else(|| panic!("{said}"));
             let words = When::of(&rule["when"]).map(|when| when.words()).unwrap_or_default();
@@ -2190,9 +2364,60 @@ mod tests {
             "Pause the music when Discord starts a call", "Shut down the PC when I close Discord and Steam", "Shut down the PC when I close Discord at night", "Pause the music when I play guitar", "Mute Discord, wenn ich Gitarre spiele",
             "Google why my PC gets slow when I open Steam", "Take a note that the game crashes when I start a game", "Tell me to sit up straight when I slouch", "Close Steam if Discord is open",
             "Start Steam if Steam is closed", "Falls Discord geschlossen ist, öffne es", "Mute Discord if I'm playing", "Wenn Discord offen ist, schließ es", "I always lock the PC when I leave",
+            "Google how to run a script at startup", "Take a note that the fan is loud at startup", "Open that widget at startup", "Keep the CPU gauge open at startup", "What starts at startup?", "When I start my computer science homework, play lofi", "My PC is slow when it starts", "Open Discord on the next start",
         ] {
             assert!(tied(no).is_none(), "{no}: {:?}", tied(no));
         }
+    }
+
+    #[test]
+    fn an_order_every_so_often_is_a_rule_by_the_clock() {
+        let _g = crate::kit::test_lock();
+        for (said, mins, then) in [
+            ("Take a screenshot every ten minutes", 10, "take a screenshot"),
+            ("Every ten minutes, take a screenshot.", 10, "take a screenshot"),
+            ("Every hour turn on night light", 60, "turn on night light"),
+            ("Pause the music every two hours", 120, "pause the music"),
+            ("Skip the song every two minutes", 2, "skip the song"),
+            ("Minimize everything every hour", 60, "minimize everything"),
+            ("Mach alle zehn Minuten einen Screenshot", 10, "mach einen screenshot"),
+            ("Öffne alle zwei Stunden YouTube", 120, "öffne youtube"),
+        ] {
+            assert_eq!(tied(said), Some(json!({"action": "add", "when": {"kind": "every", "minutes": mins}, "then": then})), "{said}");
+        }
+        let until = tied("Take a screenshot every minute for the next ten minutes").unwrap();
+        // (By the minute.)
+        assert!((530..=610).contains(&(until["until"].as_i64().unwrap() - chrono::Local::now().timestamp())), "{until}");
+        for said in [
+            "Tell me the time every hour", "Tell me to drink water every hour", "Remind me every hour to drink", "I check my mail every ten minutes", "Google why my PC crashes every hour", "Lock the PC every hour", "Set a timer every hour",
+            "Show me the weather every hour", "Play Every Hour", "Stop talking every ten minutes", "Don't forget that I take my medicine every eight hours", "Why do you take a screenshot every ten minutes?",
+        ] {
+            assert_eq!(tied(said).filter(|rule| rule["when"]["kind"] == "every" || rule["action"] == "remove"), None, "{said}");
+        }
+        let none = tied("Stop taking a screenshot every ten minutes").unwrap();
+        assert_eq!(none, json!({"action": "remove", "number": 0}));
+        assert_eq!(rule(&none).unwrap_err(), "I have no such rule, Sir.");
+        // Which of them ends, and what is an order itself. (One of the same with another end takes its place.)
+        for (mins, then) in [(60, "turn on night light"), (10, "skip the song"), (10, "take a screenshot")] {
+            rule(&json!({"action": "add", "when": {"kind": "every", "minutes": mins}, "then": then})).unwrap();
+        }
+        for (said, number) in [("Stop taking a screenshot every ten minutes", 3), ("Stop the screenshots every ten minutes", 3), ("Don't skip the song every ten minutes", 2), ("Mach alle zehn Minuten keinen Screenshot mehr", 3)] {
+            assert_eq!(tied(said), Some(json!({"action": "remove", "number": number})), "{said}");
+        }
+        assert_eq!(tied("Stop the music every hour"), Some(json!({"action": "add", "when": {"kind": "every", "minutes": 60}, "then": "stop the music"})));
+        for said in ["Stop telling me the time every hour", "Stop telling me to drink water every hour", "Stop reminding me every hour to drink water"] {
+            assert_eq!(tied(said), None, "{said}: a reminder ends");
+        }
+        // (A program may hold work that is not saved: none is closed by the clock.)
+        assert_eq!(tied("Quit Discord every hour"), None);
+        let until = chrono::Local::now().timestamp() + 600;
+        assert!(!rule(&json!({"action": "add", "when": {"kind": "every", "minutes": 10}, "then": "take a screenshot", "until": until})).unwrap().contains("already"));
+        assert!(rules().len() == 3 && crate::kit::list(RULE).iter().any(|(_, v, _)| v["until"] == until));
+        rule(&json!({"action": "remove", "all": true})).unwrap();
+        let every = When::Every(10);
+        assert_eq!(when_of("Every 10 minutes"), Some(every.clone()));
+        assert_eq!(When::of(&every.to_json()), Some(every.clone()));
+        assert!(every.fires(&[], &[], Some((9, 20)), &[]) && !every.fires(&[], &[], Some((9, 21)), &[]) && !every.fires(&[], &[], None, &[]));
     }
 
     #[test]
@@ -2300,8 +2525,18 @@ mod tests {
         // ("Delete that rule" with several of them: which one, before whether.)
         let risk = |args: Value| crate::ask_first::risk_line("whenever_rule", &args);
         assert!(rules_to_go(&json!({"about": ""})).is_none() && risk(json!({"action": "remove", "about": ""})).is_none());
-        assert_eq!(risk(json!({"action": "remove", "number": 1})).unwrap(), "That deletes the rule 'open the mixer whenever discord starts', Sir. Shall I delete it?");
+        assert!(risk(json!({"action": "remove", "number": 1})).is_none(), "\"undo that\" brings it back");
         assert!(risk(json!({"action": "remove", "all": true})).unwrap().starts_with("That deletes 3 rules") && risk(json!({"action": "remove", "number": 9})).is_none());
+        // (One that is back stands at the end of the list.)
+        let all = || {
+            let mut all = rules();
+            all.sort_by(|a, b| a.0.cmp(&b.0));
+            all
+        };
+        let stood = all();
+        assert!(rule(&json!({"action": "remove", "number": 1})).unwrap().contains("The rule 'open the mixer whenever discord starts' is gone"));
+        assert!(rules().len() == 2 && rule(&json!({"action": "back"})).is_ok() && all() == stood);
+        assert!(rule(&json!({"action": "back"})).is_ok() && all() == stood, "only once");
         assert!(rule(&json!({"action": "remove", "number": 1})).is_ok());
         assert!(rule(&json!({"action": "remove", "about": "calendar"})).is_ok());
         assert_eq!(rules().len(), 1);

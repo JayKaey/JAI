@@ -286,7 +286,17 @@ pub fn features(pcm: &[f32]) -> Vec<[f32; MELS]> {
 /// How sure the model is of each of its 527 kinds of sound in a clip (16 kHz). Loads the model
 /// on first use; never on the GUI thread.
 pub fn scores(pcm: &[f32]) -> Result<Vec<f32>, String> {
-    let rows = features(&pcm[pcm.len().saturating_sub(LONGEST)..]);
+    // (A microphone behind a noise gate is dead silent beside the sound, and the model then hears no snap at
+    // all: none of eight public ones, and seven with a room's faint hiss under them, Sir, 2026-12-28.)
+    let mut seed = 7u32;
+    let room: Vec<f32> = pcm[pcm.len().saturating_sub(LONGEST)..]
+        .iter()
+        .map(|v| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            v + ((seed >> 16) as f32 / 32_768.0 - 1.0) * 0.0006
+        })
+        .collect();
+    let rows = features(&room);
     if rows.len() < 16 {
         return Err("too short to tell a sound by".to_string());
     }
@@ -420,7 +430,8 @@ fn judge_by(event: AcousticEvent, scores: Option<&[f32]>, prints: &[Print], taug
                 ((surest || clap >= if knows_his_claps { 0.3 } else { 0.2 }) && clap > of(TICK)).then_some(Sound::Claps(count as u8))
             }
         }
-        AcousticEvent::Knock { .. } => (typing <= knock.max(0.1) && !(music > 0.5 && knock < 0.1)).then_some(Sound::Knock),
+        // (57 of 58 "knocks" in five days of his log were breath, music, a pen: the model heard none.)
+        AcousticEvent::Knock { .. } => (knock >= FAINTLY && typing <= knock).then_some(Sound::Knock),
         AcousticEvent::Single | AcousticEvent::Sound if sneezed(p) => Some(Sound::Sneeze),
         AcousticEvent::Single => {
             if snap >= 0.15 && snap > clap {
@@ -469,9 +480,10 @@ const LEAST_TAUGHT: usize = 3;
 /// and at most, whatever his own spread is.
 const REACH_LEAST: f32 = 7.0;
 const REACH_MOST: f32 = 16.0;
-/// How much of a snap or a clap the model must hear where the prints say it is his. (On some 1,080
-/// public recordings, Sir, 2026-12-28: snaps 46 of the 90 the prints knew, of the 27 keys, clicks,
-/// ticks and scissors the prints took for his none.)
+/// How much of a snap or a clap the model must hear where the prints say it is his, and of a knock
+/// where the radar does. (On some 1,560 public recordings, Sir, 2026-12-28: snaps 46 of the 90 the
+/// prints knew, of the 27 keys, clicks, ticks and scissors the prints took for his none; knocks all
+/// 48, of the 156 other sounds the radar took for one 21, most of them taps on wood.)
 const FAINTLY: f32 = 0.1;
 const BANDS: usize = 16;
 const OWN_FILE: &str = "own_sounds.json";
@@ -1069,6 +1081,10 @@ mod tests {
         assert_eq!(judge(knocks, Some(&scores_with(&[(359, 0.5)])), &[]), Some(Sound::Knock));
         assert_eq!(judge(knocks, Some(&scores_with(&[(384, 0.6), (359, 0.1)])), &[]), None, "typing");
         assert_eq!(judge(knocks, Some(&scores_with(&[(137, 0.8)])), &[]), None, "a beat");
+        assert_eq!(judge(knocks, Some(&scores_with(&[(359, 0.12)])), &[]), Some(Sound::Knock), "a faint one");
+        for (what, heard) in [("breath", [(36, 0.23), (359, 0.02)]), ("a pen", [(387, 0.23), (359, 0.05)]), ("nothing it knows", [(500, 0.1), (354, 0.04)])] {
+            assert_eq!(judge(knocks, Some(&scores_with(&heard)), &[]), None, "{what}, two thuds to the radar");
+        }
         assert_eq!(judge(AcousticEvent::Single, Some(&scores_with(&[(62, 0.5)])), &[]), Some(Sound::Snap));
         assert_eq!(judge(AcousticEvent::Single, Some(&scores_with(&[(SHATTER, 0.5)])), &[]), Some(Sound::Glass));
         assert_eq!(judge(AcousticEvent::Single, Some(&scores_with(&[(63, 0.5)])), &[]), None, "a lone clap");

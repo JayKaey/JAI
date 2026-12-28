@@ -322,6 +322,22 @@ impl Tracker {
         days
     }
 
+    /// The programs of the days from `from` to `to`, longest first, and how many of those days count.
+    fn between(&self, from: chrono::NaiveDate, to: chrono::NaiveDate) -> (Vec<(String, u64)>, u64) {
+        let (day, apps) = {
+            let s = self.state();
+            (s.day.clone(), s.apps.clone())
+        };
+        if !day.is_empty() {
+            self.save(&day, &apps);
+        }
+        let (conn, span) = (self.conn(), [from.to_string(), to.to_string()]);
+        let days = conn.query_row("SELECT count(DISTINCT day) FROM screen_time WHERE day BETWEEN ?1 AND ?2", span.clone(), |r| r.get::<_, i64>(0)).unwrap_or(0).max(0) as u64;
+        let Ok(mut stmt) = conn.prepare("SELECT app, SUM(seconds) FROM screen_time WHERE day BETWEEN ?1 AND ?2 GROUP BY app ORDER BY 2 DESC, 1") else { return (Vec::new(), 0) };
+        let apps = stmt.query_map(span, |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0) as u64))).map(|rows| rows.flatten().collect()).unwrap_or_default();
+        (apps, days)
+    }
+
     /// The `screen_time_report` tool.
     pub fn tool(&self, args: &Value) -> Result<String, String> {
         let action = str_arg(args, &["action"]).unwrap_or("today").to_lowercase();
@@ -370,6 +386,30 @@ impl Tracker {
                 let total: u64 = days.iter().map(|d| d.1).sum();
                 Ok(spoken(format!("Screen time, last {} days\n{}", days.len(), lines.join("\n")), format!("{} at the screen over the last {} days, Sir. That is {} a day.", spoken_span(total), days.len(), spoken_span(total / days.len() as u64))))
             }
+            // "How long was I at the PC yesterday?", "which program did I use most this month?", "how long
+            // did I use Discord last week?"
+            "past" => {
+                let (from, to, told) = crate::music_memory::days(str_arg(args, &["when"]).unwrap_or("today"), chrono::Local::now()).ok_or("I keep your screen time by the day, Sir, not by the hour.")?;
+                let (apps, days) = self.between(from, to);
+                let total: u64 = apps.iter().map(|a| a.1).sum();
+                let Some(top) = apps.first() else {
+                    return Ok(spoken(format!("No screen time {told}."), format!("I have nothing on record {told}, Sir.")));
+                };
+                if let Some(name) = str_arg(args, &["app", "name"]).map(str::trim).filter(|n| !n.is_empty()) {
+                    let wanted = crate::apps::normalize(name);
+                    let secs: u64 = apps.iter().filter(|(app, _)| crate::apps::normalize(app).contains(&wanted)).map(|a| a.1).sum();
+                    return Ok(if secs == 0 { spoken(format!("{name}: not used {told}."), format!("Not at all {told}, Sir.")) } else { spoken(format!("{name}, {told}: {}", span(secs)), format!("{} {told}, Sir.", crate::pim::capitalise(&spoken_span(secs)))) });
+                }
+                let lines: Vec<String> = apps.iter().take(10).map(|(app, secs)| format!("{}  {}  {app}", bar(*secs as f64 / total as f64, 20), span(*secs))).collect();
+                let line = if args["most"] == true {
+                    let second = apps.get(1).map_or(String::new(), |(app, secs)| format!(" {app} comes second, with {}.", spoken_span(*secs)));
+                    format!("{}, Sir: {} {told}.{second}", top.0, spoken_span(top.1))
+                } else {
+                    let a_day = if days > 1 { format!(" That is {} a day.", spoken_span(total / days)) } else { String::new() };
+                    format!("{} at the screen {told}, Sir, most of it in {}: {}.{a_day}", crate::pim::capitalise(&spoken_span(total)), top.0, spoken_span(top.1))
+                };
+                Ok(spoken(format!("Screen time {told}: {}\n{}", span(total), lines.join("\n")), line))
+            }
             "break" | "stretch" | "session" => {
                 let (_, stretch) = self.today();
                 let left = BREAK_AFTER_SECS.saturating_sub(stretch);
@@ -400,8 +440,9 @@ pub fn tool_definition() -> Value {
         "name": "screen_time_report",
         "description": "Screen time, the break coach and limits on programs. action today (programs used today and for how long), week (the last seven days), break (how long Sir has been at the screen without a break), coach_on / coach_off (the quiet card after fifty minutes), remind (break reminders said aloud), limit (tell Sir after so long a day in app: secs), limits (the limits he set), unlimit (remove the limit on app).",
         "parameters": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["today", "week", "break", "coach_on", "coach_off", "remind", "limit", "limits", "unlimit"]},
-            "app": {"type": "string", "description": "limit / unlimit: the program or site, e.g. Fortnite, YouTube"},
+            "action": {"type": "string", "enum": ["today", "week", "past", "break", "coach_on", "coach_off", "remind", "limit", "limits", "unlimit"]},
+            "when": {"type": "string", "description": "past: yesterday, last week, this month, Monday"},
+            "app": {"type": "string", "description": "limit / unlimit / past: the program or site, e.g. Fortnite, YouTube"},
             "secs": {"type": "integer", "description": "limit: how long a day, in seconds"}
         }, "required": []}
     }})
@@ -493,7 +534,7 @@ mod tests {
 
     fn only_the_order_sets_it() -> bool {
         ["remind", "coach_on", "coach_off", "limit", "unlimit"].iter().all(|action| !crate::tools::only_looks("screen_time_report", &json!({"action": action})))
-            && ["today", "week", "break", "limits"].iter().all(|action| crate::tools::only_looks("screen_time_report", &json!({"action": action})))
+            && ["today", "week", "past", "break", "limits"].iter().all(|action| crate::tools::only_looks("screen_time_report", &json!({"action": action})))
     }
 
     #[test]
@@ -517,6 +558,21 @@ mod tests {
         assert!(t.tool(&json!({"action": "unlimit", "app": "fortnite"})).unwrap().contains("The fortnite limit is gone"));
         assert!(t.tool(&json!({"action": "unlimit", "app": "Fortnite"})).is_err(), "it is gone");
         assert!(t.tool(&json!({"action": "limit", "app": "Steam", "secs": 5})).is_err(), "a limit is a minute at least");
+    }
+
+    #[test]
+    fn days_that_are_over_are_told_as_well() {
+        let tracker = Tracker::in_memory();
+        let day = |back: i64| (chrono::Local::now() - chrono::Duration::hours(5)).date_naive() - chrono::Duration::days(back);
+        tracker.save(&day(1).to_string(), &HashMap::from([("Firefox".to_string(), 7200), ("Discord".to_string(), 1800)]));
+        tracker.save(&day(2).to_string(), &HashMap::from([("Discord".to_string(), 9000)]));
+        assert_eq!(tracker.between(day(2), day(1)), (vec![("Discord".to_string(), 10_800), ("Firefox".to_string(), 7200)], 2));
+        let told = |args: Value| tracker.tool(&args).unwrap_or_else(|e| e);
+        assert!(told(json!({"action": "past", "when": "yesterday"})).ends_with("at the screen yesterday, Sir, most of it in Firefox: 2 hours."), "{}", told(json!({"action": "past", "when": "yesterday"})));
+        assert!(told(json!({"action": "past", "when": "yesterday", "app": "discord"})).ends_with("30 minutes yesterday, Sir."), "{}", told(json!({"action": "past", "when": "yesterday", "app": "discord"})));
+        assert!(told(json!({"action": "past", "when": "yesterday", "most": true})).contains("Firefox, Sir: 2 hours yesterday. Discord comes second"));
+        assert!(told(json!({"action": "past", "when": "yesterday evening"})).contains("by the day"));
+        assert!(told(json!({"action": "past", "when": "today"})).contains("nothing on record"));
     }
 
     #[test]

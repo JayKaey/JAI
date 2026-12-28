@@ -76,6 +76,8 @@ enum Kind {
     Over { app: String, title: String },
     /// The game he is in.
     Played,
+    /// The call he is in.
+    Call,
     /// What his 3D printer prints.
     Print,
 }
@@ -342,6 +344,7 @@ fn describe(w: &Watch) -> String {
         Kind::Online { .. } => format!("{} to come back up", w.label),
         Kind::Over { .. } => format!("{} to end", w.label),
         Kind::Played => "your game to end".into(),
+        Kind::Call => "your call to end".into(),
         Kind::Print => "your print to finish".into(),
     }
 }
@@ -404,6 +407,7 @@ async fn check() -> Vec<String> {
                 when(left.is_some(), format!("{} is over, Sir.", capitalised(&w.label)))
             }
             Kind::Played => when(kit_games::playing().is_none(), "Your game is over, Sir.".into()),
+            Kind::Call => when(!crate::call_mode::in_call(), "Your call is over, Sir.".into()),
             Kind::Print => {
                 tried(Some(Instant::now()));
                 match tokio::task::spawn_blocking(printer_link::look).await {
@@ -500,6 +504,14 @@ static OVER: LazyLock<Regex> = LazyLock::new(|| {
 static PLAYED: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:when|once|after|if|as soon as) (?:i am |im |ive |i have |i )(?:done|finished|finish|through|stop|stopped|quit)(?: with)?(?: (?:playing|gaming|the game|this game|my game))(?: .{2,30})?$|^(?:when|once|after|if|as soon as) i (?:close|closed|quit|leave|exit) (?:the|this|my) game$|^(?:when|once|after|if|as soon as) (?:the|this|my) game (?:is (?:over|done|finished|closed)|ends|closes|has (?:ended|closed|finished))$|^after (?:(?:the|this|my) game|gaming|playing)$|^(?:wenn|sobald|nachdem|falls) ich (?:fertig gespielt habe|fertig gezockt habe|mit (?:dem )?(?:spielen|zocken|spiel) fertig bin|aufhöre zu (?:spielen|zocken)|(?:das|mein) spiel (?:schließe|beende|zumache))$|^(?:wenn|sobald|nachdem|falls) (?:das|mein|dieses) spiel (?:(?:vorbei|zu ende|aus|zu|fertig|beendet|geschlossen)(?: ist)?|endet)$|^nach (?:dem|diesem|meinem) (?:spiel|spielen|zocken)$")
 });
+/// "The call is over", "I hang up", "nach dem Telefonat".
+static CALL_OVER: LazyLock<Regex> = LazyLock::new(|| {
+    const EN: &str = "(?:(?:phone |discord |video |voice |zoom |teams )?(?:call|chat|meeting|conference)|phone conversation)";
+    const DE: &str = "(?:anruf|telefonat|gespräch|telefongespräch|call|meeting|videoanruf|konferenz)";
+    re(&format!(
+        r"^(?:when|once|after|if|as soon as) (?:the|my|this|that|our) {EN} (?:is (?:over|done|finished|through)|has (?:ended|finished)|ends|finishes)$|^(?:when|once|after|if|as soon as) (?:im|i am|i|ive|i have) (?:done with (?:the|my|this) {EN}|off the (?:phone|call)|(?:hang|hung) up|(?:leave|left) (?:the|my|this) {EN}|(?:done|finished) (?:talking|calling)|(?:get|got) off the (?:phone|call))$|^after (?:the|my|this|that) {EN}$|^(?:wenn|sobald|nachdem|falls) (?:der|die|das|mein|dieser|dieses|unser) {DE} (?:vorbei|zu ende|beendet|fertig) ist$|^(?:wenn|sobald|nachdem|falls) ich (?:auflege|aufgelegt habe|fertig telefoniert habe)$|^nach (?:dem|diesem|meinem|der|dieser) {DE}$"
+    ))
+});
 /// "Elden Ring is downloaded", "Hades has finished installing", "Hades heruntergeladen ist".
 static NAMED_DOWNLOAD: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:when|once|after|if|as soon as) (?P<en>.{2,50}?) (?:is |has |has been |is done |is finished |has finished |finishes )(?:downloaded|installed|downloading|installing)$|^(?:when|once|after|if|as soon as) (?:the )?(?P<en2>.{2,50}?) download (?:is |has )?(?:done|finished|over|complete|completed|finishes)$|^(?:wenn|sobald|nachdem|falls) (?P<de>.{2,50}?) (?:fertig )?(?:heruntergeladen|runtergeladen|gedownloadet|geladen|installiert)(?: ist| hat| wurde)?$")
@@ -533,6 +545,9 @@ pub fn happening(words: &str) -> Option<Value> {
     }
     if PLAYED.is_match(words) {
         return Some(json!({"watch": "played"}));
+    }
+    if CALL_OVER.is_match(words) {
+        return Some(json!({"watch": "call"}));
     }
     if let Some(c) = TIMER.captures(words) {
         let name = ["en", "en2", "de", "de2"].iter().find_map(|n| c.name(n)).map_or("", |m| m.as_str());
@@ -663,6 +678,8 @@ pub async fn look(watch: &str, target: &str) -> Result<Wait, Nothing> {
             Some(_) => wait(Kind::Played, "your game", "when you are done playing".into(), None),
             None => no("No game is running".into()),
         },
+        "call" if crate::call_mode::in_call() => wait(Kind::Call, "your call", "when your call is over".into(), None),
+        "call" => no("I see no call going on".into()),
         "print" => match tokio::task::spawn_blocking(printer_link::prints).await {
             Ok(Err(line)) => no(line.split(" Shall I").next().unwrap_or_default().replace(", Sir", "").trim_end_matches('.').to_string()),
             _ => wait(Kind::Print, "your print", "when your print is done".into(), None),
@@ -685,9 +702,9 @@ pub fn is_tool(name: &str) -> bool {
 pub fn definitions() -> Vec<Value> {
     vec![json!({"type": "function", "function": {
         "name": TOOL,
-        "description": "Keeps an eye on something and tells Sir once it happens. download: the download in his browser or in Steam finishes (`target`: one Steam game). closes: the application `target` exits (a render, an export, a game's update). work: the build or installation that runs is done. starts: `target` starts. online: the website `target` answers again. over: the song or film that plays ends. played: his game ends. list: what is being watched. cancel: stop watching (`target`, or everything).",
+        "description": "Keeps an eye on something and tells Sir once it happens. download: the download in his browser or in Steam finishes (`target`: one Steam game). closes: the application `target` exits (a render, an export, a game's update). work: the build or installation that runs is done. starts: `target` starts. online: the website `target` answers again. over: the song or film that plays ends. played: his game ends. call: the call he is in ends. list: what is being watched. cancel: stop watching (`target`, or everything).",
         "parameters": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["download", "closes", "work", "starts", "online", "over", "played", "print", "list", "cancel"]},
+            "action": {"type": "string", "enum": ["download", "closes", "work", "starts", "online", "over", "played", "call", "print", "list", "cancel"]},
             "target": {"type": "string", "description": "the application, website or game"}
         }, "required": ["action"]}
     }})]
@@ -739,7 +756,7 @@ pub async fn run(args: &Value) -> Result<String, String> {
     match action {
         "closes" | "starts" if target.is_empty() => Ok(spoken("Which application?", "Which application, Sir?")),
         "online" if target.is_empty() => Ok(spoken("Which website?", "Which website, Sir?")),
-        "download" | "closes" | "work" | "starts" | "online" | "over" | "played" | "print" => match look(action, &target).await {
+        "download" | "closes" | "work" | "starts" | "online" | "over" | "played" | "call" | "print" => match look(action, &target).await {
             Err(Nothing::Already(line) | Nothing::No(line)) => Ok(spoken(&line, format!("{line}, Sir."))),
             Ok(found) => {
                 let told = found.told.clone();
@@ -836,6 +853,12 @@ mod tests {
             ("when the game is over", "played", ""),
             ("wenn ich fertig gespielt habe", "played", ""),
             ("nach dem zocken", "played", ""),
+            ("when the call is over", "call", ""),
+            ("when my discord call has ended", "call", ""),
+            ("after the meeting", "call", ""),
+            ("when i hang up", "call", ""),
+            ("wenn das telefonat vorbei ist", "call", ""),
+            ("nach dem anruf", "call", ""),
             ("when github is back up", "online", "github"),
             ("sobald youtube wieder online ist", "online", "youtube"),
             ("when the timer is done", "timer", ""),

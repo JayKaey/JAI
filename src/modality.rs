@@ -227,7 +227,7 @@ static ALERTS_ONLY: LazyLock<Regex> = LazyLock::new(|| {
     re(r"(?:\b(?:only|just)\s+(?:speak|talk|answer|reply|respond)|\b(?:speak|talk|answer|reply|respond)(?:\s+\w+){0,3}?\s+(?:only|just))\s+(?:up\s+|to me\s+)?(?:out loud\s+|aloud\s+)?(?:if|when|for|on|with)\s+(?:it\s*is\s+|its\s+|it s\s+|there\s+is\s+|there s\s+|theres\s+)?(?:an?\s+)?(?:alerts?|urgent|emergenc|important|warnings?|critical)|\bnur\s+(?:noch\s+)?(?:bei|für|fuer)\s+(?:alarm|warnung|notf|wichtig|dringend)|\b(?:sprich|rede|antworte)\s+nur\s+(?:laut\s+)?(?:bei|wenn es)\s+(?:alarm|warnung|notf|wichtig|dringend)")
 });
 static QUIET_NIGHT: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"\b(?:be\s+)?(?:quiet|silent)\s+(?:at|during the|in the)\s+night\b|\bnachts\s+(?:leise|still|ruhig|stumm)|\bquiet at night\b")
+    re(r"\b(?:be\s+)?(?:quiet|silent)\s+(?:at|during the|in the)\s+night\b|\b(?:nachts|in der nacht)\s+(?:leise|still|ruhig|stumm)|\bquiet at night\b|\b(?:don ?t|do not|never)\s+(?:talk|speak)\s+(?:at|during the|in the)\s+night\b")
 });
 static QUIET_FULLSCREEN: LazyLock<Regex> = LazyLock::new(|| {
     re(r"(?:\bmute (?:yourself|your voice)|(?:^(?:(?:jai|please|from now on|just|also|and|then|ok|okay|hey) )*|\b(?:you|please|jai|you to) )(?:(?:be|stay|keep|remain) (?:quiet|silent|mute|muted)|(?:don ?t|do not|stop) (?:talk|speak)(?:ing)?)|^(?:(?:please|jai) )*(?:mute|quiet|silent) (?:when|while|whenever|during|if|in))\b.*\b(?:full ?screen|gaming|playing|games?|watching)\b|^(?:(?:please|jai|from now on|and|ok|okay|hey) )*(?:when|while|whenever|if)\b.*\b(?:full ?screen|gaming|playing|games?|watching)\b.*\b(?:(?:be|stay|keep|remain) (?:quiet|silent|mute|muted)|mute (?:yourself|your voice)|(?:don ?t|do not) (?:talk|speak))$|\b(?:sei|bleib|bleibe|dich)(?: bitte)? (?:leise|still|stumm|ruhig)\b.*\b(?:vollbild|spiele|zocke|zocken)\b")
@@ -513,7 +513,9 @@ mod tests {
         assert_eq!(p("Always answer out loud, even when I type"), Some(AlwaysSpeak));
         assert_eq!(p("Antworte immer laut"), Some(AlwaysSpeak));
         assert_eq!(p("Only speak out loud if it's an alert or urgent"), Some(CustomCondition("only_on_alerts".into())));
-        assert_eq!(p("Be quiet at night"), Some(CustomCondition("quiet_at_night".into())));
+        for said in ["Be quiet at night", "Don't talk at night", "Sei nachts leise", "Sei in der Nacht leise"] {
+            assert_eq!(p(said), Some(CustomCondition("quiet_at_night".into())), "{said}");
+        }
         assert_eq!(p("Mute yourself when I'm gaming in fullscreen"), Some(CustomCondition("mute_when_fullscreen_app_active".into())));
         for said in ["Please be quiet while I'm watching a film", "mute when I'm playing", "I want you to stay silent when I'm in a game", "Sei leise wenn ich zocke", "From now on, be quiet while I'm gaming", "Okay, just stay silent while I'm watching a film"] {
             assert_eq!(p(said), Some(CustomCondition("mute_when_fullscreen_app_active".into())), "{said}");

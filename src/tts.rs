@@ -1441,16 +1441,17 @@ pub fn wake_speaker() {
 /// every program's stream so, and Discord 1.0.176 reads on for ever once the one stream left
 /// playing is one it had begun to record late: when Sir paused his music, that was the silence of
 /// J.A.I.'s, never paused, and 16 GB and thirteen seconds later Discord crashed (2026-12-22 and
-/// -23). So as long as he is recorded he plays only while there is something to hear.
+/// -23). So as long as he is recorded he plays only while there is something to hear. (Not in the first
+/// ten seconds: his may be the one stream in step, whose pause sets Discord off. By then the silent one
+/// beside the share is: `share_guard`.)
 static RECORDED: AtomicBool = AtomicBool::new(false);
 
 #[cfg(target_os = "linux")]
 pub fn recorded(on: bool) {
-    if RECORDED.swap(on, Ordering::AcqRel) != on {
+    if RECORDED.load(Ordering::Acquire) != on {
         info!("[TTS] {}", if on { "A screen share records his voice: he pauses his sound whenever he is silent" } else { "No screen share records his voice any more" });
-        if !on {
-            wake_speaker();
-        }
+        wake_speaker();
+        RECORDED.store(on, Ordering::Release);
     }
 }
 
@@ -1602,12 +1603,12 @@ impl Output {
         !self.switch.swap(false, Ordering::AcqRel)
     }
 
-    /// `frames` were played, silent or not: a second of silence and, while he is recorded, the
+    /// `frames` were played, silent or not: ten seconds of silence and, while he is recorded, the
     /// stream goes to rest.
     fn played(&self, frames: usize, silent: bool, rate: u32) {
         let quiet = if silent { self.quiet.load(Ordering::Acquire).saturating_add(frames as u32) } else { 0 };
         self.quiet.store(quiet, Ordering::Release);
-        if quiet >= rate && RECORDED.load(Ordering::Acquire) {
+        if quiet >= 10 * rate && RECORDED.load(Ordering::Acquire) {
             self.resting.store(true, Ordering::Release);
             self.unpark();
         }
@@ -2102,11 +2103,14 @@ mod reopen_tests {
         let next = || heard.recv_timeout(Duration::from_secs(3)).unwrap();
         let nothing = |why: &str| assert!(heard.recv_timeout(Duration::from_millis(60)).is_err(), "{why}");
         assert!(next());
-        out.played(96_000, true, 48_000);
+        out.played(960_000, true, 48_000);
         nothing("nobody records him: his silence plays on");
+        out.wake();
         RECORDED.store(true, Ordering::Release);
+        out.played(479_520, true, 48_000);
+        nothing("silent for long when the share began: the guard is given its time");
         out.played(480, true, 48_000);
-        assert!(!next(), "silent for long when the share began: he rests at once");
+        assert!(!next(), "ten seconds of the share in silence");
         out.flush.store(true, Ordering::Release);
         assert_eq!(out.push(&[0.5; 480]), 480);
         assert!(next(), "his next word wakes it");
@@ -2114,7 +2118,7 @@ mod reopen_tests {
         out.played(480, false, 48_000);
         out.played(24_000, true, 48_000);
         nothing("half a second between two sentences is no rest");
-        out.played(24_000, true, 48_000);
+        out.played(456_000, true, 48_000);
         nothing("a word queued just as it goes to rest is played");
         consumer.skip(480);
         out.played(48_000, true, 48_000);

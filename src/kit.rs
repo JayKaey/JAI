@@ -82,6 +82,7 @@ pub const TOOLS: &[&str] = &[
     crate::processor_share::TOOL,
     crate::larger_mind::TOOL,
     crate::screen_recorder::TOOL,
+    crate::music_memory::TOOL,
     crate::printer_link::TOOL,
     crate::target_practice::TOOL,
     crate::light_pen::TOOL,
@@ -230,6 +231,7 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::processor_share::command(s).map(|a| (crate::processor_share::TOOL, a)))
         .or_else(|| crate::larger_mind::command(s).map(|a| (crate::larger_mind::TOOL, a)))
         .or_else(|| crate::screen_recorder::command(s).map(|a| (crate::screen_recorder::TOOL, a)))
+        .or_else(|| crate::music_memory::command(s).map(|a| (crate::music_memory::TOOL, a)))
         // ("Is <any switch of his> on?")
         .or_else(|| crate::states::command(s).map(|a| (crate::states::TOOL, a)))
         // ("Tell me a joke", "a riddle", and the answer to it.)
@@ -334,6 +336,7 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::processor_share::TOOL => crate::processor_share::run(ctx, args).await,
         crate::larger_mind::TOOL => crate::larger_mind::run(ctx, args).await,
         crate::screen_recorder::TOOL => crate::screen_recorder::run(ctx, args).await,
+        crate::music_memory::TOOL => crate::music_memory::run(ctx, args).await,
         crate::printer_link::TOOL => crate::printer_link::run(ctx, args).await,
         other => Err(format!("The kit has no tool called '{other}'.")),
     }
@@ -359,6 +362,7 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == crate::larger_mind::TOOL && matches!(args["use"].as_str(), Some("status" | "better")))
             || (name == crate::voice_memos::TOOL && matches!(action, "count" | "words"))
             || (name == crate::screen_recorder::TOOL && (matches!(action, "folder" | "pause") || action == "trash" && args["confirmed"] != true))
+            || (name == crate::music_memory::TOOL && (matches!(action, "last" | "count" | "top" | "heard" | "time" | "never_list" | "have") || action == "forget" && args["confirmed"] != true))
             // ("What is SOS in Morse?", "what does dot dot dot mean?" are answered in beeps and words.)
             || (name == crate::tones::TOOL && matches!(action, "morse" | "decode"))
             || (name == crate::journal::TOOL && matches!(action, "day" | "week"))
@@ -401,7 +405,7 @@ pub fn stays_inside(name: &str, args: &Value) -> bool {
         || (name == crate::read_later::TOOL && matches!(action, "save" | "remove" | "clear"))
         || (name == "accounts" && action == "close")
         || name == "admin"
-        || (name == "school_day" && matches!(action, "teach_pack" | "homework_done" | "homework_open" | "homework_add" | "homework_drop" | "homework_back")) || (matches!(name, "type_snippet" | "whenever_rule" | "desk_layout") && matches!(action, "save" | "add" | "delete" | "remove" | "insist"))
+        || (name == "school_day" && matches!(action, "teach_pack" | "homework_done" | "homework_open" | "homework_add" | "homework_drop" | "homework_back")) || (matches!(name, "type_snippet" | "whenever_rule" | "desk_layout") && matches!(action, "save" | "add" | "delete" | "remove" | "back" | "insist"))
 }
 
 /// Tools that press keys or type in the app in front, or answer aloud about who is in the

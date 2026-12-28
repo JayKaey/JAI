@@ -312,6 +312,40 @@ fn verbatim(tool: &'static str, args: Value) -> Option<Route> {
     Some(Route { tool, args, mode: Mode::Verbatim })
 }
 
+/// "How long was I on the PC yesterday?", "which program did I use most this week?", "how long did I
+/// use Discord on Monday?", "wie lange war ich gestern am PC?": days that are over, too.
+fn screen_past(s: &str) -> Option<Value> {
+    static AT: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:how (?:long|much)(?: time)? (?:was i|have i been|did i (?:spend|sit|work))(?: sitting| working)? (?:at|on|in front of) (?:the|my) (?:screen|pc|computer|desk)|(?:show me |show |whats |what's |what is |what was )?(?:my )?screen ?time|(?:meine )?bildschirmzeit|(?:what|which (?:programs?|apps?)) (?:did|have) i (?:use|used)(?P<most>(?: the)? most)?)$")
+    });
+    static GERMAN: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^wie (?:lange|viel) (?:war|saß|habe) ich (?P<when>.+?) (?:am|vor dem) (?:pc|rechner|computer|bildschirm)(?: (?:gesessen|verbracht))?$|^welches programm habe ich (?P<when2>.+?) am (?:meisten|längsten) (?:benutzt|verwendet)$|^wie lange habe ich (?P<when3>(?:gestern|vorgestern|heute|(?:diese|letzte|diesen|letzten|am) \S+)) (?P<app>.+?) (?:benutzt|verwendet|offen gehabt)$")
+    });
+    static WITH: LazyLock<Regex> = LazyLock::new(|| re(r"^how (?:long|much)(?: time)? (?:(?:did|have) i (?:use[d]?|spen[dt](?: (?:on|in|with))?|been (?:on|in|using))|was i (?:on|in|using)) (?P<app>.+)$"));
+    if let Some(c) = GERMAN.captures(s) {
+        let when = c.name("when").or(c.name("when2")).or(c.name("when3"))?.as_str();
+        let mut args = json!({ "action": "past", "when": when });
+        if c.name("when2").is_some() {
+            args["most"] = true.into();
+        }
+        if let Some(app) = c.name("app") {
+            args["app"] = app.as_str().into();
+        }
+        return Some(args);
+    }
+    let (rest, when) = crate::music_memory::with_time(s).unwrap_or_else(|| (s.to_string(), "today".to_string()));
+    if let Some(c) = AT.captures(&rest) {
+        let mut args = json!({ "action": "past", "when": when });
+        if c.name("most").is_some() {
+            args["most"] = true.into();
+        }
+        return Some(args);
+    }
+    // (Only of a program: "how long did I spend on my homework" is another question.)
+    let app = WITH.captures(&rest)?["app"].to_string();
+    (crate::apps::find_spec(&app).is_some() || crate::appindex::is_known(&app)).then(|| json!({ "action": "past", "when": when, "app": app }))
+}
+
 /// The sentence without the wake word, courtesies and closing punctuation, lower case.
 fn core(text: &str) -> String {
     let lower = text.trim().to_lowercase();
@@ -337,7 +371,7 @@ static SHORTCUT_SHEET: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:show me|show|
 static SHORTCUT_FIND: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:what is|what's|whats|which is|tell me|was ist|wie ist|wie lautet)?\s*(?:the\s+|a\s+|der\s+|die\s+|das\s+)?(?:keyboard\s+)?(?:shortcut|hotkey|key combination|tastenkürzel|tastenkombination)\s+(?:for|to|für|zum|zu)\s+(.+?)(?:\s+(?:in|on)\s+(.+))?$"));
 static SCREEN_STRETCH: LazyLock<Regex> = LazyLock::new(|| re(r"^how long (?:have i been|am i) (?:sitting )?(?:at|on|in front of) (?:the|my|this) (?:screen|pc|computer|desk)(?: (?:today|now|already))?$|^how long (?:since|without) (?:my last|a) break$|^wie lange (?:sitze|bin) ich (?:schon |jetzt )*(?:am|vor dem) (?:bildschirm|pc|computer|rechner)$|^wann war meine letzte pause$"));
 static SCREEN_TODAY: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:what|which programs|which apps) (?:did|have) i (?:use|used|been using) today$|^(?:show me |show |whats |what's |what is )?(?:my )?screen ?time(?: today| for today)?$|^(?:meine )?bildschirmzeit(?: heute)?$|^was habe ich heute (?:benutzt|verwendet|gemacht am pc)$"));
-static SCREEN_WEEK: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:show me |show |whats |what's |what is )?(?:my )?screen ?time (?:this|for the|of the|last) week$|^(?:meine )?bildschirmzeit (?:diese|der|letzte) woche$"));
+static SCREEN_WEEK: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:show me |show |whats |what's |what is )?(?:my )?screen ?time (?:this|for the|of the) week$|^(?:meine )?bildschirmzeit (?:diese|der) woche$"));
 static COACH: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:turn|switch|schalte?)?\s*(on|off|an|aus|ein)?\s*(?:the\s+|den\s+)?(?:break|pausen)[ -]?coach(?:\s+(on|off|an|aus|ein))?$"));
 /// "Remind me to take breaks" (said aloud from then on), "stop the break reminders".
 static BREAKS_ON: LazyLock<Regex> = LazyLock::new(|| re(r"^remind me to (?:take|have) (?:regular |more |some )?(?:breaks|brakes)$|^(?:turn|switch) on (?:the )?(?:break|brake) reminders$|^(?:start|enable) (?:the )?(?:break|brake) reminders$|^(?:break|brake) reminders on$|^erinnere? mich (?:regelmäßig )?an (?:die )?pausen$|^erinnere? mich(?:,)? pausen zu machen$|^(?:schalte? |mach )?(?:die )?pausenerinnerung(?:en)? an$"));
@@ -520,6 +554,9 @@ pub fn route_text(text: &str) -> Option<Route> {
     if SCREEN_TODAY.is_match(&s) {
         return verbatim("screen_time_report", json!({ "action": "today" }));
     }
+    if let Some(args) = screen_past(&s) {
+        return verbatim("screen_time_report", args);
+    }
     if let Some(c) = COACH.captures(&s) {
         if let Some(word) = c.get(1).or(c.get(2)) {
             let on = matches!(word.as_str(), "on" | "an" | "ein");
@@ -647,6 +684,15 @@ mod tests {
         expect("what's the shortcut to mute the microphone in discord", "show_app_shortcuts", json!({"query": "mute the microphone", "app": "discord"}));
         expect("How long have I been at the screen?", "screen_time_report", json!({"action": "break"}));
         expect("What did I use today?", "screen_time_report", json!({"action": "today"}));
+        expect("How long was I on the PC yesterday?", "screen_time_report", json!({"action": "past", "when": "yesterday"}));
+        expect("Screen time last week", "screen_time_report", json!({"action": "past", "when": "last week"}));
+        expect("Which program did I use most this week?", "screen_time_report", json!({"action": "past", "when": "this week", "most": true}));
+        expect("How long did I use Discord on Monday?", "screen_time_report", json!({"action": "past", "when": "monday", "app": "discord"}));
+        expect("Wie lange war ich gestern am PC?", "screen_time_report", json!({"action": "past", "when": "gestern"}));
+        expect("Wie lange habe ich letzte Woche Discord benutzt?", "screen_time_report", json!({"action": "past", "when": "letzte woche", "app": "discord"}));
+        for other in ["How long did I spend on my homework yesterday?", "How long was I in the shower yesterday?", "What did I eat yesterday?"] {
+            assert!(screen_past(&core(other)).is_none(), "{other}");
+        }
         expect("screen time this week", "screen_time_report", json!({"action": "week"}));
         expect("turn off the break coach", "screen_time_report", json!({"action": "coach_off"}));
         expect("break coach on", "screen_time_report", json!({"action": "coach_on"}));

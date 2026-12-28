@@ -310,7 +310,7 @@ impl SttEngine {
         let gpu = model_candidates(&prefer_multilingual(&cfg.whisper_gpu_model_path), &cpu[0]);
         // (Measured on the card with its buffers: turbo q5 1304 MB from 547 MB on disk, small 864 MB from 252.)
         let gpu_need_mb = gpu.iter().find_map(|p| std::fs::metadata(p).ok()).map_or(0, |m| m.len() / 1_048_576) * 2 + 400;
-        let mut models = Models { cpu, gpu, flash_attn: cfg.whisper_flash_attn, gpu_allowed: cfg.whisper_gpu, gpu_need_mb, name: Arc::clone(&model), coming: None };
+        let mut models = Models { cpu, gpu, flash_attn: cfg.whisper_flash_attn, gpu_allowed: cfg.whisper_gpu, gpu_need_mb, name: Arc::clone(&model), coming: None, talk: false };
         // (A scripted session may run beside Sir's game: it never takes the cores from it.)
         let boost = cfg.whisper_priority_boost && !crate::platform::in_test_session();
         let ready_w = Arc::clone(&ready);
@@ -335,6 +335,7 @@ impl SttEngine {
             // buffer) and the next clip or wake-up re-creates it.
             let mut engine = Some(first);
             let mut last_job = Instant::now();
+            let mut talk_since = last_job;
             let mut epoch = crate::vram_guard::flush_epoch();
             let mut retry_at: Option<Instant> = None;
             let (all_threads, mut calm) = (settings.threads, false);
@@ -351,6 +352,9 @@ impl SttEngine {
             loop {
                 match rx.recv_timeout(Duration::from_millis(250)) {
                     Ok(job) => {
+                        if last_job.elapsed() >= TALK {
+                            talk_since = Instant::now();
+                        }
                         // In a call (a screen shared in Discord) his decodes give way: normal
                         // priority, four threads at most (Sir, 2026-12-10: "really laggy").
                         if crate::call_mode::in_call() != calm {
@@ -402,8 +406,9 @@ impl SttEngine {
                         last_job = Instant::now();
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => {
+                        models.talk = crate::vram_guard::rests_alone() && goes_on(talk_since, last_job, Instant::now());
                         card_arrives(&mut models, &mut engine, &mut settings);
-                        let action = crate::vram_guard::worker_action(engine.is_some(), &mut epoch, last_job, retry_at);
+                        let action = if models.talk && engine.is_some() { crate::vram_guard::WorkerAction::Keep } else { crate::vram_guard::worker_action(engine.is_some(), &mut epoch, last_job, retry_at) };
                         let changed = crate::vram_guard::apply_worker_action(&mut engine, action, || models.load(&mut settings));
                         match action {
                             crate::vram_guard::WorkerAction::Unload if changed => info!("[STT] Whisper unloaded (zero-VRAM standby)."),
@@ -601,13 +606,24 @@ struct Models {
     name: Arc<std::sync::Mutex<String>>,
     /// The engine loading onto the card in the background, with its settings (`arrived`).
     coming: Option<mpsc::Receiver<Option<(WhisperEngine, Settings)>>>,
+    /// Talk goes on near him while he is in a standby of his own: he hears it on the card.
+    talk: bool,
+}
+
+/// Talk lasts once it has gone on for so long, and is over after a pause of that length.
+const TALK: Duration = Duration::from_secs(90);
+
+/// Whether talk that began at `since` and was last heard at `last` goes on. (In a standby the
+/// processor would hear every sentence of it: eight threads for seconds, where the card takes 0.2 s.)
+fn goes_on(since: Instant, last: Instant, now: Instant) -> bool {
+    now.duration_since(last) < TALK && now.duration_since(since) > TALK
 }
 
 impl Models {
     /// `on_gpu`: where it runs now. Onto the card only with room for itself; never off it for
     /// room (it would see-saw). In standby the card is given back.
     fn wants_gpu(&self, on_gpu: bool) -> bool {
-        self.gpu_allowed && !crate::vram_guard::is_dormant() && card().is_some_and(|(_, free)| on_gpu || free >= self.gpu_need_mb)
+        self.gpu_allowed && (self.talk || !crate::vram_guard::is_dormant()) && card().is_some_and(|(_, free)| on_gpu || free >= self.gpu_need_mb)
     }
 
     /// The engine to hear with at once: the CPU's, ready in about a second as before (the card's
@@ -1990,9 +2006,19 @@ mod tests {
     }
 
     #[test]
+    fn talk_goes_on_after_a_while_and_ends_with_a_pause() {
+        let begun = Instant::now();
+        let at = |secs| begun + Duration::from_secs(secs);
+        assert!(!goes_on(begun, at(30), at(31)), "a few sentences");
+        assert!(goes_on(begun, at(300), at(310)), "a call");
+        assert!(goes_on(begun, at(300), at(380)), "a pause in it");
+        assert!(!goes_on(begun, at(300), at(391)), "it is over");
+    }
+
+    #[test]
     fn a_failed_load_on_the_card_keeps_him_on_the_cpu() {
         let (tx, rx) = mpsc::channel();
-        let mut models = Models { cpu: Vec::new(), gpu: Vec::new(), flash_attn: None, gpu_allowed: true, gpu_need_mb: 0, name: Arc::default(), coming: Some(rx) };
+        let mut models = Models { cpu: Vec::new(), gpu: Vec::new(), flash_attn: None, gpu_allowed: true, gpu_need_mb: 0, name: Arc::default(), coming: Some(rx), talk: false };
         assert!(models.arrived().is_none() && models.coming.is_some(), "still loading");
         tx.send(None).unwrap();
         assert!(models.arrived().is_none());

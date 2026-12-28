@@ -765,9 +765,9 @@ static NAMED_DATE: LazyLock<Regex> = LazyLock::new(|| {
     const MONTH: &str = "jan(?:uary|uar)?|feb(?:ruary|ruar)?|march|märz|mar|apr(?:il)?|may|mai|june|juni|jun|july|juli|jul|aug(?:ust)?|sept?(?:ember)?|o[ck]t(?:ober)?|nov(?:ember)?|de[cz](?:ember)?";
     Regex::new(&format!(r"\b(?:(\d{{1,2}})(?:st|nd|rd|th)?\.?\s+(?:of\s+)?({MONTH})\b\.?|({MONTH})\b\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?)(?:,?\s+(\d{{4}}))?\b")).expect("valid named date regex")
 });
-/// "15:00", "15.30", "3 pm", "15 Uhr", and the European "15h" / "15h30" (group 3 = the "h").
+/// "15:00", "15.30", "3 pm", "15 Uhr", "15 Uhr 30", and the European "15h" / "15h30" (group 3 = the "h").
 static TIME: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(\d{1,2})(?:[:.h](\d{2})|(h))?\s*(a\.?m\.?|p\.?m\.?|uhr|o'?clock)?(?:\b|$)").expect("valid time regex")
+    Regex::new(r"\b(\d{1,2})(?:(?:[:.h]| uhr )(\d{2})|(h))?\s*(a\.?m\.?|p\.?m\.?|uhr|o'?clock)?(?:\b|$)").expect("valid time regex")
 });
 
 /// The words in `lower` that name a day with its month ("march 3rd", "3 march 2027").

@@ -29,10 +29,11 @@ pub fn definition() -> Value {
 /// `s`: the fast path's normalised phrase.
 pub fn command(s: &str) -> Option<Value> {
     // ("P": the program. "POWER": "processing power", "CPU time", "Rechenleistung".)
+    const POWER: &str = r"(?:(?:processing|processor|computing|cpu|rechen|prozessor)(?:[\s-]*(?:power|performance|time|resources|leistung|zeit|ressourcen|kraft))?|power|performance|resources|leistung|ressourcen)";
     static ASKS: LazyLock<[(&str, Regex); 3]> = LazyLock::new(|| {
-        const POWER: &str = r"(?:(?:processing|processor|computing|cpu|rechen|prozessor)(?:[\s-]*(?:power|performance|time|resources|leistung|zeit|ressourcen|kraft))?|power|performance|resources|leistung|ressourcen)";
         const MORE: &str = concat!(
             r"(?:give|allocate|assign|grant) P (?:(?:some|a bit|a little|much|way|even|a lot) )?more (?:of the )?POWER|(?:(?:add|put|allocate|assign|give|use|send) )?(?:some )?more POWER (?:to|into|on|for|behind) P",
+            r"|(?:divert|they work|redirect|reroute|route|shift|transfer|channel|move|put|send) (?:(?:some|all|the|my|spare|free|available|extra|additional|more) )*(?:(?:processing|processor|computing|cpu) )?(?:power|performance|resources) (?:to|into|towards|on|behind) P",
             r"|(?:give|assign) P (?:the )?(?:(?:high|higher|highest|top|more|first) )?priority|prioriti[sz]e P|(?:make|set) P (?:to )?(?:an? |the |my )?(?:(?:high|higher|highest|top|first) )?priority|boost P",
             r"|gib P (?:(?:etwas|viel|noch|ein bisschen|ein wenig) )?mehr POWER|mehr POWER für P|gib P (?:(?:mehr|hohe|höhere|höchste|die höchste) )?(?:vorrang|priorität)|P soll vorrang haben|priorisiere? P",
         );
@@ -48,10 +49,20 @@ pub fn command(s: &str) -> Option<Value> {
         [("more", MORE), ("less", LESS), ("normal", NORMAL)].map(|(share, ways)| (share, re(&format!("^(?:{})$", program.replace_all(&ways.replace("POWER", POWER), "(.+?)")))))
     });
     static ALL: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^(?:you can have|take|i give you|give me) (?:the |that )?(?:(?:extra|processing|processor|computing|cpu) )*(?:power|performance|resources) back$|^(?:reset|remove|clear) (?:all )?(?:the |my )?(?:program )?priorities$|^setze? (?:die|alle) prioritäten zurück$")
+        re(r"^(?:you can have|take|i give you|give me|divert|redirect|reroute|shift|transfer|put|send) (?:the |that )?(?:(?:extra|processing|processor|computing|cpu) )*(?:power|performance|resources) back(?: to normal)?$|^(?:reset|remove|clear) (?:all )?(?:the |my )?(?:program )?priorities$|^setze? (?:die|alle) prioritäten zurück$")
+    });
+    // ("Divert" is often heard as "they work".)
+    static EQUALLY: LazyLock<Regex> = LazyLock::new(|| {
+        const EVEN: &str = concat!(
+            r"^(?:(?:divert|they work|distribute|divide|split|share|spread|balance|level|allocate|give|verteile?)(?: out)? )?(?:(?:all|the|my|die|alle) )*POWER (?:out )?(?:equally|evenly|fairly|gleichmäßig|gleich|fair)(?: .+)?$",
+            r"|^(?:balance|equali[sz]e|level|even)(?: out)? (?:(?:all|the|my) )*(?:processing|processor|computing|cpu) (?:power|performance|time|resources)(?: .+)?$",
+            r"|^(?:give|let) (?:everything|them all|every program|all (?:(?:of )?(?:the|my) )?(?:programs|apps)) (?:have |get )?(?:the same|equal|an equal|a fair)(?: share(?: of)?)? (?:the )?(?:POWER|priority)(?: again)?$",
+            r"|^gib (?:allem|allen(?: programmen)?) (?:wieder )?(?:gleich viel|die gleiche|dieselbe) (?:POWER|priorität)$",
+        );
+        re(&EVEN.replace("POWER", POWER))
     });
     static NORMAL_AGAIN: LazyLock<Regex> = LazyLock::new(|| re(r"^back to normal(?: (?:again|now))?$|^(?:wieder|zurück auf) normal$"));
-    if ALL.is_match(s) || NORMAL_AGAIN.is_match(s) && !changed().is_empty() {
+    if ALL.is_match(s) || EQUALLY.is_match(s) || NORMAL_AGAIN.is_match(s) && !changed().is_empty() {
         return Some(json!({"share": "normal"}));
     }
     let (share, said) = ASKS.iter().find_map(|(share, asks)| Some((*share, asks.captures(s)?.iter().skip(1).flatten().next()?.as_str())))?;
@@ -87,8 +98,11 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     if crate::platform::hands_off() || crate::live_self_tester::dry() {
         return Ok(say("Would change its share of the processor (not from a test).", "Done, Sir."));
     }
-    let share = args["share"].as_str().unwrap_or("more").to_string();
-    let programs = match args["program"].as_str().filter(|name| !name.trim().is_empty()) {
+    // ("All of them": the same for each, whatever share the language model puts beside it.)
+    let said = args["program"].as_str().map(str::trim).filter(|name| !name.is_empty());
+    let named = said.filter(|name| !["all", "everything", "all programs", "every program", "equally"].contains(&name.to_lowercase().as_str()));
+    let share = if said == named { args["share"].as_str().unwrap_or("more") } else { "normal" }.to_string();
+    let programs = match named {
         // ("This window" goes back to what it was: the one that was in front then.)
         Some(name) => {
             let then = changed().iter().rev().find(|(other, _)| share == "normal" && other == name).map(|(_, pids)| pids.clone());
@@ -112,7 +126,7 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         let (to, given) = (pids.clone(), share.clone());
         if let Err(why) = tokio::task::spawn_blocking(move || give(&to, &given)).await.map_err(|e| e.to_string())? {
             // (One of all that has been closed since needs nothing back.)
-            if args["program"].is_null() {
+            if named.is_none() {
                 continue;
             }
             return Ok(say(&why, &why));
@@ -122,7 +136,7 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
             changed().push((name.clone(), pids));
         }
     }
-    let whole = args["program"].is_null();
+    let whole = named.is_none();
     if whole {
         changed().clear();
     }
@@ -253,6 +267,8 @@ mod tests {
         let asks = |said: &str| command(&crate::intents::normalize_phrase(said));
         for (said, program, share) in [
             ("Add more processing power to my browser", "browser", "more"),
+            ("Divert processing power to my browser", "browser", "more"),
+            ("Put all the processing power to Firefox", "firefox", "more"),
             ("Give my browser more processing power", "browser", "more"),
             ("Give Firefox more power", "firefox", "more"),
             ("Prioritise Firefox", "firefox", "more"),
@@ -272,6 +288,13 @@ mod tests {
             assert_eq!(asks(said), Some(json!({"program": program, "share": share})), "{said}");
         }
         assert_eq!(asks("You can have the processing power back"), Some(json!({"share": "normal"})));
+        for said in ["Divert the processing power back", "Divert processing power equally", "They work processing power equally", "Share the CPU time evenly between all programs", "Balance the processing power",
+            "Give all my programs the same priority", "Verteile die Rechenleistung gleichmäßig", "Put the processing power back to normal"] {
+            assert_eq!(asks(said), Some(json!({"share": "normal"})), "{said}");
+        }
+        for said in ["Divert all power to the shields", "Move the CPU to the left", "Put the processor on the second monitor", "Send my resources to Max", "Put the power settings to the left", "Balance the power", "They work well"] {
+            assert_eq!(asks(said), None, "{said}");
+        }
         for said in ["Give me more power", "Give the lamp more power", "Prioritise my homework", "Boost the bass", "Give my PC more power", "Make school my priority", "Back to normal", "Give me more time", "Give Firefox more time", "Gib Firefox mehr Zeit", "Give it more power", "Boost it", "Set Firefox back to normal"] {
             assert_eq!(asks(said), None, "{said}");
         }

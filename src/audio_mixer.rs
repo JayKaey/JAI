@@ -959,6 +959,8 @@ mod imp {
         /// Counts the changes: an answer one of them overtook is not kept.
         round: u64,
         said: Vec<(String, Instant, String)>,
+        /// When the server last took no connection (it is gone, or full): it is left alone for a moment.
+        refused: Option<Instant>,
     }
 
     /// A change nobody told of is seen after this at the latest.
@@ -966,7 +968,7 @@ mod imp {
 
     impl Known {
         pub const fn new() -> Self {
-            Self { listening: false, round: 0, said: Vec::new() }
+            Self { listening: false, round: 0, said: Vec::new(), refused: None }
         }
 
         pub fn changed(&mut self) {
@@ -1009,12 +1011,21 @@ mod imp {
             if let Some(said) = known.get(&asked, now) {
                 return Ok(said);
             }
+            if known.refused.is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(2)) {
+                return Err("The sound server takes no connection.".into());
+            }
             known.round()
         };
         let out = Command::new("pactl").args(args).output().map_err(|e| format!("pactl: {e} (install it with: sudo pacman -S libpulse)"))?;
         let said = String::from_utf8_lossy(&out.stdout).into_owned();
         match (out.status.success(), asks(args)) {
-            (false, _) => return Err(format!("pactl failed: {}", String::from_utf8_lossy(&out.stderr).trim())),
+            (false, _) => {
+                let why = String::from_utf8_lossy(&out.stderr);
+                if why.contains("Connection failure") {
+                    known().refused = Some(now);
+                }
+                return Err(format!("pactl failed: {}", why.trim()));
+            }
             (true, true) => known().keep(round, asked, now, &said),
             // (What he changed himself is known to be old before the server tells of it.)
             (true, false) => known().changed(),
@@ -1308,11 +1319,16 @@ mod imp {
         streams(outputs, "source").into_iter().filter(|s| !s.corked).map(|s| s.session).collect()
     }
 
-    /// Whether a program records J.A.I.'s own sound by itself, as a screen share does: a recording
-    /// aimed at his stream, not at an output.
-    pub fn records_him() -> Result<bool, String> {
+    /// The recordings (their numbers) of J.A.I.'s own sound by itself, as a screen share makes them: each
+    /// is aimed at his stream, not at an output.
+    pub fn record_him() -> Result<Vec<u64>, String> {
         let recordings = items("source-outputs")?;
         Ok(recorded(&recordings, &items("sink-inputs")?, &items("clients")?, &std::process::id().to_string()))
+    }
+
+    /// Whether Discord's screen share records a program's stream.
+    pub fn discord_shares() -> Result<bool, String> {
+        Ok(items("source-outputs")?.iter().any(|r| r["properties"]["application.name"] == "discord_capture"))
     }
 
     fn number(v: &Value) -> String {
@@ -1326,8 +1342,10 @@ mod imp {
         streams.iter().filter(|s| of(s) || clients.iter().any(|c| of(c) && s["client"].as_str() == Some(&number(c)))).collect()
     }
 
-    pub(super) fn recorded(recordings: &[Value], streams: &[Value], clients: &[Value], pid: &str) -> bool {
-        played_by(streams, clients, pid).iter().any(|s| recordings.iter().any(|r| r["properties"]["target.object"].as_str() == Some(&number(s))))
+    pub(super) fn recorded(recordings: &[Value], streams: &[Value], clients: &[Value], pid: &str) -> Vec<u64> {
+        let his: Vec<String> = played_by(streams, clients, pid).into_iter().map(number).collect();
+        let of_him = |r: &&Value| r["properties"]["target.object"].as_str().is_some_and(|aim| his.iter().any(|own| own == aim));
+        recordings.iter().filter(of_him).filter_map(|r| r["index"].as_u64()).collect()
     }
 
     /// Mutes or unmutes what `app` records. What the sound server knows the recording by
@@ -1715,6 +1733,9 @@ fn span(seconds: u64) -> String {
 /// How long a fade takes, and in how many steps.
 const FADE_TIME: std::time::Duration = std::time::Duration::from_secs(5);
 const FADE_STEPS: u32 = 25;
+/// From here on (s) a fade is one to fall asleep to: no volume card at every step, and music that
+/// has gone silent is paused and as loud as before when it goes on.
+const LONG_FADE: u64 = 30;
 
 /// The fade that counts: any other, an undo or "loud again" ends one that is still running.
 static FADE_RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1744,7 +1765,7 @@ fn fade_points(steps: u32) -> impl Iterator<Item = f32> {
 /// the volume moves over a few seconds, in the background. One step for "undo that", and a volume
 /// change he asks for meanwhile ends it. On the pretend mixer nobody is listening: it arrives at
 /// once.
-async fn fade(target: Target, way: &str, delta: Option<f32>) -> Result<String, String> {
+async fn fade(target: Target, way: &str, delta: Option<f32>, takes: Option<u64>) -> Result<String, String> {
     let (name, volumes): (String, Vec<(String, f32, bool)>) = match &target {
         Target::Master => {
             let (level, muted) = master_state().await?;
@@ -1788,6 +1809,9 @@ async fn fade(target: Target, way: &str, delta: Option<f32>) -> Result<String, S
         (None, true) => format!("Fading {} in.", lowered_name(&name)),
         (None, false) => format!("Fading {} out.", lowered_name(&name)),
     };
+    let said = takes.map_or(said.clone(), |secs| format!("{} over {}.", said.trim_end_matches('.').trim_end_matches(" slowly"), span(secs)));
+    let long = takes.is_some_and(|secs| secs >= LONG_FADE);
+    let (time, steps) = takes.map_or((FADE_TIME, FADE_STEPS), |secs| (std::time::Duration::from_secs(secs), (secs / 2).clamp(u64::from(FADE_STEPS), 600) as u32));
     let run = FADE_RUN.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
     if bench().is_some() {
         for p in &plan {
@@ -1797,8 +1821,8 @@ async fn fade(target: Target, way: &str, delta: Option<f32>) -> Result<String, S
     }
     let seen = changes();
     tokio::spawn(async move {
-        for along in fade_points(FADE_STEPS) {
-            tokio::time::sleep(FADE_TIME / FADE_STEPS).await;
+        for along in fade_points(steps) {
+            tokio::time::sleep(time / steps).await;
             if FADE_RUN.load(std::sync::atomic::Ordering::Acquire) != run || changes() != seen || bench().is_some() {
                 return;
             }
@@ -1809,9 +1833,19 @@ async fn fade(target: Target, way: &str, delta: Option<f32>) -> Result<String, S
                     return;
                 }
             }
-            if let Some(p) = plan.first() {
+            if let Some(p) = plan.first().filter(|_| !long) {
                 let level = p.before.0 + (p.after.0 - p.before.0) * along;
                 crate::dynamic_popups::volume(&display_name(&p.name), (level * 100.0).round() as u8, p.after.1);
+            }
+        }
+        for p in plan.iter().filter(|p| long && !rising && delta.is_none() && p.name != "Master") {
+            let player = p.name.to_lowercase();
+            let playing = crate::music::lyric_player(player.clone()).await.filter(|now| now.playing && now.app.to_lowercase().contains(&player));
+            let Some(now) = playing else { continue };
+            if crate::music::pause_one(&now).await {
+                if let Err(error) = set_in_passing(&p.name, Change { level: Some(p.before.0), step: None, mute: Some(p.before.1) }).await {
+                    warn!("[MIXER] The volume stays down after a fade: {error}");
+                }
             }
         }
     });
@@ -2686,10 +2720,16 @@ pub fn sound_changed(listening: bool) {
     known.changed();
 }
 
-/// Whether a screen share records his own stream (`imp::records_him`; None: the server does not say).
+/// The recordings a screen share makes of his own stream (`imp::record_him`; None: the server does not say).
 #[cfg(target_os = "linux")]
-pub fn records_him() -> Option<bool> {
-    imp::records_him().ok()
+pub fn record_him() -> Option<Vec<u64>> {
+    imp::record_him().ok()
+}
+
+/// Whether Discord shares the programs' sound (None: the server does not say).
+#[cfg(target_os = "linux")]
+pub fn discord_shares() -> Option<bool> {
+    imp::discord_shares().ok()
 }
 
 /// The sound server's name for an output known by its description (`imp::sink_node`).
@@ -2751,7 +2791,7 @@ pub async fn tool(args: &Value) -> Result<String, String> {
             })
         }
         // "Fade the music out", "turn it down slowly".
-        "fade" => fade(about, str_arg(args, &["way", "direction"]).unwrap_or("out"), step).await,
+        "fade" => fade(about, str_arg(args, &["way", "direction"]).unwrap_or("out"), step, args.get("seconds").and_then(Value::as_u64)).await,
         // "Make Firefox as loud as Discord".
         "match_app" => {
             let other = str_arg(args, &["to", "like", "as"]).ok_or("match_app needs to (the app to go by).")?;
@@ -3353,7 +3393,7 @@ pub fn tool_definition() -> Value {
         "description": "EVERY volume request goes here (never control_music): the PC's master volume and each app's own (browser, Discord, Sonora, Spotify, games …). \"Set Sonora to 30 % and Discord to 100 %\" → set_apps; \"lower my browser by 50 %\" → change_app browser delta -50; \"make it 20 % louder\" → change_app app it delta 20 (it = the last request's app); \"mute Chrome\" → mute_app; \"mute everything except Discord\" → mute_others discord; \"lower the volume by 5 %\" → change_master delta -5; \"make everything loud again\" → restore; save_mix / load_mix (name); \"what's playing audio\" → list; \"I can't hear anything\" → no_sound (fixes what is muted or nearly off); \"keep Discord at 30 percent\" / \"always set Spotify to 20 %\" → keep_app (set whenever it plays), \"forget Discord's volume\" → forget_app, \"which volumes do you keep\" → kept_apps. A level is 0-100 and absolute; a change is ALWAYS a delta.",
         "parameters": {"type": "object", "properties": {
             "action": {"type": "string", "enum": ["set_master", "change_master", "mute_master", "unmute_master", "set_app", "set_apps", "change_app", "mute_app", "unmute_app", "mute_others", "restore", "undo_last", "get_master", "get_app", "muted", "quiet", "loud", "fade", "match_app", "set_all_apps", "keep_app", "forget_app", "kept_apps", "no_sound", "save_mix", "load_mix", "delete_mix", "list_mixes", "list", "device", "devices", "switch_device"]},
-            "seconds": {"type": "number", "description": "mute_app / mute_master: the mute ends by itself after this long"},
+            "seconds": {"type": "number", "description": "mute_app / mute_master: the mute ends by itself after this long; fade: it takes this long"},
             "way": {"type": "string", "enum": ["out", "in"], "description": "fade: out to silence, in back to where it was"},
             "to": {"type": "string", "description": "match_app: the app whose level to go by"},
             "offset": {"type": "number", "description": "match_app: volume points above (or below) the other app"},
@@ -3403,9 +3443,9 @@ mod tests {
         ];
         let clients = [json!({"index": 52, "properties": {"application.process.id": "12345"}}), json!({"index": 640, "properties": {"application.process.id": "4711"}})];
         for (aim, pid, wanted) in [("55", "12345", true), ("918", "4711", true), ("918", "12345", false), ("null", "12345", false), ("5", "12345", false), ("55", "1", false)] {
-            assert_eq!(imp::recorded(&recordings(aim), &streams, &clients, pid), wanted, "a recording of {aim}, process {pid}");
+            assert_eq!(!imp::recorded(&recordings(aim), &streams, &clients, pid).is_empty(), wanted, "a recording of {aim}, process {pid}");
         }
-        assert!(!imp::recorded(&[], &streams, &clients, "12345"));
+        assert!(imp::recorded(&[], &streams, &clients, "12345").is_empty());
     }
 
     #[cfg(not(windows))]

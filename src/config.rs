@@ -309,6 +309,8 @@ pub struct JaiConfig {
     /// it may hold Sir's own name). Empty: he is J.A.I. and says no more.
     #[serde(default)]
     pub name_meaning: String,
+    /// He keeps in mind which songs Sir listens to, on this PC alone (`music_memory`).
+    pub music_memory: bool,
     /// JAI warns on his own about overheating, full memory or disks (`watchdog`).
     pub proactive_alerts: bool,
     /// While another program holds a call on the microphone he says nothing unprompted
@@ -731,6 +733,7 @@ impl Default for JaiConfig {
             streamdeck_token: String::new(),
             startup_greeting: true,
             name_meaning: String::new(),
+            music_memory: true,
             proactive_alerts: true,
             call_mode: true,
             quiet_warnings: crate::guardian::QUIET.map(String::from).to_vec(),

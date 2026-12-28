@@ -193,6 +193,8 @@ pub const CASES: &[Case] = &[
     c("volume", 1, "Fade out the music.", "control_audio_mixer", r#"{"action": "fade", "way": "out", "app": "music"}"#),
     c("volume", 1, "Fade the music back in.", "control_audio_mixer", r#"{"action": "fade", "way": "in", "app": "music"}"#),
     c("volume", 2, "Blende die Musik aus.", "control_audio_mixer", r#"{"action": "fade", "way": "out", "app": "musik"}"#),
+    c("volume", 2, "Fade the music out over ten minutes.", "control_audio_mixer", r#"{"action": "fade", "way": "out", "app": "music", "seconds": 600}"#),
+    c("volume", 2, "Turn the music down over the next five minutes.", "control_audio_mixer", r#"{"action": "fade", "delta": -20, "app": "music", "seconds": 300}"#),
     c("volume", 1, "Turn it down slowly.", "control_audio_mixer", r#"{"action": "fade", "delta": -20, "app": "it"}"#),
     c("volume", 1, "Make Firefox as loud as Discord.", "control_audio_mixer", r#"{"action": "match_app", "app": "firefox", "to": "discord"}"#),
     c("volume", 2, "Mach Firefox leiser als Discord.", "control_audio_mixer", r#"{"action": "match_app", "app": "firefox", "to": "discord", "offset": -10}"#),
@@ -2253,6 +2255,7 @@ mod tests {
             let story = crate::word_sums::told(line).then(|| crate::calc::try_answer(line).map_or("(a sum: the model writes it, the calculator works it out)".to_string(), |line| format!("(answered) {line}")));
             let story = story.or_else(|| crate::intents::tells_a_habit(line).then(|| "-> THE LANGUAGE MODEL (he only tells it)".to_string()));
             let put_off = story.or_else(|| crate::toggles::choice(line).map(|choice| format!("(he looks first) {choice:?}")));
+            let put_off = put_off.or_else(|| crate::compound_planner::before_the_power(line, &ctx).map(|(calls, power)| format!("PLAN {} ; {power}", calls.iter().map(|call| format!("{} {}", call.tool, call.args)).collect::<Vec<_>>().join(" ; "))));
             let put_off = put_off.or_else(|| crate::system_power::request(line).map(|asked| format!("(the PC's power) {asked:?}"))).or_else(|| crate::later::route(line).map(|args| format!("later {args}"))).or_else(|| crate::kit_notes::tied(line).map(|args| format!("whenever_rule {args}"))).or_else(|| crate::later::unheard_moment(line).map(|args| format!("asks {args}")));
             let plan = crate::compound_planner::plan(line, &ctx);
             let one = put_off.is_none() && plan.is_none();

@@ -802,12 +802,16 @@ fn target(s: &str) -> Option<Value> {
         ("where did you last see ", "", "recall"), ("where did you see ", " last", "recall"), ("where was ", " last seen", "recall"),
         ("where is ", "", "recall"), ("where's ", "", "recall"), ("wheres ", "", "recall"), ("where are ", "", "recall"), ("where did i put ", "", "recall"), ("where did i leave ", "", "recall"),
         ("have you seen ", "", "recall"), ("do you see ", "", "recall"), ("see ", "", "recall"),
+        ("tell me where ", " is", "recall"), ("tell me where ", " are", "recall"), ("do you know where ", " is", "recall"), ("do you know where ", " are", "recall"),
+        ("sag mir wo ", " ist", "recall"), ("sag mir wo ", " sind", "recall"), ("weißt du wo ", " ist", "recall"), ("weißt du wo ", " sind", "recall"),
+        // ("Kannst du mein Handy sehen?")
+        ("mein ", " sehen", "recall"), ("meine ", " sehen", "recall"), ("meinen ", " sehen", "recall"),
         ("wo ist ", "", "recall"), ("wo sind ", "", "recall"), ("wo hast du ", " zuletzt gesehen", "recall"), ("hast du ", " gesehen", "recall"), ("siehst du ", "", "recall"), ("wo habe ich ", " hingelegt", "recall"), ("wo hab ich ", " hingelegt", "recall"),
     ] {
         if let Some(name) = s.strip_prefix(before).and_then(|n| n.strip_suffix(after)) {
             let target = subject(name);
             // (His screen is seen in another way than the room is: "do you see my screen?")
-            if objects::known(target) && !(target == "screen" && matches!(before, "do you see " | "see " | "siehst du ")) {
+            if objects::known(target) && !(target == "screen" && matches!(before, "do you see " | "see " | "siehst du " | "mein " | "meinen ")) {
                 return Some(json!({"action":action,"target":target}));
             }
             if let Some(look) = matches!(action, "locate" | "recall").then(|| unnamed(target)).flatten() {
@@ -823,6 +827,16 @@ fn target(s: &str) -> Option<Value> {
             return Some(order);
         }
     }
+    // "Is my cup still on the desk?"
+    static STANDS: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:is|are|liegt|liegen|ist|sind|steht) (?:my|meine?) (.+?) (?:(?:still|noch) )?(?:on|in|under|behind|beside|next to|near|auf|unter|hinter|neben) ",
+            r"(?:the|my|dem|der|meinem|meiner) (?:desk|table|bed|shelf|sofa|couch|chair|floor|window|door|room|corner|schreibtisch|tisch|bett|regal|stuhl|boden|fenster|tür|zimmer|ecke)$"
+        ))
+    });
+    if let Some(target) = STANDS.captures(s).map(|c| subject(c.get(1).map_or("", |thing| thing.as_str())).to_string()).filter(|target| LYING.contains(&target.as_str()) || ["phone", "mouse", "laptop", "book"].contains(&target.as_str())) {
+        return Some(json!({"action":"recall","target":target}));
+    }
     let turned = ["look ", "pan ", "tilt ", "move the camera ", "turn the camera ", "point the camera ", "camera "].iter().find_map(|p| s.strip_prefix(p));
     let turned = turned.map(|way| ["a little bit ", "a little ", "a bit ", "more ", "to the "].iter().fold(way, |way, small| way.strip_prefix(small).unwrap_or(way)));
     for (direction, german) in [("left", "links"), ("right", "rechts"), ("up", "oben"), ("down", "unten")] {
@@ -832,11 +846,27 @@ fn target(s: &str) -> Option<Value> {
             return Some(json!({"action":"aim","target":direction}));
         }
     }
-    for (prefix, action) in [("follow ", "follow"), ("track ", "follow"), ("folge ", "follow"), ("verfolge ", "follow"), ("look for ", "find"), ("find ", "find"), ("suche ", "find"), ("finde ", "find")] {
-        let Some(name) = s.strip_prefix(prefix) else { continue };
+    // ("Use your camera to find my bottle", "help me look for my keys".)
+    let eyes = ["use your camera to ", "use the camera to ", "use your camera and ", "nutze deine kamera und ", "nutze die kamera und ", "with your camera "].iter().find_map(|lead| s.strip_prefix(lead));
+    let sought = eyes.unwrap_or(s);
+    let sought = ["help me ", "try to ", "hilf mir "].iter().find_map(|lead| sought.strip_prefix(lead)).unwrap_or(sought);
+    let turned = [" zu finden", " zu suchen"].iter().find_map(|tail| sought.strip_suffix(tail)).map(|name| format!("such {name}"));
+    let sought = turned.as_deref().unwrap_or(sought);
+    for (prefix, action) in [
+        ("follow ", "follow"), ("track ", "follow"), ("folge ", "follow"), ("verfolge ", "follow"), ("look for ", "find"), ("search for ", "find"), ("find ", "find"),
+        ("suche nach ", "find"), ("such nach ", "find"), ("suche ", "find"), ("such ", "find"), ("finde ", "find"),
+    ] {
+        let Some(name) = sought.strip_prefix(prefix) else { continue };
         let name = [" live", " around the room", " around"].iter().find_map(|tail| name.strip_suffix(tail)).unwrap_or(name);
-        let explicit = name.strip_suffix(" with the camera").or_else(|| name.strip_suffix(" in the room")).or_else(|| name.strip_suffix(" mit der kamera"));
+        let explicit = [" with the camera", " with your camera", " using the camera", " using your camera", " in the room", " in my room", " mit der kamera", " mit deiner kamera"]
+            .iter().find_map(|eyes| name.strip_suffix(eyes)).or(eyes.map(|_| name));
         let target = subject(explicit.unwrap_or(name));
+        // ("Find my keys": what lies about in his room. Unless he is watching he tells where it was last,
+        // and opens no camera for it.)
+        let his = ["my ", "mein ", "meine ", "meinen ", "meiner ", "meinem "].iter().any(|my| name.starts_with(my)) && LYING.contains(&target);
+        if action == "find" && explicit.is_none() && his {
+            return Some(json!({"action": if super::watching() { "find" } else { "recall" }, "target":target}));
+        }
         let person = target.strip_prefix("person ").is_some_and(|n| n.parse::<u32>().is_ok());
         // (He always watches now: "find my phone" may mean the one that rings. Only words about
         // the camera, or the camera's own window open, make it a search in the room.)

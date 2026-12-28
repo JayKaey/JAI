@@ -346,6 +346,9 @@ second monitor keeps its normal speaking animation. "What game am I playing?" an
 it, even if he started after the game. "How long have I played today?" and "How long
 have I played this week?" still give totals across games. "How long did I play Minecraft
 this week?", "how long have I played GTA?" and "when did I last play GTA?" ask for one of them.
+Both answer for days that are over as well ("yesterday", "on Monday", "last month"), and so does the
+screen time: "how long was I on the PC yesterday?", "which program did I use most this week?", "how
+long did I use Discord last week?". He keeps all of it by the day, on this PC.
 
 "Play Minecraft", "let's play GTA 5", "I want to play Roblox", "lass uns Minecraft spielen":
 he starts one of your games by a name that can mean nothing else (all of it, two words of it or
@@ -734,7 +737,7 @@ of yours on the same sound). The line on top makes one of a sentence, typed ther
 On the form a protocol reads in steps. 01 STARTS WHEN, any one of its lines: a phrase you SAY
 ("wake up, daddy's home": a protocol's phrase wins over every other reading of it), a sound, a [camera event](#camera-protocols), a
 WhatsApp message ("Mom messages me"), a program starting or closing, a time of day or a friend's
-PC ("whenever Max plays Minecraft", "whenever Max's PC comes online"), each added with its ADD
+PC ("whenever Max plays Minecraft", "whenever Max's PC comes online") or your own ("the PC starts"), each added with its ADD
 key; "engage the gaming protocol" always works. 02 ONLY IF, all of its lines: words you say right
 after the start ("I say something" is any words), music playing or not, a game running or not, a
 program open or closed, a call or none, a switch that is on or off ("party lyrics is on", "I'm muted"),
@@ -762,7 +765,8 @@ someone else talks, tell me". He hears two and three claps (soft ones too, at an
 snap, knocking, the doorbell,
 a phone, an alarm, a dog, breaking glass and whistling: the radar notices a sound and a small sound
 model (CED-mini in `models\sound`, offline, optional) names it, so typing, music and applause are
-no claps, and a key, a click of the mouse or a ticking clock is no snap, however near it lies to the
+no claps, breath and a pen on paper are no knock, and a key, a click of the mouse or a ticking clock
+is no snap, however near it lies to the
 snaps you taught him: the model must hear one, too. A cracked finger is duller than a snap and is
 none either; if one slips through, "that
 wasn't a snap" teaches him, and "learn how I crack my fingers" keeps five of yours. Someone else talking is your voice print saying it is not you (told at most once a
@@ -821,7 +825,8 @@ it: "more", "a bit more", "less", "too much", "the other way", "up a bit", "same
 is one step up on what was just changed.
 
 "Mute Discord for 10 minutes" ends by itself (a mute or unmute in between takes the timer's job
-away). "Fade out the music" takes five seconds in the background, "fade it back in" returns to
+away). "Fade out the music" takes five seconds in the background
+("over ten minutes" as long as you say: at its end the player pauses and has its volume back), "fade it back in" returns to
 where it was, "turn it down slowly" is a step taken the same way, and any volume change he asks
 for meanwhile ends a fade. "Make Firefox as loud as Discord" and "make Firefox quieter than
 Discord" read the other app's level off the mixer. "Set all apps to 100 %" (or "every volume",
@@ -859,6 +864,12 @@ back.
 The plain words are enough: "play music", "start the music", "put some music on", "spiele Musik" and
 "mach Musik an" go on with what was paused. Where no player is open, or it holds no song, he picks one
 of your playlists. "That's enough music", "hör mit der Musik auf" and "stell die Musik ab" pause it.
+One word is enough for a song, also for one that is not in your library: "play Madhouse", "spiel Panic
+auf Sonora". What else is called so comes first (a game, a playlist, a style: "play jazz"). Another
+order may stand beside a song: "play Bohemian Rhapsody and turn it up". And how it is played may stand
+behind it: "… on repeat" ("in Dauerschleife"), "… quietly", "… louder", "… at half volume", "… at 30
+percent", and for a playlist "… on shuffle". One song on repeat is over when you ask for the next one.
+"Play the album A Night at the Opera by Queen" plays the album, "play the live version of …" that one.
 A playlist may be named loosely: "play my rock playlist" takes the one with that word in its name,
 his own before others', then the one he played last. A mood or a genre will do as well: "play
 something calm", "some jazz", "Christmas songs", "spiel was Ruhiges" take the playlist of yours
@@ -896,6 +907,27 @@ moment later, and paused once more should it still play), the others through the
 sessions; he names only what took the pause. A
 song he starts he names, without the player's notes. The song beside his orb goes with "hide the
 now playing" (or its row under SCREENS) and comes back with "show the now playing".
+
+### What you listened to
+
+He keeps in mind which songs you listen to (`music_memory.rs`), on this PC alone. A song counts once
+it has played for half a minute (or half its length, if that is less), on repeat each time again.
+Only music players are watched, never what a browser plays.
+- "What was the last song?", "what was that song an hour ago?", "what did I listen to yesterday?",
+  "how long did I listen to music this week?", "was lief gestern Abend?"
+- "How often have I heard this song?", "what are my most played songs this month?", "who do I listen
+  to the most?" Lists open in a window. His day ends at five in the morning, as yours may.
+- "Play my most played songs", "play what I listened to yesterday", "play something I haven't heard
+  in a while", "play something like this": the last looks at what stands beside the song in your own
+  playlists, the shorter the list the more it says, with at most five songs of one artist.
+- "Play more from this artist", "play the whole album", "play this song three times".
+- "Never play this song again" (or an artist: "never play anything by …"): he skips it whenever it
+  begins, in any player, but not when you ask for it by name, and never more than six in a row. "You
+  may play it again" takes it back, as "undo that" does right after. "Which songs do you skip?"
+- "How many songs do I have?", "do I have any songs by …?", "which songs by … do I have?" read your
+  library.
+- "Forget what I listened to" deletes all of it, after a yes. "Remember my music" under TOOLS in the
+  settings switches it off ("stop remembering what I listen to").
 
 ### Everyday context
 
@@ -1260,8 +1292,10 @@ have won it up to the mate, the rook that goes to b1 instead of castling, and th
 shuts in its own bishop. A square that is named lights up on the board and stands in the line as
 one of its tiles. The bar at the side shows who stands better. Every move is legal chess; where
 the song leaves a position open, the rest of the board is his own. The board follows the squares
-as they are sung, so another version of the song keeps time as well. The lettering is called
-Gambit.
+as they are sung, so another version of the song keeps time as well. The men are turned wood under a
+lamp, on a polished brown board: they are lifted, set down and knocked over as a hand would do it,
+and what moves fast is blurred along its way (`Canvas::smear`). Beside a board that stands still this
+costs a millisecond and a half a frame. The lettering is called Gambit.
 
 ### Sounds and music
 
@@ -1380,7 +1414,12 @@ you have said it already. If the PC slept or he was off at that time, it is told
 
 In a sentence with other orders the PC's power comes last: "set an alarm for 7 and put the PC to
 sleep" sets the alarm first, "close Discord and shut down my PC" closes Discord and then asks. With
-the time in front it is said of all of them: "in half an hour pause the music and lock the PC".
+the time in front it is said of all of them: "in half an hour pause the music and lock the PC". So it is
+where one verb stands for both: "open Discord and Steam at eight".
+
+One verb is enough for several things: "turn off the music and the lights", "close the weather and the
+calendar", "mach Discord und Steam zu". And one order may name two times: "wake me at eight and at nine",
+"remind me at eight and at nine to take my pills", "a timer for ten minutes and one for twenty".
 
 If something would be cut short he says so: "Sir, a download is still running. Shall I shut down
 regardless?" "No, when it's done" is an answer: he waits for the download (or the build) and then
@@ -1404,6 +1443,8 @@ An order can wait for something to happen instead of a time, said before it or b
 - "Stop the music after this song", "when the film is over, put the PC to sleep": what plays now, in
   any player. Paused in the middle it is not over.
 - "When I'm done playing, open the mixer", "after this game …": when the game you are in is closed.
+- "When the call is over, play music", "when I hang up …", "nach dem Telefonat …": the call you are in,
+  in Discord, a browser or any other program that listens to your microphone for one.
 - "When Blender is done …", "when the build is done …", "when the update is finished …": the
   program, the build or the installation that runs now.
 - "When GitHub is back up, open it": a website that does not answer now.
@@ -1426,7 +1467,14 @@ stand in front or behind: "lock the PC when I close Discord", "turn on do not di
 "lower the music when Discord starts". Where he cannot tell the moment ("pause the music when the ad
 comes") he says so and asks whether to do it now; "when you're done", "if possible" and "when you have a
 minute" are only polite. What you tell of yourself is no order: "I always pause the music when somebody
-calls", "I turn off the PC when I go to bed".
+calls", "I turn off the PC when I go to bed". "When I turn on the PC, open Discord and Steam" ("open Discord
+at startup", "wenn ich mich anmelde, …") he does each time you have logged in, a few seconds after he is up
+himself, however often he is restarted later; if he is started by hand hours later, he leaves it.
+"Take a screenshot every ten minutes", "every hour, turn on night light" and "alle zwei Stunden pausiere
+die Musik" are rules by the clock: every ten minutes means on the hour, at ten past, twenty past and so
+on. He does it without a word each time. "Until six" and "for the next hour" end it, "undo that" and
+"stop taking a screenshot every ten minutes" as well, and it stands among your rules. The PC's power he
+still only asks about: "lock the PC every hour".
 
 The quick settings run straight away too: "turn off the Wi-Fi", "Bluetooth on", "airplane mode
 on" (every radio off), "switch to high performance mode" (or balanced, or power saving: Windows'
@@ -1715,8 +1763,8 @@ An order he can take back may say for how long, or until when: "make the HUD red
 Discord to 20 percent for half an hour", "turn on night light until six", "play jazz until it gets
 dark" (the music pauses then), "mach das HUD für eine Stunde rot". It is done now and put back by itself when the time is up: only what that order changed,
 and what Sir changed since stays. The end may also be something that happens: "mute Discord until
-the film is over", "do not disturb while I'm playing", "turn the lights off until the download is
-done", "pause the music until the timer rings", "nicht stören, solange der Film läuft". When there
+the film is over", "do not disturb while I'm playing", "mute the music
+until the call is over", "turn the lights off until the download is done", "pause the music until the timer rings", "nicht stören, solange der Film läuft". When there
 is nothing of the kind (no film plays), he says so and changes nothing. These ends are listed in "what is scheduled?"; "cancel that"
 keeps the change, "undo that" puts it back at once. Orders with a time of their own keep it
 ("mute for ten minutes", the sleep timer, timers, "keep the PC awake for two hours"). A restart drops the
@@ -1953,8 +2001,8 @@ Dolphin's selection by copying it, so "make a new folder here" needs something s
 folder. "Unzip my last download", "how big is my downloads folder" (he counts for eight seconds at
 most) and "delete the last screenshot" (he asks first; it goes to the Trash) need nothing selected.
 "Eject my USB stick" asks UDisks2 to unmount it and to switch off its port, as Dolphin does.
-"Give my browser more processing power" raises the weight of that program's own unit in systemd
-(`CPUWeight` 1000, 20 for "less", until the program is closed or "back to normal"; on Windows it is
+"Give my browser more processing power" ("divert processing power to Firefox") raises the weight of
+that program's own unit in systemd (`CPUWeight` 1000, 20 for "less", until the program is closed, "back to normal" or "divert processing power equally"; on Windows it is
 the priority class of its processes). A program that has no unit of its own he cannot set apart.
 Zips are made and unpacked by `bsdtar` (libarchive, which pacman itself needs); printing
 needs CUPS (`lp`). "Free up some space" empties only the Trash: Linux clears its temp files
@@ -1968,10 +2016,14 @@ and the idle time from KWin. The PowerShell skills (`.ps1`) are Windows' own: on
 among his tools, and one called by its name says so.
 
 He listens for the sound server's changes instead of asking it again and again
-(`sound_events.rs`), and while a screen share records his sound he pauses his stream whenever he
-is silent: left running, it crashed Discord 1.0.176 when the music was paused in a share with
-sound. That mistake is Discord's own, and two other programs that play side by side can still
-set it off.
+(`sound_events.rs`), and while a screen share records his sound he pauses his stream once he has
+been silent for ten seconds. Discord's share with sound (1.0.176 and 1.0.177) has a fault of its
+own: when the music is paused or a program that plays is closed, it can read on without end until
+its memory is full and it crashes. So while Discord shares the programs' sound, a small process of
+his (`jai --share-guard`, the user unit `jai-share-guard`; `share_guard.rs`) plays silence beside
+them that keeps the share in step. It goes on when you quit him, and ends with the share (without
+systemd he plays it himself, as long as he runs). It was tried on a copy of Discord's mixing, not
+on Discord itself.
 
 A webcam serves one program at a time on Linux. [One camera for him and
 Discord](#one-camera-for-him-and-discord) makes a second one for the other program. His hand
@@ -2035,7 +2087,8 @@ StatusNotifierItem. Other desktops get what works without KDE (`wmctrl` and `xdo
 `hyprctl` on Hyprland, `xprintidle` for the idle time). The Wi-Fi, Bluetooth and airplane mode
 switch through `rfkill` (util-linux, which every Arch has), the charge of a wireless mouse,
 keyboard, headset or controller ("how much battery does my mouse have?", "does anything need
-charging?") from the kernel and, where it runs, from BlueZ, dark or light through
+charging?") from the kernel and, where it runs, from BlueZ (a wireless Logitech headset is asked
+itself, over HID++, where Solaar's or Steam's device rules let programs talk to it), dark or light through
 `plasma-apply-colorscheme` (Breeze), and the power plans through `powerprofilesctl`:
 power-profiles-daemon, which Plasma's battery applet uses too. It is not in the list above, as it
 cannot stand beside TLP; without it he says so.
@@ -2344,7 +2397,8 @@ learnt from them, no picture.
 | “Was anyone in my room?”, “What did I show you?”, “What did you see today?” | From what he noted. |
 | “Remember my face”, “Remember this person as Max”, “Forget Max's face” | He tells you from others by name. |
 | “Forget what you saw” | Clears what he noted and where he saw things. |
-| “Where did you last see my phone?” | The last sure sighting: which camera, where and when. |
+| “Where did you last see my phone?”, “Is my cup still on the desk?” | The last sure sighting: which camera, where and when. |
+| “Find my bottle with your camera”, “Look for my keys” | He looks round the room for it. Without words about the camera, and while he isn't watching, he only says where he saw it last and turns no camera on. |
 | “Show me where my mouse is” | Opens the clearest view and marks it. |
 | “Where is my blanket?”, “Show me my jacket” | For what his detector has no name for he looks at the picture himself and says where it lies. |
 | “Track my mouse”, “Follow me”, “Follow person two” | Keeps it marked. A camera with a motor turns after it. |
@@ -2953,6 +3007,10 @@ no name, title or number has to be told from another like it ("what time is it?"
 timer"), is carried out from that at once: the card stays with the game, and the answer comes sooner.
 A document index waits while a game is on a screen.
 
+Half an hour after your last order he gives the graphics card back and goes to rest. When people go
+on talking near him (for a minute and a half, with no game running), his ears stay on the card until
+they are done: on the processor each sentence would take eight threads for seconds.
+
 Before anybody writes a sentence down, an ear that knows a single word listens to it (`name_ear.rs`):
 his name. It takes about a fortieth of the work, and what surely holds no call of him is not written
 down at all, nor is it asked whose voice it was. In talk that isn't for him that is about every second
@@ -3198,7 +3256,8 @@ take the language model a few seconds.
   carried out on that day and hour, also when he was started again in between. The time may come first,
   with a pause behind it ("in ten minutes, turn the music off", "until six, mute Discord") and with his
   name there ("at eight, Jay, lock the PC"). A time said roughly is that time ("in about ten minutes",
-  "around eight", "an hour from now", "so um acht"), "a couple of minutes" are two and "a few" five
+  "around eight", "an hour from now", "so um acht"), one with minutes keeps them ("in 1 hour 30
+  minutes", "um 6 Uhr 45"), "a couple of minutes" are two and "a few" five
   (hours, days and weeks: three), and "on the first of January" or "on the first Monday of the month" is a
   date like "on January 1st": so it is for alarms, reminders and the calendar, too. "Shut down the PC
   tonight" and "in the evening, turn the volume down" lack their hour: he asks for it instead of doing it
@@ -3222,11 +3281,12 @@ take the language model a few seconds.
   hour without a key or the mouse, nothing playing, nobody before the camera) he keeps quiet and goes
   on when you are back. What comes every four hours or more, such as pills, he says all the same.
   "Every two days at six", "every other day" and "every two weeks on Friday" work too (at nine without
-  a time), and "every month" is the first. "Starting at six" or "ab sechs" is when it begins, "every
-  hour at half past" the minute. A day beside it bounds it: "every hour tomorrow morning", "tomorrow
-  from nine to five", "every 20 minutes this evening" (a whole day is nine until ten at night). "Make
-  the water reminder every two hours" changes it, and "a daily reminder at six" is one, too. An end
-  only you can see, "until he answers", is none to him: he goes on until you stop him, and says so.
+  a time), and "every month" is the first. "Every first Monday of the month", "every last Friday" and
+  "on the last day of every month" are such days as well, and "every last Sunday in October" is one day
+  a year. "Starting at six" or "ab sechs" is when it begins, "every hour at half past" the minute. A day
+  beside it bounds it: "every hour tomorrow morning", "tomorrow from nine to five", "every 20 minutes
+  this evening" (a whole day is nine until ten at night). "Make the water reminder every two hours"
+  changes it, and "a daily reminder at six" is one, too. An end only you can see, "until he answers", is none to him: he goes on until you stop him, and says so.
 - **The time itself.** "Tell me the time every hour", "sag mir jede halbe Stunde die Uhrzeit": he says
   it on the hour and the half hour, until "stop telling me the time".
 - **Reminders and timers.** "Remind me at 3" is the next 3 o'clock by day: this afternoon, or
