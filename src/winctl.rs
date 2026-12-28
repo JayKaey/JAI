@@ -803,7 +803,7 @@ mod tests {
         assert_eq!(fit("vs code", "code", "main.rs - jai - Visual Studio Code"), 3);
         assert_eq!(fit("spotify", "spotify", "Spotify Premium"), 3);
         assert_eq!(fit("browser", "chrome", "YouTube - Google Chrome"), 3, "the browser alias covers every browser");
-        assert_eq!(fit("jai", "msedge", "J.A.I. – jai HUD"), 1);
+        assert_eq!(fit_beside("jai", "msedge", "J.A.I. – jai HUD", |_| false), 1);
         assert_eq!(fit("discord", "chrome", "YouTube"), 0);
         // The program itself goes before one whose name or title only holds the word.
         let open = [("firefox", "Spotify - Wikipedia"), ("obsidian", "Notes"), ("spotify", "Judas Priest"), ("obs", "OBS Studio"), ("firefox", "YouTube")];

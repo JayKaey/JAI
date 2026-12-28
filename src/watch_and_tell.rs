@@ -72,8 +72,8 @@ enum Kind {
     Closes { process: String },
     Starts { process: String },
     Online { url: String },
-    /// What plays now: its player and its title.
-    Over { app: String, title: String },
+    /// What plays now: its player and its title, and how many more after it.
+    Over { app: String, title: String, more: u8 },
     /// The game he is in.
     Played,
     /// The call he is in.
@@ -466,7 +466,16 @@ async fn check() -> Vec<String> {
                 tried(Some(Instant::now()));
                 when(reachable(url).await, format!("{} is back up, Sir.", w.label))
             }
-            Kind::Over { app, title } => {
+            // ("After three songs": the next of them has begun.)
+            Kind::Over { app, title, more } if *more > 0 => {
+                if let Some(now) = crate::music::session_of(app).await.map(|now| now.title.trim().to_string()).filter(|now| !now.is_empty() && now != title) {
+                    if let Some(x) = lock(&WATCHES).iter_mut().find(|x| x.id == w.id) {
+                        x.kind = Kind::Over { app: app.clone(), title: now, more: more - 1 };
+                    }
+                }
+                Seen::NotYet
+            }
+            Kind::Over { app, title, .. } => {
                 let now = crate::music::session_of(app).await;
                 let left = match &now {
                     Some(now) => ends_in(now, title),
@@ -631,6 +640,11 @@ pub fn happening(words: &str) -> Option<Value> {
         let what = en.or_else(|| Some(match c.name("de").or(c.name("de2"))?.as_str() { "lied" | "titel" => "song", "folge" | "serie" => "episode", other => other }.to_string()))?;
         return Some(json!({"watch": "over", "target": what}));
     }
+    // ("After three songs", "nach drei Liedern".)
+    static SONGS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:after|in|nach) (?:the next |another |den nächsten )?(\S+) (?:more |weiteren )?(?:songs|tracks|liedern|titeln)$"));
+    if let Some(songs) = SONGS.captures(words).and_then(|c| c[1].parse::<u32>().ok().or_else(|| crate::listening_lock::number_word(&c[1]).map(|n| n as u32))).filter(|n| (2..=30).contains(n)) {
+        return Some(json!({"watch": "over", "target": format!("{songs} songs")}));
+    }
     if PLAYED.is_match(words) {
         return Some(json!({"watch": "played"}));
     }
@@ -756,9 +770,15 @@ pub async fn look(watch: &str, target: &str) -> Result<Wait, Nothing> {
             wait(Kind::Online { url }, &host, format!("when {host} is back up"), Some(host.clone()))
         }
         "over" => {
-            let what = if target.is_empty() { "song" } else { target };
+            // ("3 songs": this one and two more.)
+            let songs = target.strip_suffix(" songs").and_then(|n| n.parse::<u8>().ok()).unwrap_or(1).max(1);
+            let what = if target.is_empty() || songs > 1 { "song" } else { target };
             match crate::music::playing_now(matches!(what, "song" | "track" | "tune")).await {
-                Some(now) => wait(Kind::Over { app: now.app.clone(), title: now.title.trim().to_string() }, &format!("this {what}"), format!("when this {what} is over"), None),
+                Some(now) => {
+                    let kind = Kind::Over { app: now.app.clone(), title: now.title.trim().to_string(), more: songs - 1 };
+                    let (label, when) = if songs > 1 { (format!("these {songs} songs"), format!("after {songs} songs, this one included")) } else { (format!("this {what}"), format!("when this {what} is over")) };
+                    wait(kind, &label, when, None)
+                }
                 None => no("Nothing is playing".into()),
             }
         }
@@ -980,6 +1000,8 @@ mod tests {
             ("wenn das update fertig ist", "work", "update"),
             ("when this song is over", "over", "song"),
             ("after this one", "over", "song"),
+            ("after three songs", "over", "3 songs"),
+            ("nach zwei liedern", "over", "2 songs"),
             ("when this one is over", "over", "song"),
             ("nach diesem lied", "over", "song"),
             ("wenn der film vorbei ist", "over", "film"),

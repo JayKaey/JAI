@@ -282,6 +282,23 @@ pub fn command(s: &str) -> Option<Value> {
     static QUICK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?: (?:real |really )?quick(?:ly)?| real fast| for a (?:sec|second|moment|bit)| (?:mal )?(?:kurz|eben))+$").expect("the hurry"));
     let s = crate::intents::normalize_phrase(s);
     let s = if s.contains("discord") { QUICK.replace(s.trim_end_matches(['?', '.', '!']), "").into_owned() } else { s };
+    static ASKED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"^(?:am i|is my (?:mic|microphone|mike)|bin ich|ist mein (?:mikro|mikrofon)) (?:(?:still|currently|now|noch|gerade) )*(?:(?:in|on|bei|im) (?P<x>discord|the call|call|anruf) )?(?:(?:still|noch) )?",
+            r"(?P<how>muted|deafened|deaf|stumm|stummgeschaltet|taub)(?: (?:in|on|bei|im) (?P<y>discord|the call|my call|anruf))?$"
+        ))
+        .expect("how he stands in the call")
+    });
+    if let Some(c) = ASKED.captures(s.trim_end_matches(['?', '.', '!'])) {
+        let deaf = matches!(&c["how"], "deafened" | "deaf" | "taub");
+        // ("Am I muted?" alone asks after J.A.I.'s own ear.)
+        let place = c.name("x").or(c.name("y")).map(|m| m.as_str()).or(deaf.then_some("discord"))?;
+        let mut args = json!({ "asked": true, "app": if place == "discord" { "discord" } else { "" }, "mute": true });
+        if deaf {
+            args["deaf"] = true.into();
+        }
+        return Some(args);
+    }
     if let Some(order) = deafens(s.trim_end_matches(['?', '.', '!'])).or_else(|| asks_call(s.trim_end_matches(['?', '.', '!']))) {
         return Some(order);
     }
@@ -365,6 +382,11 @@ pub async fn run(tools: &crate::tools::ToolContext, args: &Value) -> Result<Stri
     // (His yes to "Shall I use your Stream Deck's Discord app?".)
     if args["link"] == true {
         discord_rpc::keep(vault, &discord_rpc::deck().ok_or("Your Stream Deck has no Discord app any more, Sir.")?)?;
+    }
+    // ("Am I muted in Discord?")
+    if args["asked"] == true {
+        let what = if deaf.is_some() { "deafened" } else { "muted" };
+        return Ok(format!("You're {}{what}{}, Sir.", if stands(vault, args).await? { "" } else { "not " }, if app == "discord" { " in Discord" } else { "" }));
     }
     const NO_APP: &str = "Discord lets only an application of your own do that, Sir. Quick Connections has a place for it.";
     if args["end"] == true || args["who"] == true {

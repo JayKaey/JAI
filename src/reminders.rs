@@ -63,6 +63,21 @@ pub fn spoken_duration(secs: i64) -> String {
     }
 }
 
+/// What he is to be reminded of only when it rains: "take an umbrella" of "take an umbrella if it rains".
+fn if_it_rains(text: &str) -> Option<&str> {
+    static RAIN: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(.{3,}?),? (?:(?:if|when|in case) (?:it rains|its raining|it's raining|it is raining|it is going to rain)|(?:wenn|falls) es (?:regnet|regnen wird))\.?$"));
+    RAIN.captures(text.trim())?.get(1).map(|what| what.as_str())
+}
+
+#[cfg(test)]
+#[test]
+fn a_reminder_for_rain_knows_what_it_is_about() {
+    assert_eq!(if_it_rains("take an umbrella if it rains"), Some("take an umbrella"));
+    assert_eq!(if_it_rains("den Regenschirm, falls es regnet"), Some("den Regenschirm"));
+    assert_eq!(if_it_rains("check if it rains in the film"), None);
+    assert_eq!(if_it_rains("buy milk"), None);
+}
+
 /// Sir's own words turned towards him: "stretch my legs" → "stretch your legs".
 pub fn addressed_to_sir(text: &str) -> String {
     text.split(' ')
@@ -1943,7 +1958,18 @@ impl ReminderStore {
                     let often = |r: &Reminder| every(r.repeat).is_some_and(|(mins, _)| mins < 240);
                     let missed = |r: &Reminder| r.due_ms < started.timestamp_millis() - 60_000;
                     let alone = due.iter().any(often) && nobody_there().await;
-                    for r in due.into_iter().filter(|r| !often(r) || !alone && !missed(r)) {
+                    for mut r in due.into_iter().filter(|r| !often(r) || !alone && !missed(r)) {
+                        // ("Take an umbrella if it rains": told only when it does. Without a forecast it is told as it was said.)
+                        if let Some(what) = if_it_rains(&r.text).map(str::to_string) {
+                            match crate::commute_advisor::rain_soon().await {
+                                Some(false) => {
+                                    info!("[REMIND] #{} is for rain, and none is forecast.", r.id);
+                                    continue;
+                                }
+                                Some(true) => r.text = format!("{what}; it looks like rain"),
+                                None => {}
+                            }
+                        }
                         store.told_of(r.id);
                         let missed = missed(&r);
                         let what = addressed_to_sir(r.text.trim_end_matches('.'));
@@ -1990,7 +2016,11 @@ impl ReminderStore {
                         Local.from_local_datetime(&at).earliest().filter(|at| *at > now)
                     };
                     let dated = when.matches(['-', '.']).count() > 1;
-                    dated.then(as_date).flatten().or_else(|| parse_when(&spec, now).map(|(d, _)| d)).or_else(as_date).ok_or_else(|| format!("I could not understand the time '{when}'."))?
+                    // ("Every Monday at 9:00", said at ten in the morning, is no nine in the evening.)
+                    let clock = args["repeat"].is_string() && ["at ", "um "].iter().any(|at| spec.starts_with(at));
+                    let from = clock.then(|| Local.from_local_datetime(&now.date_naive().and_time(NaiveTime::MIN)).earliest()).flatten().unwrap_or(now);
+                    let due = dated.then(as_date).flatten().or_else(|| parse_when(&spec, from).map(|(d, _)| d)).or_else(as_date).ok_or_else(|| format!("I could not understand the time '{when}'."))?;
+                    if due > now { due } else { due + ChronoDuration::days(1) }
                 } else if let Some(first) = often.and_then(|code| next_of(code, now)) {
                     first
                 } else {

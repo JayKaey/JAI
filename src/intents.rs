@@ -762,8 +762,8 @@ pub fn mixer_command(text: &str) -> Option<Value> {
         re(r"^(?:mute|silence|stumm)\s+(?:everything|everyone|all|all apps|all other apps|every app|alles)\s+(?:except|but|except for|other than|apart from|besides|außer|ausser|bis auf)\s+(?:the\s+|my\s+)?([a-z][a-z0-9 ]{1,40}?)$|^(?:alles|alle)\s+(?:außer|ausser|bis auf)\s+([a-z][a-z0-9 ]{1,40}?)\s+(?:stumm|stummschalten|muten)$|^(?:(?:mach|mache|schalte|schalt|stell|stelle)\s+)?alles\s+(?:stumm|aus)\s+(?:außer|ausser|bis auf)\s+(?:den\s+|die\s+|das\s+|mein\s+|meine\s+|meinen\s+)?([a-z][a-z0-9 ]{1,40}?)$|^(?:only|nur)\s+([a-z][a-z0-9 ]{1,24}?)(?:\s+(?:audio|sound|ton))$|^solo\s+(?:the\s+|my\s+)?([a-z][a-z0-9 ]{1,24})$")
     });
     if let Some(c) = OTHERS.captures(&s) {
-        let names = c.iter().skip(1).flatten().next()?.as_str().trim();
-        if app_list(names).is_some() {
+        let names = crate::close_apps::apart(c.iter().skip(1).flatten().next()?.as_str().trim()).join(" and ");
+        if app_list(&names).is_some() {
             return Some(json!({ "action": "mute_others", "app": names }));
         }
     }
@@ -1494,6 +1494,7 @@ fn assistant_command(s: &str, original: &str) -> Option<Intent> {
     match ONE_PROGRAM.captures(s).and_then(|c| capture(&c)) {
         Some("my pc" | "my computer" | "my system" | "pc" | "computer" | "mein pc" | "i" | "we" | "in") => return tool("get_system_status", json!({"reading": reading_asked(s)})),
         Some("du") => return tool("top_processes", json!({"app_name": "you"})),
+        Some("game" | "my game" | "this game" | "spiel" | "mein spiel") => return tool("top_processes", json!({"app_name": "game"})),
         Some(name) if known_app(name) || matches!(name, "minecraft" | "sonora") || crate::tools::names_jai(name) || running_now(name) => return tool("top_processes", json!({"app_name": name})),
         _ => {}
     }
@@ -5075,6 +5076,10 @@ fn seek_place(s: &str) -> Option<String> {
             r"^(?:(?:jump|go|skip|seek|get|springe?|gehe?|spule?)\s+)?(?:(?:ahead|forwards?|back|vor|zurück|right|straight|direkt)\s+)?(?:to|zu|zum|zur|in|auf|an|ans)\s+(?:(?:the|die|das|den)\s+)?(?:(?P<next>next|nächsten)\s+)?(?P<part>chorus|refrain|hook|(?:guitar\s+|drum\s+)?solo|gitarrensolo)(?:\s+(?:of|in)\s+(?:the|this)\s+(?:song|track))?(?:\s+vor)?$|^(?:play|repeat|replay|spiele?|wiederhole?)\s+(?:(?:me|mir)\s+)?(?:(?:the|that|den|das)\s+)?(?P<again>chorus|refrain|(?:guitar\s+)?solo|gitarrensolo){AGAIN}(?:\s+ab)?$|^(?:jump|go|skip|springe?|gehe?|spule?)\s+(?:to|zu|zur|in|ans|zum)\s+(?:(?:the|die)\s+)?(?P<spot>middle|mitte|end|ende)\s+(?:of\s+(?:the|this)\s+(?:song|track)|(?:des|vom|von\s+dem)\s+(?:lied(?:es)?|songs?))$"
         ))
     });
+    static INTRO: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:skip|jump over|cut|überspringe?) (?:over |past )?(?:the |this |das |dieses )?intro(?: of (?:the|this) song)?$|^(?:go|jump|skip) to (?:the (?:first verse|singing|words|vocals)|where (?:the singing|he|she|they) (?:starts?|begins?|sings?))$"));
+    if INTRO.is_match(s) {
+        return Some("singing".into());
+    }
     if let Some(c) = PART.captures(s) {
         let solo = |name: &str| name.contains("solo");
         return Some(match (c.name("part"), c.name("again"), c.name("spot")) {
@@ -5879,7 +5884,9 @@ pub fn takes_any_name(intent: &Intent) -> bool {
     match tool {
         // ("Activate goon mode" names no app: never read another way.)
         "open_application" => args["app_name"] != crate::apps::PRIVATE_WINDOW,
-        "close_application" | "find_files" | "remove_widget" => true,
+        "close_application" | "find_files" => true,
+        // ("Empty my shopping list" names one of his lists.)
+        "remove_widget" => !args["id"].as_str().is_some_and(|id| id.ends_with("list")),
         "window_management" => args.get("target_window").is_some(),
         "create_or_update_widget" => args.get("remove_item").is_some() || args.get("add_item").is_some(),
         "hud_board" => args["action"] == "research",
@@ -8270,6 +8277,12 @@ mod tests {
         }
         for said in ["Go 30 seconds", "Go back an hour", "Skip the next two songs", "Go back a week"] {
             assert_eq!(seek_step(&normalize(said)), None, "{said}");
+        }
+        for (said, place) in [
+            ("Jump to the chorus", "chorus"), ("Spring zum Refrain", "chorus"), ("Go back to the chorus", "last_chorus"), ("Play the chorus again", "last_chorus"), ("Skip to the guitar solo", "solo"),
+            ("Go to the middle of the song", "50%"), ("Skip the intro", "singing"), ("Überspring das Intro", "singing"),
+        ] {
+            assert_eq!(seek_place(&normalize(said)).as_deref(), Some(place), "{said}");
         }
         for said in ["Go to the last minute of the match", "Go to bed", "Skip to the next minute", "Jump to conclusions"] {
             assert_eq!(seek_place(&normalize(said)), None, "{said}");

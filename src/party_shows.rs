@@ -545,6 +545,11 @@ fn parts(lines: &[&Line]) -> Vec<(bool, usize)> {
 }
 
 /// When each chorus of a song begins (s), and its longest stretch without words between two lines: its solo.
+/// Where the singing begins.
+pub fn first_line(lyrics: &Lyrics) -> Option<f32> {
+    sung_lines(lyrics).first().map(|line| line.at)
+}
+
 pub fn places(lyrics: &Lyrics) -> (Vec<f32>, Option<f32>) {
     let lines = sung_lines(lyrics);
     let parts = parts(&lines);
@@ -636,6 +641,21 @@ mod tests {
 
     const VERSE: [&str; 3] = ["the lantern sways above the gate", "a river hums beneath the stones", "we count the windows one by one"];
     const CHORUS: [&str; 3] = ["oh paper moon", "hold the silver line", "and never let it go"];
+
+    /// Where "jump to the chorus", "skip to the solo" and "skip the intro" go.
+    #[test]
+    fn a_songs_places_are_read_from_its_words() {
+        let mut sung = song(&[VERSE[0], VERSE[1], CHORUS[0], CHORUS[1], CHORUS[2], VERSE[2], CHORUS[0], CHORUS[1], CHORUS[2]]);
+        // (Thirty seconds without singing before the last chorus.)
+        for line in &mut sung.lines[6..] {
+            line.at += 30.0;
+        }
+        let (choruses, solo) = places(&sung);
+        assert_eq!(choruses, [10.0, 56.0]);
+        assert!(solo.is_some_and(|at| (22.0..28.0).contains(&at)), "{solo:?}");
+        assert_eq!(first_line(&sung), Some(2.0));
+        assert_eq!(places(&song(&VERSE)).1, None, "no gap, no solo");
+    }
 
     #[test]
     fn a_show_is_found_by_its_title_and_artist() {

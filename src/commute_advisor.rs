@@ -224,6 +224,13 @@ fn feels_like(temp: f64, wind_kmh: f64) -> f64 {
 
 /// The answer for the hours he is out: `kind` "warm", "rain", "light" (shorts, sandals) or "both"; `coldest` feels-like °C,
 /// `rain` the highest chance (%).
+/// Whether rain is likely where Sir is within the next twelve hours. None: no forecast came.
+pub async fn rain_soon() -> Option<bool> {
+    let (_, _, hours) = location_engine::home_weather(crate::live_layers::TOOLS.get()?).await.ok()?;
+    let now = Local::now().naive_local();
+    Some(hours.iter().any(|h| h.time + ChronoDuration::minutes(59) >= now && h.time <= now + ChronoDuration::hours(12) && h.precip_probability >= 40.0))
+}
+
 pub fn wear_answer(kind: &str, coldest: f64, rain: f64) -> String {
     let warm = match coldest {
         c if c < 5.0 => Some("a warm coat"),

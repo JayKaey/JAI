@@ -782,6 +782,13 @@ pub(crate) fn ordinal_digits(phrase: &str) -> String {
     spoken.trim().to_string()
 }
 
+/// The next Saturday from `today` on, today itself among them ("the weekend" is its Saturday).
+fn next_day(phrase: &str, today: chrono::NaiveDate) -> Option<chrono::NaiveDate> {
+    let name = phrase.trim_start_matches("the ").trim_start_matches("next ");
+    let day = if matches!(name, "weekend" | "wochenende") { chrono::Weekday::Sat } else { crate::pim::weekday_named(name)? };
+    Some(today + chrono::Duration::days(i64::from((day.num_days_from_monday() + 7 - chrono::Datelike::weekday(&today).num_days_from_monday()) % 7)))
+}
+
 /// "How many days are there between March 3rd and April 10th?", "how many days until
 /// Christmas?", "wie viele Tage bis zum 24.12.?", "what day of the week is the 24th of
 /// December?": counted on the calendar (a language model guesses these, and guessed 28 for 38).
@@ -823,7 +830,7 @@ pub fn answer_dates(text: &str, today: chrono::NaiveDate) -> Option<String> {
             let days = (date - today).num_days().max(0);
             return Some(if days == 0 { format!("{} is today, Sir.", capitalise(&name)) } else { format!("{} until {name}, Sir ({}).", capitalise(&count(days, unit)), spoken_date(date, today)) });
         }
-        let (date, dated) = parse_date(phrase, today, Some(today)).or_else(|| crate::sums::season_begins(phrase, today).map(|date| (date, false)))?;
+        let (date, dated) = parse_date(phrase, today, Some(today)).or_else(|| crate::sums::season_begins(phrase, today).map(|date| (date, false))).or_else(|| next_day(phrase, today).map(|date| (date, false)))?;
         let days = (date - today).num_days();
         return Some(match days {
             0 => "That is today, Sir.".to_string(),
@@ -1179,6 +1186,8 @@ mod tests {
         assert_eq!(ask("how many days until tomorrow").unwrap(), "1 day until the 7th of November, Sir.");
         assert_eq!(ask("How many weeks until summer?").unwrap(), "32 weeks and 3 days until the 21st of June 2027, Sir.");
         assert_eq!(ask("How many days until November 6th?").unwrap(), "That is today, Sir.");
+        assert_eq!(ask("How many days until the weekend?").unwrap().split(" until").next(), Some(match chrono::Datelike::weekday(&chrono::NaiveDate::from_ymd_opt(2026, 11, 6).unwrap()) { chrono::Weekday::Fri => "1 day", _ => "" }));
+        assert!(ask("How many days until Monday?").unwrap().starts_with("3 days until"));
         assert_eq!(ask("how many days until 2026-01-01").unwrap(), "The 1st of January was 309 days ago, Sir.");
         assert_eq!(ask("Wie viele Tage bis zum 24.12.?").unwrap(), "48 days until the 24th of December, Sir.");
         assert_eq!(ask("What day of the week is the 24th of December?").unwrap(), "The 24th of December is a Thursday, Sir.");

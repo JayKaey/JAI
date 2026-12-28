@@ -1285,6 +1285,10 @@ pub(crate) fn a_setting(text: &str) -> bool {
 /// "Pause the music when the ad comes": an order he knows, for a moment he cannot tell. Every router would
 /// carry it out at once, the moment unheard: he asks, with these arguments for `missing::TOOL`.
 pub(crate) fn unheard_moment(text: &str) -> Option<Value> {
+    // (When he talks, that he hears.)
+    if crate::voice_duck::command(&crate::intents::normalize_phrase(text)).is_some() {
+        return None;
+    }
     const LEAD: &str = r"(?:whenever|(?:every|each) time|(?:the )?next time|when|if|falls|as soon as|once (?:i|i['’]m|we|it|it['’]s|its|the|my|that|this)|after|(?:(?:immer|jedes(?: mal)?|(?:das )?nächstes?(?: mal)?),? )?wenn|sobald|nachdem)";
     static BEHIND: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)^(?P<order>.+?),? (?P<when>{LEAD} .+?)[\s.!?]*$")));
     static FRONT: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)^(?P<when>{LEAD} [^,]+),\s*(?:then |dann )?(?P<order>.+?)[\s.!?]*$")));

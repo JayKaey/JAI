@@ -1099,6 +1099,7 @@ impl Jai {
                 self.emit(HudEvent::ConfigState(self.config_state()));
             }
             AudioEvent::SpeechStarted { barge_in, ptt } => {
+                crate::voice_duck::voice(crate::voice_duck::SIR, true, &tokio::runtime::Handle::current());
                 crate::screen_sense::look_now();
                 // (Whisper is his from here: a video's clip being written along is dropped.)
                 crate::live_subtitles::sir_speaks();
@@ -1150,6 +1151,7 @@ impl Jai {
             }
             AudioEvent::Resumed => self.call_off_head_start(),
             AudioEvent::Discarded { speech_ms } => {
+                crate::voice_duck::voice(crate::voice_duck::SIR, false, &tokio::runtime::Handle::current());
                 self.call_off_head_start();
                 self.call_off_live_words(true);
                 self.mid_talk().ends(self.inner.speech_epoch.load(Ordering::Acquire), &[]);
@@ -1159,6 +1161,8 @@ impl Jai {
                 self.go_on();
             }
             AudioEvent::Utterance(u) => {
+                crate::voice_duck::voice(crate::voice_duck::SIR, false, &tokio::runtime::Handle::current());
+                crate::highlights::heard(&u.pcm, self.tools());
                 // (The sentence itself must never wait behind a guess at half of it.)
                 self.call_off_live_words(true);
                 *self.inner.quiet_since.lock().unwrap_or_else(|e| e.into_inner()) = Some(u.ended_at);
@@ -1771,6 +1775,7 @@ impl Jai {
         }
         let sound = crate::sound_sense::judge(ev, scores.as_deref(), &prints);
         crate::sound_sense::note(ev, sound, scores.as_deref());
+        crate::highlights::sounded(scores.as_deref(), self.tools());
         let heard = crate::sound_sense::detail(scores.as_deref(), &prints);
         let Some(sound) = sound else {
             info!("[RADAR] {ev:?}: nothing to act on ({heard})");

@@ -2055,6 +2055,17 @@ async fn app_change(app: &str, change: Change) -> Result<Vec<Applied>, String> {
     Ok(hit)
 }
 
+/// The music's session and its own level (0-1), while one is there and can be heard.
+pub(crate) async fn musics_level() -> Option<(String, f32)> {
+    let wanted = targets("music");
+    list_audio_apps().await.ok()?.into_iter().find(|s| session_matches(s, &wanted) && !s.muted).map(|s| (s.name, s.level))
+}
+
+/// A level nothing is said or shown of, and "undo that" knows nothing of (`voice_duck`).
+pub(crate) async fn set_silently(app: &str, level: f32) -> bool {
+    apps_apply(vec![app.to_string()], false, Change { level: Some(level), ..Change::default() }).await.is_ok_and(|hit| !hit.is_empty())
+}
+
 /// "Discord, Firefox": the sessions a change reached, as the mixer names them.
 fn names(hit: &[Applied]) -> String {
     hit.iter().map(|h| display_name(&h.name)).collect::<Vec<_>>().join(", ")
@@ -2802,6 +2813,8 @@ pub async fn tool(args: &Value) -> Result<String, String> {
         "keep_app" | "keep_volume" => keep_app_volume(app.ok_or("keep_app needs app.")?, level.ok_or("keep_app needs level (0-100).")?).await,
         "forget_app" | "forget_volume" => forget_app_volume(app.ok_or("forget_app needs app.")?),
         "kept_apps" | "kept_volumes" => Ok(kept_apps()),
+        // "Turn the music down while I talk."
+        "duck" => crate::voice_duck::set(args),
         // "Which audio device am I using?": the one, not the list.
         "device" | "output_device" => {
             let now = output_devices().await?.into_iter().find(|d| d.default).map(|d| d.name);
@@ -3396,7 +3409,7 @@ pub fn tool_definition() -> Value {
         "name": "control_audio_mixer",
         "description": "EVERY volume request goes here (never control_music): the PC's master volume and each app's own (browser, Discord, Sonora, Spotify, games …). \"Set Sonora to 30 % and Discord to 100 %\" → set_apps; \"lower my browser by 50 %\" → change_app browser delta -50; \"make it 20 % louder\" → change_app app it delta 20 (it = the last request's app); \"mute Chrome\" → mute_app; \"mute everything except Discord\" → mute_others discord; \"lower the volume by 5 %\" → change_master delta -5; \"make everything loud again\" → restore; save_mix / load_mix (name); \"what's playing audio\" → list; \"I can't hear anything\" → no_sound (fixes what is muted or nearly off); \"keep Discord at 30 percent\" / \"always set Spotify to 20 %\" → keep_app (set whenever it plays), \"forget Discord's volume\" → forget_app, \"which volumes do you keep\" → kept_apps. A level is 0-100 and absolute; a change is ALWAYS a delta.",
         "parameters": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["set_master", "change_master", "mute_master", "unmute_master", "set_app", "set_apps", "change_app", "mute_app", "unmute_app", "mute_others", "restore", "undo_last", "get_master", "get_app", "muted", "quiet", "loud", "fade", "match_app", "set_all_apps", "keep_app", "forget_app", "kept_apps", "no_sound", "save_mix", "load_mix", "delete_mix", "list_mixes", "list", "device", "devices", "switch_device"]},
+            "action": {"type": "string", "enum": ["set_master", "change_master", "mute_master", "unmute_master", "set_app", "set_apps", "change_app", "mute_app", "unmute_app", "mute_others", "restore", "undo_last", "get_master", "get_app", "muted", "quiet", "loud", "fade", "match_app", "set_all_apps", "keep_app", "forget_app", "kept_apps", "duck", "no_sound", "save_mix", "load_mix", "delete_mix", "list_mixes", "list", "device", "devices", "switch_device"]},
             "seconds": {"type": "number", "description": "mute_app / mute_master: the mute ends by itself after this long; fade: it takes this long"},
             "way": {"type": "string", "enum": ["out", "in"], "description": "fade: out to silence, in back to where it was"},
             "to": {"type": "string", "description": "match_app: the app whose level to go by"},

@@ -64,6 +64,7 @@ pub fn has_way_back(tool: &str, args: &Value) -> bool {
         "control_jai_lifecycle" => action == "mute_tts",
         "hud_board" => matches!(action, "close" | "close_board"),
         crate::pc_settings::TOOL => action == "set",
+        crate::call_mode::TOOL => args["mute"] == true,
         "pc_warnings" => matches!(action, "on" | "off"),
         // ("Don't play this song until tomorrow".)
         crate::music_memory::TOOL => action == "never",
@@ -205,6 +206,21 @@ pub fn way_back(tool: &str, args: &Value, said: &str, before: &Snapshot, after: 
     }
     match (tool, action) {
         // (Where Sir's windows stood, and which filled its screen: `keep_the_desk`.)
+        ("control_audio_mixer", "duck") => {
+            let on = args["on"] != false;
+            step.calls.push(("control_audio_mixer", json!({ "action": "duck", "who": args["who"], "on": !on })));
+            step.done = if on { "the music stays as it is" } else { "the music goes down for a voice again" };
+        }
+        // ("Mute me in Discord for two minutes".)
+        (crate::call_mode::TOOL, _) if args["mute"].is_boolean() => {
+            let mute = args["mute"] == true;
+            let mut back = json!({ "app": args["app"], "mute": !mute });
+            if let Some(deaf) = args["deaf"].as_bool() {
+                back["deaf"] = (!deaf).into();
+            }
+            step.calls.push((crate::call_mode::TOOL, back));
+            step.done = if mute { "they hear you again" } else { "you're muted again" };
+        }
         ("pc_warnings", "on" | "off") => {
             step.calls.push(("pc_warnings", json!({ "action": if action == "on" { "off" } else { "on" }, "what": args["what"] })));
             step.done = if action == "on" { "those warnings are off again" } else { "I warn you again" };

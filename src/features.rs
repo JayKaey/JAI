@@ -333,6 +333,11 @@ pub fn route_text(text: &str) -> Option<Route> {
         return verbatim(tool, args);
     }
 
+    // ("Turn the music down while I talk".)
+    if let Some(args) = crate::voice_duck::command(&crate::intents::normalize_phrase(text)) {
+        return verbatim("control_audio_mixer", args);
+    }
+
     // ("Move this window a bit to the left", "keep Discord on top".)
     if let Some(args) = crate::window_shape::asked(&crate::intents::normalize_phrase(text)) {
         return verbatim("window_management", args);

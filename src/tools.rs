@@ -1239,6 +1239,10 @@ impl ToolContext {
             "undo_last_file_edit" => self.after_file_write(file_ops::undo_tool(&args, self.focus.last_file()).await, &args),
             "search_conversation" => memory::conversation_tool(&self.memory, &args),
             "network_status" => Ok(diagnostics::network_status(&self.monitor.latest()).await),
+            "top_processes" if args["app_name"] == "game" => match crate::vram_guard::game_now() {
+                Some((title, _)) => Ok(diagnostics::spoken_use(&title, apps::uses("game").await)),
+                None => Ok("No game is running, Sir.".into()),
+            },
             "top_processes" if args["app_name"].is_string() => {
                 let name = args["app_name"].as_str().unwrap_or_default();
                 Ok(diagnostics::spoken_use(&if names_jai(name) { "J.A.I.".to_string() } else { apps::display_name(name) }, apps::uses(name).await))

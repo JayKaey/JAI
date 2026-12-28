@@ -211,6 +211,14 @@ pub async fn run(ctx: &crate::tools::ToolContext, args: &Value) -> Result<String
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_reminder_about_this_tab_names_the_page() {
+        let front = Some(("How to repot a cactus — Mozilla Firefox", "firefox"));
+        assert_eq!(meant("this tab", front).as_deref(), Some("look at “How to repot a cactus”"));
+        assert_eq!(meant("the dentist", front), None);
+        assert_eq!(meant("this tab", Some(("notes.txt", "kate"))), None, "no browser is in front");
+    }
+
     fn arg(s: &str) -> Option<(String, String)> {
         command(s).map(|a| (a["action"].as_str().unwrap().to_string(), a["which"].as_str().unwrap_or("").to_string()))
     }

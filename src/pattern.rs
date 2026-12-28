@@ -22,6 +22,12 @@ impl std::ops::Deref for Regex {
     }
 }
 
+/// Patterns written in the source, asked for all at once: which of them a text matches.
+pub fn all_of(patterns: &[String]) -> regex::RegexSet {
+    let patterns: Vec<String> = patterns.iter().map(|p| compact(p)).collect();
+    regex::RegexSetBuilder::new(patterns).dfa_size_limit(1 << 20).build().expect("valid patterns")
+}
+
 /// A pattern written in the source.
 pub fn re(pattern: &str) -> Regex {
     Regex::new(pattern).expect("a valid pattern")

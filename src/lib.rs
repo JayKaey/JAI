@@ -397,6 +397,8 @@ mod wake_pc;
 mod widgets;
 mod wikipedia;
 mod window_commands;
+mod voice_duck;
+mod highlights;
 mod window_shape;
 mod windows_by_word;
 mod window_drill;
@@ -1055,6 +1057,8 @@ pub fn run() -> ExitCode {
             // The orders Sir put off before he was last closed: what is still ahead waits on,
             // what fell due meanwhile is dropped and told once.
             later::load();
+            runtime.spawn(voice_duck::start());
+            highlights::start();
             ear::set_db(&db);
             speaker_id::preload();
             // The last clips of his own orders, when Sir has them kept (`voice_clips`).
@@ -1551,6 +1555,7 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     #[cfg(target_os = "linux")]
     sound_events::start();
     audio_mixer::start_keeper(shutdown.clone());
+
     where_was_i::start(app.tools().clone(), shutdown.clone());
     // A dry line now and then (a long stretch at the PC, a hot GPU).
     kit_wit::start(app.tools().monitor.subscribe());

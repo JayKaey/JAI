@@ -204,6 +204,16 @@ pub fn find(query: &str) -> Option<Game> {
     library().into_iter().filter(|g| names(query, &g.name) || names(query, &g.folder)).min_by_key(|g| g.name.len())
 }
 
+/// The game he played last, or the one before it while that one runs.
+fn last_game() -> Option<String> {
+    if cfg!(test) {
+        return Some("Test Quest".into());
+    }
+    let running = lock(&SESSION).as_ref().map(|(title, _)| title.clone());
+    let played = crate::kit::list("playtime").into_iter().filter_map(|(key, _, at)| key.split_once('|').map(|(day, title)| ((day.to_string(), at), title.to_string())));
+    played.filter(|(_, title)| Some(title) != running.as_ref()).max().map(|(_, title)| title)
+}
+
 // ---------------------------------------------------------------------------- his words ----
 
 static START: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:please\s+)?(?:start|launch|boot up|fire up)\s+(?:the\s+game\s+|my\s+)?(.+?)(?:\s+for me)?(?:\s+please)?$"));
@@ -228,7 +238,7 @@ static DOWNLOAD_WATCH: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:tell me|let m
 static DOWNLOAD_ASK: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:how far is|how's|how is)\s+(?:the|my)\s+(?:(?P<g>.+?)\s+)?download$|^is\s+(?:the|my)\s+(?:(?P<h>.+?)\s+)?download\s+(?:done|finished)$"));
 static BEDTIME: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:remind me to |tell me to )?stop (?:gaming|playing) at (?P<t>.+?) on school nights$"));
 static UNPLAYED: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:which|what)\s+games\s+(?:(?:havent|haven\s+t|haven't|have\s+not|didnt|didn\s+t|didn't|did\s+not)\s+i|(?:have|did)\s+i\s+not)\s+(?:played|play|touched|opened)(?:\s+(?:in|for)\s+(?:months|a\s+while|ages|a\s+long\s+time|a\s+year))?$|^(?:show|list)\s+(?:me\s+)?(?:my\s+)?(?:unplayed|forgotten|untouched)\s+games$|^welche\s+spiele\s+(?:habe|hab)\s+ich\s+(?:lange|seit\s+monaten|ewig|nie)\s+nicht\s+(?:mehr\s+)?gespielt$")
+    re(r"^(?:which|what)\s+games\s+(?:(?:havent|haven\s+t|haven't|have\s+not|didnt|didn\s+t|didn't|did\s+not)\s+i|(?:have|did)\s+i\s+not)\s+(?:played|play|touched|opened)(?:\s+yet)?(?:\s+(?:in|for)\s+(?:months|a\s+while|ages|a\s+long\s+time|a\s+year))?$|^(?:show|list)\s+(?:me\s+)?(?:my\s+)?(?:unplayed|forgotten|untouched)\s+games$|^welche\s+spiele\s+(?:habe|hab)\s+ich\s+(?:lange|seit\s+monaten|ewig|nie)\s+nicht\s+(?:mehr\s+)?gespielt$")
 });
 static BEDTIME_OFF: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:turn off|stop|cancel|no more|switch off)\s+the school night (?:reminder|nudge)$"));
 
@@ -414,6 +424,9 @@ pub fn command(s: &str) -> Option<Value> {
     if UNPLAYED.is_match(s) {
         return Some(json!({"action": "unplayed"}));
     }
+    if s == "start the last game" {
+        return Some(json!({"action": "start", "game": last_game()?}));
+    }
     // Last: "start X" only where X is one of his games ("start the timer" is not).
     let game = find(START.captures(s)?.get(1)?.as_str())?;
     Some(json!({"action": "start", "game": game.name}))
@@ -430,7 +443,10 @@ pub async fn run(args: &Value) -> Result<String, String> {
     let game = args["game"].as_str().unwrap_or("");
     match args["action"].as_str().unwrap_or("") {
         "start" => {
-            let g = find(game).ok_or_else(|| format!("I can't find {game} among your games, Sir."))?;
+            let Some(g) = find(game) else {
+                // (One that neither Steam nor Epic starts: Minecraft, Roblox.)
+                return crate::apps::open(game, &[]).await.map_err(|_| format!("I can't find {game} among your games, Sir."));
+            };
             if !crate::platform::hands_off() {
                 crate::platform::open(&g.launch)?;
             }

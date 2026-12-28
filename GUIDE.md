@@ -50,7 +50,8 @@ The models and runtimes are too large for git and are not in this repository:
   A larger one for the graphics card (`Qwen3.5-4B-Q4_K_M.gguf`, 2.7 GB) is fetched only when you
   switch it on (see "How he understands you").
 - Instant Replay ("clip that") keeps the screen only once you have switched it on (“turn on instant
-  replay”, or the Integrations window).
+  replay”, or the Integrations window). Highlights, the clips he saves by himself when somebody laughs or
+  shouts in a game, are off until you ask for them, too.
 - `runtime\llama` and `runtime\espeak-ng`: when they are missing, `tools\package.ps1` fetches
   llama.cpp's server (release b12774, checked by its SHA-256; only the server and its libraries
   are kept) and copies eSpeak NG from a local install.
@@ -265,6 +266,8 @@ Like the butler of the films, he speaks up only when it matters and steps back o
   are not using draws at most 30 frames a second). He never changes another program's volume by
   himself. Linux reads
   PipeWire's recording streams through `pactl`, Windows the capture sessions.
+- **Am I muted in Discord?** He asks Discord and tells you. "Mute me in Discord for two minutes" ends
+  by itself.
 - **Mute or deafen me in Discord.** "Mute me in Discord" and "deafen me in Discord" ("schalte mich
   in Discord stumm", "mach mich in Discord taub") press Discord's own mute and deafen, once he is
   [linked to Discord](#discords-own-mute-and-deafen); "unmute me" and "undeafen me" take it back.
@@ -593,6 +596,20 @@ Nothing touches the drive before that, and “turn off instant replay” forgets
 replay to two minutes” says how far back it goes, 10 seconds to 5 minutes; the Integrations window has it
 as a setting, too. Your microphone is not on it.
 
+**“Save my highlights automatically”** (“clip it whenever I scream”, “speicher meine Highlights
+automatisch”) lets him clip by himself: while a game runs he listens for laughing, shouting and cheering,
+from you and from friends in your call, and saves the last half minute, six seconds after the moment. He says
+nothing about it, saves at most one a minute and fifteen a game, and stops with “turn off highlights”. It is
+off until you want it. The clips have the PC's sound, so friends in your call are heard in them: tell them.
+“Delete my highlights” puts them all into the bin after your yes, except those you gave a name.
+
+**“Make a video of today's clips”** (“make a highlight reel of yesterday”, “füg die Clips von heute zusammen”)
+joins them to one film, oldest first, in seconds and without a loss; “make it small enough for Discord” is for
+that film then.
+
+**“Rename the last clip to best goal”** gives its folder that name, and **“how many clips do I have?”** counts
+them and tells what they take.
+
 **“Play the last clip”**, **“where are my clips?”** and **“delete the last clip”** do for clips what they do
 for recordings, and “is instant replay on?” tells you.
 
@@ -873,6 +890,12 @@ Discord" read the other app's level off the mixer. "Set all apps to 100 %" (or "
 master. Questions ("is the sound on?") only ever read. Which device plays is
 not his to change: "switch to my speakers" says so, "which audio device am I using?" tells.
 
+"Turn the music down while I talk" lets the music sink to a third of its level while your voice is
+heard, and rise again a good second after the last word. "Make the music quieter when someone talks
+in Discord" does it for your friends' voices, while he listens to your call; "… when anyone talks"
+for both, "… to 20 percent when I talk" to that level. "Stop turning the music down when I talk"
+ends it. It is off at first, and a level you set by hand meanwhile stays.
+
 "Keep Discord at 30 percent" ("always set Spotify to 20 %", "Discord immer auf 30 Prozent") sets
 it now and again whenever that app starts to play: every three seconds he looks at the mixer and
 sets each kept app once per run of it, so you can still move it by hand. "Which volumes do you
@@ -924,7 +947,7 @@ click with shuffle on does; where the playlist does not start as itself, the son
 and he says so).
 "What's in the queue?" reads what comes next; "play Highway to Hell next" puts it right after the
 song playing, "add Thunderstruck to the queue" at the end. "Turn on shuffle", "repeat this song"
-("repeat the playlist", "repeat off"), "jump to the chorus", "play the chorus again", "skip to the
+("repeat the playlist", "repeat off"), "skip the intro", "jump to the chorus", "play the chorus again", "skip to the
 guitar solo" (he knows them by the song's words, so a song without timed words has none; the solo is
 its longest stretch without singing), "go to the middle of the song", "skip ahead 30 seconds", "go back 10 seconds", "jump to
 1:30" (or "to one minute thirty"), "restart the song", "like this song" and "unlike it" are Sonora's own switches. Sonora
@@ -1461,6 +1484,8 @@ where one verb stands for both: "open Discord and Steam at eight".
 One verb is enough for several things: "turn off the music and the lights", "close the weather and the
 calendar", "mach Discord und Steam zu". And one order may name two times: "wake me at eight and at nine",
 "remind me at eight and at nine to take my pills", "a timer for ten minutes and one for twenty".
+"Remind me tomorrow morning to take an umbrella if it rains" is only told when rain is forecast for the
+twelve hours after it. "Close the game in ten minutes and shut down the PC" means both in ten minutes.
 
 If something would be cut short he says so: "Sir, a download is still running. Shall I shut down
 regardless?" "No, when it's done" is an answer: he waits for the download (or the build) and then
@@ -1481,6 +1506,7 @@ An order can wait for something to happen instead of a time, said before it or b
 - "When the download is done, shut down the PC", "fahr den PC runter, wenn der Download fertig ist":
   what your browser is fetching into the Downloads folder and what Steam is fetching, all of it.
 - "When Example Quest is downloaded, start it": one Steam game.
+- "Stop the music after three songs", "play three songs and then stop": this one and two more.
 - "Stop the music after this song", "when the film is over, put the PC to sleep": what plays now, in
   any player. Paused in the middle it is not over.
 - "When I'm done playing, open the mixer", "after this game …": when the game you are in is closed.
@@ -2674,6 +2700,9 @@ as the hands that make it, beside what it does.
   just like one of them he can't tell apart, and he says so. Your signs work at any time, like a
   thumb up, also while your hand steers the PC. He keeps numbers and the drawing of the hand on
   this PC, never a picture.
+
+By word: “what does the fist do?” tells you, “delete the gesture for mute” takes one away after your
+yes, and “make the hand control slower” (or faster) changes how far the pointer goes.
 
 What you change counts at once. **Undo** takes it back step by step, and **Put the originals back**
 restores the list above. The sign that takes hold of the PC and the speed of the pointer are at the

@@ -583,6 +583,11 @@ impl CallVad {
         self.rate * Self::FRAME_MS / 1000
     }
 
+    /// Whether what it hears right now is speech, and no knock or click.
+    pub fn voiced(&self) -> bool {
+        self.in_speech && self.voiced_ms >= 160
+    }
+
     /// One frame (mono, `frame_len` samples); returns a finished utterance and its voiced ms.
     pub fn push_frame(&mut self, frame: &[f32]) -> Option<(Vec<f32>, u32)> {
         let rms = (frame.iter().map(|s| s * s).sum::<f32>() / frame.len().max(1) as f32).sqrt();
@@ -699,9 +704,18 @@ fn capture_loop(device: String) {
         pending.extend(chunk);
         while pending.len() >= frame {
             let f: Vec<f32> = pending.drain(..frame).collect();
-            if let Some((clip, voiced)) = vad.push_frame(&f) {
+            let talked = vad.voiced();
+            let said = vad.push_frame(&f);
+            if let Some(h) = HANDLES.get().filter(|_| talked != vad.voiced()) {
+                crate::voice_duck::voice(crate::voice_duck::FRIENDS, !talked, &h.rt);
+            }
+            if let Some((clip, voiced)) = said {
                 let pcm = crate::dsp::resample(&clip, rate as u32, 16_000);
                 if let Some(h) = HANDLES.get() {
+                    {
+                        let _within = h.rt.enter();
+                        crate::highlights::heard(&pcm, h.app.tools());
+                    }
                     h.rt.spawn(async move {
                         let may_be_his = |text: &str| h.app.may_be_named(text) || lock(&CALLED).is_some_and(|at| at.elapsed() < AFTER_HIS_NAME);
                         if let Ok(t) = h.stt.overhear(pcm, voiced, may_be_his).await {

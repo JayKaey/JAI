@@ -215,6 +215,45 @@ fn polite_gerund(text: &str) -> Option<String> {
     Some(format!("{verb}{rest}"))
 }
 
+/// "Can you turn on the light for me?", "I want you to skip this song", "… please": the order alone, for rules that
+/// know it only as an order. Whatever is none stays as it was said: "can you keep a secret?".
+fn asked_politely(text: &str) -> Option<String> {
+    static LEAD: LazyLock<Regex> = LazyLock::new(|| {
+        crate::pattern::re(concat!(
+            r"(?i)^(?:(?:hey|ok|okay),? )?(?:(?:jai|jay)[,.!]? )?(?:(?:so|and|now|then|also|well),? )?",
+            r"(?:(?:can|could|would|will) you|i (?:want|need|would like|would love) you to|i['’]?d (?:like|love) you to|(?:would you )?be so kind (?:and|to|as to)|do me a favou?r(?:,| and)|go ahead and|please)",
+            r"(?:,? (?:please|just|quickly|maybe|kindly|possibly|also|now|then|go ahead and))* "
+        ))
+    });
+    static TAILS: LazyLock<[Regex; 2]> = LazyLock::new(|| {
+        [r"(?i)(?:,? (?:please|for me|if you can|if you could|would you|will you|could you|thanks|thank you|bitte))+$", r"(?i)(?:,? (?:please|thanks|thank you|bitte))+$"].map(crate::pattern::re)
+    });
+    // (What he wants written, sent or kept may end like that itself: "tell Max to wait for me".)
+    const OWN_WORDS: [&str; 9] = ["tell", "write", "send", "text", "remind", "schreib", "schreibe", "sag", "erinnere"];
+    // ("Can you sleep?", "can you read?" ask about him.)
+    const ALONE: [&str; 12] = ["stop", "pause", "resume", "continue", "skip", "mute", "unmute", "repeat", "listen", "shuffle", "hurry", "leave"];
+    let said = text.trim().trim_end_matches(['?', '.', '!', ' ']);
+    let lead = LEAD.find(said);
+    let order = lead.map_or(said, |lead| &said[lead.end()..]);
+    let verb = order.split([' ', ',']).next().unwrap_or("").to_lowercase();
+    let order = TAILS[usize::from(OWN_WORDS.contains(&verb.as_str()))].find(order).map_or(order, |tail| &order[..tail.start()]);
+    let known = crate::ears::COMMAND_VERBS.contains(&verb.as_str()) || MORE_ORDERS.split(' ').any(|more| more == verb);
+    let asks = !order.contains(' ') && !ALONE.contains(&verb.as_str()) || verb == "like" && lead.is_some_and(|lead| lead.as_str().to_lowercase().contains("would you"));
+    if order.len() == said.len() || order.contains(['?', '!']) || !known || asks {
+        return None;
+    }
+    let mut letters = order.chars();
+    let order: String = letters.next()?.to_uppercase().chain(letters).collect();
+    let order = normalize_user_input_typos(&order);
+    (crate::brain::fast_as_said(&order).is_some() || crate::later::route(&order).is_some() || crate::ear::is_order(&order)).then_some(order)
+}
+
+/// Verbs his orders begin with, beside `ears::COMMAND_VERBS`.
+const MORE_ORDERS: &str = "track forget clear record learn log install clip change wake rename wipe empty fix background undo toggle say remember print plot fly \
+    export eject edit dim call unzip zip tilt tidy stash split snooze sleep sign shrink shorten share scroll scan rotate roll quit jump join merge freeze flip fill cut connect \
+    compile hang follow deafen draw free like limit drop accept compare black finish overlap prepare push let continue code dictate pair watch count wait warn always never deal \
+    use keep skip shuffle type sort upload download answer accept reject postpone reschedule invite subtract multiply divide measure roast beatbox sing dance encode decode capture screenshot reset reboot reload refresh calibrate recap test";
+
 /// Commands as the recogniser mishears them (2026-11-07 verifier, matrix F: stock voices said
 /// them, Whisper wrote "JAI Mude", "Java's Pulse", "monitor too", "start stop watch", "is
 /// anything mutant", "Tugglespan mode", "was playing"). Whole commands and fixed pairs only,
@@ -341,6 +380,9 @@ pub fn normalize_user_input_typos(text: &str) -> String {
     if let Some(heard) = misheard(text).or_else(|| glued_to_an_app(text)) {
         return normalize_user_input_typos(&heard);
     }
+    if let Some(order) = asked_politely(text) {
+        return order;
+    }
     // ("At five p. m." is one word; a feast is the date it falls on.)
     static HALF: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)\b(\d{1,2}(?::\d\d)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|thirty|forty[ -]five|o['’]?clock)\s*\b([ap])(?:\.\s?|\s+)m\b\.?"));
     if HALF.is_match(text) {
@@ -364,6 +406,12 @@ pub fn normalize_user_input_typos(text: &str) -> String {
     // Code, pasted text and long dictation are left exactly as written.
     if tokens.is_empty() || tokens.len() > 40 || trimmed.contains("```") {
         return text.to_string();
+    }
+    // (A whole sentence his rules know in other words, before any of them takes a part of it.)
+    if (2..=20).contains(&tokens.len()) {
+        if let Some(known) = crate::plain_english::known(text) {
+            return normalize_user_input_typos(&known);
+        }
     }
     let whole = tokens.len() <= 2;
     let mut changed = false;

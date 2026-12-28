@@ -5083,8 +5083,8 @@ pub(crate) fn precision_music_intent(text: &str) -> Option<Intent> {
     if !integration_router::has_music_language(text) { return None; }
     let normalized = intents::normalize_phrase(text);
     // ("Play my playlist when I make a fist", "… when I leave the room": not now. "Play GTA 5": a game.
-    // "Play the last recording": a film of the screen.)
-    if crate::kit_notes::rule_command(&normalized).is_some() || crate::room_camera::command(&normalized).is_some() || crate::kit_games::by_name(&normalized).is_some() || crate::screen_recorder::command(&normalized).is_some() || crate::music_memory::command(&normalized).is_some() {
+    // "Play the last recording", "play the last clip": a film of the screen.)
+    if crate::kit_notes::rule_command(&normalized).is_some() || crate::instant_replay::asked(&normalized).is_some() || crate::room_camera::command(&normalized).is_some() || crate::kit_games::by_name(&normalized).is_some() || crate::screen_recorder::command(&normalized).is_some() || crate::music_memory::command(&normalized).is_some() {
         return None;
     }
     // "Play a random song from my Focus playlist", "spiel ein zufälliges Lied aus meiner Focus

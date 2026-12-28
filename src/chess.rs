@@ -614,7 +614,19 @@ fn told_record(mut games: Vec<&Value>, who: Option<&str>) -> String {
         _ => "was a draw",
     };
     let name = if who.is_some() { String::new() } else { format!(", against {} with {} Elo,", last["who"].as_str().unwrap_or("someone"), last["elo"]) };
-    if n == 1 { format!("{all}: that{name} {how}.").replace(", you", " you") } else { format!("{all}. The last one{name} {how}.").replace(", you", " you") }
+    if n == 1 { format!("{all}: that{name} {how}.") } else { format!("{all}. The last one{name} {how}.") }
+}
+
+#[cfg(test)]
+#[test]
+fn the_record_counts_what_was_finished() {
+    assert_eq!(record_asked("whats my chess record").map(|asked| asked["action"].clone()), Some(json!("record")));
+    assert!(record_asked("whats my record").is_none() && record_asked("who won the last game").is_none(), "that may be another game");
+    let game = |how: &str, at: i64| json!({ "who": "Ada", "elo": 800, "how": how, "at": at });
+    let games = [game("won", 1), game("lost", 3), game("won", 2)];
+    assert_eq!(told_record(games.iter().collect(), None), "2 of 3 games won, Sir, 1 lost and 0 drawn. The last one, against Ada with 800 Elo, you lost.");
+    assert_eq!(told_record(games.iter().take(1).collect(), Some("Ada")), "One game against Ada so far, Sir: that you won.");
+    assert!(told_record(Vec::new(), None).starts_with("I have no finished game"));
 }
 
 /// `who` thinks on a thread of its own: J.A.I. himself about a second and a half, the others only

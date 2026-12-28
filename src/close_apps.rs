@@ -270,6 +270,25 @@ fn names(v: &Value) -> Vec<String> {
     }
 }
 
+/// The names as `names` takes them apart, and "discord spotify and steam": its comma is gone by the time a rule reads it.
+pub(crate) fn apart(said: &str) -> Vec<String> {
+    let known = |words: &[&str]| crate::intents::known_app(&words.join(" "));
+    let each = |name: String| {
+        let words: Vec<&str> = name.split(' ').collect();
+        if words.iter().all(|word| known(&[*word])) {
+            return words.iter().map(|word| word.to_string()).collect();
+        }
+        let (mut at, mut out) = (0, Vec::new());
+        while at < words.len() {
+            let Some(to) = (at + 1..=words.len()).rev().find(|to| known(&words[at..*to])) else { return vec![name] };
+            out.push(words[at..to].join(" "));
+            at = to;
+        }
+        out
+    };
+    names(&json!(said)).into_iter().flat_map(each).collect()
+}
+
 pub(crate) fn list(items: &[String]) -> String {
     match items {
         [] => String::new(),
@@ -586,7 +605,7 @@ pub fn command(s: &str) -> Option<Value> {
         };
         match count {
             Some(n) => args["exclude_random_count"] = n,
-            None if !kept.is_empty() => args["exclude_names"] = json!(names(&json!(kept))),
+            None if !kept.is_empty() => args["exclude_names"] = json!(apart(kept)),
             None => {}
         }
         rest = rest.replacen(&c[0], " ", 1);
@@ -740,6 +759,11 @@ mod tests {
         assert_eq!(call("close all applications"), Some(json!({})));
         assert_eq!(call("Close everything except Discord"), Some(json!({"exclude_names": ["discord"]})));
         assert_eq!(call("close all apps except discord and spotify"), Some(json!({"exclude_names": ["discord", "spotify"]})));
+        assert_eq!(call("Close everything except Discord, Spotify and Steam"), Some(json!({"exclude_names": ["discord", "spotify", "steam"]})));
+        for said in ["Close everything except Discord and Spotify", "Close all my apps except Discord, Spotify and Steam", "Schließ alles außer Discord und Spotify"] {
+            assert_eq!(crate::compound_planner::clauses(said).len(), 1, "{said}: Spotify is to stay");
+        }
+        assert_eq!(crate::compound_planner::clauses("Close everything except Discord and play music").len(), 2);
         assert_eq!(call("Close everything but the browser"), Some(json!({"exclude_names": ["the browser"]})));
         assert_eq!(call("close all programs except this one"), Some(json!({"exclude_names": ["this one"]})));
         assert_eq!(call("close everything except a few random ones"), Some(json!({"exclude_random_count": "a few"})));

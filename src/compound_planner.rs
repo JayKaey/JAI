@@ -130,6 +130,7 @@ fn tells_when(last: &str, next: &str) -> bool {
 /// The clauses of a sentence and whether each begins a later stage ("…, then …"). One clause:
 /// an ordinary command.
 pub fn clauses(text: &str) -> Vec<(String, bool)> {
+    const EXCEPT: [&str; 7] = [" except ", " but ", " other than ", " apart from ", " besides ", " außer ", " bis auf "];
     let lower = text.to_lowercase();
     // (A price and its limit are one order, however he puts it.)
     if !THEN.iter().chain(AND).any(|s| lower.contains(s)) || crate::deal_sniper::order(text).is_some_and(|(tool, _)| tool == crate::deal_sniper::TOOL) {
@@ -148,6 +149,12 @@ pub fn clauses(text: &str) -> Vec<(String, bool)> {
         }
         if let Some((last, _)) = out.last_mut().filter(|(last, _)| tells_when(last, &clause) || crate::kit_school::same_homework(last, &clause) || crate::deal_sniper::goes_on(last, &clause)) {
             *last = format!("{last}, {clause}");
+            continue;
+        }
+        // ("Close everything except Discord and Spotify": both are to stay.)
+        let name = clause.to_lowercase();
+        if let Some((last, _)) = out.last_mut().filter(|(last, _)| EXCEPT.iter().any(|word| last.to_lowercase().contains(word)) && intents::known_app(name.trim_start_matches("the ").trim_start_matches("my "))) {
+            *last = format!("{last} and {clause}");
             continue;
         }
         out.push((clause, (staged || carried) && !out.is_empty()));

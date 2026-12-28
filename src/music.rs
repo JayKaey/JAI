@@ -1346,7 +1346,7 @@ impl MusicEngine {
                     "set_repeat" => crate::sonora::switch("repeat", Some(repeat_mode(&state))),
                     "like" => crate::sonora::switch("like", Some("on")),
                     "unlike" => crate::sonora::switch("like", Some("off")),
-                    _ if matches!(state.as_str(), "chorus" | "last_chorus" | "solo") => crate::sonora::seek(part_of_song(&state).await?),
+                    _ if matches!(state.as_str(), "chorus" | "last_chorus" | "solo" | "singing") => crate::sonora::seek(part_of_song(&state).await?),
                     _ => crate::sonora::seek(seek_of(args.get("position").unwrap_or(&Value::Null)).ok_or("seek needs 'position': seconds (90 or \"1:30\"), a step (\"+30\", \"-10\") or a share (\"50%\").")?),
                 };
                 sonora_up().await.ok_or(NO_SONORA)?;
@@ -2045,8 +2045,11 @@ async fn part_of_song(part: &str) -> Result<crate::sonora::Seek, String> {
         Some(lyrics) => Some(lyrics),
         None => crate::lyric_source::find(&song, |_| ()).await,
     };
-    let (choruses, solo) = crate::party_shows::places(&lyrics.ok_or("I don't know this song's words, Sir, so I can't tell where that begins.")?);
+    let lyrics = lyrics.ok_or("I don't know this song's words, Sir, so I can't tell where that begins.")?;
+    let (choruses, solo) = crate::party_shows::places(&lyrics);
     let at = match part {
+        // ("Skip the intro": never back to it.)
+        "singing" => Some(crate::party_shows::first_line(&lyrics).filter(|at| *at > here + 2.0).ok_or("It's over already, Sir.")?),
         "chorus" => choruses.iter().find(|at| **at > here + 3.0).or(choruses.first()).copied(),
         "last_chorus" => choruses.iter().rev().find(|at| **at < here - 3.0).or(choruses.first()).copied(),
         _ => solo,

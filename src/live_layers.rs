@@ -124,7 +124,7 @@ pub struct Spot {
 }
 
 /// The tools' context, for `here()` (set at start-up).
-static TOOLS: OnceLock<ToolContext> = OnceLock::new();
+pub(crate) static TOOLS: OnceLock<ToolContext> = OnceLock::new();
 
 /// Where the demo and the tests put Sir.
 pub const DEMO_HERE: (f64, f64) = (48.7758, 9.1829);

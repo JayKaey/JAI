@@ -1229,6 +1229,8 @@ pub(crate) async fn processes_of(name: &str, measured: bool) -> Vec<(u32, f32, u
     // (Minecraft runs as Java, as the mixer and the screen time know it too. Elsewhere than on
     // Windows the folder that Java lies in tells it from any other program's.)
     let minecraft = query == "minecraft";
+    // ("The game": the one that runs, whatever its program is called.)
+    let playing = query == "game";
     if minecraft {
         wanted.push("javaw".to_string());
     }
@@ -1248,7 +1250,7 @@ pub(crate) async fn processes_of(name: &str, measured: bool) -> Vec<(u32, f32, u
             if himself || own.contains(pid) {
                 return himself && (Some(**pid) == me || process.parent() == me && matches!(stem.as_str(), "llama-server" | "cloudflared"));
             }
-            !stem.contains("crashpad") && wanted.iter().any(|w| stem == *w || (w.len() >= 4 && stem.starts_with(w.as_str()))) || minecraft && stem == "java" && is_game(pid)
+            playing && crate::vram_guard::is_game_process(pid.as_u32()) || !stem.contains("crashpad") && wanted.iter().any(|w| stem == *w || (w.len() >= 4 && stem.starts_with(w.as_str()))) || minecraft && stem == "java" && is_game(pid)
         });
         its.map(|(pid, process)| (pid.as_u32(), process.cpu_usage() / cores, if measured { crate::diagnostics::memory(pid, process) } else { 0 })).collect()
     })

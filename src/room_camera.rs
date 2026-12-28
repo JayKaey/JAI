@@ -987,7 +987,7 @@ pub fn definition() -> Value {
     json!({"type":"function","function":{"name":TOOL,
         "description":"His eyes: the webcam and a Tapo camera in the room. watch: observe Sir all the time without a window, until stop. fingers: count the fingers he holds up. holding: say what he has in his hand or holds up. look: answer a question about what the camera shows (what is he doing, wearing). people: is he alone, who is here, is he sitting or standing, is he slouching, how is his posture, is his headset on. upright: he sits up straight now, his good posture. describe: what can you see. history: when did he leave, how long was he away, who was in the room, what did he show. photo: take a photo or selfie of him with the webcam and keep it. game: play rock, paper, scissors with him. gestures: control the PC with his hands, on or off. gesture_list: see and edit all his hand gestures. hand: how well his hand is seen, why hand control or a gesture does not work. teach_gesture: a hand gesture of his own (make a fist, swipe left, draw a shape) gives an order; without gesture he shows it. calibrate: learn where his screens are, so his finger points at the right place (uncalibrate: forget it). videos: pause a video while he is out of the room, on or off. learn / unlearn: remember or forget a face. share: let Discord use the camera at the same time. Locate opens the clearest live view and highlights an object. Recall its last known location. Never request credentials.",
         "parameters":{"type":"object","required":["action"],"additionalProperties":false,"properties":{
-            "action":{"type":"string","enum":["setup","watch","preview","hide","status","describe","people","upright","fingers","holding","look","history","photo","game","gestures","gesture_list","hand","teach_gesture","calibrate","uncalibrate","videos","learn","unlearn","share","aim","follow","find","locate","recall","clear_locations","forget","manual","stop"]},
+            "action":{"type":"string","enum":["setup","watch","preview","hide","status","describe","people","upright","fingers","holding","look","history","photo","game","gestures","gesture_list","forget_gesture","hand","teach_gesture","calibrate","uncalibrate","videos","learn","unlearn","share","aim","follow","find","locate","recall","clear_locations","forget","manual","stop"]},
             "overview":{"type":"boolean","description":"Show both views together in preview."},
             "show":{"type":"boolean","description":"watch: open the camera's window as well."},
             "on":{"type":"boolean","description":"gestures, videos, calibrate: on or off."},
@@ -1007,6 +1007,47 @@ pub fn begins() -> String {
 
 /// The gesture he was shown last, as an order names it.
 const NEW: &str = "i make my new gesture";
+
+/// The gestures `of` means: those that begin with what it shows, else those that do what it says.
+fn meant<'a>(moves: &'a gestures::Moves, of: &str) -> Vec<&'a gestures::Gesture> {
+    let shown: Vec<_> = words::shown_by(of).map_or_else(Vec::new, |steps| {
+        let same = |a: &Step, b: &Step| a.hand == b.hand && a.other == b.other && (a.way == b.way || matches!(a.way, Way::Still));
+        moves.all.iter().filter(|gesture| gesture.steps.len() >= steps.len() && steps.iter().zip(&gesture.steps).all(|(a, b)| same(a, b))).collect()
+    });
+    if !shown.is_empty() {
+        return shown;
+    }
+    let of = of.trim_start_matches("the ").to_lowercase();
+    moves.all.iter().filter(|gesture| format!(" {} ", means(&gesture.does).replace('"', " ").to_lowercase()).contains(&format!(" {of} "))).collect()
+}
+
+fn about_gesture(tools: &ToolContext, args: &Value, of: &str, gone: bool) -> Result<String, String> {
+    let all = moves();
+    let found = meant(&all, of);
+    let line = |gesture: &gestures::Gesture| format!("{}: {}", gesture.words(), means(&gesture.does));
+    let Some(first) = found.first() else {
+        return Ok(if gone { format!("I know no gesture for {of}, Sir.") } else { "Nothing yet, Sir.".into() });
+    };
+    if !gone {
+        let told: Vec<String> = found.iter().take(3).map(|gesture| line(gesture)).collect();
+        return Ok(crate::kit::say(told.join("\n"), format!("{}, Sir.", told.join(". "))));
+    }
+    if found.len() > 1 {
+        let told: Vec<String> = found.iter().map(|gesture| line(gesture)).collect();
+        return Ok(crate::kit::say(told.join("\n"), format!("There are {} of them, Sir: {}.", found.len(), told.join("; "))));
+    }
+    if args["confirmed"] != true {
+        tools.focus.note_offer(crate::focus::PendingOffer { tool: TOOL.into(), args: json!({ "action": "forget_gesture", "gesture": of, "confirmed": true }), terminate: None });
+        return Ok(format!("Shall I delete the gesture \"{}\", Sir?", line(first)));
+    }
+    let gesture = (*first).clone();
+    let mut moves = (*all).clone();
+    moves.all.retain(|kept| *kept != gesture);
+    if !crate::smart_home::guarded() {
+        remote::keep(moves)?;
+    }
+    Ok("It's gone, Sir.".into())
+}
 
 /// What a gesture is for, as it is read out.
 fn means(does: &Deed) -> String {
@@ -1510,6 +1551,23 @@ pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
     if action == "calibrate" && args["on"] == false {
         remote::calibrate(false);
         return Ok("Stopped, Sir.".into());
+    }
+    // "What does the fist do?", "delete the gesture for mute."
+    if let Some(of) = args["gesture"].as_str().filter(|_| matches!(action, "gesture_list" | "forget_gesture")) {
+        return about_gesture(tools, args, of, action == "forget_gesture");
+    }
+    // "Hand control is too fast."
+    if let Some(pace) = args["pace"].as_str() {
+        let mut moves = (*moves()).clone();
+        let was = moves.speed;
+        moves.speed = (was * if pace == "faster" { 1.3 } else { 1.0 / 1.3 }).clamp(0.3, 3.0);
+        if (moves.speed - was).abs() < 0.01 {
+            return Ok(format!("It is as {} as it goes, Sir.", if pace == "faster" { "fast" } else { "slow" }));
+        }
+        if !crate::smart_home::guarded() {
+            remote::keep(moves)?;
+        }
+        return Ok(format!("Your hand moves the pointer {} now, Sir.", if pace == "faster" { "faster" } else { "more slowly" }));
     }
     if action == "gesture_list" {
         let begin = format!("Your hands steer the PC once you {}.", begins());

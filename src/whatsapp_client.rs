@@ -1304,6 +1304,27 @@ fn kin(who: &str) -> bool {
     who.split_whitespace().any(|word| KIN.iter().any(|kin| kin.contains(&word)))
 }
 
+/// "(Dass) ich später komme" as he would write it: "ich komme später".
+fn main_clause(said: &str) -> String {
+    const FINITE: &str = "bin|bist|ist|sind|seid|habe|hab|hast|hat|haben|habt|kann|kannst|können|muss|musst|müssen|will|willst|wollen|werde|wirst|wird|werden|komme|kommst|kommt|kommen|war|hatte";
+    const NO_VERB: &str = "da|hier|heute|morgen|später|bald|gleich|jetzt|nicht|weg|fertig|zuhause|daheim|nochmal";
+    const APART: &str = "zurück|vorbei|heim|nach|mit|weg|los|auf|aus|ein|her|hin|vor|ab|an";
+    const STEMS: &str = "komm|geh|ruf|fahr|hol|bring|mach|fang|seh|nehm|nimm|schreib|ess|bleib|lauf|spiel|zieh|lad|kauf|steh";
+    let one_of = |all: &str, word: &str| all.split('|').any(|one| one == word.to_lowercase());
+    let until = [",", " und ", " aber ", " weil ", " wenn ", " denn "].iter().filter_map(|end| said.find(end)).min().unwrap_or(said.len());
+    let (words, after): (Vec<&str>, &str) = (said[..until].split_whitespace().collect(), &said[until..]);
+    let owned = words.first().is_some_and(|first| one_of("der|die|das|ein|eine|mein|meine|dein|deine|unser|unsere|sein|seine", first)) && words.get(1).is_some_and(|word| word.chars().next().is_some_and(char::is_uppercase));
+    let subject = 1 + usize::from(owned);
+    let Some(verb) = words.last().filter(|verb| words.len() > subject + 1 && !one_of(NO_VERB, verb) && !verb.starts_with(char::is_uppercase)) else { return said.to_string() };
+    if one_of(FINITE, words[subject]) {
+        return said.to_string();
+    }
+    let apart = APART.split('|').find_map(|way| verb.strip_prefix(way).filter(|rest| STEMS.split('|').any(|stem| rest.starts_with(stem))).map(|rest| (rest, way)));
+    let (verb, way) = apart.unwrap_or((verb, ""));
+    let order = words[..subject].iter().copied().chain([verb]).chain(words[subject..words.len() - 1].iter().copied()).chain((!way.is_empty()).then_some(way));
+    order.collect::<Vec<_>>().join(" ") + after
+}
+
 /// Written as a name is: every word with its capital.
 fn named(who: &str) -> bool {
     !who.trim().is_empty() && who.split_whitespace().all(|w| w.chars().next().is_some_and(char::is_uppercase))
@@ -1379,7 +1400,10 @@ pub fn order(s: &str, original: &str) -> Option<(&'static str, Value)> {
     // without a "that" ("text size 20 percent") they need the name or the parent too.
     let messaging = c.name("plain").is_none() && c.name("verb").is_none_or(|v| matches!(v.as_str().to_lowercase().as_str(), "text" | "message" | "whatsapp"));
     let meant = kin(&who) || named(said.trim_start_matches("my ").trim_start_matches("My ")) || c.name("wa").is_some() || messaging;
-    let text = c.name("text")?.as_str().trim().trim_end_matches('.').trim();
+    let said = c.name("text")?;
+    let text = said.as_str().trim().trim_end_matches('.').trim();
+    let clause = original.get(..said.start()).is_some_and(|before| before.to_lowercase().trim_end().ends_with("dass")).then(|| main_clause(text));
+    let text = clause.as_deref().unwrap_or(text);
     if !meant || text.is_empty() || (c.name("plain").is_some() && text.split_whitespace().count() < 2) {
         return None;
     }
@@ -1543,8 +1567,10 @@ mod tests {
             ("Message Tim I'm on my way", "tim", "I'm on my way"),
             ("Jai, write Max Mustermann: see you at 5", "max mustermann", "See you at 5"),
             ("Send mom a message saying happy birthday", "mom", "Happy birthday"),
-            ("Schreib Mama, dass ich später komme", "mama", "Ich später komme"),
-            ("Sag Papa per WhatsApp dass das Essen fertig ist", "papa", "Das Essen fertig ist"),
+            ("Schreib Mama, dass ich später komme", "mama", "Ich komme später"),
+            ("Sag Papa per WhatsApp dass das Essen fertig ist", "papa", "Das Essen ist fertig"),
+            ("Schreib Mama, dass ich um acht vorbeikomme", "mama", "Ich komme um acht vorbei"),
+            ("Schreib Mama, dass ich noch einkaufen muss, weil der Kühlschrank leer ist", "mama", "Ich muss noch einkaufen, weil der Kühlschrank leer ist"),
         ] {
             assert_eq!(send(said), Some((who.to_string(), text.to_string())), "{said}");
         }

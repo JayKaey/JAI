@@ -419,6 +419,9 @@ fn order(s: &str) -> Option<Value> {
     if unwatched(&said) {
         return does("stop");
     }
+    if let Some(asked) = about_one(s) {
+        return Some(asked);
+    }
     if let Some(gesture) = taught(s) {
         return Some(gesture);
     }
@@ -640,6 +643,62 @@ fn step<'a>(s: &'a str, before: Option<&Step>) -> Option<(Step, &'a str)> {
 }
 
 /// What his hands do one after the other, in his words, and what he says after it.
+#[cfg(test)]
+#[test]
+fn a_new_gestures_order_may_end_in_ing() {
+    for (said, order) in [
+        ("make a new gesture for pausing the music", "pause the music"),
+        ("create a gesture for opening discord", "open discord"),
+
+        ("make a gesture that opens discord", "open discord"),
+        ("add a gesture for muting discord", "mute discord"),
+    ] {
+        assert_eq!(taught(said).map(|a| a["order"].clone()), Some(json!(order)), "{said}");
+    }
+}
+
+/// "What does the fist do?", "delete the gesture for mute", "hand control is too fast".
+fn about_one(s: &str) -> Option<Value> {
+    static DOES: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:what does|what do|was macht|was machen) (?:the |my |a |an |die |der |das |meine |mein )?(.+?)(?: gesture| sign| geste)?(?: do| mean)?$"));
+    static GONE: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:delete|remove|forget|erase|get rid of|lösche?|entferne?|vergiss) (?:the |my |die |meine )?(?:(?:hand )?(?:gesture|geste) (?:for|that|which|to|with|für|mit) (?:the |my |die |das |den )?(?P<a>.+)|(?P<b>.+?) gesture|geste (?P<c>.+))$")
+    });
+    static PACE: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?:the |my |die |der )?(?:hand (?:control|pointer|mouse|cursor)|handsteuerung|gesture control|gestures|handzeiger)(?: is| are| ist| moves)? (?:(?:way|much|a bit|a little|viel|etwas) )?(?:too |zu )(?P<too>fast|slow|sensitive|quick|schnell|langsam|empfindlich)",
+            r"|(?:make|turn|set|mach|mache) (?:the |my |die |den )?(?:hand (?:control|pointer|mouse|cursor)|handsteuerung|gesture control|handzeiger) (?:(?:a bit|a little|much|etwas|viel) )?(?P<way>faster|slower|more sensitive|less sensitive|schneller|langsamer|empfindlicher))$"
+        ))
+    });
+    if let Some(c) = PACE.captures(s) {
+        let faster = match (c.name("too"), c.name("way")) {
+            (Some(too), _) => matches!(too.as_str(), "slow" | "langsam"),
+            (_, Some(way)) => !matches!(way.as_str(), "slower" | "less sensitive" | "langsamer"),
+            _ => return None,
+        };
+        return Some(json!({ "action": "gestures", "pace": if faster { "faster" } else { "slower" } }));
+    }
+    if let Some(c) = GONE.captures(s) {
+        let of = c.name("a").or(c.name("b")).or(c.name("c"))?.as_str();
+        if matches!(of, "this" | "that" | "it") {
+            return None;
+        }
+        return Some(json!({ "action": "forget_gesture", "gesture": of }));
+    }
+    let of = DOES.captures(s)?.get(1)?.as_str().to_string();
+    shown_by(&of).map(|_| json!({ "action": "gesture_list", "gesture": of }))
+}
+
+/// The sign or the movement these words name ("fist", "swipe left with two fingers").
+pub(super) fn shown_by(of: &str) -> Option<Vec<Step>> {
+    [format!("i show {of}"), format!("i {of}"), format!("i make a {of}"), format!("ich mache eine {of}")].iter().find_map(|said| {
+        let (first, rest) = step(said, None)?;
+        if rest.is_empty() {
+            return Some(vec![first]);
+        }
+        gesture(said).filter(|(_, rest)| rest.is_empty()).map(|(steps, _)| steps)
+    })
+}
+
 pub(super) fn gesture(s: &str) -> Option<(Vec<Step>, &str)> {
     let (first, mut rest) = Some(s).filter(|s| s.starts_with("i ") || s.starts_with("ich ")).and_then(|s| step(s, None))?;
     let mut steps = vec![first];
@@ -738,7 +797,15 @@ fn taught(s: &str) -> Option<Value> {
         // ("… that opens Discord", "… for opening Discord".)
         let (first, rest) = c[1].split_once(' ').unwrap_or((&c[1], ""));
         let plain = |end: &str| first.strip_suffix(end).map(|stem| format!("{stem} {rest}").trim_end().to_string());
-        let order = [Some(c[1].to_string()), plain("s"), plain("es"), plain("ing"), plain("ing").map(|order| order.replacen(' ', "e ", 1))].into_iter().flatten().find(|order| deed(order, None).is_some())?;
+        // ("Pausing" is pause, "skipping" is skip, "opening" is open: the first of them that is an order.)
+        let ing = plain("ing");
+        let e = ing.as_ref().map(|order| order.replacen(' ', "e ", 1));
+        let once = ing.as_ref().and_then(|order| {
+            let (stem, rest) = order.split_once(' ')?;
+            let mut end = stem.chars().rev();
+            (end.next() == end.next() && !stem.ends_with('l')).then(|| format!("{} {rest}", &stem[..stem.len() - 1]))
+        });
+        let order = [Some(c[1].to_string()), plain("s"), plain("es"), e, once, ing].into_iter().flatten().find(|order| deed(order, None).is_some())?;
         return Some(json!({ "action": "teach_gesture", "order": order }));
     }
     // "Let me show you my right click": his own hand for something his gestures do.

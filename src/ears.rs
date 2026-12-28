@@ -1680,7 +1680,8 @@ fn vad_thread(
                             AcousticEvent::Claps { count: 2 } => flags & CLAP != 0,
                             AcousticEvent::Knock { .. } => flags & KNOCK != 0,
                             // (A sneeze is a click or a short sound to the radar; the model tells.)
-                            AcousticEvent::Single | AcousticEvent::Sound => flags & SNEEZE != 0,
+                            // (So is a laugh that is no word.)
+                            AcousticEvent::Single | AcousticEvent::Sound => flags & SNEEZE != 0 || ev == AcousticEvent::Sound && crate::highlights::on(),
                             _ => false,
                         };
                     if wanted {
