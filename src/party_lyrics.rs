@@ -347,7 +347,7 @@ fn set_timing(args: &Value) -> Option<Result<String, String>> {
         "reset_shift" => crate::music_lyrics::shift(None, every_song),
         shown @ ("show_timing" | "hide_timing") => {
             show_timing(shown == "show_timing");
-            return Some(Ok(say("The party lyrics' timing is set to show or hide.", "Very good, Sir.")));
+            return Some(Ok(say(if shown == "show_timing" { "The lyrics' timing is on the screen." } else { "The lyrics' timing is hidden." }, "Very good, Sir.")));
         }
         _ => return None,
     };
@@ -431,7 +431,7 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
 pub fn to_monitor(target: &Value) -> Result<String, String> {
     let monitors = crate::monitors::recent();
     let current = monitor().or_else(|| crate::own_windows::find(TITLE).and_then(|w| crate::monitors::monitor_at(&monitors, (w.rect[0] + w.rect[2]) / 2, (w.rect[1] + w.rect[3]) / 2)));
-    let index = crate::monitors::resolve(target, current, &monitors).ok_or_else(|| format!("There is no such monitor; Sir has {}.", monitors.len()))?;
+    let index = crate::monitors::resolve(target, current, &monitors).ok_or_else(|| crate::monitors::only(monitors.len()))?;
     place(index);
     crate::gui::refresh();
     Ok(format!("The party lyrics fill Monitor {index} now.\nSpoken: On monitor {index}, Sir."))

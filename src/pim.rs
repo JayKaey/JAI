@@ -507,7 +507,7 @@ impl Pim {
             found.into_iter().next().map(|e| (e.title, e.start, e.all_day))
         };
         let Some((title, start, whole_day)) = entry else {
-            let line = if about.is_empty() { format!("There is nothing in your calendar{on}, Sir.") } else { format!("I find no {about} in your calendar{on}, Sir.") };
+            let line = if about.is_empty() || about == "all" { format!("There is nothing in your calendar{on}, Sir.") } else { format!("I find no {about} in your calendar{on}, Sir.") };
             return Ok(crate::kit::say(&line, &line));
         };
         let clock = start.format("%-H:%M");

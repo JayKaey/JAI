@@ -454,6 +454,11 @@ static SET_VERB: LazyLock<crate::pattern::Regex> = LazyLock::new(|| crate::patte
 static BACKGROUND: LazyLock<crate::pattern::Regex> = LazyLock::new(|| crate::pattern::Regex::new(r"(?i)\b(?:background|wallpaper|backdrop|hintergrund\w*|slideshow|diashow)\b").expect("valid regex"));
 /// "Remove the background" as the whole order: its media ("the background noise" is none of it).
 static BARE_REMOVE: LazyLock<crate::pattern::Regex> = LazyLock::new(|| crate::pattern::Regex::new(r"^(?:remove|clear|delete|reset|get rid of)\s+(?:the\s+|my\s+|your\s+)?(?:desktop\s+)?background$|^(?:entferne?|lösche?)\s+(?:den\s+|meinen\s+)?hintergrund$").expect("valid regex"));
+/// The background of a picture he has before him ("remove the background of this photo"), not the desktop's.
+pub(crate) fn of_a_picture(text: &str) -> bool {
+    OF_A_PICTURE.is_match(text)
+}
+static OF_A_PICTURE: LazyLock<crate::pattern::Regex> = LazyLock::new(|| crate::pattern::Regex::new(r"(?i)\b(?:of|from|in|von|aus|bei)\s+(?:this|that|the|these|those|my|a|an|diese[mn]|dem|den|einem|meine[mn])\s+(?:\w+\s+)?(?:picture|photo|image|pic|screenshot|selfie|bild|bildern|foto)s?\b").expect("valid regex"));
 static QUOTED: LazyLock<crate::pattern::Regex> = LazyLock::new(|| crate::pattern::Regex::new(r#""([^"]+)"|'([^']{3,})'"#).expect("valid regex"));
 static PATH: LazyLock<crate::pattern::Regex> = LazyLock::new(|| {
     crate::pattern::Regex::new(r#"(?i)((?:[a-z]:[\\/]|/)[^"]*?)(?:\s+(?:as|on|with|without|for|every|and|then|muted|auf|als|mit|ohne|alle|und)\b|\s*[.!?]?\s*$)"#).expect("valid regex")
@@ -515,7 +520,7 @@ pub fn command(text: &str) -> Option<Value> {
     if let Some(source) = source.filter(|_| background && SET_VERB.is_match(text) && !has(&["how do", "how can", "can you", "could you", "what is", "?"]) || has(&["slideshow", "diashow"]) && !has(&["?"])) {
         args.insert("background_media".into(), json!(source));
         monitor_arg(&mut args);
-    } else if background && sound.is_none() && has(&["remove", "clear", "delete", "reset", "no more", "get rid", "entfern", "lösch", "kein "]) && (has(&["picture", "image", "photo", "video", "slideshow", "media", "clip", "bild", "diashow", "wallpaper"]) || BARE_REMOVE.is_match(&crate::intents::normalize_phrase(text))) && !has(&["?"]) {
+    } else if background && sound.is_none() && !of_a_picture(text) && has(&["remove", "clear", "delete", "reset", "no more", "get rid", "entfern", "lösch", "kein "]) && (has(&["picture", "image", "photo", "video", "slideshow", "media", "clip", "bild", "diashow", "wallpaper"]) || BARE_REMOVE.is_match(&crate::intents::normalize_phrase(text))) && !has(&["?"]) {
         args.insert("background_media".into(), json!("none"));
         monitor_arg(&mut args);
     }
@@ -1339,6 +1344,9 @@ mod tests {
         assert_eq!(said("only behind the board").unwrap()["background_mode"], "behind");
         assert_eq!(said("fill the whole background").unwrap()["background_mode"], "whole");
         assert_eq!(said("remove my background picture").unwrap()["background_media"], "none");
+        for text in ["Remove the background of this picture", "Remove the background from the photo", "Entferne den Hintergrund aus dem Bild"] {
+            assert!(said(text).is_none_or(|a| a.get("background_media").is_none()), "{text}");
+        }
         assert_eq!(said("remove my background video on monitor 2").unwrap()["background_monitor"], "2");
         assert_eq!(said("entferne mein Hintergrundbild").unwrap()["background_media"], "none");
         // (Sir, 2026-11-21: the background said alone, all the way to the tool.)

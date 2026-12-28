@@ -228,7 +228,7 @@ static ROUTINE: LazyLock<Regex> = LazyLock::new(|| {
 static ROUTINE_LIST: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:what are|list|show me)\s+(?:my\s+)?game routines$"));
 static ROUTINE_FORGET: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:forget|delete|remove|drop)\s+(?:the\s+)?(?:routine\s+for\s+(?P<a>.+)|(?P<b>.+?)\s+routine)$"));
 static NEWS: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:any|is there any|are there any|what's the|whats the|read me the|show me the)?\s*(?:news|updates?|patch notes)\s+(?:for|about|on)\s+(?P<a>.+)$|^(?:is there|was there)\s+(?:an?\s+)?(?:new\s+)?(?:update|patch)\s+(?:for|to)\s+(?P<b>.+)$|^(?P<c>.+?)\s+patch notes$")
+    re(r"^(?:(?:any|is there any|are there any|what's (?:in )?the|whats (?:in )?the|what (?:are|were) the|read me the|show me the|tell me the)\s+)?(?:(?:newest|latest|last|recent|new|current)\s+)?(?:news|updates?|patch notes|update notes)\s+(?:for|about|on|of|from)\s+(?P<a>.+)$|^(?:is there|was there)\s+(?:an?\s+)?(?:new\s+)?(?:update|patch)\s+(?:for|to)\s+(?P<b>.+)$|^(?P<c>.+?)\s+patch notes$")
 });
 static FREE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:any|are there any|what are the|show me the|which)?\s*free games(?:\s+(?:this week|on epic|today|right now|are there))?$|^what(?:'s| is) free on epic(?: this week)?$"));
 /// "Anything on my wishlist on sale?", "ist was auf meiner Wunschliste im Angebot?"
@@ -377,7 +377,9 @@ pub fn command(s: &str) -> Option<Value> {
         return Some(asks);
     }
     if let Some(c) = AFTER.captures(s) {
-        return Some(json!({"action": "after", "text": cap(&c, &["a", "b"])?}));
+        // ("Tell me when the game has loaded" is about the game itself.)
+        let text = cap(&c, &["a", "b"])?;
+        return (!["has", "is", "was", "starts", "started", "loads", "loaded", "begins", "runs", "updates", "updated", "installs", "crashes"].contains(&text.split(' ').next()?)).then(|| json!({"action": "after", "text": text}));
     }
     if ROUTINE_LIST.is_match(s) {
         return Some(json!({"action": "routines"}));

@@ -132,7 +132,7 @@ pub fn read_list(widgets: &[crate::widgets::DynamicWidgetSpec], args: &Value) ->
 /// The notes as they stand in the block: the newest first, each with its day and time. With
 /// `query`, only those that hold all its words; with `day`, only that day's.
 pub fn notes_text(query: Option<&str>, day: Option<&str>) -> (String, usize) {
-    let wanted: Vec<String> = query.map(crate::ear::words).unwrap_or_default();
+    let wanted: Vec<String> = query.map(crate::docs::content_words).unwrap_or_default();
     let on = day.map(|day| (chrono::Local::now().date_naive() - chrono::Duration::days(i64::from(day == "yesterday"))).to_string());
     let notes: Vec<String> = crate::kit::list(NOTE)
         .into_iter()
@@ -1219,7 +1219,7 @@ pub(crate) fn reminded(order: &str) -> Option<String> {
 }
 
 /// Sir's words as J.A.I. says them to him: "take your keys". (German ones stay.)
-fn to_him(words: &str) -> String {
+pub(crate) fn to_him(words: &str) -> String {
     if crate::brain::looks_german(words) { words.to_string() } else { crate::reminders::addressed_to_sir(words) }
 }
 
@@ -1504,6 +1504,11 @@ pub fn rule_command(s: &str) -> Option<Value> {
         When::Pc(_, PcEvent::Plays(game) | PcEvent::Stops(game)) => NO_GAME.is_match(game),
         _ => false,
     };
+    // ("When does Queen play near me?" asks.)
+    static ASKS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:when|wann) (?:does|did|do (?:i|you|we|they|the)|is the (?:next|last)|are the|will|spielt|kommt|ist) "));
+    if ASKS.is_match(s) && !s.contains(',') && !s.starts_with("when do not") {
+        return None;
+    }
     let (when, order) = parse_rule(s).filter(|(when, _)| !nothing_of_his(when))?;
     // ("Tell me to sit up straight when I slouch".)
     let order = if POSTURE.is_match(&order) { "tell me".to_string() } else { order };

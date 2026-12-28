@@ -290,7 +290,7 @@ pub fn to_monitor(name: &str, monitor: &serde_json::Value) -> Option<Result<Stri
     let [l, t, r, b] = window.rect;
     let current = crate::monitors::monitor_at(&monitors, (l + r) / 2, (t + b) / 2);
     let Some(index) = crate::monitors::resolve(monitor, current, &monitors) else {
-        return Some(Err(format!("There is no such monitor; Sir has {}.", monitors.len())));
+        return Some(Err(crate::monitors::only(monitors.len())));
     };
     let on = monitors.iter().find(|m| m.index == index)?;
     if current == Some(index) {

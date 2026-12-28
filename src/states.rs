@@ -150,6 +150,10 @@ fn switch_of(args: &Value) -> Option<&str> {
 
 /// How a switch of his own settings stands: it is on where turning it off would change something.
 fn setting(now: &InterfaceSettings, key: &str) -> Option<bool> {
+    // (He is always the desktop's background.)
+    if key == "desktop_background" {
+        return Some(true);
+    }
     if key == "night_now" {
         return Some(crate::hud_feel::night(now.night_mode));
     }
@@ -182,6 +186,14 @@ fn answer(on: bool, args: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// (For two versions "what's my chess record?" went to the language model, which knows nothing of it.)
+    #[test]
+    fn no_question_of_the_changes_page_is_left_undone() {
+        let said = crate::changes::EXPLANATIONS.iter().flat_map(|e| e.say).map(|say| say.trim_start_matches("Jay, "));
+        let left: Vec<&str> = said.filter(|say| call_of(say).is_some_and(|(tool, args)| crate::intents::beyond_the_question(say, tool, &args))).collect();
+        assert!(left.is_empty(), "{left:#?}");
+    }
 
     #[test]
     fn how_a_switch_stands_is_read_back_and_nothing_is_switched() {

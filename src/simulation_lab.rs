@@ -1969,14 +1969,16 @@ pub fn view_order(lab: &SimulationLab, text: &str) -> Option<Value> {
     use crate::pattern::Regex;
     use std::sync::LazyLock;
     static OWN: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\b(?:the|die|den|das)\s+(?:simulations?|sim|simulator|orbits?|planets?|solar\s+system|ripples?|waves?|tank|surface|plot|graph|bahnen|wellen|fläche)\b").expect("valid simulation noun regex")
+        Regex::new(r"\b(?:the|die|den|das)\s+(simulations?|sim|simulator|orbits?|planets?|solar\s+system|ripples?|waves?|tank|surface|plot|graph|bahnen|wellen|fläche)\b").expect("valid simulation noun regex")
     });
     if let Some(args) = plot_order(lab, text) {
         return Some(args);
     }
-    let sim = lab.find("")?;
     let lower = text.to_lowercase();
-    let named = OWN.is_match(&lower);
+    // (Of several open ones the one he names.)
+    let named = OWN.captures(&lower);
+    let sim = named.as_ref().and_then(|c| lab.find(&c[1])).or_else(|| lab.find(""))?;
+    let named = named.is_some();
     let deep = crate::intents::view_3d(&crate::intents::normalize_phrase(&OWN.replace_all(&lower, "it")))?;
     let other = ["map", "earth", "globe", "camera", "city", "town", "street", "streets", "karte", "erde", "globus", "kamera", "stadt"];
     if !named && (crate::earth::is_open() || lower.split(|c: char| !c.is_alphanumeric()).any(|w| other.contains(&w))) {

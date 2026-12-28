@@ -549,7 +549,7 @@ More of your windows by word (your programs' windows, not his own):
 | "Move everything to the left monitor", "bring everything over here" | Every window that is up goes there; minimised and full-screen ones stay as they are. |
 | "Swap Discord and the browser" | Each takes the other's place and size. |
 | "Put Discord next to the browser", "split the screen between Discord and Firefox" | The two share the monitor the browser is on (or the first one you name), half and half. One on another monitor is fetched. |
-| "Minimise everything except Discord", "hide all my other windows" | Only that program, or the window in front, stays up. |
+| "Minimise everything except Discord" ("except Discord and Spotify"), "hide all my other windows" | Only that program, or the window in front, stays up. |
 | "Put the browser on the left monitor and Discord on the right one" | Two orders, one sentence. |
 | "Back to the game", "hide the game", "make the game full screen" | The game that runs, whatever it is called. |
 | "What's open?", "what's open on the left monitor?" | Your programs by name, then what he shows himself. |
@@ -890,7 +890,7 @@ it: "more", "a bit more", "less", "too much", "the other way", "up a bit", "same
 is one step up on what was just changed.
 
 "Mute Discord for 10 minutes" ends by itself (a mute or unmute in between takes the timer's job
-away). "Fade out the music" takes five seconds in the background
+away). "Turn the volume to 30 over ten minutes" and "fade Spotify to 20" go there bit by bit. "Fade out the music" takes five seconds in the background
 ("over ten minutes" as long as you say: at its end the player pauses and has its volume back), "fade it back in" returns to
 where it was, "turn it down slowly" is a step taken the same way, and any volume change he asks
 for meanwhile ends a fade. "Make Firefox as loud as Discord" and "make Firefox quieter than
@@ -959,7 +959,8 @@ song playing, "add Thunderstruck to the queue" at the end. "Turn on shuffle", "r
 ("repeat the playlist", "repeat off"), "skip the intro", "jump to the chorus", "play the chorus again", "skip to the
 guitar solo" (he knows them by the song's words, so a song without timed words has none; the solo is
 its longest stretch without singing), "go to the middle of the song", "skip ahead 30 seconds", "go back 10 seconds", "jump to
-1:30" (or "to one minute thirty"), "restart the song", "like this song" and "unlike it" are Sonora's own switches. Sonora
+1:30" (or "to one minute thirty"), "loop the chorus" ("the solo", "from 1:20 to 1:45", "the last 20 seconds", until "stop the
+loop" or the next song), "restart the song", "like this song" and "unlike it" are Sonora's own switches. Sonora
 lets nobody clear its queue or change a playlist from outside: "clear the queue" and "add this
 song to my playlist Gym" say so. When Sonora is not running he starts it and waits for it; a test
 session never reaches it.
@@ -993,6 +994,8 @@ Only music players are watched, never what a browser plays.
 - "Play my most played songs", "play what I listened to yesterday", "play something I haven't heard
   in a while", "play something like this": the last looks at what stands beside the song in your own
   playlists, the shorter the list the more it says, with at most five songs of one artist.
+- "What should I listen to?", "suggest a song", "empfiehl mir ein Lied": one of yours that you have not heard for a month,
+  and a yes plays it.
 - "Play more from this artist", "play the whole album", "play this song three times".
 - "Never play this song again" (or an artist: "never play anything by …"): he skips it whenever it
   begins, in any player, but not when you ask for it by name, and never more than six in a row. "You
@@ -1829,7 +1832,8 @@ arduino-cli lib install --no-deps --no-overwrite "Adafruit NeoPixel" "Adafruit_V
 "Undo that" (or "change it back", "put it back", "mach das rückgängig") takes back the last thing
 he changed of his own, for ten minutes after it: a volume, a window or widget of his that opened
 or closed, the look and layout of the HUD (what you have set by hand since stays), the music he
-stopped or skipped, a file he edited, an alarm, reminder or appointment. One step, the latest; a second "undo that" finds nothing
+stopped or skipped, a file he edited, an alarm, reminder or appointment. "Cancel that" does the same within a minute and a
+half of it; otherwise it only stops him. One step, the latest; a second "undo that" finds nothing
 rather than redoing. An order you put off that fell due while the PC slept or he was off is not
 carried out late: he tells you of it. Windows of your programs that he moved, sized, tiled or
 minimised go back to where they stood, and a program he closed is opened again (not what you had
@@ -3059,6 +3063,16 @@ kept, across a restart too, until he has been away (five minutes without input, 
 locked or Away Mode) and is said once as soon as he is back at the PC. A reminder for a time
 names it: "in 10 minutes", "at 6 pm", "tomorrow at 9", or a weekday ("on Monday at 9", "am
 Montag um 7", "next Friday"), at 9 in the morning when no time is said, "Friday evening" at 7 pm.
+
+**PDFs by word**, for the files selected in the file manager or the PDF open in front: "make a PDF of these
+pictures", "merge these PDFs into one called Homework", "take pages 2 to 5 out of this PDF", "delete page 3 of this
+PDF", "split this PDF", "rotate this PDF", "make this PDF smaller", "convert this PDF to text", "how many pages does
+this PDF have?" ("mach aus diesen Bildern ein PDF", "füge die PDFs zusammen"). What he makes is a new file beside the
+old one. It needs no other program and nothing leaves the PC.
+
+**"Make a QR code for my WiFi"** ("what's my WiFi password?", "zeig mir den WLAN-Code") shows the WiFi this PC is on,
+or was on last, as a code that a phone's camera takes. It holds the password: he neither says nor notes it, friends in a
+call can't ask for it, and the picture is deleted after ten minutes.
 
 "Find duplicate files in my Downloads" ("find duplicate photos in my Pictures", "finde doppelte
 Dateien in Downloads") compares the files of the same size by their SHA-256 and lists the groups

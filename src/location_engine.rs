@@ -977,6 +977,11 @@ static NEARBY: LazyLock<Regex> = LazyLock::new(|| {
 /// Whether it is about a place near him ("die nächste Tankstelle"; "die nächste Veranstaltung" is
 /// one of time).
 fn near_him(text: &str) -> bool {
+    // ("When does Queen play near me?" is about a concert.)
+    static ON_STAGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:when|wann|does|do|is|are|spielt|tritt)\b.*\b(?:plays?|playing|perform\w*|tour(?:ing)?|concerts?|gigs?|spielt|spielen|konzerte?|auf|auftritt)\b").expect("valid concert regex"));
+    if ON_STAGE.is_match(text) {
+        return false;
+    }
     static NEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:nächste|naechste)\s+(\p{L}+)").expect("valid next regex"));
     const IN_TIME: &[&str] = &[
         "veranstaltung", "termin", "ereignis", "event", "aktivit", "erinnerung", "folge", "episode", "aufnahme", "woche", "feiertag", "montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonnabend", "sonntag",
@@ -1055,9 +1060,11 @@ fn at_an_hour(text: &str) -> Option<Value> {
     if matches!(clause.when, When::At { either: true, .. }) && due.hour() < 6 {
         due += ChronoDuration::hours(12);
     }
+    // ("At one pm today" stays today, though that hour is past.)
+    let today = text.to_lowercase().split(|c: char| !c.is_alphabetic()).any(|word| matches!(word, "today" | "heute"));
     if args["day"].is_null() {
         args["day"] = json!(match (due.date_naive() - now.date_naive()).num_days() {
-            0 => "today".to_string(),
+            days if today || days == 0 => "today".to_string(),
             1 => "tomorrow".into(),
             _ => due.date_naive().to_string(),
         });

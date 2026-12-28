@@ -204,7 +204,7 @@ pub fn start(stop: tokio_util::sync::CancellationToken) {
 }
 
 /// The words of a question worth searching for (no "the", "about", "where").
-fn content_words(text: &str) -> Vec<String> {
+pub(crate) fn content_words(text: &str) -> Vec<String> {
     const SMALL: &[&str] = &[
         "the", "a", "an", "of", "for", "about", "on", "in", "to", "and", "or", "my", "i", "is", "it", "that", "this", "what", "where", "did", "do", "does", "say", "says", "with", "was", "when", "how", "which", "der", "die", "das",
         "den", "dem", "ein", "eine", "über", "zu", "zum", "zur", "und", "oder", "mein", "meine", "ich", "ist", "was", "wo", "wann", "wie", "steht", "von", "im", "am",
@@ -259,6 +259,7 @@ pub fn run(args: &Value) -> Result<String, String> {
     let asked = args["words"].as_str().unwrap_or("");
     let found = search(&conn, &content_words(asked));
     let Some((first, name, _)) = found.first() else {
+        let asked = crate::kit_notes::to_him(asked);
         return Ok(say(format!("None of your documents mentions {asked}."), format!("None of your documents mentions {asked}, Sir.")));
     };
     let text = found.iter().map(|(path, name, place)| format!("{}\n{}\n{}", name.to_uppercase(), Path::new(path).parent().map(|p| p.display().to_string()).unwrap_or_default(), place.replace('\n', " "))).collect::<Vec<_>>().join("\n\n");

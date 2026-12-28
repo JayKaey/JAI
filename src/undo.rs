@@ -136,6 +136,9 @@ impl Slot {
 static LAST: Mutex<Slot> = Mutex::new(Slot(None));
 /// An undo is under way: what its calls change is not a new step.
 static UNDOING: AtomicBool = AtomicBool::new(false);
+/// A step was kept for the action under way; and: the last action that went through is the kept one.
+static JUST_KEPT: AtomicBool = AtomicBool::new(false);
+static LAST_IS_KEPT: AtomicBool = AtomicBool::new(false);
 
 /// The way back from a call that succeeded, from what was there before and after it and what
 /// the tool said of it. None: it changed nothing of his own that can be put back.
@@ -293,6 +296,10 @@ pub fn way_back(tool: &str, args: &Value, said: &str, before: &Snapshot, after: 
             step.calls.push((crate::processor_share::TOOL, json!({ "program": args["program"], "share": "normal" })));
             step.done = "it has its normal share again";
         }
+        ("focus_mode", "start") => {
+            step.calls.push(("focus_mode", json!({ "action": "stop" })));
+            step.done = "the focus session is over";
+        }
         ("sleep_timer", "set") => {
             step.calls.push(("sleep_timer", json!({ "action": "cancel" })));
             step.done = "the sleep timer is off";
@@ -434,6 +441,12 @@ pub fn keep(step: Step) {
         return;
     }
     LAST.lock().unwrap_or_else(|e| e.into_inner()).keep(step);
+    JUST_KEPT.store(true, Ordering::Release);
+}
+
+/// The last thing he did is the kept step, and it was a moment ago ("cancel that").
+pub fn just_did() -> bool {
+    LAST_IS_KEPT.load(Ordering::Acquire) && kept_for().is_some_and(|age| age < Duration::from_secs(90))
 }
 
 /// The step "undo that" takes now, if there is one fresh enough.
@@ -526,6 +539,7 @@ pub fn note_done(said: &str) {
     if UNDOING.load(Ordering::Acquire) || changed_nothing(said) {
         return;
     }
+    LAST_IS_KEPT.store(JUST_KEPT.swap(false, Ordering::AcqRel), Ordering::Release);
     let line = plain(said);
     if line.is_empty() {
         return;

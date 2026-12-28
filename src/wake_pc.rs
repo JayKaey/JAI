@@ -55,7 +55,7 @@ pub async fn wake(ctx: &ToolContext, names: &[String]) -> Result<String, String>
     let (key, mac) = names
         .iter()
         .find_map(|n| crate::kit::get(KIND, &n.to_lowercase()).and_then(|v| v["mac"].as_str().map(|m| (n.to_lowercase(), m.to_string()))))
-        .ok_or_else(|| format!("I don't know {}'s PC's network card yet, Sir: J.A.I. has to run there once while it is on.", crate::kit_voice::capitalised(names.last().map_or("that", String::as_str))))?;
+        .ok_or_else(|| format!("I don't know {}'s PC's network card yet, Sir: J.A.I. has to run there once while it is on.", crate::kit_voice::capitalised(names.iter().find(|name| !name.contains('\'')).or(names.last()).map_or("that", String::as_str))))?;
     let name = crate::kit_voice::capitalised(&key);
     let lately = Instant::now().checked_sub(Duration::from_secs(crate::fleet::ONLINE_WITHIN as u64)).unwrap_or_else(Instant::now);
     if crate::fleet::heard_since(&key, lately) {

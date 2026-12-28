@@ -185,6 +185,7 @@ mod tests {
             assert_eq!(crate::phrasings::route(said).map(|(tool, args)| (tool, args["who"].as_str() == Some(who))), Some(("control_audio_mixer".into(), true)), "{said}");
         }
         assert_eq!(read("Turn the music down to 20 percent when I talk").unwrap()["level"], 20);
+        assert_eq!(crate::phrasings::route("Turn the music down to 20 percent when I talk").map(|(_, args)| args["level"] == 20), Some(true), "not a level for now");
         for said in ["Turn the music down", "Turn the music down when the game starts", "Stop the music when I talk", "When I talk nobody listens", "Mute the music while I'm in a call"] {
             assert_eq!(read(said), None, "{said}");
         }

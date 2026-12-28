@@ -56,7 +56,9 @@ fn name_of(process: &str, desktop_id: &str, title: &str) -> String {
     if process.starts_with("java") && title.to_lowercase().contains("minecraft") {
         return "Minecraft".into();
     }
-    if let Some(spec) = crate::apps::APPS.iter().find(|s| s.processes.contains(&process)) {
+    // (On Linux the file manager and the editor are Dolphin and Kate, not Windows' names for them.)
+    let by_windows_name = |id: &str| !cfg!(windows) && ["explorer", "notepad"].contains(&id);
+    if let Some(spec) = crate::apps::APPS.iter().find(|s| s.processes.contains(&process)).filter(|s| !by_windows_name(s.id)) {
         return spec.display.to_string();
     }
     let word = desktop_id.rsplit('.').next().filter(|w| !w.is_empty()).unwrap_or(process);
@@ -336,7 +338,7 @@ pub async fn run(args: &Value) -> Result<String, String> {
         let said = plan.unknown.clone();
         let there = tokio::task::spawn_blocking(move || self::background(&[], &said).1).await.unwrap_or_default();
         if let Some(name) = plan.unknown.iter().find(|said| !there.iter().any(|(known, _)| known == *said)) {
-            let name = if crate::winctl::the_game(name) { "a game" } else { name };
+            let name = if crate::winctl::the_game(name) { "a game".to_string() } else { crate::audio_mixer::called(name) };
             return crate::missing::run(&json!({ "question": format!("I don't see {name} open, Sir, and I have closed nothing. What is to stay?"), "orders": ["close everything except {}"], "tool": "close_applications" }));
         }
     }
@@ -353,7 +355,9 @@ pub async fn run(args: &Value) -> Result<String, String> {
     } else {
         None
     };
-    Ok(report(&gone, &refused, &named, &kept_random, &plan.unknown, behind))
+    let said = report(&gone, &refused, &named, &kept_random, &plan.unknown, behind);
+    // ("There's way too much stuff open": he named none to stay.)
+    Ok(if keep.iter().all(|name| name == "this one") { said.replace(" stayed, as you asked.", " stayed: you are using it.") } else { said })
 }
 
 /// His line on what closed and what stayed; `background`: what ended there and what kept running.

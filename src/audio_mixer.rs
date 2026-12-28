@@ -1764,8 +1764,8 @@ fn fade_points(steps: u32) -> impl Iterator<Item = f32> {
 /// "Fade the music out", "fade it back in", "turn it down slowly" (`delta`, in volume points):
 /// the volume moves over a few seconds, in the background. One step for "undo that", and a volume
 /// change he asks for meanwhile ends it. On the pretend mixer nobody is listening: it arrives at
-/// once.
-async fn fade(target: Target, way: &str, delta: Option<f32>, takes: Option<u64>) -> Result<String, String> {
+/// once. "Turn the volume to 30 over ten minutes": to `level`.
+async fn fade(target: Target, way: &str, delta: Option<f32>, level: Option<f32>, takes: Option<u64>) -> Result<String, String> {
     let (name, volumes): (String, Vec<(String, f32, bool)>) = match &target {
         Target::Master => {
             let (level, muted) = master_state().await?;
@@ -1776,23 +1776,29 @@ async fn fade(target: Target, way: &str, delta: Option<f32>, takes: Option<u64>)
     if volumes.is_empty() {
         return Err(format!("{name} is not playing any audio right now, so it has no mixer channel to fade."));
     }
-    let rising = delta.map_or(way == "in", |d| d > 0.0);
+    let rising = match (level, delta) {
+        (Some(to), _) => volumes.iter().any(|(_, now, _)| to > *now),
+        (_, Some(d)) => d > 0.0,
+        _ => way == "in",
+    };
+    let named = level.is_some() || delta.is_some();
     let plan: Vec<Applied> = volumes
         .iter()
-        .map(|(volume, level, muted)| {
-            let to = match delta {
-                Some(d) => (level + d / 100.0).clamp(0.0, 1.0),
+        .map(|(volume, now, muted)| {
+            let to = match (level, delta) {
+                (Some(to), _) => to.clamp(0.0, 1.0),
+                (_, Some(d)) => (now + d / 100.0).clamp(0.0, 1.0),
                 // Nothing to go back to: an app's own level is full by nature, the master's is not.
-                None if rising => faded().iter().find(|(faded, _)| faded == volume).map_or(if volume == "Master" { 0.5 } else { 1.0 }, |(_, level)| *level),
-                None => 0.0,
+                _ if rising => faded().iter().find(|(faded, _)| faded == volume).map_or(if volume == "Master" { 0.5 } else { 1.0 }, |(_, level)| *level),
+                _ => 0.0,
             };
-            Applied { name: volume.clone(), before: (*level, *muted), after: (to, *muted && !rising) }
+            Applied { name: volume.clone(), before: (*now, *muted), after: (to, *muted && !rising) }
         })
         .collect();
     if plan.iter().all(|p| (p.after.0 - p.before.0).abs() < 0.005) {
         return Ok(format!("{name} is already at {}.", pct(plan[0].after.0)));
     }
-    if delta.is_none() && !rising {
+    if !named && !rising {
         let mut kept = faded();
         kept.retain(|(volume, _)| !plan.iter().any(|p| p.name == *volume));
         kept.extend(plan.iter().map(|p| (p.name.clone(), p.before.0)));
@@ -1803,11 +1809,12 @@ async fn fade(target: Target, way: &str, delta: Option<f32>, takes: Option<u64>)
     }
     about(target);
     forget_step();
-    let said = match (delta, rising) {
-        (Some(_), true) => format!("Bringing {} up slowly.", lowered_name(&name)),
-        (Some(_), false) => format!("Turning {} down slowly.", lowered_name(&name)),
-        (None, true) => format!("Fading {} in.", lowered_name(&name)),
-        (None, false) => format!("Fading {} out.", lowered_name(&name)),
+    let said = match (level, named, rising) {
+        (Some(to), ..) => format!("Bringing {} to {} slowly.", lowered_name(&name), pct(to)),
+        (_, true, true) => format!("Bringing {} up slowly.", lowered_name(&name)),
+        (_, true, false) => format!("Turning {} down slowly.", lowered_name(&name)),
+        (_, false, true) => format!("Fading {} in.", lowered_name(&name)),
+        (_, false, false) => format!("Fading {} out.", lowered_name(&name)),
     };
     let said = takes.map_or(said.clone(), |secs| format!("{} over {}.", said.trim_end_matches('.').trim_end_matches(" slowly"), span(secs)));
     let long = takes.is_some_and(|secs| secs >= LONG_FADE);
@@ -1838,7 +1845,7 @@ async fn fade(target: Target, way: &str, delta: Option<f32>, takes: Option<u64>)
                 crate::dynamic_popups::volume(&display_name(&p.name), (level * 100.0).round() as u8, p.after.1);
             }
         }
-        for p in plan.iter().filter(|p| long && !rising && delta.is_none() && p.name != "Master") {
+        for p in plan.iter().filter(|p| long && !rising && !named && p.name != "Master") {
             let player = p.name.to_lowercase();
             let playing = crate::music::lyric_player(player.clone()).await.filter(|now| now.playing && now.app.to_lowercase().contains(&player));
             let Some(now) = playing else { continue };
@@ -2802,7 +2809,7 @@ pub async fn tool(args: &Value) -> Result<String, String> {
             })
         }
         // "Fade the music out", "turn it down slowly".
-        "fade" => fade(about, str_arg(args, &["way", "direction"]).unwrap_or("out"), step, args.get("seconds").and_then(Value::as_u64)).await,
+        "fade" => fade(about, str_arg(args, &["way", "direction"]).unwrap_or("out"), step, level, args.get("seconds").and_then(Value::as_u64)).await,
         // "Make Firefox as loud as Discord".
         "match_app" => {
             let other = str_arg(args, &["to", "like", "as"]).ok_or("match_app needs to (the app to go by).")?;

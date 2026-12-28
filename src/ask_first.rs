@@ -486,7 +486,8 @@ pub(crate) fn risk_line(tool: &str, args: &Value) -> Option<String> {
         return Some(format!("{file} already exists, Sir, at {size}; writing it replaces what is there. Shall I replace it?"));
     }
     let word = |n: &str| n.split('_').any(|p| matches!(p, "delete" | "remove" | "erase" | "wipe" | "purge" | "uninstall"));
-    let destroys = if action.is_empty() { word(tool) } else { word(&action) };
+    // (A step taken out leaves the protocol standing.)
+    let destroys = action != "remove_step" && if action.is_empty() { word(tool) } else { word(&action) };
     // (The installer asks by itself, and by the program's name.)
     // (An appointment nobody has named yet: there is none, or he is asked which of them.)
     // (A fact is known again by "undo that".)
@@ -591,6 +592,7 @@ mod tests {
         assert!(risk("manage_contacts", &json!({"action": "delete", "name": "Erika Musterfrau"})).is_some(), "another order is warned of on its own");
         assert_eq!(risk("web_search", &json!({"query": "weather"})), None, "a look needs none");
         assert_eq!(risk("reminders", &json!({"action": "cancel"})), None);
+        assert_eq!(risk("manage_stark_protocol", &json!({"action": "remove_step", "protocol_name": "gaming", "step": "discord"})), None, "the protocol stays");
         assert_eq!(risk("github_installer", &json!({"action": "remove", "target": "max/tool"})), None, "it asks by itself: one yes is enough");
         // "Do it anyway" answers the held call like a yes.
         hold("delete Max", "manage_contacts", &delete, &line);

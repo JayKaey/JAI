@@ -448,7 +448,8 @@ fn to_put_back(was: &[Stands], left: &[Stands], now: &[Stands]) -> Vec<Stands> {
 /// "Minimise everything except Discord" ("it": the window in front). How many went.
 pub async fn leave_only(name: String) -> Result<usize, String> {
     off_the_window(move || {
-        let kept = windows_of(&name)?;
+        let found: Vec<_> = name.split(", ").map(windows_of).collect();
+        let kept = if found.iter().any(Result::is_ok) { found.into_iter().flatten().flatten().collect() } else { found.into_iter().next().ok_or("Which one, Sir?")?? };
         let away: Vec<Stands> = standing().into_iter().filter(|w| !w.minimised && !kept.contains(&w.id)).map(|w| Stands { minimised: true, ..w }).collect();
         arrange(&away);
         Ok(away.len())

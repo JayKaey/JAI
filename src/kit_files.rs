@@ -138,6 +138,9 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
     if let Some(c) = RENAME.captures(s) {
         return Some(json!({"action": "rename", "name": named(&c, &["n", "n2", "n3"])?}));
     }
+    if let Some(args) = s.contains("pdf").then(|| crate::pdf_kit::command(s, original)).flatten() {
+        return Some(args);
+    }
     if let Some(c) = COMPRESS.captures(s) {
         let pictures = ["pictur", "imag", "photo", "screenshot", "bild", "foto"].iter().any(|w| c["t"].contains(w));
         return Some(json!({"action": if pictures { "shrink" } else { "zip" }}));
@@ -228,6 +231,7 @@ pub fn only_looks(args: &Value) -> bool {
         "free_space" => !args["confirmed"].as_bool().unwrap_or(false),
         // (Nothing goes without his click in the window.)
         "duplicates" | "folder_size" => true,
+        "pdf" => args["do"] == "count",
         // (Without `confirmed` he only asks.)
         "trash_screenshot" => args["confirmed"] != true,
         _ => false,
@@ -235,11 +239,11 @@ pub fn only_looks(args: &Value) -> bool {
 }
 
 /// A test, a scripted session or a dry run touches none of his files.
-fn tied() -> bool {
+pub(crate) fn tied() -> bool {
     crate::platform::hands_off() || crate::live_self_tester::dry()
 }
 
-fn not_in_a_test(what: &str) -> String {
+pub(crate) fn not_in_a_test(what: &str) -> String {
     say(format!("{what} (not from a test)."), "Done, Sir.")
 }
 
@@ -276,6 +280,7 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         "convert" => pictures(ctx, args["to"].as_str()).await,
         "print" => print(ctx, args["copies"].as_u64().unwrap_or(1).clamp(1, 10)).await,
         "duplicates" => duplicates(args).await,
+        "pdf" => crate::pdf_kit::run(ctx, args).await,
         other => Err(format!("The file helper has no action '{other}'.")),
     }
 }
@@ -308,7 +313,7 @@ async fn duplicates(args: &Value) -> Result<String, String> {
     Ok(say(shown, "I'm comparing them, Sir. The window fills as soon as I'm through."))
 }
 
-fn name_of(path: &Path) -> String {
+pub(crate) fn name_of(path: &Path) -> String {
     path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
 }
 
@@ -852,6 +857,12 @@ fn recent_files() -> Vec<Recent> {
     let mut found = found;
     found.sort_by(|a, b| b.at.cmp(&a.at));
     found
+}
+
+/// The files he opened lately, newest first, and what lies in his Downloads.
+pub(crate) fn opened_lately() -> Vec<PathBuf> {
+    let downloads = std::fs::read_dir(crate::features::user_folder("Downloads")).into_iter().flatten().flatten().map(|e| e.path());
+    recent_files().into_iter().map(|r| r.open).chain(downloads).collect()
 }
 
 /// The file a shortcut in Windows' recent list stands for ("Report.docx.lnk"); None for a

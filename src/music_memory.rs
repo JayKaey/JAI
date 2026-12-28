@@ -361,6 +361,19 @@ fn from_memory(rows: &[Heard]) -> Vec<IndexedTrack> {
     crate::music::in_library(&songs)
 }
 
+/// Songs of his he has not heard for a month, mixed: what he heard often enough before that; until he remembers so far
+/// back, any of his songs.
+fn not_lately(now: DateTime<Local>) -> Vec<IndexedTrack> {
+    let lately: std::collections::HashSet<String> = heard(now - Span::days(30), now).iter().map(|row| key(&row.title, &row.artist)).collect();
+    let long_ago = most(&heard(now - Span::days(3650), now - Span::days(30)), "song");
+    let mut songs: Vec<IndexedTrack> = crate::music::in_library(&long_ago.iter().take(200).map(|(title, artist, ..)| (title.clone(), artist.clone())).collect::<Vec<_>>());
+    if songs.len() < 10 {
+        songs = crate::music::indexed_tracks();
+    }
+    songs.retain(|song| !lately.contains(&key(&song.title, &song.artist)) && !never(&song.title, &song.artist));
+    mixed(songs)
+}
+
 /// A time behind what is said ("… yesterday", "… last Friday", "… this week"): the words before it, and it.
 pub(crate) fn with_time(s: &str) -> Option<(String, String)> {
     const DAY: &str = r"(?:mon|tues|wednes|thurs|fri|satur|sun)day|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag";
@@ -509,6 +522,10 @@ pub fn command(s: &str) -> Option<Value> {
     if LIKE.is_match(s) {
         return Some(args("similar"));
     }
+    static SUGGEST: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:suggest|recommend)(?: me)? (?:a|an|another|some|one)(?: (?:good|nice|old|other))? (?:songs?|tracks?|music|tunes?)(?: (?:for me|for now|to (?:listen to|hear)))?$|^(?:what|which song|which music|what song|what music) (?:should|could|shall|can) i (?:listen to|hear|put on)(?: (?:now|next|today|tonight))?$|^what (?:song|music) (?:do|would|can) you (?:suggest|recommend)$|^give me a (?:song|music) (?:suggestion|recommendation|tip)$|^(?:empfiehl|empfehle) mir (?:ein(?:en|e)? )?(?:gute[ns]? )?(?:lied|song|musik)$|^schlage? (?:mir )?(?:ein(?:en|e)? )?(?:lied|song|musik) vor$|^(?:was|welche[ns]? (?:lied|song|musik)) (?:soll|könnte|kann) ich (?:mir )?(?:jetzt )?(?:an)?hören$"));
+    if SUGGEST.is_match(s) {
+        return Some(args("recommend"));
+    }
     if let Some(c) = MORE.captures(s) {
         return Some(json!({ "action": "more", "of": if c.name("album").is_some() { "album" } else { "artist" } }));
     }
@@ -585,7 +602,7 @@ pub fn definition() -> Value {
     json!({"type":"function","function":{"name":TOOL,
     "description":"What Sir listened to: the last song, how often he heard one, his most played songs and artists, what he listened to yesterday; plays those again or something similar; songs he never wants to hear again; how many songs of an artist he has.",
     "parameters":{"type":"object","properties":{
-        "action":{"type":"string","enum":["last","count","top","heard","time","play","similar","more","again","never","allow","never_list","have","keep","forget"]},
+        "action":{"type":"string","enum":["last","count","top","heard","time","play","similar","recommend","more","again","never","allow","never_list","have","keep","forget"]},
         "song":{"type":"string","description":"none: the one that plays"},
         "artist":{"type":"string"},
         "when":{"type":"string","description":"yesterday, this week, last month"},
@@ -691,17 +708,7 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
             let which = text("which").unwrap_or_else(|| "top".into());
             let songs = match which.as_str() {
                 "heard" => from_memory(&rows()),
-                "old" => {
-                    let lately: std::collections::HashSet<String> = heard(now - Span::days(30), now).iter().map(|row| key(&row.title, &row.artist)).collect();
-                    // (What he heard often enough before that; until he remembers so far back, any of his songs.)
-                    let long_ago = most(&heard(now - Span::days(3650), now - Span::days(30)), "song");
-                    let mut songs: Vec<IndexedTrack> = crate::music::in_library(&long_ago.iter().take(200).map(|(title, artist, ..)| (title.clone(), artist.clone())).collect::<Vec<_>>());
-                    if songs.len() < 10 {
-                        songs = crate::music::indexed_tracks();
-                    }
-                    songs.retain(|song| !lately.contains(&key(&song.title, &song.artist)) && !never(&song.title, &song.artist));
-                    mixed(songs)
-                }
+                "old" => not_lately(now),
                 _ => {
                     let all = most(&rows(), "song");
                     mixed(from_memory(&all.iter().take(60).filter(|(_, _, n, _)| *n > 1).map(|(title, artist, ..)| Heard { title: title.clone(), artist: artist.clone(), album: String::new(), at: now, secs: 0 }).collect::<Vec<_>>()))
@@ -725,6 +732,15 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
                 return Err(format!("I know nothing in your library that is like {}, Sir.", this.title));
             }
             crate::music::play_songs(&songs[..songs.len().min(LIST)], &format!("songs like {}", this.title)).await.map(heard_soon)
+        }
+        "recommend" => {
+            let song = not_lately(now).into_iter().next().ok_or(TOO_LITTLE)?;
+            let one = key(&song.title, &song.artist);
+            let last = heard(now - Span::days(3650), now).into_iter().rev().find(|row| key(&row.title, &row.artist) == one);
+            let ago = last.map_or(String::new(), |row| format!(" You last heard it {}.", crate::earth::spoken_ago((now - row.at).num_seconds())));
+            let name = named(&song.title, &song.artist);
+            ctx.focus.note_offer(crate::focus::PendingOffer { tool: "control_music".into(), args: json!({ "action": "play", "song_name": song.title, "artist_name": song.artist }), terminate: None });
+            Ok(say(format!("{name}.{ago} Shall I play it?"), format!("How about {name}, Sir?{ago} Shall I play it?")))
         }
         "more" => {
             let this = current().await.ok_or("Nothing is playing, Sir.")?;
@@ -886,6 +902,9 @@ mod tests {
             ("Play something I haven't heard in a while", json!({"action": "play", "which": "old"})),
             ("Play an old favourite", json!({"action": "play", "which": "old"})),
             ("Play something like this", json!({"action": "similar"})),
+            ("Suggest a song", json!({"action": "recommend"})),
+            ("What should I listen to?", json!({"action": "recommend"})),
+            ("Empfiehl mir ein Lied", json!({"action": "recommend"})),
             ("Play more songs like this one", json!({"action": "similar"})),
             ("Spiel etwas Ähnliches", json!({"action": "similar"})),
             ("Play more from this artist", json!({"action": "more", "of": "artist"})),

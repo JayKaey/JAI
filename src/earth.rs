@@ -3962,7 +3962,20 @@ pub fn gazetteer(name: &str) -> Option<GeoHit> {
         ("anchorage", 61.2181, -149.9003),
     ];
     let key = name.trim().to_lowercase();
-    let key = key.strip_prefix("the ").unwrap_or(&key);
+    let key = match key.strip_prefix("the ").unwrap_or(&key) {
+        "rom" => "rome",
+        "tokio" => "tokyo",
+        "neapel" => "naples",
+        "lissabon" => "lisbon",
+        "athen" => "athens",
+        "moskau" => "moscow",
+        "kairo" => "cairo",
+        "kapstadt" => "cape town",
+        "peking" => "beijing",
+        "neu-delhi" | "neu delhi" | "new delhi" => "delhi",
+        "mexiko-stadt" | "mexiko stadt" => "mexico city",
+        said => said,
+    };
     PLACES.iter().find(|(n, ..)| *n == key).map(|(n, lat, lon)| GeoHit {
         name: n.split(' ').map(|w| {
             let mut c = w.chars();

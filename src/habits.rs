@@ -179,7 +179,7 @@ pub fn run(args: &Value) -> Result<String, String> {
                 (h.clone(), n, best, days.contains(&today))
             }).collect();
             rows.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-            let text = rows.iter().map(|(h, n, best, done)| format!("{:<12} {:>3} DAYS   BEST {:>3}   {}", h.to_uppercase(), n, best, if *done { "TODAY" } else { "-" })).collect::<Vec<_>>().join("\n");
+            let text = rows.iter().map(|(h, n, best, done)| format!("{:<12} {:>3} {:<4}   BEST {:>3}   {}", h.to_uppercase(), n, if *n == 1 { "DAY" } else { "DAYS" }, best, if *done { "TODAY" } else { "-" })).collect::<Vec<_>>().join("\n");
             crate::kit::show_text(CARD, "HABITS // STREAKS", &text, [440.0, 90.0 + 24.0 * rows.len() as f32]);
             let spoken = rows.iter().take(4).map(|(h, n, _, _)| format!("{h}, {}", days_word(*n))).collect::<Vec<_>>().join("; ");
             Ok(say(text, format!("Your streaks, Sir: {spoken}.")))

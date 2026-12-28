@@ -393,7 +393,14 @@ impl WhatsApp {
             // No number: WhatsApp Desktop asks for the chat.
             (Some(c), _) => Ok(Person { name: c.name, to: String::new() }),
             (None, Some(saved)) => Err(format!("You call them {reference}, Sir, but I find nobody saved as {saved} in your WhatsApp.")),
-            (None, None) => Err(format!("I don't know who {reference} is on WhatsApp, Sir. Tell me how you saved them: \"{reference} is saved as …\".")),
+            (None, None) => {
+                // (The name he answers with is kept for them.)
+                let question = format!("I don't know who {reference} is on WhatsApp, Sir. What did you save them as?");
+                if !cfg!(test) {
+                    let _ = crate::missing::run(&json!({ "question": question, "orders": [format!("{reference} is saved as {{}}")], "tool": LINK_TOOL }));
+                }
+                Err(question)
+            }
         }
     }
 
@@ -1461,7 +1468,13 @@ mod tests {
         assert_eq!(who("Lena").unwrap().to, "333@lid", "no number: the chat's own address");
         assert_eq!(who("+49 151 2222222").unwrap().name, "Mustermann Mobile");
         // Tim is saved under another name: he says so once, and it is remembered.
-        assert!(who("Tim").unwrap_err().contains("\"Tim is saved as …\""), "{:?}", who("Tim"));
+        assert!(who("Tim").unwrap_err().contains("What did you save them as?"), "{:?}", who("Tim"));
+        // (What he says next is that name, or an order of its own.)
+        let asked = json!({ "question": "", "orders": ["Tim is saved as {}"], "tool": LINK_TOOL });
+        assert_eq!(crate::missing::completed(&asked, "Mustermann Mobile").as_deref(), Some("Tim is saved as Mustermann Mobile"));
+        for order in ["Send WhatsApp messages without asking.", "Send mom the last screenshot.", "Call Max.", "Add milk to my shopping list.", "What time is it?"] {
+            assert_eq!(crate::missing::completed(&asked, order), None, "{order}");
+        }
         wa.name("Tim", "mustermann mobile");
         assert_eq!(wa.names(), [("tim".to_string(), "mustermann mobile".to_string())]);
         assert_eq!(who("tim").unwrap().to, "+491512222222");

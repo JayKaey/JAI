@@ -1238,7 +1238,7 @@ pub fn command(s: &str) -> Option<Value> {
         }
     }
     static PUZZLE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?:(?:can|could|shall) (?:you|i|we) |(?:lets|let us|i want|i want to|id like|id like to|ich will|ich möchte|lass uns) )?(?:(?:give|show|bring|get) (?:me|us) |(?:do|solve|play|open|start|try|have) |(?:gib|zeig|mach|stell) mir )?(?:(?:a|an|another|the|some|one|new|next|more|ein|eine|einen|noch|nächste|nächstes|das|die) ){0,3}(?:(harder|hard|difficult|more difficult|tougher|tough|schwereres|schwerere|schweres|schwere)|(easier|easy|simpler|simple|leichteres|leichtere|leichtes|leichte|einfaches))? ?(chess |schach ?)?(?:puzzles?|tactics?|problems?|rätsel|aufgaben?)(?: (?:now|please|bitte|lösen))?$").expect("a puzzle")
+        Regex::new(r"^(?:(?:can|could|shall) (?:you|i|we) |(?:lets|let us|let me|i want|i want to|id like|id like to|ich will|ich möchte|lass uns|lass mich) )?(?:(?:give|show|bring|get) (?:me|us) |(?:do|solve|play|open|start|try|have) |(?:gib|zeig|mach|stell) mir )?(?:(?:a|an|another|the|some|one|new|next|more|ein|eine|einen|noch|nächste|nächstes|das|die) ){0,3}(?:(harder|hard|difficult|more difficult|tougher|tough|schwereres|schwerere|schweres|schwere)|(easier|easy|simpler|simple|leichteres|leichtere|leichtes|leichte|einfaches))? ?(chess |schach ?)?(?:puzzles?|tactics?|problems?|rätsel|aufgaben?)(?: (?:now|please|bitte|lösen))?$").expect("a puzzle")
     });
     // ("…, an easy one": said where it stands otherwise.)
     static ONE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.*?)(?:an? )?((?:chess |schach ?)(?:puzzle|tactic|problem|rätsel|aufgabe)),? (?:an?|ein) ((?:real(?:ly)? )?(?:easy|hard|difficult|simple|leichtes|schweres|einfaches))(?: one)?$").expect("a puzzle's afterthought"));
@@ -1248,7 +1248,8 @@ pub fn command(s: &str) -> Option<Value> {
     if MY_RATING.is_match(s) {
         return act("puzzle_rating");
     }
-    if let Some(asked) = PUZZLE.captures(s).filter(|asked| asked.get(3).is_some() || is_open()) {
+    // (A puzzle to be solved or shown is a chess puzzle; one to be given may be any riddle.)
+    if let Some(asked) = PUZZLE.captures(s).filter(|asked| asked.get(3).is_some() || is_open() || s.contains("puzzle") && ["solve", "do a ", "show me"].iter().any(|word| s.contains(word))) {
         return Some(json!({ "action": "puzzle", "harder": i32::from(asked.get(1).is_some()) - i32::from(asked.get(2).is_some()) }));
     }
     if about || is_open() {

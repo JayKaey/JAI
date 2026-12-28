@@ -181,6 +181,8 @@ impl Open {
             Answer::Once(busy)
         } else if self.planned && !calls_off(text) && !is_plain_yes(text) && !again() {
             Answer::Stays
+        } else if !self.planned && ENDS_ANOTHER.is_match(&bare(text)) {
+            Answer::Withdrawn
         } else if calls_off(text) || (!self.planned && is_cancellation(text)) {
             Answer::No
         } else if is_confirmation(text) || again() {
@@ -191,6 +193,12 @@ impl Open {
         }
     }
 }
+
+/// "Stop the music after this song": an order of its own, no answer to what he asked.
+static ENDS_ANOTHER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:(?:please|bitte) )?(?:stop|cancel|end|stopp|stoppe|beende) (?:the |my |this |that |all (?:my |the )?|die |das |den |diese[sn]? |meinen? )?(?:music|songs?|track|video|movie|film|radio|playlist|timers?|countdown|stopwatch|alarms?|reminders?|recording|stream|musik|lied|wecker|aufnahme|erinnerung(?:en)?)\b")
+        .expect("valid regex")
+});
 
 /// His words without the name he calls J.A.I. by.
 fn bare(text: &str) -> String {
@@ -661,6 +669,10 @@ mod tests {
             ("Shut down the PC", Answer::Withdrawn),
             ("no, don't", Answer::No),
             ("Play some music", Answer::Withdrawn),
+            ("Stop the music after this song.", Answer::Withdrawn),
+            ("Cancel my alarm", Answer::Withdrawn),
+            ("Stop the shutdown", Answer::No),
+            ("Stop", Answer::No),
         ] {
             assert_eq!(asked.answer(said), means, "{said}");
         }

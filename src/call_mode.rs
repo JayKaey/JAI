@@ -446,7 +446,7 @@ pub async fn run(tools: &crate::tools::ToolContext, args: &Value) -> Result<Stri
         return Err("I can't see which programs use your microphone, Sir.".into());
     }
     if programs.is_empty() {
-        return Err(if app.is_empty() { "No call is using your microphone, Sir.".into() } else { format!("{} isn't using your microphone, Sir.", mixer::called(&app)) });
+        return Err(if app.is_empty() { "No call is using your microphone, Sir.".into() } else if crate::winctl::the_game(&app) { "I see no game that uses your microphone, Sir.".into() } else { format!("{} isn't using your microphone, Sir.", mixer::called(&app)) });
     }
     for program in &programs {
         let known = mixer::mute_recording(program, mute).await?;

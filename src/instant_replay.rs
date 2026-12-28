@@ -300,7 +300,7 @@ impl Replay {
             "count" => {
                 let (bytes, clips) = clips_in(&all);
                 let size = crate::disk_map::spoken_size(bytes);
-                Ok(spoken(format!("{clips} clips, {size}: {}", all.display()), if clips == 1 { format!("One clip, Sir. It takes {size}.") } else { format!("You have {clips} clips, Sir. Together they take {size}.") }))
+                Ok(spoken(format!("{clips} {}, {size}: {}", if clips == 1 { "clip" } else { "clips" }, all.display()), if clips == 1 { format!("One clip, Sir. It takes {size}.") } else { format!("You have {clips} clips, Sir. Together they take {size}.") }))
             }
             // (With what was said meanwhile, which lies beside it.)
             "trash" => crate::kit_files::trash_newest(tools, args, newest.parent().unwrap_or(&all).to_path_buf(), "clip", "save_instant_replay"),

@@ -663,26 +663,44 @@ pub fn mixer_command(text: &str) -> Option<Value> {
     let is_way = |g: &str| matches!(g, "out" | "in" | "aus" | "ein" | "up" | "down" | "runter" | "hoch" | "leiser" | "lauter");
     // ("… over the next ten minutes": so long it takes.)
     static TAKES: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^(?P<order>.+?)\s+(?:over|within|across|über|innerhalb\s+von)\s+(?:(?:the\s+(?:next|course\s+of)|die\s+nächsten)\s+)?(?P<n>\w+)\s+(?P<unit>seconds?|minutes?|hours?|sekunden?|minuten?|stunden?)$")
+        re(r"^(?P<order>.+?)\s+(?:over|within|across|über|innerhalb\s+von)\s+(?:(?:the\s+(?:next|course\s+of)|die\s+nächsten)\s+)?(?P<span>(?:\S+\s+){1,3}?(?:seconds?|minutes?|hours?|sekunden?|minuten?|stunden?))$")
     });
     let takes = TAKES.captures(&s).and_then(|c| {
-        let secs = crate::reminders::number(&c["n"])? * crate::reminders::unit_secs(&c["unit"])? as f64;
-        (2. ..=7200.).contains(&secs).then(|| (c["order"].to_string(), secs as i64))
+        let secs = crate::later::span_secs(&c["span"])?;
+        (2..=7200).contains(&secs).then(|| (c["order"].to_string(), secs))
     });
     let bare = takes.as_ref().map_or(s.as_str(), |(order, _)| order.as_str());
     let slowly = if takes.is_some() && !bare.contains("slowly") { format!("{bare} slowly") } else { bare.to_string() };
+    // Whose sound it is: an app's, "it", or everything's (None within).
+    let whose = |named: &str| match named {
+        "it" | "that" | "this" | "es" | "das" => Some(Some("it".to_string())),
+        "everything" | "alles" | "sound" | "audio" | "volume" | "ton" | "lautstärke" => Some(None),
+        // ("Blende die Einstellungen aus": a view of his that is to go, no sound.)
+        other if crate::intent_engine::is_own_view(other) || crate::intent_engine::own_view_name(other) != other => None,
+        other => app_list(other).map(Some),
+    };
+    // "Turn the volume to 30 over ten minutes", "fade Spotify to 20", "stell die Musik langsam auf 30".
+    static TO_LEVEL: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:(?:slowly|gradually|langsam)\s+)?(?P<verb>fade|turn|set|bring|put|lower|raise|take|stelle?|mache?|drehe?|regle|senke?|hebe?)\s+(?:the\s+|my\s+|die\s+|den\s+|das\s+|meine\s+)?(?:volume\s+(?:of|for)\s+(?:the\s+)?)?(?P<what>[a-zäöüß][a-z0-9äöüß ]{0,24}?)(?:\s+volume)?\s+(?:(?:up|down|back|slowly|gradually|langsam|runter|hoch)\s+)*(?:to|auf)\s+(?P<level>\d{1,3})\s*(?:%|percent|prozent)?(?:\s+(?:slowly|gradually|bit\s+by\s+bit|langsam))?$")
+    });
+    let gradual = takes.is_some() || bare.starts_with("fade ") || ["slowly", "gradually", "bit by bit", "langsam"].iter().any(|word| bare.contains(word));
+    if let Some(c) = TO_LEVEL.captures(bare).filter(|_| gradual) {
+        if let (Some(app), Some(level)) = (whose(&c["what"]), c["level"].parse::<u32>().ok().filter(|level| *level <= 100)) {
+            let mut call = json!({ "action": "fade", "level": level });
+            if let Some((_, secs)) = &takes {
+                call["seconds"] = json!(secs);
+            }
+            if let Some(app) = app {
+                call["app"] = json!(app);
+            }
+            return Some(call);
+        }
+    }
     if let Some(c) = FADE.captures(bare).or_else(|| SLOWLY.captures(bare)).or_else(|| SLOWLY.captures(&slowly)) {
         let groups: Vec<&str> = c.iter().skip(1).flatten().map(|m| m.as_str().trim()).collect();
         let way = groups.iter().copied().find(|g| is_way(g))?;
         let named = groups.iter().copied().find(|g| !is_way(g)).unwrap_or("it");
-        let app = match named {
-            "it" | "that" | "this" | "es" | "das" => Some(Some("it".to_string())),
-            "everything" | "alles" | "sound" | "audio" | "volume" | "ton" | "lautstärke" => Some(None),
-            // ("Blende die Einstellungen aus": a view of his that is to go, no sound.)
-            other if crate::intent_engine::is_own_view(other) || crate::intent_engine::own_view_name(other) != other => None,
-            other => app_list(other).map(Some),
-        };
-        if let Some(app) = app {
+        if let Some(app) = whose(named) {
             let mut call = match way {
                 "out" | "aus" => json!({ "action": "fade", "way": "out" }),
                 "in" | "ein" => json!({ "action": "fade", "way": "in" }),
@@ -1461,6 +1479,11 @@ fn assistant_command(s: &str, original: &str) -> Option<Intent> {
     }
     if FOCUS_STOP.is_match(s) {
         return tool("focus_mode", json!({ "action": "stop" }));
+    }
+    // (A pomodoro is twenty-five minutes, by its name.)
+    static POMODORO: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:start|begin|set|do|run|lets do|give me|starte?|beginne?|mache?|stelle?) (?:me |mir )?(?:a |an |one |another |the |my |einen |eine |ein |den )?(?:new |next |neuen )?pomodoro(?:[ -]?(?:timer|session|technique|mode|cycle|round|phase|sitzung|runde))?$|^pomodoro(?: timer)?$"));
+    if POMODORO.is_match(s) {
+        return tool("focus_mode", json!({ "action": "start", "minutes": 25.0 }));
     }
     if let Some(c) = FOCUS_START.captures(s) {
         let minutes = c.iter().skip(1).flatten().find_map(|m| m.as_str().parse::<f64>().ok()).unwrap_or(25.0);
@@ -2292,9 +2315,23 @@ impl PanelsUp {
     }
 }
 
+thread_local!(static WITHOUT_EARTH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+/// Whether "show me X" is an order of its own while no globe is up ("show the changes").
+fn another_order(text: &str) -> bool {
+    use crate::brain::Fast;
+    if WITHOUT_EARTH.replace(true) {
+        return false;
+    }
+    let read = crate::brain::fast_as_said(text);
+    WITHOUT_EARTH.set(false);
+    !matches!(read, None | Some(Fast::Other)) && !matches!(read, Some(Fast::Intent(Intent::Tool { name: "open_jai_view", .. })))
+}
+
 /// `panel_command` with the panels as they are now.
 pub fn panel_request(text: &str) -> Option<Value> {
-    panel_command(text, PanelsUp::now())
+    let now = PanelsUp::now();
+    panel_command(text, PanelsUp { earth: now.earth && !WITHOUT_EARTH.get(), ..now })
 }
 
 /// "3D", "three-dimensional", "dreidimensional".
@@ -2849,13 +2886,13 @@ fn panel_args(text: &str, s: &str, up: PanelsUp) -> Option<Value> {
             re(r"^(?:show\s+me|show|tell\s+me|zeig\s+mir|zeige\s+mir)\s+where\s+(.+?)\s+(?:is|are|lies)$|^where\s+(?:is|are|lies)\s+(.+)$|^(?:zeig|zeige)\s+(?:mir\s+)?wo\s+(.+?)\s+(?:ist|liegt|liegen)$|^wo\s+(?:ist|liegt|liegen)\s+(.+)$|^(?:show\s+me|show|zeig\s+mir|zeige\s+mir|zoom\s+in\s+on|look\s+at)\s+(.+)$")
         });
         static NOT_ON_A_GLOBE: LazyLock<Regex> = LazyLock::new(|| {
-            re(r"\b(?:picture|pictures|image|images|photo|photos|bild|bilder|model|3d|camera|cameras|webcam|street|video|videos|window|windows|weather|news|list|calendar|schedule|timetable|mail|emails?|files?|folder|settings|core|orb|board|radar|network|stats|features|history|console|theme|lab|mixer|song|music|playlist|departures?|abfahrten|reminders?|tasks?|todo|disk|drive|storage|telemetry|qr|game|games|flights?|planes?|quakes?|earthquakes?|storms?|fires?|satellites?|trains?|traffic|clouds?|labels|terrain|yesterday|today|tomorrow|tonight|last|ago|desktop|screen|monitor|logs?|options|wireless|wifi|wi-fi|wlan|devices|i|me|my|you|your|it|that|this|them|what|how|why|more|less|all|everything)\b")
+            re(r"\b(?:picture|pictures|image|images|photo|photos|bild|bilder|model|3d|camera|cameras|webcam|street|video|videos|window|windows|weather|news|list|calendar|schedule|timetable|mail|emails?|files?|folder|settings|core|orb|board|radar|network|stats|features|history|console|theme|lab|mixer|song|music|playlist|departures?|abfahrten|reminders?|tasks?|todo|disk|drive|storage|telemetry|qr|game|games|flights?|planes?|quakes?|earthquakes?|storms?|fires?|satellites?|trains?|traffic|clouds?|labels|terrain|system|sonnensystem|universe|universum|galaxy|galaxie|yesterday|today|tomorrow|tonight|last|ago|desktop|screen|monitor|logs?|options|wireless|wifi|wi-fi|wlan|devices|i|me|my|you|your|it|that|this|them|what|how|why|more|less|all|everything)\b")
         });
         if let Some(c) = WHERE_IS.captures(s) {
             let place = (1..=5).find_map(|i| c.get(i))?.as_str();
             // (And "zeig mir die Freiheitsstatue".)
             let place = ["the ", "die ", "der ", "das "].iter().find_map(|a| place.strip_prefix(a)).unwrap_or(place);
-            if !not_a_place(place) && !NOT_ON_A_GLOBE.is_match(place) && place.split(' ').count() <= 4 {
+            if !not_a_place(place) && !NOT_ON_A_GLOBE.is_match(place) && place.split(' ').count() <= 4 && !(c.get(5).is_some() && another_order(text)) {
                 return Some(at(earth("show_place"), place));
             }
         }
@@ -3726,7 +3763,15 @@ fn said_as_an_order(order: &str, tool: &str, args: &Value) -> bool {
 /// Whether this call is more than the plain question `text` warrants ("are you in orb mode?"
 /// holds the words that switch it on).
 pub fn beyond_the_question(text: &str, tool: &str, args: &Value) -> bool {
-    only_asks(text) && !crate::tools::only_looks(tool, args)
+    // (The WiFi's password is asked for, and its code is the answer; so is the folder to "where are my clips?".)
+    only_asks(text) && !crate::tools::only_looks(tool, args) && args["from"] != "wifi" && !(tool == "save_instant_replay" && args["action"] == "folder")
+}
+
+static CANCEL_THAT: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:cancel|abort|scrap) (?:that|it|this|that one)(?: again)?$|^(?:brich|breche) (?:das|es) (?:wieder )?ab$|^storniere? (?:das|es)$"));
+
+/// "Cancel that" a moment after he did something that can be taken back.
+pub(crate) fn takes_back(text: &str) -> bool {
+    crate::undo::just_did() && CANCEL_THAT.is_match(&normalize(text))
 }
 
 /// What "did you mute Discord?" / "hast du Firefox geschlossen?" asks about, when it is a program
@@ -3800,7 +3845,7 @@ fn looked_up(s: &str) -> Option<Intent> {
     static NAMED_LEFT: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^how\s+(?:long|much\s+time)\s+(?:is\s+|do\s+i\s+have\s+)?(?:still\s+)?(?:left|remaining)\s+on\s+(?:the|my)\s+([a-z]+)\s+(?:timer|countdown)$|^how\s+long\s+until\s+(?:the|my)\s+([a-z]+)\s+timer\s+(?:goes\s+off|is\s+done|ends|finishes)$")
     });
-    if let Some(name) = NAMED_LEFT.captures(s).and_then(|c| c.get(1).or(c.get(2))) {
+    if let Some(name) = NAMED_LEFT.captures(s).and_then(|c| c.get(1).or(c.get(2))).filter(|name| name.as_str() != "sleep") {
         return Some(Intent::Tool { name: "timer_left", args: json!({"name": name.as_str()}) });
     }
     // "When does the sun set?", "wann geht morgen die Sonne auf?": at his home, worked out.
@@ -4630,7 +4675,7 @@ fn nav_normalize(text: &str) -> String {
 }
 
 /// `needle` with its original capitalisation ("bastighg" → "BastiGHG").
-fn original_case(original: &str, needle: &str) -> String {
+pub(crate) fn original_case(original: &str, needle: &str) -> String {
     let lower = original.to_lowercase();
     match lower.find(needle) {
         Some(i) if original.is_char_boundary(i) && original.is_char_boundary(i + needle.len()) && lower.len() == original.len() => {
@@ -5026,7 +5071,7 @@ static QUEUE_ADD: LazyLock<Regex> = LazyLock::new(|| {
 });
 static CLEAR_QUEUE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:clear|empty|wipe)\s+(?:the|my)\s+queue$|^(?:lösch|lösche|leer|leere)\s+(?:die|meine)\s+warteschlange$"));
 static SHUFFLE: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:turn|switch|put)\s+(on|off)\s+(?:the\s+)?shuffle$|^(?:turn|switch|put)\s+(?:the\s+)?shuffle\s+(on|off)$|^shuffle\s+(on|off)$|^(enable|start|disable|stop)\s+shuffl(?:e|ing)$|^(?:zufallswiedergabe|shuffle)\s+(an|aus|ein)$|^(?:mach|schalt|schalte)\s+(?:die\s+)?(?:zufallswiedergabe|shuffle)\s+(an|aus|ein)$|^shuffle(?:\s+(?:the|my)\s+(?:songs|queue|music))?$|^(?:misch|mische)\s+(?:die|meine)\s+(?:songs|lieder|musik|warteschlange)$")
+    re(r"^(?:turn|switch|put)\s+(on|off)\s+(?:the\s+)?shuffle$|^(?:turn|switch|put)\s+(?:the\s+)?shuffle\s+(on|off)$|^shuffle\s+(on|off)$|^(enable|start|activate|disable|deactivate|stop)\s+shuffl(?:e|ing)$|^(?:zufallswiedergabe|shuffle)\s+(an|aus|ein)$|^(?:mach|schalt|schalte)\s+(?:die\s+)?(?:zufallswiedergabe|shuffle)\s+(an|aus|ein)$|^shuffle(?:\s+(?:the|my)\s+(?:songs|queue|music))?$|^(?:misch|mische)\s+(?:die|meine)\s+(?:songs|lieder|musik|warteschlange)$")
 });
 static REPEAT: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:repeat|loop)\s+(?:this|the|that)\s+(song|track)$|^(?:put|set)\s+(?:this|the)\s+(song|track)\s+on\s+(?:repeat|loop)$|^(?:repeat|loop)\s+(?:the|my|this)\s+(?:playlist|queue|album)$|^(?:repeat|loop)\s+(on|off|all|one)$|^(?:turn|switch)\s+(on|off)\s+(?:repeat|looping)$|^(?:turn|switch)\s+(?:repeat|looping)\s+(on|off)$|^(stop) (?:repeating|looping)(?: (?:this|the|that|my) (?:song|track|playlist))?$|^(dont|do not) (?:repeat|loop) (?:it|this|that|(?:this|the|that|my) (?:song|track|playlist))(?: again| anymore)?$|^(?:wiederhol|wiederhole)\s+(?:das|dieses)\s+(lied)$|^(?:wiederholung|dauerschleife)\s+(an|aus)$|^(?:wiederhol|wiederhole)\s+(?:die|meine)\s+(?:playlist|warteschlange)$")
@@ -5062,6 +5107,40 @@ fn seek_step(s: &str) -> Option<String> {
         _ => return None,
     };
     Some(format!("{}{seconds}", if back { "-" } else { "+" }))
+}
+
+/// "Loop the chorus", "play the solo over and over", "loop from 1:20 to 1:45", "wiederhole diese Stelle immer wieder": a part of
+/// the song without end; "repeat this part", "repeat the last 20 seconds": once more; "stop the loop".
+fn loops(s: &str) -> Option<Value> {
+    static LOOP: LazyLock<Regex> = LazyLock::new(|| {
+        const EVER: &str = r"(?: (?P<ever>on (?:repeat|loop)|(?:in|on) an? (?:endless )?loop|over and over(?: again)?|again and again|non-?stop|forever|until i (?:say (?:stop|so)|stop (?:you|it))|immer wieder|in (?:einer |der )?(?:dauer|endlos)?schleife|bis ich (?:stopp?|halt) sage))?";
+        re(&format!(
+            r"^(?P<verb>loop|loope|keep (?:repeating|looping|playing)|repeat|replay|play|wiederhole?|spiele?) (?:me |mir )?(?:(?:the|this|that|das|den|die|diese[ns]?) )?(?:(?P<part>chorus|refrain|hook|(?:guitar |drum )?solo|gitarrensolo)(?: (?:of|in|from) (?:this|the) (?:song|track))?|(?P<bit>part|bit|section|passage|riff|stelle|teil|passage)|(?:last|letzten) (?P<secs>\S+(?: \S+)??) (?:seconds?|sekunden?)|(?:part |bit |stelle )?(?:(?:from|between|von|zwischen) )?(?P<from>\d+[ :.]\d\d)(?: (?:minutes?|minuten?))? ?(?:to|until|till|and|bis|und|-) ?(?P<until>\d+[ :.]\d\d)(?: (?:minutes?|minuten?))?){EVER}$"
+        ))
+    });
+    static OFF: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:stop|end|cancel|quit|leave) (?:the |this |that )?loop$|^(?:turn|switch) (?:the )?loop off$|^(?:turn|switch) off (?:the )?loop$|^stop (?:repeating|looping) (?:the |this |that )?(?:chorus|solo|part|bit|section)$|^(?:beende|stoppe?|verlasse?) (?:die )?(?:dauer|endlos)?schleife$|^(?:mache? |schalte? )?(?:die )?(?:dauer|endlos)?schleife aus$|^hör auf zu (?:loopen|wiederholen)$"));
+    if OFF.is_match(s) {
+        return Some(json!({ "action": "set_repeat", "state": "off" }));
+    }
+    let c = LOOP.captures(s)?;
+    let ever = c.name("ever").is_some() || c["verb"].starts_with("loop") || c["verb"].starts_with("keep");
+    let at = |name: &str| c.name(name).map(|at| at.as_str().replace(['.', ' '], ":"));
+    if let (Some(from), Some(until)) = (at("from"), at("until")) {
+        return Some(json!({ "action": "loop", "from": from, "until": until }));
+    }
+    if let Some(part) = c.name("part") {
+        // (Without a word for "without end" it is once more: `seek_place`.)
+        return ever.then(|| json!({ "action": "loop", "part": if part.as_str().contains("solo") { "solo" } else { "chorus" } }));
+    }
+    let play = matches!(&c["verb"], "play" | "spiel" | "spiele");
+    let secs = match c.name("secs") {
+        Some(n) => crate::later::span_secs(&format!("{} seconds", n.as_str())).filter(|secs| (3..=600).contains(secs))?,
+        None => 15,
+    };
+    if ever {
+        return Some(json!({ "action": "loop", "seconds": secs }));
+    }
+    (!play).then(|| json!({ "action": "seek", "position": format!("-{secs}") }))
 }
 
 /// "Jump to one minute thirty", "go to minute two": a place in the song by words ("1:30").
@@ -5439,7 +5518,7 @@ fn music_command(s: &str) -> Option<Intent> {
     }
     if let Some(c) = SHUFFLE.captures(s) {
         let said = (1..=6).find_map(|i| c.get(i)).map_or("on", |m| m.as_str());
-        let state = if matches!(said, "off" | "aus" | "disable" | "stop") { "off" } else { "on" };
+        let state = if matches!(said, "off" | "aus" | "disable" | "deactivate" | "stop") { "off" } else { "on" };
         return music(json!({ "action": "set_shuffle", "state": state }));
     }
     if let Some(c) = REPEAT.captures(s) {
@@ -5453,6 +5532,9 @@ fn music_command(s: &str) -> Option<Intent> {
     }
     if let Some(c) = SEEK_TO.captures(s) {
         return music(json!({ "action": "seek", "position": format!("{}:{}", &c[1], &c[2]) }));
+    }
+    if let Some(call) = loops(s) {
+        return music(call);
     }
     if let Some(place) = seek_place(s) {
         return music(json!({ "action": "seek", "position": place }));
@@ -5866,6 +5948,11 @@ pub fn parse(text: &str) -> Option<Intent> {
     if direct.as_ref().is_some_and(|found| !takes_any_name(found)) {
         return direct;
     }
+    // ("Open the second one", and there is no list it could be of.)
+    static NTH: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:first|second|third|fourth|fifth|last|next|other) one|(?:erste|zweite|dritte|vierte|letzte|nächste|andere)[ns]?)$"));
+    if direct.as_ref().and_then(name_taken).is_some_and(|(tool, name)| tool == "open_application" && NTH.is_match(&name)) {
+        return Some(Intent::Answer("Which one, Sir?".to_string()));
+    }
     match crate::brain::another_way_knowing(text, Some(&direct)) {
         Some((_, crate::brain::Fast::Intent(intent))) => Some(intent),
         _ => direct,
@@ -5969,6 +6056,10 @@ pub fn parse_as_said(text: &str) -> Option<Intent> {
 
     if STOP.is_match(&s) {
         return Some(Intent::Stop);
+    }
+    // "Cancel that" right after he did something is that thing (else `intent_engine::is_cancel` has it).
+    if CANCEL_THAT.is_match(&s) && crate::undo::just_did() {
+        return tool("undo_last_action", json!({}));
     }
     // "Undo that": whatever he changed last, taken back (before any rule that reads "put it
     // back" or "revert" as something of its own).
@@ -6468,7 +6559,7 @@ pub fn board_command(text: &str, active: bool, spotlight: bool) -> Option<Intent
 }
 
 static LIVE_INFO: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"\b(weather|wetter|forecast|vorhersage|temperature outside|temperature in|temperatur in|regnet es|rain today|news|nachrichten|schlagzeilen|headlines|neuigkeiten|stock price|aktienkurs|aktie von|share price|bitcoin|ethereum|crypto|kurs von|exchange rate|wechselkurs|who won|wer hat gewonnen|score of|spielstand|ergebnis des spiels|bundesliga|champions league|premier league|election results|wahlergebnis)\b")
+    re(r"\b(weather|wetter|forecast|vorhersage|temperature outside|temperature in|temperatur in|regnet es|rain today|news|patch notes (?:of|for|from)|nachrichten|schlagzeilen|headlines|neuigkeiten|stock price|aktienkurs|aktie von|share price|bitcoin|ethereum|crypto|kurs von|exchange rate|wechselkurs|who won|wer hat gewonnen|score of|spielstand|ergebnis des spiels|bundesliga|champions league|premier league|election results|wahlergebnis)\b")
 });
 
 /// He wants something made up ("write a haiku about rain", "tell me a story about the weather",
@@ -6572,6 +6663,11 @@ pub fn live_info_query(text: &str) -> Option<String> {
     static KEPT: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)['’]s\s+(?:\w+\s+)?(?:number|birthday|address|mail)\b|\b(?:contacts?|calendar|schedule|timetable|passwords?|kontakte?|kalender|stundenplan|passwort)\b"));
     if let Some(query) = asked(&SEARCH[0]).or_else(|| asked(&SEARCH[1]).filter(|query| !HIS_OWN.is_match(query) && !KEPT.is_match(text))) {
         return (!POINTS.is_match(&query)).then_some(query);
+    }
+    // (A concert: the band's dates, not a place near him.)
+    static CONCERT: LazyLock<Regex> = LazyLock::new(|| re(r"^when (?:does|do|is|are|will) (?:the )?(.+?) (?:play|playing|perform|performing|touring|on tour|coming|come)(?: live)?(?: next| again)? (?:near(?: me| here)?|around here|nearby|in my area)$|^(?:when is|whens|what is|whats|show me) the next (?:concert|show|gig) (?:of|by|from) (.+)$|^wann (?:spielt|spielen|kommt|kommen) (.+?) (?:mal |wieder |das nächste mal )*in meine[r]? nähe$|^wann ist das nächste konzert von (.+)$"));
+    if let Some(band) = asked(&CONCERT) {
+        return Some(format!("{band} tour dates"));
     }
     // (His own messages are no news of the world.)
     static HIS_NEWS: LazyLock<Regex> = LazyLock::new(|| re(concat!(
@@ -7330,6 +7426,8 @@ mod tests {
         assert!(live_info_query("Weather").is_none(), "too vague on its own");
         assert!(live_info_query("What's the temperature in Berlin?").is_some());
         // (His own messages are no news of the world.)
+        assert_eq!(live_info_query("When does Some Band play near me?").as_deref(), Some("some band tour dates"));
+        assert!(live_info_query("What are the newest patch notes of Roblox?").is_some());
         assert!(live_info_query("Archiviere meine gelesenen Nachrichten").is_none() && live_info_query("Lies meine Facebook Neuigkeiten").is_none() && live_info_query("Was gibt es Neues in den Nachrichten?").is_some());
         assert!(live_info_query("Show me my local news").is_some() && live_info_query("Zeig mir meine lokalen Nachrichten").is_some());
     }
@@ -7789,6 +7887,7 @@ mod tests {
 
     #[test]
     fn undo_that_takes_back_the_last_change_of_his_own() {
+
         for said in ["Undo that", "Undo", "Undo it", "Revert that", "Undo that change", "Undo the last change", "Put it back", "Put that back the way it was", "Take that back", "Never mind, undo that", "Mach das rückgängig", "Nimm das zurück", "Rückgängig"] {
             assert_eq!(tool(said), Some(("undo_last_action", json!({}))), "{said}");
         }
@@ -8274,6 +8373,19 @@ mod tests {
             ("Skip 30 seconds", "+30"), ("Skip forward thirty seconds", "+30"), ("Fast forward a minute", "+60"), ("Rewind ten seconds", "-10"), ("Go back half a minute", "-30"), ("Spul eine Minute zurück", "-60"), ("Skip back 15 seconds please", "-15"),
         ] {
             assert_eq!(m(said), json!({"action": "seek", "position": position}), "{said}");
+        }
+        for (said, args) in [
+            ("Loop the chorus", json!({"action": "loop", "part": "chorus"})),
+            ("Play the solo over and over", json!({"action": "loop", "part": "solo"})),
+            ("Wiederhole den Refrain in Dauerschleife", json!({"action": "loop", "part": "chorus"})),
+            ("Loop from 1:20 to 1:45", json!({"action": "loop", "from": "1:20", "until": "1:45"})),
+            ("Loop the last 20 seconds", json!({"action": "loop", "seconds": 20})),
+            ("Repeat this part", json!({"action": "seek", "position": "-15"})),
+            ("Stop the loop", json!({"action": "set_repeat", "state": "off"})),
+            ("Loop this song", json!({"action": "set_repeat", "state": "one"})),
+            ("Repeat the chorus", json!({"action": "seek", "position": "last_chorus"})),
+        ] {
+            assert_eq!(m(said), args, "{said}");
         }
         for said in ["Go 30 seconds", "Go back an hour", "Skip the next two songs", "Go back a week"] {
             assert_eq!(seek_step(&normalize(said)), None, "{said}");
@@ -9106,6 +9218,9 @@ mod tests {
     fn earth_layers_by_voice() {
         let earth_up = PanelsUp { earth: true, ..PanelsUp::default() };
         let args = |text: &str| panel_command(text, earth_up);
+        for other in ["Show the changes", "Zeig mir die Tastenkürzel", "Zeig mir die einfache Version deines Kerns", "Zeig mir das Sonnensystem"] {
+            assert_eq!(args(other), None, "{other}");
+        }
         let hide = |layer: &str| Some(json!({ "view": "earth", "action": "hide_layer", "layer": layer }));
         assert_eq!(args("I don't want to see the satellite any more than others."), hide("satellites"));
         assert_eq!(args("I don't want to see the satellites anymore"), hide("satellites"));
@@ -9653,6 +9768,11 @@ mod tests {
         }
         for (text, args) in [
             ("Fade out the music", json!({"action": "fade", "way": "out", "app": "music"})),
+            ("Turn the volume to 30 over ten minutes", json!({"action": "fade", "level": 30, "seconds": 600})),
+            ("Fade the volume to 20", json!({"action": "fade", "level": 20})),
+            ("Turn Spotify down to 10 over half an hour", json!({"action": "fade", "level": 10, "app": "spotify", "seconds": 1800})),
+            ("Slowly bring the music down to 15 percent", json!({"action": "fade", "level": 15, "app": "music"})),
+            ("Stell die Musik langsam auf 30", json!({"action": "fade", "level": 30, "app": "musik"})),
             ("Fade the music out", json!({"action": "fade", "way": "out", "app": "music"})),
             ("Fade in the music", json!({"action": "fade", "way": "in", "app": "music"})),
             ("Fade Discord back in", json!({"action": "fade", "way": "in", "app": "discord"})),

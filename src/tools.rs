@@ -369,6 +369,9 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
         || name == "where_was_i"
         // ("Are you there?" wakes the board: that is the answer.)
         || (name == "hud_board" && args["action"] == "wake")
+        // ("How many clips did I make today?", "are highlights on?", "what's my chess record?")
+        || (name == "save_instant_replay" && (args["action"] == "count" || args["action"] == "highlights" && args["keep"].is_null()))
+        || (name == "chess" && args["action"] == "record")
         // ("What's in my downloads?": his folder is the answer.)
         || (name == "open_application" && args["app_name"] == "downloads")
         // ("How much space do I have left?": the window of his drives is the answer.)
@@ -1114,8 +1117,9 @@ impl ToolContext {
             // "Minimise everything except Discord".
             "window_management" if args["action"] == "minimize_all" && args["except"].is_string() => {
                 let kept = args["except"].as_str().unwrap_or("it").to_string();
-                let named = if focus::is_pronoun(&kept) { "the window in front".to_string() } else { apps::display_name(&kept) };
-                crate::aside::leave_only(kept).await.map(|n| if n == 0 { format!("Nothing but {named} is up, Sir.") } else { format!("Done, Sir. Only {named} is left.") })
+                let named = if focus::is_pronoun(&kept) { "the window in front".to_string() } else { crate::close_apps::list(&kept.split(", ").map(apps::display_name).collect::<Vec<_>>()) };
+                let left = if kept.contains(", ") { "are" } else { "is" };
+                crate::aside::leave_only(kept).await.map(|n| if n == 0 { format!("Nothing but {named} is up, Sir.") } else { format!("Done, Sir. Only {named} {left} left.") })
             }
             "window_management" => match str_arg(&args, &["action"]).and_then(WindowAction::parse) {
                 Some(action) => {

@@ -1448,7 +1448,7 @@ impl Brain {
             self.inner.tools.focus.clear_offer();
             info!("[IT] '{text}' is said of what he just switched: {name} {args}");
             Some(Intent::Tool { name, args })
-        } else if crate::intent_engine::is_cancel(&text) {
+        } else if crate::intent_engine::is_cancel(&text) && !intents::takes_back(&text) {
             // "Forget that", "never mind", "vergiss es" (also "no fool forgets that idea"):
             // everything pending is dropped and the model is never asked.
             if !dry {
@@ -2179,6 +2179,10 @@ impl Brain {
     /// rules read for it: an order to carry out, or a read to fetch. What no word of Sir's takes
     /// back (a bin emptied, an alarm called off) is asked about first.
     fn as_meant(&self, text: &str, order: &str, events: &UnboundedSender<BrainEvent>) -> Option<Result<Intent, Route>> {
+        // ("The background of this picture" is none of his.)
+        if crate::bg_media::of_a_picture(text) {
+            return None;
+        }
         info!("[MEANING] '{text}' is '{order}'");
         let power = crate::system_power::request(order).is_some();
         let found = if power { Fast::Other } else { fast_as_said(order)? };
@@ -2975,9 +2979,9 @@ impl Brain {
                 "window_management" | "move_window_to_monitor" if err.contains("No open window matches 'Game'") => "I don't see a game running, Sir.".to_string(),
                 "window_management" | "close_application" | "move_window_to_monitor" | "place_application_window" if err.contains("No open window") => {
                     let named = if app.is_empty() || crate::focus::is_pronoun(app_raw) { err.split('\'').nth(1).unwrap_or("that").to_string() } else { app };
-                    format!("I can't see a {named} window, Sir.")
+                    if named.starts_with("your ") { format!("I can't see {named}, Sir.") } else { format!("I can't see a {named} window, Sir.") }
                 }
-                "move_window_to_monitor" if err.contains("There is no monitor") => format!("You only have {} monitor{}, Sir.", crate::monitors::list().len(), if crate::monitors::list().len() == 1 { "" } else { "s" }),
+                "move_window_to_monitor" if err.contains("There is no monitor") => crate::monitors::only(crate::monitors::list().len()),
                 "update_native_window" | "customize_hud_and_windows" if err.contains("No JAI window") => "I don't have that window open at the moment, Sir.".to_string(),
                 "control_music" if err.contains("couldn't find") => format!("I couldn't find that in your library, Sir. {}", first_sentence(err)),
                 "control_music" if err.contains(crate::music::NOTHING_LOADED) && args["action"] == "resume" => "Nothing is paused, Sir. Shall I put some music on?".to_string(),
@@ -3330,6 +3334,8 @@ impl Brain {
                 Some(if changes.is_empty() || (action != "set" && !action.is_empty()) {
                     first_sentence(out)
                 } else {
+                    // ("A to 2" would be another letter than the formula's.)
+                    let changes = if changes.chars().nth(1).is_some_and(char::is_alphabetic) { crate::kit_voice::capitalised(changes) } else { changes.to_string() };
                     format!("Done, Sir. {}.", changes.replace(" → ", " to ").trim_end_matches('.'))
                 })
             }
@@ -3337,7 +3343,7 @@ impl Brain {
             "show_mobile_satellite_instructions" => Some(out.rsplit_once("\nSpoken: ").map(|(_, s)| s.trim().to_string()).unwrap_or_else(|| first_sentence(out))),
             "control_jai_interface" => Some(crate::interface::control_ack(args, &self.inner.config.read(|c| c.interface.clone()))),
             "create_calendar_event" | "modify_or_delete_calendar_event" => Some(out.rsplit_once("\nSpoken: ").map(|(_, s)| s.trim().to_string()).unwrap_or_else(|| format!("Done, Sir. {}", first_sentence(out)))),
-            "launch_interactive_simulation" => Some(format!("The {} is running in its own window, Sir.", args["sim_type"].as_str().unwrap_or("simulation").replace('_', " "))),
+            "launch_interactive_simulation" => Some(format!("{}, in its own window, Sir.", args["title"].as_str().filter(|title| !title.is_empty()).unwrap_or("The simulation"))),
             "find_files" => {
                 let count = outcome.output.split(' ').next().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
                 let best = outcome.output.lines().nth(1).and_then(|l| l.split(" (modified").next()).unwrap_or("");
@@ -5060,6 +5066,8 @@ fn sound_intent(text: &str) -> Option<Intent> {
 pub(crate) fn before_the_sound(text: &str) -> Option<(&'static str, Value)> {
     crate::call_mode::command(text)
         .map(|a| (crate::call_mode::TOOL, a))
+        // ("Turn the music down to 20 percent when I talk": no level for now.)
+        .or_else(|| crate::voice_duck::command(&intents::normalize_phrase(text)).map(|a| ("control_audio_mixer", a)))
         .or_else(|| crate::chess::command(&intents::normalize_phrase(text)).map(|a| (crate::chess::TOOL, a)))
         .or_else(|| crate::room_camera::at_his_place(text))
 }

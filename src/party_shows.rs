@@ -544,20 +544,25 @@ fn parts(lines: &[&Line]) -> Vec<(bool, usize)> {
     out
 }
 
-/// When each chorus of a song begins (s), and its longest stretch without words between two lines: its solo.
 /// Where the singing begins.
 pub fn first_line(lyrics: &Lyrics) -> Option<f32> {
     sung_lines(lyrics).first().map(|line| line.at)
 }
 
-pub fn places(lyrics: &Lyrics) -> (Vec<f32>, Option<f32>) {
+/// Where each chorus of a song lies (from, until, in s), and its longest stretch without words between two lines: its solo.
+pub fn places(lyrics: &Lyrics) -> (Vec<(f32, f32)>, Option<(f32, f32)>) {
     let lines = sung_lines(lyrics);
     let parts = parts(&lines);
     let begins = |i: usize| parts[i].0 && (parts[i].1 == 0 || i == 0 || !parts[i - 1].0);
     let ends = |line: &Line| line.words.last().map_or(line.at + 0.07 * line.text.chars().count() as f32, |(_, until)| *until);
     let gaps = lines.windows(2).map(|pair| (ends(pair[0]), pair[1].at)).filter(|(from, until)| until - from > 12.0);
-    let solo = gaps.max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0))).map(|(from, _)| from);
-    ((0..lines.len()).filter(|i| begins(*i)).map(|i| lines[i].at).collect(), solo)
+    let solo = gaps.max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)));
+    // (To the end of its last line, never into the one after it.)
+    let until = |i: usize| {
+        let last = (i + 1..lines.len()).take_while(|next| parts[*next].0 && !begins(*next)).last().unwrap_or(i);
+        lines.get(last + 1).map_or(f32::MAX, |next| next.at - 0.3).min(ends(lines[last]) + 0.8)
+    };
+    ((0..lines.len()).filter(|i| begins(*i)).map(|i| (lines[i].at, until(i))).collect(), solo)
 }
 
 /// Shows `score` (the song `lyrics`) as `show` has it.
@@ -651,8 +656,9 @@ mod tests {
             line.at += 30.0;
         }
         let (choruses, solo) = places(&sung);
-        assert_eq!(choruses, [10.0, 56.0]);
-        assert!(solo.is_some_and(|at| (22.0..28.0).contains(&at)), "{solo:?}");
+        assert_eq!(choruses.iter().map(|at| at.0).collect::<Vec<_>>(), [10.0, 56.0]);
+        assert!(choruses[0].1 > 18.0 && choruses[0].1 < 25.0 && choruses[1].1 > 64.0, "each ends with its last line: {choruses:?}");
+        assert!(solo.is_some_and(|(from, until)| (22.0..28.0).contains(&from) && until == 56.0), "{solo:?}");
         assert_eq!(first_line(&sung), Some(2.0));
         assert_eq!(places(&song(&VERSE)).1, None, "no gap, no solo");
     }

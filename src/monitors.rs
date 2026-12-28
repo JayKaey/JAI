@@ -77,6 +77,11 @@ pub fn primary(monitors: &[Monitor]) -> Option<&Monitor> {
     monitors.iter().find(|m| m.primary).or_else(|| monitors.first())
 }
 
+/// "You only have one monitor, Sir": he named another.
+pub fn only(there: usize) -> String {
+    if there == 1 { "You only have one monitor, Sir.".to_string() } else { format!("You only have {there} monitors, Sir.") }
+}
+
 /// All monitors, numbered: the primary is Monitor 1, the others follow Windows' numbering.
 #[cfg(windows)]
 pub fn list() -> Vec<Monitor> {

@@ -70,6 +70,11 @@ pub struct NowPlaying {
 }
 
 impl NowPlaying {
+    /// Where in the track it is at this moment (s).
+    fn here(&self) -> f32 {
+        self.position.unwrap_or_default() + self.position_at.filter(|_| self.playing).map_or(0.0, |at| at.elapsed().as_secs_f32())
+    }
+
     pub fn describe(&self) -> String {
         let who = if self.artist.is_empty() { String::new() } else { format!(" by {}", self.artist) };
         format!("{}{who} ({}, {})", self.title, player_name(&self.app), if self.playing { "playing" } else { "paused" })
@@ -1339,6 +1344,9 @@ impl MusicEngine {
                 queue_on_sonora(if next { "play-next" } else { "add" }, &items, fresh).await.map_err(|e| said(&e))?;
                 Ok(format!("Queued {what} {}.", if next { "to play next" } else { "at the end of Sonora's queue" }))
             }
+            "loop" => loop_part(args).await,
+            // (Whatever is to repeat now, a part of the song no longer does.)
+            "set_repeat" if LOOP.swap(0, std::sync::atomic::Ordering::AcqRel) != 0 && str_arg(args, &["state"]) == Some("off") => Ok("On it goes, Sir.".into()),
             "set_shuffle" | "set_repeat" | "like" | "unlike" | "seek" => {
                 let state = str_arg(args, &["state", "mode", "position"]).unwrap_or("").to_lowercase();
                 let order = match action.as_str() {
@@ -2036,10 +2044,16 @@ fn repeat_mode(said: &str) -> &'static str {
     }
 }
 
-/// Where a part of the song that plays begins, by its words: its next chorus, the one last sung, its solo.
+/// Where a part of the song that plays begins (`place_of`), a moment before it.
 async fn part_of_song(part: &str) -> Result<crate::sonora::Seek, String> {
+    Ok(crate::sonora::Seek::To((place_of(part).await?.0 - 1.0).max(0.0) as u64))
+}
+
+/// Where a part of the song that plays lies (from, until, in s), by its words: its next chorus, the one last sung, the one
+/// sung now ("this_chorus", else the next), its solo.
+async fn place_of(part: &str) -> Result<(f32, f32), String> {
     let now = now_playing().await.ok_or("Nothing is playing right now, Sir.")?;
-    let here = now.position.unwrap_or_default() + now.position_at.map_or(0.0, |at| at.elapsed().as_secs_f32());
+    let here = now.here();
     let song = crate::lyric_source::Song { title: now.title, artist: now.artist, length: now.length };
     let lyrics = match crate::lyric_source::from_sonora(&song).or_else(|| crate::lyric_source::kept(&song)) {
         Some(lyrics) => Some(lyrics),
@@ -2049,12 +2063,80 @@ async fn part_of_song(part: &str) -> Result<crate::sonora::Seek, String> {
     let (choruses, solo) = crate::party_shows::places(&lyrics);
     let at = match part {
         // ("Skip the intro": never back to it.)
-        "singing" => Some(crate::party_shows::first_line(&lyrics).filter(|at| *at > here + 2.0).ok_or("It's over already, Sir.")?),
-        "chorus" => choruses.iter().find(|at| **at > here + 3.0).or(choruses.first()).copied(),
-        "last_chorus" => choruses.iter().rev().find(|at| **at < here - 3.0).or(choruses.first()).copied(),
+        "singing" => Some((crate::party_shows::first_line(&lyrics).filter(|at| *at > here + 2.0).ok_or("It's over already, Sir.")?, f32::MAX)),
+        "chorus" => choruses.iter().find(|at| at.0 > here + 3.0).or(choruses.first()).copied(),
+        "this_chorus" => choruses.iter().find(|at| at.1 > here + 1.0).or(choruses.first()).copied(),
+        "last_chorus" => choruses.iter().rev().find(|at| at.0 < here - 3.0).or(choruses.first()).copied(),
         _ => solo,
     };
-    at.map(|at| crate::sonora::Seek::To((at - 1.0).max(0.0) as u64)).ok_or_else(|| format!("I find no {} in this song, Sir.", if part == "solo" { "solo" } else { "chorus" }))
+    at.ok_or_else(|| format!("I find no {} in this song, Sir.", if part == "solo" { "solo" } else { "chorus" }))
+}
+
+/// Which part is played over and over: the number of its order (0: none).
+static LOOP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// "Loop the chorus", "loop from 1:20 to 1:45", "loop the last 20 seconds": what is to be played over and over (from, until,
+/// in s) while `here` of `length` plays, and how he says it. (Chorus and solo: `place`.)
+fn span_to_loop(args: &Value, here: f32, length: Option<f32>, place: Option<(f32, f32)>) -> Result<((f32, f32), String), String> {
+    let clock = |key: &str| seek_of(args.get(key)?).and_then(|seek| if let crate::sonora::Seek::To(secs) = seek { Some(secs as f32) } else { None });
+    let (span, said) = match (place, clock("from"), clock("until")) {
+        (Some((from, until)), ..) => (((from - 0.7).max(0.0), until), format!("The {}", str_arg(args, &["part"]).unwrap_or("part"))),
+        (_, Some(from), Some(until)) => ((from, until), "That part".to_string()),
+        (_, Some(from), None) => ((from, here), "That part".to_string()),
+        _ => {
+            let secs = args["seconds"].as_f64().unwrap_or(15.0).clamp(3.0, 600.0) as f32;
+            (((here - secs).max(0.0), here), format!("The last {}", crate::reminders::spoken_duration(secs as i64)))
+        }
+    };
+    let until = length.map_or(span.1, |length| span.1.min(length - 0.5));
+    if until - span.0 < 2.0 {
+        return Err("There is too little between the two, Sir.".into());
+    }
+    Ok(((span.0, until), format!("{said}, over and over, Sir.")))
+}
+
+/// Plays a part over and over, until he ends it, jumps elsewhere or another song comes.
+async fn loop_part(args: &Value) -> Result<String, String> {
+    use std::sync::atomic::Ordering::{AcqRel, Acquire};
+    let now = now_playing().await.filter(|now| now.playing).ok_or("Nothing is playing right now, Sir.")?;
+    let place = match str_arg(args, &["part"]) {
+        Some("chorus") => Some(place_of("this_chorus").await?),
+        Some("solo") => Some(place_of("solo").await?),
+        _ => None,
+    };
+    let ((from, until), said) = span_to_loop(args, now.here(), now.length, place)?;
+    sonora_up().await.ok_or(NO_SONORA)?;
+    let back = move || pipe(crate::sonora::seek(crate::sonora::Seek::To(from as u64)), crate::sonora::QUICK);
+    if !(from..until - 1.0).contains(&now.here()) {
+        back().await.map_err(|e| self::said(&e))?;
+    }
+    static ORDERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let order = ORDERS.fetch_add(1, AcqRel) + 1;
+    LOOP.store(order, std::sync::atomic::Ordering::Release);
+    crate::undo::keep(crate::undo::Step { done: "it plays on", interface: None, made: None, windows: Vec::new(), widgets: Vec::new(), calls: vec![("control_music", json!({ "action": "set_repeat", "state": "off" }))] });
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        while LOOP.load(Acquire) == order {
+            let Some(at) = now_playing().await.filter(|playing| playing.title == now.title) else { break };
+            let here = at.here();
+            // (He jumped elsewhere himself.)
+            if here < from - 3.0 || here > until + 4.0 {
+                break;
+            }
+            let wait = if !at.playing {
+                2.0
+            } else if here < until - 0.15 {
+                (until - here).clamp(0.05, 2.0)
+            } else if LOOP.load(Acquire) == order && back().await.is_ok() {
+                0.7
+            } else {
+                break;
+            };
+            tokio::time::sleep(Duration::from_secs_f32(wait)).await;
+        }
+        let _ = LOOP.compare_exchange(order, 0, AcqRel, Acquire);
+    });
+    Ok(said)
 }
 
 /// A place in the track: seconds (90, "90", "1:30"), a step ("+30", "-10") or a share ("50%").
@@ -3218,7 +3300,7 @@ pub fn tool_definition() -> Value {
         "parameters": {"type": "object", "properties": {
             "ask": {"type": "string", "enum": ["album", "artist", "long", "left"], "description": "With what_is_playing: the one thing he asks about the song"},
             "count": {"type": "integer", "description": "With next_track or previous_track: how many songs"},
-            "action": {"type": "string", "enum": ["play", "play_from_playlist", "pick_music", "pause", "stop_all", "resume", "next_track", "previous_track", "set_volume", "what_is_playing", "list_playlists", "save_alias", "set_preferred_player", "welcome_home", "queue_show", "queue_add", "play_next", "set_shuffle", "set_repeat", "seek", "like", "unlike", "clear_queue", "edit_playlist"]},
+            "action": {"type": "string", "enum": ["play", "play_from_playlist", "pick_music", "pause", "stop_all", "resume", "next_track", "previous_track", "set_volume", "what_is_playing", "list_playlists", "save_alias", "set_preferred_player", "welcome_home", "queue_show", "queue_add", "play_next", "set_shuffle", "set_repeat", "seek", "loop", "like", "unlike", "clear_queue", "edit_playlist"]},
             "state": {"type": "string"},
             "position": {"type": "string"},
             "song_name": {"type": "string"},
@@ -3236,6 +3318,16 @@ pub fn tool_definition() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_part_of_a_song_is_found_to_be_looped() {
+        let span = |args: Value, place| span_to_loop(&args, 100.0, Some(200.0), place).map(|(span, _)| span);
+        assert_eq!(span(json!({"from": "1:20", "until": "1:45"}), None), Ok((80.0, 105.0)));
+        assert_eq!(span(json!({"seconds": 20}), None), Ok((80.0, 100.0)));
+        assert_eq!(span(json!({"part": "chorus"}), Some((60.7, 75.0))), Ok((60.0, 75.0)));
+        assert_eq!(span(json!({"from": "3:10", "until": "3:40"}), None), Ok((190.0, 199.5)), "no further than the song");
+        assert!(span(json!({"from": "1:20", "until": "1:21"}), None).is_err());
+    }
 
     #[test]
     fn a_mood_finds_his_own_playlist_first() {

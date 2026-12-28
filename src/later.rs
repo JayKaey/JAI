@@ -655,6 +655,11 @@ pub fn until(words: &str, now: DateTime<Local>) -> Option<DateTime<Local>> {
 /// "Turn on night light at sunset", "bis es dunkel wird": the sentence with the clock time that is
 /// at Sir's home, the next one. None: nothing of the sun is in it, or he doesn't know the home.
 pub(crate) fn by_the_sun(text: &str) -> Option<String> {
+    sun_told(text).flatten()
+}
+
+/// `by_the_sun`; Some(None): the sun is meant, and he doesn't know the home.
+fn sun_told(text: &str) -> Option<Option<String>> {
     static SUN: LazyLock<Regex> = LazyLock::new(|| {
         re(concat!(
             r"(?i)\b(?P<en>at|until|till|before|by|when|once|as soon as) (?:the )?(?:(?P<set>sunset|sundown|dusk|nightfall)|(?P<rise>sunrise|dawn)|it(?:'?s| is| gets| turns)(?: getting)? (?:(?P<dark>dark)|light|bright)(?: outside)?|sun (?:is )?(?:(?P<down>sets|goes down|down)|rises|comes up|goes up|up))\b",
@@ -679,7 +684,7 @@ pub(crate) fn by_the_sun(text: &str) -> Option<String> {
     let falls = ["set", "dark", "down", "unter", "dunkel", "geht"].iter().any(|name| c.name(name).is_some());
     let at = |day: chrono::NaiveDate| crate::location_engine::home_sun(day).or(cfg!(test).then_some((NaiveTime::from_hms_opt(7, 45, 0)?, NaiveTime::from_hms_opt(16, 30, 0)?))).map(|(up, down)| if falls { down } else { up });
     let now = Local::now().naive_local();
-    let time = at(now.date()).filter(|time| *time > now.time()).or_else(|| at(now.date().succ_opt()?))?;
+    let Some(time) = at(now.date()).filter(|time| *time > now.time()).or_else(|| at(now.date().succ_opt()?)) else { return Some(None) };
     let word = match c.name("en").or(c.name("de"))?.as_str().to_lowercase().as_str() {
         "until" | "till" => "until",
         "before" => "before",
@@ -689,7 +694,7 @@ pub(crate) fn by_the_sun(text: &str) -> Option<String> {
         _ => "at",
     };
     let whole = c.get(0)?;
-    Some(format!("{}{word} {}{}", &text[..whole.start()], time.format("%H:%M"), &text[whole.end()..]))
+    Some(Some(format!("{}{word} {}{}", &text[..whole.start()], time.format("%H:%M"), &text[whole.end()..])))
 }
 
 /// Whether what is left of a sentence holds a time clause of its own.
@@ -1294,6 +1299,10 @@ pub(crate) fn a_setting(text: &str) -> bool {
 /// "Pause the music when the ad comes": an order he knows, for a moment he cannot tell. Every router would
 /// carry it out at once, the moment unheard: he asks, with these arguments for `missing::TOOL`.
 pub(crate) fn unheard_moment(text: &str) -> Option<Value> {
+    // (Without a home there is no sunset he could tell, and "at sunset" would be now.)
+    if sun_told(text) == Some(None) && !asking() && !crate::intents::only_asks(text) {
+        return Some(json!({"question": "I don't know where your home is, so I can't tell when that is, Sir."}));
+    }
     // (When he talks, that he hears.)
     if crate::voice_duck::command(&crate::intents::normalize_phrase(text)).is_some() {
         return None;
@@ -1348,6 +1357,11 @@ pub(crate) fn unheard_moment(text: &str) -> Option<Value> {
     }
     // (Of several orders, each is asked by itself: the planner's.)
     if NOW.is_match(&moment) || POLITE.is_match(&moment) || stands() || crate::compound_planner::clauses(order).len() > 1 {
+        return None;
+    }
+    // ("Lock the PC when I leave the room": that he sees, and it is a rule.)
+    let seen = || crate::kit_notes::parse_rule(&crate::intents::normalize_phrase(text)).is_some_and(|(when, _)| matches!(when, crate::kit_notes::When::Sees(_)));
+    if matches!(crate::system_power::power_meant(order), Some(crate::system_power::PowerAction::Lock | crate::system_power::PowerAction::Sleep)) && seen() {
         return None;
     }
     let power = crate::system_power::power_meant(order).filter(|power| crate::system_power::power_meant(text) == Some(*power) && crate::conditions::command(text).is_none());
@@ -3066,7 +3080,7 @@ mod tests {
             "Pause the music when you're done", "Close Discord when you have a minute", "After that, close Discord", "Close Discord, wenn es geht", "Pause the music", "Pause the music when I start a game",
             "Close Discord when the download is done", "Play Wake Me Up When September Ends", "Google what to do when the PC freezes", "Google why my PC gets slow when I open Steam", "What happens when the music stops?",
             "Google life after death", "Search YouTube for Life After People", "Mach die Musik aus, sobald du kannst", "Mach die Musik aus, sobald wie möglich", "Pause the music as soon as possible",
-            "Remind me to eat when I'm hungry", "Show me the weather when I wake up", "Lock the PC when you can", "I was happy when the music stopped",
+            "Remind me to eat when I'm hungry", "Show me the weather when I wake up", "Lock the PC when you can", "I was happy when the music stopped", "Lock the PC when I leave the room.",
             "I drank water after lunch", "I went to the gym after work", "I always pause the music when somebody calls", "I turn off the PC when I go to bed", "Ich sperre den PC immer, wenn ich gehe",
             "Close Discord when it's convenient", "Close Discord if it's possible", "If you don't mind, close Discord", "Close Discord if Discord is running", "Tell me if Discord is open",
         ] {

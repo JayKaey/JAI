@@ -147,7 +147,7 @@ fn choose(args: &Value) -> Result<String, String> {
     if options.len() < 2 {
         return Err("Give me at least two things to choose between, Sir.".into());
     }
-    reply(format!("{}, Sir.", options[below(options.len() as u64)? as usize]))
+    reply(format!("{}, Sir.", crate::kit_voice::capitalised(options[below(options.len() as u64)? as usize])))
 }
 
 // ----------------------------------------------------------------------------- date maths ----
@@ -941,7 +941,7 @@ mod tests {
         assert!(dice(&json!({ "count": 3, "sides": 6 })).unwrap().contains(" in all, Sir."));
         assert!(matches!(first(coin()).as_str(), "Heads, Sir." | "Tails, Sir."));
         assert!(choose(&json!({ "options": ["a"] })).is_err());
-        assert_eq!(first(choose(&json!({ "options": ["x", "x"] }))), "x, Sir.");
+        assert_eq!(first(choose(&json!({ "options": ["x", "x"] }))), "X, Sir.");
         assert!(pick(&json!({ "lo": 9, "hi": 1 })).is_err());
         assert_eq!(first(pick(&json!({ "lo": 7, "hi": 7 }))), "7, Sir.");
     }

@@ -47,7 +47,7 @@ pub fn plain(err: &str) -> Option<String> {
     if has(&["dns error", "no such host", "failed to lookup address", "name or service not known", "os error 11001", "network is unreachable", "os error 10051", "os error 10065"]) {
         return Some("I could not reach the internet for that. The connection seems to be down.".to_string());
     }
-    if has(&["connection refused", "os error 10061", "actively refused"]) {
+    if has(&["connection refused", "was not provided by any .service files", "os error 10061", "actively refused"]) {
         return Some("Nothing answered at the other end: the program or service I asked is not running.".to_string());
     }
     if has(&["timed out", "timeout", "deadline has elapsed", "os error 10060"]) {

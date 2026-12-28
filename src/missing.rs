@@ -59,6 +59,13 @@ static LACKS: LazyLock<Vec<(Regex, &str, &[&str], &str)>> = LazyLock::new(|| {
             "set_smart_morning_alarm",
         ),
         (re(r"^(?:remind\s+me|set\s+(?:me\s+)?a\s+reminder|erinnere?\s+mich)$"), "Of what, and when, Sir?", &[TO_REMIND, "remind me {}", "remind me about {}"], "reminders"),
+        // "Remind me again in an hour", and nothing has rung.
+        (
+            re(r"^(?:remind\s+me|erinnere?\s+mich)\s+(?:again|once\s+more|nochmal|noch\s+mal|noch\s+einmal|wieder)\s+(?P<a>(?:in|after|at|um|nach)\s+\S+(?:\s+\S+){0,2}|tomorrow|tonight|morgen)$"),
+            OF_WHAT,
+            &["remind me <> to {}", "remind me <> about {}"],
+            "reminders",
+        ),
         // "Remind me every hour."
         (
             re(concat!(
@@ -175,8 +182,13 @@ pub fn command(s: &str) -> Option<Value> {
     LACKS.iter().find_map(|(lacks, question, orders, tool)| {
         let c = lacks.captures(s)?;
         let named = ["a", "b", "c", "d", "day"].iter().find_map(|n| c.name(n)).map_or("", |m| m.as_str());
+        // (What has just rung rings again.)
+        if *question == OF_WHAT && crate::reminders::again(s).is_some() {
+            return None;
+        }
         // ("Add it to my calendar": what "it" is, the conversation knows.)
-        if ["it", "that", "this", "them", "these", "those"].contains(&named) {
+        // (A pomodoro says its length by its name.)
+        if ["it", "that", "this", "them", "these", "those", "pomodoro"].contains(&named) {
             return None;
         }
         // ("Remind me to call Max at five" says when.)
@@ -245,7 +257,7 @@ fn whole(asked: &Open, text: &str) -> Option<String> {
     // ("For ten minutes", "at seven", "make it ten": the order holds that word itself.)
     static LEAD: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:make\s+it|let(?:'|’)?s\s+say|say|it\s+should\s+(?:be|say))\s+)?(?:for|at|to|about|in|um|auf|für|in|that)?\s*"));
     static QUESTION: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:what|whats|what's|who|whos|who's|when|where|why|which|how|is|are|do|does|did|can|could|was|wer|wann|wo|warum|welche[rsn]?|wie|kannst)\b"));
-    static ORDER: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:open|close|play|pause|stop|start|skip|turn|switch|set|show|hide|tell|read|mute|unmute|remind|wake|öffne|schließ\w*|spiele?|stoppe?|starte|mach|zeige?|stell\w*|schalte?)(?:\s|$)"));
+    static ORDER: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:open|close|play|pause|stop|start|skip|turn|switch|set|show|hide|tell|read|mute|unmute|remind|wake|send|write|text|message|call|add|remove|delete|check|put|move|schick\w*|schreib\w*|ruf\w*|lösch\w*|öffne|schließ\w*|spiele?|stoppe?|starte|mach|zeige?|stell\w*|schalte?)(?:\s|$)"));
     let said = text.trim().trim_end_matches(['.', '!', '?', ',']);
     if said.is_empty() || dismissed(said) {
         return None;
@@ -255,7 +267,9 @@ fn whole(asked: &Open, text: &str) -> Option<String> {
     let words_of_his = matches!(asked.tool.as_str(), "notebook" | "send_whatsapp_message" | crate::room_camera::TOOL);
     // (What a gesture shall do is an order too, but never a question: "what time is it?" is his own.)
     let may_ask = words_of_his && asked.tool != crate::room_camera::TOOL;
-    if !may_ask && QUESTION.is_match(said) || !words_of_his && ORDER.is_match(said) && (!said.contains(' ') || crate::brain::fast_as_said(said).is_some()) {
+    // (Asked how someone is saved, he hears a name; none begins with "send" or "call".)
+    let a_name = asked.tool == crate::whatsapp_client::LINK_TOOL;
+    if !may_ask && QUESTION.is_match(said) || !words_of_his && ORDER.is_match(said) && (a_name || !said.contains(' ') || crate::brain::fast_as_said(said).is_some()) {
         return None;
     }
     // ("Thanks", "hello", "okay", "hmm" answer nothing.)
@@ -303,6 +317,7 @@ mod tests {
     fn what_an_order_lacks_is_asked_for_and_the_next_words_complete_it() {
         for (said, answer, want) in [
             ("Turn everything off", "The music.", "turn off The music"),
+            ("Remind me again in an hour", "Call Max.", "remind me in an hour to Call Max"),
             ("Mach alles aus", "the screens", "turn off the screens"),
             ("switch off everything", "PC", "turn off PC"),
             ("Set a timer", "ten minutes", "set a timer for ten minutes"),

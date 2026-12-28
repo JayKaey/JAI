@@ -104,7 +104,7 @@ pub fn addressed_to_sir(text: &str) -> String {
 
 /// "The milk", "your dentist appointment", "Max's birthday": reminded of, not to.
 pub fn is_thing(what: &str) -> bool {
-    static THING: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:the|your|a|an|his|her|their|some|that|this|\w+['’]s)\s"));
+    static THING: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:the|your|a|an|his|her|their|some|that|this|\w+['’]s|der|die|das|den|dem|ein|eine|einen|mein\w*)\s"));
     THING.is_match(what)
 }
 

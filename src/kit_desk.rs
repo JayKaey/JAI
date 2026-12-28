@@ -20,6 +20,10 @@ static COLOUR: LazyLock<Regex> = LazyLock::new(|| {
 static DOWN: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^is\s+(?P<s>.+?)\s+(?:down|offline|not\s+working|working|up|online|reachable)(?:\s+(?:for\s+everyone|right\s+now|at\s+the\s+moment|again))?(?:\s+or\s+(?:is\s+it\s+)?(?:just\s+)?me)?$|^check\s+(?:if|whether)\s+(?P<s2>.+?)\s+is\s+(?:down|up|working|online)$|^ist\s+(?P<s3>.+?)\s+(?:gerade\s+|grad\s+)?(?:down|offline|erreichbar|online)$|^(?:geht|funktioniert)\s+(?P<s4>.+?)\s+(?:gerade|grad|im\s+moment)$")
 });
+static WIFI_NAME: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:my|our|the|this|mein|unser|das|dein) )?(?:home )?(?:wi-?fi|wlan)(?: (?:network|password|passwort|netz|netzwerk))?$"));
+static WIFI: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:share|teile?) (?:my |our |the |mein |unser |das )?(?:wi-?fi|wlan)(?: (?:password|network|passwort))?(?: (?:with|mit) .+)?$|^(?:show|give|zeige?|gib) (?:me |us |him |her |them |mir |uns |ihm |ihr |ihnen )?(?:the |a |my |our |den |das |mein |unser )?(?:wi-?fi|wlan)[ -]?(?:qr[ -]?)?(?:code|password|passwort|kennwort)$|^(?:whats|what is|wie ist|wie lautet|was ist) (?:my|our|the|mein|das|unser|dein) (?:wi-?fi|wlan)[ -]?(?:password|code|passwort|kennwort)$")
+});
 static QR: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:make|create|show|give|generate)\s+(?:me\s+)?(?:a\s+|the\s+)?qr\s*code\s+(?:for|of|from)\s+(?P<t>.+)$|^(?:show|turn|put)\s+(?:this|that|it)\s+(?:as|into)\s+a\s+qr\s*code$|^qr\s*code\s+(?:for|of)\s+(?P<t2>.+)$|^(?:mach|erstelle|zeig)\s+(?:mir\s+)?(?:einen\s+)?qr\s*-?\s*code\s+(?:für|von|aus)\s+(?P<t3>.+)$")
 });
@@ -88,12 +92,16 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
         let (site, said) = site_of(["s", "s2", "s3", "s4"].iter().find_map(|n| c.name(n))?.as_str())?;
         return Some(json!({"action": "down", "site": site, "said": said}));
     }
+    if WIFI.is_match(s) {
+        return Some(json!({"action": "qr", "from": "wifi"}));
+    }
     let c = QR.captures(s)?;
     let Some(t) = ["t", "t2", "t3"].iter().find_map(|n| c.name(n)).map(|m| m.as_str().trim()) else {
         return Some(json!({"action": "qr", "from": "selection"}));
     };
     let from = match t {
         "this" | "that" | "it" | "this link" | "that link" | "this text" | "the link" | "the selection" | "the selected text" | "what i selected" | "das" | "diesen link" | "den link" => "selection",
+        t if WIFI_NAME.is_match(t) => "wifi",
         "my clipboard" | "the clipboard" | "what i copied" | "die zwischenablage" | "meine zwischenablage" => "clipboard",
         _ => {
             // (What he names keeps its case and its punctuation: a link's path is case-sensitive.)
@@ -107,9 +115,9 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
     Some(json!({"action": "qr", "from": from}))
 }
 
-/// Every desk action only looks, or shows a block of his own.
+/// Every desk action only looks, or shows a block of his own. (The WiFi's code gives its password away.)
 pub fn only_looks(args: &Value) -> bool {
-    matches!(args["action"].as_str().unwrap_or(""), "colour" | "down" | "qr")
+    matches!(args["action"].as_str().unwrap_or(""), "colour" | "down" | "qr") && args["from"] != "wifi"
 }
 
 pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
@@ -291,7 +299,83 @@ fn qr_png(text: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// "Make a QR code for my WiFi": a guest's phone reads it with its camera and is in. (It holds the password: for Sir's
+/// screen alone, on his word alone, and the picture is gone after ten minutes.)
+async fn wifi_qr(ctx: &ToolContext) -> Result<String, String> {
+    if ctx.caller.guest().is_some() {
+        return Err("That is for Sir to show.".into());
+    }
+    let (name, password) = if crate::platform::hands_off() || crate::live_self_tester::dry() { ("Musternetz".to_string(), "12345".to_string()) } else { this_wifi().await? };
+    let path = qr_png(&wifi_code(&name, &password))?;
+    #[cfg(unix)]
+    let _ = std::fs::set_permissions(&path, <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o600));
+    crate::image_viewer::run_tool(ctx, &json!({"path": path, "query": "QR code"})).await?;
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        let _ = std::fs::remove_file(path);
+    });
+    Ok(say(format!("QR code for the WiFi {name}"), format!("The code for {name}, Sir: a phone's camera takes it from there.")))
+}
+
+/// A WiFi's name and password as every phone reads them from a code.
+fn wifi_code(name: &str, password: &str) -> String {
+    let kept = |text: &str| text.chars().fold(String::new(), |out, c| if "\\;,\":".contains(c) { out + "\\" + &c.to_string() } else { out + &c.to_string() });
+    if password.is_empty() { format!("WIFI:T:nopass;S:{};;", kept(name)) } else { format!("WIFI:T:WPA;S:{};P:{};;", kept(name), kept(password)) }
+}
+
+async fn asked(program: &str, args: &[&str]) -> Result<String, String> {
+    let out = crate::shell::run_helper(std::path::Path::new(program), args, None, &[], Duration::from_secs(6)).await.map_err(|_| "The system tells me nothing of its WiFi, Sir.")?;
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The WiFi this PC is on, else the one it was on last: its name and its password.
+#[cfg(not(windows))]
+async fn this_wifi() -> Result<(String, String), String> {
+    let id = newest_wifi(&asked("nmcli", &["-t", "-f", "UUID,TYPE,TIMESTAMP,ACTIVE", "connection", "show"]).await?).ok_or("This PC knows no WiFi, Sir.")?;
+    let told = asked("nmcli", &["-s", "-e", "no", "-g", "802-11-wireless.ssid,802-11-wireless-security.key-mgmt,802-11-wireless-security.psk", "connection", "show", &id]).await?;
+    let mut lines = told.lines();
+    let mut next = || lines.next().unwrap_or("").to_string();
+    let (name, key, password) = (next(), next(), next());
+    match key.as_str() {
+        _ if name.is_empty() => Err("This PC knows no WiFi, Sir.".into()),
+        key if key.contains("eap") => Err(format!("{name} wants a login for each person, Sir: a code can't carry that.")),
+        "" | "none" => Ok((name, String::new())),
+        _ if password.is_empty() => Err("The system keeps its password to itself, Sir.".into()),
+        _ => Ok((name, password)),
+    }
+}
+
+/// The WiFi among NetworkManager's connections that is on, else the one used last.
+#[cfg(not(windows))]
+fn newest_wifi(list: &str) -> Option<String> {
+    list.lines()
+        .filter_map(|line| {
+            let parts: Vec<&str> = line.split(':').collect();
+            (parts.len() == 4 && parts[1] == "802-11-wireless").then(|| ((parts[3] == "yes", parts[2].parse::<u64>().unwrap_or(0)), parts[0].to_string()))
+        })
+        .max()
+        .map(|(_, id)| id)
+}
+
+#[cfg(windows)]
+async fn this_wifi() -> Result<(String, String), String> {
+    let shown = asked("netsh", &["wlan", "show", "interfaces"]).await?;
+    let name = shown.lines().filter_map(|line| line.split_once(':')).find(|(what, _)| what.trim() == "SSID").map(|(_, name)| name.trim().to_string()).filter(|name| !name.is_empty()).ok_or("This PC is on no WiFi, Sir.")?;
+    let folder = std::env::temp_dir().join(format!("jai_wifi_{}", std::process::id()));
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let asked = asked("netsh", &["wlan", "export", "profile", &format!("name={name}"), "key=clear", &format!("folder={}", folder.display())]).await;
+    let file = std::fs::read_dir(&folder).ok().and_then(|mut files| files.next()?.ok()).and_then(|file| std::fs::read_to_string(file.path()).ok());
+    let _ = std::fs::remove_dir_all(&folder);
+    asked?;
+    let file = file.ok_or("Windows keeps its password to itself, Sir.")?;
+    let password = file.split_once("<keyMaterial>").and_then(|(_, rest)| rest.split_once("</keyMaterial>")).map_or("", |(password, _)| password);
+    Ok((name, password.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")))
+}
+
 async fn qr(ctx: &ToolContext, args: &Value) -> Result<String, String> {
+    if args["from"] == "wifi" {
+        return wifi_qr(ctx).await;
+    }
     let text = match args["from"].as_str() {
         Some("clipboard") => crate::clipboard::read().await?,
         Some(_) => match crate::kit_voice::selected(ctx).await? {
@@ -333,6 +417,14 @@ mod tests {
         assert_eq!(order("Make a QR code for this"), Some(json!({"action": "qr", "from": "selection"})));
         assert_eq!(order("QR code for my clipboard"), Some(json!({"action": "qr", "from": "clipboard"})));
         assert_eq!(order("turn this into a QR code"), Some(json!({"action": "qr", "from": "selection"})));
+        for said in ["Make a QR code for my WiFi", "Show me the QR code for the WiFi", "Share the WiFi with Max", "What's the WiFi password?", "Zeig mir das WLAN-Passwort", "Mach einen QR-Code für das WLAN"] {
+            assert_eq!(order(said), Some(json!({"action": "qr", "from": "wifi"})), "{said}");
+        }
+        assert_eq!((wifi_code("Muster;netz", "a\\b:1"), wifi_code("Offen", "")), ("WIFI:T:WPA;S:Muster\\;netz;P:a\\\\b\\:1;;".to_string(), "WIFI:T:nopass;S:Offen;;".to_string()));
+        #[cfg(not(windows))]
+        assert_eq!(newest_wifi("a:802-11-wireless:5:no\nb:802-3-ethernet:9:yes\nc:802-11-wireless:7:no\n").as_deref(), Some("c"));
+        #[cfg(not(windows))]
+        assert_eq!(newest_wifi("a:802-11-wireless:5:yes\nc:802-11-wireless:7:no\n").as_deref(), Some("a"));
         assert_eq!(order("Make a QR code for https://example.com/Sign-Up?id=12345."), Some(json!({"action": "qr", "text": "https://example.com/Sign-Up?id=12345"})));
         for other in ["is my mic working", "is it working", "is the music up", "is the internet down", "show the QR code", "what colour is the sky", "what is this"] {
             assert_eq!(order(other), None, "{other}");

@@ -46,7 +46,10 @@ fn all_but(s: &str) -> Option<(&'static str, Value)> {
     let c = BUT.captures(s)?;
     let kept = match c.get(1) {
         None => "it".to_string(),
-        Some(all) if means_everything(all.as_str()) => program(&c[2]).or_else(|| crate::focus::is_pronoun(&c[2]).then(|| "it".to_string()))?,
+        // ("… except Discord and Spotify": both.)
+        Some(all) if means_everything(all.as_str()) => program(&c[2])
+            .or_else(|| crate::focus::is_pronoun(&c[2]).then(|| "it".to_string()))
+            .or_else(|| c[2].replace(" und ", " and ").replace(',', " and ").split(" and ").filter(|name| !name.trim().is_empty()).map(|name| program(name.trim())).collect::<Option<Vec<_>>>().map(|names| names.join(", ")))?,
         Some(_) => return None,
     };
     Some(("window_management", json!({ "action": "minimize_all", "except": kept })))
@@ -184,6 +187,7 @@ mod tests {
             ("minimize everything except discord", "window_management", json!({ "action": "minimize_all", "except": "discord" })),
             ("hide all my windows but the game", "window_management", json!({ "action": "minimize_all", "except": "game" })),
             ("minimize all other windows", "window_management", json!({ "action": "minimize_all", "except": "it" })),
+            ("minimize everything except discord and spotify", "window_management", json!({ "action": "minimize_all", "except": "discord, spotify" })),
             ("minimiere alles außer discord", "window_management", json!({ "action": "minimize_all", "except": "discord" })),
             ("back to the game", "window_management", json!({ "action": "focus", "target_window": "game" })),
             ("take me back to the game", "window_management", json!({ "action": "focus", "target_window": "game" })),

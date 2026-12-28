@@ -163,7 +163,13 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::habits::command(s).map(|a| (crate::habits::TOOL, a)))
         .or_else(|| crate::day_plan::command(s).map(|a| (crate::day_plan::TOOL, a)))
         .or_else(|| crate::read_later::command(s).map(|a| (crate::read_later::TOOL, a)))
-        .or_else(|| crate::docs::command(s).map(|a| (crate::docs::TOOL, a)))
+        .or_else(|| {
+            let mut args = crate::docs::command(s)?;
+            if let Some(words) = args["words"].as_str() {
+                args["words"] = crate::intents::original_case(original, words).into();
+            }
+            Some((crate::docs::TOOL, args))
+        })
         // (A coin, dice, a date sum, hex, a subnet, the clipboard's text, a password, a bill, the moon.)
         .or_else(|| crate::kit_quick::command(s, original).map(|a| (crate::kit_quick::TOOL, a)))
         // ("Send mom the last screenshot" before WhatsApp's "send mom …" takes it for a text.)
