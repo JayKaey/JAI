@@ -135,6 +135,16 @@ pub fn command(s: &str) -> Option<Value> {
     Some(json!({ "order": order, "names": names_in(&word) }))
 }
 
+/// "Open the earth and play music on Max's PC": the PC is said last, and of all of it. ("…, then open
+/// Discord on Max's PC": of the last alone.)
+pub fn of_all(s: &str) -> bool {
+    let s = s.trim().trim_end_matches(['.', '!', '?']);
+    let then = |c: &regex::Captures| crate::ear::words(&c["order"]).iter().any(|word| matches!(word.as_str(), "then" | "dann"));
+    // ("… and turn on Max's PC" wakes it.)
+    let wakes = crate::compound_planner::clauses(s).last().is_some_and(|(last, _)| WAKE.is_match(last));
+    ON_PC.captures(s).is_some_and(|c| !then(&c)) && !wakes && command(s).is_some_and(|args| args["order"].is_string())
+}
+
 /// Whether this JAI is a client of Sir's PC.
 pub fn is_client(main_pc: &str) -> bool {
     !main_pc.trim().is_empty()

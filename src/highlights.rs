@@ -2,7 +2,7 @@
 //! out loud or shouts, at Sir's microphone or in his call (`sound_sense` tells it from talk), and the
 //! last half minute is saved as "clip that" would save it. And the clips of a day become one film.
 
-use crate::features::{find_tool, spoken, stamp, user_folder};
+use crate::features::{find_tool, spoken, stamp};
 use crate::pattern::{re, Regex};
 use crate::sound_sense;
 use crate::tools::ToolContext;
@@ -101,7 +101,7 @@ pub fn folder(args: &Value) -> String {
 
 /// The folders of clips whose name is one of these, oldest first (their names are their times).
 fn folders(named: fn(&str) -> bool) -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = std::fs::read_dir(user_folder("Videos").join("JAI_Clips"))
+    let mut found: Vec<PathBuf> = std::fs::read_dir(crate::instant_replay::folder())
         .into_iter()
         .flatten()
         .flatten()
@@ -152,7 +152,7 @@ pub fn own(tools: &ToolContext, args: &Value) -> Result<String, String> {
 }
 
 fn by_himself(folder: &str) -> bool {
-    folder.strip_prefix(MARK).is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+    folder.strip_prefix(MARK).is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit() || matches!(c, '-' | '_')))
 }
 
 /// "Save my highlights automatically", "clip it whenever I scream", "make a highlight video of today".
@@ -183,7 +183,7 @@ pub fn command(s: &str) -> Option<Value> {
     Some(match what {
         "play" | "count" => json!({ "action": what, "of": "highlights" }),
         "status" => json!({ "action": "highlights" }),
-        "folder" => json!({ "action": "folder" }),
+        "folder" => json!({ "action": if s.starts_with('w') { "folder" } else { "show" } }),
         "trash" => json!({ "action": "trash", "of": "highlights" }),
         _ => json!({ "action": "highlights", "keep": what == "on" }),
     })
@@ -244,8 +244,9 @@ fn shape(told: &str) -> Option<(String, f64)> {
     Some((format!("{} {} {}", &c[4], &c[5], told.contains("Audio:")), figure(1)? * 3600.0 + figure(2)? * 60.0 + figure(3)?))
 }
 
-/// The clips of `of` (today, yesterday, week), oldest first; the joined films are none.
-fn clips_of(all: &Path, of: &str, now: chrono::NaiveDate) -> Vec<PathBuf> {
+/// The clips of `of` (today, yesterday, week), oldest first; the joined films are none, and of one that was cut only the
+/// part is.
+pub(crate) fn clips_of(all: &Path, of: &str, now: chrono::NaiveDate) -> Vec<PathBuf> {
     let days = match of {
         "yesterday" => 1..=1,
         "week" => 0..=6,
@@ -263,7 +264,8 @@ fn clips_of(all: &Path, of: &str, now: chrono::NaiveDate) -> Vec<PathBuf> {
         })
         .collect();
     found.sort();
-    found.into_iter().map(|(_, clip)| clip).collect()
+    let names: Vec<String> = found.iter().map(|(_, clip)| crate::clip_shelf::name_of(clip)).collect();
+    found.into_iter().map(|(_, clip)| clip).filter(|clip| !names.iter().any(|name| crate::film_share::cut_from(name, &crate::clip_shelf::name_of(clip)))).collect()
 }
 
 /// The clips of a day as one film, which is then the newest clip ("make it small enough for Discord").
@@ -272,7 +274,7 @@ pub async fn film(tools: &ToolContext, args: &Value) -> Result<String, String> {
     if crate::platform::hands_off() || crate::live_self_tester::dry() {
         return Ok(spoken(format!("The clips of {of} in one film."), "Very good, Sir."));
     }
-    let all = user_folder("Videos").join("JAI_Clips");
+    let all = crate::instant_replay::folder();
     let clips = clips_of(&all, of, chrono::Local::now().date_naive());
     let day = if of == "week" { "this week" } else { of };
     if clips.len() < 2 {
@@ -338,7 +340,9 @@ mod tests {
         assert_eq!(read("Play the highlight video"), Some(json!({"action": "play", "of": "film"})));
         assert_eq!(read("Play my highlights"), Some(json!({"action": "play", "of": "highlights"})));
         assert_eq!(read("How many highlights do I have?"), Some(json!({"action": "count", "of": "highlights"})));
-        assert_eq!(read("Show me my highlights"), Some(json!({"action": "folder"})));
+        assert_eq!(read("Show me my highlights"), Some(json!({"action": "show"})));
+        assert_eq!(read("Where are my highlights?"), Some(json!({"action": "folder"})));
+        assert!(!by_himself("Highlight 2026-12-28_11-00-00 last 20 s"));
         assert_eq!(read("Lösch meine Highlights"), Some(json!({"action": "trash", "of": "highlights"})));
         assert!(by_himself("Highlight 2026-12-28_11-00-00") && !by_himself("Highlight of the year"));
         for said in ["Clip that", "Show me the highlights of the match", "Make a video", "Make a video of my screen", "Make a video call", "Record a video", "Make a video of today", "Make the highlight video small enough for Discord", "Put my clips", "When I scream, stay calm", "Put the clips on my desktop", "Highlight this word", "What are the highlights of Berlin?"] {

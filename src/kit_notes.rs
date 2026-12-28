@@ -30,7 +30,7 @@ pub const NOTEBOOK: &str = "kit_notebook";
 static NOTE_ADD: LazyLock<Regex> = LazyLock::new(|| {
     re(r"(?i)^\s*(?:(?:jai|jay)[,.]?\s+)?(?:please\s+)?(?:note(?:\s+down)?(?:\s+that)?|take\s+a\s+note(?:\s+that)?|make\s+a\s+note(?:\s+of|\s+that)?|write\s+down(?:\s+that)?|jot\s+down|new\s+note|notiere?(?:\s+dir)?(?:,?\s+dass)?|notiz|neue\s+notiz|schreib\s+(?:dir\s+)?auf(?:,?\s+dass)?)\s*[:,]?\s+(?P<text>.+?)\s*$")
 });
-static NOTE_SHOW: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:show|open|read)\s+(?:me\s+)?(?:my\s+|the\s+)?(?:notes|notebook)|(?:my\s+)?notebook|what\s+(?:are|is\s+in)\s+my\s+notes|(?:zeig\s+(?:mir\s+)?)?(?:meine\s+notizen|mein\s+notizbuch))$"));
+static NOTE_SHOW: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:show|open|read)\s+(?:me\s+)?(?:my\s+|the\s+)?(?:notes|notebook)|(?:my\s+)?notebook|what\s+(?:are|is\s+in)\s+my\s+notes|(?:zeig\s+(?:mir\s+)?)?(?:meine\s+notizen|mein\s+notizbuch)|mache?\s+(?:meine\s+notizen|mein\s+notizbuch)\s+auf)$"));
 /// "What did I note yesterday?", "show me today's notes".
 static NOTE_DAY: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^what\s+(?:did|have)\s+i\s+(?:noted?|write\s+down|written\s+down)\s+(yesterday|today)$|^(?:what\s+are|show|show\s+me|read|read\s+me)\s+(?:my\s+|the\s+)?notes\s+(?:from|of)\s+(yesterday|today)$|^(?:what\s+are|show|show\s+me|read|read\s+me)\s+(yesterday|today)s\s+notes$|^was\s+habe\s+ich\s+(gestern|heute)\s+notiert$")

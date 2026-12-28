@@ -2256,6 +2256,7 @@ mod tests {
             let story = story.or_else(|| crate::intents::tells_a_habit(line).then(|| "-> THE LANGUAGE MODEL (he only tells it)".to_string()));
             let put_off = story.or_else(|| crate::toggles::choice(line).map(|choice| format!("(he looks first) {choice:?}")));
             let put_off = put_off.or_else(|| crate::compound_planner::before_the_power(line, &ctx).map(|(calls, power)| format!("PLAN {} ; {power}", calls.iter().map(|call| format!("{} {}", call.tool, call.args)).collect::<Vec<_>>().join(" ; "))));
+            let put_off = put_off.or_else(|| crate::compound_planner::before_the_question(line, &ctx).map(|(calls, last)| format!("PLAN {} ; {} {}", calls.iter().map(|call| format!("{} {}", call.tool, call.args)).collect::<Vec<_>>().join(" ; "), last.tool, last.args)));
             let put_off = put_off.or_else(|| crate::system_power::request(line).map(|asked| format!("(the PC's power) {asked:?}"))).or_else(|| crate::later::route(line).map(|args| format!("later {args}"))).or_else(|| crate::kit_notes::tied(line).map(|args| format!("whenever_rule {args}"))).or_else(|| crate::later::unheard_moment(line).map(|args| format!("asks {args}")));
             let plan = crate::compound_planner::plan(line, &ctx);
             let one = put_off.is_none() && plan.is_none();

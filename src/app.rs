@@ -2583,16 +2583,16 @@ impl Jai {
         // he knows, the dispatcher's own included: 2026-11-13 "Jay, don't listen." was heard
         // twice, and the lock came 1.7 s later for it.)
         let first_hearing = crate::stt::HeardQuality { avg_logprob: transcript.avg_logprob, language_prob: transcript.language_prob, no_speech: transcript.no_speech };
-        if reading.is_none() && spoken_to_him && crate::ear::worth_hearing_again(&transcript.text, first_hearing, &crate::ear::is_order) {
+        if reading.is_none() && spoken_to_him && crate::ear::worth_hearing_again(&transcript.text, first_hearing, &crate::ear::is_read) {
             if let Some(clip) = again_audio {
                 match self.inner.stt.transcribe_carefully(clip, speech_ms, crate::ear::hint()).await {
                     Ok(again) => {
                         let text = crate::wake::canon(&again.text);
                         let second = crate::ear::read(&text, true, &crate::ear::is_order);
                         let led = second.as_ref().map_or_else(|| text.clone(), |r| r.text.clone());
-                        if !text.is_empty() && crate::ear::leads_somewhere(&led, &crate::ear::is_order) && !crate::ear::second_hearing_fits(&transcript.text, &led) && !(over_him && crate::stop_activity::silences(&led)) {
+                        if !text.is_empty() && crate::ear::leads_somewhere(&led, &crate::ear::is_read) && !crate::ear::second_hearing_fits(&transcript.text, &led) && !(over_him && crate::stop_activity::silences(&led)) {
                             info!("[EAR] Heard again, carefully: '{led}' does not sound like '{}' (or takes something away): the first hearing stands", transcript.text);
-                        } else if !text.is_empty() && crate::ear::leads_somewhere(&led, &crate::ear::is_order) {
+                        } else if !text.is_empty() && crate::ear::leads_somewhere(&led, &crate::ear::is_read) {
                             info!("[EAR] Heard again, carefully: '{}' is '{led}'", transcript.text);
                             // (Learnt once it is carried out, in Sir's voice: below.)
                             heard_twice = Some((transcript.text.clone(), led.clone()));

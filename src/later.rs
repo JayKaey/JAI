@@ -805,6 +805,15 @@ fn decide_once(text: &str, what: &Value, rest: &str) -> Option<Value> {
     if behind && ends_in_its_text(&rest) {
         return None;
     }
+    // ("Open Discord, then stop YouTube after this video": said of the last alone, which comes here by itself.)
+    // (Beside an "and" too, where a rule of its own reads it: "open the mixer and stop YouTube after this video".)
+    let own = || {
+        let clauses = crate::compound_planner::clauses(text);
+        clauses.len() >= 2 && clauses.last().is_some_and(|(last, _)| matches!(reading(last), Reading::Call(ref tool, ref args) if tool == "sleep_timer" || tool == crate::youtube::TOOL && args["action"] == "autoplay"))
+    };
+    if behind && (crate::compound_planner::clauses(&rest).last().is_some_and(|(_, then)| *then) || own()) {
+        return None;
+    }
     is_known(what, &rest).then(|| if wait > 0 { json!({"action": "set", "order": rest, "once": what, "in_s": wait}) } else { json!({"action": "set", "order": rest, "once": what}) })
 }
 
@@ -1416,6 +1425,11 @@ const NAMES: &[(&str, &[&str])] = &[
     (crate::youtube::TOOL, &["topic", "exclude"]),
     ("open_application", &["app_name"]),
     ("close_application", &["app_name"]),
+    ("close_applications", &["exclude_names"]),
+    ("os_system", &["packages"]),
+    ("show_live_camera", &["place"]),
+    ("song_quiz", &["artist"]),
+    ("phone_do", &["/args/to"]),
     ("is_app_running", &["app_name"]),
     ("window_management", &["target_window"]),
     ("move_window_to_monitor", &["app_or_window_name"]),
@@ -1426,7 +1440,7 @@ const NAMES: &[(&str, &[&str])] = &[
     ("arrange_jai_window", &["target", "other"]),
     ("remove_widget", &["id"]),
     ("close_native_window", &["id", "title"]),
-    ("open_jai_view", &["view", "name"]),
+    ("open_jai_view", &["view", "name", "from", "to"]),
     ("find_files", &["query"]),
     ("open_website", &["platform_or_url", "target_or_query"]),
     ("desk_layout", &["name"]),
@@ -1447,11 +1461,12 @@ fn swallowed(tool: &str, args: &Value, clause: &[String]) -> bool {
         return false;
     }
     let holds = |value: &str| {
-        let words = kept(&crate::ear::words(value));
+        // (A package is written with dashes: "firefox-in-ten-minutes".)
+        let words = kept(&crate::ear::words(&value.replace('-', " ")));
         // (A song of his that is really called that is what he asked for.)
         words.windows(clause.len()).any(|window| window == clause) && !(tool == "control_music" && crate::music::quick_lookup(value).is_some())
     };
-    keys.iter().any(|key| match &args[*key] {
+    keys.iter().any(|key| match if key.starts_with('/') { args.pointer(key).unwrap_or(&Value::Null) } else { &args[*key] } {
         Value::String(value) => holds(value),
         Value::Array(values) => values.iter().filter_map(Value::as_str).any(holds),
         _ => false,
@@ -1666,8 +1681,12 @@ fn decide(text: &str, found: &Clause) -> Option<Value> {
     if asks && matches!(so, Reading::Call(ref tool, _) if tool == "get_precise_location_weather") {
         return None;
     }
-    // … and with it, nothing that is understood as it stands.
-    if understood_whole(text, rest, &found.words) {
+    // … and with it, nothing that is understood as it stands. (A time said first is when, also for what
+    // reads a number of its own or leaves the words to another device: "in ten minutes clip that".)
+    // ("Turn on Max's computer at eight": it is off, and reads no order with an hour.)
+    let theirs = ["save_instant_replay", "phone_do", "other_pc", "show_mobile_satellite_instructions"];
+    let when = found.leads && matches!(reading(text), Reading::Call(ref tool, _) if theirs.contains(&tool.as_str())) || matches!(so, Reading::Call(ref tool, ref args) if tool == "other_pc" && args["wake"] == true);
+    if !when && understood_whole(text, rest, &found.words) {
         return None;
     }
     Some(found.when.args(rest))
@@ -2533,6 +2552,25 @@ pub(crate) fn forget_all() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_time_behind_a_name_is_a_time() {
+        let _one = crate::kit::test_lock();
+        for (said, order, wait) in [
+            ("Close everything except Discord in ten minutes", "Close everything except Discord", 600),
+            ("Call Max on my phone in ten minutes", "Call Max on my phone", 600),
+            ("In ten minutes turn on Max's computer", "turn on Max's computer", 600),
+            ("In ten minutes clip that", "clip that", 600),
+            ("Turn on Max's computer in ten minutes", "Turn on Max's computer", 600),
+        ] {
+            let args = super::route(said).unwrap_or_else(|| panic!("{said}"));
+            assert_eq!((args["order"].as_str(), args["in_s"].as_i64()), (Some(order), Some(wait)), "{said}: {args}");
+        }
+        // ("Clip the last ten minutes" has none, and what ends after this video is the last order alone.)
+        for said in ["Clip the last ten minutes", "Open Discord, then stop YouTube after this video", "Open the mixer and stop YouTube after this video"] {
+            assert!(super::route(said).is_none(), "{said}: {:?}", super::route(said));
+        }
+    }
+
     #[test]
     fn the_sun_tells_the_time_too() {
         let order = |said: &str| super::order(said).map(|a| (a["action"].as_str().unwrap_or("").to_string(), a["order"].as_str().unwrap_or("").to_string(), a["at"].as_str().unwrap_or("").to_string()));

@@ -521,10 +521,11 @@ pub fn command(text: &str, from_app: bool) -> Option<(&'static str, Value)> {
         return tool("facetime", json!({ "to": m[1].trim() }));
     }
     // "text Max that I'm late", "schreib Max dass ich spät bin", "send a message to Max saying …".
-    if let Some(m) = re!(r"(?i)^(?:send\s+(?:a\s+|an\s+)?(?:text|message|sms)\s+to|(?:text|sms|message|schreib(?:e)?|simse)(?:\s+an)?)\s+(.+?)\s+(?:saying|that\s+says|that|to\s+say|dass|:)\s*(.+)$").captures(c) {
+    if let Some(m) = re!(r"(?i)^(?:send\s+(?:a\s+|an\s+)?(?:text|message|sms)\s+to|(?:text|sms|message|schreib(?:e)?|simse)(?:\s+an)?)\s+(.+?)\s+(saying|that\s+says|that|to\s+say|dass|:)\s*(.+)$").captures(c) {
         let to = m[1].trim();
         if !re!(r"(?i)^(?:me|mir|us|him|her)$").is_match(to) {
-            return tool("sms", json!({ "to": to, "body": m[2].trim() }));
+            let body = m[3].trim();
+            return tool("sms", json!({ "to": to, "body": if m[2].eq_ignore_ascii_case("dass") { crate::whatsapp_client::main_clause(body) } else { body.to_string() } }));
         }
     }
     if let Some(m) = re!(r"(?i)^(?:text|sms)\s+([\p{L}][\p{L} .'-]{0,40})$").captures(c) {
@@ -812,7 +813,7 @@ mod tests {
         assert_eq!(t("ruf Max auf meinem Handy an"), Some(("call".into(), json!({ "to": "Max" }))));
         assert_eq!(t("FaceTime Max on my iPhone"), Some(("facetime".into(), json!({ "to": "Max" }))));
         assert_eq!(t("text Max that I'm late on my phone"), Some(("sms".into(), json!({ "to": "Max", "body": "I'm late" }))));
-        assert_eq!(t("schreib Max auf meinem Handy dass ich spät bin"), Some(("sms".into(), json!({ "to": "Max", "body": "ich spät bin" }))));
+        assert_eq!(t("schreib Max auf meinem Handy dass ich spät bin"), Some(("sms".into(), json!({ "to": "Max", "body": "ich bin spät" }))));
         assert_eq!(t("set an alarm for 7:30 on my phone"), Some(("alarm".into(), json!({ "time": "07:30" }))));
         for alarm in ["set my phone alarm for 7:30", "set an alarm for 7:30 for my phone", "have my phone wake me at 7:30"] {
             assert_eq!(t(alarm), Some(("alarm".into(), json!({ "time": "07:30" }))), "{alarm}");

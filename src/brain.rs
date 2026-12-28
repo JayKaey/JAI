@@ -1354,10 +1354,12 @@ impl Brain {
         // its first clause. (Privacy clauses are the dispatcher's; it sends the rest.)
         // (With the PC's power among them, that one comes last: its words.)
         let ctx = crate::intent_engine::ReflexContext::live();
-        let compound: Option<(Vec<crate::compound_planner::Call>, Option<String>)> = crate::compound_planner::plan(&text, &ctx)
+        // (And so does one that asks before it acts: a message, an appointment moved.)
+        let compound: Option<(Vec<crate::compound_planner::Call>, Option<(String, Option<Intent>)>)> = crate::compound_planner::plan(&text, &ctx)
             .filter(|plan| plan.privacy.is_none() && plan.calls.len() >= 2)
             .map(|plan| (plan.calls, None))
-            .or_else(|| crate::compound_planner::before_the_power(&text, &ctx).map(|(calls, power)| (calls, Some(power))))
+            .or_else(|| crate::compound_planner::before_the_power(&text, &ctx).map(|(calls, power)| (calls, Some((power, None)))))
+            .or_else(|| crate::compound_planner::before_the_question(&text, &ctx).map(|(calls, last)| (calls, Some((last.clause, Some(Intent::Tool { name: last.tool, args: last.args }))))))
             .filter(|_| !story && selection_answer.is_none() && at_hand.is_none() && put_off.is_none());
         // Integration questions go to their tool deterministically ("what classes do I have
         // tomorrow", "any new emails", "yes" to "shall I check your timetable?").
@@ -1718,11 +1720,11 @@ impl Brain {
         } else if let Some(intent) = fast_intent {
             model_used = "instant".to_string();
             interrupted = self.fast_path(intent, &text, &mut st).await;
-        } else if let Some((steps, power)) = compound {
+        } else if let Some((steps, last)) = compound {
             model_used = "instant".to_string();
             let stopped = self.fast_path_compound(steps, &text, &mut st).await;
-            let power = power.filter(|_| !stopped).and_then(|said| Some((self.power_dialogue(&said, events, false)?, said)));
-            interrupted = match power {
+            let last = last.filter(|_| !stopped).and_then(|(said, intent)| Some((intent.or_else(|| self.power_dialogue(&said, events, false))?, said)));
+            interrupted = match last {
                 Some((intent, said)) => self.fast_path(intent, &said, &mut st).await,
                 None => stopped,
             };
@@ -2038,7 +2040,7 @@ impl Brain {
         let ctx = ReflexContext::live();
         // Several commands in one sentence are the full turn's: one reflex must not take the
         // sentence for itself and drop the others.
-        if crate::compound_planner::plan(&text, &ctx).is_some() || crate::compound_planner::before_the_power(&text, &ctx).is_some() {
+        if crate::compound_planner::plan(&text, &ctx).is_some() || crate::compound_planner::before_the_power(&text, &ctx).is_some() || crate::compound_planner::before_the_question(&text, &ctx).is_some() {
             return false;
         }
         // An order with a delay is the full turn's too: "pause in five minutes" is no pause now.

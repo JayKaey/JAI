@@ -150,7 +150,7 @@ static ASKED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(r"^(?:{ask}\s*{article}{overview}{article}{qualifier}(?:(?P<adj>[a-zäöüß]+) )?{news}{when}{place}|{elsewhere}|what(?:'s| s|s| is) in the news){when}$")).expect("news pattern")
 });
 static GERMAN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(?:nachrichten\w*|schlagzeilen|meldungen|neuigkeiten|neues|los|gib|zeig|lies|sag|erzähl|erzähle|überblick|ueberblick|übersicht|zusammenfassung|wichtigsten|aktuellen|neuesten|heutigen|aus|heute|bitte|was)\b").expect("german pattern")
+    Regex::new(r"\b(?:nachrichten\w*|schlagzeilen|meldungen|neuigkeiten|neues|los|gib|zeige?|lies|sag|erzähl|erzähle|überblick|ueberblick|übersicht|zusammenfassung|wichtigsten|aktuellen|neuesten|heutigen|aus|heute|bitte|was)\b").expect("german pattern")
 });
 
 /// "Give me an overview of the most important news from Germany", "Nachrichten aus Frankreich",

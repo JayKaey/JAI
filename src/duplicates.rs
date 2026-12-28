@@ -56,6 +56,7 @@ pub fn close() {
 pub fn open(folder: PathBuf) {
     view(|v| *v = Some(View { folder, scanning: true, ..View::default() }));
     OPEN.store(true, Ordering::Release);
+    crate::gui::sync_windows();
 }
 
 /// The scan of `folder` is through: the window shows its groups (if it is still open for it),

@@ -87,6 +87,9 @@ pub(crate) use party_view::{Deep as DeepBoard, Placed as DeepMan};
 /// The duplicate files Sir asked for.
 #[path = "gui_duplicates.rs"]
 mod duplicates_view;
+/// His clips as pictures.
+#[path = "gui_clips.rs"]
+mod clips_view;
 /// An installation from GitHub at work.
 #[path = "gui_github.rs"]
 mod github_view;
@@ -7026,6 +7029,7 @@ impl HudApp {
         departures_view::show(ctx, &self.rt); // live layers (C1)
         party_view::show(ctx, &self.app, &self.rt);
         duplicates_view::show(ctx);
+        clips_view::show(ctx, &self.app, &self.rt);
         workshop_view::show(ctx);
         maker::show(ctx, &self.rt);
         github_view::show(ctx);

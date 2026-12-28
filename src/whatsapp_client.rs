@@ -1305,7 +1305,7 @@ fn kin(who: &str) -> bool {
 }
 
 /// "(Dass) ich später komme" as he would write it: "ich komme später".
-fn main_clause(said: &str) -> String {
+pub(crate) fn main_clause(said: &str) -> String {
     const FINITE: &str = "bin|bist|ist|sind|seid|habe|hab|hast|hat|haben|habt|kann|kannst|können|muss|musst|müssen|will|willst|wollen|werde|wirst|wird|werden|komme|kommst|kommt|kommen|war|hatte";
     const NO_VERB: &str = "da|hier|heute|morgen|später|bald|gleich|jetzt|nicht|weg|fertig|zuhause|daheim|nochmal";
     const APART: &str = "zurück|vorbei|heim|nach|mit|weg|los|auf|aus|ein|her|hin|vor|ab|an";

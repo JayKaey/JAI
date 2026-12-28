@@ -399,6 +399,7 @@ mod wikipedia;
 mod window_commands;
 mod voice_duck;
 mod highlights;
+mod clip_shelf;
 mod window_shape;
 mod windows_by_word;
 mod window_drill;

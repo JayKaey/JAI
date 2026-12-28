@@ -365,6 +365,12 @@ pub fn is_order(text: &str) -> bool {
         || crate::compound_planner::plan(&t, &crate::intent_engine::ReflexContext::live()).is_some()
 }
 
+/// Whether any fixed rule reads the words, those of the tools' own routes included ("show my clips"): they need no second
+/// hearing. (`is_order` asks fewer rules, and is asked far more often.)
+pub fn is_read(text: &str) -> bool {
+    is_order(text) || crate::brain::fast_as_said(text).is_some()
+}
+
 /// An order the dispatcher carries out itself, before any turn exists (`Jai::admit`): the
 /// privacy lock and its lifting ("don't listen", "you can listen again"), also as one clause of
 /// a longer sentence. No parser of the fast path knows these, so "Jay, don't listen" counted as
@@ -1310,6 +1316,9 @@ mod tests {
             assert!(leads_somewhere(order, &is_order), "{order}");
             assert!(!worth_hearing_again(order, unsure, &is_order), "{order}: an order he knows is heard once");
             assert_eq!(read(order, true, &is_order), None, "{order}: taken as it was said");
+        }
+        for order in ["Jay, show my clips.", "Jay, keep Discord on top.", "Jay, trim this clip.", "Jay, trim this clip to five seconds."] {
+            assert_eq!(worth_hearing_again(order, unsure, &is_read), order.ends_with("this clip."), "{order}: so is one the tools' own routes read");
         }
         // The lock as one clause of a longer sentence is the dispatcher's too.
         assert!(is_order("Stop listening and open the mixer"));

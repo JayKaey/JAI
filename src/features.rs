@@ -346,15 +346,20 @@ pub fn route_text(text: &str) -> Option<Route> {
     // ---- Instant Replay ----
     let bare = lead.trim_end_matches(['.', '!', '?']);
     if let Some(args) = crate::instant_replay::asked(bare).or_else(|| crate::film_share::asked(bare)) {
-        return verbatim("save_instant_replay", args);
+        return verbatim("save_instant_replay", crate::clip_shelf::meant(args, bare));
     }
-    if !lead.starts_with("set ") && has(&lower, &["clip that", "clip this", "clip it", "clipped it", "clipped that", "save that clip", "save the clip", "instant replay", "save a replay", "save the replay", "save the last", "clip the last", "clip das", "speicher das als clip", "nimm das auf"]) {
+    if !lead.starts_with("set ") && has(&lower, &["clip that", "clip this", "clip it", "clipped it", "clipped that", "save that clip", "save the clip", "instant replay", "save a replay", "save the replay", "save the last", "clip the last", "clip what happened", "clip das", "speicher das als clip", "nimm das auf"]) {
         let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
-        let span = crate::listening_lock::span_in(&words).map(|(span, _)| span.as_secs());
+        // ("Clip that in ten minutes" is when.)
+        let span = crate::listening_lock::span_in(&words).filter(|(_, at)| at.start == 0 || words[at.start - 1] != "in").map(|(span, _)| span.as_secs());
         let seconds = span.or_else(|| has(&lower, &["last minute", "letzte minute"]).then_some(60));
         let mut args = json!({ "seconds": seconds });
         if let Some(limit) = crate::film_share::limit_said(&lower) {
             args["limit_mb"] = json!(limit);
+        }
+        // ("Clip that and make a GIF of it".)
+        if has(&lower, &[" gif"]) {
+            args["gif"] = json!(true);
         }
         return verbatim("save_instant_replay", args);
     }
@@ -1180,7 +1185,10 @@ mod tests {
         }
         for (said, key, value) in [
             ("Is instant replay on?", "action", json!("status")), ("Are you keeping my screen?", "action", json!("status")), ("Play the last clip", "action", json!("play")), ("Show me the last clip.", "action", json!("play")),
-            ("Spiel den letzten Clip ab", "action", json!("play")), ("Where are my clips?", "action", json!("folder")), ("Open my clips", "action", json!("folder")), ("Wo sind meine Clips?", "action", json!("folder")),
+            ("Spiel den letzten Clip ab", "action", json!("play")), ("Where are my clips?", "action", json!("folder")), ("Open the clips folder", "action", json!("folder")), ("Wo sind meine Clips?", "action", json!("folder")),
+            ("Open my clips", "action", json!("show")), ("Show me my last clips", "action", json!("show")), ("Which clips did I make today?", "action", json!("show")), ("Show today's clips", "action", json!("show")), ("Zeig mir meine Clips", "action", json!("show")),
+            ("How many clips did I make today?", "of", json!("today")), ("Wie viele Clips habe ich gestern gemacht?", "of", json!("yesterday")), ("How many clips do I have?", "of", Value::Null), ("Delete this clip", "action", json!("trash")),
+            ("Play the clip from yesterday", "of", json!("yesterday")), ("Clip that and make a GIF of it", "gif", json!(true)), ("Clip that", "gif", Value::Null), ("Clip that in ten minutes", "seconds", Value::Null), ("Clip what happened in the last 30 seconds", "seconds", json!(30)),
             ("Delete the last clip", "action", json!("trash")), ("Lösch den letzten Clip", "action", json!("trash")), ("Make a clip", "seconds", Value::Null), ("Mach einen Clip davon", "seconds", Value::Null),
             ("Clippe das", "seconds", Value::Null), ("Speicher die letzten 30 Sekunden", "seconds", json!(30)), ("Speichere die letzte Minute", "seconds", json!(60)), ("Set instant replay to two minutes", "seconds", json!(120)),
         ] {

@@ -25,7 +25,7 @@ use tracing::{info, warn};
 static TRANSCRIPT: Mutex<VecDeque<(chrono::DateTime<chrono::Local>, String, String)>> = Mutex::new(VecDeque::new());
 
 /// A saved video smaller than this is not a clip (a frame or two, or a failed encode).
-const MIN_VIDEO_BYTES: u64 = 100 * 1024;
+const MIN_VIDEO_BYTES: u64 = 4 * 1024; // (Fifty seconds of a screen on which nothing moves take 60 KB.)
 /// JPEG quality of the buffered frames (WIC ImageQuality, 0-1).
 const JPEG_QUALITY: f32 = 0.6;
 
@@ -49,6 +49,11 @@ struct Frame {
     jpeg: Vec<u8>,
 }
 
+/// Where his clips lie, each in a folder of its own, which carries its name.
+pub(crate) fn folder() -> PathBuf {
+    user_folder("Videos").join("JAI_Clips")
+}
+
 /// What is said about the kept screen: on, off and how long ("turn on instant replay", "keep the last two minutes of
 /// my screen"), whether it is on, a clip of it ("mach einen Clip davon"), and the clips there are ("play the last clip").
 pub(crate) fn asked(said: &str) -> Option<Value> {
@@ -57,19 +62,21 @@ pub(crate) fn asked(said: &str) -> Option<Value> {
     }
     static WORDS: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
         const IT: &str = r"(?:the |my |die |das |den )?(?:instant[ -]?replays?|replay buffer|replay recorder|sofort[ -]?(?:wiederholung|replay)|replay)";
-        const CLIP: &str = r"(?:the |my |that |den |das |die |meinen? )?(?:(?:last|latest|newest|letzten?|neue?sten?) )?(?:(?:saved|screen) )?clip";
-        const CLIPS: &str = r"(?:the |my |all (?:the |my )?|die |meine |alle )?(?:saved )?clips(?: folder)?";
+        const CLIP: &str = r"(?:(?:the|my|that|this|de[nms]|das|die|mein(?:e[nms]?)?|diese[nms]?) )?(?:(?:last|latest|newest|letzte[nms]?|neue?ste[nms]?) )?(?:(?:saved|screen) )?clip";
+        const CLIPS: &str = r"(?:(?:the|my|our|all(?: of)?(?: the| my)?|die|meine|unsere|alle(?: meine)?) )?(?:(?:last|latest|newest|recent|letzten|neuesten)(?: (?:\d+|two|three|four|five|ten|few|paar|zwei|drei|vier|fünf|zehn))? )?(?:saved |gespeicherten )?clips";
+        const DAY: &str = r"(?:today|yesterday|this week|heute|gestern|diese woche)";
         const SCREEN: &str = r"(?:of (?:my|the) screen|meines bildschirms|vom bildschirm)";
         [
             ("on", format!(r"^(?:(?:turn|switch) on {IT}|(?:turn|switch) {IT} on|(?:start|enable|activate|aktiviere?) {IT}|(?:schalte?|mache?|dreh) {IT} (?:ein|an))$")),
             ("off", format!(r"^(?:(?:turn|switch) off {IT}|(?:turn|switch) {IT} off|(?:stop|disable|deactivate|deaktiviere?) {IT}|(?:schalte?|mache?|dreh) {IT} (?:aus|ab)|stop keeping (?:the last .+ {SCREEN}|(?:my|the) screen))$")),
             ("long", format!(r"^(?:(?:set|change|stelle?) {IT} (?:to|auf)|(?:always keep|keep|behalte?|merk dir)(?: immer)? (?:the last|die letzten?)) (?P<span>.+?)(?: (?:{SCREEN}|instead|stattdessen)(?: ready| from now on| ab jetzt)?)?$")),
             ("status", format!(r"^(?:is {IT} (?:still )?(?:on|running|active)|are you (?:still )?keeping (?:my|the) screen|ist {IT} (?:noch )?(?:an|aktiv|eingeschaltet)|läuft {IT}(?: noch)?)$")),
-            ("play", format!(r"^(?:play|show(?: me)?|open|watch|spiele?|zeige?(?: mir)?|öffne) {CLIP}(?: again| ab)?$")),
-            ("folder", format!(r"^(?:where (?:are|is) (?:{CLIPS}|{CLIP})(?: saved| stored)?|(?:open|show(?: me)?|zeige?(?: mir)?|öffne) {CLIPS}|wo (?:sind|ist|liegen|liegt) (?:{CLIPS}|{CLIP}))$")),
-            ("trash", format!(r"^(?:(?:delete|remove|trash|lösche?|entferne?) {CLIP}|throw {CLIP} away)$")),
+            ("play", format!(r"^(?:play|show(?: me)?|open|watch|spiele?|zeige?(?: mir)?|öffne) {CLIP}(?: (?:of|from|von) (?P<day>{DAY}))?(?: again| ab)?$")),
+            ("folder", format!(r"^(?:where (?:are|is) (?:{CLIPS}|{CLIP})(?: saved| stored)?|(?:open|show(?: me)?|zeige?(?: mir)?|öffne) (?:{CLIPS}|(?:the |my |den |meinen )?clips?)[ -]?(?:folder|ordner)|wo (?:sind|ist|liegen|liegt) (?:{CLIPS}|{CLIP}))$")),
+            ("show", format!(r"^(?:(?:open|show(?: me)?|zeige?(?: mir)?|öffne|browse|list|let me see|look at) (?:{CLIPS}|(?:today|yesterday)'?s clips|die (?:heutigen|gestrigen) clips)(?: (?:window|gallery|(?:(?:of|from|von) )?{DAY}))?|(?:show me |zeig mir )?(?:which|what|welche) clips (?:do i have|i have|are there|did i (?:make|save)|i (?:made|saved)|have i (?:made|saved)|habe ich|ich habe|gibt es)(?: {DAY})?(?: gemacht| gespeichert)?)$")),
+            ("trash", format!(r"^(?:(?:delete|remove|trash|lösche?|entferne?) {CLIP}(?: (?:of|from|von) (?P<day>{DAY}))?|throw {CLIP} away)$")),
             ("rename", format!(r"^(?:(?:rename|name|call) {CLIP}(?: to| as)?|save {CLIP} as|(?:nenne?|benenne) {CLIP}(?: in| um in)?) (?P<name>.{{2,60}}?)(?: um)?$")),
-            ("count", format!(r"^(?:how many clips (?:do i have|are there|have i (?:made|saved|got))|how (?:much space|big|large) (?:do|does|are|is) {CLIPS}(?: use| take(?: up)?| need)?|wie viele clips habe ich|wie viel (?:platz|speicher) (?:brauchen|belegen|nehmen) {CLIPS}(?: ein)?)$")),
+            ("count", format!(r"^(?:(?:how many clips (?:do i have|are there|have i (?:made|saved|got)|did i (?:make|save|get))|wie viele clips (?:habe ich|gibt es))(?: (?:(?:of|from|von) )?(?P<day>{DAY}))?(?: gemacht| gespeichert)?|how (?:much space|big|large) (?:do|does|are|is) {CLIPS}(?: use| take(?: up)?| need)?|wie viel (?:platz|speicher) (?:brauchen|belegen|nehmen) {CLIPS}(?: ein)?)$")),
             ("clip", r"^(?:(?:make|take|create|save|mache?|erstelle?)(?: me| mir)? (?:a|einen|nen) clip(?: (?:of (?:that|this|it)|davon|daraus))?|clippe?(?: mal)? (?:das|es)(?: mal)?|(?:speichere?|sichere?) die letzten? (?P<span>.+?)(?: (?:als clip|als video|vom bildschirm))?)$".to_string()),
         ]
         .into_iter()
@@ -87,6 +94,7 @@ pub(crate) fn asked(said: &str) -> Option<Value> {
         "long" => json!({ "keep": true, "seconds": span?? }),
         "clip" => json!({ "seconds": span.map_or(Some(None), |span| span.map(Some))? }),
         "rename" => json!({ "action": what, "name": &c["name"] }),
+        "count" | "play" | "trash" if c.name("day").is_some() => json!({ "action": what, "of": crate::film_share::day_of(&c["day"]) }),
         _ => json!({ "action": what }),
     })
 }
@@ -250,9 +258,20 @@ impl Replay {
         if crate::platform::hands_off() || crate::live_self_tester::dry() {
             return Ok(spoken(format!("The clips: {action}."), "Very good, Sir."));
         }
-        let all = user_folder("Videos").join("JAI_Clips");
-        let Some(newest) = newest_clip(&all) else { return Ok(spoken("There is no clip yet.", "There is no clip yet, Sir.")) };
+        let all = folder();
+        let Some(newest) = meant(&all, args) else {
+            let line = match day(args) {
+                Some("week") => "There is no clip from this week, Sir.".to_string(),
+                Some(day) => format!("There is no clip from {day}, Sir."),
+                None => "There is no clip yet, Sir.".to_string(),
+            };
+            return Ok(spoken(&line, &line));
+        };
         match action {
+            "show" => {
+                crate::clip_shelf::open();
+                Ok(spoken("Your clips.", "Here they are, Sir."))
+            }
             "play" => {
                 tools.focus.note_file(&newest);
                 crate::platform::open(&newest.to_string_lossy())?;
@@ -271,6 +290,12 @@ impl Replay {
                 }
                 std::fs::rename(folder, all.join(name)).map_err(|e| format!("I couldn't rename it: {e}"))?;
                 Ok(spoken(format!("The clip is now \"{name}\"."), format!("It's called {name} now, Sir.")))
+            }
+            "count" if day(args).is_some() => {
+                let of = day(args).unwrap_or_default();
+                let n = crate::highlights::clips_of(&all, of, chrono::Local::now().date_naive()).len();
+                let line = format!("{} {}, Sir.", if n == 1 { "One clip".to_string() } else { format!("{n} clips") }, if of == "week" { "this week" } else { of });
+                Ok(spoken(&line, &line))
             }
             "count" => {
                 let (bytes, clips) = clips_in(&all);
@@ -297,8 +322,15 @@ impl Replay {
         self.recorder.running.load(Ordering::Acquire)
     }
 
-    /// `save_instant_replay`: the last `seconds` of screen and conversation.
+    /// `save_instant_replay`; the window with the clips, where it is open, then shows them as they are.
     pub async fn save(&self, tools: &ToolContext, args: &Value) -> Result<String, String> {
+        let done = self.carry_out(tools, args).await;
+        crate::clip_shelf::changed();
+        done
+    }
+
+    /// The last `seconds` of screen and conversation, or what else is to be done with the clips (`action`).
+    async fn carry_out(&self, tools: &ToolContext, args: &Value) -> Result<String, String> {
         match args["action"].as_str() {
             Some("highlights") => return crate::highlights::set(tools, args).await,
             Some("film") => return crate::highlights::film(tools, args).await,
@@ -319,9 +351,9 @@ impl Replay {
             self.stop();
             return Ok(spoken("Instant Replay off.", "I keep nothing of your screen any more, Sir."));
         }
-        if args["action"] == "share" && !crate::platform::hands_off() && !crate::live_self_tester::dry() {
-            let newest = if args["of"] == "recording" { crate::screen_recorder::newest() } else { newest_clip(&user_folder("Videos").join("JAI_Clips")) };
-            return crate::film_share::share(tools, args, newest).await;
+        if matches!(args["action"].as_str(), Some("share" | "gif")) && !crate::platform::hands_off() && !crate::live_self_tester::dry() {
+            let film = if args["of"] == "recording" { crate::screen_recorder::newest() } else { meant(&folder(), args) };
+            return if args["action"] == "gif" { crate::film_share::gif(tools, args, film).await } else { crate::film_share::share(tools, args, film).await };
         }
         if let Some(action) = args["action"].as_str().filter(|action| *action != "clip") {
             return self.clips(action, args, tools);
@@ -349,7 +381,7 @@ impl Replay {
         }
         // The real capture rate (a busy machine drops frames): the video plays in real time.
         let fps = if covered > 0.5 { ((frames.len() - 1) as f32 / covered).clamp(1.0, 30.0) } else { settings.replay_fps.clamp(1.0, 5.0) };
-        let folder = user_folder("Videos").join("JAI_Clips").join(crate::highlights::folder(args));
+        let folder = folder().join(crate::highlights::folder(args));
         std::fs::create_dir_all(&folder).map_err(|e| format!("{} could not be created: {e}", folder.display()))?;
         let mut notes = Vec::new();
         let mut video: Option<PathBuf> = None;
@@ -379,14 +411,18 @@ impl Replay {
             let _ = std::fs::write(folder.join("transcript.txt"), transcript.join("\n"));
         }
         let Some(video) = video else {
+            let _ = std::fs::remove_dir_all(&folder);
             return Err(format!("The clip came out empty ({}). Nothing usable was saved.", notes.join("; ")));
         };
         let size_mb = file_size(&video) as f64 / 1_048_576.0;
         info!("[REPLAY] Saved {} frames ({covered:.1} s at {fps:.1} fps, {size_mb:.1} MB) to {}", frames.len(), video.display());
         tools.stark.pulse(&["brain", "replay", "vision"], false);
+        if args["gif"] == true {
+            return crate::film_share::gif(tools, args, Some(video)).await;
+        }
         // ("Clip that for Discord".)
         if let Some(limit) = num_arg(args, &["limit_mb"]) {
-            return crate::film_share::ready(tools, &video, None, Some(limit)).await;
+            return crate::film_share::ready(tools, &video, &json!({}), Some(limit)).await;
         }
         let pictures = if film.is_some() { "with the PC's sound".to_string() } else { format!("{} frames at {fps:.1} fps", frames.len()) };
         let display = format!(
@@ -409,9 +445,27 @@ fn clips_in(all: &Path) -> (u64, usize) {
     })
 }
 
+/// The film in a clip's folder.
+pub(crate) fn film_in(folder: PathBuf) -> Option<PathBuf> {
+    ["clip.mp4", "clip.avi"].map(|name| folder.join(name)).into_iter().find(|file| file.is_file())
+}
+
+/// The day whose clips are meant.
+fn day(args: &Value) -> Option<&str> {
+    args["of"].as_str().filter(|of| matches!(*of, "today" | "yesterday" | "week"))
+}
+
+/// The clip whose folder is named (`path`), otherwise the newest, or the newest of a day.
+fn meant(all: &Path, args: &Value) -> Option<PathBuf> {
+    let named = args["path"].as_str().map(PathBuf::from).filter(|folder| folder.parent() == Some(all)).and_then(film_in);
+    named.or_else(|| match day(args) {
+        Some(day) => crate::highlights::clips_of(all, day, chrono::Local::now().date_naive()).pop(),
+        None => newest_clip(all),
+    })
+}
+
 fn newest_clip(all: &Path) -> Option<PathBuf> {
-    let film = |folder: PathBuf| ["clip.mp4", "clip.avi"].map(|name| folder.join(name)).into_iter().find(|file| file.is_file());
-    std::fs::read_dir(all).ok()?.flatten().filter_map(|entry| film(entry.path())).max_by_key(|file| file.metadata().and_then(|about| about.modified()).ok())
+    std::fs::read_dir(all).ok()?.flatten().filter_map(|entry| film_in(entry.path())).max_by_key(|file| file.metadata().and_then(|about| about.modified()).ok())
 }
 
 fn file_size(path: &Path) -> u64 {
@@ -818,12 +872,14 @@ pub fn mjpeg_avi(frames: &[Vec<u8>], fps: f32) -> Option<Vec<u8>> {
 pub fn tool_definition() -> Value {
     json!({"type": "function", "function": {
         "name": "save_instant_replay",
-        "description": "Instant Replay: save the last minute (or `seconds`) of the screen as a real video (MP4, or AVI without ffmpeg) plus the conversation's transcript in Videos\\JAI_Clips. Use for 'clip that', 'clip the last 30 seconds', 'save that', 'instant replay'. With action share the last clip or screen recording is made small enough for Discord or cut to its last seconds, and copied to the clipboard. With action highlights he saves the highlights of a game by himself whenever somebody laughs or shouts; with film the clips of today are joined to one video.",
+        "description": "Instant Replay: save the last minute (or `seconds`) of the screen as a real video (MP4, or AVI without ffmpeg) plus the conversation's transcript in Videos\\JAI_Clips. Use for 'clip that', 'clip the last 30 seconds', 'save that', 'instant replay'. With action share the last clip or screen recording is made small enough for Discord or cut to its last seconds, and copied to the clipboard; with gif it becomes a GIF. With action show all clips stand in a window as pictures. With action highlights he saves the highlights of a game by himself whenever somebody laughs or shouts; with film the clips of today are joined to one video.",
         "parameters": {"type": "object", "properties": {
             "seconds": {"type": "integer", "description": "How far back (default: the whole buffer, 60 s)"},
             "keep": {"type": "boolean", "description": "Only to turn Instant Replay on (true: keep the last minute of the screen from now on) or off (false)"},
-            "action": {"type": "string", "enum": ["clip", "play", "folder", "trash", "status", "share", "rename", "count", "highlights", "film"], "description": "clip (default), or play, find, rename or delete the last clip; count: how many clips and how large; share: make it small, cut it, copy it; highlights: save them by himself (keep true or false); film: join the clips of a day"},
+            "action": {"type": "string", "enum": ["clip", "play", "show", "folder", "trash", "status", "share", "gif", "rename", "count", "highlights", "film"], "description": "clip (default), or play, find, rename or delete the last clip; show: all clips as pictures; gif: a GIF of its last seconds; count: how many clips and how large; share: make it small, cut it, copy it; highlights: save them by himself (keep true or false); film: join the clips of a day"},
             "name": {"type": "string", "description": "rename: the clip's new name"},
+            "front": {"type": "integer", "description": "share: cut this many seconds off its beginning"},
+            "back": {"type": "integer", "description": "share: cut this many seconds off its end"},
             "of": {"type": "string", "enum": ["clip", "recording", "highlights", "film", "today", "yesterday", "week"], "description": "What is shared, played, counted or deleted: the last clip (default), the last screen recording, the highlights, or the joined film; action film: the clips of which day"},
             "limit_mb": {"type": "number", "description": "The most megabytes it may have (Discord: 10, WhatsApp: 16)"}
         }}

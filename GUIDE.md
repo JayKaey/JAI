@@ -607,6 +607,15 @@ off until you want it. The clips have the PC's sound, so friends in your call ar
 joins them to one film, oldest first, in seconds and without a loss; “make it small enough for Discord” is for
 that film then.
 
+**“Show my clips”** (“which clips did I make today?”, “zeig mir meine Clips”) opens a window with a picture of
+each, the newest first: a click chooses one, two clicks play it, and the keys play it, copy it for Discord,
+make a GIF of it, shorten it, rename it or put it into the bin. While it is open, “this clip” is the chosen one.
+
+**“Trim the last clip to 20 seconds”** keeps its last twenty, **“cut the first ten seconds off the clip”** and
+“cut the last five seconds off the clip” the rest. The part is a clip of its own; the whole one stays.
+**“Make a GIF of the last clip”** (“of the last ten seconds”, “mach ein GIF aus dem letzten Clip”) puts its last
+eight seconds on the clipboard as a GIF of at most ten megabytes.
+
 **“Rename the last clip to best goal”** gives its folder that name, and **“how many clips do I have?”** counts
 them and tells what they take.
 

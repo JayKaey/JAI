@@ -191,6 +191,13 @@ fn resolve_any(clause: &str, ctx: &ReflexContext) -> Option<Resolved> {
     if let Some(args) = crate::later::order(clause) {
         return Some(Resolved::Call(crate::later::TOOL, args));
     }
+    // ("Turn the volume down on Max's computer, then open Discord": 100 percent here was the "max" in it.)
+    if let Some(args) = crate::fleet::command(clause) {
+        return Some(Resolved::Call("other_pc", args));
+    }
+    if let Some((tool, args)) = crate::phone_link::command(clause, crate::phone_link::app_turn()) {
+        return Some(Resolved::Call(tool, args));
+    }
     if let Some((tool, args)) = crate::brain::before_the_sound(clause) {
         return Some(Resolved::Call(tool, args));
     }
@@ -284,11 +291,11 @@ pub(crate) fn one_each(text: &str) -> Option<Vec<String>> {
     static SPLIT: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"^(?P<verb>turn|switch|set|put|mache?|schalte?|drehe?|stelle?) (?P<thing>.+)$"));
     static END: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"^(?P<thing>.+?) (?P<end>on|off|up|down|to \S+(?: percent)?|an|aus|ein|ab|auf|zu|lauter|leiser|heller|dunkler|hoch|runter|auf \S+(?: prozent)?)$"));
     /// Said alone, these are orders too.
-    const VERBS: &[&str] = &["sleep", "shut", "lock", "next", "skip", "louder", "quieter", "hibernate", "say", "count", "dim", "quit", "toggle", "shuffle", "repeat", "wait", "let", "go", "come", "stay", "keep", "be", "make", "then", "it", "that", "them", "everything", "all", "me", "i", "ill", "im", "ive", "id", "we", "you", "he", "she", "they", "please", "no", "not", "ich", "du", "er", "wir", "bitte", "kein", "keine", "keinen"];
+    const VERBS: &[&str] = &["continue", "sleep", "shut", "lock", "next", "skip", "louder", "quieter", "hibernate", "say", "count", "dim", "quit", "toggle", "shuffle", "repeat", "wait", "let", "go", "come", "stay", "keep", "be", "make", "then", "it", "that", "them", "everything", "all", "me", "i", "ill", "im", "ive", "id", "we", "you", "he", "she", "they", "please", "no", "not", "ich", "du", "er", "wir", "bitte", "kein", "keine", "keinen"];
     /// With more words behind them these are orders of their own ("clear the board", "type hello"); alone they
     /// may be names ("Code", "Draw").
     const MORE: &[&str] = &[
-        "clear", "quiet", "silence", "kill", "type", "press", "call", "answer", "hang", "record", "clip", "click", "scroll", "restore", "undo", "redo", "wake", "watch", "draw", "erase", "wipe", "connect", "disconnect", "download", "install",
+        "recap", "clear", "quiet", "silence", "kill", "type", "press", "call", "answer", "hang", "record", "clip", "click", "scroll", "restore", "undo", "redo", "wake", "watch", "draw", "erase", "wipe", "connect", "disconnect", "download", "install",
         "uninstall", "print", "scan", "reset", "arrange", "snap", "focus", "swap", "share", "paste", "cut", "empty", "eject", "rename", "throw", "roll", "flip", "define", "measure", "test", "ask", "change", "use",
         "compare", "sort", "buy", "join", "log", "sign", "learn", "forget", "remember", "fix", "code", "build", "describe", "unlock", "expand", "collapse", "reload", "refresh", "rewind", "jump", "queue", "load",
         "export", "import", "post", "reply", "archive", "snooze", "dismiss", "end", "finish", "continue", "hold", "sing", "speak", "talk", "dictate", "mark", "calibrate", "tidy", "tippe", "tipp", "drück", "drücke",
@@ -411,7 +418,7 @@ pub fn plan(text: &str, ctx: &ReflexContext) -> Option<Plan> {
     // play music" is one rule: the music played at once, 2026-12-25. All of "type salt and pepper" is typed.
     // Of "mute me if I'm unmuted and unmute me if I'm muted" only one half is carried out: `toggles`.)
     let played = as_played(text);
-    if clauses(text).len() < 2 && played.is_none() || crate::intents::restarts(text) || crate::toggles::choice(text).is_some() || crate::conditions::command(text).is_some() || crate::call_mode::command(text).is_some() || crate::light_talk::would_answer(text) || crate::kit_typing::words_to_type(text).is_some() || one_rule(text) {
+    if clauses(text).len() < 2 && played.is_none() || crate::fleet::of_all(text) || crate::intents::restarts(text) || crate::toggles::choice(text).is_some() || crate::conditions::command(text).is_some() || crate::call_mode::command(text).is_some() || crate::light_talk::would_answer(text) || crate::kit_typing::words_to_type(text).is_some() || one_rule(text) {
         return None;
     }
     // ("Play Shut Up and Dance": a song he has.)
@@ -444,7 +451,16 @@ pub fn plan(text: &str, ctx: &ReflexContext) -> Option<Plan> {
     if parts.len() > MAX_CLAUSES {
         return None;
     }
-    resolved(parts, ctx).filter(|plan| plan.count() >= 1)
+    // ("Add socks and a toothbrush to my list and open Discord": what begins with no verb goes on with the part before it.)
+    let mut joined: Vec<(String, bool)> = Vec::new();
+    for (clause, then) in &parts {
+        match joined.last_mut().filter(|_| !then && !crate::typos::begins_an_order(clause)) {
+            Some((last, _)) => *last = format!("{last}{}{clause}", if text.contains(" und ") { " und " } else { " and " }),
+            None => joined.push((clause.clone(), *then)),
+        }
+    }
+    let shorter = (2..parts.len()).contains(&joined.len());
+    resolved(parts, ctx).or_else(|| shorter.then(|| resolved(joined, ctx)).flatten()).filter(|plan| plan.count() >= 1)
 }
 
 /// "Set an alarm for 7 and put the PC to sleep": the orders to carry out first, and the one for
@@ -465,6 +481,27 @@ pub fn before_the_power(text: &str, ctx: &ReflexContext) -> Option<(Vec<Call>, S
     }
     let (power, _) = parts.remove(at);
     resolved(parts, ctx).filter(|plan| plan.privacy.is_none()).map(|plan| (plan.calls, power))
+}
+
+/// "Play rain sounds and write mom that I'll be home late": the orders to carry out first, and the one that
+/// asks before it acts. None when there are two of those, or an order beside it is none he knows. (What is
+/// sent ends the sentence: "tell Max to open Discord and play Minecraft" is all Max's.)
+pub fn before_the_question(text: &str, ctx: &ReflexContext) -> Option<(Vec<Call>, Call)> {
+    let text = crate::typos::normalize_user_input_typos(text.trim());
+    let mut parts = clauses(&text);
+    if !(2..=MAX_CLAUSES).contains(&parts.len()) || crate::later::clause(&text).is_some_and(|found| found.leads) {
+        return None;
+    }
+    let asks = |clause: &str| match resolve(clause, ctx)? {
+        Resolved::Call(tool, args) if needs_confirmation(tool) => Some((tool, args)),
+        _ => None,
+    };
+    let mut asking = parts.iter().enumerate().filter_map(|(at, (clause, _))| Some((at, asks(clause)?)));
+    let (at, (tool, args)) = asking.next().filter(|_| asking.next().is_none())?;
+    let last = at + 1 == parts.len();
+    let (clause, _) = parts.remove(at);
+    let plan = resolved(parts, ctx).filter(|plan| plan.privacy.is_none())?;
+    (last || !tool.contains("send") && !plan.calls.iter().any(|call| call.tool.contains("calendar"))).then_some((plan.calls, Call { clause, tool, args, stage: 0 }))
 }
 
 /// The orders beside the one for the PC's power ("pause the music" of "pause the music and shut
@@ -624,6 +661,45 @@ pub fn lanes(calls: &[Call]) -> Vec<Vec<Vec<usize>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_part_may_be_for_another_device_or_ask_first() {
+        let ctx = ReflexContext::default();
+        let tools = |said: &str| plan(said, &ctx).map(|plan| plan.calls.iter().map(|call| call.tool).collect::<Vec<_>>());
+        assert_eq!(tools("Turn the volume down on Max's computer, then open Discord"), Some(vec!["other_pc", "open_application"]));
+        assert_eq!(tools("Find my phone, then open Discord"), Some(vec!["phone_do", "open_application"]));
+        // (What has no verb of its own belongs to the part before it.)
+        assert_eq!(tools("Add socks and a toothbrush to my packing list and open Discord").map(|tools| tools.len()), Some(2));
+        assert_eq!(tools("Open the mixer and continue the music").map(|tools| tools.len()), Some(2));
+        assert!(!crate::fleet::of_all("Open Discord and turn on Max's computer"));
+        // (The PC said last is meant for both.)
+        assert_eq!(tools("Open Discord and mute Spotify on Max's PC"), None);
+        assert_eq!(crate::fleet::command("Open Discord and mute Spotify on Max's PC").expect("Max's")["order"], "Open Discord and mute Spotify");
+        let asks = |said: &str| before_the_question(said, &ctx).map(|(calls, last)| (calls.iter().map(|call| call.tool).collect::<Vec<_>>(), last.tool));
+        assert_eq!(asks("Open Discord, then write mom that I'll be home late"), Some((vec!["open_application"], "send_whatsapp_message")));
+        assert_eq!(asks("Push my dentist appointment back by an hour, then open Discord"), Some((vec!["open_application"], "modify_or_delete_calendar_event")));
+        for one in ["Tell Max to open Discord and play Minecraft", "Open Discord and play music", "Write mom that I'll be home late"] {
+            assert_eq!(asks(one), None, "{one}");
+        }
+    }
+
+    /// `JAI_LINES=<file>`: where a part of a longer sentence is read otherwise than the same words alone.
+    #[test]
+    #[ignore = "a probe over a list of one's own"]
+    fn parts_read_as_alone() {
+        let ctx = ReflexContext::live();
+        for line in std::fs::read_to_string(std::env::var("JAI_LINES").expect("JAI_LINES")).expect("the list").lines() {
+            let part = match resolve(line, &ctx) {
+                Some(Resolved::Call(tool, args)) => format!("{tool} {args}"),
+                Some(Resolved::Privacy(command)) => format!("listening_lock {command:?}"),
+                None => "-".into(),
+            };
+            let alone = crate::phrasings::route(line).map_or("-".to_string(), |(tool, args)| format!("{tool} {args}"));
+            if part != alone {
+                println!("PART {line}  [{alone}]  {part}");
+            }
+        }
+    }
 
     fn idle() -> ReflexContext {
         ReflexContext::default()
