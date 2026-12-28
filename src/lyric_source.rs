@@ -195,11 +195,23 @@ async fn netease(http: &reqwest::Client, song: &Song) -> Option<Option<Lyrics>> 
     answered.then_some(lines)
 }
 
+/// The first of the artists a player names: "Max Mustermann, Erika Musterfrau", "Max feat. Erika".
+fn lead(artist: &str) -> &str {
+    static GUEST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\s*[,&/;]\s*|\s+(?:feat|ft|featuring)\b").expect("valid guest regex"));
+    GUEST.split(artist.trim()).next().unwrap_or("")
+}
+
 async fn lrclib(http: &reqwest::Client, song: &Song) -> Option<Lyrics> {
     let title = clean_title(&song.title);
     let both = format!("{title} {}", song.artist);
+    let (artist, lead) = (song.artist.trim(), lead(&song.artist));
     let mut without_times = None;
-    for query in [&[("track_name", title.as_str()), ("artist_name", song.artist.trim())][..], &[("q", both.as_str())][..]] {
+    // (It knows a song by its artist alone: with a guest's name behind it, it finds nothing.)
+    let by_lead = [("track_name", title.as_str()), ("artist_name", lead)];
+    for query in [&[("track_name", title.as_str()), ("artist_name", artist)][..], if lead == artist { &[] } else { &by_lead[..] }, &[("q", both.as_str())][..]] {
+        if query.is_empty() {
+            continue;
+        }
         let Some(found) = ask(http, "https://lrclib.net/api/search", query).await else { continue };
         // (With no length to go by, the service's own first.)
         let off = |hit: &Value| song.length.map_or(0.0, |ours| (hit["duration"].as_f64().unwrap_or(0.0) - f64::from(ours)).abs());
@@ -543,6 +555,16 @@ mod tests {
         assert!(is_the_track(&track, &song("Night Lamps", "", 200.0)), "a player that names no artist");
         assert!(!is_the_track(&track, &song("Night Lamps", "Somebody Else", 200.0)));
         assert!(!is_the_track(&track, &song("Day Lamps", "Max Mustermann", 200.0)));
+    }
+
+    #[test]
+    fn a_guest_is_left_out_of_the_artist_asked_for() {
+        for (named, first) in [("Max Mustermann, Erika Musterfrau", "Max Mustermann"), ("Max Mustermann feat. Erika", "Max Mustermann"), ("Max & Erika", "Max"), ("Featherweight", "Featherweight"), (" Max ", "Max"), ("", "")] {
+            assert_eq!(lead(named), first, "{named}");
+        }
+        // (What is found under the first of them is the song of both.)
+        let plays = Song { title: "Night Lamps".into(), artist: "Max Mustermann, Erika Musterfrau".into(), length: Some(122.1) };
+        assert!(fits(&plays, "Night Lamps", &["Max Mustermann"], Some(122.0)));
     }
 
     #[test]

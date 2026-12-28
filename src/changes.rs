@@ -101,6 +101,7 @@ pub const RELEASES: &[Release] = &[
             better("“What should I listen to?”", "A song of yours that you haven't heard for a month; he plays it on your yes."),
             better("The volume slowly to a level", "“Turn the volume to 30 over ten minutes”, “fade Spotify to 20”."),
             better("“Cancel that”", "Said right after he did something, it takes that back."),
+            fixed("The words of songs with a guest", "With two artists named he found none: “Rook B1” showed its chess board without the words."),
             fixed("“Minimise all except Discord and Spotify”", "Two names were too many for him. Now both stay up."),
             fixed("“Start a pomodoro”", "He looked for a program of that name. It is 25 minutes of focus."),
             fixed("“Remove the background of this picture”", "He took away his own background picture."),
