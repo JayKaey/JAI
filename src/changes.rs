@@ -97,6 +97,7 @@ pub const RELEASES: &[Release] = &[
         entries: &[
             new("“… and then, Jay, pause, he said …”", "Call him while you talk or sing: he does it within a second or two and leaves out the rest.", "mid_talk"),
             better("“Jay, pause. What did you say?”", "He pauses, and takes the question for the other person's. Before, he repeated himself."),
+            fixed("Music that started by itself", "He took clicks and keys for a finger snap or a clap. Now it must sound like one, too."),
             fixed("Sound for your other programs", "Two minutes after his start the sound server was full. New programs and Discord got no sound."),
             new("“Record my screen”", "A monitor or a window as a film, with the PC's sound and, if you like, your microphone.", "screen_recorder"),
             new("“Remind me every hour to …”", "“Every 20 minutes until six”, “alle zwei Stunden”: he says it each time, while you are there.", "remind_every"),

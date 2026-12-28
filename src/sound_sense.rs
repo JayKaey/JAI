@@ -343,6 +343,14 @@ pub fn top(scores: &[f32], n: usize) -> Vec<(usize, f32)> {
     all
 }
 
+/// A sound in his log, to tune the judge by: the model's three likeliest, how much snapping it
+/// heard and how dull the sound was.
+pub fn detail(scores: Option<&[f32]>, prints: &[Print]) -> String {
+    let likeliest = scores.map(|p| top(p, 3).iter().map(|(i, s)| format!("{} {:.0} %", label(*i), s * 100.0)).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+    let snapping = scores.and_then(|p| p.get(SNAP[0])).copied().unwrap_or(0.0) * 100.0;
+    format!("{likeliest}; snapping {snapping:.0} %, dull {:.0} %", prints.first().map_or(0.0, dull) * 100.0)
+}
+
 /// What an event of the radar was, by the model's scores for its clip (None: no model): a sound
 /// a rule or a protocol can wait on, or nothing worth one (typing, music, a tap on the desk).
 pub fn judge(event: AcousticEvent, scores: Option<&[f32]>, prints: &[Print]) -> Option<Sound> {
@@ -361,12 +369,16 @@ fn judge_by(event: AcousticEvent, scores: Option<&[f32]>, prints: &[Print], taug
         AcousticEvent::Single => 1,
         _ => 0,
     };
-    let heard = |ids: &[usize]| scores.filter(|p| p.len() >= CLASSES).map_or(0.0, |p| ids.iter().map(|&i| p[i]).fold(0.0f32, f32::max));
+    let scores = scores.filter(|p| p.len() >= CLASSES);
+    let heard = |ids: &[usize]| scores.map_or(0.0, |p| ids.iter().map(|&i| p[i]).fold(0.0f32, f32::max));
+    // (The model must hear it too: a key, a click of the mouse and a clock lie as near to his snaps
+    // as those lie to each other: some thirty in five days, and ten of them put his music on.)
+    let hears = |ids: &[usize]| scores.is_none() || heard(ids) >= FAINTLY;
     if impulses > 0 && !drowned(scores) {
         match (by_ear(prints, impulses, taught), event) {
-            (Some(Own::Snap), _) => return Some(Sound::Snap),
+            (Some(Own::Snap), _) if hears(SNAP) => return Some(Sound::Snap),
             // (Two joints cracking lie near a soft clap: the model tells them from clapping.)
-            (Some(Own::Clap), AcousticEvent::Claps { count }) if heard(SNAP) <= heard(CLAP).max(0.15) => return Some(Sound::Claps(count as u8)),
+            (Some(Own::Clap), AcousticEvent::Claps { count }) if hears(CLAP) && heard(SNAP) <= heard(CLAP).max(0.15) => return Some(Sound::Claps(count as u8)),
             (Some(Own::Clap | Own::Crack), _) => return None,
             _ => {}
         }
@@ -374,7 +386,7 @@ fn judge_by(event: AcousticEvent, scores: Option<&[f32]>, prints: &[Print], taug
     // (Once taught, the radar lets softer impulses through: a run that is not his counts only
     // when the model is sure of clapping, so two clicks of the mouse are no double clap.)
     let knows_his_claps = taught.iter().filter(|s| s.own != Own::Crack).count() >= LEAST_TAUGHT;
-    let Some(p) = scores.filter(|p| p.len() >= CLASSES) else {
+    let Some(p) = scores else {
         // Without the model the radar's own word holds for what it can tell.
         return match event {
             AcousticEvent::Claps { count } if !knows_his_claps => Some(Sound::Claps(count as u8)),
@@ -386,9 +398,9 @@ fn judge_by(event: AcousticEvent, scores: Option<&[f32]>, prints: &[Print], taug
     let (clap, snap, knock, typing, music) = (of(CLAP), of(SNAP), of(KNOCK), of(TYPING), of(MUSIC));
     // "Finger snapping" is the model's word for a cracking joint too (73 %, Sir's log of
     // 2026-12-14): it holds for what rings as a snap does, and where he knows Sir's own snaps
-    // only when the model is sure.
+    // only when the model is rather sure (his own of 2026-12-27: 37, 43 and 73 %).
     let rings = prints.iter().take(impulses).all(|p| dull(p) <= most_dull(taught));
-    let snapped = rings && snap >= if reach(Own::Snap, taught).is_some() { 0.5 } else { 0.08 };
+    let snapped = rings && snap >= if reach(Own::Snap, taught).is_some() { 0.3 } else { 0.08 };
     match event {
         // (When the model is unsure of everything, the radar's even run of claps holds.)
         AcousticEvent::Claps { count } => {
@@ -457,6 +469,10 @@ const LEAST_TAUGHT: usize = 3;
 /// and at most, whatever his own spread is.
 const REACH_LEAST: f32 = 7.0;
 const REACH_MOST: f32 = 16.0;
+/// How much of a snap or a clap the model must hear where the prints say it is his. (On some 1,080
+/// public recordings, Sir, 2026-12-28: snaps 46 of the 90 the prints knew, of the 27 keys, clicks,
+/// ticks and scissors the prints took for his none.)
+const FAINTLY: f32 = 0.1;
 const BANDS: usize = 16;
 const OWN_FILE: &str = "own_sounds.json";
 
@@ -550,7 +566,7 @@ fn distance(a: &[f32], b: &[f32]) -> f32 {
 /// How much of an impulse's power lies in the lower half of its bands (under 1.7 kHz). A snap
 /// rings above that (Sir's own five: 3 % at most); what cracked lay among his claps, which have a
 /// quarter of it and more down there.
-pub fn dull(print: &Print) -> f32 {
+fn dull(print: &Print) -> f32 {
     let power = |bands: &[f32]| bands.iter().map(|db| (10f32.powf(db / 10.0) - 10f32.powf(-DEPTH / 10.0)).max(0.0)).sum::<f32>();
     power(&print.shape[..print.shape.len() / 2]) / power(&print.shape).max(1e-6)
 }
@@ -936,9 +952,11 @@ mod tests {
         // Two of his claps, and two clicks of the mouse the model is unsure of.
         let claps = AcousticEvent::Claps { count: 2 };
         let his_two = prints(&room_with(2400, &[his_at(1000, 7, 0.3, CLAPPED, 40.0), his_at(1400, 8, 0.25, CLAPPED, 40.0)].concat()));
-        assert_eq!(judge_by(claps, Some(&scores_with(&[])), &his_two, &taught), Some(Sound::Claps(2)));
+        assert_eq!(judge_by(claps, Some(&scores_with(&[(63, 0.12)])), &his_two, &taught), Some(Sound::Claps(2)));
+        assert_eq!(judge_by(claps, Some(&scores_with(&[(384, 0.21), (408, 0.21)])), &his_two, &taught), None, "two keys, as near as they lie (his log of 2026-12-24)");
         let snaps_two = prints(&room_with(2400, &[his_at(1000, 7, 0.08, SNAPPED, 8.0), his_at(1400, 8, 0.06, SNAPPED, 8.0)].concat()));
-        assert_eq!(judge_by(claps, Some(&scores_with(&[])), &snaps_two, &taught), Some(Sound::Snap), "two of his snaps close together");
+        assert_eq!(judge_by(claps, Some(&scores_with(&[(62, 0.12)])), &snaps_two, &taught), Some(Sound::Snap), "two of his snaps close together");
+        assert_eq!(judge_by(claps, None, &snaps_two, &taught), Some(Sound::Snap), "without the model the prints alone hold");
         let clicks = prints(&room_with(2400, &[(1000, 7, 0.1, (200.0, 1200.0), 20.0), (1400, 8, 0.1, (200.0, 1200.0), 20.0)]));
         assert_eq!(judge_by(claps, Some(&scores_with(&[])), &clicks, &taught), None, "two clicks are no claps of his");
         assert_eq!(judge_by(claps, Some(&scores_with(&[])), &clicks, &[]), None, "nor anyone's: the model hears no clapping");
@@ -975,7 +993,17 @@ mod tests {
         assert_eq!(judge_by(one, Some(&sure), &[crack.clone()], &[]), None, "a dull pop");
         let mut taught = Vec::new();
         keep_prints(&mut taught, Own::Snap, (0..5).map(|k| print(-19.0, -8.0 - k as f32)));
-        assert_eq!(judge_by(one, Some(&scores_with(&[(500, 0.4)])), &[snap.clone()], &taught), Some(Sound::Snap), "his own, whatever the model says");
+        assert_eq!(judge_by(one, Some(&scores_with(&[(500, 0.4), (62, 0.12)])), &[snap.clone()], &taught), Some(Sound::Snap), "his own: the model need only hear it faintly");
+        // Sir, 2026-12-28: "JAI often randomly starts my music": his protocol for a snap, set off by
+        // clicks and keys. As his log had them:
+        for (what, heard) in [("a clock", [(407, 0.21), (408, 0.18)]), ("a key", [(384, 0.21), (386, 0.14)]), ("nothing it knows", [(500, 0.19), (62, 0.05)])] {
+            assert_eq!(judge_by(one, Some(&scores_with(&heard)), &[snap.clone()], &taught), None, "{what}, as near to his snaps as it lies");
+        }
+        // One that rings, further from the taught ones than those from each other: the model's word.
+        let other = Print { shape: (0..BANDS).map(|b| if b == 14 { 0.0 } else { -DEPTH }).collect(), over_db: 30.0, tail: 0.03 };
+        assert_eq!(by_ear(std::slice::from_ref(&other), 1, &taught), None);
+        assert_eq!(judge_by(one, Some(&scores_with(&[(62, 0.43)])), &[other.clone()], &taught), Some(Sound::Snap));
+        assert_eq!(judge_by(one, Some(&scores_with(&[(62, 0.2)])), &[other], &taught), None);
         assert_eq!(judge_by(one, Some(&sure), &[crack.clone()], &taught), None);
         assert_eq!(judge_by(two, Some(&sure), &[crack.clone(), crack.clone()], &taught), None, "two joints are no double snap, nor a double clap");
         assert_eq!(judge_by(two, Some(&sure), &[snap.clone(), crack], &taught), None);

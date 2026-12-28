@@ -1771,9 +1771,7 @@ impl Jai {
         }
         let sound = crate::sound_sense::judge(ev, scores.as_deref(), &prints);
         crate::sound_sense::note(ev, sound, scores.as_deref());
-        // (The model's three likeliest and how dull the sound was, to tune the radar by.)
-        let likeliest = scores.as_deref().map(|p| crate::sound_sense::top(p, 3).iter().map(|(i, s)| format!("{} {:.0} %", crate::sound_sense::label(*i), s * 100.0)).collect::<Vec<_>>().join(", ")).unwrap_or_default();
-        let heard = format!("{likeliest}; dull {:.0} %", prints.first().map_or(0.0, crate::sound_sense::dull) * 100.0);
+        let heard = crate::sound_sense::detail(scores.as_deref(), &prints);
         let Some(sound) = sound else {
             info!("[RADAR] {ev:?}: nothing to act on ({heard})");
             return;

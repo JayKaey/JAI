@@ -762,7 +762,9 @@ someone else talks, tell me". He hears two and three claps (soft ones too, at an
 snap, knocking, the doorbell,
 a phone, an alarm, a dog, breaking glass and whistling: the radar notices a sound and a small sound
 model (CED-mini in `models\sound`, offline, optional) names it, so typing, music and applause are
-no claps. A cracked finger is duller than a snap and is none either; if one slips through, "that
+no claps, and a key, a click of the mouse or a ticking clock is no snap, however near it lies to the
+snaps you taught him: the model must hear one, too. A cracked finger is duller than a snap and is
+none either; if one slips through, "that
 wasn't a snap" teaches him, and "learn how I crack my fingers" keeps five of yours. Someone else talking is your voice print saying it is not you (told at most once a
 minute). "Tell me" as the order makes him say what happened. He listens for sounds only while
 something waits for one; the protocol window's I HEAR line shows the last two he heard.
