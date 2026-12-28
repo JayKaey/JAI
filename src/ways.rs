@@ -2671,6 +2671,7 @@ mod tests {
             let text = match way.canon {
                 "explain {text}" => "the sleep timer",
                 "wake me up at {text}" => "seven",
+                "clear my calendar for {text}" => "friday",
                 _ => "the test",
             };
             let wording = way.canon.replace("{n}", "2").replace("{span}", "20 minutes").replace("{text}", text).replace("{name}", name).replace("{app}", "discord").replace("{then}", "mute the music").replace("{place}", "top").replace("{lang}", "german");

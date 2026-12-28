@@ -538,7 +538,17 @@ pub fn mixer_command(text: &str) -> Option<Value> {
     static SWITCH_DEVICE: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^(?:switch|change)\s+(?:the\s+|my\s+)?(?:output|output\s+device|audio\s+device|audio\s+output|sound\s+output|sound\s+device)(?:\s+to\s+.{2,30})?$|^(?:switch|change|move|put|send|route)\s+(?:the\s+|my\s+)?(?:sound|audio)\s+(?:to|over\s+to|through)\s+(?:the\s+|my\s+)?(?:speakers?|headset|headphones?|boxes|monitors?|tv|bluetooth)$|^(?:switch\s+to|switch\s+over\s+to|use)\s+(?:the\s+|my\s+)(?:speakers?|headset|headphones?)$|^(?:wechsel|wechsle|schalte|schalt|stell|stelle|leg|lege)\s+(?:den\s+ton\s+)?(?:auf|zu|um\s+auf)\s+(?:die\s+|den\s+|das\s+|meine\s+|mein\s+|meinen\s+)?(?:kopfhörer|lautsprecher|headset|boxen)(?:\s+um)?$")
     });
-    if SWITCH_DEVICE.is_match(&s) {
+    static PLAY_THROUGH: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:play|put|send|route)\s+(?:(?:the|my|this|all)\s+)?(?:music|game|sound|sounds|audio|everything|it|video)(?:\s+(?:sound|audio))?\s+(?:on|through|over|to|via)\s+(?:the\s+|my\s+)?(?:pc\s+)?(?:speakers?|headset|headphones?|earphones?|earbuds)$")
+    });
+    // ("Which microphone are you using?")
+    static MICROPHONE: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:which|what)\s+(?:mic|microphone)\s+(?:(?:are\s+you|am\s+i)\s+(?:using|on|listening\s+(?:to|through|on|with))|do\s+(?:you|i|we)\s+use|is\s+(?:in\s+use|active|being\s+used|on)|(?:do\s+you|can\s+you)\s+hear\s+me\s+(?:with|through))(?:\s+(?:right\s+)?now)?$|^welches\s+mikro(?:fon)?\s+(?:(?:benutzt|nutzt|verwendest|hast)\s+du|(?:benutze|nutze|verwende)\s+ich|ist\s+(?:aktiv|an)|wird\s+(?:benutzt|genutzt|verwendet))(?:\s+gerade)?$")
+    });
+    if MICROPHONE.is_match(&s) {
+        return Some(json!({ "action": "microphone" }));
+    }
+    if SWITCH_DEVICE.is_match(&s) || PLAY_THROUGH.is_match(&s) {
         return Some(json!({ "action": "switch_device" }));
     }
     // "What's my volume?", "how loud is Discord?", "is the browser muted?": read off the mixer,
@@ -1006,6 +1016,8 @@ fn volume_phrase(s: &str) -> Option<Value> {
             "tiny" | "teeny" | "kleines" | "klein" if matches!(words.get(i + 1), Some(&("bit" | "bisschen" | "wenig"))) => {}
             "lot" | "much" | "way" | "far" | "viel" | "deutlich" => step = Some(20),
             "%" | "percent" | "prozent" | "points" | "punkte" => percent = true,
+            // ("Turn Max down in Discord": a friend, no level.)
+            "max" if matches!(words.get(i + 1), Some(&("down" | "up" | "louder" | "quieter" | "lower" | "softer" | "lauter" | "leiser"))) => return None,
             "max" | "maximum" | "full" | "voll" | "volle" | "maximal" if level.is_none() => level = Some(100),
             "half" | "halb" | "halbe" | "hälfte" if level.is_none() => level = Some(50),
             // Words that carry nothing here.
@@ -4943,7 +4955,7 @@ fn jai_window_edit(s: &str) -> Option<Intent> {
 }
 
 static MOVE_TO: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:move|put|throw|send|shift|drag|place|bring|verschieb|verschiebe|schieb|schiebe|pack|beweg|bewege|tu|tue)\s+(.+?)\s+(?:over\s+)?(?:to|onto|on|auf|nach|zu|zum|in)\s+(.+)$")
+    re(r"^(?:move|put|throw|send|shift|drag|place|bring|verschieb|verschiebe|schieb|schiebe|pack|beweg|bewege|tu|tue|stelle?|lege?|ziehe?|schicke?|setze?)\s+(.+?)\s+(?:over\s+)?(?:to|onto|on|auf|nach|zu|zum|in)\s+(.+)$")
 });
 static SELF_TO_MONITOR: LazyLock<Regex> =
     LazyLock::new(|| re(r"^(?:move|go|switch|jump|head|geh|gehe|wechsel|wechsle|spring|springe|zieh|ziehe|komm|komme)\s+(?:over\s+|rüber\s+|mal\s+)?(?:to|onto|auf|zu|zum|nach)\s+(.+)$"));
@@ -5056,6 +5068,26 @@ fn seek_place(s: &str) -> Option<String> {
     static PLACE: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^(?:jump|go|skip|seek|springe?|gehe?|spule?)\s+(?:(?:ahead|forwards?|back|vor|zurück)\s+)?(?:to|zu|zur|auf|bis)\s+(?:the\s+)?(?:minute\s+(?P<m>\S+)|(?P<m2>\S+?)[\s-]+minuten?s?(?:\s+mark)?(?:\s+(?:and\s+|und\s+)?(?P<s>\S+(?:\s\S+)??)(?:\s+(?:seconds?|sekunden?))?)?)$")
     });
+    // ("Jump to the chorus", "play the chorus again", "zum Refrain", "go to the middle of the song".)
+    static PART: LazyLock<Regex> = LazyLock::new(|| {
+        const AGAIN: &str = r"(?:\s+(?:again|once\s+more|one\s+more\s+time|nochmal|noch\s+einmal|noch\s+mal))?";
+        re(&format!(
+            r"^(?:(?:jump|go|skip|seek|get|springe?|gehe?|spule?)\s+)?(?:(?:ahead|forwards?|back|vor|zurück|right|straight|direkt)\s+)?(?:to|zu|zum|zur|in|auf|an|ans)\s+(?:(?:the|die|das|den)\s+)?(?:(?P<next>next|nächsten)\s+)?(?P<part>chorus|refrain|hook|(?:guitar\s+|drum\s+)?solo|gitarrensolo)(?:\s+(?:of|in)\s+(?:the|this)\s+(?:song|track))?(?:\s+vor)?$|^(?:play|repeat|replay|spiele?|wiederhole?)\s+(?:(?:me|mir)\s+)?(?:(?:the|that|den|das)\s+)?(?P<again>chorus|refrain|(?:guitar\s+)?solo|gitarrensolo){AGAIN}(?:\s+ab)?$|^(?:jump|go|skip|springe?|gehe?|spule?)\s+(?:to|zu|zur|in|ans|zum)\s+(?:(?:the|die)\s+)?(?P<spot>middle|mitte|end|ende)\s+(?:of\s+(?:the|this)\s+(?:song|track)|(?:des|vom|von\s+dem)\s+(?:lied(?:es)?|songs?))$"
+        ))
+    });
+    if let Some(c) = PART.captures(s) {
+        let solo = |name: &str| name.contains("solo");
+        return Some(match (c.name("part"), c.name("again"), c.name("spot")) {
+            (Some(part), ..) if solo(part.as_str()) => "solo",
+            (Some(_), ..) if s.contains("back") || s.contains("zurück") => "last_chorus",
+            (Some(_), ..) => "chorus",
+            (_, Some(part), _) if solo(part.as_str()) => "solo",
+            (_, Some(_), _) => "last_chorus",
+            (.., Some(spot)) if spot.as_str().starts_with("mi") => "50%",
+            _ => "92%",
+        }
+        .to_string());
+    }
     let c = PLACE.captures(s)?;
     let span = |n: &str, what: &str| crate::later::span_secs(&format!("{n} {what}"));
     let minutes = span(c.name("m").or(c.name("m2"))?.as_str(), "minutes")? / 60;

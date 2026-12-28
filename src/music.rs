@@ -1346,6 +1346,7 @@ impl MusicEngine {
                     "set_repeat" => crate::sonora::switch("repeat", Some(repeat_mode(&state))),
                     "like" => crate::sonora::switch("like", Some("on")),
                     "unlike" => crate::sonora::switch("like", Some("off")),
+                    _ if matches!(state.as_str(), "chorus" | "last_chorus" | "solo") => crate::sonora::seek(part_of_song(&state).await?),
                     _ => crate::sonora::seek(seek_of(args.get("position").unwrap_or(&Value::Null)).ok_or("seek needs 'position': seconds (90 or \"1:30\"), a step (\"+30\", \"-10\") or a share (\"50%\").")?),
                 };
                 sonora_up().await.ok_or(NO_SONORA)?;
@@ -2033,6 +2034,24 @@ fn repeat_mode(said: &str) -> &'static str {
         s if on_off(s) == Some("off") => "off",
         _ => "all",
     }
+}
+
+/// Where a part of the song that plays begins, by its words: its next chorus, the one last sung, its solo.
+async fn part_of_song(part: &str) -> Result<crate::sonora::Seek, String> {
+    let now = now_playing().await.ok_or("Nothing is playing right now, Sir.")?;
+    let here = now.position.unwrap_or_default() + now.position_at.map_or(0.0, |at| at.elapsed().as_secs_f32());
+    let song = crate::lyric_source::Song { title: now.title, artist: now.artist, length: now.length };
+    let lyrics = match crate::lyric_source::from_sonora(&song).or_else(|| crate::lyric_source::kept(&song)) {
+        Some(lyrics) => Some(lyrics),
+        None => crate::lyric_source::find(&song, |_| ()).await,
+    };
+    let (choruses, solo) = crate::party_shows::places(&lyrics.ok_or("I don't know this song's words, Sir, so I can't tell where that begins.")?);
+    let at = match part {
+        "chorus" => choruses.iter().find(|at| **at > here + 3.0).or(choruses.first()).copied(),
+        "last_chorus" => choruses.iter().rev().find(|at| **at < here - 3.0).or(choruses.first()).copied(),
+        _ => solo,
+    };
+    at.map(|at| crate::sonora::Seek::To((at - 1.0).max(0.0) as u64)).ok_or_else(|| format!("I find no {} in this song, Sir.", if part == "solo" { "solo" } else { "chorus" }))
 }
 
 /// A place in the track: seconds (90, "90", "1:30"), a step ("+30", "-10") or a share ("50%").

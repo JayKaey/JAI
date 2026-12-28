@@ -585,6 +585,19 @@ fn arrange(places: &[Stands]) {
     glide(places.iter().filter(|to| !to.fullscreen && (!to.minimised || left(to))).map(|Stands { id, rect: [l, t, r, b], maximised, .. }| serde_json::json!({ "id": id, "x": l, "y": t, "w": r - l, "h": b - t, "max": maximised })).collect());
 }
 
+/// Moves a window a little or gives it another size, as `how` says; it stays on its monitor.
+pub fn reshape(id: Handle, how: crate::winctl::WindowAction) -> Result<(), String> {
+    let monitors = crate::monitors::list();
+    let stands = standing().into_iter().find(|window| window.id == id).ok_or("I can't see where that window stands, Sir.")?;
+    let on = stands.on(&monitors).and_then(|n| monitors.iter().find(|monitor| monitor.index == n)).ok_or("That window stands on none of your monitors, Sir.")?;
+    let [l, t, r, b] = crate::window_shape::reshaped(stands.rect, on.work, how);
+    #[cfg(windows)]
+    put(id, stands.rect, [l, t, r, b]);
+    #[cfg(not(windows))]
+    glide(vec![serde_json::json!({ "id": id, "x": l, "y": t, "w": r - l, "h": b - t, "max": false })]);
+    Ok(())
+}
+
 /// Has one window glide to the place Sir chose for it (`room_that`).
 pub fn put(who: Handle, rect: [i32; 4], to: [i32; 4]) {
     send(&[(Window { who: Who::Other(who), rect, maximised: false, minimised: false, fullscreen: false, active: false }, Some(to))]);

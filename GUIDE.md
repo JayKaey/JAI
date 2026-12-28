@@ -75,7 +75,11 @@ entry of your own under Windows' Run key, so Task Manager's Startup page shows i
 ## How he understands you
 
 Most orders never reach the language model: his own rules read them in a few milliseconds, in
-English, in German and as they are misheard. An order no rule reads is first taken by its meaning.
+English, in German and as they are misheard. What is said of an alarm, a list, an appointment, the
+time, the weather, a song, the volume or a light may have more words round it than any rule: "could
+you let me know if there are any meetings on my schedule for Friday", "trag am 3. März um 15 Uhr ein
+Treffen mit Max ein". It counts when he has understood every single word; with one he does not know
+the sentence goes on as it is. An order no rule reads is then taken by its meaning.
 A small model of sentences inside him turns what you said into a point, in five milliseconds on one
 core, and looks which of the 7,000 wordings he knows of his 880 orders lie near it, and how near 800
 sentences of plain talk do. The one order that is clearly nearest is carried out as if you
@@ -535,6 +539,10 @@ More of your windows by word (your programs' windows, not his own):
 | Say | What happens |
 |---|---|
 | "Swap my monitors", "swap monitors one and three" | Everything on the one goes to the other, and back. With three monitors he asks which two. |
+| "Move this window a bit to the left", "nudge Discord up a bit" | It glides a little that way and stays on its monitor. |
+| "Make this window half as big", "make Discord twice as big", "make the browser wider" (narrower, taller, flatter) | It takes that size about its middle. |
+| "Keep Discord on top", "stop keeping Discord on top" | It stays above your other windows until you say so. A game in true fullscreen still covers it. |
+| "Put Discord in the background" | It is minimised. |
 | "Move everything to the left monitor", "bring everything over here" | Every window that is up goes there; minimised and full-screen ones stay as they are. |
 | "Swap Discord and the browser" | Each takes the other's place and size. |
 | "Put Discord next to the browser", "split the screen between Discord and Firefox" | The two share the monitor the browser is on (or the first one you name), half and half. One on another monitor is fetched. |
@@ -587,6 +595,14 @@ as a setting, too. Your microphone is not on it.
 
 **“Play the last clip”**, **“where are my clips?”** and **“delete the last clip”** do for clips what they do
 for recordings, and “is instant replay on?” tells you.
+
+**“Make the clip small enough for Discord”** writes the last clip once more with less than ten megabytes
+and puts it on your clipboard, to be pasted into the chat; **“clip that for Discord”** does both at once.
+He keeps the picture as large as the megabytes carry: a minute at 1280×720, ten seconds at 1920×1080 with
+60 pictures a second. “For WhatsApp” is 16 megabytes, and “shrink the clip to 25 megabytes” is what you
+say. **“Cut the clip to the last ten seconds”** keeps only those, and “copy the last clip” copies it as it
+is. All of it goes for screen recordings, too: “make the recording small enough for Discord”. The clip
+itself stays, and he sends nothing to anybody. (It needs ffmpeg.)
 
 - It is off until you want it. When you ask for a clip while it is off, he asks whether to keep your
   screen from now on.
@@ -908,7 +924,9 @@ click with shuffle on does; where the playlist does not start as itself, the son
 and he says so).
 "What's in the queue?" reads what comes next; "play Highway to Hell next" puts it right after the
 song playing, "add Thunderstruck to the queue" at the end. "Turn on shuffle", "repeat this song"
-("repeat the playlist", "repeat off"), "skip ahead 30 seconds", "go back 10 seconds", "jump to
+("repeat the playlist", "repeat off"), "jump to the chorus", "play the chorus again", "skip to the
+guitar solo" (he knows them by the song's words, so a song without timed words has none; the solo is
+its longest stretch without singing), "go to the middle of the song", "skip ahead 30 seconds", "go back 10 seconds", "jump to
 1:30" (or "to one minute thirty"), "restart the song", "like this song" and "unlike it" are Sonora's own switches. Sonora
 lets nobody clear its queue or change a playlist from outside: "clear the queue" and "add this
 song to my playlist Gym" say so. When Sonora is not running he starts it and waits for it; a test
@@ -1682,7 +1700,9 @@ The desk reads estimates only. It never runs G-code or sends a print.
 **The printer on your network** (`printer_link.rs`). "How's the print going?", "how long until the
 print is done?", "what layer is it on?" and "how hot is the nozzle?" ("wie weit ist der Druck?") ask
 the printer itself. "Pause the print" and "resume the print" do so at once, "stop the print" asks
-first. "Tell me when the print is done" looks every half minute, and also tells you when it stands
+first. "Tell me when my graphics card is over 80 degrees" ("warn me if the processor gets hotter than
+90 degrees", "… when my memory is 90 percent full", "… when the GPU cools down to 50 degrees") tells
+you once, the moment it is so. "Tell me when the print is done" looks every half minute, and also tells you when it stands
 still halfway, out of filament say; "when the print is done, turn off the desk lamp" waits for it
 with an order. He never starts a print.
 
@@ -3110,6 +3130,8 @@ front of it, for ten minutes after the last one. One game is kept, across a rest
   Marble, Icy Sea, Newspaper and more) and J.A.I.'s black glass, or any two colours. There are eight
   sets of pieces, and switches for the squares' names, a piece's ways and the last move. By voice:
   "make the chess board blue", "use wooden chess pieces", "turn the board around".
+- **Your record.** Every finished game against one of the opponents is counted from now on: "what's my
+  chess record?", "how many chess games have I won against you?", "who won our last game?".
 - **In depth.** IN DEPTH in LOOK, or "make the chess board 3D" ("mach das Schachbrett 3D"), puts a wooden
   board with turned men before you, seen from your side: the one "Rook B1" is played on
   (`concert_chess.rs`, `Deep`). You take a man where you see him, by his head as well, and he stays in the
@@ -3275,7 +3297,10 @@ take the language model a few seconds.
   same hour in summer and winter; it goes as a whole when he deletes it. "Push my meeting back
   by an hour" and "cancel my meeting with Lisa and reschedule it for Thursday" move one. Before he
   deletes one he names it with its day and hour; when several could be meant he names them and asks
-  which, and he never empties a whole calendar.
+  which. "Clear my calendar for Friday" and "cancel all my meetings tomorrow" are all of them: he
+  says how many, names them and waits for your yes; "undo that" brings every one back. What repeats
+  stays, and he never empties a whole calendar: without a day he asks for which. "Create an event
+  called summer party" asks when.
 - **Your day, told.** "What's my schedule tomorrow", "am I free at four", "am I busy this weekend",
   "what do I have between one and three pm", "when is my next meeting", "when is my dentist
   appointment": from your calendar and the timetable together, in one sentence.

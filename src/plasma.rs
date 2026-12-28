@@ -21,6 +21,7 @@ pub mod state {
     pub const MINIMIZED: u32 = 0x2;
     pub const MAXIMIZED: u32 = 0x4;
     pub const FULLSCREEN: u32 = 0x8;
+    pub const KEEP_ABOVE: u32 = 0x10;
     pub const KEEP_BELOW: u32 = 0x20;
     pub const SKIP_TASKBAR: u32 = 0x1000;
     pub const MOVABLE: u32 = 0x8000;

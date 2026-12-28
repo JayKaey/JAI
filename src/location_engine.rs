@@ -1048,17 +1048,20 @@ fn weekend(today: NaiveDate) -> Vec<NaiveDate> {
 fn at_an_hour(text: &str) -> Option<Value> {
     use crate::later::When;
     let clause = crate::later::clause(text).filter(|clause| !matches!(clause.when, When::In(_)))?;
-    let mut args = plain_question(&clause.rest).filter(|args| args["day"].is_null() && args["part"].is_null())?;
+    // ("Will it rain tomorrow in Köln at 3 pm": the day may stand apart from its hour.)
+    let mut args = plain_question(&clause.rest).filter(|args| args["part"].is_null() && (args["day"].is_null() || matches!(clause.when, When::At { .. })))?;
     let (now, mut due) = (Local::now(), clause.when.due(Local::now())?);
     // (At "three" nobody means the night.)
     if matches!(clause.when, When::At { either: true, .. }) && due.hour() < 6 {
         due += ChronoDuration::hours(12);
     }
-    args["day"] = json!(match (due.date_naive() - now.date_naive()).num_days() {
-        0 => "today".to_string(),
-        1 => "tomorrow".into(),
-        _ => due.date_naive().to_string(),
-    });
+    if args["day"].is_null() {
+        args["day"] = json!(match (due.date_naive() - now.date_naive()).num_days() {
+            0 => "today".to_string(),
+            1 => "tomorrow".into(),
+            _ => due.date_naive().to_string(),
+        });
+    }
     args["part"] = json!(due.hour().to_string());
     args.as_object_mut()?.remove("tense");
     Some(args)

@@ -127,7 +127,25 @@ static LACKS: LazyLock<Vec<(Regex, &str, &[&str], &str)>> = LazyLock::new(|| {
             "create_or_update_widget",
         ),
         (
-            re(r"^(?:clear|empty|wipe|erase|reset|delete|clean\s+up)\s+(?:(?:out\s+)?(?:my|the)\s+)?(?:whole\s+|entire\s+)?(?:calendar|schedule|agenda)(?:\s+(?:clean|empty|completely|entirely|(?:for|of)\s+(?:this|the|next)\s+(?:whole\s+)?(?:month|year)))*$|^(?:cancel|delete|remove|erase|clear|wipe|call\s+off|get\s+rid\s+of)\s+(?:(?:all|an?|my|the|one|of|some)\s+)*(?:(?:appointments?|events?|meetings?|calendar\s+(?:entry|entries|events?|items?|appointments?|meetings?))(?:\s+(?:from|off|on|in|of)\s+(?:(?:my|the)\s+)?(?:calendar|schedule|agenda))?|(?:everything|something|an\s+entry|entry|entries|data)\s+(?:from|off|on|in|of)\s+(?:(?:my|the)\s+)?(?:calendar|schedule|agenda))$|^(?:lösche|leere|lösch)\s+(?:meinen|den|einen|mein)\s+(?:kalender|termin)$"),
+            re(r"^(?:add|create|make|set|new|put|schedule|plan)\s+(?:an?\s+|the\s+)?(?:new\s+)?(?:calendar\s+)?(?:event|appointment|entry|meeting)(?:\s+(?:to|in|on|for)\s+(?:my|the)\s+(?:calendar|schedule|agenda))?$|^(?:erstell|erstelle|mach|mache|leg|lege|trag|trage)\s+(?:mir\s+)?(?:einen|ein|den)\s+(?:neuen\s+|neues\s+)?(?:termin|ereignis|treffen)(?:\s+(?:an|ein))?$"),
+            "What is it, and when, Sir?",
+            &["create an event called {}"],
+            "create_calendar_event",
+        ),
+        (
+            re(r"^(?:add|create|make|set\s+up|put|schedule|plan)\s+(?:an?\s+|the\s+)?(?:new\s+)?(?:event|appointment)\s+(?:called|named)\s+(?P<a>.+)$|^(?:add|put)\s+(?P<b>.+)\s+(?:to|on|in)\s+(?:my|the)\s+(?:calendar|schedule|agenda)$"),
+            "When, Sir?",
+            &["create an event called <> {}", "create an event called <> on {}", "create an event called <> at {}"],
+            "create_calendar_event",
+        ),
+        (
+            re(r"^(?:clear|empty|wipe|erase|reset|delete|cancel|clean\s+up)\s+(?:everything\s+(?:on|in|from)\s+|(?:out\s+)?)?(?:my\s+|the\s+)?(?:whole\s+|entire\s+)?(?:calendar|schedule|agenda)(?:\s+(?:clean|empty|completely|entirely))?$|^(?:clear|cancel|delete|remove)\s+(?:all\s+)?(?:of\s+)?my\s+(?:appointments|meetings|events)$"),
+            "For which day, Sir?",
+            &["clear my calendar for {}", "delete the {} appointment", "delete {}"],
+            "modify_or_delete_calendar_event",
+        ),
+        (
+            re(r"^(?:cancel|delete|remove|erase|clear|wipe|call\s+off|get\s+rid\s+of)\s+(?:(?:an?|my|the|one|of|some)\s+)*(?:(?:appointments?|events?|meetings?|calendar\s+(?:entry|entries|events?|items?|appointments?|meetings?))(?:\s+(?:from|off|on|in|of)\s+(?:(?:my|the)\s+)?(?:calendar|schedule|agenda))?|(?:something|an\s+entry|entry|entries)\s+(?:from|off|on|in|of)\s+(?:(?:my|the)\s+)?(?:calendar|schedule|agenda))$|^(?:lösche|lösch)\s+(?:meinen|den|einen)\s+termin$"),
             "Which appointment, Sir?",
             &["delete the {} appointment", "delete {}"],
             "modify_or_delete_calendar_event",
@@ -157,6 +175,10 @@ pub fn command(s: &str) -> Option<Value> {
     LACKS.iter().find_map(|(lacks, question, orders, tool)| {
         let c = lacks.captures(s)?;
         let named = ["a", "b", "c", "d", "day"].iter().find_map(|n| c.name(n)).map_or("", |m| m.as_str());
+        // ("Add it to my calendar": what "it" is, the conversation knows.)
+        if ["it", "that", "this", "them", "these", "those"].contains(&named) {
+            return None;
+        }
         // ("Remind me to call Max at five" says when.)
         if *tool == "reminders" && ![BEFORE_WHAT, OF_WHAT].contains(question) && (UNTIL.is_match(named) || crate::reminders::says_when(s)) || *tool == "send_whatsapp_message" && NOBODY.contains(&named) {
             return None;
@@ -305,9 +327,13 @@ mod tests {
             ("And remind me an hour before", "the dentist appointment", "remind me an hour before the dentist appointment"),
             ("remind me the day before it", "my exam", "remind me the day before my exam"),
             ("Don't let me forget the milk", "at six", "dont let me forget the milk at six"),
-            ("Clear my calendar", "the dentist", "delete the dentist appointment"),
+            ("Clear my calendar", "Friday", "clear my calendar for Friday"),
+            ("Cancel the meeting", "the dentist", "delete the dentist appointment"),
+            ("Delete the event from my calendar", "the dentist", "delete the dentist appointment"),
             ("Cancel everything on my calendar", "the dentist", "delete the dentist appointment"),
-            ("Wipe my calendar clean", "the dentist", "delete the dentist appointment"),
+            ("Wipe my calendar clean", "tomorrow", "clear my calendar for tomorrow"),
+            ("Add an appointment", "the dentist on Friday at three", "create an event called the dentist on Friday at three"),
+            ("Create an event called Summer party", "on Saturday at six", "create an event called summer party on Saturday at six"),
             ("Move my meeting to nine tomorrow", "the dentist", "move the dentist appointment to nine tomorrow"),
             ("Make a new alarm", "seven", "wake me up at seven"),
             ("I need to make a list", "Packing", "make a list called Packing"),

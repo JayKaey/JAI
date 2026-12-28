@@ -138,6 +138,13 @@ impl SystemTelemetry {
     }
 }
 
+/// The newest reading, for what has no monitor of its own at hand (`watch_and_tell`).
+static NEWEST: std::sync::OnceLock<Arc<RwLock<SystemTelemetry>>> = std::sync::OnceLock::new();
+
+pub fn newest() -> SystemTelemetry {
+    NEWEST.get().and_then(|latest| Some(latest.read().ok()?.clone())).unwrap_or_default()
+}
+
 #[derive(Clone)]
 pub struct SystemMonitor {
     latest: Arc<RwLock<SystemTelemetry>>,
@@ -150,6 +157,7 @@ impl SystemMonitor {
         let (tx, rx) = watch::channel(SystemTelemetry::default());
         let latest = Arc::new(RwLock::new(SystemTelemetry::default()));
         let latest_thread = Arc::clone(&latest);
+        let _ = NEWEST.set(Arc::clone(&latest));
 
         let spawned = std::thread::Builder::new()
             .name("jai-telemetry".into())

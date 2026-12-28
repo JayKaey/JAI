@@ -232,7 +232,7 @@ fn folder() -> PathBuf {
 }
 
 /// The latest finished recording.
-fn newest() -> Option<PathBuf> {
+pub(crate) fn newest() -> Option<PathBuf> {
     let running = now().as_ref().map(|on| on.file.clone());
     let files = std::fs::read_dir(folder()).ok()?.flatten().map(|entry| entry.path());
     files.filter(|file| file.extension().is_some_and(|kind| kind == "mp4") && running.as_ref() != Some(file)).max_by_key(|file| file.metadata().and_then(|about| about.modified()).ok())

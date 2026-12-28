@@ -333,15 +333,25 @@ pub fn route_text(text: &str) -> Option<Route> {
         return verbatim(tool, args);
     }
 
+    // ("Move this window a bit to the left", "keep Discord on top".)
+    if let Some(args) = crate::window_shape::asked(&crate::intents::normalize_phrase(text)) {
+        return verbatim("window_management", args);
+    }
+
     // ---- Instant Replay ----
-    if let Some(args) = crate::instant_replay::asked(lead.trim_end_matches(['.', '!', '?'])) {
+    let bare = lead.trim_end_matches(['.', '!', '?']);
+    if let Some(args) = crate::instant_replay::asked(bare).or_else(|| crate::film_share::asked(bare)) {
         return verbatim("save_instant_replay", args);
     }
     if !lead.starts_with("set ") && has(&lower, &["clip that", "clip this", "clip it", "clipped it", "clipped that", "save that clip", "save the clip", "instant replay", "save a replay", "save the replay", "save the last", "clip the last", "clip das", "speicher das als clip", "nimm das auf"]) {
         let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
         let span = crate::listening_lock::span_in(&words).map(|(span, _)| span.as_secs());
         let seconds = span.or_else(|| has(&lower, &["last minute", "letzte minute"]).then_some(60));
-        return verbatim("save_instant_replay", json!({ "seconds": seconds }));
+        let mut args = json!({ "seconds": seconds });
+        if let Some(limit) = crate::film_share::limit_said(&lower) {
+            args["limit_mb"] = json!(limit);
+        }
+        return verbatim("save_instant_replay", args);
     }
 
     // ---- Exam Coach ("quiz me on the 7 times table" is his own drill: `drill`, "on my music"

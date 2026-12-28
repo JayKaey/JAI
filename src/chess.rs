@@ -552,10 +552,69 @@ fn keep() {
         view(|g| {
             let moves: Vec<String> = g.moves.iter().map(|m| square_name(m.from) + &square_name(m.to) + m.becomes.map_or("", |k| ["", "n", "b", "r", "q", ""][k as usize])).collect();
             let clock = g.clock.as_ref().map(|clock| [u64::from(clock.minutes), u64::from(clock.adds), g.left(false).map_or(0, |left| left.as_millis() as u64), g.left(true).map_or(0, |left| left.as_millis() as u64)]);
+            remember(g);
             g.his_own().then(|| json!({ "moves": moves.join(" "), "white": g.white, "who": g.who.map(|who| who.name), "ended": g.ended, "won": g.won, "clock": clock }))
         })?
     });
     changed();
+}
+
+/// The games that ended, by their moves: a game written down twice counts once.
+const RESULTS: &str = "chess_result";
+
+/// A game against one of the opponents that has just ended goes into the record.
+fn remember(g: &Game) {
+    use std::hash::{Hash, Hasher};
+    let Some(who) = g.who.filter(|_| g.ended.is_some() && g.his_own() && g.moves.len() > 1) else { return };
+    let mut game = std::hash::DefaultHasher::new();
+    (who.name, g.white, &g.written).hash(&mut game);
+    let how = g.won.map_or("drawn", |white| if white == g.white { "won" } else { "lost" });
+    let _ = crate::kit::put(RESULTS, &format!("{:016x}", game.finish()), &json!({ "who": who.name, "elo": who.elo, "how": how, "at": chrono::Local::now().timestamp() }));
+}
+
+/// "What's my chess record?", "how many chess games have I won?", "who won our last game?": with whom, if he says so.
+fn record_asked(s: &str) -> Option<Value> {
+    static ASKED: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?:whats|what is|hows|show me|tell me) (?:my|our) (?P<c1>chess )?(?:record|score|results?|statistics|stats)(?P<c2> (?:in|at) chess)?(?: against (?P<a>.+))?",
+            r"|how (?:many (?P<c3>chess )?(?:games|matches)(?P<c4> of chess)? (?:have i|did i) (?:won|win|lost|lose|played|play)|often (?:have i|did i) (?:won|win|lost|lose|played|play))(?P<c5> (?:in|at) chess| chess)?(?: (?:against|to) (?P<b>.+))?",
+            r"|how often (?:have i|did i) beat(?:en)? (?P<c>.+)|(?P<last>who won (?:our|my|(?P<the>the)) last (?P<c6>chess )?(?:game|match)(?P<c7> of chess)?)",
+            r"|wie (?:viele|oft) (?:(?P<c8>schach)?(?:partien|spiele) )?(?P<c9>schach )?habe ich (?:schon )?(?:gegen (?P<d>.+?) )?(?P<c10>im schach )?(?:gewonnen|verloren|gespielt)|(?P<last2>wer hat (?:die|unsere|unser|das) letzte[ns]? (?P<c11>schach)?(?:partie|spiel) gewonnen))$"
+        ))
+    });
+    let c = ASKED.captures(s)?;
+    let known = |name: &str| OPPONENTS.iter().find(|who| who.name.eq_ignore_ascii_case(name.trim())).map(|who| who.name);
+    let who = match ["a", "b", "c", "d"].iter().find_map(|n| c.name(n)) {
+        Some(name) => Some(known(name.as_str()).or_else(|| matches!(name.as_str(), "you" | "dich").then_some("J.A.I."))?),
+        None => None,
+    };
+    let last = c.name("last").or(c.name("last2")).is_some();
+    let chess = (1..=11).any(|n| c.name(&format!("c{n}")).is_some());
+    // ("Who won the last game?" may be asked of a football match.)
+    (chess || who.is_some() || last && c.name("the").is_none()).then(|| json!({ "action": "record", "who": who }))
+}
+
+/// How his games ended, and the last of them.
+fn record(who: Option<&str>) -> String {
+    let games: Vec<Value> = crate::kit::list(RESULTS).into_iter().map(|(_, game, _)| game).collect();
+    told_record(games.iter().filter(|game| who.is_none_or(|who| game["who"] == who)).collect(), who)
+}
+
+fn told_record(mut games: Vec<&Value>, who: Option<&str>) -> String {
+    games.sort_by_key(|game| game["at"].as_i64());
+    let against = who.map_or(String::new(), |who| format!(" against {who}"));
+    let Some(last) = games.last() else { return format!("I have no finished game of yours{against} yet, Sir.") };
+    let of = |how: &str| games.iter().filter(|game| game["how"] == how).count();
+    let (won, lost, drawn) = (of("won"), of("lost"), of("drawn"));
+    let n = games.len();
+    let all = if n == 1 { format!("One game{against} so far, Sir") } else { format!("{won} of {n} games{against} won, Sir, {lost} lost and {drawn} drawn") };
+    let how = match last["how"].as_str() {
+        Some("won") => "you won",
+        Some("lost") => "you lost",
+        _ => "was a draw",
+    };
+    let name = if who.is_some() { String::new() } else { format!(", against {} with {} Elo,", last["who"].as_str().unwrap_or("someone"), last["elo"]) };
+    if n == 1 { format!("{all}: that{name} {how}.").replace(", you", " you") } else { format!("{all}. The last one{name} {how}.").replace(", you", " you") }
 }
 
 /// `who` thinks on a thread of its own: J.A.I. himself about a second and a half, the others only
@@ -1084,6 +1143,14 @@ fn looks(words: &[&str], open: bool) -> Option<Value> {
 /// at the board "knight to f3", "take my move back", "give me a hint". `s`: the fast path's
 /// normalised phrase.
 pub fn command(s: &str) -> Option<Value> {
+    if let Some(asked) = record_asked(s) {
+        return Some(asked);
+    }
+    // ("Make the board flat again": the only board that has a depth.)
+    static FLAT: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:make|turn|show(?: me)?|mache?|zeig(?: mir)?) (?:the|my|das|mein) (?:board|brett) (?:in |into )?(?P<deep>3 ?d|2 ?d|flat|flach)(?: again| wieder)?$"));
+    if let Some(c) = FLAT.captures(s) {
+        return Some(json!({ "action": "look", "deep": c["deep"].starts_with('3') }));
+    }
     const ASK: &[&str] = &[
         "play", "start", "begin", "open", "show", "continue", "resume", "new", "another", "game", "match", "round", "board", "of", "a", "an", "the", "our", "my", "let", "lets", "us", "we", "can", "could", "shall", "you", "me", "i", "id", "want", "like", "would", "to", "with", "against", "please", "now",
         "as", "on", "in", "at", "level", "mode", "white", "black", "easy", "normal", "hard", "again", "spiel", "spiele", "spielen", "wir", "ich", "will", "möchte", "eine", "ein", "einen", "partie", "runde", "neue", "neues", "noch", "gegen", "mit", "mich", "mir", "dich", "dir", "uns", "lass", "wollen", "ill", "be", "take", "wanna", "around", "about", "real", "quick", "quickly", "challenge", "nehme", "bin", "kurz",
@@ -1310,6 +1377,7 @@ fn order(args: &Value) -> Result<String, String> {
             }
         },
         "stands" => line(&stands().ok_or("We have no game running, Sir.")?),
+        "record" => line(&record(args["who"].as_str())),
         "opening" => {
             chess_review::open_book();
             line(&view(|g| chess_review::opening(&g.line)).flatten().map_or("None I know by name, Sir.".into(), |name| format!("{name}, Sir.")))

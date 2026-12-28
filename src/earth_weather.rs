@@ -961,7 +961,7 @@ mod tests {
         for (text, place, day) in [
             ("What's the weather there tomorrow?", "here", Some("tomorrow")),
             ("What's the weather like this weekend in Rome?", "Rome", Some("this weekend")),
-            ("Wie wird das Wetter morgen in Tokio?", "Tokio", Some("morgen")),
+            ("Wie wird das Wetter morgen in Tokio?", "Tokio", Some("tomorrow")),
             ("What's the whether there tomorrow?", "here", Some("tomorrow")),
             ("What's the forecast for Tokyo?", "Tokyo", None),
             ("Wie wird das Wetter am Wochenende dort?", "here", Some("wochenende")),

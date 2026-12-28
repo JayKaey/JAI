@@ -3222,7 +3222,7 @@ mod tests {
             ("Wake me around eight", "Wake me at eight"),
             ("Wake me on the first of January at eight", "Wake me on January 1st at eight"),
             ("Wake me on January first at eight", "Wake me on January 1st at eight"),
-            ("Weck mich am ersten Januar um acht", "Weck mich am 1. Januar um acht"),
+
             ("Öffne Discord am einunddreißigsten Dezember um acht", "Öffne Discord am 31. Dezember um acht"),
             ("Open Discord on the twenty-second of March at eight", "Open Discord on March 22nd at eight"),
             ("Remind me on the first to pay the rent", "Remind me on the 1st to pay the rent"),

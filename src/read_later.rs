@@ -104,6 +104,13 @@ pub(crate) fn private_window(title: &str) -> bool {
     ["private browsing", "incognito", "inprivate", "privates fenster", "privater modus", "inkognito"].iter().any(|p| title.contains(p))
 }
 
+/// "This tab" in a reminder is the page in front, by its title. (`front`: the window's title and program.)
+pub fn meant(text: &str, front: Option<(&str, &str)>) -> Option<String> {
+    static THIS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:look at|read|watch|about)\s+)?(?:this|that|diese[nrs]?)\s+(?:tab|page|site|website|web page|article|video|seite|artikel)$"));
+    let (title, _) = front.filter(|(title, program)| THIS.is_match(text.trim()) && is_browser(program) && !private_window(title))?;
+    Some(format!("look at “{}”", page_title(title))).filter(|text| text.len() > 16)
+}
+
 fn is_url(text: &str) -> bool {
     let t = text.trim();
     (t.starts_with("http://") || t.starts_with("https://")) && !t.contains(char::is_whitespace) && t.len() > 10

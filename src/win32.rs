@@ -1252,6 +1252,13 @@ pub enum Placement {
     Scale(f32),
 }
 
+/// Above every other window from now on, or no longer.
+pub fn keep_on_top(hwnd: isize, on: bool) -> Result<(), String> {
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE};
+    // SAFETY: a window handle that is gone makes the call fail, nothing else.
+    unsafe { SetWindowPos(HWND(hwnd), if on { HWND_TOPMOST } else { HWND_NOTOPMOST }, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) }.map_err(|e| e.to_string())
+}
+
 pub fn place(hwnd: isize, placement: Placement) -> Result<(), String> {
     let h = HWND(hwnd);
     let (work, visible, borders) = frame_geometry(h)?;

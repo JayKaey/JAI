@@ -592,7 +592,7 @@ fn voice_call(text: &str) -> Option<(&'static str, Value)> {
     let earth = |action: &str| json!({ "view": "earth", "action": action });
 
     // ---- the heads-ups ("warn me before it rains", "tell me when the ISS flies over").
-    let rainy = has(&["rain", "regen", "regnet", "regnen", "shower", "schauer", "niesel", "drizzle"]);
+    let rainy = crate::weather_history::says_rain(&s) || has(&["regen", "regnet", "regnen", "shower", "schauer", "niesel", "drizzle"]);
     let alert_words = has(&["warn me", "tell me before", "let me know before", "alert me", "heads-up", "heads up", "notify me", "warne mich", "bescheid bevor", "benachrichtige", "rain alert", "rain warning", "regenwarnung", "regen-warnung", "iss alert", "pass alert", "tell me when the iss", "tell me when the space station", "let me know when the iss", "sag mir wenn die iss", "sag mir bescheid wenn die iss"]);
     let off = word(&["stop", "off", "disable", "aus", "deactivate", "no", "keine", "nicht"]) || has(&["dont", "do not", "no more", "turn off", "switch off", "nicht mehr", "keine mehr"]);
     // "Turn off the weather warnings", "warn me about severe weather" (a question about them is not a switch).
@@ -774,7 +774,7 @@ fn voice_call(text: &str) -> Option<(&'static str, Value)> {
 fn weather_for_date(s: &str) -> Option<(&'static str, Value)> {
     use crate::weather_history as wh;
     let has = |words: &[&str]| words.iter().any(|w| s.contains(w));
-    if !has(&["weather", "wetter", "temperature", "temperatur", "how cold", "how warm", "how hot", "wie kalt", "wie warm", "wie heiß", "wie heiss", "rain", "regen", "regnete", "geregnet", "snow", "schnee", "geschneit", "sunny", "sonnig", "windy", "windig", "frost", "degrees", "grad"]) {
+    if !wh::says_rain(s) && !has(&["weather", "wetter", "temperature", "temperatur", "how cold", "how warm", "how hot", "wie kalt", "wie warm", "wie heiß", "wie heiss", "regen", "regnete", "geregnet", "snow", "schnee", "geschneit", "sunny", "sonnig", "windy", "windig", "frost", "degrees", "grad"]) {
         return None;
     }
     if has(&["cpu", "gpu", "pc ", "computer", "rechner", "processor", "prozessor", "graphics card", "grafikkarte", "room", "zimmer", "server", "laptop", "fridge", "kühlschrank", "oven", "ofen"]) {
@@ -813,7 +813,7 @@ fn weather_for_date(s: &str) -> Option<(&'static str, Value)> {
     if let Some(place) = place {
         args["place"] = json!(place);
     }
-    if let Some(focus) = wh::focus_of(s).filter(|_| !has(&["weather", "wetter"]) || has(&["how cold", "how warm", "wie kalt", "wie warm", "rain", "regen"])) {
+    if let Some(focus) = wh::focus_of(s).filter(|_| !has(&["weather", "wetter"]) || wh::says_rain(s) || has(&["how cold", "how warm", "wie kalt", "wie warm", "regen"])) {
         args["focus"] = json!(focus);
     }
     Some(("get_weather_for_date", args))

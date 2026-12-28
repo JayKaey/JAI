@@ -1,0 +1,701 @@
+//! The same for English (`german`): an everyday question or order said in more words than his rules have for it, or in
+//! others, in the wording they read ("could you let me know if there's anything on my schedule for Friday" is "what's
+//! on my calendar friday"). Every word of it must be understood here too. It counts only where nothing else has read
+//! the sentence.
+
+use crate::german::Said;
+use crate::listening_lock::number_word;
+use std::collections::HashSet;
+use std::sync::LazyLock;
+
+/// Words that may stand anywhere and say nothing. (No "not", "if", "until", "every", "last": they say much.)
+const IDLE: &str = "a|an|the|my|our|your|me|us|i|we|you|it|its|is|are|am|be|do|does|to|of|for|on|in|at|that|this|thats|there|theres|so|just|right|now|currently|please|kindly|can|could|would|will|want|need|wanna|gonna|got|have|has|ive|im|id|ill|youre|here|really|actually|maybe|perhaps|sir|jai|jay|hey|ok|okay|hi|hello|well|moment|quickly|quick|some|with|let|lets|thanks|thank|as|and|then|also|go|ahead|hows|whats|should|shall|must|may|might|were";
+/// Words no name has in it: with them it is a sentence of its own.
+const NO_NAME: &str = "if|when|because|until|before|after|not|dont|no|i|me|you|it|he|she|they|them|him|her|what|which|who|how|why|where|that|this|these|those|all|every|everything|any|anything|something|then|so|will|would|should|can|could|please|time|again|last|next|first|other|same|is|are|was|were|be|have|has|had|do|does|did|want|need|like|about|between|per|too|also|only|except|instead|than|or|but|while|since|percent|minutes|hours|item|items|one|ones|things|thing|stuff|everyone|someone|us|we|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|thirtieth";
+const ARTICLES: &str = "the|my|a|an|our|some";
+const ASKS: &str = "what|whats|which|when|how|hows|any|anything|something|do i have|do we have|have i|have we|are there|is there|there any|show*|tell|list|check|read|see|look at|look up|know|give|view|display|find|say|pull up|bring up|remind|let me know|whether|open|name|names|get|announce";
+const TAKES_OUT: &str = "delete*|remove*|removing|cancel*|erase|clear|clean|wipe|drop|dismiss|scrap|scratch|strike|take|rid|get rid|call off|empty|disregard|eliminate|cross|cut";
+const MAKES: &str = "add|create|make|set|set up|put|book|arrange|plan|mark|block out|block|enter|insert|save|schedule|write|note|include|pencil|new|start|generate|begin|place|throw|stick|append|build";
+const DAYS: &str = "today|todays|tonight|tonights|tomorrow morning|tomorrow afternoon|tomorrow evening|tomorrow night|tomorrow|tomorrows|the day after tomorrow|day after tomorrow|this morning|this afternoon|this evening|this week|this weeks|this weekend|this month|this year|next week|next weeks|next weekend|next month|the weekend|weekend|the week|the month|the rest of the week|rest of the week|the rest of the day|rest of the day|the rest of the month|rest of the month";
+const WEEK: &str = "monday|tuesday|wednesday|thursday|friday|saturday|sunday|mondays|tuesdays|wednesdays|thursdays|fridays|saturdays|sundays";
+const MONTHS: &str = "january|february|march|april|may|june|july|august|september|october|november|december";
+const COLOURS: &str = "red|blue|green|yellow|orange|purple|pink|white|warm white|turquoise|gold|violet";
+const ROOMS: &str = "living room|bedroom|bed room|kitchen|bathroom|hallway|hall|dining room|office|basement|garage|garden|balcony|porch|attic|den|study";
+
+/// What was said there, as it was said.
+fn words(s: &mut Said, any: &str) -> Option<String> {
+    let at = s.find(any)?;
+    s.used[at.clone()].fill(true);
+    Some(s.w[at].join(" "))
+}
+
+/// "On Friday evening", "next Monday", "the 24th", "March 3rd": the day as it was said.
+fn day(s: &mut Said) -> Option<String> {
+    let nth = |word: &str| ["st", "nd", "rd", "th"].iter().find_map(|end| word.strip_suffix(end)).is_some_and(|n| n.parse::<u32>().is_ok_and(|n| (1..32).contains(&n)));
+    if let Some(at) = s.find(MONTHS) {
+        // ("The 3rd of March", "March 3rd", "March the 3rd"; "may" alone is no month.)
+        let i = at.start;
+        let is = |k: usize| s.w.get(k).is_some_and(|word| nth(word) || word.parse::<u32>().is_ok_and(|n| (1..32).contains(&n)));
+        let from = if i > 1 && s.w[i - 1] == "of" && is(i - 2) { i - 2 } else if i > 0 && is(i - 1) { i - 1 } else { i };
+        let to = if from == i && is(i + 1) { i + 2 } else if from == i && s.w.get(i + 1) == Some(&"the") && is(i + 2) { i + 3 } else { i + 1 };
+        if from == i && to == i + 1 {
+            return None;
+        }
+        s.used[from..to].fill(true);
+        return Some(format!("on {}", s.w[from..to].join(" ")));
+    }
+    if let Some(at) = s.find(WEEK) {
+        let i = at.start;
+        let next = i > 0 && matches!(s.w[i - 1], "next" | "this" | "coming");
+        let part = s.w.get(i + 1).is_some_and(|word| matches!(*word, "morning" | "afternoon" | "evening" | "night"));
+        let to = i + 1 + usize::from(part);
+        s.used[i - usize::from(next)..to].fill(true);
+        let name = s.w[i].trim_end_matches('s');
+        return Some(format!("{} {name}{}", if next && s.w[i - 1] == "next" { "next" } else { "on" }, if part { format!(" {}", s.w[i + 1]) } else { String::new() }));
+    }
+    if let Some(i) = (0..s.w.len()).find(|i| !s.used[*i] && nth(s.w[*i])) {
+        s.used[i] = true;
+        return Some(format!("on the {}", s.w[i]));
+    }
+    let said = words(s, DAYS)?;
+    Some(match said.as_str() {
+        "todays" => "today".into(),
+        "tonights" => "tonight".into(),
+        "tomorrows" => "tomorrow".into(),
+        "this weeks" | "the week" | "the rest of the week" | "rest of the week" => "this week".into(),
+        "the rest of the day" | "rest of the day" => "today".into(),
+        "next weeks" => "next week".into(),
+        "the weekend" | "weekend" => "this weekend".into(),
+        "the month" | "the rest of the month" | "rest of the month" => "this month".into(),
+        "day after tomorrow" => "the day after tomorrow".into(),
+        _ => said,
+    })
+}
+
+/// "At 7 pm", "at half past six", "by 10:30": the time as it was said, with the word before it.
+fn time(s: &mut Said) -> Option<String> {
+    let free = |i: usize| s.w.get(i).filter(|_| !s.used[i]).copied();
+    let half = |word: Option<&str>| matches!(word, Some("am" | "pm" | "oclock"));
+    let (at, to) = (0..s.w.len()).find_map(|i| {
+        let word = free(i)?;
+        if matches!(word, "noon" | "midnight") {
+            return Some((i, i + 1));
+        }
+        if matches!(word, "half" | "quarter") && matches!(free(i + 1), Some("past" | "to")) && number_word(free(i + 2)?).is_some() {
+            return Some((i, i + 3 + usize::from(half(free(i + 3)))));
+        }
+        let clock = word.split_once([':', '.']).is_some_and(|(h, m)| m.len() == 2 && h.parse::<u32>().is_ok_and(|h| h < 24) && m.parse::<u32>().is_ok_and(|m| m < 60));
+        let hour = clock || number_word(word).is_some_and(|n| n < 25);
+        let minutes = !clock && free(i + 1).is_some_and(|m| m.len() == 2 && m.parse::<u32>().is_ok_and(|m| m < 60));
+        let end = i + 1 + usize::from(minutes);
+        let o_clock = free(end) == Some("o") && free(end + 1) == Some("clock");
+        let marked = half(free(end)) || o_clock || i > 0 && matches!(s.w[i - 1], "at" | "by" | "around") && !matches!(free(end), Some("percent" | "minutes" | "hours" | "minute" | "hour" | "days" | "times"));
+        (hour && marked).then(|| (i, end + if o_clock { 2 } else { usize::from(half(free(end))) }))
+    })?;
+    s.used[at..to].fill(true);
+    let said = s.w[at..to].join(" ").replace("o clock", "o'clock");
+    // ("7 30 pm" is written without its colon.)
+    let said = match said.split(' ').collect::<Vec<_>>()[..] {
+        [h, m, ref rest @ ..] if m.len() == 2 && m.parse::<u32>().is_ok() && h.parse::<u32>().is_ok() => format!("{h}:{m}{}", rest.iter().map(|word| format!(" {word}")).collect::<String>()),
+        _ => said,
+    };
+    Some(said)
+}
+
+/// What is to be put somewhere or taken away: it does not stand behind a "from" itself.
+fn thing(s: &mut Said) -> Option<String> {
+    let mut before = s.open()?.start;
+    while before > 0 && ARTICLES.split('|').any(|article| article == s.w[before - 1]) {
+        before -= 1;
+    }
+    (before == 0 || !matches!(s.w[before - 1], "from" | "off" | "on" | "in" | "for" | "to")).then(|| s.name("")).flatten()
+}
+
+/// A place on the map ("in my area" is none).
+fn place(s: &mut Said) -> Option<String> {
+    const NONE: &str = "area|city|town|place|world|zone|zones|country|state|region|neighborhood|neighbourhood|morning|evening|afternoon|night|week|month|year|day|days|weather|forecast|hour|hours|degrees|celsius|fahrenheit|house|home|work|school|room|location|car|outside|inside|north|south|east|west|capital|general|total|order|time|times|party|meeting|game|match|calendar|schedule|list|song|music|future";
+    let name = s.name("in|for|at|of|around|near")?;
+    (name.split(' ').count() < 4 && name.split(' ').all(|word| word.len() < 25 && !NONE.split('|').any(|no| no == word))).then_some(name)
+}
+
+/// "Let me know if there is a meeting" asks whether there is.
+const WHETHER: &str = "know if|see if|check if|tell me if|whether|if there is|if there are|if there|if i have|if i";
+
+/// A sentence that asks, or bids him tell: not one that only states ("I have a meeting tomorrow").
+fn asks(s: &Said) -> bool {
+    s.has(ASKS) || matches!(s.w[0], "is" | "are" | "do" | "does" | "will" | "should" | "can" | "shall" | "am" | "did" | "going")
+}
+
+fn then(before: &str, said: Option<String>) -> String {
+    said.map_or(String::new(), |said| format!("{before}{said}"))
+}
+
+fn alarm(s: &mut Said) -> Option<String> {
+    const ALARM: &str = "alarm|alarms|alarm clock|alarm clocks|wake up call|wakeup call|wake up alarm|wake up alert|wake up calls";
+    if !s.has(ALARM) {
+        // ("Alert me at 10 am", "I need to be up by six".)
+        let up = s.take("get up|be up|wake up|be awake|waking up|be woken up|be woken|get me up|wake me up|wake me|wake|alert me|buzz me|rouse me|ring me|up");
+        let (day, time) = (day(s), time(s)?);
+        return (up && s.done()).then(|| format!("set an alarm for {time}{}", then(" ", day)));
+    }
+    let next = s.take("next|upcoming");
+    s.take(ALARM);
+    let (day, time) = (day(s), time(s));
+    let asked = (asks(s) || next || s.w[0].starts_with("alarm")) && !matches!(s.w[0], "set" | "add" | "create" | "make" | "put");
+    if time.is_some() || !asked {
+        let asked = asked && !s.w[0].starts_with("alarm");
+        let made = s.take(MAKES) | s.take("activate|enable|turn on") || s.has("need|want");
+        return match time {
+            Some(time) if (made || !asked) && s.done() => Some(format!("set an alarm for {time}{}", then(" ", day))),
+            None if made && s.done() => Some(format!("set an alarm{}", then(" for ", day.map(|day| day.trim_start_matches("on ").to_string())))),
+            _ => None,
+        };
+    }
+    s.take(ASKS);
+    s.take("how many|many|all|every|if|about|set|active|current|listed|timing|timings|time|times|running|going|off|ring|rings|go|goes|already|existing|enabled|did|turned|planned|scheduled|available|other|details|status|morning");
+    s.done().then(|| if next { "when is my next alarm".into() } else { format!("what alarms do I have{}", then(" ", day)) })
+}
+
+fn list(s: &mut Said) -> Option<String> {
+    // ("What is a list?", "Max to my friends list", and what is for tomorrow.)
+    if s.has("is it|what is a|whats a|friends|friends list|contact|contacts|if|when|every") || matches!(s.w[0], "in" | "of" | "from") || day(&mut s.clone()).is_some() {
+        return None;
+    }
+    const SHOP: &str = "grocery list|groceries list|shopping list|grocery shopping list|list of groceries|list for groceries|groceries|food list";
+    const TODO: &str = "to do list|todo list|to dos|todos|list of tasks|task list|tasks|list of chores|chores|chore list|to do lists|list of things to do|things to do list";
+    let which = if s.take(SHOP) { "shopping list".to_string() } else if s.take(TODO) { "to-do list".into() } else if s.take("lists") { "lists".into() } else {
+        let at = s.find("list")?;
+        // ("My Christmas list": the word before it says which.)
+        let before = at.start.checked_sub(1).filter(|i| !s.idle[*i] && !s.used[*i] && !"new|this|that|whole|entire|current|empty|blank|another|other|create|make|start|open|the|check|read|show|complete|full|latest|recent|last|next|first|playlist|music|song|contact|friends|guest|play|black|white|clear|delete|remove|erase|available|saved|above|following".split('|').any(|word| word == s.w[*i]));
+        s.used[at.start] = true;
+        match before {
+            Some(i) => {
+                s.used[i] = true;
+                format!("{} list", s.w[i])
+            }
+            None => "list".into(),
+        }
+    };
+    if s.has("playlist|song|songs|music|play|email|emails|contacts|contact|if|when|every") {
+        return None;
+    }
+    day(s);
+    let kinds = "called|named|titled|about|for|with the name";
+    if which == "lists" {
+        s.take(ASKS);
+        s.take("all|every|current|existing|saved|available|different|active|created|made|far|about|present|out|loud|up|other|did|many|kind|kinds|name|off|own|state|mention|set|hear|items|on|content|contents");
+        return (!s.has(TAKES_OUT) && s.done()).then(|| "what lists do I have".into());
+    }
+    if s.done() && s.w.len() < 5 && which != "list" {
+        return Some(format!("what's on my {which}"));
+    }
+    let new = s.take("new|another|blank|empty|fresh");
+    if s.has("add|put|write|note|include|insert|append|throw|stick|place|enter|save") && !(new && which == "list") && !s.has("what|did|how|show|read") {
+        s.take("add|put|write|note|include|insert|append|throw|stick|place|enter|save|open|reopen|down|onto|into|item|existing");
+        return thing(s).map(|thing| format!("add {thing} to my {which}"));
+    }
+    if s.has(TAKES_OUT) {
+        s.take(TAKES_OUT);
+        let off = s.take("from|off|out");
+        return thing(s).filter(|_| off).map(|thing| format!("remove {thing} from my {which}"));
+    }
+    if new || s.has("create|creating|make|start|begin|generate|build|set up|prepare") {
+        s.take("create|creating|make|start|begin|generate|build|set up|prepare|bring|add|open|up|give|get");
+        if s.done() {
+            return Some(if which == "list" { "create a list".into() } else { format!("create a {which}") });
+        }
+        return s.name(kinds).filter(|_| which == "list").map(|name| format!("create a list called {name}"));
+    }
+    if !asks(s) {
+        return None;
+    }
+    s.take(ASKS);
+    s.take("all|contents|content|items|item|things|thing|stuff|entries|everything|left|still|remaining|contain|contains|say|says|out|loud|aloud|back|about|else|current|over|written|down|already|open|outstanding|pending|whole|entire|complete|full|on there|up|by|inside|look|looks|like|remainder|rest|did|put|next|first|hear");
+    s.done().then(|| format!("what's on my {which}"))
+}
+
+fn calendar(s: &mut Said) -> Option<String> {
+    const PLANS: &str = "appointment|appointments|event|events|meeting|meetings|engagement|engagements|commitments|obligations|plans";
+    const BOOK: &str = "calendar|calender|calendars|schedule|schedules|agenda|planner|diary|itinerary|program|programme";
+    let (plan, book) = (s.find(PLANS).map(|at| s.w[at.start]), s.has(BOOK));
+    s.take(WHETHER);
+    if s.has("if|not|dont|didnt|yesterday|last|email|before|after|between|song|train|trains|tv|news|local|near|nearby|city|town|log|moved|over|go to") || s.has("you") && s.has("doing") && !s.has("i|we|my|our|me") {
+        return None;
+    }
+    // ("Do you have plans for tonight?" is asked of him.)
+    if plan == Some("plans") && !s.has("i|we|my|our|me") {
+        return None;
+    }
+    let day = day(s);
+    if plan.is_none() && !book {
+        // ("What are we doing next week?", "do I have anything going on at 5?")
+        let own = s.has("i|we|my|our|me");
+        let what = s.take("doing|going on|planned|scheduled|coming up|lined up|anything|anywhere|somewhere|something|to do|happening|on the books|on my plate|supposed to do|supposed to be|be doing|be|busy with");
+        let (time, asked) = (time(s), asks(s) || s.has("have i|do i|am i|are we"));
+        s.take("what|whats|tell|do|have|got|else|special|important|set|up|show|going|supposed");
+        return ((own || day.as_deref().is_some_and(|day| day != "today" && day != "tonight")) && what && asked && (day.is_some() || time.is_some()) && s.done()).then(|| format!("what's on my calendar {}", day.unwrap_or("today".into())));
+    }
+    if s.has(TAKES_OUT) && !s.has("what|which|how") || s.has("free up") {
+        let all = s.take("all|every|everything|any|whole|entire|each|entries|completely|single|contents?");
+        let next = s.take("next|upcoming|nearest");
+        s.take(TAKES_OUT);
+        if s.has("that|this|it|them|those|these|instead|reschedule") {
+            return None;
+        }
+        s.take("of|off|out|from|up|free|make|leave|marked|content|details|scheduled|planned|entry|entries|item|items|reminder|existing|future|set");
+        let time = time(s);
+        if next && !all && time.is_none() && matches!(plan, Some("appointment" | "event" | "meeting") | None) {
+            s.take(PLANS);
+            s.take(BOOK);
+            return s.done().then(|| format!("delete my next appointment{}", then(" ", day)));
+        }
+        let many = plan.is_some_and(|plan| plan.ends_with('s'));
+        s.take(BOOK);
+        // ("The meeting with Max": what is left is its name.)
+        s.take(PLANS);
+        if s.done() {
+            return if all || many || plan.is_none() { time.is_none().then(|| format!("clear my calendar{}", then(" for ", day.map(|day| day.trim_start_matches("on ").to_string())))) } else {
+                (day.is_some() || time.is_some()).then(|| format!("delete my next appointment{}", then(" ", day)))
+            };
+        }
+        return thing(s).filter(|_| !all && !many).map(|name| format!("delete {name} from my calendar{}", then(" ", day)));
+    }
+    let first = (0..s.w.len()).find(|i| !s.idle[*i] && !s.used[*i]).map_or("", |i| s.w[i]);
+    if !s.has("what|whats|which|how|hows|show|tell|check|list|did|know|see|read|look|give|is there|are there|any|do i have") && (MAKES.split('|').any(|makes| makes == first) && !(first == "schedule" && plan.is_none()) || s.has("add|put|create")) {
+        let time = time(s);
+        s.take("add|create|make|set|set up|put|book|arrange|plan|mark|block out|block|enter|insert|save|write|note|include|pencil|place|down|onto|into|new|up|calendar|calender|agenda|planner|diary|reminder");
+        let first = first == "schedule";
+        s.take(if first { "schedule|called|named|titled" } else { "my schedule|the schedule|schedule|called|named|titled" });
+        let title = s.name("").or_else(|| plan.map(String::from).filter(|_| { s.take(PLANS); s.done() }))?;
+        if title.ends_with("plans") || title.contains("kalender") || matches!(title.as_str(), "it" | "this" | "that" | "them" | "these" | "those" | "something" | "one" | "everything") {
+            return None;
+        }
+        let bare = matches!(title.as_str(), "event" | "appointment" | "events" | "appointments");
+        return Some(if bare && day.is_none() && time.is_none() { "create an event".into() } else { format!("create an event called {title}{}{}", then(" ", day), then(" at ", time)) });
+    }
+    // ("Appointments this Wednesday" asks as well.)
+    if !(asks(s) || plan.is_some_and(|plan| plan.ends_with('s')) && first == plan.unwrap_or("") || first == "calendar" || first == "schedule" || first == "agenda") {
+        return None;
+    }
+    let time = time(s);
+    let next = s.take("next|upcoming|following") && day.is_none() && time.is_none() && matches!(plan, Some("appointment" | "event" | "meeting"));
+    s.take(PLANS);
+    s.take(BOOK);
+    s.take(ASKS);
+    s.take("all|else|planned|scheduled|set|coming|up|lined|happening|going|look|looks|looking|like|about|items|entries|details|left|remaining|more|other|important|current|whole|entire|full|things|thing|stuff|mine|many|times|time|out|loud|marked|busy|booked|by|over|attend|today|did|put|made|day|special|specific|content|contents|new|recent|latest|every");
+    if !s.done() {
+        return None;
+    }
+    Some(if next { "when is my next appointment".into() } else { format!("what's on my calendar{}", then(" ", day)) })
+}
+
+fn clock(s: &mut Said) -> Option<String> {
+    s.take(WHETHER);
+    // ("Give me more time", "in half an hour", "what time is it there?": no question for the time here.)
+    if s.has("if|when|every|zone|zones|difference|event|meeting|alarm|timer|last|next|first|there|more|much|half|quarter|hour|hours|minutes|give|have time|a walk|date is that")
+        || !s.has("what|whats|tell|current|currently|know|show|check|see|date|dates|time is it|late is it|have the time|got the time")
+    {
+        return None;
+    }
+    if s.take("date|dates") {
+        let day = day(s);
+        s.take(ASKS);
+        s.take("current|exact|full|calendar|day|month|year|actual|correct|out|loud|and");
+        return s.done().then(|| match day.as_deref() {
+            None | Some("today") => "what's the date".into(),
+            Some(day) => format!("what's the date {day}"),
+        });
+    }
+    if s.has("day|weekday") {
+        let nth = day(s).filter(|day| day.starts_with("on ") && day.contains(|c: char| c.is_ascii_digit()));
+        let Some(nth) = nth else {
+            s.take("day|weekday|week|today|the week");
+            return (s.take("what|which") && !s.has("time") && { s.take("tell|know|give|name|see|time"); s.done() }).then(|| "what day is it".into());
+        };
+        s.take("what|which|day|weekday|week|tell|know|does|fall|falls|give|name|the week|on|it");
+        return s.done().then(|| format!("what day is {}", nth.trim_start_matches("on ")));
+    }
+    if !s.take("time|times|hour|clock") {
+        return None;
+    }
+    let (near, asked) = (s.has("local|current") || s.has("in|over in"), asks(s));
+    s.take(ASKS);
+    s.take("current|local|exact|present|precise|actual|correct|out|over|today|see|if|did|like|zone");
+    s.take("day|find out|hour|clock|say|says");
+    if s.done() {
+        // ("What is time?" is another question.)
+        return (asked && s.w.len() > 3).then(|| "what time is it".into());
+    }
+    // ("New York time.")
+    const NO_PLACE: &str = "dinner|bed|bedtime|lunch|breakfast|game|party|quiet|screen|play|good|big|long|real|full|part|half|movie|story|tea|coffee|start|starting|end|travel|arrival|departure|summer|winter|run|running|up|down|times|start time|closing|opening|free|run time|hard|great|sleep|set|zone|mountain|central|eastern|western|pacific|atlantic|standard|daylight";
+    if !s.has("in|over in|at") && asked && s.w.iter().position(|word| *word == "time") == s.open_end() {
+        return s.name("").filter(|name| name.split(' ').count() < 3 && !name.split(' ').any(|word| NO_PLACE.split('|').any(|no| no == word))).map(|name| format!("what time is it in {name}"));
+    }
+    place(s).filter(|_| near).map(|place| format!("what time is it in {place}"))
+}
+
+fn weather(s: &mut Said) -> Option<String> {
+    s.take(WHETHER);
+    if s.has("if|every|news|yesterday|last|warning|warnings|remind|alert|notify|when's|room|cpu|gpu|computer|pc|oven|light|lights|not|dont|song|play|radar|map|over there|out there|it there|like there|weather there|raining there|snowing there|cold there|warm there|hot there|sunny there|be there|in a week|week from|weeks|can i do|to do|rainy day")
+        || s.has("see|show") && !s.has("weather|forecast|temperature|outside")
+        || s.w[0] == "will" && s.w.len() < 4
+        || !asks(s)
+    {
+        return None;
+    }
+    const WEAR: &str = "wear|bring|take|carry|grab|put on|pack|along|or|outside|out|today|be needing|needing|going";
+    // ("Do I look cool?", "are you cold?", "is it hot in here?")
+    let outside = s.has("it|outside|out|weather|forecast|temperature|today|tonight|day") && !s.has("in here");
+    let day = day(s);
+    let when = s.take("when");
+    let wear = s.has("wear|bring|take|carry|grab|pack|need|require|should i");
+    if wear {
+        let what = if s.take("umbrella|umbrellas|raincoat|rain coat|rain jacket|galoshes|rubber boots|rain boots|wellies|poncho|slicker|rain gear|rain shoes") {
+            "do I need an umbrella"
+        } else if s.take("jacket|coat|sweater|hoodie|gloves|scarf|hat|pullover|cardigan|fleece|winter coat|winter jacket|warm clothes|warm jacket|warm coat|mittens|boots|snow boots|light jacket|heavy coat|heavy jacket|warmer clothes") {
+            "do I need a jacket"
+        } else if s.take("sunglasses|sun glasses|sunscreen|sun cream|sunblock|sun hat|sun screen|shades") {
+            "is it sunny"
+        } else {
+            return None;
+        };
+        s.take(WEAR);
+        s.take("what|think|warm|thick|heavy|light|not|or not|does|tell|know|any");
+        return s.done().then(|| format!("{what}{}", then(" ", day)));
+    }
+    s.take("outside|out|outdoors|weather conditions|conditions|condition|going|like|looking|look|looks|expected|expect|get|getting|report|update|updates|details|status|information|info|supposed|chance|chances|chance of|any|much|today|think|feel|feels|day|or|about|current|currently|exact|be|area|location|city|town|weatherman|celsius|fahrenheit|degrees|degree|predicted|prediction|predictions|now|around|very|too|enough|local|kind|sort|type|bit|little|more|probability|possible|possibly|likely|likelihood|possibility|week|soon|gonna|still|next|again|going|go|coming|sky|estimated|average|expecting|environment|air|level|levels");
+    let what = [
+        ("rain|raining|rainy|rains|shower|showers|rainfall|drizzle|drizzling|precipitation|wet", if when { "when will it rain" } else { "will it rain" }),
+        ("snow|snowing|snowy|snows|snowfall", if when { "when will it snow" } else { "will it snow" }),
+        ("sunny|sunshine|sun shining|sun shine|sun|clear skies", "is it sunny"),
+        ("wind|windy|winds|windspeed|wind speed", "how windy is it"),
+        ("cloudy|clouds|overcast|cloud", "is it cloudy"),
+        ("foggy|fog", "is it foggy"),
+        ("humid|humidity", "how humid is it"),
+        ("storm|stormy|thunderstorm|thunderstorms|storms|thunder", "will there be a thunderstorm"),
+        ("cold|chilly|freezing|cool|frosty|frost", "how cold is it"),
+        ("hot|warm|mild|scorching|heat", "how warm is it"),
+        ("temperature|temperatures|temp|temps", "what's the temperature outside"),
+        ("weather|forecast|climate|weather forecast|forecasts", "what's the weather"),
+    ];
+    // (A word of the weather in general adds nothing to rain or snow.)
+    let (_, canon) = what.iter().find(|(said, _)| s.take(said))?;
+    if matches!(*canon, "how cold is it" | "how warm is it") && !outside && day.is_none() {
+        return None;
+    }
+    s.take("weather|forecast|climate|temperature|temperatures|high|low|highs|lows");
+    s.take(ASKS);
+    if when && !canon.starts_with("when") {
+        return None;
+    }
+    let place = if s.done() { None } else { Some(place(s)?) };
+    Some(format!("{canon}{}{}", then(" ", day), then(" in ", place)))
+}
+
+fn music(s: &mut Said) -> Option<String> {
+    const SONG: &str = "song|track|music|tune|piece|melody|songs|record|single|piece of music";
+    const NOW: &str = "this|that|current|currently|now|playing|play|plays|played|listening|listening to|hear|hearing|on|just|radio|spotify|one|these";
+    if s.has("sing me|sing us|sing a|sing it|am i|song is playing|song is on|if|not|dont|every|when|playlist|playlists|list|video|next|previous|last|alarm|by this|by that|by the same|from this|from that|of this artist|of this band") || !s.has(SONG) && !s.has("singing|playing|artist|singer|band") {
+        return None;
+    }
+    let now = s.has("this|that|it|current|currently|now|playing|listening|hear|hearing|radio|on");
+    let hears = s.has("hear|play|listen to|want");
+    let song = s.take(SONG);
+    s.take(NOW);
+    if s.has("like|love|enjoy|loving|adore|dig|digging|liked|favorite|favourite|favorites|favourites") && song && now && !hears {
+        s.take("like|love|enjoy|loving|adore|dig|digging|liked|favorite|favourite|favorites|favourites|a lot|very much|so much|much|save|add|mark|keep|store|as|to|really|totally|absolutely|library|by|am|remember|know|one of|collection");
+        return (!asks(s) && s.done()).then(|| "add this song to my favourites".into());
+    }
+    if s.has("repeat|loop|replay") && song && !s.has("how|what|which|why|who") {
+        s.take("repeat|loop|replay|put|set|again|over|keep|play|once more|forever|continuously|mode|turn|a loop");
+        return s.done().then(|| "repeat this song".into());
+    }
+    if s.has("shuffle") && !s.has("how|what|which|why|who") {
+        s.take("shuffle|mix|album|queue|up|put|play|mode|set|turn|all|random|order|start|through|list");
+        return s.done().then(|| "shuffle the music".into());
+    }
+    let who = s.take("who|whos|singer|singers|artist|artists|band|musician|performer|sings|sing|singing|sang|sung|performs|performing|performed|by|behind|whose|vocalist|group|recorded");
+    let named = s.has("identify|recognize|recognise|title|name|shazam");
+    let (album, asked) = (s.take("album|cd"), asks(s) && !s.has("hear|want|play|let"));
+    let title = s.take("title|name|called|what|whats|which|identify|recognize|recognise|names|titled|shazam|detect|determine|figure out|find out|details|information|info");
+    s.take(ASKS);
+    s.take("tell|know|about|did|made|makes|it|exactly|again|background|the name|out|did you say|am|was|were");
+    ((now || named || who) && (who || album || title || asked) && s.done()).then(|| if who { "who sings this song" } else if album { "what album is this from" } else { "what song is this" }.into())
+}
+
+fn volume(s: &mut Said) -> Option<String> {
+    const LOUD: &str = "volume|sound|audio|loudness|speaker|speakers|volume level|sound level|volumes|sounds";
+    if s.has("if|not|dont|every|until|when|alarm|light|lights|brightness|bass|left|right|discord|spotify|firefox|settings|setting|output|headphones") || !s.has(LOUD) && !(s.has("music|song|it|this") && s.has("louder|quieter|softer")) || matches!(s.w[0], "what" | "whats" | "how" | "where" | "why" | "is" | "it" | "its" | "that" | "thats") {
+        return None;
+    }
+    let bit = s.take("a bit|bit|a little|little|slightly|a touch|a notch|notch");
+    let number = (0..s.w.len()).find(|i| s.w[*i] != "one" && s.w[*i] != "a" && number_word(s.w[*i]).is_some_and(|n| n <= 100));
+    let level = number.and_then(|i| {
+        s.used[i] = true;
+        number_word(s.w[i])
+    });
+    // ("Turn the volume down at eight": the hour, no level.)
+    if number.is_some_and(|i| i > 0 && s.w[i - 1] == "at") && s.has("up|down|louder|quieter|softer|lower|higher|increase|raise|decrease|reduce") {
+        return None;
+    }
+    let by = number.is_some_and(|i| i > 0 && s.w[i - 1] == "by");
+    s.take(LOUD);
+    s.take("music|song|media|system|computer|pc|master|main|overall|all|level|levels|turn|make|set|put|bring|change|adjust|percent|by|tv|please|way|even|much|more|play|hear|get|move|your|songs|playing|everything|current|own|device|to a|tone|voice");
+    let most = s.take("max|maximum|full|highest|loudest|top|full blast|fullest|all the way");
+    let up = s.take("up|louder|higher|increase|raise|boost|crank|amplify|high|loud|pump|increased|raised|jack|enhance|rise");
+    let down = s.take("down|lower|quieter|softer|decrease|reduce|low|lowered|soft|slow|less|drop|soften|reduced|quiet|minimize|minimise|decreased|dim");
+    if !s.done() || up && down {
+        return None;
+    }
+    let a_bit = if bit { " a bit" } else { "" };
+    Some(match level {
+        _ if most && !down && level.is_none() => "set the volume to 100 percent".into(),
+        Some(n) if by && up => format!("turn the volume up by {n} percent"),
+        Some(n) if by && down => format!("turn the volume down by {n} percent"),
+        Some(n) if !by => format!("set the volume to {n} percent"),
+        None if up => format!("turn the volume up{a_bit}"),
+        None if down => format!("turn the volume down{a_bit}"),
+        _ => return None,
+    })
+}
+
+fn light(s: &mut Said) -> Option<String> {
+    const LIGHT: &str = "light|lights|lighting|lamp|lamps|bulb|bulbs|lightings";
+    if s.has("if|not|dont|every|until|when|night light|nightlight|traffic|screen|monitor|sun|mode") || matches!(s.w[0], "what" | "whats" | "how" | "where" | "why" | "is" | "are" | "it" | "its") {
+        return None;
+    }
+    // ("The light is on" is told, no order; "the lights are too bright" asks for less.)
+    let (dazzles, dark) = (s.take("too bright"), s.take("too dark|too dim"));
+    if s.has("i have to|i need to|i must|i should|we have to|you have to|we should") || s.has("is|are|was|were|has|been") && !dazzles && !dark {
+        return None;
+    }
+    s.take("is|are|was|were");
+    let room = words(s, ROOMS).map(|room| room.replace("bed room", "bedroom"));
+    let light = s.take(LIGHT);
+    if !light && !(s.take("room|house") || room.is_some()) {
+        return None;
+    }
+    s.take("all|every|room|house|both|entire|whole|home|colour|color|colours|colors|colored|coloured|inside|set|change|make|put|turn|switch|get|bring|level|setting|brightness|shut|power|please|give|bit|little|more|ones|as|adjust|shade|too|much|system|smart|philips|hue");
+    let at = then(" in the ", room);
+    let level = (0..s.w.len()).find(|i| s.w[*i] != "one" && s.w[*i] != "a" && number_word(s.w[*i]).is_some_and(|n| n <= 100)).and_then(|i| {
+        s.used[i] = true;
+        number_word(s.w[i])
+    });
+    let level = level.filter(|_| s.take("percent"));
+    let colour = words(s, COLOURS);
+    let (off, on) = (s.take("off|out|kill|cut|extinguish|douse"), light && s.find("on").is_some_and(|at| at.end == s.w.len() || at.start > 0 && matches!(s.w[at.start - 1], "turn" | "switch" | "put" | "power")));
+    let less = s.take("less");
+    let up = s.take("brighter|brighten|increase|raise|up|boost|lighter|higher|bright|stronger") || dark;
+    let down = s.take("dim|dimmer|darker|darken|lower|reduce|decrease|down|low|soften|softer|dimmed") || dazzles;
+    // ("Less bright"; "down to 50 percent".)
+    let (up, down) = if level.is_some() { (false, false) } else if less { (false, up) } else { (up, down) };
+    if !s.done() || [off, up, down, colour.is_some(), level.is_some()].iter().filter(|said| **said).count() > 1 {
+        return None;
+    }
+    if let Some(n) = level {
+        return light.then(|| format!("set the lights{at} to {n} percent"));
+    }
+    match colour {
+        Some(colour) => (s.w.len() > 2 && (light || !at.is_empty())).then(|| format!("make the lights{at} {colour}")),
+        None if off => light.then(|| format!("turn off the lights{at}")),
+        None if up => Some(format!("brighten the lights{at}")),
+        None if down => Some(format!("dim the lights{at}")),
+        None => on.then(|| format!("turn on the lights{at}")),
+    }
+}
+
+const READS: [fn(&mut Said) -> Option<String>; 8] = [alarm, list, calendar, clock, weather, music, volume, light];
+
+/// What his rules take for another thing, each of them an order of every day: "kill the lights" ended a program of that
+/// name, "repeat the last song" told his last reply once more, "go to the next episode" looked for a window.
+fn mistaken(s: &mut Said) -> Option<String> {
+    if s.has("light|lights") && s.has("kill|bring up|minimize|minimise") {
+        s.take("minimize|minimise").then(|| s.take("the"));
+        return light(s).or_else(|| s.done().then(|| "dim the lights".into()));
+    }
+    if s.has("repeat|replay") && s.take("last song|previous song|last track|previous track") {
+        s.take("repeat|replay|once more|again|one more time");
+        return s.done().then(|| "play the previous song".into());
+    }
+    if s.take("next episode|next video|next podcast|next clip") {
+        s.take("go|skip|jump|switch|move|play|start|on|over|show|open");
+        return s.done().then(|| "next song".into());
+    }
+    if s.has("switch|change|go|jump|move") && s.take("playlist") {
+        s.take("switch|change|jump|move|over|back");
+        return s.name("to").map(|name| format!("play my {name} playlist"));
+    }
+    if s.take("playing again|music again|continue playing|resume playing") {
+        s.take("start|continue|resume|music|on");
+        return s.done().then(|| "resume the music".into());
+    }
+    if s.take("look like|looks like|looking like") && s.take("what|how|whats|hows") {
+        let day = day(s)?;
+        s.take("schedule|calendar|agenda|plan|day|going|looking");
+        return s.done().then(|| format!("what do I have {day}"));
+    }
+    // ("Take a note of this page" noted "of this page".)
+    if s.has("note") && s.has("take|make") && s.take("this page|this article|this site|this website|this tab|this link|this video") {
+        return s.take("take a note of|make a note of|take note of").then(|| s.done().then(|| "save this page".into())).flatten();
+    }
+    // (It was read as a rule for whenever "did I" starts.)
+    if s.take("when did i start|since when have i been|since when am i") && s.take("playing|gaming") {
+        return s.done().then(|| "how long have I been playing".into());
+    }
+
+    // ("Make the voices in Discord louder", "lower my voice chat".)
+    if s.has("voices|voice chat|call|friends|guys|discord") && s.take("voices in|voice chat|friends in|guys in|people in|voices|everyone in") {
+        s.take("discord|call|voice chat");
+        let up = s.take("louder|raise|up|increase");
+        if up || s.take("quieter|softer|lower|down|decrease|reduce") {
+            s.take("make|turn|my|the");
+            return s.done().then(|| format!("turn discord {}", if up { "up" } else { "down" }));
+        }
+        return None;
+    }
+    // ("Mark my calendar for therapy on Tuesday at eleven": he read the calendar out.)
+    if s.has("mark|block") && s.has("calendar|schedule|agenda") {
+        return calendar(s);
+    }
+    (s.take("what|whats") && s.take("current temperature") && s.done()).then(|| "what's the temperature outside".into())
+}
+
+/// Every sentence that is read here has one of these words: without one it costs a look and nothing more.
+static THINGS: LazyLock<HashSet<&str>> = LazyLock::new(|| {
+    const ALL: &str = "note|voices|voice|friends|guys|gaming|alarm|alarms|wake|waking|awake|woken|wakeup|up|alert|buzz|list|lists|grocery|groceries|todo|tasks|chores|todos|dos|appointment|appointments|event|events|meeting|meetings|engagement|engagements|commitments|obligations|plans|calendar|calender|calendars|schedule|schedules|agenda|planner|diary|itinerary|program|programme|doing|planned|scheduled|anything|anywhere|happening|going|supposed|date|dates|day|weekday|time|hour|clock|umbrella|umbrellas|raincoat|coat|galoshes|boots|wellies|poncho|slicker|jacket|sweater|hoodie|gloves|scarf|hat|pullover|cardigan|fleece|mittens|clothes|sunglasses|glasses|sunscreen|sunblock|shades|rain|raining|rainy|rains|shower|showers|rainfall|drizzle|precipitation|wet|snow|snowing|snowy|snows|snowfall|sunny|sunshine|sun|skies|wind|windy|winds|cloudy|clouds|overcast|foggy|fog|humid|humidity|storm|stormy|thunderstorm|thunderstorms|storms|cold|chilly|freezing|cool|frosty|frost|hot|warm|mild|scorching|heat|temperature|temperatures|temp|weather|forecast|climate|song|songs|track|music|tune|piece|melody|singing|playing|artist|singer|band|volume|sound|audio|loudness|speaker|speakers|louder|quieter|softer|light|lights|lighting|lamp|lamps|bulb|bulbs|room|house|brighter|darker|episode|video|podcast|playlist|look|looks|looking";
+    ALL.split('|').chain(ROOMS.split('|')).collect()
+});
+
+/// The sentence as his rules read it (lower case, without its marks, as the fast path keeps it), or None: not all of it
+/// is understood. (`original`: the words as they were said, for the capitals of a name.) With it whether it goes before
+/// what his rules make of the sentence.
+pub fn plainly(s: &str, original: &str) -> Option<(String, bool)> {
+    let w: Vec<&str> = s.split([' ', '-']).filter(|word| !word.is_empty()).collect();
+    if !(2..=20).contains(&w.len()) || !w.iter().any(|word| THINGS.contains(word)) {
+        return None;
+    }
+    let said = Said { used: vec![false; w.len()], idle: w.iter().map(|word| IDLE.split('|').any(|idle| idle == *word)).collect(), w, articles: ARTICLES, no_name: NO_NAME };
+    let (wording, sure) = mistaken(&mut said.clone()).map(|wording| (wording, true)).or_else(|| READS.iter().find_map(|read| read(&mut said.clone())).map(|wording| (wording, false)))?;
+    Some((crate::german::as_said(&wording, original), sure)).filter(|(wording, _)| wording.to_lowercase().replace('\'', "") != s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(said: &str) -> Option<String> {
+        plainly(&crate::intents::normalize_phrase(said), said).map(|(wording, _)| wording)
+    }
+
+    /// What was read as something else, or by nothing.
+    #[test]
+    fn a_page_a_voice_chat_and_a_start_are_read_for_what_they_are() {
+        for (said, meant) in [
+            ("Take a note of this page.", "save this page"),
+            ("When did I start playing?", "how long have I been playing"),
+            ("Make the voices in Discord louder.", "turn discord up"),
+            ("Lower my voice chat.", "turn discord down"),
+            ("Turn my friends in Discord down.", "turn discord down"),
+        ] {
+            assert_eq!(read(said).map(|wording| wording.to_lowercase()), Some(meant.to_lowercase()), "{said}");
+            assert!(crate::brain::fast_as_said(meant).is_some(), "{meant}");
+        }
+        for said in ["Take a note that the page is torn.", "Make your voice louder.", "Turn your voice up.", "Tell my friends I'm playing."] {
+            assert_eq!(read(said), None, "{said}");
+        }
+    }
+
+    /// What the readers once took for an order or a question of theirs: talk, a place he spoke of, half a sentence.
+    #[test]
+    fn talk_and_places_and_halves_are_left_alone() {
+        for said in [
+            "Give me more time.", "How much time?", "Do I have time?", "In half an hour.", "We could go for a walk in an hour.", "What time is it there?", "What date is that?",
+            "What is a list?", "Add Max to my friends list.", "In the group's list.", "Is it Friday's list?", "Tomorrow, add milk to my shopping list.",
+            "Note that the meeting moved.", "Add it to my calendar.", "Delete the event log.", "What are you doing tomorrow?", "New events go to.",
+            "What's the weather there?", "What's the weather in a week?", "What can I do on a rainy day?", "May I see the clouds?", "Will the sun.",
+            "Sing me a song.", "What am I playing?", "My favourite song is playing.", "The kitchen light is on.", "The light is on.", "I have to switch the light off in the kitchen.",
+            "Turn the volume down at eight.",
+        ] {
+            assert_eq!(read(said), None, "{said}");
+        }
+        assert_eq!(read("The lights are too bright.").as_deref(), Some("dim the lights"));
+        assert_eq!(read("The kitchen is too dark.").as_deref(), Some("brighten the lights in the kitchen"));
+        let german = |said: &str| crate::german::in_english(&crate::intents::normalize_phrase(said), said);
+        for said in ["Zeig mir den Wind.", "Zeig mir die Temperaturen.", "Zeig mir meine Jacke.", "Regnet es da gerade?", "Sag es laut."] {
+            assert_eq!(german(said), None, "{said}");
+        }
+    }
+
+    /// Everyday questions and orders with more words in them than a rule has, each word understood.
+    #[test]
+    fn everyday_english_has_the_wording_his_rules_read() {
+        for (said, meant) in [
+            ("Could you tell me what time it currently is?", "what time is it"),
+            ("Tell me the current local time in Lisbon.", "what time is it in Lisbon"),
+            ("Let me know if there are any meetings on my schedule for Friday.", "what's on my calendar on friday"),
+            ("Do I have anything planned this weekend?", "what's on my calendar this weekend"),
+            ("Today's appointments, please.", "what's on my calendar today"),
+            ("Take the dentist out of my schedule.", "delete dentist from my calendar"),
+            ("Get rid of all my appointments next week.", "clear my calendar for next week"),
+            ("Set up a meeting with Max Mustermann on Tuesday at 4 pm.", "create an event called meeting with Max Mustermann on tuesday at 4 pm"),
+            ("Mark my calendar for therapy on Tuesday at 11.", "create an event called therapy on tuesday at 11"),
+            ("Block my calendar for the dentist tomorrow at 3 pm.", "create an event called dentist tomorrow at 3 pm"),
+            ("What lists do I have at the moment?", "what lists do I have"),
+            ("Read out everything on my shopping list.", "what's on my shopping list"),
+            ("Write bananas down on the shopping list.", "add bananas to my shopping list"),
+            ("Make a new list for the camping trip.", "create a list called camping trip"),
+            ("Will it be snowing in Innsbruck this weekend?", "will it snow this weekend in Innsbruck"),
+            ("Should I wear a jacket today?", "do I need a jacket today"),
+            ("Tell me the name of the song that is playing.", "what song is this"),
+            ("Who is the artist of this track?", "who sings this song"),
+            ("Raise the volume of the speakers a bit.", "turn the volume up a bit"),
+            ("Make the lights in the kitchen less bright.", "dim the lights in the kitchen"),
+            ("How many alarms have I set?", "what alarms do I have"),
+            ("I need to be up at 6:30 tomorrow.", "set an alarm for 6:30 tomorrow"),
+        ] {
+            assert_eq!(read(said).unwrap_or_default().to_lowercase(), meant.to_lowercase(), "{said}");
+            assert!(!matches!(crate::brain::fast_as_said(meant), None | Some(crate::brain::Fast::Other)), "{meant}");
+        }
+    }
+
+    /// What only sounds like one of them, or says a word more than he knows, is left alone.
+    #[test]
+    fn ordinary_talk_is_no_order() {
+        for said in [
+            "Is that clear?",
+            "Do I look cool?",
+            "Are you cold?",
+            "Is it hot in here?",
+            "Do you have plans for tonight?",
+            "What is time?",
+            "I have a meeting tomorrow.",
+            "I want to hear my favourite song.",
+            "Erase that from my calendar.",
+            "Show me music by that artist.",
+            "How do I repeat a song?",
+            "Do you like this song?",
+            "Don't turn the volume up.",
+            "Remove the list from the database.",
+            "Make plans.",
+            "That sounds low.",
+            "What events shaped the last century?",
+        ] {
+            assert_eq!(read(said), None, "{said}");
+        }
+    }
+
+    /// These a rule of his took for something else: "kill the lights" ended a program of that name.
+    #[test]
+    fn what_his_rules_took_for_another_thing() {
+        for (said, meant) in [
+            ("Kill the lights.", "turn off the lights"),
+            ("Repeat the last song.", "play the previous song"),
+            ("Go to the next episode.", "next song"),
+            ("Switch to my workout playlist.", "play my workout playlist"),
+            ("Start playing again.", "resume the music"),
+            ("What does tomorrow look like?", "what do I have tomorrow"),
+        ] {
+            assert_eq!(crate::brain::another_way(said).map(|(wording, _)| wording).as_deref(), Some(meant), "{said}");
+        }
+    }
+}

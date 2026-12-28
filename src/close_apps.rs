@@ -42,6 +42,8 @@ pub struct Open {
     pub titles: Vec<String>,
     /// The program Sir works in.
     pub front: bool,
+    /// The game that runs, whatever it is called.
+    pub game: bool,
     /// Its processes.
     pub pids: Vec<u32>,
     /// Its windows as the desktop knows them (KWin's uuid; the window handle on Windows).
@@ -76,7 +78,7 @@ fn add(out: &mut Vec<Open>, process: String, desktop_id: &str, title: String, pi
             o.titles.push(title);
             o.windows.push(window);
         }
-        None => out.push(Open { name: name_of(&process, desktop_id, &title), process, titles: vec![title], front, pids: vec![pid], windows: vec![window] }),
+        None => out.push(Open { name: name_of(&process, desktop_id, &title), process, titles: vec![title], front, pids: vec![pid], windows: vec![window], ..Default::default() }),
     }
 }
 
@@ -178,6 +180,9 @@ fn is_called(o: &Open, said: &str) -> bool {
     }
     if FRONT.is_match(said) {
         return o.front;
+    }
+    if crate::winctl::the_game(said) {
+        return o.game;
     }
     if let Some((_, programs)) = KINDS.iter().find(|(words, _)| words.contains(&said)) {
         return programs.iter().any(|p| o.process == *p || (p.ends_with('-') && o.process.starts_with(p)));
@@ -290,6 +295,10 @@ pub async fn run(args: &Value) -> Result<String, String> {
         let up = lineage(&sys);
         let mut open = open_now();
         open.retain(|o| !o.pids.iter().any(|p| up.contains(&sysinfo::Pid::from_u32(*p))));
+        let game = crate::vram_guard::game_now().map(|(game, _)| crate::apps::normalize(&game));
+        for o in &mut open {
+            o.game = o.pids.iter().any(|pid| crate::vram_guard::is_game_process(*pid)) || game.as_ref() == Some(&crate::apps::normalize(&o.name));
+        }
         open
     })
     .await
@@ -301,6 +310,16 @@ pub async fn run(args: &Value) -> Result<String, String> {
     tracing::info!("[CLOSE APPS] closing {closing:?}, kept {named:?} and at random {kept_random:?}, unknown {:?}, background {background}, force {force}", plan.unknown);
     if crate::platform::hands_off() || crate::live_self_tester::dry() {
         return Ok(report(&closing, &[], &named, &kept_random, &plan.unknown, None));
+    }
+    // (What he cannot find may be the very program that is to stay, misheard: he asks before anything closes. One that
+    // lives in the tray alone stays anyway.)
+    if !plan.unknown.is_empty() && !plan.close.is_empty() {
+        let said = plan.unknown.clone();
+        let there = tokio::task::spawn_blocking(move || self::background(&[], &said).1).await.unwrap_or_default();
+        if let Some(name) = plan.unknown.iter().find(|said| !there.iter().any(|(known, _)| known == *said)) {
+            let name = if crate::winctl::the_game(name) { "a game" } else { name };
+            return crate::missing::run(&json!({ "question": format!("I don't see {name} open, Sir, and I have closed nothing. What is to stay?"), "orders": ["close everything except {}"], "tool": "close_applications" }));
+        }
     }
     let targets: Vec<Open> = plan.close.iter().map(|i| open[*i].clone()).collect();
     let kept: Vec<String> = plan.named.iter().chain(&plan.random).map(|i| open[*i].process.clone()).collect();
@@ -518,6 +537,10 @@ async fn close_background(keep: &[String], said: &[String], force: bool) -> (Vec
 /// normalised sentence (lower case, no apostrophes or commas).
 pub fn command(s: &str) -> Option<Value> {
     let s = s.trim();
+    // ("Mach alle Fenster kleiner" closes nothing.)
+    if s.starts_with("mach ") && !s.split(' ').any(|word| word == "zu") {
+        return None;
+    }
     // ("Clear my screen", "close all the other apps": the one he works in stays.)
     let (mut rest, keep_front) = if let Some(c) = ALL.captures(s) {
         let rest = c.name("rest").or(c.name("rest2")).map_or("", |m| m.as_str());
@@ -552,7 +575,7 @@ pub fn command(s: &str) -> Option<Value> {
     }
     if let Some(c) = EXCEPT.captures(&rest) {
         let kept = c.name("keep").map_or("", |m| m.as_str()).trim();
-        let kept = kept.trim_end_matches(" open").trim_end_matches(" running").trim();
+        let kept = kept.trim_end_matches(" open").trim_end_matches(" running").trim_end_matches(" offen").trim_end_matches(" zu").trim();
         // ("… but a few": how many, not a program called so.)
         let count = match kept {
             "a few" | "few" | "some" | "ein paar" | "einige" => Some(json!("a few")),
@@ -574,7 +597,7 @@ pub fn command(s: &str) -> Option<Value> {
         args["exclude_names"] = json!(kept);
     }
     // Words left over that are no part of such an order: it is another one.
-    let left: Vec<&str> = rest.split_whitespace().filter(|w| !matches!(*w, "open" | "running" | "for" | "me" | "now" | "too" | "as" | "well" | "please" | "right" | "away" | "jetzt" | "auch" | "bitte" | "and" | "but" | "except" | "keep" | "leave")).collect();
+    let left: Vec<&str> = rest.split_whitespace().filter(|w| !matches!(*w, "open" | "running" | "for" | "me" | "now" | "too" | "as" | "well" | "please" | "right" | "away" | "jetzt" | "auch" | "bitte" | "zu" | "and" | "but" | "except" | "keep" | "leave")).collect();
     left.is_empty().then_some(args)
 }
 
@@ -611,8 +634,19 @@ static FORCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|\s)(?:by forc
 mod tests {
     use super::*;
 
+    /// "Close everything except the game" closed the game: nothing is called so.
+    #[test]
+    fn the_game_stays_whatever_it_is_called() {
+        let open = [Open { process: "discord".into(), name: "Discord".into(), ..Default::default() }, Open { process: "main".into(), name: "Sober".into(), game: true, ..Default::default() }];
+        for said in ["close everything except the game", "close all apps but the game", "schließ alles außer dem spiel", "mach alle fenster außer dem spiel zu", "mach alles zu außer dem spiel"] {
+            let Some(args) = command(said) else { panic!("{said}") };
+            let plan = plan(&open, &names(&args["exclude_names"]), Some(0), 1);
+            assert_eq!((plan.named, plan.close, plan.unknown.len()), (vec![1], vec![0], 0), "{said}: {args}");
+        }
+    }
+
     fn app(process: &str, name: &str, title: &str, front: bool) -> Open {
-        Open { process: process.into(), name: name.into(), titles: vec![title.into()], front, pids: vec![1], windows: vec!["w".into()] }
+        Open { process: process.into(), name: name.into(), titles: vec![title.into()], front, pids: vec![1], windows: vec!["w".into()], ..Default::default() }
     }
 
     fn desk() -> Vec<Open> {

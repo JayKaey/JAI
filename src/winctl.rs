@@ -26,6 +26,19 @@ pub enum WindowAction {
     /// "Make it bigger / smaller": the window grows or shrinks by a fifth around its centre.
     Bigger,
     Smaller,
+    /// A little further (`window_shape`), another size, or above every other window from now on.
+    NudgeLeft,
+    NudgeRight,
+    NudgeUp,
+    NudgeDown,
+    Half,
+    Double,
+    Wider,
+    Narrower,
+    Taller,
+    Shorter,
+    OnTop,
+    NotOnTop,
     MinimizeAll,
     ShowDesktop,
 }
@@ -50,10 +63,27 @@ impl WindowAction {
             "snap_bottom" | "bottom" | "down" | "unten" => Self::SnapBottom,
             "bigger" | "larger" | "grow" | "enlarge" | "make_bigger" | "größer" | "groesser" | "vergrößern" => Self::Bigger,
             "smaller" | "shrink" | "make_smaller" | "kleiner" | "verkleinern" => Self::Smaller,
+            "nudge_left" => Self::NudgeLeft,
+            "nudge_right" => Self::NudgeRight,
+            "nudge_up" => Self::NudgeUp,
+            "nudge_down" => Self::NudgeDown,
+            "half" => Self::Half,
+            "double" => Self::Double,
+            "wider" => Self::Wider,
+            "narrower" => Self::Narrower,
+            "taller" => Self::Taller,
+            "shorter" => Self::Shorter,
+            "on_top" | "keep_on_top" => Self::OnTop,
+            "not_on_top" => Self::NotOnTop,
             "minimize_all" | "minimise_all" | "minimize_all_windows" => Self::MinimizeAll,
             "show_desktop" | "desktop" | "toggle_desktop" => Self::ShowDesktop,
             _ => return None,
         })
+    }
+
+    /// Another place or size about where it stands (`aside::reshape`).
+    fn shapes(self) -> bool {
+        matches!(self, Self::NudgeLeft | Self::NudgeRight | Self::NudgeUp | Self::NudgeDown | Self::Half | Self::Double | Self::Wider | Self::Narrower | Self::Taller | Self::Shorter)
     }
 
     /// Acts on the whole desktop, not on one window.
@@ -77,6 +107,10 @@ impl WindowAction {
             Self::SnapBottom => "snapped to the bottom",
             Self::Bigger => "enlarged",
             Self::Smaller => "made smaller",
+            Self::NudgeLeft | Self::NudgeRight | Self::NudgeUp | Self::NudgeDown => "moved",
+            Self::Half | Self::Double | Self::Wider | Self::Narrower | Self::Taller | Self::Shorter => "resized",
+            Self::OnTop => "kept on top from now on:",
+            Self::NotOnTop => "no longer kept on top:",
             Self::MinimizeAll => "minimised everything",
             Self::ShowDesktop => "toggled the desktop",
         }
@@ -202,7 +236,9 @@ pub async fn manage(action: WindowAction, target: WindowTarget) -> Result<String
                 WindowAction::SnapBottom => win32::snap(w.hwnd, Snap::Bottom)?,
                 WindowAction::Bigger => win32::place(w.hwnd, win32::Placement::Scale(1.25))?,
                 WindowAction::Smaller => win32::place(w.hwnd, win32::Placement::Scale(0.8))?,
-                WindowAction::MinimizeAll | WindowAction::ShowDesktop => {}
+                WindowAction::OnTop | WindowAction::NotOnTop => win32::keep_on_top(w.hwnd, action == WindowAction::OnTop)?,
+                how if how.shapes() => crate::aside::reshape(w.hwnd, how)?,
+                _ => {}
             }
         }
         if let Some(note) = note {
@@ -249,7 +285,9 @@ pub async fn shown(program: &str) -> bool {
 
 /// Whether `name` is the game that runs, whatever it is called.
 pub fn the_game(name: &str) -> bool {
-    matches!(apps::normalize(name).as_str(), "game" | "running game" | "spiel")
+    let name = apps::normalize(name);
+    let bare = ["dem ", "das ", "meinem ", "mein ", "my ", "this ", "current "].iter().find_map(|word| name.strip_prefix(word)).unwrap_or(&name);
+    matches!(bare, "game" | "running game" | "game im playing" | "game i am playing" | "spiel" | "laufende spiel" | "laufenden spiel" | "aktuelle spiel" | "aktuellen spiel")
 }
 
 /// How well a window is the running game's: by its process, else by the game's name.
@@ -517,7 +555,9 @@ mod linux {
                         crate::kde::kwin_shortcut(&format!("Window {how} {way}"))?;
                     }
                 }
-                WindowAction::MinimizeAll | WindowAction::ShowDesktop => {}
+                WindowAction::OnTop | WindowAction::NotOnTop => set(state::KEEP_ABOVE, action == WindowAction::OnTop)?,
+                how if how.shapes() => crate::aside::reshape(w.uuid.clone(), how)?,
+                _ => {}
             }
         }
         if let Some(note) = note {
@@ -622,10 +662,12 @@ mod linux {
                 dispatch(&["focuswindow", &sel])?;
                 dispatch(&["resizeactive", if action == WindowAction::Bigger { "120 80" } else { "-120 -80" }])?;
             }
-            WindowAction::MinimizeAll | WindowAction::ShowDesktop => {}
+            _ => return Err(NOT_HERE.into()),
         }
         Ok(format!("{} '{}'.", capitalize(action.past_tense()), client["title"].as_str().unwrap_or("the window")))
     }
+
+    const NOT_HERE: &str = "That works on KDE Plasma only, Sir.";
 
     fn x11(action: WindowAction, target: &WindowTarget) -> Result<String, String> {
         if action.is_global() {
@@ -714,7 +756,10 @@ mod linux {
                 let (w, h) = ((get("WIDTH=") as f64 * f) as i64, (get("HEIGHT=") as f64 * f) as i64);
                 run("xdotool", &["windowsize", &id, &w.to_string(), &h.to_string()])?;
             }
-            WindowAction::MinimizeAll | WindowAction::ShowDesktop => {}
+            WindowAction::OnTop | WindowAction::NotOnTop => {
+                run("wmctrl", &["-i", "-r", &id, "-b", if action == WindowAction::OnTop { "add,above" } else { "remove,above" }])?;
+            }
+            _ => return Err(NOT_HERE.into()),
         }
         Ok(format!("{} '{}'.", capitalize(action.past_tense()), if title.is_empty() { "the window" } else { &title }))
     }

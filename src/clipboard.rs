@@ -112,6 +112,25 @@ pub async fn write(text: &str) -> Result<(), String> {
     crate::kde::blocking(move || write_now(&text)).await?
 }
 
+/// Copies a file itself, as the file manager does: it is pasted into a chat or a folder.
+pub async fn write_file(file: &std::path::Path) -> Result<(), String> {
+    if crate::platform::hands_off() {
+        return Ok(());
+    }
+    let path = file.to_string_lossy();
+    #[cfg(windows)]
+    let (program, args) = ("powershell", vec!["-NoProfile".to_string(), "-Command".into(), format!("Set-Clipboard -LiteralPath '{}'", path.replace('\'', "''"))]);
+    #[cfg(not(windows))]
+    let (program, args) = ("wl-copy", vec!["--type".to_string(), "text/uri-list".into(), format!("file://{}", path.split('/').map(urlencoding::encode).collect::<Vec<_>>().join("/"))]);
+    let mut copy = tokio::process::Command::new(program);
+    copy.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    crate::shell::hide_console(&mut copy);
+    match tokio::time::timeout(std::time::Duration::from_secs(10), copy.status()).await {
+        Ok(Ok(done)) if done.success() => Ok(()),
+        _ => Err("The file could not be copied.".into()),
+    }
+}
+
 /// The `clipboard` tool: read (for summarising, translating …) or write.
 pub async fn tool(args: &serde_json::Value) -> Result<String, String> {
     let action = crate::tools::str_arg(args, &["action"]).unwrap_or("read").to_lowercase();

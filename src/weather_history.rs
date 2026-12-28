@@ -464,12 +464,17 @@ fn join_and(parts: &[String]) -> String {
 }
 
 /// What a weather question is about: "how cold", "how warm", "did it rain", "how windy".
+/// Whether rain is spoken of: a training, a brain and a terrain hold the word as well.
+pub fn says_rain(s: &str) -> bool {
+    s.split(|c: char| !c.is_alphabetic()).any(|w| w.starts_with("rain") && !matches!(w, "rainer" | "rainbow" | "rainbows"))
+}
+
 pub fn focus_of(s: &str) -> Option<&'static str> {
     if ["cold", "kalt", "frost", "freezing", "chilly"].iter().any(|w| s.contains(w)) {
         Some("cold")
     } else if ["warm", "hot", "heiß", "heiss", "heat"].iter().any(|w| s.contains(w)) {
         Some("warm")
-    } else if ["rain", "regen", "regne", "wet", "nass", "snow", "schnee"].iter().any(|w| s.contains(w)) {
+    } else if says_rain(s) || ["regen", "regne", "wet", "nass", "snow", "schnee"].iter().any(|w| s.contains(w)) {
         Some("rain")
     } else {
         None
@@ -627,6 +632,18 @@ pub fn demo_days(from: NaiveDate, to: NaiveDate) -> Vec<DayWeather> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// "What was the training on Saturday?" was answered with the weather of that day.
+    #[test]
+    fn a_training_is_no_rain() {
+        for said in ["what was the training on saturday", "notify me before the training starts", "when did rainer call yesterday", "what did the terrain look like"] {
+            assert!(!says_rain(said), "{said}");
+        }
+        for said in ["did it rain yesterday", "was it raining on saturday", "how rainy was may", "rainfall in march"] {
+            assert!(says_rain(said), "{said}");
+        }
+        assert_eq!(focus_of("how was the training on saturday"), None);
+    }
 
     fn day(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).unwrap()

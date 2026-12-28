@@ -1172,6 +1172,11 @@ impl ToolContext {
                 None => Err("web_search needs 'query'.".into()),
             },
             "reminders" => {
+                let mut args = args.clone();
+                let front = self.focus.foreground();
+                if let Some(page) = args["text"].as_str().and_then(|text| crate::read_later::meant(text, front.as_ref().map(|front| (front.title.as_str(), front.process.as_str())))) {
+                    args["text"] = json!(page);
+                }
                 let out = if args["action"] == "before" { self.pim.remind_before(&self.reminders, &args).await } else { self.reminders.tool(&args) };
                 gui::refresh();
                 out
@@ -1631,6 +1636,7 @@ impl ToolContext {
             WindowAction::Bigger => json!({ "window": "bigger" }),
             WindowAction::Smaller => json!({ "window": "smaller" }),
             WindowAction::MinimizeAll | WindowAction::ShowDesktop => return Err("That acts on the whole desktop, not on me.".into()),
+            _ => return Err("That I do with the windows of your programs, Sir, not with my own.".into()),
         };
         self.configure_interface(&args)
     }
@@ -2395,7 +2401,7 @@ fn pc_tool_definitions() -> Vec<Value> {
             "name": "window_management",
             "description": "Focus, minimise, maximise, true full screen (F11), exit full screen, restore, close, snap, make bigger / smaller an app's window, swap two windows (target_window and with), or minimise everything. target_window \"game\": the game that runs. Omit target_window for \"it\"/\"that\": the app or website just discussed, else the window Sir was working in — never yourself.",
             "parameters": {"type": "object", "properties": {
-                "action": {"type": "string", "enum": ["focus", "minimize", "maximize", "fullscreen", "exit_fullscreen", "restore", "close", "close_tab", "snap_left", "snap_right", "snap_top", "snap_bottom", "bigger", "smaller", "swap", "minimize_all", "show_desktop"]},
+                "action": {"type": "string", "enum": ["focus", "minimize", "maximize", "fullscreen", "exit_fullscreen", "restore", "close", "close_tab", "snap_left", "snap_right", "snap_top", "snap_bottom", "bigger", "smaller", "nudge_left", "nudge_right", "nudge_up", "nudge_down", "half", "double", "wider", "narrower", "taller", "shorter", "on_top", "not_on_top", "swap", "minimize_all", "show_desktop"]},
                 "target_window": {"type": "string", "description": "App or window title; omit for the app in focus"},
                 "with": {"type": "string", "description": "for swap: the other window"},
                 "except": {"type": "string", "description": "for minimize_all: the program that stays"}

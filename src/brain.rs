@@ -3157,6 +3157,8 @@ impl Brain {
                 "maximize" => if unnamed { "Done, Sir. Maximised.".into() } else { format!("Done, Sir. {app} is maximised.") },
                 "bigger" | "larger" | "grow" => format!("Done, Sir. {it} is bigger."),
                 "smaller" | "shrink" => format!("Done, Sir. {it} is smaller."),
+                "on_top" => format!("{it} stays on top now, Sir."),
+                "not_on_top" => format!("Done, Sir. {it} no longer stays on top."),
                 "minimize" => if unnamed { "Done, Sir. Minimised.".into() } else { format!("Done, Sir. {app} is minimised.") },
                 "restore" => "Restored, Sir.".into(),
                 "close" => "Done, Sir. Closed.".into(),
@@ -4898,11 +4900,22 @@ pub(crate) fn another_way_knowing(text: &str, parsed: Option<&Option<Intent>>) -
     // (And a sum told as a story is no order at all.)
     // (And an order for a moment is not reworded: "pause the music when the ad comes" became a rule about a program "ad comes".)
     let for_a_moment = || crate::kit_notes::tied(text).is_some() || crate::later::unheard_moment(text).is_some();
-    if !rewording() && (crate::light_talk::again(text).is_some() || intents::no_order(text) || crate::later::order(text).is_some() || for_a_moment() || crate::fleet::command(text).is_some() || crate::phone_link::command(text, crate::phone_link::app_turn()).is_some() || crate::protocols::his_phrase(text).is_some()) {
+    let phrase = intents::normalize_phrase(text);
+    // (An alarm, an appointment or the weather in German, every word of it understood, is that: "deaktiviere den
+    // Wecker um 10 Uhr" is no order for ten o'clock.)
+    let plain = if rewording() { None } else { crate::german::in_english(&phrase, text).or_else(|| crate::plain_english::plainly(&phrase, text)) };
+    let surely = plain.as_ref().is_some_and(|(_, sure)| *sure);
+    if !rewording() && (crate::light_talk::again(text).is_some() || intents::no_order(text) || !surely && (crate::later::order(text).is_some() || for_a_moment()) || crate::fleet::command(text).is_some() || crate::phone_link::command(text, crate::phone_link::app_turn()).is_some() || crate::protocols::his_phrase(text).is_some()) {
         return None;
     }
     if REWORDING.with(|inside| inside.replace(true)) {
         return None;
+    }
+    if let Some((wording, true)) = &plain {
+        if let Some(found) = fast_as_said(wording).filter(|found| !matches!(found, Fast::Other)) {
+            REWORDING.with(|inside| inside.set(false));
+            return Some((wording.clone(), found));
+        }
     }
     let now = going_on();
     // (What `later` asks to learn how a sentence reads without it is no answer to remember.)
@@ -4920,10 +4933,10 @@ pub(crate) fn another_way_knowing(text: &str, parsed: Option<&Option<Intent>>) -
     let started = Instant::now();
     let mut stages = [Duration::ZERO; 2];
     let found = (|| {
-        let phrase = intents::normalize_phrase(text);
         // (A wording that is the sentence's own phrase is no other way of saying it: reading it
         // again cost a whole fast-path pass, "explain in detail how …" 0.8 ms.)
-        let wordings: Vec<_> = crate::ways::candidates(&phrase, text).into_iter().filter(|(wording, _)| *wording != phrase).collect();
+        let plain = plain.map(|(wording, _)| (wording, false));
+        let wordings: Vec<_> = crate::ways::candidates(&phrase, text).into_iter().chain(plain).filter(|(wording, _)| *wording != phrase).collect();
         stages[0] = started.elapsed();
         if wordings.is_empty() {
             return None;
@@ -5547,7 +5560,8 @@ fn visible_change(tool: &str, args: &Value, output: &str) -> Option<VisibleChang
         "open_website" => args["target_or_query"].as_str().is_none_or(str::is_empty),
         "configure_interface" => args.as_object().is_some_and(|o| o.len() == 1 && o.keys().any(|key| matches!(key.as_str(),
             "mixer_view" | "feature_lab" | "theme_studio" | "core_view" | "text_console" | "history" | "open_settings"))),
-        "window_management" | "arrange_jai_window" => matches!(action, "minimize" | "maximize" | "restore" | "snap_left" | "snap_right" | "resize" | "move"),
+        "window_management" | "arrange_jai_window" => matches!(action, "minimize" | "maximize" | "restore" | "snap_left" | "snap_right" | "resize" | "move"
+            | "nudge_left" | "nudge_right" | "nudge_up" | "nudge_down" | "half" | "double" | "wider" | "narrower" | "taller" | "shorter"),
         _ => false,
     };
     simple.then_some(VisibleChange::Window)

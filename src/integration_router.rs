@@ -324,7 +324,7 @@ pub fn route_text(text: &str) -> Option<Route> {
     // ---- calendar: reading ----
     // Only explicit calendar words read the calendar: "what's on my screen" is a look at the
     // monitor, never the agenda.
-    // ("Clear my calendar": he is asked which appointment, `missing`.)
+
     let empties = matches!(ws.first().map(String::as_str), Some("clear" | "empty" | "wipe" | "erase" | "reset" | "clean" | "delete" | "remove" | "cancel" | "leere" | "lösche" | "lösch"))
         || matches!((ws.first().map(String::as_str), ws.last().map(String::as_str)), (Some("mach" | "mache" | "räum" | "räume"), Some("frei" | "leer")));
     let explicit_calendar = !empties && (calendar_word || fuzzy_has(&ws, &["appointments", "appointment", "termine", "termin", "events", "agenda"]));
@@ -594,7 +594,7 @@ fn calendar_change(text: &str) -> Option<Route> {
         const MOVE: &str = r"(?:move|reschedule|shift|postpone|delay|push|bring|change|rearrange|verschiebe?|verlege?|änder[en]?)";
         const WAY: &str = r"back|forward|up|nach\s+hinten|nach\s+vorne";
         re(&format!(
-            r"(?i)^{LEAD}(?:take\s+{THE}(?P<taken>.+?)\s+off\s+(?:of\s+)?(?:my|the)\s+(?:calendar|schedule|agenda)|(?:delete|remove|cancel|erase|clear|scrap|wipe|call\s+off|get\s+rid\s+of|lösche?|entferne?|streiche?)\s+{THE}(?P<what>.+?)|{MOVE}\s+{THE}(?P<shifted>.+?)(?:\s+(?P<way>{WAY})(?:\s+by|\s+um)?|\s+by|\s+um)\s+(?P<span>(?:\S+\s+){{1,3}}(?:minutes?|mins?|hours?|days?|weeks?|minuten?|stunden?|tage?n?|wochen?))(?:\s+(?P<way2>{WAY}|later|earlier|später|früher))?|{MOVE}\s+{THE}(?P<moved>.+?)\s+(?:back\s+|up\s+|forward\s+)?(?:to|until|till|auf)\s+(?P<when>.+?)|(?:rename|retitle)\s+{THE}(?P<named>.+?)\s+(?:to|as)\s+(?P<title>.+?)|benenne?\s+{THE}(?P<named2>.+?)\s+in\s+(?P<title2>.+?)\s+um)(?:\s+(?:please|bitte))?$"
+            r"(?i)^{LEAD}(?:take\s+{THE}(?P<taken>.+?)\s+off\s+(?:of\s+)?(?:my|the)\s+(?:calendar|schedule|agenda)|(?:delete|remove|cancel|erase|clear|scrap|wipe|drop|call\s+off|get\s+rid\s+of|lösche?|entferne?|streiche?)\s+{THE}(?P<what>.+?)|{MOVE}\s+{THE}(?P<shifted>.+?)(?:\s+(?P<way>{WAY})(?:\s+by|\s+um)?|\s+by|\s+um)\s+(?P<span>(?:\S+\s+){{1,3}}(?:minutes?|mins?|hours?|days?|weeks?|minuten?|stunden?|tage?n?|wochen?))(?:\s+(?P<way2>{WAY}|later|earlier|später|früher))?|{MOVE}\s+{THE}(?P<moved>.+?)\s+(?:back\s+|up\s+|forward\s+)?(?:to|until|till|auf)\s+(?P<when>.+?)|(?:rename|retitle)\s+{THE}(?P<named>.+?)\s+(?:to|as)\s+(?P<title>.+?)|benenne?\s+{THE}(?P<named2>.+?)\s+in\s+(?P<title2>.+?)\s+um)(?:\s+(?:please|bitte))?$"
         ))
     });
     static KIND: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)\s*(?:{APPOINTMENT}|appointments|events|meetings|termine|veranstaltungen|ereignisse)$")));
@@ -628,8 +628,9 @@ fn calendar_change(text: &str) -> Option<Route> {
         return None;
     }
     // ("Clear my day", "clear my afternoon": today's.)
-    if c.name("what").is_some() && ["day", "morning", "afternoon", "evening"].contains(&said.to_lowercase().split(' ').next().unwrap_or("")) && ALL.is_match(&said) {
-        return route("modify_or_delete_calendar_event", json!({"title_or_uid": "next", "action": "delete", "day": "today"}), Mode::Act);
+    let part = said.to_lowercase().split(' ').next().unwrap_or("").to_string();
+    if c.name("what").is_some() && ["day", "morning", "afternoon", "evening"].contains(&part.as_str()) && ALL.is_match(&said) {
+        return route("modify_or_delete_calendar_event", json!({"title_or_uid": if part == "day" { "all" } else { "next" }, "action": "delete", "day": "today"}), Mode::Act);
     }
     let on_calendar = c.name("taken").is_some() || CALENDAR.is_match(&said) || [" scheduled", " planned", " booked"].iter().any(|kept| said.contains(kept)) && HAS_IT.is_match(&said);
     let said = HAS_IT.replace(&CALENDAR.replace(&said, " $1"), "").trim().to_string();
@@ -658,11 +659,19 @@ fn calendar_change(text: &str) -> Option<Route> {
     let day = day_phrase(&said);
     // ("Delete this appointment", after he told of the next one: he names it and asks first.)
     let pointed = name.is_empty() && c.name("what").is_some() && POINTED.is_match(text);
+    // ("Clear my calendar for Friday", "cancel all my meetings tomorrow": every one of them.)
+    static EVERY: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"(?i)^(?:all|every|everything|whole|entire|calendar|schedule|agenda|appointments|events|meetings|alle|alles|jeden|ganzen|kalender|termine|veranstaltungen|ereignisse)\b")
+    });
+    let every = says_event && !pointed && at.is_none() && day.is_some() && c.name("what").is_some() && EVERY.is_match(&said) && ALL.is_match(&name);
     if says_event && (pointed || matches!(name.to_lowercase().as_str(), "next" | "upcoming" | "coming" | "following" | "nächste" | "nächsten" | "nächstes" | "nachfolgende" | "folgende") || ALL.is_match(&name) && (day.is_some() || at.is_some())) {
         name = "next".to_string();
     }
+    if every {
+        name = "all".to_string();
+    }
     let which = name.split_whitespace().next().unwrap_or("").to_lowercase();
-    if ALL.is_match(&name) || name != "next" && matches!(which.as_str(), "all" | "every" | "any" | "each" | "everything" | "next" | "last" | "first" | "alle" | "jeden" | "nächsten" | "letzten") {
+    if !every && (ALL.is_match(&name) || name != "next" && matches!(which.as_str(), "all" | "every" | "any" | "each" | "everything" | "next" | "last" | "first" | "alle" | "jeden" | "nächsten" | "letzten" | "calendar" | "schedule" | "agenda")) {
         return None;
     }
     let mut args = json!({"title_or_uid": name, "action": "move"});
@@ -998,6 +1007,10 @@ fn calendar_create_sentence(text: &str, calendar_word: bool) -> Option<Route> {
     if let Some(until) = until {
         args["until"] = json!(until.to_string());
     }
+    // ("Put that in my calendar for Friday": what "that" is, the conversation knows.)
+    if args["title"].as_str().is_some_and(|title| ["it", "that", "this", "them", "das", "es", "dies"].contains(&title.to_lowercase().as_str())) {
+        return None;
+    }
     route("create_calendar_event", args, Mode::Act)
 }
 
@@ -1144,7 +1157,7 @@ mod tests {
         }
         for other in [
             "Do I have a test this week?", "What's on tonight?", "What's happening today?", "what's on my screen", "do I have time", "what do I have in my pocket", "am I free to go", "what's my day been like", "do I have anything on my shopping list today", "is there anything on Netflix tonight",
-            "every day at 7:30 open my calendar", "clear my calendar", "what are you doing tomorrow", "what's the plan", "do I have school tomorrow", "what's planned", "my schedule is a mess", "what have I got in my hand", "do I have new messages", "what's next", "how's my day",
+            "every day at 7:30 open my calendar", "clear my calendar", "clear my calendar for the dentist", "what are you doing tomorrow", "what's the plan", "do I have school tomorrow", "what's planned", "my schedule is a mess", "what have I got in my hand", "do I have new messages", "what's next", "how's my day",
         ] {
             assert_eq!(asked(other), None, "{other}");
         }
@@ -1183,13 +1196,18 @@ mod tests {
             ("delete the event I have scheduled for Friday", "next", Some("friday"), None),
             ("cancel tomorrow's meeting", "next", Some("tomorrow"), None),
             ("cancel my 3 pm meeting", "next", None, Some("15:00")),
-            ("clear my calendar for Saturday", "next", Some("saturday"), None),
-            ("cancel all my appointments tomorrow", "next", Some("tomorrow"), None),
+            ("clear my calendar for Saturday", "all", Some("saturday"), None),
+
+            ("cancel all my meetings tomorrow", "all", Some("tomorrow"), None),
+            ("clear my day", "all", Some("today"), None),
+            ("cancel my meeting tomorrow", "next", Some("tomorrow"), None),
+            ("delete the meeting on Friday from my calendar", "next", Some("friday"), None),
+            ("cancel all my appointments tomorrow", "all", Some("tomorrow"), None),
             ("remove my dinner event for Monday", "dinner", Some("monday"), None),
             ("call off the project meeting please", "project", None, None),
-            ("clear my schedule for today", "next", Some("today"), None),
+            ("clear my schedule for today", "all", Some("today"), None),
             ("clear my afternoon", "next", Some("today"), None),
-            ("clear my day from meetings", "next", Some("today"), None),
+            ("clear my day from meetings", "all", Some("today"), None),
         ] {
             let (tool, args) = args(said).unwrap_or_else(|| panic!("{said}"));
             assert_eq!((tool, args["action"].as_str(), args["title_or_uid"].as_str(), args["day"].as_str(), args["at"].as_str()), (CHANGE, Some("delete"), Some(name), day, at), "{said}: {args}");

@@ -80,6 +80,78 @@ enum Kind {
     Call,
     /// What his 3D printer prints.
     Print,
+    /// A reading of this PC's that crosses a bound.
+    Level(Level),
+}
+
+/// "My graphics card is over 80 degrees": which reading, and which bound.
+#[derive(Debug, Clone, PartialEq)]
+struct Level {
+    /// "graphics card", "processor", "memory", "graphics memory".
+    part: &'static str,
+    /// Its temperature (°C), not its load (%).
+    heat: bool,
+    over: bool,
+    bound: f32,
+}
+
+impl Level {
+    /// `words` as said behind "tell me when" ("my gpu gets hotter than 80 degrees").
+    fn of(words: &str) -> Option<Level> {
+        static LEVEL: LazyLock<Regex> = LazyLock::new(|| {
+            const PART: &str = r"(?P<part>gpu|graphics card|video card|grafikkarte|cpu|processor|prozessor|ram|memory|arbeitsspeicher|vram|graphics memory|grafikspeicher)";
+            re(&format!(
+                r"^(?:(?:the|my|this|die|der|das|den|meine?r?) )?(?:(?:temperature|temp|heat|load|usage|temperatur|auslastung) (?:of|von|in) )?(?:(?:the|my|die|der|dem|das|den|meine[rm]?) )?(?:pcs )?{PART}s?(?: (?:temperature|temp|load|usage|temperatur|auslastung))?(?P<how>(?: [a-zäöüß]+){{1,5}}?) (?P<bound>\d{{1,3}}) ?(?P<unit>degrees?|grad|°c?|celsius|percent|prozent|%)(?P<end>(?: [a-zäöüß]+){{0,3}})$"
+            ))
+        });
+        /// (All that may stand about the number; anything else is another matter: "my gpu is worth 80 percent".)
+        const FILL: &[&str] = &[
+            "is", "gets", "goes", "rises", "climbs", "hits", "reaches", "drops", "falls", "sinks", "cools", "down", "up", "to", "at", "than", "of", "has", "hotter", "warmer", "cooler", "colder", "over", "above", "beyond", "past", "more",
+            "under", "below", "less", "back", "again", "hot", "warm", "full", "used", "celsius", "or", "wird", "ist", "steigt", "fällt", "sinkt", "geht", "hat", "erreicht", "heißer", "wärmer", "kälter", "kühler", "als", "über", "unter",
+            "mehr", "weniger", "auf", "heiß", "voll", "wieder", "von", "kommt",
+        ];
+        const UNDER: &[&str] = &["drops", "falls", "sinks", "cools", "cooler", "colder", "under", "below", "less", "fällt", "sinkt", "kälter", "kühler", "unter", "weniger"];
+        let c = LEVEL.captures(words)?;
+        let about: Vec<&str> = c["how"].split_whitespace().chain(c["end"].split_whitespace()).collect();
+        let heat = !matches!(&c["unit"], "percent" | "prozent" | "%");
+        let part = match &c["part"] {
+            "gpu" | "graphics card" | "video card" | "grafikkarte" => "graphics card",
+            "cpu" | "processor" | "prozessor" => "processor",
+            "vram" | "graphics memory" | "grafikspeicher" if !heat => "graphics memory",
+            _ if !heat => "memory",
+            _ => return None,
+        };
+        let bound = c["bound"].parse().ok().filter(|n| (1.0..=if heat { 110.0 } else { 100.0 }).contains(n))?;
+        about.iter().all(|word| FILL.contains(word)).then(|| Level { part, heat, over: !about.iter().any(|word| UNDER.contains(word)), bound })
+    }
+
+    fn now(&self) -> Option<f32> {
+        if self.part == "processor" && self.heat {
+            crate::telemetry::watch_cpu_temperature();
+        }
+        let pc = crate::telemetry::newest();
+        match (self.part, self.heat) {
+            ("processor", true) => pc.cpu_temp_c,
+            ("processor", false) => Some(pc.cpu_usage_pct),
+            ("graphics card", true) => pc.gpu?.temperature_c,
+            ("graphics card", false) => pc.gpu?.utilization_pct,
+            ("graphics memory", _) => pc.gpu.and_then(|gpu| Some(gpu.vram_used_mb? as f32 / gpu.vram_total_mb? as f32 * 100.0)),
+            _ => Some(pc.ram_usage_pct),
+        }
+    }
+
+    fn crossed(&self, now: f32) -> bool {
+        if self.over { now >= self.bound } else { now <= self.bound }
+    }
+
+    fn unit(&self) -> &'static str {
+        if self.heat { "degrees" } else { "percent" }
+    }
+
+    /// "your graphics card is over 80 degrees".
+    fn words(&self) -> String {
+        format!("your {} is {} {} {}", self.part, if self.over { "over" } else { "under" }, self.bound, self.unit())
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -346,6 +418,7 @@ fn describe(w: &Watch) -> String {
         Kind::Played => "your game to end".into(),
         Kind::Call => "your call to end".into(),
         Kind::Print => "your print to finish".into(),
+        Kind::Level(level) => format!("the moment {}", level.words()),
     }
 }
 
@@ -408,6 +481,18 @@ async fn check() -> Vec<String> {
             }
             Kind::Played => when(kit_games::playing().is_none(), "Your game is over, Sir.".into()),
             Kind::Call => when(!crate::call_mode::in_call(), "Your call is over, Sir.".into()),
+            Kind::Level(level) => match level.now().filter(|now| level.crossed(*now)) {
+                // (A load leaps about: it is to stand there for two looks.)
+                Some(_) if !level.heat && w.last_try.is_none() => {
+                    tried(Some(Instant::now()));
+                    Seen::NotYet
+                }
+                Some(now) => Seen::Done(format!("Your {} is at {now:.0} {}, Sir.", level.part, level.unit())),
+                None => {
+                    tried(None);
+                    Seen::NotYet
+                }
+            },
             Kind::Print => {
                 tried(Some(Instant::now()));
                 match tokio::task::spawn_blocking(printer_link::look).await {
@@ -529,6 +614,9 @@ static OTHER_DONE: LazyLock<Regex> = LazyLock::new(|| {
 /// done", "after this song", "sobald GitHub wieder online ist"); None: they are no condition, or
 /// one that has a rule of its own ("when Discord closes, …" is for every time).
 pub fn happening(words: &str) -> Option<Value> {
+    if let Some(rest) = ["when ", "once ", "if ", "as soon as ", "wenn ", "sobald ", "falls "].iter().find_map(|lead| words.strip_prefix(lead)).filter(|rest| Level::of(rest).is_some()) {
+        return Some(json!({"watch": "level", "target": rest}));
+    }
     if DOWNLOAD_DONE.is_match(words) {
         return Some(json!({"watch": "download"}));
     }
@@ -680,6 +768,14 @@ pub async fn look(watch: &str, target: &str) -> Result<Wait, Nothing> {
         },
         "call" if crate::call_mode::in_call() => wait(Kind::Call, "your call", "when your call is over".into(), None),
         "call" => no("I see no call going on".into()),
+        "level" => {
+            let Some(level) = Level::of(target) else { return no("I did not catch which reading".into()) };
+            match level.now() {
+                None => no(format!("I can't read your {}'s {}", level.part, if level.heat { "temperature" } else { "load" })),
+                Some(now) if level.heat && level.crossed(now) => Err(Nothing::Already(format!("Your {} is at {now:.0} degrees already", level.part))),
+                Some(_) => wait(Kind::Level(level.clone()), level.part, format!("when {}", level.words()), None),
+            }
+        }
         "print" => match tokio::task::spawn_blocking(printer_link::prints).await {
             Ok(Err(line)) => no(line.split(" Shall I").next().unwrap_or_default().replace(", Sir", "").trim_end_matches('.').to_string()),
             _ => wait(Kind::Print, "your print", "when your print is done".into(), None),
@@ -702,9 +798,9 @@ pub fn is_tool(name: &str) -> bool {
 pub fn definitions() -> Vec<Value> {
     vec![json!({"type": "function", "function": {
         "name": TOOL,
-        "description": "Keeps an eye on something and tells Sir once it happens. download: the download in his browser or in Steam finishes (`target`: one Steam game). closes: the application `target` exits (a render, an export, a game's update). work: the build or installation that runs is done. starts: `target` starts. online: the website `target` answers again. over: the song or film that plays ends. played: his game ends. call: the call he is in ends. list: what is being watched. cancel: stop watching (`target`, or everything).",
+        "description": "Keeps an eye on something and tells Sir once it happens. download: the download in his browser or in Steam finishes (`target`: one Steam game). closes: the application `target` exits (a render, an export, a game's update). work: the build or installation that runs is done. starts: `target` starts. level: the graphics card, processor or memory crosses a bound (`target`: gpu is over 80 degrees). online: the website `target` answers again. over: the song or film that plays ends. played: his game ends. call: the call he is in ends. list: what is being watched. cancel: stop watching (`target`, or everything).",
         "parameters": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["download", "closes", "work", "starts", "online", "over", "played", "call", "print", "list", "cancel"]},
+            "action": {"type": "string", "enum": ["download", "closes", "work", "starts", "online", "over", "played", "call", "print", "level", "list", "cancel"]},
             "target": {"type": "string", "description": "the application, website or game"}
         }, "required": ["action"]}
     }})]
@@ -713,6 +809,16 @@ pub fn definitions() -> Vec<Value> {
 /// "Tell me when my download is done", "tell me when Blender is finished" (only while it runs),
 /// "sag mir wenn GitHub wieder online ist".
 pub fn intent(s: &str) -> Option<Value> {
+    // ("Stop watching my graphics card".)
+    static NO_MORE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:stop|quit) watching (?P<en>(?:(?:my|the) )?[a-z ]+)$|^(?:beobachte|überwache) (?P<de>(?:(?:meine?n?|die|den) )?[a-zäöü]+) nicht mehr$"));
+    if let Some(level) = NO_MORE.captures(s).and_then(|c| Level::of(&format!("{} is over 50 percent", c.name("en").or(c.name("de"))?.as_str()))) {
+        return Some(json!({ "action": "cancel", "target": level.part }));
+    }
+    // ("Warn me if my GPU gets hotter than 80 degrees".)
+    static LEVEL: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:warn|alert|tell|notify|ping|remind) me (?:when|if|once|as soon as|whenever) (?P<en>.+)$|^let me know (?:when|if|once|as soon as|whenever) (?P<en2>.+)$|^(?:warne? mich|sag(?:e)? mir(?: bescheid)?|sag(?:e)? bescheid|gib (?:mir )?bescheid|melde dich|erinnere? mich) (?:wenn|sobald|falls) (?P<de>.+)$"));
+    if let Some(level) = LEVEL.captures(s).and_then(|c| Some(["en", "en2", "de"].iter().find_map(|n| c.name(n))?.as_str().to_string())).filter(|words| Level::of(words).is_some()) {
+        return Some(json!({ "action": "level", "target": level }));
+    }
     const LEADS: &[&str] = &["remind me when ", "erinnere mich wenn ", "tell me when ", "let me know when ", "notify me when ", "ping me when ", "alert me when ", "sag mir wenn ", "sag mir bescheid wenn ", "gib mir bescheid wenn ", "sag bescheid wenn ", "gib bescheid wenn ", "melde dich wenn "];
     let Some(rest) = LEADS.iter().find_map(|l| s.find(l).map(|i| s[i + l.len()..].trim())) else {
         // "When the download is done, tell me."
@@ -756,7 +862,7 @@ pub async fn run(args: &Value) -> Result<String, String> {
     match action {
         "closes" | "starts" if target.is_empty() => Ok(spoken("Which application?", "Which application, Sir?")),
         "online" if target.is_empty() => Ok(spoken("Which website?", "Which website, Sir?")),
-        "download" | "closes" | "work" | "starts" | "online" | "over" | "played" | "call" | "print" => match look(action, &target).await {
+        "download" | "closes" | "work" | "starts" | "online" | "over" | "played" | "call" | "print" | "level" => match look(action, &target).await {
             Err(Nothing::Already(line) | Nothing::No(line)) => Ok(spoken(&line, format!("{line}, Sir."))),
             Ok(found) => {
                 let told = found.told.clone();
@@ -791,6 +897,37 @@ pub async fn run(args: &Value) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reading_that_crosses_a_bound_is_watched() {
+        let level = |part, heat, over, bound| Some(Level { part, heat, over, bound });
+        for (said, want) in [
+            ("my gpu is over 80 degrees", level("graphics card", true, true, 80.0)),
+            ("my graphics card gets hotter than 85 degrees", level("graphics card", true, true, 85.0)),
+            ("the temperature of my cpu goes above 90 degrees celsius", level("processor", true, true, 90.0)),
+            ("the cpu cools down to 50 degrees", level("processor", true, false, 50.0)),
+            ("the cpu usage drops below 20 percent", level("processor", false, false, 20.0)),
+            ("my ram is 90 percent full", level("memory", false, true, 90.0)),
+            ("the vram is over 95 %", level("graphics memory", false, true, 95.0)),
+            ("meine grafikkarte über 80 grad heiß wird", level("graphics card", true, true, 80.0)),
+            ("der prozessor wärmer als 90 grad wird", level("processor", true, true, 90.0)),
+            ("my gpu is worth 80 percent of its price", None),
+            ("my ram is over 80 degrees", None),
+            ("the oven is over 80 degrees", None),
+            ("my gpu is over 300 degrees", None),
+        ] {
+            assert_eq!(Level::of(said), want, "{said}");
+        }
+        for said in ["tell me when my gpu is over 80 degrees", "warn me if my gpu gets hotter than 80 degrees", "sag mir bescheid wenn meine grafikkarte über 80 grad heiß wird", "let me know if the cpu goes above 90 degrees"] {
+            assert_eq!(intent(said).unwrap()["action"], "level", "{said}");
+        }
+        assert_eq!(happening("when my gpu is over 85 degrees").unwrap()["watch"], "level", "an order may wait for it too");
+        assert_eq!(intent("stop watching my gpu"), Some(json!({ "action": "cancel", "target": "graphics card" })));
+        assert_eq!(intent("stop watching the video"), None);
+        let hot = Level::of("my gpu is over 80 degrees").unwrap();
+        assert!(hot.crossed(80.0) && !hot.crossed(79.4) && Level::of("the cpu drops under 50 degrees").unwrap().crossed(49.0));
+        assert_eq!(hot.words(), "your graphics card is over 80 degrees");
+    }
 
     #[test]
     fn applications_and_sites_are_recognised() {

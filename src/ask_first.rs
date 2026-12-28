@@ -490,7 +490,7 @@ pub(crate) fn risk_line(tool: &str, args: &Value) -> Option<String> {
     // (The installer asks by itself, and by the program's name.)
     // (An appointment nobody has named yet: there is none, or he is asked which of them.)
     // (A fact is known again by "undo that".)
-    if !destroys || matches!(tool, "remove_widget" | "github_installer" | "delete_memory") || tool == "modify_or_delete_calendar_event" && name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case("next")) {
+    if !destroys || matches!(tool, "remove_widget" | "github_installer" | "delete_memory") || tool == "modify_or_delete_calendar_event" && name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case("next") || n.eq_ignore_ascii_case("all")) {
         return None;
     }
     if tool == "whenever_rule" {
@@ -503,6 +503,7 @@ pub(crate) fn risk_line(tool: &str, args: &Value) -> Option<String> {
     }
     Some(match name {
         // (One appointment comes back with "undo that", a series of them does not.)
+        Some(n) if args["title_or_uid"] == "all" => format!("That deletes {n}. Shall I, Sir?"),
         Some(n) if tool == "modify_or_delete_calendar_event" && !n.ends_with(" of the series") => format!("That deletes '{n}', Sir. Shall I delete it?"),
         Some(n) => format!("That deletes '{n}', Sir, and I keep no copy. Shall I delete it?"),
         None => "That deletes it for good, Sir, and I keep no copy. Shall I delete it?".to_string(),

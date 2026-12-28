@@ -2807,6 +2807,10 @@ pub async fn tool(args: &Value) -> Result<String, String> {
             let now = output_devices().await?.into_iter().find(|d| d.default).map(|d| d.name);
             Ok(now.map_or("No output device is active, Sir.".to_string(), |device| format!("The sound is leaving through {device}, Sir.")))
         }
+        "microphone" => Ok(match microphone_state().await {
+            Some(mic) => format!("I hear you through {}, Sir.{}", mic.name, if mic.muted { " It is muted." } else { "" }),
+            None => "I see no microphone, Sir.".to_string(),
+        }),
         // Which device plays is Windows' and the audio router's to say, not his.
         "switch_device" => {
             let now = output_devices().await.ok().and_then(|devices| devices.into_iter().find(|d| d.default)).map(|d| d.name);

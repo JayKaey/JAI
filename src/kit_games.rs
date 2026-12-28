@@ -208,7 +208,7 @@ pub fn find(query: &str) -> Option<Game> {
 
 static START: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:please\s+)?(?:start|launch|boot up|fire up)\s+(?:the\s+game\s+|my\s+)?(.+?)(?:\s+for me)?(?:\s+please)?$"));
 static LIST: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:what|which)\s+games\s+(?:do i have|have i got|are installed|did i install)|^(?:list|show)\s+(?:me\s+)?(?:all\s+)?my\s+games$"));
-static PLAYTIME: LazyLock<Regex> = LazyLock::new(|| re(r"^how (?:long|much) (?:have|did) i (?:been )?(?:play(?:ed|ing)?|gam(?:ed|ing))(?: (?P<week>this week)| today)?$|^(?:what|which) games? (?:have|did) i (?:been )?play(?:ed|ing)?(?: (?P<week3>this week)| today)$|^(?:my )?play ?time(?: today| (?P<week2>this week))?$"));
+static PLAYTIME: LazyLock<Regex> = LazyLock::new(|| re(r"^how (?:long|much) (?:have|did) i (?:been )?(?:play(?:ed|ing)?|gam(?:ed|ing))(?: (?P<week>this week)| today)?$|^(?:what(?: games?)?|which games?) (?:have|did) i (?:been )?play(?:ed|ing)?(?: (?P<week3>this week)| today)$|^(?:my )?play ?time(?: today| (?P<week2>this week))?$"));
 static AFTER: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:remind me|tell me)\s+(?:after|when)\s+(?:the|my|this)\s+game(?:\s+is\s+over|\s+ends|\s+is\s+done)?\s+(?:to\s+|that\s+|about\s+)?(?P<a>.+)$|^after\s+(?:the|my|this)\s+game\s+remind me\s+(?:to\s+|that\s+|about\s+)?(?P<b>.+)$")
 });

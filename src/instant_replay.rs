@@ -245,9 +245,7 @@ impl Replay {
             return Ok(spoken(format!("The clips: {action}."), "Very good, Sir."));
         }
         let all = user_folder("Videos").join("JAI_Clips");
-        let film = |folder: PathBuf| ["clip.mp4", "clip.avi"].map(|name| folder.join(name)).into_iter().find(|file| file.is_file());
-        let newest = std::fs::read_dir(&all).ok().and_then(|entries| entries.flatten().filter_map(|entry| film(entry.path())).max_by_key(|file| file.metadata().and_then(|about| about.modified()).ok()));
-        let Some(newest) = newest else { return Ok(spoken("There is no clip yet.", "There is no clip yet, Sir.")) };
+        let Some(newest) = newest_clip(&all) else { return Ok(spoken("There is no clip yet.", "There is no clip yet, Sir.")) };
         match action {
             "play" => {
                 tools.focus.note_file(&newest);
@@ -289,6 +287,10 @@ impl Replay {
             }
             self.stop();
             return Ok(spoken("Instant Replay off.", "I keep nothing of your screen any more, Sir."));
+        }
+        if args["action"] == "share" && !crate::platform::hands_off() && !crate::live_self_tester::dry() {
+            let newest = if args["of"] == "recording" { crate::screen_recorder::newest() } else { newest_clip(&user_folder("Videos").join("JAI_Clips")) };
+            return crate::film_share::share(tools, args, newest).await;
         }
         if let Some(action) = args["action"].as_str().filter(|action| *action != "clip") {
             return self.clips(action, args, tools);
@@ -351,6 +353,10 @@ impl Replay {
         let size_mb = file_size(&video) as f64 / 1_048_576.0;
         info!("[REPLAY] Saved {} frames ({covered:.1} s at {fps:.1} fps, {size_mb:.1} MB) to {}", frames.len(), video.display());
         tools.stark.pulse(&["brain", "replay", "vision"], false);
+        // ("Clip that for Discord".)
+        if let Some(limit) = num_arg(args, &["limit_mb"]) {
+            return crate::film_share::ready(tools, &video, None, Some(limit)).await;
+        }
         let pictures = if film.is_some() { "with the PC's sound".to_string() } else { format!("{} frames at {fps:.1} fps", frames.len()) };
         let display = format!(
             "Instant Replay saved: the last {:.0} s ({pictures}, {size_mb:.1} MB{}).\nVideo: {}\nFolder: {}",
@@ -361,6 +367,11 @@ impl Replay {
         );
         Ok(spoken(display, format!("Clipped, Sir. The last {:.0} seconds are saved; the video is in your chat.", covered.max(1.0).round())))
     }
+}
+
+fn newest_clip(all: &Path) -> Option<PathBuf> {
+    let film = |folder: PathBuf| ["clip.mp4", "clip.avi"].map(|name| folder.join(name)).into_iter().find(|file| file.is_file());
+    std::fs::read_dir(all).ok()?.flatten().filter_map(|entry| film(entry.path())).max_by_key(|file| file.metadata().and_then(|about| about.modified()).ok())
 }
 
 fn file_size(path: &Path) -> u64 {
@@ -767,11 +778,13 @@ pub fn mjpeg_avi(frames: &[Vec<u8>], fps: f32) -> Option<Vec<u8>> {
 pub fn tool_definition() -> Value {
     json!({"type": "function", "function": {
         "name": "save_instant_replay",
-        "description": "Instant Replay: save the last minute (or `seconds`) of the screen as a real video (MP4, or AVI without ffmpeg) plus the conversation's transcript in Videos\\JAI_Clips. Use for 'clip that', 'clip the last 30 seconds', 'save that', 'instant replay'.",
+        "description": "Instant Replay: save the last minute (or `seconds`) of the screen as a real video (MP4, or AVI without ffmpeg) plus the conversation's transcript in Videos\\JAI_Clips. Use for 'clip that', 'clip the last 30 seconds', 'save that', 'instant replay'. With action share the last clip or screen recording is made small enough for Discord or cut to its last seconds, and copied to the clipboard.",
         "parameters": {"type": "object", "properties": {
             "seconds": {"type": "integer", "description": "How far back (default: the whole buffer, 60 s)"},
             "keep": {"type": "boolean", "description": "Only to turn Instant Replay on (true: keep the last minute of the screen from now on) or off (false)"},
-            "action": {"type": "string", "enum": ["clip", "play", "folder", "trash", "status"], "description": "clip (default), or play, find or delete the last clip"}
+            "action": {"type": "string", "enum": ["clip", "play", "folder", "trash", "status", "share"], "description": "clip (default), or play, find or delete the last clip; share: make it small, cut it, copy it"},
+            "of": {"type": "string", "enum": ["clip", "recording"], "description": "What is shared: the last clip (default) or the last screen recording"},
+            "limit_mb": {"type": "number", "description": "The most megabytes it may have (Discord: 10, WhatsApp: 16)"}
         }}
     }})
 }

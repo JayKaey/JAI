@@ -351,15 +351,20 @@ fn called<'a>(events: &'a [CalEvent], about: &str, now: NaiveDateTime) -> Option
     events.iter().filter(|e| e.end > now && (about.is_empty() || fit(e) > 0)).min_by_key(|e| (std::cmp::Reverse(fit(e)), e.start))
 }
 
-/// The entry his last order changed: its id as it stands now, and the entry as it was (None: that
+/// The entries his last order changed: the id of each as it stands now, and the entry as it was (None: that
 /// order made it).
-static BEFORE: Mutex<Option<(String, Option<CalEvent>)>> = Mutex::new(None);
+static BEFORE: Mutex<Vec<(String, Option<CalEvent>)>> = Mutex::new(Vec::new());
 /// Whether the order he just carried out is that one. (One that found nothing changed nothing.)
 static CHANGED: AtomicBool = AtomicBool::new(false);
 
-fn stood(was: Option<(String, Option<CalEvent>)>) {
-    CHANGED.store(was.is_some(), Ordering::Release);
+fn stood(was: Vec<(String, Option<CalEvent>)>) {
+    CHANGED.store(!was.is_empty(), Ordering::Release);
     *BEFORE.lock().unwrap_or_else(|e| e.into_inner()) = was;
+}
+
+/// "Clear my calendar", "cancel all my meetings tomorrow": every entry, not one of a name.
+fn means_all(args: &Value) -> bool {
+    str_arg(args, &["title_or_uid"]).is_some_and(|which| which.eq_ignore_ascii_case("all"))
 }
 
 /// Whether "undo that" can put the calendar back as it was before the order he just carried out.
@@ -390,13 +395,14 @@ impl Pim {
     /// Friday"); and whether he has to say which: several, and he gave no name ("next").
     async fn entries_meant(&self, args: &Value) -> Result<(Vec<CalEvent>, String, bool), String> {
         let query = str_arg(args, &["title_or_uid", "title", "uid", "event"]).ok_or("modify_or_delete_calendar_event needs 'title_or_uid'.")?;
-        let (now, nameless) = (Local::now().naive_local(), query.eq_ignore_ascii_case("next"));
+        let (now, every) = (Local::now().naive_local(), means_all(args));
+        let nameless = every || query.eq_ignore_ascii_case("next");
         let today = now.date();
         let _ = self.schedule(today - ChronoDuration::days(1), today + ChronoDuration::days(60)).await;
         // ("My meeting tomorrow", "the dentist on Friday": only that day's.)
         let day = str_arg(args, &["day"]).map(|day| parse_range(Some(day), today));
         let mut found = if nameless { self.calendar().events_between(now, now + ChronoDuration::days(60)) } else { self.calendar().find(query) };
-        found.retain(|e| day.as_ref().is_none_or(|day| (day.from..=day.to).contains(&e.start.date())) && (!nameless || e.start > now));
+        found.retain(|e| day.as_ref().is_none_or(|day| (day.from..=day.to).contains(&e.start.date())) && (!nameless || e.start > now || every && e.end > now));
         if nameless {
             found = with_hours_first(found);
         }
@@ -407,7 +413,7 @@ impl Pim {
                 found = then;
             }
         }
-        let which = nameless && day.is_some() && found.len() > 1;
+        let which = nameless && !every && day.is_some() && found.len() > 1;
         let on = day.map_or(String::new(), |day| format!(" {}", if day.from == day.to { on_day(day.from, today) } else { day.label }));
         Ok((found, on, which))
     }
@@ -415,7 +421,19 @@ impl Pim {
     /// The same order with the entry's own id, and a name to ask by ("Dentist, tomorrow at 15:00"): what
     /// he is asked about is what goes. With none, or several to choose from, it stays as it was.
     pub async fn naming_the_entry(&self, mut args: Value) -> Value {
-        if let Ok((found, _, false)) = self.entries_meant(&args).await {
+        if let Ok((found, on, false)) = self.entries_meant(&args).await {
+            if means_all(&args) {
+                let mut names: Vec<String> = found.iter().filter(|e| !e.recurring).map(|e| e.title.clone()).collect();
+                let n = names.len();
+                if n > 5 {
+                    names.splice(4.., [format!("{} more", n - 4)]);
+                }
+                if n > 0 {
+
+                    args["name"] = json!(format!("{}{on}: {}", if n == 1 { "one appointment".into() } else { format!("all {n} appointments") }, crate::briefing::join_and(&names)));
+                }
+                return args;
+            }
             if let (Some(e), Some(order)) = (found.first(), args.as_object_mut()) {
                 let day = on_day(e.start.date(), Local::now().date_naive());
                 // (Of a series only the whole can go: he is told so before he says yes.)
@@ -1128,7 +1146,7 @@ pub fn tool_definitions() -> Vec<Value> {
         }}),
         json!({"type": "function", "function": {
             "name": "modify_or_delete_calendar_event",
-            "description": "Move, rename or delete one of Sir's calendar events, found by title or uid.",
+            "description": "Move, rename or delete one of Sir's calendar events, found by title or uid ('all' and a day: delete every one of them).",
             "parameters": {"type": "object", "properties": {
                 "title_or_uid": {"type": "string"},
                 "action": {"type": "string", "enum": ["move", "rename", "delete"]},
@@ -1343,7 +1361,7 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
             let spoken = calendar_client::confirmation(&ev) + &calendar_client::clash_line(&overlapping);
             let mut out = timed(pim.calendar().create(&cfg, token.as_deref(), ev.clone())).await?;
             crate::amends::entry(&ev, false);
-            stood(Some((ev.uid.clone(), None)));
+            stood(vec![(ev.uid.clone(), None)]);
             if !clashes.is_empty() {
                 out.push_str(&format!(" Note: it overlaps {}.", clashes.join(", ")));
             }
@@ -1357,8 +1375,17 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
             let action = str_arg(args, &["action"]).unwrap_or("move").to_lowercase();
             CHANGED.store(false, Ordering::Release);
             if action == "bring_back" {
-                let before = BEFORE.lock().unwrap_or_else(|e| e.into_inner()).take();
-                return pim.bring_back(before.ok_or("There is no change of your calendar to take back.")?).await;
+                let before = std::mem::take(&mut *BEFORE.lock().unwrap_or_else(|e| e.into_inner()));
+                let (n, mut told) = (before.len(), Err("There is no change of your calendar to take back.".to_string()));
+                for was in before {
+                    told = Ok(pim.bring_back(was).await?);
+                }
+                let line = format!("All {n} appointments are back, Sir.");
+                return if n > 1 { Ok(crate::kit::say(&line, &line)) } else { told };
+            }
+            // (He empties a day or a week, never the whole calendar.)
+            if means_all(args) && str_arg(args, &["day"]).is_none() {
+                return crate::missing::run(&json!({ "question": "For which day, Sir?", "orders": ["clear my calendar for {}"], "tool": "modify_or_delete_calendar_event" }));
             }
             let (matches, on, which) = pim.entries_meant(args).await?;
             let new_time = str_arg(args, &["new_time", "new_start", "time", "start_time"]);
@@ -1387,10 +1414,30 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
             };
             let cfg = pim.config().read(|s| s.calendar.clone());
             let token = pim.config().token(CALENDAR).filter(|_| cfg.enabled);
+            // ("Clear my calendar for Friday". What repeats stays: only the whole series could go.)
+            if drops && means_all(args) {
+                let (series, once): (Vec<CalEvent>, Vec<CalEvent>) = matches.into_iter().partition(|e| e.recurring);
+                let mut gone = Vec::new();
+                for ev in once {
+                    timed(pim.calendar().delete(&cfg, token.as_deref(), &ev)).await?;
+                    gone.push((String::new(), Some(ev)));
+                    stood(gone.clone());
+                }
+                let mut stays: Vec<String> = series.into_iter().map(|e| e.title).collect();
+                stays.sort();
+                stays.dedup();
+                let stays = if stays.is_empty() { String::new() } else { format!(" What repeats stays: {}.", crate::briefing::join_and(&stays)) };
+                let line = match gone.len() {
+                    0 => format!("There is nothing to delete{on}, Sir.{stays}"),
+                    1 => format!("One appointment deleted, Sir.{stays}"),
+                    n => format!("{n} appointments deleted, Sir.{stays}"),
+                };
+                return Ok(crate::kit::say(&line, &line));
+            }
             if drops {
                 let gone = timed(pim.calendar().delete(&cfg, token.as_deref(), &ev)).await?;
                 // (A series is not brought back: only this one of its days is known here.)
-                stood(Some((String::new(), Some(ev))).filter(|(_, was)| was.as_ref().is_some_and(|was| !was.recurring)));
+                stood(if ev.recurring { Vec::new() } else { vec![(String::new(), Some(ev))] });
                 return Ok(gone);
             }
             if new_time.is_none() && new_title.is_none() && shift.is_none() {
@@ -1418,7 +1465,7 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
             crate::amends::entry(&ev, false);
             let told = timed(pim.calendar().reschedule(&cfg, token.as_deref(), &ev, start, end, new_title)).await?;
             if !told.contains(" already stands there") {
-                stood(Some((ev.uid.clone(), Some(ev))));
+                stood(vec![(ev.uid.clone(), Some(ev))]);
             }
             Ok(told)
         }

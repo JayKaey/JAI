@@ -544,6 +544,17 @@ fn parts(lines: &[&Line]) -> Vec<(bool, usize)> {
     out
 }
 
+/// When each chorus of a song begins (s), and its longest stretch without words between two lines: its solo.
+pub fn places(lyrics: &Lyrics) -> (Vec<f32>, Option<f32>) {
+    let lines = sung_lines(lyrics);
+    let parts = parts(&lines);
+    let begins = |i: usize| parts[i].0 && (parts[i].1 == 0 || i == 0 || !parts[i - 1].0);
+    let ends = |line: &Line| line.words.last().map_or(line.at + 0.07 * line.text.chars().count() as f32, |(_, until)| *until);
+    let gaps = lines.windows(2).map(|pair| (ends(pair[0]), pair[1].at)).filter(|(from, until)| until - from > 12.0);
+    let solo = gaps.max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0))).map(|(from, _)| from);
+    ((0..lines.len()).filter(|i| begins(*i)).map(|i| lines[i].at).collect(), solo)
+}
+
 /// Shows `score` (the song `lyrics`) as `show` has it.
 pub fn stage(score: &mut Score, lyrics: &Lyrics, show: &Show) {
     let lines = sung_lines(lyrics);
