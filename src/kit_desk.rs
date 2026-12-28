@@ -449,6 +449,7 @@ mod tests {
             ("recent_files", &["file_helper"]),
             ("file_orders", &["file_helper"]),
             ("picture_copies", &["file_helper"]),
+            ("cut_out", &["file_helper"]),
             ("qr_code", &["desk_helper"]),
             ("path_and_folder", &["file_helper"]),
         ] {

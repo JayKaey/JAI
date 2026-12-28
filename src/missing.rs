@@ -9,6 +9,8 @@ use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 pub const TOOL: &str = "ask_for_detail";
+/// The tools of the games he plays with Sir.
+pub const GAMES: &str = "chess|song_quiz|drill|light_talk";
 /// How long he waits for the answer once he has asked.
 const WAITS: Duration = Duration::from_secs(20);
 
@@ -172,6 +174,12 @@ static LACKS: LazyLock<Vec<(Regex, &str, &[&str], &str)>> = LazyLock::new(|| {
         ),
         (re(r"^(?:play|start|put\s+on)\s+(?:a|one\s+of\s+my)\s+playlists?$"), "Which one, Sir?", &["play the playlist {}"], "control_music"),
         (re(r"^(?:open|start|launch)\s+(?:an|a|some)\s+(?:app|application|program|website)$"), "Which one, Sir?", &["open {}"], "open_application"),
+        (
+            re(r"^(?:(?:lets|let s|let's|can we|shall we|do you want to|you want to|wanna|i want to|i d like to|id like to|i'd like to)\s+)?play\s+(?:a|some|another)\s+games?(?:\s+(?:with|against)\s+(?:me|you|each\s+other)|\s+together)?$|^(?:spiel|spiele)\s+(?:ein|noch\s+ein)\s+spiel\s+mit\s+mir$|^(?:lass|lasst)\s+uns\s+(?:ein\s+spiel|was|etwas)\s+(?:zusammen\s+)?spielen$|^(?:spielen|spiel)\s+wir\s+(?:ein\s+spiel|was|etwas)$"),
+            "Chess, guess the song, the capitals or a riddle, Sir?",
+            &["play {}", "{}", "quiz me on {}", "tell me {}", "tell me a {}"],
+            GAMES,
+        ),
     ]
 });
 

@@ -250,7 +250,7 @@ static TALK: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Whether one of `parts` is `name`. The `other` one, the band beside the song, may stand with it.
-fn is_named(parts: &[&str], name: &str, other: &str) -> bool {
+pub(crate) fn is_named(parts: &[&str], name: &str, other: &str) -> bool {
     let (name_plain, other) = (plain(name), plain(other));
     let size = name_plain.chars().count();
     // (A short name has to be said as it is: "One" is inside half of all sentences. A longer

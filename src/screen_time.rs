@@ -14,13 +14,15 @@
 //! and he says it once when today's time passes the limit (`count_limits`), in a game too.
 
 use crate::features::{bar, spoken, str_arg};
+use crate::pattern::{re, Regex};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
+use tracing::info;
 
 /// Seconds between two samples.
 pub const SAMPLE_SECS: u64 = 15;
@@ -103,6 +105,160 @@ pub fn count_limits(day: &str, process: &str, title: &str) -> Vec<String> {
         }
     }
     lines
+}
+
+// --------------------------------------------------------------------------- what is blocked ----
+
+const BLOCKS: &str = "app_block";
+
+/// Sites he may shut by name; a program is known by itself.
+const SITES: &[&str] = &["YouTube", "TikTok", "Instagram", "Twitch", "Netflix", "Reddit", "Facebook", "Twitter", "Snapchat", "Pinterest", "Amazon", "Disney+", "Prime Video", "Crunchyroll", "Discord", "WhatsApp", "Roblox", "Steam", "chess.com", "Minecraft", "Fortnite", "Valorant", "League of Legends", "Rocket League", "Overwatch", "Counter-Strike"];
+
+/// "YouTube" and "you tube" are one.
+fn plain(name: &str) -> String {
+    name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// "Block YouTube until eight", "keep me off TikTok for two hours", "sperr YouTube bis acht",
+/// "unblock YouTube", "what's blocked?": this tool's arguments. (`Err`: until when is missing.)
+pub fn block_order(s: &str) -> Option<Result<Value, Value>> {
+    static BLOCK: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:please )?(?:block|keep me (?:off|away from|out of)|(?:don'?t let me|stop me (?:from )?) ?(?:open(?:ing)?|us(?:e|ing)|play(?:ing)?|watch(?:ing)?|on|onto|go(?:ing)? on(?:to)?)|sperre?|blockiere?) (?P<what>.+?)(?: for me)?(?: (?P<when>(?:until|till|til|for|bis|für|while|during|solange|während) .+))?$")
+    });
+    static FREE: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:(?:unblock|unlock|stop blocking|(?:lift|remove|end|delete) the block (?:on|from|of)|entsperre?|(?:gib|gebe?)) (?P<what>.+?)(?: again| wieder frei)?|(?:allow|let me (?:open|use|play|watch|on|onto)) (?P<what2>.+?) again)$")
+    });
+    static LIST: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:what'?s|what is|what are|which (?:apps?|programs?|sites?|websites?|games?) are) (?:still |currently )?blocked(?: right now| at the moment)?|was ist (?:gerade |noch )?(?:gesperrt|blockiert))$"));
+    static IS_IT: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:is (?P<what>.+?) (?:still )?blocked|ist (?P<what2>.+?) (?:noch )?(?:gesperrt|blockiert))$"));
+    if LIST.is_match(s) || IS_IT.captures(s).and_then(|c| known(c.name("what").or(c.name("what2"))?.as_str())).is_some() {
+        return Some(Ok(json!({ "action": "blocks" })));
+    }
+    if let Some(c) = FREE.captures(s) {
+        let name = c.name("what").or(c.name("what2"))?.as_str();
+        return each(name).map(|apps| Ok(json!({ "action": "unblock", "app": apps.join(" and ") })));
+    }
+    let c = BLOCK.captures(s)?;
+    let app = each(&c["what"])?.join(" and ");
+    let Some(when) = c.name("when").map(|when| when.as_str()) else {
+        return Some(Err(json!({ "question": "Until when, Sir?", "orders": [format!("block {app} until {{}}"), format!("block {app} for {{}}")], "tool": "screen_time_report" })));
+    };
+    // ("While I do my homework", "until I say so": until he frees it.)
+    static OPEN: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:while|during|solange|während|(?:until|till|til) i|bis ich|for (?:good|now)|für immer|until further notice)\b"));
+    if OPEN.is_match(when) {
+        return Some(Ok(json!({ "action": "block", "app": app, "until": NO_END })));
+    }
+    let now = chrono::Local::now();
+    let span = ["for ", "für "].iter().find_map(|lead| when.strip_prefix(lead)).and_then(crate::later::span_secs);
+    let until = span.map(|secs| now + chrono::Duration::seconds(secs)).or_else(|| crate::later::until(when, now))?;
+    Some(Ok(json!({ "action": "block", "app": app, "until": until.timestamp() })))
+}
+
+/// The site or program he means, by the name it bears.
+fn known(name: &str) -> Option<String> {
+    let site = SITES.iter().find(|site| plain(site) == plain(name)).map(|site| site.to_string());
+    site.or_else(|| crate::appindex::is_known(name).then(|| crate::apps::display_name(name)))
+}
+
+/// "YouTube and TikTok": each of them (`None`: one is no site or program of his).
+fn each(names: &str) -> Option<Vec<String>> {
+    if let Some(one) = known(names) {
+        return Some(vec![one]);
+    }
+    names.replace(" und ", " and ").replace(", ", " and ").split(" and ").map(|name| known(name.trim())).collect()
+}
+
+/// A block without an end: until he frees it.
+const NO_END: i64 = 4_102_444_800;
+
+/// What is shut, and until when.
+fn blocks() -> Vec<(String, i64)> {
+    crate::kit::list(BLOCKS).into_iter().filter_map(|(_, v, _)| Some((v["name"].as_str()?.to_string(), v["until"].as_i64()?))).collect()
+}
+
+/// Which of them stands in front, and whether as a page: a program by its process, a site by a
+/// part of its tab's title ("A film - YouTube — Mozilla Firefox"; a page about YouTube is none).
+fn shut(blocks: &[(String, i64)], process: &str, title: &str) -> Option<(String, i64, bool)> {
+    let (browser, process) = (crate::read_later::is_browser(process), plain(process));
+    let parts: Vec<String> = title.replace(['—', '–', '|', '·', '/'], "-").split(" - ").map(plain).collect();
+    let pages: Vec<&str> = parts.iter().map(|part| part.trim_start_matches(|c: char| c.is_ascii_digit())).collect();
+    blocks.iter().find_map(|(name, until)| {
+        let key = plain(name);
+        // ("Minecraft 1.21.4" of a program named "java". A tab is closed in a browser only.)
+        let named = |part: &String| part.strip_prefix(key.as_str()).is_some_and(|more| process.starts_with("java") || more.chars().all(|c| c.is_ascii_digit()));
+        let program = key.len() > 2 && (process.contains(&key) || !browser && parts.iter().any(named));
+        (program || browser && pages.contains(&key.as_str())).then(|| (name.clone(), *until, !program))
+    })
+}
+
+/// "20:00", or with its day.
+fn until_told(until: i64) -> String {
+    if until >= NO_END {
+        return "you free it".into();
+    }
+    let at = chrono::DateTime::from_timestamp(until, 0).unwrap_or_default().with_timezone(&chrono::Local);
+    at.format(if at.date_naive() == chrono::Local::now().date_naive() { "%H:%M" } else { "%A, %H:%M" }).to_string()
+}
+
+/// What he answers when a blocked one is to be opened ("open YouTube", an address of it).
+pub fn refused(args: &Value) -> Option<String> {
+    let asked = plain(str_arg(args, &["app_name", "name", "app", "application", "platform_or_url"])?);
+    let now = chrono::Local::now().timestamp();
+    let (name, until) = blocks().into_iter().find(|(name, until)| *until > now && is_of(&plain(name), &asked))?;
+    Some(format!("{name} is blocked until {}, Sir.", until_told(until)))
+}
+
+/// Whether what is to be opened is the blocked one, or a page of it.
+fn is_of(key: &str, asked: &str) -> bool {
+    asked == key || asked.contains(&format!("{key}com"))
+}
+
+/// Whose block he has told of lately, and when: once a minute is enough.
+static TOLD: std::sync::Mutex<Vec<(String, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+
+/// Whether it is time to tell of this block (again); notes it.
+fn to_tell(name: &str) -> bool {
+    let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
+    told.retain(|(_, at)| at.elapsed() < Duration::from_secs(60));
+    let new = !told.iter().any(|(known, _)| known == name);
+    if new {
+        told.push((name.to_string(), std::time::Instant::now()));
+    }
+    new
+}
+
+/// Keeps shut what he blocked, for as long as something is: a site's tab is closed, a program is
+/// put down each time it comes up (never ended: what he has open in it stays).
+pub fn keep_shut() {
+    use crate::winctl::{manage, WindowAction, WindowTarget};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static ON: AtomicBool = AtomicBool::new(false);
+    if cfg!(test) || blocks().is_empty() || ON.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    tokio::spawn(async {
+        loop {
+            let now = chrono::Local::now().timestamp();
+            let (over, on): (Vec<_>, Vec<_>) = blocks().into_iter().partition(|(_, until)| *until <= now);
+            for (name, _) in over {
+                crate::kit::remove(BLOCKS, &plain(&name));
+            }
+            if on.is_empty() {
+                break;
+            }
+            let (process, title) = (crate::platform::foreground_process().unwrap_or_default(), crate::platform::foreground_title().unwrap_or_default());
+            if let Some((name, until, page)) = shut(&on, &process, &title) {
+                info!("[BLOCK] {name} is blocked: its {} goes", if page { "tab" } else { "window" });
+                if !page || manage(WindowAction::CloseTab, WindowTarget::Active).await.is_err() {
+                    let _ = manage(WindowAction::Minimize, WindowTarget::Active).await;
+                }
+                if to_tell(&name) {
+                    crate::announcements::say(format!("{name} is blocked until {}, Sir.", until_told(until)));
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+        ON.store(false, Ordering::Release);
+    });
 }
 
 /// What the coach says after a stretch without a break.
@@ -365,6 +521,35 @@ impl Tracker {
                 }
                 Ok(spoken(format!("No limit on {name} any more."), format!("The {name} limit is gone, Sir.")))
             }
+            "block" => {
+                let name = str_arg(args, &["app", "name"]).map(str::trim).filter(|n| !plain(n).is_empty()).ok_or("Which program or site, Sir?")?;
+                let until = args["until"].as_i64().filter(|until| *until > chrono::Local::now().timestamp()).ok_or("Until when, Sir?")?;
+                let names = each(name).unwrap_or_else(|| vec![name.to_string()]);
+                for name in &names {
+                    crate::kit::put(BLOCKS, &plain(name), &json!({ "name": name, "until": until }))?;
+                    // (The answer tells it: not again as its window goes.)
+                    to_tell(name);
+                }
+                keep_shut();
+                let line = format!("{} {} blocked until {}, Sir.", crate::close_apps::list(&names), if names.len() == 1 { "is" } else { "are" }, if names.len() == 1 { until_told(until) } else { until_told(until).replace("free it", "free them") });
+                Ok(spoken(&line, &line))
+            }
+            "unblock" => {
+                let name = str_arg(args, &["app", "name"]).map(str::trim).filter(|n| !n.is_empty()).ok_or("Which one, Sir?")?;
+                let freed: Vec<String> = each(name).unwrap_or_else(|| vec![name.to_string()]).into_iter().filter(|name| crate::kit::remove(BLOCKS, &plain(name))).collect();
+                let line = match freed.len() {
+                    0 => format!("{name} isn't blocked, Sir."),
+                    1 => format!("{} is free again, Sir.", freed[0]),
+                    _ => format!("{} are free again, Sir.", crate::close_apps::list(&freed)),
+                };
+                Ok(spoken(&line, &line))
+            }
+            "blocks" => {
+                let now = chrono::Local::now().timestamp();
+                let told: Vec<String> = blocks().into_iter().filter(|(_, until)| *until > now).map(|(name, until)| format!("{name} until {}", until_told(until))).collect();
+                let line = if told.is_empty() { "Nothing is blocked, Sir.".to_string() } else { format!("Blocked, Sir: {}.", crate::close_apps::list(&told)) };
+                Ok(spoken(&line, &line))
+            }
             "limits" => {
                 let day = today();
                 let limits: Vec<Limit> = crate::kit::list(LIMITS).into_iter().filter_map(|(_, value, _)| serde_json::from_value(value).ok()).collect();
@@ -438,12 +623,13 @@ impl Tracker {
 pub fn tool_definition() -> Value {
     json!({"type": "function", "function": {
         "name": "screen_time_report",
-        "description": "Screen time, the break coach and limits on programs. action today (programs used today and for how long), week (the last seven days), break (how long Sir has been at the screen without a break), coach_on / coach_off (the quiet card after fifty minutes), remind (break reminders said aloud), limit (tell Sir after so long a day in app: secs), limits (the limits he set), unlimit (remove the limit on app).",
+        "description": "Screen time, the break coach and limits on programs. action today (programs used today and for how long), week (the last seven days), break (how long Sir has been at the screen without a break), coach_on / coach_off (the quiet card after fifty minutes), remind (break reminders said aloud), limit (tell Sir after so long a day in app: secs), limits (the limits he set), unlimit (remove the limit on app), block (keep app or a site shut until a time), unblock, blocks (what is blocked).",
         "parameters": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["today", "week", "past", "break", "coach_on", "coach_off", "remind", "limit", "limits", "unlimit"]},
+            "action": {"type": "string", "enum": ["today", "week", "past", "break", "coach_on", "coach_off", "remind", "limit", "limits", "unlimit", "block", "unblock", "blocks"]},
             "when": {"type": "string", "description": "past: yesterday, last week, this month, Monday"},
-            "app": {"type": "string", "description": "limit / unlimit / past: the program or site, e.g. Fortnite, YouTube"},
-            "secs": {"type": "integer", "description": "limit: how long a day, in seconds"}
+            "app": {"type": "string", "description": "limit / unlimit / past / block / unblock: the program or site, e.g. Fortnite, YouTube"},
+            "secs": {"type": "integer", "description": "limit: how long a day, in seconds"},
+            "until": {"type": "integer", "description": "block: until when (Unix time)"}
         }, "required": []}
     }})
 }
@@ -533,8 +719,48 @@ mod tests {
     }
 
     fn only_the_order_sets_it() -> bool {
-        ["remind", "coach_on", "coach_off", "limit", "unlimit"].iter().all(|action| !crate::tools::only_looks("screen_time_report", &json!({"action": action})))
-            && ["today", "week", "past", "break", "limits"].iter().all(|action| crate::tools::only_looks("screen_time_report", &json!({"action": action})))
+        ["remind", "coach_on", "coach_off", "limit", "unlimit", "block", "unblock"].iter().all(|action| !crate::tools::only_looks("screen_time_report", &json!({"action": action})))
+            && ["today", "week", "past", "break", "limits", "blocks"].iter().all(|action| crate::tools::only_looks("screen_time_report", &json!({"action": action})))
+    }
+
+    #[test]
+    fn what_he_blocks_stays_shut_until_then() {
+        let _one = crate::kit::test_lock();
+        crate::kit::clear(BLOCKS);
+        let now = chrono::Local::now();
+        for (said, app, secs) in [("block youtube for two hours", "YouTube", 7200), ("keep me off tiktok for an hour", "TikTok", 3600), ("dont let me watch netflix for 30 minutes", "Netflix", 1800), ("sperr youtube für zwei stunden", "YouTube", 7200)] {
+            let args = block_order(said).unwrap_or_else(|| panic!("{said}")).unwrap();
+            assert_eq!((args["action"].as_str(), args["app"].as_str()), (Some("block"), Some(app)), "{said}");
+            assert!((args["until"].as_i64().unwrap() - now.timestamp() - secs).abs() < 5, "{said}: {args}");
+        }
+        assert!(block_order("block youtube until eight").unwrap().unwrap()["until"].as_i64().unwrap() > now.timestamp());
+        assert_eq!(block_order("block youtube").unwrap().unwrap_err()["question"], "Until when, Sir?");
+        assert_eq!(block_order("unblock youtube").unwrap().unwrap(), json!({"action": "unblock", "app": "YouTube"}));
+        for said in ["whats blocked", "what's blocked", "is youtube still blocked"] {
+            assert_eq!(block_order(said).unwrap().unwrap(), json!({"action": "blocks"}), "{said}");
+        }
+        assert_eq!(block_order("block youtube and tiktok while i do my homework").unwrap().unwrap(), json!({"action": "block", "app": "YouTube and TikTok", "until": NO_END}));
+        assert_eq!(block_order("don't let me open youtube until i say so").unwrap().unwrap()["until"], NO_END);
+        assert_eq!(until_told(NO_END), "you free it");
+        assert!(is_of("youtube", "youtube") && is_of("youtube", &plain("https://www.youtube.com/watch?v=x")) && !is_of("youtube", &plain("YouTube Music")) && !is_of("kate", "krita"));
+        for other in ["block max until eight", "block my calendar for two hours", "let me play again", "allow notifications again", "block"] {
+            assert!(block_order(other).is_none(), "{other}");
+        }
+        let all = [("YouTube".to_string(), 9), ("Discord".to_string(), 9), ("Minecraft".to_string(), 9)];
+        let seen = |process: &str, title: &str| shut(&all, process, title).map(|(name, _, page)| (name, page));
+        assert_eq!(seen("firefox", "Some film - YouTube — Mozilla Firefox"), Some(("YouTube".into(), true)));
+        assert_eq!(seen("chrome", "(3) YouTube - Google Chrome"), Some(("YouTube".into(), true)));
+        assert_eq!(seen("Discord", "#general | Friends"), Some(("Discord".into(), false)));
+        assert_eq!(seen("java", "Minecraft* 1.21.4 - Singleplayer"), Some(("Minecraft".into(), false)), "a game is put down, its keys left alone");
+        assert_eq!(seen("java", "Minecraft NeoForge* 1.21.1"), Some(("Minecraft".into(), false)));
+        assert_eq!((seen("kwrite", "Minecraft notes.txt - KWrite"), seen("mpv", "YouTube - film")), (None, Some(("YouTube".into(), false))));
+        assert_eq!(seen("firefox", "How to embed a YouTube film - Some page — Mozilla Firefox"), None, "a page about it is none of it");
+        let db = Tracker::in_memory();
+        assert!(db.tool(&json!({"action": "block", "app": "YouTube", "until": now.timestamp() + 60})).unwrap().contains("YouTube is blocked until"));
+        assert!(db.tool(&json!({"action": "blocks"})).unwrap().contains("Blocked, Sir: YouTube until"));
+        assert!(db.tool(&json!({"action": "unblock", "app": "you tube"})).unwrap().contains("free again"));
+        assert!(db.tool(&json!({"action": "blocks"})).unwrap().contains("Nothing is blocked"));
+        assert!(db.tool(&json!({"action": "block", "app": "YouTube", "until": 5})).is_err(), "that moment is past");
     }
 
     #[test]

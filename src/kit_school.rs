@@ -40,7 +40,7 @@ static GOT_DE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static SHOW: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
-        r"^(?:what(?:'s|s| s| is) my (?:average|grade average|points average)|how am i doing at school|show (?:me )?my (?:grades|points|marks)|wie ist mein (?:schnitt|durchschnitt|notenschnitt|punkteschnitt)|was ist mein (?:schnitt|durchschnitt)|zeig(?:e)? (?:mir )?meine (?:noten|punkte))(?:\s+(?:in|im|bei)\s+(?:der |dem )?{SUBJECT})?$"
+        r"^(?:(?:what|which) (?:grades?|points|marks?) (?:did i get|do i have|have i got)|(?:whats|what is|what are) my (?:grades?|marks?)|welche (?:noten?|punkte) habe ich|what(?:'s|s| s| is) my (?:average|grade average|points average)|how am i doing at school|show (?:me )?my (?:grades|points|marks)|wie ist mein (?:schnitt|durchschnitt|notenschnitt|punkteschnitt)|was ist mein (?:schnitt|durchschnitt)|zeig(?:e)? (?:mir )?meine (?:noten|punkte))(?:\s+(?:in|im|bei)\s+(?:der |dem )?{SUBJECT})?$"
     ))
 });
 static FORGET_LAST: LazyLock<Regex> =
@@ -55,7 +55,7 @@ static HOMEWORK: LazyLock<Regex> = LazyLock::new(|| {
     const WHEN: &str = r"(?: (?:left|open|due|to do|(?:for |by )?(?:today|tomorrow|this week|next week|monday|tuesday|wednesday|thursday|friday)))*";
     const WANN: &str = r"(?: (?:noch|auf|offen|zu machen|(?:für |bis )?(?:heute|morgen|diese woche|nächste woche|montag|dienstag|mittwoch|donnerstag|freitag)))*";
     re(&format!(
-        r"^(?:what|which) homework (?:is left|is due|do (?:i|we) have|have (?:i|we) got|is open|is there)|^(?:do (?:i|we) have|have (?:i|we) got|did (?:i|we) get|is there|are there|got) (?:any |some |more )?homework{WHEN}$|^(?:any |my )?homework{WHEN}$|^(?:whats|what is|what are) (?:my|the) homework{WHEN}$|^(?:show|list|read|tell|check)(?: me)? (?:my|the) homework{WHEN}$|^did i (?:finish|do) (?:all (?:of )?)?my homework{WHEN}$|^(?:is|have i got) (?:all (?:of )?)?my homework done$|^welche hausaufgaben (?:habe ich|haben wir|hab ich|sind offen|muss ich machen)|^(?:habe|hab|haben) (?:ich|wir) (?:noch |irgendwelche )?hausaufgaben{WANN}$|^(?:gibt es|sind) (?:noch )?hausaufgaben{WANN}$|^was (?:habe|hab|haben) (?:ich|wir) (?:für hausaufgaben )?(?:für morgen |bis morgen )?auf$|^(?:zeig(?:e)? (?:mir )?)?(?:meine )?hausaufgaben{WANN}$"
+        r"^(?:what|which) homework (?:is left|is due|do (?:i|we) have|have (?:i|we) got|is open|is there)|^(?:(?:whats|what is) due|what do (?:i|we) have to (?:do|hand in|turn in) for school|what (?:is|do (?:i|we) have) due){WHEN}(?: (?:at|for|in) school)?$|^was habe? (?:ich|wir){WANN} auf$|^(?:do (?:i|we) have|have (?:i|we) got|did (?:i|we) get|is there|are there|got) (?:any |some |more )?homework{WHEN}$|^(?:any |my )?homework{WHEN}$|^(?:whats|what is|what are) (?:my|the) homework{WHEN}$|^(?:show|list|read|tell|check)(?: me)? (?:my|the) homework{WHEN}$|^did i (?:finish|do) (?:all (?:of )?)?my homework{WHEN}$|^(?:is|have i got) (?:all (?:of )?)?my homework done$|^welche hausaufgaben (?:habe ich|haben wir|hab ich|sind offen|muss ich machen)|^(?:habe|hab|haben) (?:ich|wir) (?:noch |irgendwelche )?hausaufgaben{WANN}$|^(?:gibt es|sind) (?:noch )?hausaufgaben{WANN}$|^was (?:habe|hab|haben) (?:ich|wir) (?:für hausaufgaben )?(?:für morgen |bis morgen )?auf$|^(?:zeig(?:e)? (?:mir )?)?(?:meine )?hausaufgaben{WANN}$"
     ))
 });
 static HOMEWORK_TICK: LazyLock<Regex> = LazyLock::new(|| {
@@ -64,7 +64,7 @@ static HOMEWORK_TICK: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 static STUDY: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:make|plan|build|give) (?:me )?a (?:study|revision|learning) plan$|^(?:when|how) should i (?:study|revise|learn) for my (?:exams|tests)$|^mach(?:e)? (?:mir )?einen lernplan$|^(?:mein )?lernplan$")
+    re(r"^(?:make|plan|build|give) (?:me )?a (?:study|revision|learning) plan(?: for (?:my |the )?(?:\p{L}+ )?(?:exams?|tests?|class tests?)(?: (?:today|tomorrow|this week|next week|on \w+day))?)?$|^(?:when|how) should i (?:study|revise|learn) for my (?:exams|tests)$|^mach(?:e)? (?:mir )?einen lernplan$|^(?:mein )?lernplan$")
 });
 static STUDY_TO_CALENDAR: LazyLock<Regex> = LazyLock::new(|| re(r"^add (?:my |the )?study plan to (?:my |the )?calendar$"));
 static WEEK: LazyLock<Regex> = LazyLock::new(|| {
@@ -86,7 +86,7 @@ static HOURS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
         (asks(r"(?:what|which) (?:lesson|class|subject) (?:do i have|am i in|is it|is on)|(?:welche stunde|welches fach) habe ich"), "now"),
         (asks(r"how many (?:lessons|classes|periods|hours of (?:school|lessons|class(?:es)?)) (?:do i|do we|will i) have(?: at school)?|wie viele? (?:stunden|schulstunden|unterrichtsstunden) (?:habe? ich|haben wir)(?: heute| morgen| am (?:\w+tag|mittwoch))?(?: schule| unterricht)?"), "count"),
         (asks(r"(?:when is|whens|when do (?:i|we) have) (?:my |our |a |the )?(?:next )?free period|do (?:i|we) have (?:a |any )?free periods?|(?:wann )?habe? ich(?: heute| morgen| am (?:\w+tag|mittwoch))? (?:eine )?freistunden?"), "gap"),
-        (asks(r"(?:whens|when is|whats|what is|when do i (?:have|write)) my next (?:exam|test|class test)|(?:(?:do i|do we) have|are there) (?:an? |any )(?:exams?|tests?|class tests?)(?: coming up| soon| this week| next week)?|wann (?:ist|schreibe ich) (?:meine |die )?nächste (?:klausur|arbeit|klassenarbeit|prüfung)|schreib(?:e|en)? (?:ich|wir)(?: heute| morgen| diese woche| nächste woche| am (?:\w+tag|mittwoch))? (?:eine |einen )?(?:arbeit|klausur|klassenarbeit|test)"), "exam"),
+        (asks(r"(?:what|which) (?:exams?|tests?|class tests?) (?:(?:do|will) (?:i|we) (?:have|write)|are (?:coming up|there))(?: coming up| soon| this week| next week)?|habe?n? (?:ich|wir)(?: heute| morgen| diese woche| nächste woche| am (?:\w+tag|mittwoch))? (?:eine?n? |irgendeine?n? )?(?:tests?|klausur|arbeit|klassenarbeit|prüfung)|(?:whens|when is|whats|what is|when do i (?:have|write)) my next (?:exam|test|class test)|(?:(?:do i|do we) have|are there) (?:an? |any )(?:exams?|tests?|class tests?)(?: coming up| soon| this week| next week)?|wann (?:ist|schreibe ich) (?:meine |die )?nächste (?:klausur|arbeit|klassenarbeit|prüfung)|schreib(?:e|en)? (?:ich|wir)(?: heute| morgen| diese woche| nächste woche| am (?:\w+tag|mittwoch))? (?:eine |einen )?(?:arbeit|klausur|klassenarbeit|test)"), "exam"),
     ]
 });
 

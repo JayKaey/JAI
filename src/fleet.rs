@@ -180,7 +180,7 @@ pub fn send(db: &str, args: &Value) -> Result<String, String> {
         .iter()
         .find_map(|n| crate::accounts::get(db, n))
         .filter(|a| a.devices.iter().any(|d| d.kind == "pc"))
-        .ok_or_else(|| format!("I know no PC of {} with J.A.I. on it, Sir.", crate::kit_voice::capitalised(names.last().map_or("that name", String::as_str))))?;
+        .ok_or_else(|| format!("I know no PC of {} with J.A.I. on it, Sir.", crate::kit_voice::capitalised(names.last().map_or("that name", |n| n.trim_end_matches('\'')))))?;
     if order.is_empty() {
         return Err(format!("What should {}'s PC do, Sir?", account.name));
     }

@@ -310,16 +310,10 @@ fn save(doc: &mut Document, out: &Path) -> Result<(), String> {
 
 // ------------------------------------------------------------------------- his orders ----
 
-/// The PDF open in front, by its window's title: one he opened lately.
-fn open_in_front(title: &str) -> Option<PathBuf> {
-    let title = title.to_lowercase();
-    crate::kit_files::opened_lately().into_iter().filter(|path| is_pdf(path)).find(|path| title.contains(&name_of(path).to_lowercase()))
-}
 
 /// What the order is about: what is selected, else the PDF open in front.
 async fn these(ctx: &ToolContext) -> Result<Vec<PathBuf>, String> {
-    let front = ctx.focus.foreground().map(|window| window.title).unwrap_or_default();
-    if let Some(open) = tokio::task::spawn_blocking(move || open_in_front(&front)).await.ok().flatten() {
+    if let Some(open) = crate::kit_files::open_in_front(ctx, is_pdf).await {
         return Ok(vec![open]);
     }
     let (_, items) = crate::kit_files::selection(ctx).await?;

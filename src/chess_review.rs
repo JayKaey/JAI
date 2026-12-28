@@ -13,6 +13,9 @@ use std::time::Duration;
 
 // ------------------------------------------------------------------------------ the openings ----
 
+/// A line each: its moves ("e2e4e7e5…"), its code, its name.
+pub const BOOK_LINES: &str = include_str!("../assets/chess_openings.txt");
+
 struct Book {
     names: HashMap<u64, &'static str>,
     /// Every position on the way to one that has a name.
@@ -29,7 +32,7 @@ pub fn open_book() {
 fn book() -> &'static Book {
     BOOK.get_or_init(|| {
         let mut book = Book { names: HashMap::new(), known: HashSet::new() };
-        for line in include_str!("../assets/chess_openings.txt").lines() {
+        for line in BOOK_LINES.lines() {
             let mut fields = line.split('\t');
             let (Some(moves), Some(name)) = (fields.next(), fields.nth(1)) else { continue };
             let mut p = Position::start();

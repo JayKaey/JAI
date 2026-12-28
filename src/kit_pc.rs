@@ -99,6 +99,12 @@ fn awake_for(words: &str) -> Option<Value> {
     Some(json!({"until": format!("{:02}:{:02}", until.hour(), until.minute())}))
 }
 
+/// "Is the PC kept awake?", "are you keeping the PC awake?", "how long does the PC stay awake?"
+static AWAKE_ASKED: LazyLock<Regex> = LazyLock::new(|| {
+    const PC: &str = r"(?:the |my |this )?(?:pc|computer|laptop|machine|system)";
+    re(&format!(r"^is (?:keep awake|staying awake|the caffeine) (?:still )?(?:on|active)$|^(?:is (?:{PC}|it) (?:still )?(?:being )?(?:kept|staying)|(?:are you (?:still )?keeping|do you keep) (?:{PC}|it)|will (?:{PC}|it) stay) awake$|^(?:how long|until when) (?:does|do|will|is|are) (?:{PC}|it) (?:stay|staying|kept|remain) awake$|^(?:bleibt|hältst du) (?:der |den |mein |meinen )?(?:pc|rechner|computer) wach$|^wie lange bleibt (?:der |mein )?(?:pc|rechner|computer) wach$"))
+});
+
 /// An order about the PC: the tool's arguments.
 pub fn command(s: &str) -> Option<Value> {
     let s = s.trim().trim_end_matches(['?', '.', '!']).trim();
@@ -114,6 +120,9 @@ pub fn command(s: &str) -> Option<Value> {
     }
     if AWAKE_OFF.is_match(s) {
         return Some(json!({"action": "awake_off"}));
+    }
+    if AWAKE_ASKED.is_match(s) {
+        return Some(json!({"action": "awake_state"}));
     }
     if FROZEN.is_match(s) {
         return Some(json!({"action": "frozen"}));
@@ -176,7 +185,7 @@ pub fn command(s: &str) -> Option<Value> {
 
 /// Whether the call only reads (a question may ask for it).
 pub fn only_looks(args: &Value) -> bool {
-    matches!(args["action"].as_str().unwrap_or(""), "frozen" | "port" | "file" | "startup" | "reboot" | "updates" | "mic" | "uptime")
+    matches!(args["action"].as_str().unwrap_or(""), "frozen" | "port" | "file" | "startup" | "reboot" | "updates" | "mic" | "uptime" | "awake_state")
 }
 
 /// The microphone checked from the system's side: the block's rows and the one line to say (the
@@ -471,6 +480,11 @@ pub async fn run(args: &Value) -> Result<String, String> {
             crate::keep_awake::start(until, args["screen"] == true)?;
             let told = crate::keep_awake::told(now).unwrap_or_default();
             Ok(say(&format!("Very well: {told}."), &format!("Very well, Sir: {told}.")))
+        }
+        "awake_state" => {
+            let told = crate::keep_awake::told(chrono::Local::now()).map_or("the PC sleeps when it is left alone".to_string(), |told| told);
+            let line = format!("{}{}, Sir.", told[..1].to_uppercase(), &told[1..]);
+            Ok(say(&line, &line))
         }
         "awake_off" => Ok(if crate::keep_awake::stop() { say("The PC may sleep again.", "The PC may sleep again, Sir.") } else { say("I was not keeping the PC awake.", "I was not keeping it awake, Sir.") }),
         other => Err(format!("The PC helper has no action '{other}'.")),

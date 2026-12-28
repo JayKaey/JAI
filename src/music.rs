@@ -1387,6 +1387,7 @@ impl MusicEngine {
                 crate::audio_mixer::player_volume(level).await
             }
             // ("How long is this song?", "which album is this?")
+            "what_is_playing" if matches!(args["ask"].as_str(), Some("tempo" | "key" | "both")) => crate::song_sound::told(args["ask"].as_str().unwrap_or("")).await.map(|line| format!("{line}\nSpoken: {line}")),
             "what_is_playing" if args["ask"].is_string() => Ok(match now_playing().await {
                 Some(np) => format!("Now playing: {}.\nSpoken: {}", np.describe(), np.told(args["ask"].as_str().unwrap_or(""))),
                 None => "Nothing is playing right now (no active media session).".into(),
@@ -3298,7 +3299,7 @@ pub fn tool_definition() -> Value {
         "name": "control_music",
         "description": "Sir's music (Spotify, Sonora, every indexed song on his drives). ALWAYS call it to play, pause or skip — never only say you did. play: playlist_name (\"play my playlist JaysRock\"), song_name (+ playlist_name for \"in <playlist>\", + artist_name), artist_name or album_name; pick_music when he leaves the choice to you; stop_all for a bare \"stop\" / \"pause\" (every app); pause (one player), resume, next_track, previous_track, set_volume (0-100, the music player's own volume only: any other app or the PC is control_audio_mixer), what_is_playing, list_playlists, save_alias (playlist_name = alias, uri). Sonora: queue_show, queue_add / play_next (a name as for play), set_shuffle / set_repeat (state on|off / off|all|one), seek (position 90, \"1:30\", \"+30\", \"-10\", \"50%\"), like / unlike the song playing; clear_queue and edit_playlist only say Sonora can't.",
         "parameters": {"type": "object", "properties": {
-            "ask": {"type": "string", "enum": ["album", "artist", "long", "left"], "description": "With what_is_playing: the one thing he asks about the song"},
+            "ask": {"type": "string", "enum": ["album", "artist", "long", "left", "tempo", "key", "both"], "description": "With what_is_playing: the one thing he asks about the song (both: its tempo and its key)"},
             "count": {"type": "integer", "description": "With next_track or previous_track: how many songs"},
             "action": {"type": "string", "enum": ["play", "play_from_playlist", "pick_music", "pause", "stop_all", "resume", "next_track", "previous_track", "set_volume", "what_is_playing", "list_playlists", "save_alias", "set_preferred_player", "welcome_home", "queue_show", "queue_add", "play_next", "set_shuffle", "set_repeat", "seek", "loop", "like", "unlike", "clear_queue", "edit_playlist"]},
             "state": {"type": "string"},

@@ -1100,7 +1100,9 @@ impl Brain {
             // (Both are asked every time: anything else he says ends what they go on with, but a thanks.)
             let widgets = self.inner.tools.widgets.widgets();
             let both = || (crate::lists::goes_on(&widgets, &text), crate::amends::goes_on(&text, &widgets, &self.inner.tools.reminders.list()));
-            (his_turn && !crate::amends::only_thanks(&text)).then(both).and_then(|(listed, set)| listed.or(set))
+            // ("Again" with an opening on the chess board: that line, not the last order.)
+            let line = || (his_turn && crate::chess::once_more(&text)).then(|| Intent::Tool { name: crate::chess::TOOL, args: json!({ "action": "learn", "next": false }) });
+            (his_turn && !crate::amends::only_thanks(&text)).then(both).and_then(|(listed, set)| listed.or(set)).or_else(line)
         };
         // "Ten minutes", after he asked "For how long, Sir?" (`missing`): the order with it.
         let text = match (sir && !crate::live_self_tester::dry()).then(|| crate::missing::answer(&text)).flatten() {
@@ -2745,7 +2747,9 @@ impl Brain {
             if outcome.success {
                 lines.extend(line);
             } else {
+                // (Two songs that fail for one reason: it is said once.)
                 failures.extend(line);
+                failures.dedup();
             }
         }
         // What went wrong is what Sir needs to hear; what worked he can see.
@@ -2965,6 +2969,7 @@ impl Brain {
             return Some(match tool {
                 // "No Teams here, Sir. The closest is Steam.": a suggestion, nothing started (the second line is for the model).
                 "open_application" | "find_files" if err.contains(". The closest is ") => err.lines().next().unwrap_or(err).to_string(),
+                _ if err.contains(" is blocked until ") => err.to_string(),
                 "open_application" if args["app_name"] == crate::apps::LAST_CLOSED => with_sir(err),
                 "open_application" => format!("I'm afraid I couldn't find {app} on this machine, Sir."),
                 "close_native_window" => "I don't have a window open at the moment, Sir.".to_string(),
@@ -4877,7 +4882,7 @@ pub(crate) fn warming_up(on: bool) {
 
 /// Whether a sentence that took `took` to be read another way is worth a warning in the log:
 /// several milliseconds where the whole fast path has one and a half, outside the warm-up.
-/// (Every start warned "[WAYS] Slow: 'warm up the parser' took 513007 µs": Sir, 2026-11-13.)
+/// (Every start warned that 'warm up the parser' took 513007 µs: Sir, 2026-11-13.)
 fn worth_a_warning(took: Duration, warming: bool) -> bool {
     !warming && took > Duration::from_millis(4)
 }
@@ -5016,8 +5021,9 @@ pub(crate) fn another_way_knowing(text: &str, parsed: Option<&Option<Intent>>) -
         let now_s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         if now_s.saturating_sub(LAST.swap(now_s, Ordering::Relaxed)) >= 20 {
             warn!(
-                "[WAYS] Slow: '{}' took {} µs (its wordings {} µs, how it reads as it stands {} µs, how the wordings read {} µs)",
-                text.chars().take(60).collect::<String>(),
+                "[WAYS] Slow: {} took {} µs (its wordings {} µs, how it reads as it stands {} µs, how the wordings read {} µs)",
+                // (Whatever is said near him is read here: its words are nobody's business but in a scripted session.)
+                if cfg!(test) || crate::platform::in_test_session() { format!("'{}'", text.chars().take(60).collect::<String>()) } else { format!("a sentence of {} words", text.split_whitespace().count()) },
                 took.as_micros(),
                 stages[0].as_micros(),
                 stages[1].saturating_sub(stages[0]).as_micros(),
@@ -5094,7 +5100,8 @@ pub(crate) fn precision_music_intent(text: &str) -> Option<Intent> {
     let normalized = intents::normalize_phrase(text);
     // ("Play my playlist when I make a fist", "… when I leave the room": not now. "Play GTA 5": a game.
     // "Play the last recording", "play the last clip": a film of the screen.)
-    if crate::kit_notes::rule_command(&normalized).is_some() || crate::instant_replay::asked(&normalized).is_some() || crate::room_camera::command(&normalized).is_some() || crate::kit_games::by_name(&normalized).is_some() || crate::screen_recorder::command(&normalized).is_some() || crate::music_memory::command(&normalized).is_some() {
+    if crate::kit_notes::rule_command(&normalized).is_some() || crate::instant_replay::asked(&normalized).is_some() || crate::room_camera::command(&normalized).is_some() || crate::kit_games::by_name(&normalized).is_some() || crate::screen_recorder::command(&normalized).is_some() || crate::music_memory::command(&normalized).is_some()
+        || crate::song_quiz::command(&normalized).is_some() || crate::missing::command(&normalized).is_some_and(|asks| asks["tool"] == crate::missing::GAMES) {
         return None;
     }
     // "Play a random song from my Focus playlist", "spiel ein zufälliges Lied aus meiner Focus

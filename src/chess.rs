@@ -7,6 +7,7 @@
 
 use crate::chess_engine::{square_name, square_of, Kind, Move, Opponent, Position, OPPONENTS};
 use crate::chess_look::{own_sets, BOARDS, MOVES, SETS};
+use crate::chess_openings::{self, Lesson};
 use crate::chess_puzzles::{self, Puzzle};
 use crate::chess_review::{self, Class, Review};
 use crate::kit::say;
@@ -197,6 +198,8 @@ pub struct Game {
     pub names: Option<[String; 2]>,
     /// The same goes for a puzzle he is to solve.
     pub puzzle: Option<Puzzle>,
+    /// And for an opening he learns.
+    pub lesson: Option<Lesson>,
     pub clock: Option<Clock>,
     /// What he found when he looked through it, or that he is at it.
     pub review: Option<Arc<Review>>,
@@ -266,12 +269,17 @@ pub fn view<R>(look: impl FnOnce(&Game) -> R) -> Option<R> {
 impl Game {
     fn new(white: bool, who: Option<&'static Opponent>) -> Self {
         let line = vec![Position::start()];
-        Self { line, moves: Vec::new(), written: Vec::new(), white, who, turned: false, thinking: false, ended: None, won: None, names: None, puzzle: None, clock: None, review: None, judging: false, hint: None, asked: Vec::new(), at: Instant::now() }
+        Self { line, moves: Vec::new(), written: Vec::new(), white, who, turned: false, thinking: false, ended: None, won: None, names: None, puzzle: None, lesson: None, clock: None, review: None, judging: false, hint: None, asked: Vec::new(), at: Instant::now() }
     }
 
     /// One he plays himself: it is kept, and goes on after a restart.
     pub fn his_own(&self) -> bool {
-        self.names.is_none() && self.puzzle.is_none()
+        self.names.is_none() && !self.a_task()
+    }
+
+    /// A puzzle or an opening: he plays what stands in a book, against nobody.
+    pub fn a_task(&self) -> bool {
+        self.puzzle.is_some() || self.lesson.is_some()
     }
 
     pub fn now(&self) -> &Position {
@@ -290,7 +298,7 @@ impl Game {
 
     /// Whether a move of Sir's is awaited.
     pub fn his_turn(&self) -> bool {
-        self.ended.is_none() && !self.thinking && (self.who.is_none() && self.puzzle.is_none() || self.now().white == self.white)
+        self.ended.is_none() && !self.thinking && (self.who.is_none() && !self.a_task() || self.now().white == self.white)
     }
 
     /// Somebody's time has run out.
@@ -372,6 +380,9 @@ impl Game {
         if let Some(puzzle) = &self.puzzle {
             // (How hard it was he hears afterwards.)
             return if white == self.white { ("You", Some(puzzle.score.rating as u32)) } else { ("Puzzle", self.ended.as_ref().map(|_| puzzle.rating)) };
+        }
+        if self.lesson.is_some() {
+            return (if white == self.white { "You" } else { "The book" }, None);
         }
         match (&self.names, self.who) {
             (Some(names), _) => (&names[usize::from(white)], None),
@@ -699,6 +710,14 @@ pub fn play(m: Move) {
             tried();
             return;
         }
+        if view(|g| g.lesson.is_some()) == Some(true) {
+            // (The other side's move he sees; how it goes on, he hears.)
+            let said = followed();
+            if said.contains("Sir") {
+                crate::announcements::say(said);
+            }
+            return;
+        }
         keep();
         reply();
         if let Some(end) = view(|g| g.ended.clone()).flatten() {
@@ -788,6 +807,107 @@ fn tried() -> String {
     };
     changed();
     said
+}
+
+/// The opening he learns comes on the board. What he says to it. (Blocks for the moment the other
+/// side takes, if it begins.)
+pub fn teach(lesson: Lesson) -> String {
+    let name = lesson.name;
+    if let Some(g) = game().as_mut() {
+        g.wait();
+    }
+    keep();
+    let white = lesson.white;
+    *game() = Some(Game { lesson: Some(lesson), ..Game::new(white, None) });
+    show();
+    lead_on(700);
+    format!("{name}, Sir. The arrows show your moves.")
+}
+
+/// In a lesson: the other side's move if it is its turn, then the arrow for Sir's. Its move in
+/// words. (Blocks as long as it waits.)
+fn lead_on(wait: u64) -> Option<String> {
+    let (line, theirs) = view(|g| (g.line.clone(), g.now().white != g.white))?;
+    if theirs {
+        std::thread::sleep(Duration::from_millis(wait));
+    }
+    let said = {
+        let mut game = game();
+        // (Another lesson, or his own game, while he waited.)
+        let g = game.as_mut().filter(|g| g.line == line)?;
+        let said = if theirs {
+            let m = *g.lesson.as_ref()?.moves.get(g.moves.len())?;
+            let said = g.now().spoken(m);
+            g.play(m);
+            Some(said)
+        } else {
+            None
+        };
+        g.thinking = false;
+        g.hint = g.lesson.as_ref().filter(|lesson| lesson.shown).and_then(|lesson| lesson.moves.get(g.moves.len())).copied();
+        said
+    };
+    changed();
+    said
+}
+
+/// Sir's move in a lesson: after the line's own it goes on, any other goes back and the arrow
+/// shows him the right one. What he says to it. (Blocks until it is his turn again.)
+fn followed() -> String {
+    let (line, right, over, shown) = {
+        let mut game = game();
+        let Some(g) = game.as_mut() else { return String::new() };
+        let (at, m) = (g.moves.len(), g.moves.last().copied());
+        let Some((lesson, m)) = g.lesson.as_mut().zip(m) else { return String::new() };
+        let right = lesson.moves.get(at - 1) == Some(&m);
+        lesson.sign = Some((m.to, right));
+        let (over, shown) = (right && at >= lesson.moves.len(), lesson.shown);
+        g.thinking = !over || shown;
+        g.ended = (over && !shown).then(|| "You know this line, Sir.".into());
+        (g.line.clone(), right, over, shown)
+    };
+    changed();
+    if over && !shown {
+        return "That's the whole line, Sir.".into();
+    }
+    if right && !over {
+        return lead_on(450).unwrap_or_default();
+    }
+    std::thread::sleep(Duration::from_millis(if right { 1_200 } else { 800 }));
+    let said = {
+        let mut game = game();
+        let Some(g) = game.as_mut().filter(|g| g.line == line) else { return String::new() };
+        if right {
+            // Once more from the start, and now without the arrows.
+            let lesson = g.lesson.take().map(|lesson| Lesson { shown: false, sign: None, ..lesson });
+            *g = Game { lesson, turned: g.turned, thinking: true, ..Game::new(g.white, None) };
+            "Now without the arrows, Sir.".to_string()
+        } else {
+            g.moves.pop();
+            g.written.pop();
+            g.line.pop();
+            (g.ended, g.won, g.thinking) = (None, None, false);
+            g.lesson.iter_mut().for_each(|lesson| lesson.sign = None);
+            g.hint = g.lesson.as_ref().and_then(|lesson| lesson.moves.get(g.moves.len())).copied();
+            g.hint.map(|m| format!("Here it's {}, Sir.", g.now().spoken(m).replace("I castle", "castling"))).unwrap_or_default()
+        }
+    };
+    changed();
+    if right {
+        lead_on(500);
+    }
+    said
+}
+
+/// The next variation of the opening he is at, or the same line once more.
+pub fn another_line(next: bool) -> Option<String> {
+    let lesson = view(|g| g.lesson.clone()).flatten()?;
+    chess_openings::lesson(&lesson.asked, lesson.side, lesson.nth + usize::from(next)).map(teach)
+}
+
+/// "Again" with an opening on the board: its line from the start.
+pub fn once_more(text: &str) -> bool {
+    is_open() && view(|g| g.lesson.is_some()) == Some(true) && chess_openings::again(&crate::intents::normalize_phrase(text))
 }
 
 fn keep_score() {
@@ -906,7 +1026,7 @@ pub fn review() -> Option<Arc<Review>> {
     let (line, moves) = {
         let mut game = game();
         // (A puzzle has its solution, and does not begin as a game does.)
-        let g = game.as_mut().filter(|g| g.ended.is_some() && g.puzzle.is_none() && !g.moves.is_empty() && !g.judging)?;
+        let g = game.as_mut().filter(|g| g.ended.is_some() && !g.a_task() && !g.moves.is_empty() && !g.judging)?;
         crate::chess_board::show_review();
         if g.review.is_some() {
             return g.review.clone();
@@ -1004,6 +1124,12 @@ pub fn hint() -> Option<String> {
     let line = view(|g| g.his_turn().then(|| g.line.clone())).flatten()?;
     if let Some(g) = game().as_mut() {
         let at = g.moves.len();
+        if let Some(lesson) = &g.lesson {
+            let m = *lesson.moves.get(at)?;
+            g.hint = Some(m);
+            changed();
+            return Some(line.last()?.spoken(m).replace("I castle", "Castle"));
+        }
         if let Some(puzzle) = g.puzzle.as_mut() {
             let m = *puzzle.moves.get(at)?;
             puzzle.helped += 1;
@@ -1023,7 +1149,7 @@ pub fn hint() -> Option<String> {
 }
 
 pub fn resign() {
-    if let Some(g) = game().as_mut().filter(|g| g.ended.is_none() && g.puzzle.is_none()) {
+    if let Some(g) = game().as_mut().filter(|g| g.ended.is_none() && !g.a_task()) {
         g.given_up(if g.who.is_some() { "You resigned, Sir." } else if g.now().white { "White resigned, Sir." } else { "Black resigned, Sir." }.into());
         g.thinking = false;
     }
@@ -1155,7 +1281,7 @@ fn looks(words: &[&str], open: bool) -> Option<Value> {
 /// at the board "knight to f3", "take my move back", "give me a hint". `s`: the fast path's
 /// normalised phrase.
 pub fn command(s: &str) -> Option<Value> {
-    if let Some(asked) = record_asked(s) {
+    if let Some(asked) = record_asked(s).or_else(|| chess_openings::command(s, is_open() && view(|g| g.lesson.is_some()) == Some(true))) {
         return Some(asked);
     }
     // ("Make the board flat again": the only board that has a depth.)
@@ -1428,6 +1554,9 @@ fn order(args: &Value) -> Result<String, String> {
             if view(|g| g.puzzle.is_some()) == Some(true) {
                 return line(&tried());
             }
+            if view(|g| g.lesson.is_some()) == Some(true) {
+                return line(&followed());
+            }
             keep();
             line(&reply())
         }
@@ -1449,6 +1578,11 @@ fn order(args: &Value) -> Result<String, String> {
             };
             set_opponent(&OPPONENTS[next]);
             line(&format!("You play {} now, Sir, about {}.", if next + 1 == OPPONENTS.len() { "me at my best" } else { OPPONENTS[next].name }, OPPONENTS[next].elo))
+        }
+        "learn" if args["next"].is_boolean() => line(&another_line(args["next"] == true).ok_or("There is no opening on the board, Sir.")?),
+        "learn" => {
+            let name = args["name"].as_str().unwrap_or_else(|| chess_openings::some_opening());
+            line(&teach(chess_openings::lesson(name, args["white"].as_bool(), 0).ok_or_else(|| format!("I know no opening called {name}, Sir."))?))
         }
         "turn" => line(&view(|g| match (&g.ended, g.who) {
             (Some(end), _) => end.clone(),
@@ -1472,6 +1606,16 @@ pub fn for_pictures(moves: &[&str], white: bool, who: Option<&str>) {
     }
     g.at = Instant::now().checked_sub(Duration::from_secs(2)).unwrap_or(g.at);
     set_up(g);
+}
+
+/// A lesson as it begins; its moves.
+#[cfg(test)]
+pub fn lesson_for_pictures(asked: &str, shown: bool) -> Vec<Move> {
+    let lesson = Lesson { shown, ..chess_openings::lesson(asked, None, 0).unwrap() };
+    let moves = lesson.moves.clone();
+    set_up(Game { lesson: Some(lesson), ..Game::new(true, None) });
+    lead_on(0);
+    moves
 }
 
 /// The puzzle at that place, the other side's move played.

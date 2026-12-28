@@ -1815,7 +1815,7 @@ static DRIVE_SPACE: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// "Start a stopwatch", "Stoppuhr starten".
 static STOPWATCH: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:(?:start|begin|run|open|make|create|add|give me|show me|show|starte|öffne|oeffne|zeig mir|zeig|mach|mache|erstelle|erstell)\s+(?:me\s+|mir\s+)?(?:(?:a|an|the|my|eine|die|meine)\s+)?(?:new\s+|neue\s+)?)?(?:stopwatch|stoppuhr)(?:\s+(?:starten|start|an))?$")
+    re(r"^(?:(?:start|begin|run|open|make|create|add|give me|show me|show|starte|öffne|oeffne|zeig mir|zeig|mach|mache|erstelle|erstell)\s+(?:me\s+|mir\s+)?(?:(?:a|an|the|my|eine|die|meine)\s+)?(?:new\s+|neue\s+)?)?(?:stopwatch|stoppuhr)(?:\s+(?:starten|start|an)|\s+(?:for|für)\s+(?P<what>[^\d]+))?$")
 });
 /// "Stop the stopwatch", "pause the timer", "resume the timer", "reset the stopwatch", "Timer
 /// anhalten", "setz die Stoppuhr zurück".
@@ -1901,11 +1901,13 @@ fn widget_sentence(s: &str, text: &str) -> Option<Intent> {
 
 fn widget_order(s: &str, text: &str) -> Option<Intent> {
     let widget = |args: Value| Some(Intent::Tool { name: "create_or_update_widget", args });
-    if STOPWATCH.is_match(s) {
+    // ("A stopwatch for this level" bears that name; "for five minutes" means a timer.)
+    static A_TIME: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:seconds?|minutes?|hours?|sekunden?|minuten?|stunden?)\b"));
+    if let Some(c) = STOPWATCH.captures(s).filter(|c| !c.name("what").is_some_and(|what| A_TIME.is_match(what.as_str()))) {
         return widget(json!({
             "id": "stopwatch",
             "type": "CountdownOrStopwatch",
-            "title": "Stopwatch",
+            "title": c.name("what").map_or("Stopwatch".to_string(), |what| crate::pim::capitalise(what.as_str())),
             "mode": "stopwatch",
             "running": true,
             "elapsed_ms": 0,
@@ -5388,6 +5390,9 @@ pub(crate) fn lone_song(text: &str) -> Option<Intent> {
 /// "what's playing".
 fn music_command(s: &str) -> Option<Intent> {
     let music = |args: Value| Some(Intent::Tool { name: "control_music", args });
+    if let Some(ask) = crate::song_sound::asked(s) {
+        return music(json!({ "action": "what_is_playing", "ask": ask }));
+    }
     if WHAT_PLAYING.is_match(s) {
         return music(json!({ "action": "what_is_playing" }));
     }

@@ -101,6 +101,7 @@ impl Workbench {
                 }
                 // His limits count what is in front while he is there (a full-screen game played
                 // with a pad leaves the mouse still), and are said in a game too.
+                crate::screen_time::keep_shut();
                 if idle < crate::screen_time::AWAY_AFTER_SECS || fullscreen {
                     let title = crate::platform::foreground_title().unwrap_or_default();
                     for line in crate::screen_time::count_limits(&day, &process, &title) {
@@ -353,7 +354,7 @@ fn core(text: &str) -> String {
     for lead in ["hey jai", "jai", ",", "please", "bitte", "can you", "could you", "kannst du", "would you", "ok", "okay"] {
         s = s.trim_start_matches(lead).trim_start_matches([',', ' ']);
     }
-    s.trim_end_matches(" please").trim_end_matches(" bitte").trim().to_string()
+    s.trim_end_matches(" please").trim_end_matches(" bitte").trim_end_matches([',', ' ']).to_string()
 }
 
 static CARD_ADD: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:add|create|make|new|neue|erstelle|füge)\s+(?:a\s+|an\s+|eine\s+)?(?:new\s+|neue\s+)?(?:flash\s?card|karteikarte|card)(?:\s+hinzu)?(?:\s+(?:to|in|for|zu|für)\s+(?:my\s+|the\s+|meinem\s+|dem\s+)?(.+?)(?:\s+deck|\s+stapel)?)?\s*[:,]\s*(.+?)\s+(?:means|is|equals|are|bedeutet|ist|heißt|sind)\s+(.+)$"));
@@ -568,6 +569,12 @@ pub fn route_text(text: &str) -> Option<Route> {
     }
     if BREAKS_OFF.is_match(&s) {
         return verbatim("screen_time_report", json!({ "action": "coach_off" }));
+    }
+    if let Some(order) = crate::screen_time::block_order(&s) {
+        return match order {
+            Ok(args) => verbatim("screen_time_report", args),
+            Err(ask) => verbatim(crate::missing::TOOL, ask),
+        };
     }
     if LIMITS_LIST.is_match(&s) {
         return verbatim("screen_time_report", json!({ "action": "limits" }));

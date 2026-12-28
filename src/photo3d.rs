@@ -62,10 +62,10 @@ fn msg(e: impl std::fmt::Display) -> String {
 
 /// The CPU only: on DirectML the cut-out reset the GPU (DXGI 887A0007, 2026-11-09), which Sir's
 /// game and video would feel.
-fn session(path: &Path, threads: usize) -> Result<Session, String> {
+pub(crate) fn session(path: &Path, threads: usize) -> Result<Session, String> {
     let env = crate::config::ort_env().map_err(msg)?;
-    Session::builder(env)
-        .map_err(msg)?
+    // (Without the arena: with it the cut-out alone took 12 GB, 2026-12-28.)
+    crate::config::lean(Session::builder(env).map_err(msg)?)
         .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level3)
         .unwrap_or_else(|e| e.recover())
         .with_intra_threads(threads.max(1))
@@ -77,7 +77,7 @@ fn session(path: &Path, threads: usize) -> Result<Session, String> {
 // ------------------------------------------------------------------------------ the photo ----
 
 /// BiRefNet's matte of `rgb` (0 background … 255 subject), at its size.
-fn matte(net: &mut Session, rgb: &RgbImage) -> Result<GrayImage, String> {
+pub(crate) fn matte(net: &mut Session, rgb: &RgbImage) -> Result<GrayImage, String> {
     const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
     const STD: [f32; 3] = [0.229, 0.224, 0.225];
     let sq = imageops::resize(rgb, CUT_SIDE, CUT_SIDE, FilterType::Triangle);

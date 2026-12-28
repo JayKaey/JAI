@@ -182,6 +182,12 @@ pub fn calendar_title(text: &str) -> Option<String> {
 /// The details Sir gives after "What is it called, and when is it?": "Maths exam on Friday at
 /// 9 AM", or only the time when the title is already known.
 pub fn calendar_details(text: &str, title: Option<&str>) -> Option<Route> {
+    // (A question or a reminder said instead is an order of its own: "what's on my calendar tomorrow?".)
+    static OTHER: std::sync::LazyLock<crate::pattern::Regex> =
+        std::sync::LazyLock::new(|| crate::pattern::re(r"(?i)^(?:what|whats|who|when|where|why|which|how|is|are|do|does|did|can|could|was|wer|wann|wo|warum|welche[rsn]?|wie|remind|erinnere?|wake|wecke?|tell|sag|set|stelle?)\b"));
+    if OTHER.is_match(text.trim()) {
+        return None;
+    }
     let clean = text.trim().trim_end_matches(['.', '!', '?']).trim();
     let now = Local::now().naive_local();
     if let Some(title) = title.filter(|t| !t.trim().is_empty()) {
@@ -194,11 +200,15 @@ pub fn calendar_details(text: &str, title: Option<&str>) -> Option<Route> {
     calendar_create(&body, true)
 }
 
+/// "Which lessons do I have tomorrow?", "what do I have at school on Monday?".
+static SCHOOL_DAY: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"^(?:(?:what|which) (?:lessons|subjects) (?:do|will) (?:i|we) have|what (?:do|will) (?:i|we) have (?:at|in) school|welche (?:fächer|stunden) habe?n? (?:ich|wir))\b"));
+
 pub fn explicit_school_request(text: &str) -> bool {
     if has_music_language(text) { return false; }
     let ws = words(text);
     ws.iter().any(|w| matches!(w.as_str(), "timetable" | "webuntis" | "stundenplan" | "classes" | "ausfall"))
         || text.to_lowercase().contains("school schedule")
+        || SCHOOL_DAY.is_match(&crate::intents::normalize_phrase(text))
 }
 
 /// Capability questions describe the registry; they must not start music or reuse an old intent.

@@ -23,6 +23,8 @@ enum Op {
     Minus,
     Times,
     Over,
+    /// The capital of a country: `a` is its place in `countries`.
+    Capital,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -40,12 +42,36 @@ impl Question {
             Op::Minus => a - b,
             Op::Times => a * b,
             Op::Over => a / b,
+            Op::Capital => a,
         }
+    }
+
+    /// The answer as he says it.
+    fn told(self) -> String {
+        if self.op == Op::Capital { crate::countries::nth(self.a as usize).1.to_string() } else { self.answer().to_string() }
+    }
+
+    /// Whether Sir's words are the answer. None: they are none at all.
+    fn right(self, said: &str) -> Option<bool> {
+        if self.op != Op::Capital {
+            return Some(answer(said)? == self.answer());
+        }
+        // ("I think it's Madrid", "the capital of Spain is Madrid".)
+        let named = said.rsplit_once(" is ").map_or(said, |(_, named)| named);
+        let named = named.split_whitespace().skip_while(|w| BEFORE.contains(w)).collect::<Vec<_>>().join(" ");
+        if crate::countries::is_capital_of(&named, self.a as usize) || crate::song_quiz::is_named(&[&named], &self.told(), "") {
+            return Some(true);
+        }
+        (!named.is_empty() && named.split(' ').count() <= 3 && !crate::ears::known_command(said)).then_some(false)
     }
 
     /// "7 times 8", "84 geteilt durch 7".
     fn said(self, german: bool) -> String {
+        if self.op == Op::Capital {
+            return format!("the capital of {}", crate::countries::nth(self.a as usize).0);
+        }
         let word = match (self.op, german) {
+            (Op::Capital, _) => "",
             (Op::Plus, _) => "plus",
             (Op::Minus, _) => "minus",
             (Op::Times, false) => "times",
@@ -70,7 +96,7 @@ struct Session {
 impl Session {
     /// The question that waits.
     fn asks(&self) -> String {
-        format!("{}?", self.questions[self.at].said(self.german))
+        format!("{}?", crate::kit_notes::capitalised(&self.questions[self.at].said(self.german)))
     }
 
     /// How it went: the score, the time, and up to three of the missed ones to practise.
@@ -89,7 +115,7 @@ impl Session {
         };
         let mut practise: Vec<String> = Vec::new();
         for q in &self.missed {
-            let fact = format!("{} {} {}", q.said(g), if g { "ist" } else { "is" }, q.answer());
+            let fact = format!("{} {} {}", q.said(g), if g { "ist" } else { "is" }, q.told());
             if practise.len() < 3 && !practise.contains(&fact) {
                 practise.push(fact);
             }
@@ -252,12 +278,28 @@ fn german(word: &str) -> Option<i64> {
     }
 }
 
+/// `count` countries, none twice.
+fn capitals(count: usize, mut seed: u64, of: Option<&str>) -> Vec<Question> {
+    seed |= 1;
+    let lands = crate::countries::on(of.unwrap_or(""));
+    let mut asked: Vec<Question> = Vec::with_capacity(count);
+    while asked.len() < count.min(lands.len()) {
+        let q = Question { a: lands[below(&mut seed, lands.len() as u32) as usize] as u32, b: 0, op: Op::Capital };
+        if !asked.contains(&q) {
+            asked.push(q);
+        }
+    }
+    asked
+}
+
+/// What may stand before an answer.
+const BEFORE: [&str; 30] = [
+        "um", "uh", "hm", "hmm", "äh", "ähm", "well", "ok", "okay", "oh", "also", "i", "think", "guess", "say", "its", "it", "thats", "that", "the", "answer", "maybe", "ich", "glaube", "denke", "sage", "das", "es", "die", "antwort",
+    ];
+
 /// The number a sentence gives for an answer: alone, after "it's" or "I think", or at the
 /// end of the sum said back ("7 times 8 is 56"). None for every other sentence.
 fn answer(said: &str) -> Option<i64> {
-    const BEFORE: [&str; 30] = [
-        "um", "uh", "hm", "hmm", "äh", "ähm", "well", "ok", "okay", "oh", "also", "i", "think", "guess", "say", "its", "it", "thats", "that", "the", "answer", "maybe", "ich", "glaube", "denke", "sage", "das", "es", "die", "antwort",
-    ];
     const AFTER: [&str; 11] = ["i", "think", "guess", "right", "maybe", "sir", "oder", "glaube", "denke", "ich", "vielleicht"];
     let said = said.replace('-', " ");
     let mut words: Vec<&str> = said.split_whitespace().collect();
@@ -305,13 +347,13 @@ pub fn heard(text: &str) -> Option<String> {
     }
     let verdict = if SKIP.is_match(&said) {
         s.missed.push(q);
-        format!("{}.", q.answer())
-    } else if answer(&said)? == q.answer() {
+        format!("{}.", q.told())
+    } else if q.right(&said)? {
         s.right += 1;
         if g { "Richtig." } else { "Right." }.to_string()
     } else {
         s.missed.push(q);
-        format!("{} {}.", if g { "Nein," } else { "No," }, q.answer())
+        format!("{} {}.", if g { "Nein," } else { "No," }, q.told())
     };
     s.at += 1;
     s.since = Instant::now();
@@ -379,6 +421,28 @@ pub fn command(s: &str) -> Option<Value> {
     if let Some(count) = SO_MANY.captures(s).and_then(|c| num(&c[1])) {
         return Some(json!({"action": "start", "kind": "times", "count": count}));
     }
+    // "Quiz me on capitals", "ten capital cities", "a capitals quiz".
+    static CAPITALS: LazyLock<Regex> = LazyLock::new(|| {
+        const WHAT: &str = r"(?:(?:the\s+)?(?:world\s+)?capitals?(?:\s+cities)?(?:\s+of\s+(?:the\s+world|(?:all\s+)?(?:the\s+)?countries))?|(?:die\s+)?hauptstädten?)";
+        re(&format!(
+            r"^(?:(?:quiz|test|drill)\s+me\s+(?:on|about|in|with)\s+(?:my\s+)?{WHAT}|(?:(?:ask|give)\s+me|lets\s+do|lets\s+play|start|do|play)\s+(?:an?\s+|some\s+)?(?:(?P<count>{NUMBER})\s+)?{WHAT}(?:\s+(?:quiz|questions?))?|(?:an?\s+)?{WHAT}\s+quiz|frage?\s+mich\s+(?:nach\s+)?{WHAT}(?:\s+ab)?|{WHAT}\s+abfragen|hauptstadt\s*-?\s*quiz)$"
+        ))
+    });
+    // ("The capitals of Europe", "ten African capitals".)
+    static OF: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"\s+(?:of|in|from|von)\s+(?:the\s+)?(?:countries\s+(?:of|in)\s+)?(?P<of>(?:north |south |nord|süd)?ameri[ck]a|europ[ea]|asi(?:a|en)|afri[ck]a|oceania|ozeanien)\b|\b(?P<by>(?:north |south )?american|european|asian|african)\s+")
+    });
+    let of = OF.captures(s).and_then(|c| c.name("of").or(c.name("by")).map(|m| m.as_str().to_string()));
+    if let Some(c) = CAPITALS.captures(&OF.replace(s, "")) {
+        let mut call = json!({"action": "start", "kind": "capitals"});
+        if let Some(of) = of {
+            call["of"] = json!(of);
+        }
+        if let Some(count) = c.name("count").and_then(|m| num(m.as_str())) {
+            call["count"] = json!(count);
+        }
+        return Some(call);
+    }
     let (c, maths, german) = STARTS.iter().find_map(|(phrase, maths, german)| Some((phrase.captures(s)?, *maths, *german)))?;
     // ("A times table" is no table of one.)
     let n = |name: &str| c.name(name).map(|m| m.as_str()).filter(|word| !matches!(*word, "a" | "an")).and_then(num);
@@ -412,8 +476,11 @@ pub fn run(args: &Value) -> Result<String, String> {
                 return Err("One to fifty questions at a time, Sir.".to_string());
             }
             let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
-            let s = Session { questions: questions(table.map(|n| n as u32), maths, count as usize, seed), at: 0, right: 0, missed: Vec::new(), german, began: Instant::now(), since: Instant::now() };
+            let capital = args["kind"] == "capitals";
+            let asked = if capital { capitals(count as usize, seed, args["of"].as_str()) } else { questions(table.map(|n| n as u32), maths, count as usize, seed) };
+            let s = Session { questions: asked, at: 0, right: 0, missed: Vec::new(), german, began: Instant::now(), since: Instant::now() };
             let what = match (maths, table, german) {
+                _ if capital => "Capitals".to_string(),
                 (true, _, false) => "Mental maths".to_string(),
                 (true, _, true) => "Kopfrechnen".to_string(),
                 (false, Some(n), false) => format!("The {n} times table"),
@@ -474,6 +541,12 @@ mod tests {
             ("Quiz me on mental arithmetic", json!({"action": "start", "kind": "maths"})),
             ("Let's do some mental maths", json!({"action": "start", "kind": "maths"})),
             ("Mental maths", json!({"action": "start", "kind": "maths"})),
+            ("Quiz me on capitals", json!({"action": "start", "kind": "capitals"})),
+            ("Quiz me on the capitals of Europe", json!({"action": "start", "kind": "capitals", "of": "europe"})),
+            ("Ask me ten African capitals", json!({"action": "start", "kind": "capitals", "of": "african", "count": 10})),
+            ("Ask me ten capitals", json!({"action": "start", "kind": "capitals", "count": 10})),
+            ("Let's do a capitals quiz", json!({"action": "start", "kind": "capitals"})),
+            ("Frag mich Hauptstädte ab", json!({"action": "start", "kind": "capitals"})),
             ("Frag mich das 7er-Einmaleins ab", json!({"action": "start", "kind": "times", "table": 7, "german": true})),
             ("Frag mich das Siebener Einmaleins ab", json!({"action": "start", "kind": "times", "table": 7, "german": true})),
             ("Lass uns das Einmaleins üben", json!({"action": "start", "kind": "times", "german": true})),
@@ -521,6 +594,7 @@ mod tests {
             assert_eq!(maths.len(), 50);
             for q in &maths {
                 let fair = match q.op {
+                    Op::Capital => false,
                     Op::Plus => q.answer() == (q.a + q.b) as i64 && q.a > 10 && q.b > 10,
                     Op::Minus => q.a > q.b && q.answer() == (q.a - q.b) as i64,
                     Op::Times => q.a < 20 && q.b < 10 && q.answer() == (q.a * q.b) as i64,

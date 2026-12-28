@@ -97,7 +97,7 @@ pub fn is_music_player(app: &str) -> bool {
 /// Where the music is: the output device of the program that plays it (on a PC with a mixer
 /// in front of the speakers, its own channel, with nothing else in it), else nowhere; and how
 /// far its word for its place is ahead of the sound (s; None while no player is heard).
-async fn music_source() -> (crate::pc_audio::Source, Option<f32>) {
+pub(crate) async fn music_source() -> (crate::pc_audio::Source, Option<f32>) {
     use crate::pc_audio::Source;
     let audible: Vec<String> = crate::audio_mixer::audible_apps().await.into_iter().map(|(name, _)| name).collect();
     let Some(app) = music_app(&audible).map(str::to_string) else {

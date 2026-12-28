@@ -157,7 +157,7 @@ fn by_himself(folder: &str) -> bool {
 
 /// "Save my highlights automatically", "clip it whenever I scream", "make a highlight video of today".
 pub fn command(s: &str) -> Option<Value> {
-    const BEST: &str = r"(?:highlights?|highlight clips?|best (?:moments?|scenes?|bits)|funny moments|automatic clips|auto[ -]?clips?|besten (?:momente|szenen)|lustigen momente|automatischen clips)";
+    const BEST: &str = r"(?:highlights?|highlight clips?|best (?:moments?|scenes?|bits|clips?)|funny moments|automatic clips|auto[ -]?clips?|besten (?:momente|szenen|clips)|lustigen momente|automatischen clips)";
     const ALONE: &str = r"(?:by yourself|yourself|automatically|on your own|automatisch|von selbst|von alleine?|selbst|selber)";
     const LOUD: &str = r"(?:laughs?|screams?|shouts?|yells?|cheers?|freaks? out|rages?|lachen?|lacht|schreien?|schreit|brüllen?|brüllt|jubeln?|jubelt|ausrasten?|ausrastet)";
     static ORDERS: LazyLock<[(&str, Regex); 7]> = LazyLock::new(|| {
@@ -168,7 +168,7 @@ pub fn command(s: &str) -> Option<Value> {
         [
             ("off", format!(r"^(?:(?:turn off|switch off|disable|stop) (?:the |my |die )?{BEST}(?: any ?more)?|(?:turn|switch) (?:the |my )?{BEST} off|(?:schalte?|mache?) (?:die |meine )?{BEST} (?:aus|ab)|(?:stop|dont|do not|quit) (?:sav|clipp?|mak|keep|record)(?:ing|e)? (?:my |the |any )?(?:{BEST}|clips) {ALONE}(?: any ?more)?|(?:hör auf,? )(?:{ALONE} )?(?:{BEST}|clips) zu (?:machen|speichern))$")),
             ("on", format!(r"^(?:(?:turn|switch) on (?:the |my )?{BEST}|(?:turn|switch) (?:the |my )?{BEST} on|(?:enable|start|activate|aktiviere) (?:the |my |die |meine )?{BEST}|(?:schalte?|mache?) (?:die |meine )?{BEST} (?:an|ein)|(?:save|clip|keep|record|catch|make) (?:my |the |our |all )?(?:{BEST}|clips) {ALONE}(?: (?:while|when) i (?:play|am playing|game|am gaming))?|{ALONE} (?:save|clip|keep|record) (?:my |the |our )?{BEST}|(?:speichere?|behalte?|clippe?|nimm|mache?) (?:meine |die |unsere )?(?:{BEST}|clips) {ALONE}(?: auf)?|{clip} (?:{ALONE} )?{when}|{when},? {clip})$")),
-            ("folder", format!(r"^(?:(?:open|show(?: me)?|zeige?(?: mir)?|öffne) {mine}|(?:where are|wo sind) {mine})$")),
+            ("folder", format!(r"^(?:(?:open|show(?: me)?|zeige?(?: mir)?|öffne) {mine}|(?:which|what|welche) {BEST} (?:did you (?:save|make|keep)|have you (?:saved|made|kept)|do i have|hast du gespeichert|gibt es)(?: today| heute)?|(?:where are|wo sind) {mine})$")),
             ("play", format!(r"^(?:play|watch|spiele?) (?:the |the last |the latest |die |die letzten? )?(?:{mine}|{BEST})(?: ab)?$")),
             ("count", format!(r"^(?:how many {BEST} (?:do i have|are there|did you (?:save|make|keep)|have you (?:saved|made|kept))|wie viele {BEST} (?:habe ich|gibt es|hast du gespeichert))(?: today| heute)?$")),
             ("trash", format!(r"^(?:(?:delete|remove|trash|clear|lösche?|entferne?) (?:{mine}|(?:the|die) {BEST})|throw {mine} away)$")),

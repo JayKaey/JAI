@@ -51,6 +51,33 @@ fn plain(name: &str) -> String {
     words[usize::from(article)..].join(" ")
 }
 
+const CONTINENTS: &[(&str, &str)] = &[
+    ("euro", "Albania,Andorra,Austria,Belarus,Belgium,Bosnia and Herzegovina,Bulgaria,Croatia,Cyprus,the Czech Republic,Denmark,Estonia,Finland,France,Germany,Greece,Hungary,Iceland,Ireland,Italy,Kosovo,Latvia,Liechtenstein,Lithuania,Luxembourg,Malta,Moldova,Monaco,Montenegro,the Netherlands,North Macedonia,Norway,Poland,Portugal,Romania,Russia,San Marino,Serbia,Slovakia,Slovenia,Spain,Sweden,Switzerland,Ukraine,the United Kingdom,Vatican City"),
+    ("asi", "Afghanistan,Armenia,Azerbaijan,Bahrain,Bangladesh,Bhutan,Brunei,Cambodia,China,East Timor,Georgia,India,Indonesia,Iran,Iraq,Japan,Jordan,Kazakhstan,Kuwait,Kyrgyzstan,Laos,Lebanon,Malaysia,the Maldives,Mongolia,Myanmar,Nepal,North Korea,Oman,Pakistan,the Philippines,Qatar,Saudi Arabia,Singapore,South Korea,Sri Lanka,Syria,Taiwan,Tajikistan,Thailand,Turkey,Turkmenistan,the United Arab Emirates,Uzbekistan,Vietnam,Yemen"),
+    ("afri", "Algeria,Angola,Benin,Botswana,Burkina Faso,Burundi,Cameroon,Cape Verde,the Central African Republic,Chad,the Comoros,the Republic of the Congo,the Democratic Republic of the Congo,Djibouti,Egypt,Equatorial Guinea,Eritrea,Eswatini,Ethiopia,Gabon,the Gambia,Ghana,Guinea,Guinea-Bissau,the Ivory Coast,Kenya,Lesotho,Liberia,Libya,Madagascar,Malawi,Mali,Mauritania,Mauritius,Morocco,Mozambique,Namibia,Niger,Nigeria,Rwanda,São Tomé and Príncipe,Senegal,the Seychelles,Sierra Leone,Somalia,South Africa,South Sudan,Sudan,Tanzania,Togo,Tunisia,Uganda,Zambia,Zimbabwe"),
+    ("nor", "Antigua and Barbuda,the Bahamas,Barbados,Belize,Canada,Costa Rica,Cuba,Dominica,the Dominican Republic,El Salvador,Grenada,Guatemala,Haiti,Honduras,Jamaica,Mexico,Nicaragua,Panama,Saint Kitts and Nevis,Saint Lucia,Saint Vincent and the Grenadines,Trinidad and Tobago,the United States"),
+    ("s", "Argentina,Bolivia,Brazil,Chile,Colombia,Ecuador,Guyana,Paraguay,Peru,Suriname,Uruguay,Venezuela"),
+    ("o", "Australia,Fiji,Kiribati,the Marshall Islands,Micronesia,Nauru,New Zealand,Palau,Papua New Guinea,Samoa,the Solomon Islands,Tonga,Tuvalu,Vanuatu"),
+];
+
+/// For the quiz (`drill`): where the countries of a continent stand ("europe", "south american";
+/// both Americas by "america", every continent's by anything else), one's name and its capital, and
+/// whether a city is it.
+pub fn on(continent: &str) -> Vec<usize> {
+    let meant = |begins: &str| continent.starts_with(begins) || continent.starts_with("ameri") && ["nor", "s"].contains(&begins);
+    let any = CONTINENTS.iter().any(|(begins, _)| meant(begins));
+    let its: Vec<&str> = CONTINENTS.iter().filter(|(begins, _)| !any || meant(begins)).flat_map(|(_, lands)| lands.split(',')).collect();
+    LANDS.iter().filter(|land| !land.currency.is_empty()).enumerate().filter(|(_, land)| its.contains(&land.told)).map(|(n, _)| n).collect()
+}
+
+pub fn nth(n: usize) -> (&'static str, &'static str) {
+    LANDS.iter().filter(|land| !land.currency.is_empty()).nth(n).map_or(("", ""), |land| (land.told, land.capital))
+}
+
+pub fn is_capital_of(city: &str, n: usize) -> bool {
+    LANDS.iter().filter(|land| !land.currency.is_empty()).nth(n).is_some_and(|land| is_capital(city, land))
+}
+
 fn land(name: &str) -> Option<&'static Land> {
     let name = plain(name);
     let named = |name: &str| LANDS.iter().find(|land| land.names.iter().any(|known| known == name));
@@ -127,6 +154,12 @@ mod tests {
         }
         // (All the rows were read.)
         assert_eq!(LANDS.len(), include_str!("../assets/countries.txt").lines().count());
+        // Every name there is in the table (England, Greenland and their like are no countries of their own).
+        for (begins, lands) in CONTINENTS {
+            assert_eq!(on(begins).len(), lands.split(',').count(), "{begins}");
+        }
+        assert_eq!(on("").len(), LANDS.iter().filter(|land| !land.currency.is_empty()).count() - 7);
+        assert_eq!(on("america").len(), on("north america").len() + on("südamerika").len());
         assert!(LANDS.iter().filter(|land| !land.currency.is_empty()).count() > 190);
     }
 

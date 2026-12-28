@@ -112,7 +112,7 @@ pub fn command(s: &str) -> Option<Value> {
         [
             ("stop", format!(r"^(?:(?:stop|end|finish|quit) (?:recording|filming|{THE}{RECORDING})(?: (?:of )?(?:my|the) (?:screen|desktop|monitor|window))?|(?:stop|end|finish) and save {THE}{RECORDING}|save {THE}{RECORDING}|(?:stoppe?|beende|speichere?) {THE}{RECORDING}|{THE}{RECORDING} (?:beenden|stoppen|stopp|aus|speichern)|hör auf (?:aufzunehmen|zu filmen|mit der {RECORDING})|(?:turn|switch) off {THE}{RECORDING}|(?:turn|switch) {THE}{RECORDING} off)$")),
             ("discard", format!(r"^(?:(?:cancel|discard|abort|scrap) {THE}{RECORDING}|(?:stop|end) (?:recording|{THE}{RECORDING}) and (?:delete|discard) it|throw {THE}{RECORDING} away|(?:verwirf|verwerfe) {THE}{RECORDING}|brich {THE}{RECORDING} ab|{THE}{RECORDING} (?:abbrechen|verwerfen))$")),
-            ("status", format!(r"^(?:are you (?:still )?(?:recording|filming)(?: (?:my|the) (?:screen|desktop|monitor))?|is (?:the|my|a) {RECORDING} (?:still )?(?:on|running|going)|(?:for )?how long (?:have you been (?:recording|filming)|(?:have i|am i) been recording|is the {RECORDING}(?: (?:already|now|by now))?)|nimmst du (?:noch |gerade |schon )*auf|läuft (?:die|eine|meine) {RECORDING}(?: noch)?|wie lange (?:läuft die {RECORDING}|nimmst du)(?: schon)?(?: auf)?)$")),
+            ("status", format!(r"^(?:are you (?:still )?(?:recording|filming)(?: (?:my|the) (?:screen|desktop|monitor))?|is (?:the|my|a) {RECORDING} (?:still )?(?:on|running|going)|is (?:my |the )?(?:screen|desktop|monitor) (?:still )?being (?:recorded|filmed)|am i (?:still )?(?:recording|being recorded)|(?:for )?how long (?:have you been (?:recording|filming)|(?:have i|am i) been recording|is the {RECORDING}(?: (?:already|now|by now))?)|nimmst du (?:noch |gerade |schon )*auf|läuft (?:die|eine|meine) {RECORDING}(?: noch)?|wie lange (?:läuft die {RECORDING}|nimmst du)(?: schon)?(?: auf)?)$")),
             ("trash", format!(r"^(?:(?:delete|remove|erase|trash|get rid of|lösche?|entferne?) {THE}{LAST}{RECORDING}|{THE}{LAST}{RECORDING} löschen)$")),
             ("pause", format!(r"^(?:(?:pause|pausiere?) {THE}{RECORDING}|{THE}{RECORDING} (?:pausieren|anhalten))$")),
             ("play", format!(r"^(?:(?:show|play|open|watch)(?: me)? {THE}{LAST}{RECORDING}|(?:zeige?|spiele?|öffne?)(?: mir)? {THE}{LAST}{RECORDING}(?: ab)?)$")),
@@ -929,6 +929,7 @@ mod tests {
             ("Lösche die letzte Aufnahme", json!({ "action": "trash" })),
             ("Pause the recording", json!({ "action": "pause" })),
             ("Are you recording?", json!({ "action": "status" })),
+            ("Is my screen being recorded?", json!({ "action": "status" })),
             ("Are you still recording my screen?", json!({ "action": "status" })),
             ("How long have you been recording?", json!({ "action": "status" })),
             ("Nimmst du noch auf?", json!({ "action": "status" })),

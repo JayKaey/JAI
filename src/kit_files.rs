@@ -28,7 +28,7 @@ use std::time::{Duration, SystemTime};
 const THIS: &str = r"(?:(?:this|that|these|those|the|the selected|my selected)\s+(?:files?|pictures?|images?|photos?|screenshots?|folders?|documents?|pdfs?|archives?|zip\s+files?|zips?)|this|these|that|those|it|them|the\s+selection|my\s+selection)";
 const DAS: &str = r"(?:(?:die|diese|das|dieses|den|diesen)\s+(?:datei|dateien|bild|bilder|foto|fotos|ordner|dokument|dokumente|archiv)|das|die|diese|dieses|es|sie)";
 /// A picture by its own word ("make this smaller" is as often a window).
-const PIC: &str = r"(?:this|that|these|those|the|the selected|my)\s+(?:pictures?|images?|photos?|screenshots?|pics?)";
+const PIC: &str = r"(?:this|that|these|those|the|the selected|my|the last|my last)\s+(?:pictures?|images?|photos?|screenshots?|pics?)";
 const BILD: &str = r"(?:das|die|dieses|diese)\s+(?:bild|bilder|foto|fotos|screenshot)";
 
 fn re(pattern: &str) -> Regex {
@@ -51,10 +51,10 @@ static SHRINK: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:make|get)\s+{PIC}\s+(?:smaller|lighter|tiny)$|^(?:shrink|resize|downsize|scale\s+down)\s+{PIC}(?:\s+down)?$|^(?:mach|mache)\s+{BILD}\s+kleiner$|^(?:verkleinere|verkleiner)\s+{BILD}$")
 });
 static CONVERT: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:convert|turn|change|save|make)\s+{THIS}\s+(?:to|into|as)\s+(?:a\s+|an\s+)?(?P<f>jpe?g|png|webp)(?:\s+(?:file|picture|image))?$|^(?:wandle|wandel|konvertiere|speichere)\s+{DAS}\s+(?:in|als|zu)\s+(?:ein\s+|eine\s+)?(?P<f2>jpe?g|png|webp)(?:\s+um)?$")
+    re(r"^(?:convert|turn|change|save|make)\s+(?:{THIS}|{PIC})\s+(?:to|into|as)\s+(?:a\s+|an\s+)?(?P<f>jpe?g|png|webp)(?:\s+(?:file|picture|image))?$|^(?:wandle|wandel|konvertiere|speichere)\s+{DAS}\s+(?:in|als|zu)\s+(?:ein\s+|eine\s+)?(?P<f2>jpe?g|png|webp)(?:\s+um)?$")
 });
 static PRINT: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^print\s+(?:out\s+)?{THIS}(?:\s+out)?(?:\s+(?P<n>once|twice|thrice|(?:\d+|two|three|four|five)\s+times|in\s+(?:\d+|two|three|four|five)\s+copies|(?:\d+|two|three|four|five)\s+copies))?$|^print\s+(?P<n2>\d+|two|three|four|five)\s+copies\s+of\s+{THIS}$|^(?:drucke|druck)\s+{DAS}(?:\s+(?P<n3>einmal|zweimal|dreimal|\d+\s*mal))?(?:\s+aus)?$")
+    re(r"^print\s+(?:out\s+)?(?:{THIS}|{PIC})(?:\s+out)?(?:\s+(?P<n>once|twice|thrice|(?:\d+|two|three|four|five)\s+times|in\s+(?:\d+|two|three|four|five)\s+copies|(?:\d+|two|three|four|five)\s+copies))?$|^print\s+(?P<n2>\d+|two|three|four|five)\s+copies\s+of\s+{THIS}$|^(?:drucke|druck)\s+{DAS}(?:\s+(?P<n3>einmal|zweimal|dreimal|\d+\s*mal))?(?:\s+aus)?$")
 });
 static COPY_PATH: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^copy\s+(?:the\s+|its\s+)?(?:full\s+)?(?:file\s+|folder\s+)?path(?:\s+(?:of|to|for)\s+{THIS})?$|^(?:kopiere|kopier)\s+(?:mir\s+)?(?:den\s+)?(?:datei|ordner)?pfad(?:\s+(?:davon|von\s+{DAS}))?$")
@@ -141,9 +141,19 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
     if let Some(args) = s.contains("pdf").then(|| crate::pdf_kit::command(s, original)).flatten() {
         return Some(args);
     }
+    if let Some(args) = crate::cut_out::command(s) {
+        return Some(args);
+    }
+    // (A screenshot he names is his newest, unless he selected one.)
+    let of_a_shot = |mut args: Value| {
+        if let Some(shot) = shot_named(s) {
+            args["shot"] = json!(shot);
+        }
+        Some(args)
+    };
     if let Some(c) = COMPRESS.captures(s) {
         let pictures = ["pictur", "imag", "photo", "screenshot", "bild", "foto"].iter().any(|w| c["t"].contains(w));
-        return Some(json!({"action": if pictures { "shrink" } else { "zip" }}));
+        return if pictures { of_a_shot(json!({"action": "shrink"})) } else { Some(json!({"action": "zip"})) };
     }
     if ZIP.is_match(s) {
         return Some(json!({"action": "zip"}));
@@ -152,14 +162,14 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
         return Some(json!({"action": "unzip"}));
     }
     if SHRINK.is_match(s) {
-        return Some(json!({"action": "shrink"}));
+        return of_a_shot(json!({"action": "shrink"}));
     }
     if let Some(c) = CONVERT.captures(s) {
         let to = pick(&c, &["f", "f2"])?.replace("jpeg", "jpg");
-        return Some(json!({"action": "convert", "to": to}));
+        return of_a_shot(json!({"action": "convert", "to": to}));
     }
     if let Some(c) = PRINT.captures(s) {
-        return Some(json!({"action": "print", "copies": pick(&c, &["n", "n2", "n3"]).map_or(1, |n| copies(&n))}));
+        return of_a_shot(json!({"action": "print", "copies": pick(&c, &["n", "n2", "n3"]).map_or(1, |n| copies(&n))}));
     }
     if COPY_PATH.is_match(s) {
         return Some(json!({"action": "copy_path"}));
@@ -276,9 +286,10 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
             Ok(say(format!("Your screenshots: {}", folder.display()), "Your screenshots, Sir."))
         }
         "trash_screenshot" => trash_screenshot(ctx, args).await,
-        "shrink" => pictures(ctx, None).await,
-        "convert" => pictures(ctx, args["to"].as_str()).await,
-        "print" => print(ctx, args["copies"].as_u64().unwrap_or(1).clamp(1, 10)).await,
+        "shrink" => pictures(ctx, None, args["shot"].as_str()).await,
+        "convert" => pictures(ctx, args["to"].as_str(), args["shot"].as_str()).await,
+        "cut_out" => crate::cut_out::run(ctx, args).await,
+        "print" => print(ctx, args["copies"].as_u64().unwrap_or(1).clamp(1, 10), args["shot"].as_str()).await,
         "duplicates" => duplicates(args).await,
         "pdf" => crate::pdf_kit::run(ctx, args).await,
         other => Err(format!("The file helper has no action '{other}'.")),
@@ -334,7 +345,8 @@ pub(crate) async fn selection(ctx: &ToolContext) -> Result<(PathBuf, Vec<PathBuf
 }
 
 async fn selected(ctx: &ToolContext, what: &str) -> Result<(PathBuf, Vec<PathBuf>), String> {
-    let (folder, items) = selection(ctx).await?;
+    // (With no window of his in front there is none to ask.)
+    let (folder, items) = selection(ctx).await.map_err(|e| if e.contains("to press that in") { "Nothing is selected, Sir.".to_string() } else { e })?;
     if items.is_empty() {
         return Err(format!("Select {what} first, Sir."));
     }
@@ -717,12 +729,36 @@ fn picture_copy(src: &Path, to: Option<&str>) -> Result<PathBuf, String> {
     Ok(out)
 }
 
-async fn pictures(ctx: &ToolContext, to: Option<&str>) -> Result<String, String> {
-    let (_, items) = selected(ctx, "the picture").await?;
-    let pictures: Vec<PathBuf> = items.into_iter().filter(|p| p.extension().is_some_and(|e| PICTURES.contains(&e.to_string_lossy().to_lowercase().as_str()))).collect();
-    if pictures.is_empty() {
-        return Err("Nothing selected is a picture I can read, Sir.".to_string());
+/// A screenshot named in an order: his "last" one, or "this" one.
+pub(crate) fn shot_named(s: &str) -> Option<&'static str> {
+    s.contains("screenshot").then(|| if ["last", "letzte"].iter().any(|word| s.contains(word)) { "last" } else { "this" })
+}
+
+/// The file open in front, by its window's title: one he opened lately that `fits`.
+pub(crate) async fn open_in_front(ctx: &ToolContext, fits: fn(&Path) -> bool) -> Option<PathBuf> {
+    let title = ctx.focus.foreground().map(|window| window.title.to_lowercase())?;
+    tokio::task::spawn_blocking(move || opened_lately().into_iter().filter(|path| fits(path)).find(|path| title.contains(&name_of(path).to_lowercase()))).await.ok().flatten()
+}
+
+/// The pictures an order is about: the one open in front, else those selected; the newest
+/// screenshot where he names his last one, or "this" one and has selected none (`shot_named`).
+pub(crate) async fn these_pictures(ctx: &ToolContext, shot: Option<&str>) -> Result<Vec<PathBuf>, String> {
+    let is_picture: fn(&Path) -> bool = |p| p.extension().is_some_and(|e| PICTURES.contains(&e.to_string_lossy().to_lowercase().as_str()));
+    let found = match open_in_front(ctx, is_picture).await.filter(|_| shot != Some("last")) {
+        Some(open) => return Ok(vec![open]),
+        None if shot == Some("last") => Ok(Vec::new()),
+        None => selected(ctx, "the picture").await.map(|(_, items)| items.into_iter().filter(|p| is_picture(p)).collect::<Vec<_>>()),
+    };
+    match (found, shot) {
+        (Ok(pictures), _) if !pictures.is_empty() => Ok(pictures),
+        (_, Some(_)) => tokio::task::spawn_blocking(crate::image_viewer::latest_screenshot).await.ok().flatten().map(|last| vec![last]).ok_or_else(|| "I found no screenshot of yours, Sir.".to_string()),
+        // ("Take a screenshot" … "make this picture my wallpaper": the one just made.)
+        (found, _) => ctx.focus.last_file().filter(|last| last.is_file() && is_picture(last)).map(|last| vec![last]).ok_or_else(|| found.err().unwrap_or_else(|| "Nothing selected is a picture I can read, Sir.".to_string())),
     }
+}
+
+async fn pictures(ctx: &ToolContext, to: Option<&str>, shot: Option<&str>) -> Result<String, String> {
+    let pictures = these_pictures(ctx, shot).await?;
     if tied() {
         return Ok(not_in_a_test(&format!("Would save {} picture{} {}", pictures.len(), if pictures.len() == 1 { "" } else { "s" }, to.map_or("smaller".to_string(), |t| format!("as {}", t.to_uppercase())))));
     }
@@ -740,6 +776,7 @@ async fn pictures(ctx: &ToolContext, to: Option<&str>) -> Result<String, String>
     .await
     .map_err(|e| e.to_string())?;
     let Some((before, first)) = made.first() else { return Err(failed.into_iter().next().unwrap_or_default()) };
+    ctx.focus.note_file(first);
     let after = std::fs::metadata(first).map_or(0, |m| m.len());
     let display = made.iter().map(|(_, p)| p.display().to_string()).chain(failed).collect::<Vec<_>>().join("\n");
     let spoken = match made.len() {
@@ -750,8 +787,8 @@ async fn pictures(ctx: &ToolContext, to: Option<&str>) -> Result<String, String>
     Ok(say(display, spoken))
 }
 
-async fn print(ctx: &ToolContext, copies: u64) -> Result<String, String> {
-    let (_, items) = selected(ctx, "what to print").await?;
+async fn print(ctx: &ToolContext, copies: u64, shot: Option<&str>) -> Result<String, String> {
+    let items = if shot.is_some() { these_pictures(ctx, shot).await? } else { selected(ctx, "what to print").await?.1 };
     let files: Vec<PathBuf> = items.into_iter().filter(|p| p.is_file()).collect();
     if files.is_empty() {
         return Err("A folder can't be printed, Sir: select the file.".to_string());
@@ -1123,6 +1160,8 @@ mod tests {
             assert_eq!(order(said)["action"], "shrink", "{said}");
         }
         assert_eq!(order("Convert this to JPG"), json!({"action": "convert", "to": "jpg"}));
+        assert_eq!(order("Make my last screenshot smaller"), json!({"action": "shrink", "shot": "last"}));
+        assert_eq!(order("Convert this screenshot to JPG"), json!({"action": "convert", "to": "jpg", "shot": "this"}));
         assert_eq!(order("save these pictures as webp"), json!({"action": "convert", "to": "webp"}));
         for said in ["Unzip my last download", "extract the latest zip", "unpack what I just downloaded", "Entpacke den letzten Download"] {
             assert_eq!(order(said), json!({"action": "unzip", "last": true}), "{said}");

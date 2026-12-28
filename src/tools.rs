@@ -381,7 +381,7 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
         // ("Is there an update for you?": he looks, and fetches nothing.)
         || (name == "other_pc" && args["update"] == "check")
         // (Screen time is read; a limit or the coach is set only on an order.)
-        || (name == "screen_time_report" && matches!(args["action"].as_str().unwrap_or("today"), "today" | "week" | "past" | "break" | "stretch" | "session" | "limits"))
+        || (name == "screen_time_report" && matches!(args["action"].as_str().unwrap_or("today"), "today" | "week" | "past" | "break" | "stretch" | "session" | "limits" | "blocks"))
         // ("What's next?", "what did I miss?", "what are the lyrics?", "what does your brain look like?": he
         // shows it, and that is the answer.)
         || (name == "configure_interface" && args.as_object().is_some_and(|asked| !asked.is_empty() && asked.iter().all(|(key, on)| key == "core_kind" || matches!(key.as_str(), "next_now" | "missed" | "lyrics") && on == true)))
@@ -868,6 +868,7 @@ impl ToolContext {
                 }
                 None => Err("I haven't found or edited a file in this conversation yet.".into()),
             },
+            "open_application" | "open_website" if crate::screen_time::refused(&args).is_some() => Err(crate::screen_time::refused(&args).unwrap_or_default()),
             "open_application" => match str_arg(&args, &["app_name", "name", "app", "application"]) {
                 Some(apps::LAST_CLOSED) => match crate::screen_time::last_closed().await {
                     Some(app) => apps::open(&app, &[]).await.map(|_| format!("Opened {app} again.")).inspect(|_| self.focus.note_opened(&app)),
@@ -1072,6 +1073,14 @@ impl ToolContext {
             "patch_own_source" => self_improve::patch(&args).await,
             "restore_source_backup" => self_improve::restore_backup(&args),
             "recompile_and_restart" => self_improve::recompile_and_restart(&args),
+            "configure_interface" if args["background_media"] == crate::bg_media::THIS_PICTURE => match crate::kit_files::these_pictures(self, None).await {
+                Ok(pictures) => {
+                    let mut args = args.clone();
+                    args["background_media"] = json!(pictures[0]);
+                    self.configure_interface(&args)
+                }
+                Err(e) => Err(e),
+            },
             "configure_interface" => self.configure_interface(&args),
             "control_jai_interface" => self.control_interface(&args),
             "control_orb_mode" => self.orb_mode(&args),

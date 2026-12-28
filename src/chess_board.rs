@@ -8,6 +8,7 @@ use crate::chess::{self, Clock, Game, CLOCKS};
 use crate::chess_engine::{mate_in, Kind, Move, Opponent, Position, OPPONENTS};
 use crate::chess_look::{self as look, arrows, Look, Mark, Pieces, Stuff, BOARDS, INKS, MOVES, SETS};
 use crate::gui::{DeepBoard, DeepMan};
+use crate::chess_openings::Lesson;
 use crate::chess_puzzles::{Puzzle, State};
 use crate::chess_review::{self as review, Class, Review, CLASSES};
 use crate::game_sounds::{self as sounds, Sound};
@@ -117,7 +118,7 @@ fn body(ui: &mut Ui) {
     // (A puzzle, or his own game again: nothing glides there from the board before.)
     if hand.first.replace(g.after(0).key()) != Some(g.after(0).key()) {
         (hand.stood, hand.seen, hand.over) = (None, usize::MAX, None);
-        if g.puzzle.is_some() {
+        if g.a_task() {
             hand.page = Page::Moves;
         }
     }
@@ -187,9 +188,10 @@ fn body(ui: &mut Ui) {
     }
     board(ui, &g, &mut hand, squares, &look);
     ui.allocate_new_ui(UiBuilder::new().max_rect(column), |ui| match hand.page {
-        Page::Moves => match &g.puzzle {
-            Some(puzzle) => solving(ui, &g, puzzle, &mut hand),
-            None => moves(ui, &g, &mut hand),
+        Page::Moves => match (&g.puzzle, &g.lesson) {
+            (Some(puzzle), _) => solving(ui, &g, puzzle, &mut hand),
+            (_, Some(lesson)) => learning(ui, &g, lesson, &mut hand),
+            _ => moves(ui, &g, &mut hand),
         },
         Page::Opponents => opponents(ui, &g, &mut hand, &look),
         Page::Look => looks(ui, &mut hand, look),
@@ -532,7 +534,8 @@ fn board(ui: &mut Ui, g: &Game, hand: &mut Hand, r: Rect, look: &Look) {
         let size = cell * 0.2;
         badge(&p, corner_of(spot(m.to), r, size), size, was.class);
     }
-    if let Some((s, right)) = g.puzzle.as_ref().and_then(|puzzle| puzzle.sign).filter(|_| hand.back.is_none()) {
+    let verdict = g.puzzle.as_ref().and_then(|puzzle| puzzle.sign).or(g.lesson.as_ref().and_then(|lesson| lesson.sign));
+    if let Some((s, right)) = verdict.filter(|_| hand.back.is_none()) {
         let size = cell * 0.2;
         badge(&p, corner_of(spot(s), r, size), size, if right { Class::Good } else { Class::Blunder });
     }
@@ -581,7 +584,7 @@ fn board(ui: &mut Ui, g: &Game, hand: &mut Hand, r: Rect, look: &Look) {
 
     // It is over: a sign on each king, and paper for Sir when he has won.
     // (A game from elsewhere may have stopped anywhere; and in a review his kings stay bare.)
-    let over = hand.over.filter(|_| hand.back.is_none() && was.is_none() && g.puzzle.is_none() && (g.names.is_none() || g.won.is_some())).map(|at| (time - at) as f32 - takes);
+    let over = hand.over.filter(|_| hand.back.is_none() && was.is_none() && !g.a_task() && (g.names.is_none() || g.won.is_some())).map(|at| (time - at) as f32 - takes);
     if let Some(age) = over {
         let (won, mate) = (g.won, now.check() && now.legal().is_empty());
         for s in (0..64u8).filter(|s| now.board[*s as usize].is_some_and(|(kind, _)| kind == Kind::King)) {
@@ -950,6 +953,41 @@ fn solving(ui: &mut Ui, g: &Game, puzzle: &Puzzle, hand: &mut Hand) {
                 });
             }
         });
+    });
+    ui.add_space(6.0);
+    back_and_forth(ui, g, hand);
+}
+
+/// The opening he learns: its name, how far he is, and whether the arrows still lead him.
+fn learning(ui: &mut Ui, g: &Game, lesson: &Lesson, hand: &mut Hand) {
+    let t = holo::theme();
+    head(ui, g, hand);
+    let (status, colour) = match (&g.ended, lesson.sign) {
+        (Some(end), _) => (end.clone(), t.accent()),
+        _ if hand.back.is_some() => ("An earlier position".into(), t.muted()),
+        (_, Some((_, false))) => ("Not here".into(), t.alert()),
+        _ => (if lesson.shown { "Follow the arrow" } else { "From memory now" }.to_string(), t.ink()),
+    };
+    said(ui, &status, Face::Head, 16.0, colour);
+    said(ui, lesson.name, Face::Body, 13.0, t.muted());
+    ui.add_space(6.0);
+    holo_ui::rule(ui);
+    ui.add_space(8.0);
+    // His moves of the line, each a cell that fills.
+    let his = |moves: usize| (moves + usize::from(g.white)) / 2;
+    let (made, all) = (his(g.moves.len()), his(lesson.moves.len()));
+    said(ui, &format!("Your move {} of {all}", (made + usize::from(g.ended.is_none())).min(all)), Face::Body, 13.0, t.muted());
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 12.0), Sense::hover());
+    crate::holo_kit::cells(ui.painter(), r, made as f32 / all as f32, all, t.accent(), 1.0);
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        for (next, name) in [(true, "ANOTHER LINE"), (false, "AGAIN")] {
+            if holo_ui::key_on(ui, name, next && g.ended.is_some()).clicked() {
+                chess::aside(move || {
+                    chess::another_line(next);
+                });
+            }
+        }
     });
     ui.add_space(6.0);
     back_and_forth(ui, g, hand);
@@ -1714,6 +1752,42 @@ mod tests {
         let frame = stage.frames(STILL, &mut window);
         picture(&stage, &frame, "panel_chess_puzzle_solved");
         assert!(!frame.find_text("Solved, Sir").is_empty() && !frame.find_text("0 of 1").is_empty());
+        chess::forget();
+        crate::kit::clear(chess::TOOL);
+    }
+
+    /// An opening: first with the arrow, then from memory; a wrong move goes back.
+    #[test]
+    fn an_opening_is_learnt_on_the_board() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let _one = crate::kit::test_lock();
+        crate::kit::clear(chess::TOOL);
+        look::set_look(Look::default());
+        let line = chess::lesson_for_pictures("italian game", true);
+        let (mut stage, seen) = (Stage::new(STAGE), RefCell::default());
+        let mut window = window(&seen);
+        let until = |what: &dyn Fn(&Game) -> bool| assert!((0..250).any(|_| { std::thread::sleep(Duration::from_millis(20)); chess::view(what) == Some(true) }));
+        for shown in [true, false] {
+            assert_eq!(chess::view(|g| (g.hint, g.his_turn())), Some((shown.then_some(line[0]), true)), "the arrow leads only the first time");
+            for at in (0..line.len()).step_by(2) {
+                if at == 4 {
+                    let frame = stage.frames(STILL, &mut window);
+                    picture(&stage, &frame, if shown { "panel_chess_opening" } else { "panel_chess_opening_alone" });
+                    for text in [if shown { "Follow the arrow" } else { "From memory now" }, "Italian Game", "Your move 3 of", "ANOTHER LINE", "The book", "MY GAME"] {
+                        assert!(!frame.find_text(text).is_empty(), "{text} is not beside the board");
+                    }
+                    let wrong = chess::view(|g| g.now().legal().into_iter().find(|m| *m != line[at])).flatten().unwrap();
+                    chess::play(wrong);
+                    until(&|g| g.moves.len() == at && g.his_turn());
+                    assert_eq!(chess::view(|g| g.hint), Some(Some(line[at])), "then the arrow shows the right one");
+                }
+                chess::play(line[at]);
+                until(&|g| g.ended.is_some() || g.his_turn() && (g.moves.len() > at || at + 2 > line.len() && g.moves.is_empty()));
+            }
+        }
+        assert_eq!(chess::view(|g| (g.ended.clone(), g.his_own())), Some((Some("You know this line, Sir.".into()), false)));
+        assert!(chess::another_line(true).is_some_and(|said| said.contains("The arrows show your moves")));
+        assert_ne!(chess::view(|g| g.lesson.as_ref().unwrap().moves.clone()), Some(line));
         chess::forget();
         crate::kit::clear(chess::TOOL);
     }

@@ -236,7 +236,7 @@ fn asked_politely(text: &str) -> Option<String> {
     // ("Can you sleep?", "can you read?" ask about him.)
     const ALONE: [&str; 12] = ["stop", "pause", "resume", "continue", "skip", "mute", "unmute", "repeat", "listen", "shuffle", "hurry", "leave"];
     let said = text.trim().trim_end_matches(['?', '.', '!', ' ']);
-    let is_order = |order: &str| crate::brain::fast_as_said(order).is_some() || crate::later::route(order).is_some() || crate::ear::is_order(order);
+    let is_order = |order: &str| crate::brain::fast_as_said(order).is_some() || crate::later::route(order).is_some() || crate::ear::is_order(order) || crate::later::its_time_plain(order).is_some();
     if let Some(order) = as_a_german_order(TAILS[1].find(said).map_or(said, |tail| &said[..tail.start()])) {
         let order = normalize_user_input_typos(&order);
         return is_order(&order).then_some(order);
@@ -299,7 +299,7 @@ pub(crate) fn begins_an_order(words: &str) -> bool {
 }
 
 /// Verbs his orders begin with, beside `ears::COMMAND_VERBS`.
-const MORE_ORDERS: &str = "track forget clear record learn log install clip change wake rename wipe empty fix background undo toggle say remember print plot fly \
+const MORE_ORDERS: &str = "blur replace erase paint block unblock teach practise practice track forget clear record learn log install clip change wake rename wipe empty fix background undo toggle say remember print plot fly \
     export eject edit dim call unzip zip tilt tidy stash split snooze sleep sign shrink shorten share scroll scan rotate roll quit jump join merge freeze flip fill cut connect \
     compile hang follow deafen draw free like limit drop accept compare black finish overlap prepare push let continue code dictate pair watch count wait warn always never deal \
     use keep skip shuffle type sort upload download answer accept reject postpone reschedule invite subtract multiply divide measure roast beatbox sing dance encode decode capture screenshot reset reboot reload refresh calibrate recap test trim crop chop browse \

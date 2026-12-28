@@ -1549,7 +1549,8 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
                 let lines: Option<Vec<String>> = days.iter().map(|day| answer((ask, str_arg(args, &["tense"])), now, *day, str_arg(args, &["part"]), &current, &hourly)).collect();
                 // (Both days of a weekend: he says "Sir" once.)
                 let told = |lines: Vec<String>| lines.iter().enumerate().map(|(i, line)| if i == 0 { line.clone() } else { line.replace(", Sir", "") }).collect::<Vec<_>>().join(" ");
-                return lines.map(told).ok_or_else(|| "The forecast doesn't reach that day, Sir.".into());
+                let over = days == [now.date()] && str_arg(args, &["part"]).and_then(|part| part.parse::<u32>().ok()).is_some_and(|hour| hour < now.hour());
+                return lines.map(told).ok_or_else(|| if over { "That hour is over, Sir." } else { "The forecast doesn't reach that day, Sir." }.into());
             }
             let report = weather_report(tools, hours, day).await?;
             Ok(report.text)

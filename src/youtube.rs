@@ -173,7 +173,7 @@ pub fn control(s: &str) -> Option<Value> {
             }
             static SPEED: LazyLock<Regex> = LazyLock::new(|| {
                 re(
-                    r"^(?:(?:set |change |stell[e]? )?(?:the )?(?:playback speed|speed|geschwindigkeit|tempo)(?: to| auf)? |play (?:it )?at |(?:set |back )?to )?([012](?:[., ]\d{1,2})?|normal|double|half|one point five|two)\s*(?:x|times|fach|mal)?(?: speed)?$",
+                    r"^(?:(?:set |change |stell[e]? )?(?:the )?(?:playback speed|speed|geschwindigkeit|tempo)(?: to| auf)? |(?:play|put|set|run|watch) (?:it |this |that |(?:the |this )?(?:video|film|movie|clip) )?(?:at|to|on) |(?:set |back )?to )?([012](?:[., ]\d{1,2})?|normal|double|half|one point five|two)\s*(?:x|times|fach|mal)?(?: speed)?$",
                 )
             });
             let speed = match s {
@@ -250,7 +250,9 @@ fn rate(text: &str) -> Option<i64> {
 
 pub fn command(s: &str) -> Option<Value> {
     let s = s.strip_suffix(" i saved for later").or_else(|| s.strip_suffix(" i left open for later")).unwrap_or(s);
-    let site = SITE.find(s)?;
+    // ("Play the video at double speed": a speed is the video's before him, whichever page it is on.)
+    static ITS_SPEED: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:video|film|movie)s?\b|^(?:play|watch|run|set) (?:this|it|that) (?:at|to) .+ speed$"));
+    let Some(site) = SITE.find(s) else { return ITS_SPEED.is_match(s).then(|| control(s)).flatten().filter(|args| args["action"] == "speed") };
     static PRIVATE: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:private|incognito|inkognito|youtube music)\b"));
     if PRIVATE.is_match(s) {
         return None;
@@ -661,6 +663,8 @@ mod tests {
     fn player_settings_stay_with_the_video() {
         for (text, expected) in [
             ("Play YouTube at 1.5x", json!({"action":"speed","amount":150})),
+            ("Play the video at double speed", json!({"action":"speed","amount":200})),
+            ("Play this at 1.5 speed", json!({"action":"speed","amount":150})),
             ("Set YouTube playback speed to one point five", json!({"action":"speed","amount":150})),
             ("Stell YouTube Geschwindigkeit auf 1,25", json!({"action":"speed","amount":125})),
             ("Set YouTube to normal speed", json!({"action":"speed","amount":100})),

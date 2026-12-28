@@ -101,12 +101,13 @@ pub fn keep(picture: &image::RgbaImage) -> Result<std::path::PathBuf, String> {
     Ok(file)
 }
 
-pub async fn run(args: &Value) -> Result<String, String> {
+pub async fn run(ctx: &crate::tools::ToolContext, args: &Value) -> Result<String, String> {
     if crate::platform::hands_off() || crate::live_self_tester::dry() {
         return Ok(say("(No screenshots in a scripted session.)", "Got it, Sir."));
     }
     let of = args["of"].as_str().unwrap_or("").to_string();
     let file = tokio::task::spawn_blocking(move || keep(&shoot(&of)?)).await.map_err(|e| e.to_string())??;
+    ctx.focus.note_file(&file);
     Ok(say(format!("Saved as {}.", file.display()), "Got it, Sir. It is with your screenshots."))
 }
 

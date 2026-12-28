@@ -1076,6 +1076,8 @@ fn daily(s: &str) -> Option<(When, String)> {
         ("p", _) | ("", "afternoon" | "evening" | "nachmittag" | "abend") if h < 12 => h += 12,
         ("", "night" | "nacht") if (6..12).contains(&h) => h += 12,
         ("a", _) | ("", "night" | "nacht") if h == 12 => h = 0,
+        // ("Every weekday at three": nobody means the night, as for tomorrow's three.)
+        ("", "") if (1..=5).contains(&h) && !c["h"].starts_with('0') => h += 12,
         _ => {}
     }
     (h < 24 && m < 60).then(|| (if days == 127 { When::At(h, m) } else { When::On(days, h, m) }, order.to_string()))
@@ -1513,7 +1515,7 @@ pub fn rule_command(s: &str) -> Option<Value> {
     // ("Tell me to sit up straight when I slouch".)
     let order = if POSTURE.is_match(&order) { "tell me".to_string() } else { order };
     // (Only what he can carry out is a rule: "when Discord closes I feel lonely" is talk.)
-    (!order.is_empty() && (is_tell_me(&order) || is_read_out(&order) || crate::ear::is_order(&order) || crate::light_talk::said_aloud(&order).is_some() || crate::system_power::power_request(&order).is_some())).then(|| {
+    (!order.is_empty() && (is_tell_me(&order) || is_read_out(&order) || crate::ear::is_order(&order) || crate::light_talk::said_aloud(&order).is_some() || crate::screen_time::block_order(&order).is_some_and(|block| block.is_ok()) || crate::system_power::power_request(&order).is_some())).then(|| {
         let mut rule = json!({"action": "add", "when": when.to_json(), "then": order});
         // ("When I leave, remind me to take my keys": the next time, not each time.)
         if next_time(s).is_some() || reminded(&order).is_some() && !each_time(s) {
@@ -2433,6 +2435,8 @@ mod tests {
         assert_eq!(parse_rule("every time steam closes then open the mixer"), Some((When::Closes("steam".into()), "open the mixer".into())));
         assert_eq!(parse_rule("every day at 7 30 open my calendar"), Some((When::At(7, 30), "open my calendar".into())));
         assert_eq!(parse_rule("every day at 9 pm night mode"), Some((When::At(21, 0), "night mode".into())));
+        assert_eq!(parse_rule("every day at three night mode"), Some((When::At(15, 0), "night mode".into())));
+        assert_eq!(parse_rule("every day at 3 am night mode"), Some((When::At(3, 0), "night mode".into())));
         for (said, when, order) in [
             ("every monday at 8 pm play music", When::On(1, 20, 0), "play music"),
             ("every weekday at 7 open discord", When::On(31, 7, 0), "open discord"),

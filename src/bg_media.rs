@@ -314,7 +314,7 @@ pub fn set_media(s: &mut InterfaceSettings, key: &str, said: &str) -> Result<Str
             None => Err(format!("{where_} has no background of its own, Sir.")),
         };
     }
-    let path = resolve(said)?;
+    let path = if said == LAST_SHOT { crate::image_viewer::latest_screenshot().ok_or("I found no screenshot on this PC, Sir.")? } else { resolve(said)? };
     let kind = match source_of(&path)? {
         Source::Picture(_) => "picture",
         Source::Video(_) => "video",
@@ -459,6 +459,12 @@ pub(crate) fn of_a_picture(text: &str) -> bool {
     OF_A_PICTURE.is_match(text)
 }
 static OF_A_PICTURE: LazyLock<crate::pattern::Regex> = LazyLock::new(|| crate::pattern::Regex::new(r"(?i)\b(?:of|from|in|von|aus|bei)\s+(?:this|that|the|these|those|my|a|an|diese[mn]|dem|den|einem|meine[mn])\s+(?:\w+\s+)?(?:picture|photo|image|pic|screenshot|selfie|bild|bildern|foto)s?\b").expect("valid regex"));
+/// "Make this picture my wallpaper": the one open in front or selected (`kit_files::these_pictures`).
+pub const THIS_PICTURE: &str = "this picture";
+static THIS: LazyLock<crate::pattern::Regex> = LazyLock::new(|| crate::pattern::Regex::new(r"(?i)\b(?:this|that|the selected|dieses|das ausgewählte) (?:picture|image|photo|pic|bild|foto)\b").expect("valid regex"));
+/// "Make the last screenshot my wallpaper".
+const LAST_SHOT: &str = "the last screenshot";
+static SHOT: LazyLock<crate::pattern::Regex> = LazyLock::new(|| crate::pattern::Regex::new(r"(?i)\b(?:last|latest|newest|letzten?|neuesten?) (?:screenshot|screen ?shot|bildschirmfoto)\b").expect("valid regex"));
 static QUOTED: LazyLock<crate::pattern::Regex> = LazyLock::new(|| crate::pattern::Regex::new(r#""([^"]+)"|'([^']{3,})'"#).expect("valid regex"));
 static PATH: LazyLock<crate::pattern::Regex> = LazyLock::new(|| {
     crate::pattern::Regex::new(r#"(?i)((?:[a-z]:[\\/]|/)[^"]*?)(?:\s+(?:as|on|with|without|for|every|and|then|muted|auf|als|mit|ohne|alle|und)\b|\s*[.!?]?\s*$)"#).expect("valid regex")
@@ -514,6 +520,8 @@ pub fn command(text: &str) -> Option<Value> {
         .map(|c| c.get(1).or(c.get(2)).map_or(String::new(), |m| m.as_str().to_string()))
         .or_else(|| PATH.captures(text).map(|c| c[1].trim().to_string()))
         .or_else(|| FILE.captures(text).map(|c| c[1].to_string()))
+        .or_else(|| (SHOT.is_match(text) && !of_a_picture(text)).then(|| LAST_SHOT.to_string()))
+        .or_else(|| (THIS.is_match(text) && !of_a_picture(text)).then(|| THIS_PICTURE.to_string()))
         .or_else(|| (has(&["slideshow", "diashow", "folder", "ordner"]) || background).then(|| FOLDER.captures(text).map(|c| c[1].to_lowercase())).flatten())
         // ("My desktop background" is no folder.)
         .filter(|f| !matches!(f.as_str(), "desktop" | "schreibtisch") || has(&["folder", "ordner", "slideshow", "diashow", "slide show"]));
@@ -1335,6 +1343,13 @@ mod tests {
         assert_eq!(said("Use my Pictures folder as a slideshow on monitor 2").unwrap()["background_monitor"], "2");
         assert_eq!(media("Diashow aus meinem Bilder-Ordner"), Some("bilder".into()));
         assert_eq!(media("set my wallpaper to sunset.png"), Some("sunset.png".into()));
+        assert_eq!(media("Make the last screenshot my wallpaper"), Some(LAST_SHOT.into()));
+        for said in ["Make this picture my wallpaper", "Set this photo as my background", "Use this image as my wallpaper", "Mach dieses Bild zu meinem Hintergrundbild"] {
+            assert_eq!(media(said), Some(THIS_PICTURE.into()), "{said}");
+        }
+        for said in ["Make the background of my last screenshot white", "Remove the background of the last screenshot"] {
+            assert_eq!(media(said), None, "{said}");
+        }
         assert_eq!(said("make my background a slideshow of my pictures folder, every 10 seconds").unwrap()["background_interval"], 10);
         assert_eq!(said("change the slideshow every 2 minutes").unwrap()["background_interval"], 120);
         assert_eq!(said("wechsel die diashow alle 20 sekunden").unwrap()["background_interval"], 20);

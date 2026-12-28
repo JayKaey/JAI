@@ -27,6 +27,8 @@ const SPEECH_KEEP: usize = SPEECH_RATE * 30;
 pub enum Use {
     Spectrum,
     Speech,
+    /// The song itself, for its tempo and its key (`song_sound`).
+    Tune,
 }
 
 /// Where a use listens.
@@ -55,10 +57,13 @@ struct Tap {
 static SPECTRUM_TAP: Tap = Tap { want: AtomicBool::new(false), running: AtomicBool::new(false), wanted_at: Mutex::new(None), source: Mutex::new(Source::Nothing) };
 static SPEECH_TAP: Tap = Tap { want: AtomicBool::new(false), running: AtomicBool::new(false), wanted_at: Mutex::new(None), source: Mutex::new(Source::Default) };
 
+static TUNE_TAP: Tap = Tap { want: AtomicBool::new(false), running: AtomicBool::new(false), wanted_at: Mutex::new(None), source: Mutex::new(Source::Nothing) };
+
 fn tap(user: Use) -> &'static Tap {
     match user {
         Use::Spectrum => &SPECTRUM_TAP,
         Use::Speech => &SPEECH_TAP,
+        Use::Tune => &TUNE_TAP,
     }
 }
 
@@ -68,6 +73,7 @@ static LEVEL: AtomicU32 = AtomicU32::new(0);
 static KICK: AtomicU32 = AtomicU32::new(0);
 static SNAP: AtomicU32 = AtomicU32::new(0);
 static SPEECH: Mutex<VecDeque<f32>> = Mutex::new(VecDeque::new());
+static TUNE: Mutex<VecDeque<f32>> = Mutex::new(VecDeque::new());
 
 /// `user` wants (or no longer wants) what the PC plays. Asked for every frame it is used; its
 /// capture opens on the first wish and closes a few seconds after the last.
@@ -117,6 +123,11 @@ pub fn bass_and_level() -> (f32, f32) {
 /// Takes what was heard since the last call (16 kHz mono), for the subtitles.
 pub fn take_speech() -> Vec<f32> {
     lock(&SPEECH).drain(..).collect()
+}
+
+/// The same of the song that plays, for `song_sound`.
+pub fn take_tune() -> Vec<f32> {
+    lock(&TUNE).drain(..).collect()
 }
 
 /// The beats right now (0-1, each a pulse that leaps up and dies away in a fifth of a second):
@@ -273,12 +284,13 @@ fn capture(user: Use) {
     match user {
         Use::Spectrum => silence(),
         Use::Speech => lock(&SPEECH).clear(),
+        Use::Tune => lock(&TUNE).clear(),
     }
 }
 
 /// What was last said in the log about each use's device (the HUD's capture closes whenever
 /// it rests and opens again with its next frame: said once per device, not every time).
-static SAID: Mutex<[Option<String>; 2]> = Mutex::new([None, None]);
+static SAID: Mutex<[Option<String>; Use::Tune as usize + 1]> = Mutex::new([const { None }; Use::Tune as usize + 1]);
 
 /// Whether an output of this name is there. (`open` listens to the standard one in place of an
 /// output that is gone; a use to which that would be wrong asks first.)
@@ -395,6 +407,7 @@ fn listen(user: Use, source: &Source) -> bool {
     let what = match user {
         Use::Spectrum => "the music",
         Use::Speech => "what is said",
+        Use::Tune => "the song",
     };
     {
         let mut said = lock(&SAID);
@@ -433,9 +446,9 @@ fn listen(user: Use, source: &Source) -> bool {
             }
         };
         match user {
-            Use::Speech => {
+            Use::Speech | Use::Tune => {
                 let speech = to_speech_rate(&chunk, rate, &mut carry);
-                let mut tap = lock(&SPEECH);
+                let mut tap = lock(if user == Use::Tune { &TUNE } else { &SPEECH });
                 tap.extend(speech);
                 let over = tap.len().saturating_sub(SPEECH_KEEP);
                 tap.drain(..over);

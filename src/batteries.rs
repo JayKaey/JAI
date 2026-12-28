@@ -30,7 +30,7 @@ pub fn definition() -> Value {
 }
 
 fn kind_in(text: &str) -> Option<&'static str> {
-    static WORDS: LazyLock<Vec<Regex>> = LazyLock::new(|| KINDS.iter().map(|(_, words)| re(&format!(r"\b(?:{words})\b"))).collect());
+    static WORDS: LazyLock<Vec<Regex>> = LazyLock::new(|| KINDS.iter().map(|(_, words)| re(&format!(r"\b(?:{words})s?\b"))).collect());
     KINDS.iter().zip(WORDS.iter()).find(|(_, words)| words.is_match(text)).map(|((kind, _), _)| *kind)
 }
 
@@ -45,7 +45,7 @@ pub fn command(s: &str) -> Option<Value> {
         ))
     });
     static ASKS: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^(?:how (?:much|full|charged|empty|low|many percent|is|are)|hows|whats|what is|is|are|does|do|has|check|show me|tell me|wie (?:viel|voll|leer|ist|sind|steht)|ist|sind|hat|muss ich|zeig mir|(?:my |the |mein |meine |der )?\S+ (?:battery|akku|charge)$|(?:battery|akku|akkustand|charge)(?: level)? (?:of|von|vom|in|der|meiner|meines)\b)")
+        re(r"^(?:how (?:much|full|charged|empty|low|high|many percent|is|are)|hows|whats|what is|is|are|does|do|has|check|show me|tell me|wie (?:viel|voll|leer|ist|sind|steht)|ist|sind|hat|muss ich|zeig mir|(?:my |the |mein |meine |der )?\S+ (?:battery|akku|charge)$|(?:battery|akku|akkustand|charge)(?: level)? (?:of|von|vom|in|der|meiner|meines)\b)")
     });
     static CHARGE: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:batter(?:y|ies)|charged?|charging|recharging|akkus?|akkustand|batterien?|ladestand|geladen|aufgeladen|aufladen|laden|percent|prozent|full|voll|empty|leer)\b"));
     // ("How do I charge my mouse?", "how long does the battery last?", "is my mouse battery replaceable?")

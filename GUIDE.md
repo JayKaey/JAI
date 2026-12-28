@@ -1002,6 +1002,9 @@ Only music players are watched, never what a browser plays.
   may play it again" takes it back, as "undo that" does right after. "Which songs do you skip?"
 - "How many songs do I have?", "do I have any songs by …?", "which songs by … do I have?" read your
   library.
+- "How many BPM does this song have?", "what key is this song in?" ("welche Tonart hat das Lied?"): he
+  listens to what the PC plays for eleven seconds and measures it himself (`song_sound.rs`); nothing is
+  looked up, and a song without a clear beat or key gets that answer.
 - "Forget what I listened to" deletes all of it, after a yes. "Remember my music" under TOOLS in the
   settings switches it off ("stop remembering what I listen to").
 
@@ -1840,6 +1843,9 @@ minimised go back to where they stood, and a program he closed is opened again (
 in it). A sent message does not come back this way. "What did you just
 do?" tells his last actions as they went, and "what's new?" what this build does that the last one
 did not.
+
+An order from one time to another ("do not disturb tomorrow from eight to ten", "block YouTube from four
+to six", "every day from nine to eleven, keep the PC awake") begins at the first and ends at the second.
 
 An order he can take back may say for how long, or until when: "make the HUD red for an hour", "set
 Discord to 20 percent for half an hour", "turn on night light until six", "play jazz until it gets
@@ -3040,6 +3046,9 @@ and asks the next; the score, the time and what to practise come at the end. Whi
 number is your answer, "skip" passes a question, "again" repeats it and "stop" ends the drill; any
 other sentence is an order as always. Ten questions unless you name a number (fifty at most), any
 table up to 99, and two quiet minutes end it. "Quiz me on my flashcards" is still the deck.
+"Quiz me on capitals" ("ask me twenty capitals", "frag mich Hauptstädte ab") does the same with
+countries and their capitals, from his own table (`countries.rs`); "the capitals of Europe" and "ten
+African capitals" keep to one continent.
 
 "Song quiz" ("guess the song", "Liederraten") asks for your own songs (`song_quiz.rs`): he plays
 twelve seconds of one through Sonora, begun at a line where its title is not sung, and you say
@@ -3057,6 +3066,11 @@ hours of Fortnite" or "limit YouTube to an hour a day" ("sag mir nach zwei Stund
 Bescheid") counts the time that program or site is in front of him (by the program's name and
 the window's title) and says once a day when today's time passes the limit, in a game too;
 "what limits do I have?" lists them and "remove the Fortnite limit" takes one away.
+"Block YouTube until eight" ("block TikTok for two hours", "block YouTube tomorrow from four to six", "keep me off YouTube until eight", "sperr
+YouTube bis acht") goes further: until then the site's tab is closed as soon as it is in front, and a
+program is minimised, never ended. "Block YouTube and TikTok while I do my homework" ("until I say so")
+has no end but "unblock YouTube", and asked to open what is blocked he says until when. "What's
+blocked?" lists it.
 
 "Remind me to call Max when I'm back" ("erinnere mich, wenn ich zurück bin, Max anzurufen") is
 kept, across a restart too, until he has been away (five minutes without input, the screen
@@ -3069,6 +3083,13 @@ pictures", "merge these PDFs into one called Homework", "take pages 2 to 5 out o
 PDF", "split this PDF", "rotate this PDF", "make this PDF smaller", "convert this PDF to text", "how many pages does
 this PDF have?" ("mach aus diesen Bildern ein PDF", "füge die PDFs zusammen"). What he makes is a new file beside the
 old one. It needs no other program and nothing leaves the PC.
+
+**A picture's background by word**, for the picture open in front, those selected in the file manager or "my last
+screenshot": "remove the background of this picture" ("cut me out of this picture", "stell das Bild frei") saves the
+subject alone as a PNG, "make the background of this picture white" puts a colour behind it, "blur the background of
+this picture" leaves only the subject sharp (`cut_out.rs`). The network is the one of a photo turned into 3D, runs on
+the processor at the lowest priority, about ten seconds a picture, and wants 8 GB of free memory meanwhile (else he says so);
+the picture itself stays as it is.
 
 **"Make a QR code for my WiFi"** ("what's my WiFi password?", "zeig mir den WLAN-Code") shows the WiFi this PC is on,
 or was on last, as a code that a phone's camera takes. It holds the password: he neither says nor notes it, friends in a
@@ -3165,6 +3186,12 @@ front of it, for ten minutes after the last one. One game is kept, across a rest
   moves as ratings do. HINT shows the piece, a second time the move, and leaves the rating as it is; a
   wrong move or SOLUTION costs some. Where it is mate, any mate counts. "What's my puzzle rating?" is
   answered aloud, and MY GAME ("back to my game") brings your own game back.
+- **Openings.** "Teach me the Italian game" ("practise the Sicilian Defense with me", "show me the London
+  system", "bring mir die Sizilianische Verteidigung bei") plays the most travelled line of it with you
+  (`chess_openings.rs`, from the same book that names your games). First an arrow shows each of your moves,
+  then you play the line from memory; a wrong move goes back and the arrow comes for it. ANOTHER LINE
+  ("another line") is the next variation, AGAIN the same once more. A defence you play with Black, the rest
+  with White, unless you say "as white". It touches neither your own game nor your record.
 - **Clocks.** Under NEW GAME you choose one: 1, 3, 5, 10 or 30 minutes a side, 3 with 2 seconds a move or
   15 with 10. By voice: "play chess with five minutes", "a blitz game of chess". They run once both sides
   have moved and stand still while the board is closed. Whose time is up has lost; against a bare king it
@@ -3445,7 +3472,7 @@ take the language model a few seconds.
   again?" and "when is my next day off?" come from the timetable's own holidays.
 - **Homework by word.** "I have maths homework for Monday, page 45", "add physics homework by
   Friday", "wir haben in Mathe Seite 45 auf" keep it on this PC, beside what WebUntis and
-  itslearning announce: "what homework is left?" and the week ahead show both, "maths homework done"
+  itslearning announce: "what homework is left?" ("what's due tomorrow?") and the week ahead show both, "maths homework done"
   ticks it off. Without a day it is due by the subject's next lesson. "Undo that" takes it back.
 - **What today holds.** "What do I have to do today?" tells what still stands there: your calendar,
   school, reminders and the open items of your to-do list. With nothing there he offers to plan the day.

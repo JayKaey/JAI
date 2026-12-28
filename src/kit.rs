@@ -256,7 +256,12 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         "type_snippet" => crate::kit_typing::snippet(ctx, args).await,
         "press_keys" => crate::kit_typing::keys(ctx, args).await,
         "notebook" if args["action"] == "list" || args["action"] == "lists" => crate::kit_notes::read_list(&ctx.widgets.widgets(), args),
-        "notebook" => crate::kit_notes::notebook(args),
+        "notebook" => {
+            let said = crate::kit_notes::notebook(args)?;
+            // ("Note that the maths test is on Friday" is kept as a fact: asked for as a note, it is found there.)
+            let fact = args["query"].as_str().filter(|_| said.starts_with("No note about")).and_then(|q| ctx.memory.recall(Some(q), None, 1).ok()?.pop());
+            Ok(fact.map_or(said, |fact| say(fact.value.clone(), format!("You told me: {}", fact.value))))
+        }
         "sleep_timer" => crate::kit_notes::sleep_timer(args),
         "whenever_rule" if args["action"] == "insist" => crate::kit_notes::insist(ctx),
         "whenever_rule" => crate::kit_notes::rule(args),
@@ -329,7 +334,7 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::kit_dev::TOOL => crate::kit_dev::run(ctx, args).await,
         crate::feeds::TOOL => crate::feeds::run(args).await,
         crate::github_install::TOOL => crate::github_install::tool(args).await,
-        crate::screenshot::TOOL => crate::screenshot::run(args).await,
+        crate::screenshot::TOOL => crate::screenshot::run(ctx, args).await,
         crate::frames::TOOL => crate::frames::run(ctx, args).await,
         crate::chess::TOOL => crate::chess::run(args).await,
         crate::call_mode::TOOL => crate::call_mode::run(ctx, args).await,

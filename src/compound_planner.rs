@@ -368,6 +368,34 @@ fn both_times(text: &str) -> Option<[String; 2]> {
     Some(["a", "b"].map(|which| format!("{head} {}{unit}{}", &c[which], &c["tail"])))
 }
 
+/// "Play Painkiller and then Breaking the Law": the first song is played and the others wait behind it, the last
+/// of them put there first, since each goes right behind what plays. "Play Painkiller and Breaking the Law" is
+/// two songs where he has both.
+fn one_after_another(text: &str) -> Option<Vec<String>> {
+    static THEN: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::pattern::re(r",? (?:(?:and|und) )?(?:then|after that|afterwards|dann|danach) (?:(?:play|put on|spiele?) )?|,? (?:followed by|gefolgt von) ")
+    });
+    let said = text.trim().trim_end_matches(['.', '!']).to_lowercase();
+    let (play, songs) = ["play ", "put on ", "spiele ", "spiel "].iter().find_map(|lead| Some((*lead, said.strip_prefix(lead)?)))?;
+    let mut each: Vec<&str> = THEN.split(songs).map(str::trim).collect();
+    if each.len() == 1 {
+        each = songs.split_once(" and ").or_else(|| songs.split_once(" und ")).filter(|(a, b)| crate::music::called(a).is_some() && crate::music::called(b).is_some()).map(|(a, b)| vec![a, b])?;
+    }
+    // ("Now and Then by The Beatles", "… and then stop it", "… and then something else": no song waits.)
+    let is_song = |name: &&str| {
+        const NO_SONG: &[&str] = &["", "and", "und", "by", "von", "it", "this", "that", "something", "some", "music", "etwas", "was", "es"];
+        !NO_SONG.contains(&name.split(' ').next().unwrap_or_default())
+            && !matches!(*name, "the music" | "the next" | "the next one" | "the next song" | "the last song")
+            && !crate::typos::begins_an_order(name)
+            && crate::later::clause(name).is_none()
+    };
+    if !(2..=5).contains(&each.len()) || !each.iter().all(is_song) {
+        return None;
+    }
+    let first = format!("{play}{}", each.remove(0));
+    Some(std::iter::once(first).chain(each.into_iter().rev().map(|song| format!("play {song} next"))).collect())
+}
+
 /// How a song is to be played, said behind its name ("play Bohemian Rhapsody on repeat", "… quietly", "… at half
 /// volume"), as the orders for it: the words were searched with the title (2026-12-28).
 fn as_played(text: &str) -> Option<Vec<String>> {
@@ -417,7 +445,7 @@ pub fn plan(text: &str, ctx: &ReflexContext) -> Option<Plan> {
     // ("I give up, what is it?" is one answer to his riddle, and "every day at 7 open Discord and
     // play music" is one rule: the music played at once, 2026-12-25. All of "type salt and pepper" is typed.
     // Of "mute me if I'm unmuted and unmute me if I'm muted" only one half is carried out: `toggles`.)
-    let played = as_played(text);
+    let played = one_after_another(text).or_else(|| as_played(text));
     if clauses(text).len() < 2 && played.is_none() || crate::fleet::of_all(text) || crate::intents::restarts(text) || crate::toggles::choice(text).is_some() || crate::conditions::command(text).is_some() || crate::call_mode::command(text).is_some() || crate::light_talk::would_answer(text) || crate::kit_typing::words_to_type(text).is_some() || one_rule(text) {
         return None;
     }
@@ -703,6 +731,18 @@ mod tests {
 
     fn idle() -> ReflexContext {
         ReflexContext::default()
+    }
+
+    #[test]
+    fn songs_said_one_after_another_wait_in_that_order() {
+        let calls = |said: &str| plan(said, &idle()).map(|p| p.calls.iter().map(|c| format!("{} {}", c.args["action"].as_str().unwrap_or(c.tool), c.args["song_name"].as_str().unwrap_or(""))).collect::<Vec<_>>());
+        for said in ["Play Painkiller and then Breaking the Law.", "play Painkiller, then play Breaking the Law", "Play Painkiller, followed by Breaking the Law", "Spiel Painkiller und danach Breaking the Law"] {
+            assert_eq!(calls(said), Some(["play painkiller", "play_next breaking the law"].map(str::to_string).to_vec()), "{said}");
+        }
+        assert_eq!(calls("play Painkiller, then Breaking the Law and then Electric Eye"), Some(["play painkiller", "play_next electric eye", "play_next breaking the law"].map(str::to_string).to_vec()));
+        for said in ["Play Now and Then by The Beatles", "play And Then There Was Silence", "play Painkiller and then stop it", "play something by Metallica, then something by AC/DC"] {
+            assert!(calls(said).is_none_or(|all| all.iter().all(|call| !call.starts_with("play_next"))), "{said}: {:?}", calls(said));
+        }
     }
 
     #[test]

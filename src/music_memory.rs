@@ -410,7 +410,7 @@ pub fn command(s: &str) -> Option<Value> {
     });
     static HEARD: LazyLock<[Regex; 3]> = LazyLock::new(|| {
         [
-            re(r"^(?:what|which)(?: songs?| music| tracks?| kind of music)? (?:did|have|was) i (?:listen(?:ed|ing)?(?: to)?|hear[d]?)$|^(?:what|which) (?:songs?|music|tracks?) (?:did|have) i play(?:ed)?$|^(?:what|which) (?:songs?|music|tracks?) (?:was|were) (?:playing|on)$|^(?:show|list)(?: me)? (?:the|my|all the) (?:songs?|music|tracks)(?: that)? i (?:heard|listened to|played)$"),
+            re(r"^(?:what|which)(?: songs?| music| tracks?| kind of music)? (?:did|have|was) i (?:listen(?:ed|ing)?(?: to)?|hear[d]?)$|^(?:what|which) (?:songs?|music|tracks?) (?:did|have) i play(?:ed)?$|^(?:what|which) (?:songs?|music|tracks?) (?:was|were) (?:playing|on|that)$|^(?:show|list)(?: me)? (?:the|my|all the) (?:songs?|music|tracks)(?: that)? i (?:heard|listened to|played)$"),
             re(r"^(?:show|open|list|give|whats|what is)(?: me)? (?:(?:my|the) )?(?:listening|music|song|playback) history$|^(?:zeig|öffne)(?: mir)? (?:meinen? |den )?(?:musik|hör|lieder)verlauf$"),
             // ("Was lief heute gut?" asks about his day.)
             re(r"^(?:was|welche (?:lieder|songs|musik)) (?:habe|hab) ich(?P<when>(?: .+)?) (?:gehört|angehört)$|^was lief(?P<when2> (?:(?:vor)?gestern|heute)(?: (?:morgen|früh|vormittag|mittag|nachmittag|abend|nacht))?| (?:letzte|diese)[nrs]? \w+)$"),
