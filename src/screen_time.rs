@@ -531,7 +531,7 @@ impl Tracker {
                     to_tell(name);
                 }
                 keep_shut();
-                let line = format!("{} {} blocked until {}, Sir.", crate::close_apps::list(&names), if names.len() == 1 { "is" } else { "are" }, if names.len() == 1 { until_told(until) } else { until_told(until).replace("free it", "free them") });
+                let line = format!("{} {} blocked until {}, Sir.", crate::briefing::join_and(&names), if names.len() == 1 { "is" } else { "are" }, if names.len() == 1 { until_told(until) } else { until_told(until).replace("free it", "free them") });
                 Ok(spoken(&line, &line))
             }
             "unblock" => {
@@ -540,14 +540,14 @@ impl Tracker {
                 let line = match freed.len() {
                     0 => format!("{name} isn't blocked, Sir."),
                     1 => format!("{} is free again, Sir.", freed[0]),
-                    _ => format!("{} are free again, Sir.", crate::close_apps::list(&freed)),
+                    _ => format!("{} are free again, Sir.", crate::briefing::join_and(&freed)),
                 };
                 Ok(spoken(&line, &line))
             }
             "blocks" => {
                 let now = chrono::Local::now().timestamp();
                 let told: Vec<String> = blocks().into_iter().filter(|(_, until)| *until > now).map(|(name, until)| format!("{name} until {}", until_told(until))).collect();
-                let line = if told.is_empty() { "Nothing is blocked, Sir.".to_string() } else { format!("Blocked, Sir: {}.", crate::close_apps::list(&told)) };
+                let line = if told.is_empty() { "Nothing is blocked, Sir.".to_string() } else { format!("Blocked, Sir: {}.", crate::briefing::join_and(&told)) };
                 Ok(spoken(&line, &line))
             }
             "limits" => {

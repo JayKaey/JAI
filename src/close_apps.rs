@@ -171,7 +171,7 @@ fn tell_open(open: &[Open], place: Option<usize>) -> String {
     match named.as_slice() {
         [] => format!("No program has a window open{on}, Sir."),
         [one] => format!("Only {one}{on}, Sir."),
-        _ => format!("{} programs{on}, Sir: {}.", named.len(), list(&named)),
+        _ => format!("{} programs{on}, Sir: {}.", named.len(), crate::briefing::join_and(&named)),
     }
 }
 
@@ -291,14 +291,6 @@ pub(crate) fn apart(said: &str) -> Vec<String> {
     names(&json!(said)).into_iter().flat_map(each).collect()
 }
 
-pub(crate) fn list(items: &[String]) -> String {
-    match items {
-        [] => String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    }
-}
-
 pub async fn run(args: &Value) -> Result<String, String> {
     let background = args["scope"].as_str().is_some_and(|s| s.contains("background"));
     let force = crate::tools::bool_arg(args, "force").unwrap_or(false);
@@ -364,30 +356,30 @@ pub async fn run(args: &Value) -> Result<String, String> {
 fn report(closed: &[String], refused: &[String], named: &[String], random: &[String], unknown: &[String], background: Option<(Vec<String>, Vec<String>)>) -> String {
     let mut line = match (closed.is_empty(), refused.is_empty()) {
         (true, true) => "There was nothing to close, Sir.".to_string(),
-        (false, _) => format!("Done, Sir. Closed {}.", list(closed)),
+        (false, _) => format!("Done, Sir. Closed {}.", crate::briefing::join_and(closed)),
         (true, false) => "Nothing has closed yet, Sir.".to_string(),
     };
     if !refused.is_empty() {
-        line += &format!(" {} {} still open; it may be asking to save.", list(refused), if refused.len() == 1 { "is" } else { "are" });
+        line += &format!(" {} {} still open; it may be asking to save.", crate::briefing::join_and(refused), if refused.len() == 1 { "is" } else { "are" });
     }
     if !named.is_empty() {
-        line += &format!(" {} stayed, as you asked.", list(named));
+        line += &format!(" {} stayed, as you asked.", crate::briefing::join_and(named));
     }
     if !random.is_empty() {
-        line += &format!(" Kept at random: {}.", list(random));
+        line += &format!(" Kept at random: {}.", crate::briefing::join_and(random));
     }
     if !unknown.is_empty() {
-        line += &format!(" I found nothing open called {}.", list(unknown));
+        line += &format!(" I found nothing open called {}.", crate::briefing::join_and(unknown));
     }
     if let Some((ended, stayed)) = background {
         if ended.is_empty() && stayed.is_empty() {
             line += " No background programs needed closing.";
         }
         if !ended.is_empty() {
-            line += &format!(" In the background: {}.", list(&ended));
+            line += &format!(" In the background: {}.", crate::briefing::join_and(&ended));
         }
         if !stayed.is_empty() {
-            line += &format!(" {} kept running in the background.", list(&stayed));
+            line += &format!(" {} kept running in the background.", crate::briefing::join_and(&stayed));
         }
     }
     line

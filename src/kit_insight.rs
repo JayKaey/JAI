@@ -23,7 +23,7 @@ static RECAP: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 pub fn recap_command(s: &str) -> Option<Value> {
-    RECAP.is_match(s).then(|| json!({}))
+    RECAP.is_match(s).then(|| json!({})).or_else(|| crate::look_back::command(s))
 }
 
 /// The day in a few lines: where the time went, what was asked of him, what was noted, what

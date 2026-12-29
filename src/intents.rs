@@ -2769,6 +2769,16 @@ fn panel_args(text: &str, s: &str, up: PanelsUp) -> Option<Value> {
             return Some(args);
         }
     }
+    // "When does the new year start in New York?", "when is it midnight in Tokyo?": midnight there, by the clock here.
+    static MIDNIGHT_THERE: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:when|(?:at\s+)?what\s+time)\s+(?:is\s+(?:it\s+)?(?:the\s+)?(?:new\s+years?|midnight)|does\s+(?:the\s+)?new\s+year\s+(?:start|begin|come)|do\s+(?:they|people)\s+celebrate\s+(?:the\s+)?new\s+years?)\s+in\s+(?P<a>.+)$",
+            r"|^(?:wann|um\s+wie\s?viel\s+uhr)\s+(?:ist|beginnt|startet)\s+(?:(?:es\s+)?in\s+(?P<b>.+?)\s+(?:das\s+neue\s+jahr|neujahr|mitternacht)|(?:das\s+neue\s+jahr|neujahr|mitternacht)\s+in\s+(?P<c>.+))$",
+        ))
+    });
+    if let Some(place) = MIDNIGHT_THERE.captures(s).and_then(|c| c.name("a").or(c.name("b")).or(c.name("c"))).map(|m| m.as_str()).filter(|place| !not_a_place(place) && !NOT_ON_EARTH.is_match(place)) {
+        return Some(json!({ "view": "earth", "action": "show_time", "place": "here", "from": spoken_place(text, place), "at": "00:00" }));
+    }
     // ("In UTC" is no place, and is worked out without the internet: `utc_asked`.)
     if utc_asked(s) {
         return None;
@@ -3766,7 +3776,18 @@ fn said_as_an_order(order: &str, tool: &str, args: &Value) -> bool {
 /// holds the words that switch it on).
 pub fn beyond_the_question(text: &str, tool: &str, args: &Value) -> bool {
     // (The WiFi's password is asked for, and its code is the answer; so is the folder to "where are my clips?".)
-    only_asks(text) && !crate::tools::only_looks(tool, args) && args["from"] != "wifi" && !(tool == "save_instant_replay" && args["action"] == "folder")
+    only_asks(text)
+        && !crate::tools::only_looks(tool, args)
+        && args["from"] != "wifi"
+        && !(tool == "save_instant_replay" && args["action"] == "folder")
+        // ("Darf ich den Stick abziehen?": he makes it safe and says so. "Where does it say … on this page?", "is
+        // there a way to get my closed tab back?", "how do I get there?": he shows it.)
+        && !(tool == "eject_drive" && text.to_lowercase().contains("darf ich"))
+        && !(tool == "press_keys" && matches!(args["keys"].as_str(), Some("find" | "reopen_tab")))
+        && !(tool == crate::venue_guide::TOOL && args["action"] == "go_here")
+        // (What Sir taught as a trigger is his order in whatever form he taught it, and an answer in an oral
+        // exam is an answer: "is it photosynthesis?".)
+        && !matches!(tool, "manage_voice_macro" | "run_forged_tool" | "run_custom_skill" | "answer_oral_exam")
 }
 
 static CANCEL_THAT: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:cancel|abort|scrap) (?:that|it|this|that one)(?: again)?$|^(?:brich|breche) (?:das|es) (?:wieder )?ab$|^storniere? (?:das|es)$"));
@@ -7616,6 +7637,10 @@ mod tests {
             assert!(!beyond_the_question(asked, "configure_interface", &json!({"next_now": true})), "{asked}");
         }
         assert!(!beyond_the_question("What did I miss?", "configure_interface", &json!({"missed": true})));
+        for (asked, answer) in [("Darf ich den Stick abziehen?", "eject_drive"), ("Where does it say photosynthesis on this page?", "press_keys"), ("How do I get there?", "venue_guide")] {
+            assert_eq!(crate::phrasings::route(asked).map(|(tool, _)| tool).as_deref(), Some(answer), "{asked}");
+        }
+        assert!(beyond_the_question("Is the stick ejected?", "eject_drive", &json!({"all": false})));
         // Seen live 2026-11-14: "hide the words beside the orb" hid the orb's panel. The
         // layout's words are asked before the fast path, and took "hide … orb" for theirs.
         for said in ["Hide the words beside the orb", "JAI, show the words next to the orb", "Make the corner orb smaller", "Hide the clock"] {
@@ -9471,6 +9496,14 @@ mod tests {
             assert_eq!((school["action"].as_str(), school["place"].as_str()), (Some("show_place"), Some("my school")), "{text}");
         }
         assert_eq!(panel_command("Show me my emails", none), None, "only his home and school are places of his");
+        // Midnight elsewhere, by the clock here.
+        for (text, place) in [
+            ("When does the new year start in New York?", "New York"), ("when is New Year in Tokyo", "Tokyo"), ("When is it midnight in Sydney?", "Sydney"), ("what time is New Year's in London", "London"),
+            ("Wann beginnt in New York das neue Jahr?", "New York"), ("Wann ist Neujahr in Tokio?", "Tokio"),
+        ] {
+            assert_eq!(panel_command(text, none), Some(json!({"view": "earth", "action": "show_time", "place": "here", "from": place, "at": "00:00"})), "{text}");
+        }
+        assert!(panel_command("when is new year", none).is_none());
         // "How far is …?": the great circle on the Earth, from his home unless he says from where.
         for (text, from, to) in [
             ("How far is Paris?", None, "Paris"),

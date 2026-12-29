@@ -273,6 +273,7 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         "say_like" => crate::kit_voice::say_like(args),
         "hearing_log" => crate::kit_voice::hearing(args),
         "known_guest" => crate::kit_voice::guest(ctx, args),
+        "evening_recap" if args["span"].is_string() => crate::look_back::run(ctx, args).await,
         "evening_recap" => crate::kit_insight::recap(ctx).await,
         "internet_doctor" => crate::kit_insight::doctor().await,
         "privacy_board" => crate::kit_insight::privacy(ctx, args),
@@ -416,7 +417,7 @@ fn no_question_on_the_changes_page_is_left_undone() {
         .chain(shown)
         // (Asked so, the orb is told of and not switched: what the guard is for.)
         .filter(|text| text.ends_with('?') && text != "Are you in orb mode?")
-        .filter_map(|text| crate::phrasings::route(&text).filter(|(tool, args)| !tool.starts_with('(') && crate::intents::beyond_the_question(&text, tool, args)).map(|(tool, args)| format!("{text}: {tool} {args}")))
+        .filter(|text| (crate::brain::another_way(text).is_some() || crate::brain::fast_as_said(text).is_some()) && crate::phrasings::route(text).is_none())
         .collect();
     assert!(undone.is_empty(), "{}", undone.join("\n"));
 }

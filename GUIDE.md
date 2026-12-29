@@ -1465,7 +1465,18 @@ the note" closes that too. "What's on the board?" names his board, blocks, windo
 "Count down to New Year" opens a clock with the time that is left: seconds on the outer ring, minutes
 and hours on the two inside it. The last ten seconds stand large and tick; at midnight fireworks go up
 for a minute and a half over the year's figures, with their sound, and he wishes a happy new year.
-"Show me fireworks" has them at once, "stop the fireworks" ends them.
+"Show me fireworks" has them at once, "stop the fireworks" ends them. "When does the new year start in
+New York?" and "when is it midnight in Tokyo?" are answered with the time it is here then, and "where is
+it already 2027?" with the places midnight has reached and the next one. "Add learn
+guitar to my New Year's resolutions" keeps them as a list of their own, and "what are my New Year's
+resolutions?" reads it.
+
+"How was my year?" ("wie war mein Jahr?", "recap of the month", "how has my week been?") opens a window that
+looks back: rays round a clock for the hours in which you spoke to him, a strip with every single day, and
+beside them the days in a row, the busiest one, the time at the screen, the games, the songs and the games of
+chess. Under the pointer an hour or a day tells its own number. In the first days of a new year or month the
+one just over is meant; "last year" and "last month" always are. "How many orders did I give you this year?" is
+answered without the window. It counts what is kept anyway, and nothing of it leaves the PC.
 After a timer rings, “Thank you, can you close that window?” dismisses that timer. “Close all
 windows” clears finished timers along with his other cards. Running and paused timers and your
 lists stay open. Start on a finished timer runs it again for the original duration.
@@ -3159,7 +3170,9 @@ they are done: on the processor each sentence would take eight threads for secon
 Before anybody writes a sentence down, an ear that knows a single word listens to it (`name_ear.rs`):
 his name. It takes about a fortieth of the work, and what surely holds no call of him is not written
 down at all, nor is it asked whose voice it was. In talk that isn't for him that is about every second
-sentence. In standby, too, he only listens for his name. That ear spares work and decides nothing:
+sentence. In standby, too, he only listens for his name. While somebody is still speaking he looks into
+the beginning of a sentence only when that ear thinks it may hold his name; else he waits for the
+first pause (before, he looked into four beginnings of ten, now into one of twelve). That ear spares work and decides nothing:
 where it is not sure he hears the sentence as before, and it is not asked at all after 20 seconds of
 quiet, while he waits for an answer or you are talking with him, while he watches with the camera or
 shows your words as you speak, or when you call him by another name than Jay. How low one of your

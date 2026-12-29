@@ -9,15 +9,18 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 /// A list in a sentence, by its whole name; `title` says whether it is one of his.
-const LIST: &str = r"(?:(?:the|my|our|this|that|die|meine|meiner|der|dieser|den|meinen) )?(?:new |old )?(?P<list>shopping-list|todo-list|checklist|(?:[\w-]+ ){0,3}list|(?:\w+ )?[\w-]*liste)(?: (?:for|from) (?:today|tomorrow|this week|tonight)| today| right now| so far| at the moment)?";
+const LIST: &str = r"(?:(?:the|my|our|this|that|die|meine|meiner|der|dieser|den|meinen) )?(?:new |old )?(?P<list>shopping-list|todo-list|resolutions-list|checklist|(?:[\w-]+ ){0,3}list|(?:\w+ )?[\w-]*liste)(?: (?:for|from) (?:today|tomorrow|this week|tonight)| today| right now| so far| at the moment)?";
 /// One item of a list by its place: "the last item", "the second one", "item 3", "der letzte Punkt".
 const PLACE: &str = r"(?:(?:the|my|den|das|der|die) )?(?:(?P<nth>last|latest|final|first|top|second|third|fourth|fifth|letzten?|letzter|ersten?|erster|zweiten?|dritten?)(?: (?:one|item|entry|thing|point|task|eintrag|punkt|ding))?|(?:item|number|entry|point|task|punkt|nummer|eintrag)(?: number)? (?P<number>\d{1,2}))";
 
-/// The sentence with his two everyday lists by one name each: "the list of things I need to buy"
-/// and "my grocery list" are the shopping list.
+/// The sentence with his everyday lists by one name each: "the list of things I need to buy"
+/// and "my grocery list" are the shopping list. (A screen's resolutions are no list.)
 fn by_one_name(s: &str) -> String {
-    static NAMES: LazyLock<[(Regex, &str); 3]> = LazyLock::new(|| {
+    static NAMES: LazyLock<[(Regex, &str); 6]> = LazyLock::new(|| {
         [
+            (re(r"^(?:my|one of my) (?:new years? )resolutions? (?:is|are|for (?:the new|next|this) year (?:is|are)) (?:to )?(?P<what>.+)$|^mein (?:neujahrs)?vorsatz (?:fürs neue jahr )?ist (?P<b>.+)$"), "add $what$b to resolutions-list"),
+            (re(r"^(?:what (?:are|were)|was sind|wie lauten) (?:(?:my|our|meine|unsere) )?(?:new years? resolutions|resolutions|(?:neujahrs)?vorsätze)(?: for (?:the new|next|this) year| fürs neue jahr)?$"), "whats on resolutions-list"),
+            (re(r"\b(?:list (?:of|for|with) (?:(?:my|our|the|meiner?) )?)?(?:new years? resolutions?|(?:my|our) resolutions|(?:neujahrs)?vorsätzen?(?: fürs neue jahr)?)(?: list| liste)?\b"), "resolutions-list"),
             (re(r"\b(?:list (?:of|for|with) (?:the )?(?:things|stuff|what) (?:that )?(?:(?:i|we) (?:still )?(?:need|have|want) )?to (?:buy|get)|list (?:for|of) (?:my |the )?(?:groceries|shopping)|(?:shopping|groc?ery|groceries|food) ?list|einkaufs ?liste|einkaufs ?zettel)\b"), "shopping-list"),
             (re(r"\b(?:list (?:of|for|with) (?:the )?(?:things|stuff|what) (?:that )?(?:(?:i|we) (?:still )?(?:need|have|want) )?to do|(?:to[ -]?do|tasks?) list|to[ -]?dos|to do s|(?:to[ -]?do|aufgaben)[ -]?liste)\b"), "todo-list"),
             (re(r"\b(?:check list|checkliste|(?:current|latest|last|whole|entire|full|following) list)\b"), "list"),
@@ -41,6 +44,7 @@ fn title(list: &str) -> Option<String> {
     match list {
         "shopping-list" => return Some("Shopping list".into()),
         "todo-list" => return Some("To-do list".into()),
+        "resolutions-list" => return Some("New Year's resolutions".into()),
         // ("The list": the latest one, or a first one.)
         "list" | "liste" | "checklist" => return Some(ANY.into()),
         _ => {}
@@ -94,7 +98,7 @@ fn items(list: &str) -> Vec<Value> {
 /// A sentence about one of his lists. `s`: normalised; `text`: as he said it (an item keeps his
 /// own capitals and commas).
 pub fn command(s: &str, text: &str) -> Option<Intent> {
-    static ABOUT: LazyLock<Regex> = LazyLock::new(|| re(r"list|to[ -]?do|groceries|zettel|buy|kaufen|\b(?:check|tick|cross|mark|hake?|streiche?|uncheck|untick|unmark)\b"));
+    static ABOUT: LazyLock<Regex> = LazyLock::new(|| re(r"list|to[ -]?do|groceries|zettel|buy|kaufen|resolution|vorsatz|vorsätze|\b(?:check|tick|cross|mark|hake?|streiche?|uncheck|untick|unmark)\b"));
     if !ABOUT.is_match(s) {
         return None;
     }
@@ -153,7 +157,7 @@ pub fn command(s: &str, text: &str) -> Option<Intent> {
     }
     // "Make a shopping list with milk and eggs", "start a packing list", "make a list with …".
     static NEW: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^(?:add|make|create|start|put up|give me|set up|write|begin|open|erstelle|erstell|mach|mache|leg|lege|schreib|schreibe|starte|öffne|new|neue)(?: me| mir)?(?: (?:a|an|another|my|the|this weeks|our|eine|meine|die))?(?: new| neue| empty| leere)? (?P<list>shopping-list|todo-list|checklist|(?:[\w-]+ ){0,3}list|[\w-]+liste)(?: (?P<how>with|of|containing|for|saying|mit|für) (?P<items>.+?))?(?: an)?$")
+        re(r"^(?:add|make|create|start|put up|give me|set up|write|begin|open|erstelle|erstell|mach|mache|leg|lege|schreib|schreibe|starte|öffne|new|neue)(?: me| mir)?(?: (?:a|an|another|my|the|this weeks|our|eine|meine|die))?(?: new| neue| empty| leere)? (?P<list>shopping-list|todo-list|resolutions-list|checklist|(?:[\w-]+ ){0,3}list|[\w-]+liste)(?: (?P<how>with|of|containing|for|saying|mit|für) (?P<items>.+?))?(?: an)?$")
     });
     // ("Add milk to the list" begins like one: no title, no new list.)
     if let Some((c, list)) = NEW.captures(s).and_then(|c| title(&c["list"]).map(|list| (c, list))) {
@@ -385,12 +389,16 @@ mod tests {
             ("Add socks and my charger to my packing list", "Packing list", &["socks", "my charger"]),
             ("Schreib Milch auf den Einkaufszettel", "Shopping list", &["Milch"]),
             ("Setz Sonnencreme auf die Packliste", "Packliste", &["Sonnencreme"]),
+            ("Add learn guitar to my New Year's resolutions", "New Year's resolutions", &["learn guitar"]),
+            ("My New Year's resolution is to read more", "New Year's resolutions", &["read more"]),
+            ("Schreib mehr Sport auf meine Vorsätze", "New Year's resolutions", &["mehr Sport"]),
             ("Make a list called party with friends", "Party with friends list", &[]),
             ("Create a new list named weekend", "Weekend list", &[]),
             ("Make a list called shopping", "Shopping list", &[]),
             ("Make a packing list", "Packing list", &[]),
             ("Start a grocery list", "Shopping list", &[]),
             ("Make a shopping list with milk and eggs", "Shopping list", &["milk", "eggs"]),
+            ("Make a list of my New Year's resolutions", "New Year's resolutions", &[]),
         ] {
             let mut wanted = json!({ "type": "Checklist", "title": title });
             if !added.is_empty() {

@@ -179,7 +179,7 @@ fn welcome_back(s: &Session, now: DateTime<Local>) -> String {
     }
     if !s.messages.is_empty() {
         let who = senders(&s.messages);
-        let named = if who.len() > 4 { format!("{} and others", who[..4].join(", ")) } else { crate::discord_bot::join_names(&who) };
+        let named = if who.len() > 4 { format!("{} and others", who[..4].join(", ")) } else { crate::briefing::join_and(&who) };
         line.push_str(&format!(" {} message{} came in, from {named}.", s.messages.len(), if s.messages.len() == 1 { "" } else { "s" }));
     }
     match s.alerts.len() {

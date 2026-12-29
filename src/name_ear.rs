@@ -37,6 +37,8 @@ pub enum Verdict {
     Yes,
     /// His name is surely not in it.
     No,
+    /// Nothing speaks for it; one in twenty of Sir's calls sounds like this.
+    Hardly,
     Unsure,
 }
 
@@ -51,6 +53,7 @@ pub fn hear(pcm: &[f32]) -> Verdict {
         Some(s) if s >= SURE => Verdict::Yes,
         // (A voice that is there from the first moment may have lost the beginning of his name.)
         Some(s) if s < limit && !starts_at_once(pcm) => Verdict::No,
+        Some(s) if s < MAYBE => Verdict::Hardly,
         _ => Verdict::Unsure,
     };
     if verdict == Verdict::No {

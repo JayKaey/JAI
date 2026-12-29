@@ -1932,6 +1932,8 @@ fn reopen_delay(quick_fails: &mut u32, lived: Duration) -> Duration {
 fn speaker_thread(out: Arc<Output>) {
     out.worker.get_or_init(std::thread::current);
     let mut quick_fails = 0u32;
+    // (Said once until one works again, not every two seconds.)
+    let mut told = false;
     // (Linux: his stream stands on an output Sir chose, not on the default one.)
     #[cfg(target_os = "linux")]
     let mut placed = false;
@@ -1944,18 +1946,23 @@ fn speaker_thread(out: Arc<Output>) {
             continue;
         }
         let Some((device, name)) = selected else {
-            warn!("[TTS] No audio output device; retrying in 2 s.");
+            if !std::mem::replace(&mut told, true) {
+                warn!("[TTS] No audio output device; retrying every 2 s.");
+            }
             out.wait_for_device(Some(Duration::from_secs(2)));
             continue;
         };
         let supported = match device.default_output_config() {
             Ok(c) => c,
             Err(e) => {
-                warn!("[TTS] Output device '{name}' unusable: {e}");
+                if !std::mem::replace(&mut told, true) {
+                    warn!("[TTS] Output device '{name}' unusable, retrying every 2 s: {e}");
+                }
                 out.wait_for_device(Some(Duration::from_secs(2)));
                 continue;
             }
         };
+        told = false;
         let rate = supported.sample_rate().0;
         let channels = supported.channels();
         let format = supported.sample_format();

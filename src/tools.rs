@@ -1129,7 +1129,7 @@ impl ToolContext {
             // "Minimise everything except Discord".
             "window_management" if args["action"] == "minimize_all" && args["except"].is_string() => {
                 let kept = args["except"].as_str().unwrap_or("it").to_string();
-                let named = if focus::is_pronoun(&kept) { "the window in front".to_string() } else { crate::close_apps::list(&kept.split(", ").map(apps::display_name).collect::<Vec<_>>()) };
+                let named = if focus::is_pronoun(&kept) { "the window in front".to_string() } else { crate::briefing::join_and(&kept.split(", ").map(apps::display_name).collect::<Vec<_>>()) };
                 let left = if kept.contains(", ") { "are" } else { "is" };
                 crate::aside::leave_only(kept).await.map(|n| if n == 0 { format!("Nothing but {named} is up, Sir.") } else { format!("Done, Sir. Only {named} {left} left.") })
             }

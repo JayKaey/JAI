@@ -1421,21 +1421,12 @@ fn storm_name(label: &str) -> String {
         .join(" ")
 }
 
-/// "Odalys, Polo and Fay".
-fn join_names(names: &[String]) -> String {
-    match names {
-        [] => String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    }
-}
-
 pub fn storm_answer(storms: &[GeoEvent]) -> String {
     let names: Vec<String> = storms.iter().map(|s| storm_name(&s.label)).collect();
     match names.len() {
         0 => "No storms are being tracked right now, Sir.".to_string(),
         1 => format!("One storm is active, Sir: {}.", names[0]),
-        n if n <= 6 => format!("{} storms are active, Sir: {}.", count_word(n), join_names(&names)),
+        n if n <= 6 => format!("{} storms are active, Sir: {}.", count_word(n), crate::briefing::join_and(&names)),
         n => format!("{} storms are active, Sir; they are marked on the globe.", count_word(n)),
     }
 }

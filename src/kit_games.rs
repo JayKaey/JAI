@@ -234,7 +234,7 @@ static PLAY_LIMIT_OFF: LazyLock<Regex> =
     LazyLock::new(|| re(r"^(?:remove|forget|delete|cancel|lift|drop|turn\s+off)\s+(?:my\s+|the\s+)?(?:gaming|game|playing|play\s?time|play)\s+(?:time\s+)?limit$|^(?:lösche?|vergiss|entferne?)\s+(?:das\s+|mein\s+)?spiel(?:zeit)?limit$"));
 static START: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:please\s+)?(?:start|launch|boot up|fire up)\s+(?:the\s+game\s+|my\s+)?(.+?)(?:\s+for me)?(?:\s+please)?$"));
 static LIST: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:what|which)\s+games\s+(?:do i have|have i got|are installed|did i install)|^(?:list|show)\s+(?:me\s+)?(?:all\s+)?my\s+games$"));
-static PLAYTIME: LazyLock<Regex> = LazyLock::new(|| re(r"^how (?:long|much) (?:have|did) i (?:been )?(?:play(?:ed|ing)?|gam(?:ed|ing))(?: (?P<week>this week)| today)?$|^(?:what(?: games?)?|which games?) (?:have|did) i (?:been )?play(?:ed|ing)?(?: (?P<week3>this week)| today)$|^(?:my )?play ?time(?: today| (?P<week2>this week))?$"));
+static PLAYTIME: LazyLock<Regex> = LazyLock::new(|| re(r"^how (?:long|much|many hours) (?:have|did) i (?:been )?(?:play(?:ed|ing)?|gam(?:ed|ing))(?: (?P<week>this week)| today)?$|^(?:what(?: games?)?|which games?) (?:have|did) i (?:been )?play(?:ed|ing)?(?: (?:the )?most)?(?: (?P<week3>this week)| today)$|^(?P<most>(?:what(?: game)?|which game) (?:have|did) i play(?:ed)? (?:the )?most)$|^(?:my )?play ?time(?: today| (?P<week2>this week))?$"));
 static AFTER: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:remind me|tell me)\s+(?:after|when)\s+(?:the|my|this)\s+game(?:\s+is\s+over|\s+ends|\s+is\s+done)?\s+(?:to\s+|that\s+|about\s+)?(?P<a>.+)$|^after\s+(?:the|my|this)\s+game\s+remind me\s+(?:to\s+|that\s+|about\s+)?(?P<b>.+)$")
 });
@@ -393,7 +393,7 @@ pub fn command(s: &str) -> Option<Value> {
     }
     if let Some(c) = PLAYTIME.captures(s) {
         let week = c.name("week").or(c.name("week2")).or(c.name("week3")).is_some();
-        return Some(json!({"action": "playtime", "span": if week { "week" } else { "today" }}));
+        return Some(json!({"action": "playtime", "span": if week { "week" } else if c.name("most").is_some() { "this year" } else { "today" }}));
     }
     // ("How long did I play yesterday?", "what games did I play last week?")
     if let Some((_, when)) = crate::music_memory::with_time(s).filter(|(rest, _)| PLAYTIME.is_match(&format!("{rest} today"))) {
@@ -869,7 +869,9 @@ fn playtime_answer(span: &str, now: chrono::DateTime<chrono::Local>) -> String {
     }
     per.sort_by(|a, b| b.1.total_cmp(&a.1));
     let parts: Vec<String> = per.iter().map(|(t, m)| format!("{} {}", plain(t), spoken_minutes(*m))).collect();
-    say(format!("{span}: {}", parts.join(", ")), format!("{} {span}, Sir: {}.", spoken_minutes(total), parts.join(", ")))
+    let first = parts[..parts.len().min(5)].join(", ");
+    let more = if parts.len() > 5 { format!(" and {} more", parts.len() - 5) } else { String::new() };
+    say(format!("{span}: {}", parts.join(", ")), format!("{} {span}, Sir: {first}{more}.", spoken_minutes(total)))
 }
 
 fn spoken_minutes(m: f64) -> String {
@@ -1653,6 +1655,9 @@ not a row
             ("What games did I play today?", json!({"action": "playtime", "span": "today"})),
             ("How much did I play this week?", json!({"action": "playtime", "span": "week"})),
             ("How long did I play yesterday?", json!({"action": "playtime", "span": "yesterday"})),
+            ("How many hours did I play this year?", json!({"action": "playtime", "span": "this year"})),
+            ("What did I play most this year?", json!({"action": "playtime", "span": "this year"})),
+            ("Which game have I played the most?", json!({"action": "playtime", "span": "this year"})),
             ("What games did I play last week?", json!({"action": "playtime", "span": "last week"})),
             ("How long did I play Test Quest last month?", json!({"action": "playtime", "span": "last month", "game": "Test Quest"})),
             ("Wie lange habe ich gestern Test Quest gespielt?", json!({"action": "playtime", "span": "gestern", "game": "Test Quest"})),

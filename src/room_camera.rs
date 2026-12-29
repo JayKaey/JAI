@@ -1073,15 +1073,6 @@ fn a(thing: &str) -> String {
     }
 }
 
-/// "a, b and c".
-fn listed(words: &[String]) -> String {
-    match words {
-        [] => String::new(),
-        [one] => one.clone(),
-        [first @ .., last] => format!("{} and {last}", first.join(", ")),
-    }
-}
-
 /// What he sees of Sir and who is with him.
 fn people(preview: &Preview) -> String {
     let reading = preview.reading;
@@ -1089,7 +1080,7 @@ fn people(preview: &Preview) -> String {
     let with = match others.as_slice() {
         [] => None,
         [one] => Some(one.clone()),
-        many => Some(if many.iter().all(|m| m.starts_with("someone")) { format!("{} other people", many.len()) } else { listed(many) }),
+        many => Some(if many.iter().all(|m| m.starts_with("someone")) { format!("{} other people", many.len()) } else { crate::briefing::join_and(many) }),
     };
     // (He sits so still that the reading is not sure yet: he asks, so he is no photo.)
     let here = reading.present == Some(true) || preview.views.iter().flatten().flat_map(|v| &v.marks).any(|m| m.class == vision::PERSON && m.label == ME);
@@ -1140,7 +1131,7 @@ fn describe(preview: &Preview) -> String {
         }
     }
     let things: Vec<String> = things.iter().take(10).map(|(name, n)| if *n == 1 { a(name) } else { format!("{n} {name}{}", if name.ends_with('s') { "" } else { "s" }) }).collect();
-    let around = if things.is_empty() { String::new() } else { format!(" Around: {}.", listed(&things)) };
+    let around = if things.is_empty() { String::new() } else { format!(" Around: {}.", crate::briefing::join_and(&things)) };
     format!("{}{around}", people(preview))
 }
 

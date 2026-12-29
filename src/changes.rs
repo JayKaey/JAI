@@ -95,6 +95,12 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-29",
         name: "What a song says",
         entries: &[
+            new("How was my year?", "The hours you spoke to him, every single day, your games, songs and chess, in one window.", "look_back"),
+            added("New Year's resolutions", "“Add learn guitar to my New Year's resolutions” keeps a list of them."),
+            added("Your games this year", "“What did I play most this year?”, “how many hours did I play this year?”."),
+            added("New Year elsewhere", "“Where is it already 2027?”, “when does the new year start in New York?”, by your clock."),
+            better("Lighter beside a game", "Talk that isn't meant for him costs about a third less of the processor."),
+            fixed("Questions left open", "“How do I get there?”, “where does it say … on this page?” are answered now."),
             new("New Year, counted down", "“Count down to New Year”: a clock, the last ten seconds ticked, then fireworks at midnight.", "new_year"),
             new("Quizzes on more subjects", "The elements, the capitals of US and German states, irregular verbs: “quiz me on …”.", "quizzes"),
             new("A limit for playing", "“Tell me when I've played for an hour”, “limit me to two hours a day”: he says so, once.", "play_limit"),
@@ -2086,6 +2092,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "He keeps an eye on how long you have played and tells you once when the time you named is reached: in the game you're in, today in all games together, or every day anew.",
         say: &["Jay, tell me when I've played for an hour.", "Jay, limit me to two hours of gaming a day.", "Jay, remove the gaming limit."],
         know: "He only says it and closes nothing. Only the time a game really runs counts.",
+    },
+    Explanation {
+        id: "look_back",
+        title: "How was my year?",
+        what: "A window looks back at your year, a month or a week. The rays round the clock are the hours of the day in which you spoke to him, the strip below is every single day, and beside them stand your busiest day, the time at the screen, your games, your songs and your chess games won.",
+        say: &["Jay, how was my year?", "Jay, recap of the month", "Jay, how many orders did I give you this year?"],
+        know: "Point at an hour or a day and the middle tells its number. He counts what this PC has kept since he moved in, and it stays on this PC.",
     },
     Explanation {
         id: "new_year",

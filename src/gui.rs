@@ -90,6 +90,9 @@ mod duplicates_view;
 /// The countdown to the new year and its fireworks.
 #[path = "gui_fireworks.rs"]
 mod fireworks_view;
+/// The look back at a year, a month or a week.
+#[path = "gui_look_back.rs"]
+mod look_back_view;
 /// His clips as pictures.
 #[path = "gui_clips.rs"]
 mod clips_view;
@@ -7034,6 +7037,7 @@ impl HudApp {
         duplicates_view::show(ctx);
         clips_view::show(ctx, &self.app, &self.rt);
         fireworks_view::show(ctx);
+        look_back_view::show(ctx);
         workshop_view::show(ctx);
         maker::show(ctx, &self.rt);
         github_view::show(ctx);

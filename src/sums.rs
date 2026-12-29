@@ -5,13 +5,13 @@
 
 use crate::calc::{answer_math, as_digits, fix_commas, format_number, in_german, spoken_date, MONTHS};
 use crate::pattern::{re, Regex};
-use chrono::{Datelike, Duration, Local, NaiveDate, NaiveTime, TimeZone, Timelike, Weekday};
+use chrono::{DateTime, Datelike, Duration, FixedOffset, Local, NaiveDate, NaiveTime, TimeZone, Timelike, Weekday};
 use std::sync::LazyLock;
 
 /// A question of these answered in one sentence; None: it is none of them.
 pub fn answer(text: &str, today: NaiveDate) -> Option<String> {
     let lower = text.trim().trim_end_matches(['?', '.', '!', ' ']).to_lowercase().replace('’', "'");
-    when(&lower, today).or_else(|| until_the_clock(&lower)).or_else(|| clock_sum(&lower, Local::now().time())).or_else(|| letters(&lower)).or_else(|| {
+    when(&lower, today).or_else(|| new_year_round(&lower, Local::now().fixed_offset())).or_else(|| until_the_clock(&lower)).or_else(|| clock_sum(&lower, Local::now().time())).or_else(|| letters(&lower)).or_else(|| {
         let figures = as_digits(&fix_commas(&lower, in_german(&lower)));
         compared(&figures).or_else(|| sum(&figures, today)).or_else(|| crate::school_sums::answer(&figures))
     })
@@ -36,6 +36,55 @@ fn until_the_clock(said: &str) -> Option<String> {
     let now = Local::now();
     let secs = (crate::later::until(&until, now)? - now).num_seconds();
     Some(format!("{}, Sir.", crate::pim::capitalise(&crate::reminders::spoken_duration((secs + 30) / 60 * 60))))
+}
+
+/// "Where is it already 2027?", "where is New Year first?", "wo ist schon Neujahr?"
+fn new_year_round(said: &str, now: DateTime<FixedOffset>) -> Option<String> {
+    /// How far the clocks are ahead of Greenwich at the turn of the year, in minutes, the first to get there first.
+    const CLOCKS: [(i64, &str); 35] = [
+        (840, "Kiritimati in the Pacific"), (825, "Chatham Island"), (780, "Auckland"), (720, "Fiji"), (660, "Sydney"), (630, "Adelaide"), (600, "Brisbane"), (570, "Darwin"), (540, "Tokyo"), (480, "Beijing"),
+        (420, "Bangkok"), (390, "Yangon"), (360, "Dhaka"), (345, "Kathmandu"), (330, "Delhi"), (300, "Karachi"), (270, "Kabul"), (240, "Dubai"), (210, "Tehran"), (180, "Moscow"),
+        (120, "Athens"), (60, "Berlin"), (0, "London"), (-60, "the Azores"), (-120, "Nuuk in Greenland"), (-180, "Rio de Janeiro"), (-210, "Newfoundland"), (-240, "Halifax"), (-300, "New York"), (-360, "Chicago"),
+        (-420, "Denver"), (-480, "Los Angeles"), (-540, "Anchorage"), (-600, "Honolulu"), (-660, "American Samoa"),
+    ];
+    static ASKED: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:where|who|(?:in )?(?:which|what) (?:countries|country|cities|city|places?)|wo|wer|(?:in )?welche[mnrs]? (?:länder|ländern|land|städte|städten|stadt))",
+            r"(?: (?:is|it|has|have|gets?|to|enters?|celebrates?|starts?|begins?|begun|started|already|first|next|now|the|new|years?|year's|day|in|on|earth|world|ist|es|hat|haben|schon|bereits|jetzt|zuerst|als|erstes|nächstes|feiert|feiern|beginnt|begonnen|angefangen|das|neue|neues|jahr|neujahr|auf|der|welt|erde|20\d\d))+$",
+        ))
+    });
+    static YEAR: LazyLock<Regex> = LazyLock::new(|| re(r"\b20\d\d\b"));
+    if !ASKED.is_match(said) || !["already", "first", "next", "now", "schon", "bereits", "jetzt", "zuerst", "erstes", "nächstes"].iter().any(|word| said.split(' ').any(|w| w == *word)) {
+        return None;
+    }
+    // (On New Year's Day it is still that day's midnight he asks about.)
+    let year = if now.ordinal() == 1 { now.year() } else { now.year() + 1 };
+    match YEAR.find(said) {
+        Some(named) if named.as_str() != year.to_string() => return None,
+        None if !["new year", "neue jahr", "neues jahr", "neujahr"].iter().any(|name| said.contains(name)) => return None,
+        _ => {}
+    }
+    let midnight = NaiveDate::from_ymd_opt(year, 1, 1)?.and_time(NaiveTime::MIN).and_utc();
+    let by_our_clock = |ahead: i64| {
+        let at = (midnight - Duration::minutes(ahead)).with_timezone(now.offset());
+        format!("{} at {}", on(at.date_naive(), now.date_naive()), at.format("%-H:%M"))
+    };
+    let there = CLOCKS.partition_point(|(ahead, _)| midnight - Duration::minutes(*ahead) <= now);
+    let (first, name) = CLOCKS[0];
+    if ["first", "zuerst", "erstes"].iter().any(|word| said.contains(word)) {
+        return Some(format!("{name}, Sir: {} by our clock.", by_our_clock(first)));
+    }
+    let next = CLOCKS.get(there).map(|(ahead, name)| format!("Next is {name}, {} by our clock.", by_our_clock(*ahead)));
+    Some(match (there, next) {
+        (_, None) => "Everywhere by now, Sir.".to_string(),
+        (0, _) => format!("Nowhere yet, Sir. {name} is first, {} by our clock.", by_our_clock(first)),
+        (1, Some(next)) => format!("Only in {name}, Sir. {next}"),
+        (n, Some(next)) => {
+            let newest: Vec<String> = CLOCKS[n.saturating_sub(3)..n].iter().rev().map(|(_, name)| name.to_string()).collect();
+            let east = if n > 3 { ", and east of them" } else { "" };
+            format!("In {}{east}, Sir. {next}", crate::briefing::join_and(&newest))
+        }
+    })
 }
 
 /// A time of day in minutes. `Some(true)`: told by all 24 hours, `Some(false)`: by the half of the
@@ -883,6 +932,27 @@ fn when(said: &str, today: NaiveDate) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_new_year_goes_round_the_world() {
+        let at = |said: &str| DateTime::parse_from_rfc3339(said).unwrap();
+        for (now, said, told) in [
+            ("2026-12-29T03:00:00+01:00", "where is it already 2027", "Nowhere yet, Sir. Kiritimati in the Pacific is first, on Thursday, the 31st of December at 11:00 by our clock."),
+            ("2026-12-31T11:05:00+01:00", "where is it already 2027", "Only in Kiritimati in the Pacific, Sir. Next is Chatham Island, today at 11:15 by our clock."),
+            ("2026-12-31T16:30:00+01:00", "where is it already the new year", "In Tokyo, Darwin and Brisbane, and east of them, Sir. Next is Beijing, today at 17:00 by our clock."),
+            ("2026-12-31T16:30:00+01:00", "wo ist schon neujahr", "In Tokyo, Darwin and Brisbane, and east of them, Sir. Next is Beijing, today at 17:00 by our clock."),
+            ("2026-12-31T23:59:00+01:00", "where is new year next", "In Athens, Moscow and Tehran, and east of them, Sir. Next is Berlin, tomorrow at 0:00 by our clock."),
+            ("2027-01-01T00:10:00+01:00", "which country is it already 2027 in", "In Berlin, Athens and Moscow, and east of them, Sir. Next is London, today at 1:00 by our clock."),
+            ("2027-01-01T18:00:00+01:00", "where is it already 2027", "Everywhere by now, Sir."),
+            ("2026-12-29T03:00:00+01:00", "who celebrates new year first", "Kiritimati in the Pacific, Sir: on Thursday, the 31st of December at 11:00 by our clock."),
+            ("2026-12-31T20:00:00-05:00", "where is it already 2027", "In the Azores, London and Berlin, and east of them, Sir. Next is Nuuk in Greenland, today at 21:00 by our clock."),
+        ] {
+            assert_eq!(new_year_round(said, at(now)).as_deref(), Some(told), "{now} {said}");
+        }
+        for other in ["where is it", "where is it 2027", "where is new year", "where is it already 2031", "who is first", "where is the new year's party", "where was i on new year now", "who has the new car already"] {
+            assert_eq!(new_year_round(other, at("2026-12-31T16:30:00+01:00")), None, "{other}");
+        }
+    }
 
     fn day(year: i32, month: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(year, month, day).unwrap()

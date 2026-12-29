@@ -1676,11 +1676,8 @@ impl Brain {
         };
         // A plain question only reads, whichever parser took it for an order ("are you in orb
         // mode?" switched it on): what looks it up answers, or the model does, in words.
-        // (What Sir taught as a trigger is his order in whatever form he taught it, and an
-        // answer in an oral exam is an answer: "is it photosynthesis?".)
-        let taught = |name: &str| matches!(name, "manage_voice_macro" | "run_forged_tool" | "run_custom_skill" | "answer_oral_exam");
         let beyond = |intent: &Intent| match intent {
-            Intent::Tool { name, args } => !taught(name) && intents::beyond_the_question(&text, name, args),
+            Intent::Tool { name, args } => intents::beyond_the_question(&text, name, args),
             Intent::Silent(action) => intents::beyond_the_question(&text, action.tool, &action.args),
             _ => false,
         };
@@ -1690,7 +1687,7 @@ impl Brain {
         } else {
             fast_intent
         };
-        let routed = routed.filter(|route| taught(route.tool) || !intents::beyond_the_question(&text, route.tool, &route.args));
+        let routed = routed.filter(|route| !intents::beyond_the_question(&text, route.tool, &route.args));
         // What a spoken order teaches his ear (`ear`): one that leads somewhere joins Sir's
         // phrase book and is paired with the one that led nowhere moments before; "that's not
         // what I said" takes the last rewrite back. (A dry run teaches nothing.)
@@ -3111,7 +3108,7 @@ impl Brain {
                 )),
                 "list" | "show" => {
                     let names: Vec<String> = self.inner.tools.protocols.list().into_iter().map(|p| crate::protocols::display_name(&p.name)).collect();
-                    Some(format!("Your protocols are {}, Sir.", join_and(&names)))
+                    Some(format!("Your protocols are {}, Sir.", crate::briefing::join_and(&names)))
                 }
                 "delete" | "remove" => Some("Done, Sir. That protocol is gone.".into()),
                 // (Their results are said as they are: what changed, or what it does.)
@@ -3292,7 +3289,7 @@ impl Brain {
             // "- name (title): what it does [used 3x]": the names.
             "list_skills" if out.starts_with("- ") => {
                 let names: Vec<String> = out.lines().filter_map(|l| l.strip_prefix("- ")).map(|l| l.split(" (").next().unwrap_or(l).to_string()).collect();
-                Some(format!("Your skills are {}, Sir.", join_and(&names)))
+                Some(format!("Your skills are {}, Sir.", crate::briefing::join_and(&names)))
             }
             "list_skills" => Some("I haven't learned any skills yet, Sir.".into()),
             "control_popups" => Some(self.next_ack(&["Done, Sir.", "Very good, Sir."])),
@@ -3393,11 +3390,11 @@ impl Brain {
                     .take(4)
                     .map(|r| format!("{} {}", r.text.trim_end_matches('.'), crate::reminders::spoken_when(r.due(), now)))
                     .collect();
-                format!("You have {} reminder{}{day}, Sir: {}.", items.len(), if items.len() == 1 { "" } else { "s" }, join_and(&parts))
+                format!("You have {} reminder{}{day}, Sir: {}.", items.len(), if items.len() == 1 { "" } else { "s" }, crate::briefing::join_and(&parts))
             }
             "recurring" => {
                 let items: Vec<String> = self.inner.tools.reminders.list().iter().filter(|r| r.repeat != 0).map(|r| format!("{} {}", r.text.trim_end_matches('.'), crate::reminders::repeats(r.repeat))).collect();
-                if items.is_empty() { "You have no recurring reminders, Sir.".into() } else { format!("You have {} recurring reminder{}, Sir: {}.", items.len(), if items.len() == 1 { "" } else { "s" }, join_and(&items)) }
+                if items.is_empty() { "You have no recurring reminders, Sir.".into() } else { format!("You have {} recurring reminder{}, Sir: {}.", items.len(), if items.len() == 1 { "" } else { "s" }, crate::briefing::join_and(&items)) }
             }
             "cancel" => "Consider it cancelled, Sir.".into(),
             _ => {
@@ -5524,14 +5521,6 @@ fn truncate(s: &str, max: usize) -> String {
         s.to_string()
     } else {
         s.chars().take(max).collect::<String>() + " …[truncated]"
-    }
-}
-
-fn join_and(items: &[String]) -> String {
-    match items {
-        [] => String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
 }
 

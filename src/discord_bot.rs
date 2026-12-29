@@ -1742,7 +1742,7 @@ pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, Strin
                 let names: Vec<String> = s.guilds.get(&g).map(|g| g.voice.iter().filter(|(u, ch)| **ch == c && Some(**u) != me).map(|(u, _)| s.names.get(u).cloned().unwrap_or_else(|| "someone".into())).collect()).unwrap_or_default();
                 (names, bot.channel_name(g, c))
             };
-            let people = if names.is_empty() { "nobody but me".into() } else { crate::discord_bot::join_names(&names) };
+            let people = if names.is_empty() { "nobody but me".into() } else { crate::briefing::join_and(&names) };
             Ok(spoken(format!("Discord call #{channel}: {}", names.join(", ")), format!("In {channel}: {people}, Sir.")))
         }
         "watch_online" => {
@@ -1759,15 +1759,6 @@ pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, Strin
             }
         }
         other => Err(format!("Unknown Discord action '{other}'.")),
-    }
-}
-
-/// "Max, Lena and Tom".
-pub fn join_names(names: &[String]) -> String {
-    match names {
-        [] => String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
 }
 
@@ -2030,6 +2021,6 @@ mod tests {
         assert_eq!(display_name(&json!({ "author": { "username": "t", "global_name": "T" } })), "T");
         assert_eq!(display_name(&json!({ "author": { "username": "t" } })), "t");
         assert_eq!(clean_reply("\"Hi @here\""), "Hi here");
-        assert_eq!(join_names(&["A".into(), "B".into(), "C".into()]), "A, B and C");
+        assert_eq!(crate::briefing::join_and(&["A".into(), "B".into(), "C".into()]), "A, B and C");
     }
 }

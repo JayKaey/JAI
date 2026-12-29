@@ -269,11 +269,14 @@ pub(crate) fn route(text: &str) -> Option<(String, Value)> {
     };
     let alone = crate::reasons::order_alone(text);
     let text = alone.as_deref().unwrap_or(text);
+    // (A question only reads, whatever took it for an order: `beyond_the_question`.)
+    let asked = |(tool, args): (String, Value)| (tool.starts_with('(') || !crate::intents::beyond_the_question(text, &tool, &args)).then_some((tool, args));
+    let instead = || crate::intents::parse(text).and_then(|intent| asked(of(&intent)));
     if let Some((_, found)) = crate::brain::another_way(text) {
-        return Some(road(&found));
+        return asked(road(&found)).or_else(instead);
     }
     // (His own pick for unclear words is the brain's last rule: "show me the moon".)
-    crate::brain::fast_as_said(text).or_else(|| crate::show_me::pick(text).map(Fast::Intent)).or_else(|| crate::intents::lone_song(text).map(Fast::Intent)).as_ref().map(road)
+    crate::brain::fast_as_said(text).or_else(|| crate::show_me::pick(text).map(Fast::Intent)).or_else(|| crate::intents::lone_song(text).map(Fast::Intent)).as_ref().map(road).and_then(|found| asked(found).or_else(instead))
 }
 
 /// Arguments as they are compared: words in small letters, without punctuation.

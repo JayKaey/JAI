@@ -183,7 +183,7 @@ fn said(moved: &[String], layout: Layout, monitor: usize) -> String {
     }
     let told = match moved {
         [one] => format!("{one} has monitor {monitor} to itself."),
-        _ => format!("{} stand {} on monitor {monitor}.", crate::close_apps::list(moved), layout.label()),
+        _ => format!("{} stand {} on monitor {monitor}.", crate::briefing::join_and(moved), layout.label()),
     };
     spoken(told, "")
 }

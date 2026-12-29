@@ -315,7 +315,7 @@ fn games_done(games: &[Game]) -> Seen {
     if there.is_empty() {
         return Seen::Gone("The download in Steam was cancelled, Sir.".into());
     }
-    Seen::Done(format!("{} {} finished downloading, Sir.", crate::discord_bot::join_names(&there), if there.len() == 1 { "has" } else { "have" }))
+    Seen::Done(format!("{} {} finished downloading, Sir.", crate::briefing::join_and(&there), if there.len() == 1 { "has" } else { "have" }))
 }
 
 /// The browser's downloads and Steam's together: both are waited for.
@@ -896,7 +896,7 @@ pub async fn run(args: &Value) -> Result<String, String> {
                 return Ok(spoken("Nothing watched", "I'm not watching anything for you right now, Sir."));
             }
             let what: Vec<String> = watches.iter().map(describe).collect();
-            Ok(spoken(format!("Watching: {}", what.join("; ")), format!("I'm waiting for {}, Sir.", crate::discord_bot::join_names(&what))))
+            Ok(spoken(format!("Watching: {}", what.join("; ")), format!("I'm waiting for {}, Sir.", crate::briefing::join_and(&what))))
         }
         "cancel" | "stop" => {
             // (What an order waits for is watched on: "cancel everything scheduled" drops those.)

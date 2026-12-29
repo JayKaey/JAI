@@ -1400,7 +1400,8 @@ impl Jai {
 
     /// Beside a game: his name is looked for in the first words while they are still being spoken
     /// (by the name ear where that will do, else by the scout). With it in them the good ear hears
-    /// the sentence from its first pause on, as ever.
+    /// the sentence from its first pause on, as ever. (What hardly holds it waits for that pause: a
+    /// third of the scout's work beside a game was to look at such beginnings, 2026-12-29.)
     fn look_for_his_name(&self, pcm: Vec<f32>, speech_ms: u32) {
         let epoch = self.inner.speech_epoch.load(Ordering::Acquire);
         if speech_ms < 400 || self.known_his(epoch) || !crate::vram_guard::voice_wake_allowed() || self.inner.scouted.swap(epoch, Ordering::AcqRel) == epoch {
@@ -1408,7 +1409,7 @@ impl Jai {
         }
         let app = self.clone();
         tokio::spawn(async move {
-            if app.may_spare(epoch) && name_heard(&pcm).await == Verdict::No {
+            if app.may_spare(epoch) && matches!(name_heard(&pcm).await, Verdict::No | Verdict::Hardly) {
                 return;
             }
             let Ok(t) = app.inner.stt.scout(pcm, speech_ms, None).await else { return };
