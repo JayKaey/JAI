@@ -5,7 +5,7 @@ use crate::fireworks::{self, chance, Kind, Rocket};
 use crate::holo::{self, lit, Face, Light, NORTH};
 use crate::holo_motion::{ease_out_cubic, phase};
 use crate::holo_theme::PRESETS;
-use eframe::egui::{self, pos2, vec2, Align2, Color32, Frame, Margin, Pos2, Rect, Ui, Vec2, ViewportBuilder, ViewportClass, ViewportCommand, ViewportId};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, Pos2, Rect, Ui, Vec2};
 use std::f32::consts::TAU;
 use std::time::Duration;
 
@@ -215,41 +215,8 @@ fn body(ui: &mut Ui) {
 }
 
 pub(super) fn show(ctx: &egui::Context) {
-    let viewport = ViewportId::from_hash_of("jai_fireworks");
-    if !super::detached_keep(ctx, viewport, fireworks::is_open()) {
-        crate::hud_dock::forget(ID);
-        return;
-    }
-    let title = if fireworks::now().is_some_and(|(_, year)| year.is_some()) { "New Year" } else { "Fireworks" };
-    if !crate::hud_dock::adopt(ID) {
-        if super::hud_block_window(ctx, ID, title, [900.0, 560.0], body).close {
-            fireworks::close();
-        }
-        return;
-    }
-    let builder = ViewportBuilder::default().with_title(format!("{title} — J.A.I.")).with_app_id("jai").with_inner_size([1180.0, 740.0]).with_min_inner_size([420.0, 320.0]).with_decorations(false);
-    let builder = super::for_test_session(builder);
-    ctx.show_viewport_deferred(viewport, builder, move |ctx, class| {
-        crate::crash_guard::guard("fireworks", || {
-            if ctx.input(|i| i.viewport().close_requested()) || (!fireworks::is_open() && !super::detached_leaving(ctx)) {
-                fireworks::close();
-                ctx.send_viewport_cmd(ViewportCommand::Visible(false));
-                ctx.request_repaint_of(ViewportId::ROOT);
-                return;
-            }
-            if class == ViewportClass::Embedded {
-                egui::Window::new(title).show(ctx, body);
-            } else {
-                egui::CentralPanel::default().frame(Frame::none().fill(super::block_slate()).inner_margin(Margin::same(14.0))).show(ctx, |ui| {
-                    if super::detached_title_bar(ui, ctx, ID, title) {
-                        fireworks::close();
-                    }
-                    body(ui);
-                });
-                super::paint_window_border(ctx);
-            }
-        });
-    });
+    let title = if fireworks::now().is_some_and(|(_, year)| year.is_some()) { "New Year" } else { "Fireworks" }.to_string();
+    super::OwnView { id: ID, title, size: [1180.0, 740.0], least: [420.0, 320.0], block: [900.0, 560.0], open: fireworks::is_open, close: fireworks::close, body }.show(ctx);
 }
 
 #[cfg(test)]

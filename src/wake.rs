@@ -248,7 +248,7 @@ impl WakeWordMatcher {
             "january", "june", "july", "jacket", "jail", "jam", "java", "jeans", "jeez", "jesus", "jet",
         ];
         let words: Vec<String> = heard.split(|c: char| c.is_whitespace() || matches!(c, '-' | '\'' | '’')).map(clean).filter(|w| !w.is_empty()).collect();
-        let start = words.iter().take(3).take_while(|w| GREETINGS.contains(&w.as_str())).count();
+        let start = greetings(&words);
         words.iter().enumerate().any(|(i, w)| {
             let j = w.starts_with('j') || w.starts_with("dj") || w.starts_with("dsch");
             let first = i <= start && (accent_form(w) || w.starts_with("dra") || w.starts_with("dre") || w == "ray");
@@ -266,7 +266,7 @@ impl WakeWordMatcher {
             return (plain, None);
         }
         let cleaned: Vec<String> = transcript.split_whitespace().map(clean).collect();
-        let start = cleaned.iter().take(3).take_while(|w| GREETINGS.contains(&w.as_str())).count();
+        let start = greetings(&cleaned);
         let Some(first) = cleaned.get(start).filter(|w| accent_form(w) && !self.soft.contains(w)) else { return (plain, None) };
         // What follows must be an order as it was said: "They stopped the music" is a report
         // about others, which his name's own rule would turn into an order.
@@ -531,7 +531,11 @@ impl WakeWordMatcher {
             if i > start && !(paused && form == Form::Sure && !rest.is_empty()) {
                 continue;
             }
-            let command = crate::typos::imperative_after_name(rest);
+            let mut command = crate::typos::imperative_after_name(rest);
+            // ("Good morning, Jay": the greeting is what was said.)
+            if form == Form::Sure && command.is_empty() && cleaned[..i].iter().any(|w| matches!(w.as_str(), "morning" | "morgen" | "evening" | "abend" | "tag")) {
+                command = words[..i].join(" ").trim_end_matches(is_punct).to_string();
+            }
             let his = match form {
                 Form::Sure => command.is_empty() || paused || for_him(&command),
                 _ => !command.is_empty() && his_order(&command),
@@ -546,7 +550,9 @@ impl WakeWordMatcher {
 
 /// Up to three leading greetings and fillers ("Hey", "Okay so", "Guten Morgen").
 fn greetings(cleaned: &[String]) -> usize {
-    cleaned.iter().take(3).take_while(|w| GREETINGS.contains(&w.as_str())).count()
+    // ("Good night, Jay", "good job, Jay": that "good" begins what is said.)
+    let greets = |i: usize| GREETINGS.contains(&cleaned[i].as_str()) && (!matches!(cleaned[i].as_str(), "good" | "guten") || cleaned.get(i + 1).is_some_and(|next| GREETINGS.contains(&next.as_str())));
+    (0..cleaned.len().min(3)).take_while(|&i| greets(i)).count()
 }
 
 fn is_punct(c: char) -> bool {
@@ -852,12 +858,15 @@ pub(crate) fn his_order(text: &str) -> bool {
 
 /// "Jay use all Monitons. Jay use all Mon": the recogniser said the order twice, the second time
 /// cut off. The cut-off repeat (it starts with the first word again and is a prefix of the
-/// first) is dropped, so the order is read once.
+/// first) is dropped, so the order is read once. One word alone is a repeat only behind the end
+/// of a sentence ("Jay pause. Jay"): "On Friday at six turn the music on" ends as it began, and
+/// what a joining word leads to is meant ("close Discord, open Steam and then close Discord").
 fn drop_echo(text: &str) -> String {
     let words: Vec<&str> = text.split_whitespace().collect();
     let first = words.first().map(|w| clean(w)).unwrap_or_default();
+    let joins = |word: &str| matches!(clean(word).as_str(), "and" | "then" | "or" | "if" | "when" | "und" | "dann" | "oder" | "ob" | "wenn");
     for j in 2..words.len() {
-        if first.is_empty() || clean(words[j]) != first || words.len() - j > j {
+        if first.is_empty() || clean(words[j]) != first || words.len() - j > j || joins(words[j - 1]) || words.len() - j == 1 && !words[j - 1].ends_with(['.', '!', '?', '…']) {
             continue;
         }
         if words[j..].iter().zip(&words[..j]).all(|(t, h)| clean(h).starts_with(&clean(t))) {
@@ -888,6 +897,11 @@ pub fn canon(text: &str) -> String {
         return format!("{} {NAME}", words.join(" ")).trim().to_string();
     }
     if m.command.is_empty() { NAME.to_string() } else { format!("{NAME}, {}", m.command) }
+}
+
+/// An order without his name in front, as a spoken one reaches the brain.
+pub(crate) fn unnamed(text: &str) -> &str {
+    text.strip_prefix(NAME).and_then(|order| order.strip_prefix(", ")).filter(|order| !order.is_empty()).unwrap_or(text)
 }
 
 fn clean(word: &str) -> String {
@@ -928,6 +942,15 @@ mod tests {
         // A real second sentence stays, and so does text with no echo.
         assert_eq!(drop_echo("Jay pause. Jay what time is it"), "Jay pause. Jay what time is it");
         assert_eq!(canon("Jay."), "JAI");
+        // A greeting with his name is the greeting, and "good" may begin something else.
+        for (said, heard) in [("Good morning, Jay.", "JAI, Good morning"), ("Hey Jay", "JAI"), ("Good night, Jay.", "JAI, Good night"), ("Good job, Jay", "JAI, Good job"), ("Guten Abend, Jay", "JAI, Guten Abend"), ("Good morning Jay, open the mixer", "JAI, open the mixer")] {
+            assert_eq!(canon(said), heard, "{said}");
+        }
+        // An order that ends as it began loses nothing.
+        for whole in ["On Friday at six turn the music on", "Open Discord if it's not open", "Öffne den Mixer, wenn ich Discord öffne", "Two plus two", "Close Discord and open Steam and then close Discord"] {
+            assert_eq!(canon(whole), whole);
+        }
+        assert_eq!((unnamed(&canon("Jay, mute Discord")), unnamed("JAI"), unnamed("JAI closed it")), ("mute Discord", "JAI", "JAI closed it"));
     }
 
     #[test]

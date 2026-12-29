@@ -576,6 +576,10 @@ fn only_stops(clause: &str, ctx: &ReflexContext) -> bool {
 /// What he can tell at once ("what time is it?") and what he shall say himself ("say hello to
 /// Max"), as a call like the others.
 fn told(clause: &str) -> Option<Resolved> {
+    // (A greeting or a thank-you beside an order is no part of it.)
+    if intents::courtesy(clause).is_some() {
+        return None;
+    }
     let line = intents::parse(clause).and_then(|intent| crate::brain::told_at_once(&intent)).or_else(|| crate::light_talk::said_aloud(clause))?;
     Some(Resolved::Call(crate::kit_quick::TOOL, json!({ "action": "tell", "line": line })))
 }

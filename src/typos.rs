@@ -220,14 +220,15 @@ fn polite_gerund(text: &str) -> Option<String> {
 fn asked_politely(text: &str) -> Option<String> {
     static LEAD: LazyLock<Regex> = LazyLock::new(|| {
         crate::pattern::re(concat!(
-            r"(?i)^(?:(?:hey|ok|okay),? )?(?:(?:jai|jay)[,.!]? )?(?:(?:so|and|now|then|also|well),? )?",
-            r"(?:(?:can|could|would|will) you|i (?:want|need|would like|would love) you to|i['’]?d (?:like|love) you to|(?:would you )?be so kind (?:and|to|as to)|do me a favou?r(?:,| and)|go ahead and|please|just|quickly|real quick,?|okay,?|ok,?|alright,?|all right,?)",
-            r"(?:,? (?:please|just|quickly|maybe|kindly|possibly|also|now|then|go ahead and))* "
+            r"(?i)^(?:(?:hey|ok|okay),? )?(?P<name>(?:jai|jay)[,.!]? )?(?P<more>(?:(?:so|and|now|then|also|well),? |(?:(?:hey|yo|ey) )?(?:dude|bro|bruh|man|buddy|mate|alter|digga|bruder), |(?:hello|hi|hallo|good (?:evening|afternoon)|guten (?:abend|tag)), )+)?",
+            r"(?P<asks>(?:(?:can|could|would|will) you|i (?:want|need|would like|would love) you to|i['’]?d (?:like|love) you to|(?:would you )?be so kind (?:and|to|as to)|do me a favou?r(?:,| and)|go ahead and|please|just|quickly|real quick,?|okay,?|ok,?|alright,?|all right,?)",
+            r"(?:,? (?:please|just|quickly|maybe|kindly|possibly|also|now|then|go ahead and))* )?"
         ))
     });
     static TAILS: LazyLock<[Regex; 3]> = LazyLock::new(|| {
         const ASKS: &str = "please|for me|if you can|if you could|if possible|would you|will you|could you|thanks|thank you|bitte|real quick|really quick";
-        [ASKS, "please|thanks|thank you|bitte", &format!("{ASKS}|right now|now|right away|quickly|immediately|already|jetzt|sofort|schnell")].map(|words| crate::pattern::re(&format!("(?i)(?:,? (?:{words}))+$")))
+        const PALS: &str = "|, (?:dude|bro|bruh|man|buddy|mate|pal|my friend|my man|boss|alter|digga|bruder|mein freund)";
+        [(ASKS, PALS), ("please|thanks|thank you|bitte", ""), (&format!("{ASKS}|right now|now|right away|quickly|immediately|already|jetzt|sofort|schnell"), PALS)].map(|(words, pals)| crate::pattern::re(&format!("(?i)(?:,? (?:{words}){pals})+$")))
     });
     // (What he wants written, sent or kept may end like that itself: "tell Max to wait for me".)
     const OWN_WORDS: [&str; 9] = ["tell", "write", "send", "text", "remind", "schreib", "schreibe", "sag", "erinnere"];
@@ -241,10 +242,13 @@ fn asked_politely(text: &str) -> Option<String> {
         let order = normalize_user_input_typos(&order);
         return is_order(&order).then_some(order);
     }
-    let lead = LEAD.find(said);
+    // (His name alone in front stays: "JAI, wake up".)
+    let lead = LEAD.captures(said).filter(|c| c.name("more").or(c.name("asks")).is_some() || c.name("name").is_none()).and_then(|c| c.get(0));
     let order = lead.map_or(said, |lead| &said[lead.end()..]);
     let verb = order.split([' ', ',']).next().unwrap_or("").to_lowercase();
-    let tails = if OWN_WORDS.contains(&verb.as_str()) { 1 } else if TITLES.contains(&verb.as_str()) || crate::system_power::power_request(said).is_some() { 0 } else { 2 };
+    // ("Tell me a riddle real quick", "add milk to the list already": no words of his at their end.)
+    let small = order.to_lowercase();
+    let tails = if small.starts_with("tell me ") || verb == "add" && small.contains(" to ") { 2 } else if OWN_WORDS.contains(&verb.as_str()) { 1 } else if TITLES.contains(&verb.as_str()) || crate::system_power::power_request(said).is_some() { 0 } else { 2 };
     // ("Fifteen minutes from now", "bis jetzt" are times.)
     let time = |before: &str| before.rsplit(' ').next().is_some_and(|word| ["from", "until", "till", "by", "for", "since", "up", "ab", "bis", "von"].contains(&word.to_lowercase().as_str()));
     let tail = TAILS[tails].find(order).filter(|tail| !time(&order[..tail.start()])).or_else(|| TAILS[1].find(order));
@@ -496,6 +500,15 @@ mod tests {
         assert_eq!(asked_politely("Set my alarm for 15 minutes from now"), None);
         assert_eq!(asked_politely("Can you set my alarm for 15 minutes from now, please?").as_deref(), Some("Set my alarm for 15 minutes from now"));
         assert_eq!(asked_politely("Kannst du meine Notizen aufmachen?").as_deref(), Some("Öffne meine Notizen"));
+        for (said, order) in [
+            ("And now turn the volume down slowly", "Turn the volume down slowly"), ("Okay Jay, and then mute Discord", "Mute Discord"), ("Dude, skip this song", "Skip this song"), ("Skip this song, bro", "Skip this song"),
+            ("Tell me a riddle real quick", "Tell me a riddle"), ("Add milk to the shopping list already", "Add milk to the shopping list"), ("Hey man, open Firefox, thanks", "Open Firefox"), ("Good evening, open Firefox", "Open Firefox"), // ("Good morning, …" brings the briefing with it.)
+        ] {
+            assert_eq!(asked_politely(said).as_deref(), Some(order), "{said}");
+        }
+        for said in ["Text Max see you later, bro", "Man, that was close", "And now?", "JAI, wake up", "Okay Jay, mute Discord", "Play Better Now"] {
+            assert_eq!(asked_politely(said), None, "{said}");
+        }
         for (said, order) in [
             ("Just open Discord", "Open Discord"),
             ("Okay, stop the break reminders!", "Stop the break reminders"),

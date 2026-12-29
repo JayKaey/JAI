@@ -2247,7 +2247,8 @@ mod tests {
             }
             let ctx = context_for(Needs::Nothing);
             let as_said = line;
-            let typed = crate::typos::normalize_user_input_typos(line);
+            // (His name in front or behind is written as the ears write it.)
+            let typed = crate::typos::normalize_user_input_typos(crate::wake::unnamed(&crate::wake::canon(line)));
             let alone = crate::reasons::order_alone(&typed);
             let line = alone.as_deref().unwrap_or(&typed);
             // (In the order of `Brain::run_turn`: the power and "in an hour" before the plan, what

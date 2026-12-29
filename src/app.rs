@@ -3134,7 +3134,8 @@ impl Jai {
                 self.emit(HudEvent::ConfigState(self.config_state()));
                 rest
             }
-            _ => text,
+            // (A typed order loses his name here, as a spoken one has lost it long before.)
+            _ => crate::wake::unnamed(&text).to_string(),
         };
         // A turn for JAI: out of the zero-VRAM standby, and the idle countdown starts over.
         crate::vram_guard::touch();

@@ -93,6 +93,8 @@ mod fireworks_view;
 /// The look back at a year, a month or a week.
 #[path = "gui_look_back.rs"]
 mod look_back_view;
+#[path = "gui_mc_craft.rs"]
+mod mc_craft_view;
 /// His clips as pictures.
 #[path = "gui_clips.rs"]
 mod clips_view;
@@ -7038,6 +7040,7 @@ impl HudApp {
         clips_view::show(ctx, &self.app, &self.rt);
         fireworks_view::show(ctx);
         look_back_view::show(ctx);
+        mc_craft_view::show(ctx);
         workshop_view::show(ctx);
         maker::show(ctx, &self.rt);
         github_view::show(ctx);
@@ -9017,6 +9020,61 @@ fn reveal_overdue(ctx: &egui::Context, motions: &mut DetachedMotions, viewport: 
 }
 
 static DETACHED_MOTIONS: std::sync::LazyLock<Mutex<DetachedMotions>> = std::sync::LazyLock::new(Default::default);
+
+/// A view of his in a window of its own, there as long as `open` says so.
+struct OwnView {
+    id: &'static str,
+    title: String,
+    /// The size it opens in, its smallest, and that of the block an offscreen session draws in its place.
+    size: [f32; 2],
+    least: [f32; 2],
+    block: [f32; 2],
+    open: fn() -> bool,
+    close: fn(),
+    body: fn(&mut egui::Ui),
+}
+
+/// The black round what stands in such a window.
+const OWN_MARGIN: f32 = 14.0;
+
+impl OwnView {
+    fn show(self, ctx: &egui::Context) {
+        let Self { id, title, size, least, block, open, close, body } = self;
+        let viewport = ViewportId::from_hash_of(("jai view", id));
+        if !detached_keep(ctx, viewport, open()) {
+            crate::hud_dock::forget(id);
+            return;
+        }
+        if !crate::hud_dock::adopt(id) {
+            if hud_block_window(ctx, id, &title, block, body).close {
+                close();
+            }
+            return;
+        }
+        let builder = egui::ViewportBuilder::default().with_title(format!("{title} — J.A.I.")).with_app_id("jai").with_inner_size(size).with_min_inner_size(least).with_decorations(false);
+        ctx.show_viewport_deferred(viewport, for_test_session(builder), move |ctx, class| {
+            crate::crash_guard::guard(id, || {
+                if ctx.input(|i| i.viewport().close_requested()) || (!open() && !detached_leaving(ctx)) {
+                    close();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                    ctx.request_repaint_of(ViewportId::ROOT);
+                    return;
+                }
+                if class == egui::ViewportClass::Embedded {
+                    egui::Window::new(&title).show(ctx, body);
+                } else {
+                    egui::CentralPanel::default().frame(egui::Frame::none().fill(block_slate()).inner_margin(egui::Margin::same(OWN_MARGIN))).show(ctx, |ui| {
+                        if detached_title_bar(ui, ctx, id, &title) {
+                            close();
+                        }
+                        body(ui);
+                    });
+                    paint_window_border(ctx);
+                }
+            });
+        });
+    }
+}
 
 /// Whether a detached window's viewport is shown this frame: while its module has it open, and
 /// for its exit once its module closed it (by voice, "close the windows", the tray) while it

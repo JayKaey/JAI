@@ -95,6 +95,13 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-29",
         name: "What a song says",
         entries: &[
+            new("Recipes from your own Minecraft", "What anything takes, in any amount, your mods included, with the table drawn.", "mc_craft"),
+            added("Minecraft's sums", "The Nether's coordinates, stacks and chests, ore heights, potions, enchantments."),
+            better("Said more freely", "“When's sunset?”, “let me see my year”, “have I got …?”, “and now …” and “…, bro” all land."),
+            fixed("“Good morning, Jay”", "It only got “Yes, Sir?”, and “good night, Jay” went to the language model."),
+            fixed("The last word stays", "“On Friday at six turn the music on” lost its “on”: the end was taken for an echo of the start."),
+            fixed("His name typed in front", "“JAI, mute everything except Discord” typed in the chat went to the language model."),
+            fixed("Counted from the time you said", "“It is 8 pm and the film takes 2 hours, when is it over?” began at the present time."),
             new("How was my year?", "The hours you spoke to him, every single day, your games, songs and chess, in one window.", "look_back"),
             added("New Year's resolutions", "“Add learn guitar to my New Year's resolutions” keeps a list of them."),
             added("Your games this year", "“What did I play most this year?”, “how many hours did I play this year?”."),
@@ -2092,6 +2099,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "He keeps an eye on how long you have played and tells you once when the time you named is reached: in the game you're in, today in all games together, or every day anew.",
         say: &["Jay, tell me when I've played for an hour.", "Jay, limit me to two hours of gaming a day.", "Jay, remove the gaming limit."],
         know: "He only says it and closes nothing. Only the time a game really runs counts.",
+    },
+    Explanation {
+        id: "mc_craft",
+        title: "Recipes from your own Minecraft",
+        what: "He reads the recipes out of the game installed on this PC: the profile you played last, with those of its mods. He says what a thing takes, works out any amount down to logs and ingots, and draws the crafting table with the game's own pictures.",
+        say: &["Jay, how do I craft a hopper in Minecraft?", "Jay, what do I need for 64 pistons in Minecraft?", "Jay, what can I craft with copper in Minecraft?", "Jay, what enchantments can I put on a bow in Minecraft?", "Jay, nether coordinates for 800 and minus 1200"],
+        know: "While Minecraft runs you can leave its name out. Item names are understood in English and German. Nothing is downloaded, and the running game is not touched.",
     },
     Explanation {
         id: "look_back",

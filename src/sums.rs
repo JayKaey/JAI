@@ -203,7 +203,8 @@ fn clock_sum(said: &str, now: NaiveTime) -> Option<String> {
     }
     // ("It's 2 hours long and starts at 8": the 2 is no time of day.)
     // (Of two times of day, "I get up at 6 and work starts at 8", he can't tell which one counts.)
-    let mut times = (0..words.len()).filter(|i| matches!(words[*i], "at" | "by" | "um" | "bis" | "it's" | "its" | "ist") && minutes_in(&part(i + 1, (i + 3).min(words.len()))).is_none()).filter_map(|i| (i + 2..=(i + 5).min(words.len())).rev().find_map(|to| o_clock(&part(i + 1, to))));
+    let names_a_time = |i: usize| matches!(words[i], "at" | "by" | "um" | "bis" | "it's" | "its" | "ist") || words[i] == "is" && i > 0 && words[i - 1] == "it";
+    let mut times = (0..words.len()).filter(|i| names_a_time(*i) && minutes_in(&part(i + 1, (i + 3).min(words.len()))).is_none()).filter_map(|i| (i + 2..=(i + 5).min(words.len())).rev().find_map(|to| o_clock(&part(i + 1, to))));
     let given = times.next();
     if times.any(|time| Some(time) != given) {
         return None;

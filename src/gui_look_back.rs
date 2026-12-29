@@ -5,17 +5,15 @@ use crate::holo::{self, lit, polar, Face, Light, NORTH};
 use crate::holo_motion::ease_out_cubic;
 use crate::look_back::{self, Review};
 use chrono::Datelike;
-use eframe::egui::{self, pos2, vec2, Align2, Frame, Margin, Pos2, Rect, Ui, ViewportBuilder, ViewportClass, ViewportCommand, ViewportId};
+use eframe::egui::{self, pos2, vec2, Align2, Pos2, Rect, Ui};
 use std::f32::consts::TAU;
 
 const ID: &str = "look_back";
 
-const MARGIN: f32 = 14.0;
-
 /// `grown`: how far the rays and the days have grown (0 to 1); `at`: the pointer.
 fn draw(ui: &Ui, r: Rect, review: &Review, grown: f32, at: Option<Pos2>) {
     // (The light may fall as far as the window's own border.)
-    let lit_up = r.expand(MARGIN);
+    let lit_up = r.expand(super::OWN_MARGIN);
     let (t, p) = (holo::theme(), ui.painter().with_clip_rect(lit_up));
     let strip = Rect::from_min_max(pos2(r.left() + 24.0, r.bottom() - 0.20 * r.height()), pos2(r.right() - 24.0, r.bottom() - 30.0));
     let beside = r.width() > 700.0;
@@ -107,42 +105,8 @@ fn body(ui: &mut Ui) {
 }
 
 pub(super) fn show(ctx: &egui::Context) {
-    let viewport = ViewportId::from_hash_of("jai_look_back");
-    let shown = look_back::shown();
-    if !super::detached_keep(ctx, viewport, shown.is_some()) {
-        crate::hud_dock::forget(ID);
-        return;
-    }
-    let title = shown.map_or("Your year".to_string(), |review| review.title.clone());
-    if !crate::hud_dock::adopt(ID) {
-        if super::hud_block_window(ctx, ID, &title, [900.0, 560.0], body).close {
-            look_back::close();
-        }
-        return;
-    }
-    let builder = ViewportBuilder::default().with_title(format!("{title} — J.A.I.")).with_app_id("jai").with_inner_size([1060.0, 700.0]).with_min_inner_size([420.0, 360.0]).with_decorations(false);
-    let builder = super::for_test_session(builder);
-    ctx.show_viewport_deferred(viewport, builder, move |ctx, class| {
-        crate::crash_guard::guard("look back", || {
-            if ctx.input(|i| i.viewport().close_requested()) || (look_back::shown().is_none() && !super::detached_leaving(ctx)) {
-                look_back::close();
-                ctx.send_viewport_cmd(ViewportCommand::Visible(false));
-                ctx.request_repaint_of(ViewportId::ROOT);
-                return;
-            }
-            if class == ViewportClass::Embedded {
-                egui::Window::new(&title).show(ctx, body);
-            } else {
-                egui::CentralPanel::default().frame(Frame::none().fill(super::block_slate()).inner_margin(Margin::same(MARGIN))).show(ctx, |ui| {
-                    if super::detached_title_bar(ui, ctx, ID, &title) {
-                        look_back::close();
-                    }
-                    body(ui);
-                });
-                super::paint_window_border(ctx);
-            }
-        });
-    });
+    let title = look_back::shown().map_or("Your year".to_string(), |review| review.title.clone());
+    super::OwnView { id: ID, title, size: [1060.0, 700.0], least: [420.0, 360.0], block: [900.0, 560.0], open: || look_back::shown().is_some(), close: look_back::close, body }.show(ctx);
 }
 
 #[cfg(test)]

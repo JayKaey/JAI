@@ -246,12 +246,12 @@ static ROUTINE_FORGET: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:forget|delete
 static NEWS: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:(?:any|is there any|are there any|what's (?:in )?the|whats (?:in )?the|what (?:are|were) the|read me the|show me the|tell me the)\s+)?(?:(?:newest|latest|last|recent|new|current)\s+)?(?:news|updates?|patch notes|update notes)\s+(?:for|about|on|of|from)\s+(?P<a>.+)$|^(?:is there|was there)\s+(?:an?\s+)?(?:new\s+)?(?:update|patch)\s+(?:for|to)\s+(?P<b>.+)$|^(?P<c>.+?)\s+patch notes$")
 });
-static FREE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:any|are there any|what are the|show me the|which)?\s*free games(?:\s+(?:this week|on epic|today|right now|are there))?$|^what(?:'s| is) free on epic(?: this week)?$"));
+static FREE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:any|are there any|what are the|show me the|which)?\s*free games(?:\s+(?:this week|on epic|today|right now|are there))?$|^what(?:'?s| is) free on epic(?: this week)?$"));
 /// "Anything on my wishlist on sale?", "ist was auf meiner Wunschliste im Angebot?"
-static WISHLIST: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:is\s+)?(?:anything|something|what(?:'s| is)?|which games?)\s+(?:on|from)\s+my\s+(?:steam\s+)?wishlist\s+(?:is\s+)?(?:on sale|discounted|cheaper|reduced)(?:\s+(?:right now|today|now))?$|^(?:steam\s+)?wishlist\s+(?:sales?|deals)$|^(?:ist\s+)?(?:was|etwas|irgendwas)\s+(?:auf|von)\s+meiner\s+(?:steam\s+)?wunschliste\s+(?:im angebot|reduziert|günstiger)$"));
+static WISHLIST: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:is\s+)?(?:anything|something|what(?:'?s| is)?|which games?)\s+(?:on|from)\s+my\s+(?:steam\s+)?wishlist\s+(?:is\s+)?(?:on sale|discounted|cheaper|reduced)(?:\s+(?:right now|today|now))?$|^(?:steam\s+)?wishlist\s+(?:sales?|deals)$|^(?:ist\s+)?(?:was|etwas|irgendwas)\s+(?:auf|von)\s+meiner\s+(?:steam\s+)?wunschliste\s+(?:im angebot|reduziert|günstiger)$"));
 static VRAM: LazyLock<Regex> =LazyLock::new(|| re(r"^(?:what|who)(?:'s|s| is)\s+(?:using|eating|taking|filling|hogging)\s+(?:up\s+)?(?:all\s+)?(?:of\s+)?(?:my\s+|the\s+)?(?:vram|video memory|gpu memory|graphics memory)$|^vram report$"));
 static DOWNLOAD_WATCH: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:tell me|let me know|notify me|say)\s+when\s+(?:the\s+|my\s+)?(?P<g>.+?)\s+download\s+(?:is\s+)?(?:done|finished|finishes|complete|completes|is complete)$"));
-static DOWNLOAD_ASK: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:how far is|how's|how is)\s+(?:the|my)\s+(?:(?P<g>.+?)\s+)?download$|^is\s+(?:the|my)\s+(?:(?P<h>.+?)\s+)?download\s+(?:done|finished)$"));
+static DOWNLOAD_ASK: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:how far is|how'?s|how is)\s+(?:the|my)\s+(?:(?P<g>.+?)\s+)?download$|^is\s+(?:the|my)\s+(?:(?P<h>.+?)\s+)?download\s+(?:done|finished)$"));
 static BEDTIME: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:remind me to |tell me to )?stop (?:gaming|playing) at (?P<t>.+?) on school nights$"));
 static UNPLAYED: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:which|what)\s+games\s+(?:(?:havent|haven\s+t|haven't|have\s+not|didnt|didn\s+t|didn't|did\s+not)\s+i|(?:have|did)\s+i\s+not)\s+(?:played|play|touched|opened)(?:\s+yet)?(?:\s+(?:in|for)\s+(?:months|a\s+while|ages|a\s+long\s+time|a\s+year))?$|^(?:show|list)\s+(?:me\s+)?(?:my\s+)?(?:unplayed|forgotten|untouched)\s+games$|^welche\s+spiele\s+(?:habe|hab)\s+ich\s+(?:lange|seit\s+monaten|ewig|nie)\s+nicht\s+(?:mehr\s+)?gespielt$")
@@ -295,7 +295,7 @@ pub fn by_name(s: &str) -> Option<(&'static str, Value)> {
 fn played_of(s: &str) -> Option<Value> {
     static OF: LazyLock<Regex> = LazyLock::new(|| {
         re(concat!(
-            r"^how (?:long|much)(?: time)? (?:have|did) i (?:been )?(?:play(?:ed|ing)?|spen[dt](?: on| in| playing)?) (?P<a>.+)$|^wie (?:lange|viel) habe ich (?P<b>.+) gespielt$",
+            r"^how (?:long|much|many hours)(?: time)? (?:have|did) i (?:been )?(?:play(?:ed|ing)?|spen[dt](?: on| in| playing)?) (?P<a>.+)$|^wie (?:lange|viele? stunden|viel) habe ich (?P<b>.+) gespielt$",
             r"|^(?P<last>when did i last play|when was the last time i played|wann habe ich zuletzt|wann habe ich das letzte mal) (?P<c>.+?)(?: gespielt)?$"
         ))
     });
@@ -385,11 +385,8 @@ pub fn command(s: &str) -> Option<Value> {
     if THIS_GAME.is_match(s) {
         return Some(json!({"action": "playtime", "span": "session"}));
     }
-    if s.contains("craft") {
-        let playing = crate::vram_guard::game_now().is_some_and(|(name, _)| name.eq_ignore_ascii_case("Minecraft"));
-        if let Some(item) = crate::mc_craft::item(s, playing) {
-            return Some(json!({"action": "craft", "item": item}));
-        }
+    if let Some(asked) = crate::mc_craft::command(s, crate::vram_guard::game_now().is_some_and(|(name, _)| name.eq_ignore_ascii_case("Minecraft"))) {
+        return Some(asked);
     }
     if let Some(c) = PLAYTIME.captures(s) {
         let week = c.name("week").or(c.name("week2")).or(c.name("week3")).is_some();
@@ -492,10 +489,7 @@ pub async fn run(args: &Value) -> Result<String, String> {
             crate::kit::show_text("games_library", "GAMES // INSTALLED", &names.join("\n"), [360.0, 420.0]);
             Ok(say(format!("{} games: {}", names.len(), names.join(", ")), format!("You have {} games installed, Sir; they're on the board.", names.len())))
         }
-        "craft" => {
-            let item = args["item"].as_str().ok_or("Which item, Sir?")?.to_owned();
-            tokio::task::spawn_blocking(move || crate::mc_craft::lookup(&item)).await.map_err(|e| e.to_string())?
-        }
+        "craft" => crate::mc_craft::run(args.clone()).await,
         "playtime" if args["span"] == "session" => Ok(session_answer(crate::vram_guard::game_now())),
         "playtime" | "last_played" if !game.is_empty() => {
             let since = lock(&SESSION).clone().filter(|(title, _)| title == game).map(|(_, since)| since);

@@ -2453,6 +2453,40 @@ pub fn wordings(s: &str, original: &str) -> Vec<String> {
     candidates(s, original).into_iter().map(|(wording, _)| wording).collect()
 }
 
+/// "When's sunset?" is "when is sunset?", and the other way round: a rule may be written for the one alone.
+fn in_full(s: &str) -> Option<String> {
+    let (word, rest) = s.split_once(' ')?;
+    match word {
+        "whats" | "whos" | "wheres" | "whens" | "hows" => Some(format!("{} is {rest}", &word[..word.len() - 1])),
+        "what" | "who" | "where" | "when" | "how" => rest.strip_prefix("is ").map(|rest| format!("{word}s {rest}")),
+        _ => None,
+    }
+}
+
+/// The sentence in the words the rules are written with: "let me see my year" is "show me my year", "how many lessons
+/// have I got?" "how many lessons do I have?".
+fn in_plain_words(s: &str) -> Vec<String> {
+    const FRONT: &[(&str, &str)] = &[
+        ("let me see ", "show me "), ("display ", "show me "), ("tell me the ", "what is the "), ("tell me my ", "what is my "), ("get rid of ", "delete "), ("begin ", "start "), ("end ", "stop "),
+        ("do you want to play ", "lets play "), ("would you like to play ", "lets play "), ("want to play ", "lets play "), ("wanna play ", "lets play "), ("disable ", "turn off "), ("enable ", "turn on "), ("reduce ", "lower "), ("launch ", "open "), ("quit ", "close "),
+    ];
+    const WITHIN: &[(&str, &str)] = &[
+        (" have i got ", " do i have "), (" directory ", " folder "), (" latest ", " last "), (" this track ", " this song "), (" that track ", " that song "), (" the track ", " the song "), (" this evening ", " tonight "),
+    ];
+    let within = WITHIN.iter().fold(format!(" {s} "), |s, (said, plain)| s.replace(said, plain));
+    let within = within.trim();
+    let mut all: Vec<String> = Vec::new();
+    for one in [s, within] {
+        let front = FRONT.iter().find_map(|(said, plain)| one.strip_prefix(said).map(|rest| format!("{plain}{rest}")));
+        for one in front.into_iter().chain([one.to_string()]) {
+            let full = in_full(&one);
+            all.extend([Some(one), full].into_iter().flatten().filter(|one| one != s));
+        }
+    }
+    all.dedup();
+    all
+}
+
 /// The same, each with whether it comes from a way that takes any name for an app or a window
 /// ("fire up X" is "open X"): such a wording adds nothing to a sentence the fast path already
 /// reads that way as it stands ("open 7-Zip" stays "open 7-Zip", hyphen and all).
@@ -2461,7 +2495,8 @@ pub fn candidates(s: &str, original: &str) -> Vec<(String, bool)> {
     if SILENT.with(|silent| silent.get()) {
         return Vec::new();
     }
-    let whole = of_sentence(s, original, true);
+    let mut whole = of_sentence(s, original, true);
+    whole.extend(in_plain_words(s).into_iter().map(|other| (other, false)));
     if !whole.is_empty() {
         return whole;
     }

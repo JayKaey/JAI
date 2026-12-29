@@ -366,11 +366,19 @@ its initials); "play Thunder" stays a song, and a playlist called like the game 
 the game", "close GTA 5", "beende das Spiel" asks the running game to close and gives it ten
 seconds to save.
 
-"How do I craft a ladder in Minecraft?" reads the recipe from the newest installed
-Minecraft Java client. He says the ingredients and shows the output count, version
-and recipe rows in chat. While Minecraft is running, "What do I need to craft a
-stone pickaxe?" works too. Use the English item name. This covers crafting recipes
-stored under the item's own name. Mods, server rules and other versions may differ.
+"How do I craft a hopper in Minecraft?", "wie crafte ich einen Trichter?": he reads your own installed game, the
+profile you played last with the recipes of its mods (`mc_craft.rs`), says what it takes and opens a window with
+the crafting table as it lies there, in the game's own pictures. "What do I need for 64 hoppers?", "for two stacks
+of rails?" works out the amounts, and what they are from scratch, down to logs and ingots; "how many iron ingots do
+I need for 10 pistons?" only that one. "What can I craft with copper?" lists what a thing is good for, "what
+enchantments can I put on a bow?", "what's the max level of sharpness?" and "does mending go with infinity?" are
+read from the game, too. What isn't crafted he says as it is: smelted, cut, pressed by a mod's machine, or only
+to be found. Item names are understood in English and German, also by a part of them ("comparator").
+
+The game's sums need no look into it (`mc_sums.rs`): "nether coordinates for 800 and minus 1200" and back, "how many
+stacks is 1000?", "how many chests do I need for 5000 blocks?", "what's the best Y level for diamonds?", "how do I brew
+a potion of strength?". While Minecraft runs you can leave its name out. Nothing is downloaded, the running game is
+not touched, and the book is forgotten ten minutes after the last question.
 
 The microphone wakes the listener as each block of sound arrives. He still checks every
 32 ms frame for speech. He loads the three stages of his voice one at a time. What he says

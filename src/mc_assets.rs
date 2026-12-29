@@ -315,7 +315,7 @@ pub struct Anim {
     pub frames: Vec<(u32, u32)>,
 }
 
-fn decode(bytes: &[u8]) -> Option<Image> {
+pub(crate) fn decode(bytes: &[u8]) -> Option<Image> {
     let img = image::load_from_memory_with_format(bytes, image::ImageFormat::Png).ok()?.into_rgba8();
     Some(Image { w: img.width(), h: img.height(), rgba: img.into_raw() })
 }

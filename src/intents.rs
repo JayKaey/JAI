@@ -3112,7 +3112,7 @@ fn earth_panel_args(text: &str, s: &str, up: PanelsUp) -> Option<Value> {
         re(concat!(
             r"^(?:(?:show|show\s+me|display|turn\s+on|put\s+up|bring\s+up|pull\s+up|give\s+me|zeig|zeig\s+mir|zeige|zeige\s+mir)\s+(?:me\s+|mir\s+)?(?:the\s+|das\s+|den\s+)?)?(?:live\s+|current\s+|latest\s+|aktuelle\s+|aktuelles\s+)?",
             r"(?:weather\s+radar|rain\s+radar|precipitation\s+radar|precipitation\s+map|rain\s+map|regenradar|wetterradar|niederschlagsradar)(\s+(?:loop|animation))?(?:\s+(?:on\s+the\s+(?:globe|earth|map)|right\s+now|now|jetzt))?$",
-            r"|^where\s+is\s+it\s+raining(?:\s+right)?(?:\s+now)?$|^wo\s+regnet\s+es(?:\s+jetzt)?$",
+            r"|^where(?:s|\s+is)\s+it\s+raining(?:\s+right)?(?:\s+now)?$|^wo\s+regnet\s+es(?:\s+jetzt)?$",
         ))
     });
     if let Some(c) = RAIN.captures(s) {
@@ -3589,9 +3589,9 @@ fn app_switch(s: &str) -> Option<Intent> {
 
 /// A courtesy has one answer, and it takes no model: "thank you" once earned the last explanation
 /// over again, a bare "JAI" a goodnight. (Raw words: `normalize` strips both as fillers.)
-fn courtesy(text: &str) -> Option<&'static str> {
+pub(crate) fn courtesy(text: &str) -> Option<&'static str> {
     static THANKS: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^(?:(?:ok|okay|great|perfect|nice|good|cool|awesome|brilliant|lovely|super|prima|klasse|toll|gut)\s+)?(?:thanks|thank\s+you|cheers|many\s+thanks|danke|danke\s+dir|danke\s+schön|danke\s+schoen|vielen\s+dank)(?:\s+(?:very\s+much|so\s+much|a\s+lot|a\s+million))?(?:\s+(?:jai|sir))?(?:\s+that\s+was\s+(?:perfect|great|good|helpful|nice))?$")
+        re(r"^(?:(?:ok|okay|great|perfect|nice|good|cool|awesome|brilliant|lovely|super|prima|klasse|toll|gut|that(?:\s?s|\s+was)\s+(?:perfect|great|good|helpful|nice)|das\s+war\s+(?:perfekt|super|toll|gut|klasse))\s+)?(?:thanks|thank\s+you|cheers|many\s+thanks|danke|danke\s+dir|danke\s+schön|danke\s+schoen|vielen\s+dank)(?:\s+(?:very\s+much|so\s+much|a\s+lot|a\s+million))?(?:\s+(?:jai|sir))?(?:\s+(?:that\s+was\s+(?:perfect|great|good|helpful|nice)|das\s+war\s+(?:perfekt|super|toll|gut|klasse)))?$")
     });
     const REPLIES: [&str; 3] = ["You're welcome, Sir.", "My pleasure, Sir.", "Any time, Sir."];
     static SAID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -3601,6 +3601,14 @@ fn courtesy(text: &str) -> Option<&'static str> {
     let words = raw_words(text);
     if matches!(words.as_str(), "jai" | "hey jai" | "hi jai" | "ok jai" | "okay jai") {
         return Some("Yes, Sir?");
+    }
+    match words.strip_suffix(" jai").unwrap_or(&words) {
+        "hello" | "hi" | "hallo" | "hello there" | "hi there" => return Some("Hello, Sir."),
+        "good evening" | "guten abend" => return Some("Good evening, Sir."),
+        "good afternoon" | "guten tag" => return Some("Good afternoon, Sir."),
+        "good job" | "great job" | "nice job" | "well done" | "good work" | "great work" | "nice work" | "gut gemacht" | "gute arbeit" => return Some("Thank you, Sir."),
+        "bye" | "bye bye" | "goodbye" | "see you" | "see you later" | "see you soon" | "see you tomorrow" | "tschüss" | "ciao" | "bis später" | "bis morgen" | "bis dann" => return Some("Goodbye, Sir."),
+        _ => {}
     }
     THANKS.is_match(&words).then(|| REPLIES[SAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % REPLIES.len()])
 }
@@ -3958,7 +3966,7 @@ fn reading_asked(s: &str) -> &'static str {
 /// One reading of his machine: "show me my RAM usage", "how much RAM am I using", "what's my CPU
 /// at", "how hot is my GPU", "wie heiß ist die Grafikkarte". ("What is the CPU?" is a question.)
 static STATUS_READING: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:(?:show|tell|give|check)(?: me)?\s+(?:my\s+|the\s+|our\s+)(?:current\s+)?(?:cpu|gpu|ram|memory|vram|processor)(?:\s+(?:usage|load|temperature|temp|status|utili[sz]ation))?|(?:cpu|gpu|processor)\s+temp(?:erature)?|(?:whats|what is)\s+the\s+temperature\s+of\s+(?:my|the)\s+(?:cpu|gpu|processor|graphics card)|(?:whats|what is|how is|hows)\s+(?:my\s+(?:cpu|gpu|ram|memory|vram|processor)(?:\s+(?:usage|load|temperature|temp|at|doing))?|(?:the\s+)?(?:cpu|gpu|ram|memory|vram)\s+(?:usage|load|temperature|temp|at|doing))|how (?:much|many)\s+(?:ram|memory|vram)\s+(?:am i using|is (?:in use|used|free|left|being used)|do i have(?:\s+(?:left|free))?|have i got(?:\s+left)?)|how (?:hot|warm)\s+is\s+(?:my\s+|the\s+)?(?:gpu|cpu|processor|graphics card|pc|computer)(?:\s+right\s+now)?|(?:zeig|zeige)\s+(?:mir\s+)?(?:meine|die|meinen|den)\s+(?:cpu|gpu|ram)(?:[\s-]*(?:auslastung|last|temperatur|nutzung))?|wie (?:hoch|viel) ist (?:meine |die )?(?:cpu|gpu|ram)(?:[\s-]*(?:auslastung|last|temperatur))?|wie viel (?:ram|arbeitsspeicher) (?:nutze|brauche|verbrauche) ich|wie (?:heiß|heiss|warm) ist (?:meine |die |mein )?(?:gpu|cpu|grafikkarte|pc|rechner)|(?:whats|what s|what are|how are|hows|how s|show me|tell me|check)\s+(?:my\s+|the\s+)?(?:pc\s+|pcs\s+|computer\s+|system\s+)?(?:temperatures|temps|temperature)(?:\s+(?:now|right now|at))?|wie (?:sind|hoch sind) (?:meine |die )?temperaturen)$")
+    re(r"^(?:(?:show|tell|give|check)(?: me)?\s+(?:my\s+|the\s+|our\s+)(?:current\s+)?(?:cpu|gpu|ram|memory|vram|processor)(?:\s+(?:usage|load|temperature|temp|status|utili[sz]ation))?|(?:cpu|gpu|processor)\s+temp(?:erature)?|(?:whats|what is)\s+the\s+temperature\s+of\s+(?:my|the)\s+(?:cpu|gpu|processor|graphics card)|(?:whats|what is|how is|hows)\s+(?:my\s+(?:cpu|gpu|ram|memory|vram|processor)(?:\s+(?:usage|load|temperature|temp|at|doing))?|(?:the\s+)?(?:cpu|gpu|ram|memory|vram)\s+(?:usage|load|temperature|temp|at|doing))|how (?:much|many)\s+(?:ram|memory|vram)\s+(?:am i using|is (?:in use|used|free|left|being used)|do i have(?:\s+(?:left|free))?|have i got(?:\s+left)?)|how (?:hot|warm)\s+is\s+(?:my\s+|the\s+)?(?:gpu|cpu|processor|graphics card|pc|computer)(?:\s+right\s+now)?|(?:zeig|zeige)\s+(?:mir\s+)?(?:meine|die|meinen|den)\s+(?:cpu|gpu|ram)(?:[\s-]*(?:auslastung|last|temperatur|nutzung))?|wie (?:hoch|viel) ist (?:meine |die )?(?:cpu|gpu|ram)(?:[\s-]*(?:auslastung|last|temperatur))?|wie viel (?:ram|arbeitsspeicher) (?:nutze|brauche|verbrauche) ich|wie (?:heiß|heiss|warm) ist (?:meine |die |mein )?(?:gpu|cpu|grafikkarte|pc|rechner)|(?:whats|what s|what is|what are|how are|hows|how s|show me|tell me|check)\s+(?:my\s+|the\s+)?(?:pc\s+|pcs\s+|computer\s+|system\s+)?(?:temperatures|temps|temperature)(?:\s+(?:now|right now|at))?|wie (?:sind|hoch sind) (?:meine |die )?temperaturen)$")
 });
 static VOLUME_SET: LazyLock<Regex> = LazyLock::new(|| {
     // ("My PC's volume" arrives here as "my pcs volume".)
@@ -7921,6 +7929,8 @@ mod tests {
 
     #[test]
     fn undo_that_takes_back_the_last_change_of_his_own() {
+        // (With a game of chess up, "take that back" is the move.)
+        let _one = crate::kit::test_lock();
 
         for said in ["Undo that", "Undo", "Undo it", "Revert that", "Undo that change", "Undo the last change", "Put it back", "Put that back the way it was", "Take that back", "Never mind, undo that", "Mach das rückgängig", "Nimm das zurück", "Rückgängig"] {
             assert_eq!(tool(said), Some(("undo_last_action", json!({}))), "{said}");

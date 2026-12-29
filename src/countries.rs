@@ -114,7 +114,7 @@ pub fn answer(text: &str) -> Option<String> {
     static MONEY: LazyLock<Regex> = LazyLock::new(|| {
         re(concat!(
             r"^(?:(?:(?:what|which)(?:'s| is|s) )?(?:the )?(?:official |national |local )?currency (?:of|in|for|used in) (.+)|(?:what|which)(?: kind of)? (?:currency|money) (?:do (?:they|people|you|i) (?:use|have|need|pay with)|is (?:used|there)) in (.+)",
-            r"|(?:what|which)(?: kind of)? (?:currency|money) (?:does|do|has) (.+?)(?: (?:use|have|got|pay with))?|what(?:'s| is) (.+?)'s currency|(?:what|how) do (?:they|you|people) pay (?:with )?in (.+)",
+            r"|(?:what|which)(?: kind of)? (?:currency|money) (?:does|do|has) (.+?)(?: (?:use|have|got|pay with))?|what(?:'?s| is) (.+?)'?s currency|(?:what|how) do (?:they|you|people) pay (?:with )?in (.+)",
             r"|welche währung (?:hat|haben|nutzt|benutzt|verwendet|gilt in|gibt es in|braucht man in) (.+)|(?:(?:was|wie) (?:ist|heißt) )?die währung (?:von|in|der|des|vom) (.+)|währung (?:von|in|der) (.+)|(?:womit|mit was) (?:be)?zahlt man in (.+))$"
         ))
     });

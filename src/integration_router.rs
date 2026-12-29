@@ -519,7 +519,7 @@ fn his_day(text: &str) -> Option<Value> {
             asks(&format!(r"(?:do i have|have i got)(?: got)? (?:an? |any |my )?(?:[\w-]+ ){{0,2}}(?:{ENGAGEMENT})s?"), "a day"),
             asks(r"was (?:habe ich|steht|ist)<when> (?:an|los)", "a day"),
             // His next appointment.
-            asks(r"(?:when is|whens|whats|what is|what time is|when do i have) my next (?:meeting|appointment|event)|whats next (?:on|in) my (?:calendar|schedule|agenda)|(?:was|wann) ist (?:mein|meine|das|die|der) nächste[rs]? (?:termin|veranstaltung|ereignis|meeting)", "next"),
+            asks(r"(?:when is|whens|whats|what is|what time is|when do i have) my next (?:meeting|appointment|event)|(?:whats|what is) next (?:on|in) my (?:calendar|schedule|agenda)|(?:was|wann) ist (?:mein|meine|das|die|der) nächste[rs]? (?:termin|veranstaltung|ereignis|meeting)", "next"),
             asks(r"(?:do i have|have i got|are there|is there)(?: got)? (?:an? |any |some )?(?:\w+ )?meetings?(?: (?:set|planned|scheduled|booked))?|(?:show me |tell me |read me |list |list out |what are |whats |show )(?:all )?(?:of )?my meetings|(?:what|how many) meetings do i have", "plans"),
             // Whether he has time.
             asks(r"am i (?:still |completely )?(?:free|available)|do i have (?:any |some )?(?:free )?time|is my (?:schedule|calendar|day|afternoon|evening|morning) (?:free|open|clear|empty)", "free"),

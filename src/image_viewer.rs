@@ -1601,10 +1601,10 @@ static SUBJECT_FIRST: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:show|display|f
 /// "where was this taken?".
 static WHERE_TAKEN: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
-        r"^(?:(?:show|tell) (?:me )?)?where (?:(?:was|were|is|are) (?:this|that|the|these|those) {NOUN} (?:taken|taking|shot|made|from)|(?:this|that|the) {NOUN} (?:was|were) (?:taken|shot|made))$|^where did (?:i|you|we) (?:take|shoot) (?:this|that|the) {NOUN}$|^(?:zeig(?:e)? (?:mir )?)?wo (?:(?:wurde|wurden|ist|sind) (?:dieses|das|diese|dies) {NOUN_DE} (?:aufgenommen|gemacht|geschossen|entstanden)(?: worden)?|(?:dieses|das|diese) {NOUN_DE} (?:aufgenommen|gemacht|geschossen) (?:wurde|wurden))$|^wo (?:habe|hab) ich (?:dieses|das|diese) {NOUN_DE} (?:aufgenommen|gemacht|geschossen)$"
+        r"^(?:(?:show|tell) (?:me )?)?where(?: |s )(?:(?:(?:was|were|is|are) )?(?:this|that|the|these|those) {NOUN} (?:taken|taking|shot|made|from)|(?:this|that|the) {NOUN} (?:was|were) (?:taken|shot|made))$|^where did (?:i|you|we) (?:take|shoot) (?:this|that|the) {NOUN}$|^(?:zeig(?:e)? (?:mir )?)?wo (?:(?:wurde|wurden|ist|sind) (?:dieses|das|diese|dies) {NOUN_DE} (?:aufgenommen|gemacht|geschossen|entstanden)(?: worden)?|(?:dieses|das|diese) {NOUN_DE} (?:aufgenommen|gemacht|geschossen) (?:wurde|wurden))$|^wo (?:habe|hab) ich (?:dieses|das|diese) {NOUN_DE} (?:aufgenommen|gemacht|geschossen)$"
     ))
 });
-static WHERE_IT_WAS: LazyLock<Regex> = LazyLock::new(|| re(r"^where (?:was|is) (?:this|that|it) (?:taken|shot|from)$|^wo (?:wurde|ist) (?:das|es|dies) (?:aufgenommen|gemacht)$"));
+static WHERE_IT_WAS: LazyLock<Regex> = LazyLock::new(|| re(r"^where(?:s| was| is) (?:this|that|it) (?:taken|shot|from)$|^wo (?:wurde|ist) (?:das|es|dies) (?:aufgenommen|gemacht)$"));
 
 /// `show_image` arguments for one of Sir's sentences (`s` normalised, `raw` as said).
 fn phrase(raw: &str, s: &str) -> Option<Value> {

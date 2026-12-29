@@ -19,6 +19,7 @@ pub(super) fn subject(name: &str) -> &str {
         "person one" | "person eins" => "person 1",
         "person two" | "person zwei" => "person 2",
         "person three" | "person drei" => "person 3",
+        "iphone" => "phone",
         _ => vision::thing(name).unwrap_or(name),
     }
 }

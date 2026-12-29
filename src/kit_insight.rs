@@ -97,7 +97,7 @@ pub async fn recap(ctx: &ToolContext) -> Result<String, String> {
 // ---------------------------------------------------------------------- internet doctor ----
 
 static DOCTOR: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:why\s+is\s+(?:my\s+|the\s+)?(?:internet|connection|wi\s*fi|wlan|network)\s+(?:so\s+)?(?:slow|bad|lagging|laggy|unstable|down)|(?:my\s+|the\s+)?(?:internet|connection|wi\s*fi|wlan)\s+is\s+(?:so\s+)?(?:slow|bad|lagging|laggy|unstable)|internet\s+doctor|(?:check|test|diagnose)\s+(?:my\s+|the\s+)?(?:internet|connection)\s+(?:properly|thoroughly|step\s+by\s+step)|what\s+is\s+wrong\s+with\s+(?:my\s+|the\s+)?(?:internet|connection|wi\s*fi|wlan)|warum\s+ist\s+(?:mein\s+|das\s+)?(?:internet|wlan)\s+(?:so\s+)?(?:langsam|schlecht)|(?:mein\s+|das\s+)?(?:internet|wlan)\s+ist\s+(?:so\s+)?(?:langsam|schlecht))$")
+    re(r"^(?:why\s+is\s+(?:my\s+|the\s+)?(?:internet|connection|wi\s*fi|wlan|network)\s+(?:so\s+)?(?:slow|bad|lagging|laggy|unstable|down)|(?:my\s+|the\s+)?(?:internet|connection|wi\s*fi|wlan)\s+is\s+(?:so\s+)?(?:slow|bad|lagging|laggy|unstable)|internet\s+doctor|(?:check|test|diagnose)\s+(?:my\s+|the\s+)?(?:internet|connection)\s+(?:properly|thoroughly|step\s+by\s+step)|what(?:s|\s+is)\s+wrong\s+with\s+(?:my\s+|the\s+)?(?:internet|connection|wi\s*fi|wlan)|warum\s+ist\s+(?:mein\s+|das\s+)?(?:internet|wlan)\s+(?:so\s+)?(?:langsam|schlecht)|(?:mein\s+|das\s+)?(?:internet|wlan)\s+ist\s+(?:so\s+)?(?:langsam|schlecht))$")
 });
 
 pub fn doctor_command(s: &str) -> Option<Value> {
