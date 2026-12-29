@@ -789,6 +789,17 @@ pub fn mixer_command(text: &str) -> Option<Value> {
             return Some(json!({ "action": "mute_others", "app": names }));
         }
     }
+    // ("Make everything a bit quieter except the music": all the rest was muted.)
+    static REST: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:make|turn) (?:everything|everyone|all|all apps|the rest)(?: a (?:bit|little))? (?P<way>quieter|softer|lower|down|louder|up)(?: a (?:bit|little))? (?:except|but|except for|other than|apart from|besides) (?:the |my )?(?P<keep>[a-z][a-z0-9 ]{1,40}?)$|^mache? alles(?: etwas| ein bisschen| ein wenig)? (?P<way2>leiser|lauter) (?:außer|ausser|bis auf) (?P<keep2>[a-z][a-z0-9 ]{1,40}?)$")
+    });
+    if let Some(c) = REST.captures(&s) {
+        let names = crate::close_apps::apart(c.name("keep").or(c.name("keep2"))?.as_str().trim()).join(" and ");
+        let louder = matches!(c.name("way").or(c.name("way2"))?.as_str(), "louder" | "up" | "lauter");
+        if app_list(&names).is_some() {
+            return Some(json!({ "action": "change_others", "app": names, "delta": if louder { 15 } else { -15 } }));
+        }
+    }
     // Per-application: "<app> to N %" pairs, or "mute / unmute <app>".
     static PAIR: LazyLock<Regex> = LazyLock::new(|| re(r"([a-z][a-z0-9 ]{1,24}?)\s+(?:to|auf|at)\s+(\d{1,3})\s*(?:%|percent|prozent)"));
     let apps: Vec<Value> = PAIR
@@ -1405,6 +1416,10 @@ fn assistant_command(s: &str, original: &str) -> Option<Intent> {
             crate::reminders::Rang::Reminder(text) => tool("reminders", json!({ "action": "set", "text": text, "in_minutes": secs as f64 / 60.0 })),
             crate::reminders::Rang::Timer(name) => tool("create_or_update_widget", timer_command(&format!("set a {name} timer for {secs} seconds").replace("  ", " "))?),
         };
+    }
+    // ("Remind me tomorrow after school to buy bread": when the last lesson is over, not at nine.)
+    if let Some(args) = crate::kit_school::round_school(s, original) {
+        return tool("school_day", args);
     }
     // ("Remind me every first Monday of the month to pay the rent.")
     if let Some((each, due, what)) = crate::reminders::parse_nth(original, chrono::Local::now()) {
@@ -3657,7 +3672,7 @@ pub(crate) fn courtesy(text: &str) -> Option<&'static str> {
 /// "Is my mic muted?", "am I muted?", "are you listening?": the lock's state, as it stands.
 fn microphone_asked(text: &str) -> Option<String> {
     static ASKED: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^(?:jai\s+)?(?:is\s+(?:my|the|your)\s+(?:mic|microphone)\s+(?:muted|on|off|working)|am\s+i\s+muted|are\s+you\s+listening(?:\s+to\s+me)?(?:\s+right\s+now)?|can\s+you\s+hear\s+me|ist\s+(?:mein|das|dein)\s+(?:mikro|mikrofon)\s+(?:stumm|an|aus)|bin\s+ich\s+stumm|(?:hörst|hoerst)\s+du\s+(?:mir\s+)?zu|kannst\s+du\s+mich\s+(?:hören|hoeren))$")
+        re(r"^(?:jai\s+)?(?:is\s+(?:my|the|your)\s+(?:mic|microphone)\s+(?:muted|on|off|working)|am\s+i\s+muted|are\s+you\s+listening(?:\s+to\s+me)?(?:\s+right\s+now)?|(?:can|do)\s+you\s+(?:still\s+|even\s+)?hear\s+me(?:\s+(?:now|right\s+now|okay|alright|well|at\s+all))?|ist\s+(?:mein|das|dein)\s+(?:mikro|mikrofon)\s+(?:stumm|an|aus)|bin\s+ich\s+stumm|(?:hörst|hoerst)\s+du\s+(?:mir\s+)?zu|kannst\s+du\s+mich\s+(?:hören|hoeren))$")
     });
     // "Why did you stop listening?": his state, never his record of actions (2026-11-07 it was
     // "I have not changed anything in this session").
@@ -6859,6 +6874,17 @@ pub fn live_info_query(text: &str) -> Option<String> {
     if let Some(band) = asked(&CONCERT) {
         return Some(format!("{band} tour dates"));
     }
+    // ("When does Bayern play next?", "did Dortmund win yesterday?": only the web knows.)
+    static SPORT: LazyLock<Regex> = LazyLock::new(|| re(concat!(
+        r"^(?:(?:look up|find out|check|google) )?(?:when|where|who|against whom|what time) (?:the )?(.+?) (?:plays|is playing)(?: next| again| against| today| tomorrow| tonight| this week(?:end)?| on \w+day)+$|",
+        r"^(?:when|where|who|against whom|what time) (?:does|do) (?:the )?(.+?) play(?: next| again| against| today| tomorrow| tonight| this week(?:end)?| on \w+day)+$|^(?:when|where) is the next (.+?) (?:game|match|race)$|",
+        r"^did (?:the )?(.+?) (?:win|lose)(?: yesterday| today| last night| the (?:game|match|race)| (?:on |last )?\w+day)*$|^wann spielt (.+?)(?: wieder| als nächstes| das nächste mal| heute| morgen)*$|^hat (.+?) (?:gestern |heute |am \w+tag )?(?:gewonnen|verloren)$"
+    )));
+    if asked(&SPORT).is_some_and(|who| !HIS_OWN.is_match(&who) && !who.split(' ').any(|word| word == "chess" || word == "schach")) {
+        // ("Look up when Bayern plays next" found the state of Bavaria: put as the question it is.)
+        static ASIDE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:please|can you|could you)\s+)?(?:look up|find out|check|google)\s+(when|where|who|against whom|what time)\s+(.+?)\s+(?:plays|is playing)\b"));
+        return Some(ASIDE.replace(text.trim().trim_end_matches(['?', '.', '!']).trim(), "$1 does $2 play").to_string());
+    }
     // (His own messages are no news of the world.)
     static HIS_NEWS: LazyLock<Regex> = LazyLock::new(|| re(concat!(
         r"\b(?:unread|(?:un)?gelesene\w*) (?:\w+ )?(?:news|nachrichten|neuigkeiten)\b|\bmeine[nr]? (?:(?:neue\w*|letzte\w*) )*nachrichten\b|",
@@ -7646,6 +7672,15 @@ mod tests {
         assert!(live_info_query("Tell me a joke").is_none());
         assert!(live_info_query("Weather").is_none(), "too vague on its own");
         assert!(live_info_query("What's the temperature in Berlin?").is_some());
+        assert_eq!(live_info_query("Look up when Bayern plays next").as_deref(), Some("when does Bayern play next"));
+        for said in ["When does Bayern play next?", "Did Dortmund win yesterday?", "When is the next Formula 1 race?", "Wann spielt Bayern wieder?"] {
+            assert_eq!(live_info_query(said).as_deref(), Some(said.trim_end_matches('?')), "{said}");
+        }
+        for said in ["When do we play next?", "Did I win?", "When is the next chess game?", "Did you lose?"] {
+            assert_eq!(live_info_query(said), None, "{said}");
+        }
+        assert_eq!((crate::kit_notes::rule_command("look up when bayern plays next"), crate::kit_notes::tied("Look up when Bayern plays next")), (None, None), "a search, no rule");
+        assert!(crate::brain::fast_as_said("Which microphone are you using?").is_some(), "his own answer, no guess of the model's");
         // (His own messages are no news of the world.)
         assert_eq!(live_info_query("When does Some Band play near me?").as_deref(), Some("some band tour dates"));
         assert!(live_info_query("What are the newest patch notes of Roblox?").is_some());
@@ -10069,7 +10104,7 @@ mod tests {
 
     #[test]
     fn whether_he_is_listening_is_answered_from_the_lock() {
-        for text in ["Is my mic muted?", "Is the microphone on?", "Am I muted?", "Are you listening?", "JAI, are you listening to me?", "Can you hear me?", "Ist mein Mikro stumm?", "Hörst du mir zu?"] {
+        for text in ["Is my mic muted?", "Is the microphone on?", "Am I muted?", "Are you listening?", "JAI, are you listening to me?", "Can you hear me?", "Can you still hear me?", "Do you hear me okay?", "Ist mein Mikro stumm?", "Hörst du mir zu?"] {
             assert!(matches!(parse(text), Some(Intent::Answer(ref line)) if line.starts_with("I'")), "{text}");
         }
     }

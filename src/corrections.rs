@@ -182,21 +182,7 @@ fn meant(last: &Last, text: &str) -> Option<Meant> {
     }
     if let Some(c) = WRONG.captures(said) {
         let what = c.name("what").map_or(String::new(), |what| what.as_str().to_lowercase());
-        let asked = || {
-            let (sentence, args) = last.base()?;
-            let words = words_of(&sentence);
-            let places = given(&words, &args);
-            let called = |part: &str| places.iter().find(|(key, _)| key.contains(part));
-            // (What he calls it; of a song and its band the song, of a program and its monitor the program.)
-            let named = match what.as_str() {
-                "artist" | "band" => called("artist"),
-                "monitor" | "screen" | "bildschirm" => called("monitor"),
-                _ => called("song").or(called("app")),
-            };
-            let (from, to) = named.or(places.first())?.1;
-            let blank = format!("{}{{}}{}", &sentence[..words[from].0], &sentence[words[to - 1].1..]);
-            Some(Meant::Ask(json!({ "question": "Which one, Sir?", "orders": [blank], "tool": last.tool }), last.back()))
-        };
+        let asked = || Some(Meant::Ask(left_open(last, &what)?, last.back()));
         // (With no order before it, or one for music, it is the song that plays.)
         let of_music = last.tool.is_empty() || last.tool == "control_music" || !matches!(what.as_str(), "" | "one");
         return asked().or((!of_music).then_some(Meant::Say("Which one do you mean, Sir?")));
@@ -204,8 +190,13 @@ fn meant(last: &Last, text: &str) -> Option<Meant> {
 
     let (rest, wrong, instead_of) = crate::amends::righted(said);
     let (words, also) = also(said).filter(|_| !wrong).map_or((rest, false), |also| (also, true));
+    // ("Do it for the other one too": which that is, he has to say.)
+    if also && matches!(words.to_lowercase().as_str(), "the other" | "the other one" | "the others" | "den anderen" | "die andere" | "das andere") {
+        return left_open(last, "").map(|asked| Meant::Ask(asked, None));
+    }
     static MAKE_IT: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:make|set|change|switch|turn|put|mach|stelle?|ändere?|setze?)\s+(?:it|that|this|das|es)\s+(?:(?:to|into|at|on|auf|zu|in|ins)\s+)?(.+)$"));
-    let (words, made) = MAKE_IT.captures(&words).map_or((words.clone(), false), |c| (c[1].to_string(), true));
+    // ("Make this one fullscreen" is about that window, whatever the last order named.)
+    let (words, made) = MAKE_IT.captures(&words).filter(|c| !c[1].starts_with("one ")).map_or((words.clone(), false), |c| (c[1].to_string(), true));
     if !(wrong || also || made) || words.is_empty() {
         return None;
     }
@@ -227,11 +218,29 @@ fn meant(last: &Last, text: &str) -> Option<Meant> {
     Some(Meant::Order(found, if wrong { last.back() } else { None }))
 }
 
+/// The question which one he means, with his last order left open where it named one: "open {}". `what`: what he
+/// calls it.
+fn left_open(last: &Last, what: &str) -> Option<Value> {
+    let (sentence, args) = last.base()?;
+    let words = words_of(&sentence);
+    let places = given(&words, &args);
+    let called = |part: &str| places.iter().find(|(key, _)| key.contains(part));
+    // (Of a song and its band the song, of a program and its monitor the program.)
+    let named = match what {
+        "artist" | "band" => called("artist"),
+        "monitor" | "screen" | "bildschirm" => called("monitor"),
+        _ => called("song").or(called("app")),
+    };
+    let (from, to) = named.or(places.first())?.1;
+    let blank = format!("{}{{}}{}", &sentence[..words[from].0], &sentence[words[to - 1].1..]);
+    Some(json!({ "question": "Which one, Sir?", "orders": [blank], "tool": last.tool }))
+}
+
 /// "And Discord too", "Discord as well", "the same for Discord": what it goes on with.
 fn also(said: &str) -> Option<String> {
     static ALSO: LazyLock<[Regex; 3]> = LazyLock::new(|| {
         [
-            re(r"(?i)^(?:(?:and|now|then|und|jetzt|dann|auch|also)[,\s]+)*(?:do\s+|mach\s+)?(?:the\s+same|das\s+gleiche|dasselbe)\s+(?:for|with|to|on|in|für|mit|bei|auf)\s+(.+?)(?:[,\s]+(?:too|as\s+well|also|auch))?$"),
+            re(r"(?i)^(?:(?:and|now|then|und|jetzt|dann|auch|also)[,\s]+)*(?:do\s+|mach\s+)?(?:the\s+same|it|that|das(?:\s+gleiche)?|dasselbe)\s+(?:for|with|to|on|in|für|mit|bei|auf)\s+(.+?)(?:[,\s]+(?:too|as\s+well|also|auch))?$"),
             re(r"(?i)^(?:(?:and|also|plus|und|auch)[,\s]+)+(.+?)(?:[,\s]+(?:too|as\s+well|also|auch))?$"),
             re(r"(?i)^(.+?)[,\s]+(?:too|as\s+well|also|auch)$"),
         ]
@@ -502,6 +511,7 @@ mod tests {
             ("Search YouTube for cats", "no, dogs", "Search YouTube for dogs"),
             ("Set the brightness to 50", "no, eighty", "Set the brightness to 80"),
             ("Set the brightness to 50", "make it 80", "Set the brightness to 80"),
+            ("Put YouTube on my other screen", "make it Spotify", "Put Spotify on my other screen"),
             ("Set the brightness to 50 percent", "not fifty, eighty", "Set the brightness to 80 percent"),
             ("Set the brightness to 50", "brighter", "make the screen brighter"),
             ("Set the brightness to 50", "too bright", "make the screen darker"),

@@ -464,6 +464,11 @@ fn meant(all: &Path, args: &Value) -> Option<PathBuf> {
     })
 }
 
+/// The film of the clip saved last.
+pub(crate) fn last_clip() -> Option<PathBuf> {
+    newest_clip(&folder())
+}
+
 fn newest_clip(all: &Path) -> Option<PathBuf> {
     std::fs::read_dir(all).ok()?.flatten().filter_map(|entry| film_in(entry.path())).max_by_key(|file| file.metadata().and_then(|about| about.modified()).ok())
 }

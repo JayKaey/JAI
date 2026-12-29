@@ -796,7 +796,10 @@ pub fn in_english(s: &str, original: &str) -> Option<(String, bool)> {
 /// A wording with the capitals its names had in the sentence.
 pub(crate) fn as_said(wording: &str, original: &str) -> String {
     let names: Vec<&str> = original.split(|c: char| !c.is_alphanumeric()).skip(1).filter(|word| word.starts_with(char::is_uppercase)).collect();
-    let said = |word: &str| names.iter().find(|name| name.to_lowercase() == word).map_or(word.to_string(), |name| name.to_string());
+    // ("Answer Max that I'm late" would have sent "im late".)
+    let short: Vec<&str> = original.split_whitespace().map(|word| word.trim_matches(|c: char| !c.is_alphanumeric())).filter(|word| word.contains(['\'', '’'])).collect();
+    let whole = |word: &str| short.iter().find(|said| said.to_lowercase().replace(['\'', '’'], "") == word);
+    let said = |word: &str| names.iter().find(|name| name.to_lowercase() == word).or_else(|| whole(word)).map_or(word.to_string(), |name| name.to_string());
     wording.split(' ').map(said).collect::<Vec<_>>().join(" ")
 }
 

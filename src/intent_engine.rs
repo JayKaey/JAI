@@ -370,7 +370,9 @@ pub fn adds_to(question: &str, request: &str) -> Option<String> {
     // ("Was ist die Hauptstadt?", "in which year …?" and "am I …?" ask on their own.)
     let own = w.get(1).is_some_and(|next| {
         let next = next.as_str();
-        matches!(next, "which" | "what" | "whom" | "whose" | "i") || next.starts_with("welche") || w[0] == "was" && !matches!(next, "mit" | "ohne" | "für" | "aus" | "zum" | "zu" | "mir")
+        // ("Anything important today?")
+        let of_the_day = matches!(w[0].as_str(), "anything" | "something" | "was" | "irgendwas") && matches!(next, "important" | "new" | "interesting" | "going" | "planned" | "on" | "up" | "wichtiges" | "neues" | "los" | "geplant");
+        of_the_day || matches!(next, "which" | "what" | "whom" | "whose" | "i") || next.starts_with("welche") || w[0] == "was" && !matches!(next, "mit" | "ohne" | "für" | "aus" | "zum" | "zu" | "mir")
     });
     let small = (2..=6).contains(&w.len()) && ADDS.contains(&w[0].as_str()) && !own;
     let points_back = w.iter().any(|w| REFERENTIAL.contains(&w.as_str()) || matches!(w.as_str(), "else" | "again" | "more" | "shorter" | "longer" | "that" | "this" | "you" | "why" | "das" | "mehr" | "nochmal" | "du"));

@@ -513,6 +513,13 @@ impl Brief {
         // tool's values): only an order that is very near makes it one of his. Any other remark
         // or question needs an order that is near, or a tool that is likely and named.
         let to_him = words.iter().any(|w| ["you", "your", "youre", "yourself", "du", "dich", "dir", "dein", "deine"].contains(&w.as_str()));
+        // ("I'm so tired" muted the music, "I failed my test" looked for a note: how he is and what happened to him is
+        // talk, unless it says nearly what one of his orders does. What he can't do is a wish.)
+        let of_himself = words.first().is_some_and(|first| ["i", "im", "ive", "my", "we", "ich", "mein", "meine", "wir"].contains(&first.as_str()));
+        let trouble = words.iter().any(|w| ["cant", "cannot", "dont", "doesnt", "wont", "can't", "don't", "doesn't", "won't", "nicht", "kein", "keine"].contains(&w.as_str()));
+        if of_himself && !trouble && crate::intents::only_tells(text) {
+            return self.best >= 0.72;
+        }
         let near = self.best >= (if to_him { WORTH_LIKELY } else { WORTH });
         words.len() >= 3 && (near || (!to_him && self.named && self.likely >= WORTH_LIKELY))
     }
@@ -608,6 +615,13 @@ fn fit(text: &str, (tool, args): (String, Value), defs: &[Value]) -> Option<(Str
         tracing::info!("[EXAMPLES] {tool}: \"{written}\" is no {name}; {}", meant.as_ref().map_or("nothing says which was meant".to_string(), |m| format!("taken as \"{m}\"")));
         fitted.insert(name.clone(), Value::String(meant?));
     }
+    // (A timer without its length ran one minute: it is as long as he said.)
+    if tool == "create_or_update_widget" && fitted.get("mode").is_some_and(|mode| mode == "countdown") && !fitted.contains_key("duration_secs") {
+        let said = crate::ear::words(text);
+        if let Some((span, _)) = crate::listening_lock::span_in(&said.iter().map(String::as_str).collect::<Vec<_>>()) {
+            fitted.insert("duration_secs".into(), json!(span.as_secs_f64()));
+        }
+    }
     // (Every argument it wrote was one the tool has not: what it meant is not known.)
     if fitted.is_empty() && !given.is_empty() {
         tracing::info!("[EXAMPLES] {tool} has none of the arguments written for it ({args}): no call");
@@ -644,6 +658,13 @@ pub(crate) fn leans(text: &str) -> bool {
     // ("What time is it", "is it going to rain", "I like it when …": that is nothing named before.)
     let empty = |before: &str| matches!(before, "is" | "was" | "will" | "does" | "did" | "has" | "can" | "could" | "would" | "should" | "when" | "if" | "how" | "that" | "ist" | "wird" | "wie" | "ob" | "wenn");
     words.iter().any(|w| matches!(w.as_str(), "them" | "him" | "her" | "ihn" | "ihm" | "ihnen" | "again" | "nochmal")) || words.windows(2).any(|w| matches!(w[1].as_str(), "it" | "es") && !empty(&w[0]))
+}
+
+/// Whether an order he knows is near enough to a sentence for its call to be kept for good: of
+/// thirteen calls learnt from afar, nine were wrong, and a wrong one is made again every time.
+pub fn sure(text: &str) -> bool {
+    const NEAR: f32 = 0.72;
+    brief(text, &[]).best >= NEAR
 }
 
 /// The model worked out what Sir meant and it was carried out: from now on that sentence is
@@ -904,7 +925,7 @@ mod tests {
         let talk = [
             "what do you think of pineapple on pizza?", "you are talking nonsense", "how old is the universe", "which is the better film, Iron Man or Iron Man 3?", "whats up?", "explain briefly how a transistor works",
             "was ist die Hauptstadt von Kanada?", "I am so tired today", "that was a great game yesterday", "do you ever get bored", "thanks, that helped", "why is the sky blue", "you sound different today", "tell me about the Romans",
-            "how are you today?", "how are you doing today", "wie geht es dir heute?", "I had a long day today",
+            "how are you today?", "how are you doing today", "wie geht es dir heute?", "I had a long day today", "I'm stressed about my test", "I failed my test", "I'm so tired",
         ];
         for said in talk {
             let (worth, why) = routed(said);

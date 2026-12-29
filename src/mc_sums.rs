@@ -43,6 +43,81 @@ const POTIONS: &[(&[&str], &str)] = &[
     (&["infestation"], "Nether wart, then stone"),
 ];
 
+/// What a player asks again and again: how to do what, with what. The first names belong to no other game, so
+/// they need no "in Minecraft"; the second do.
+const KNOW: &[(&str, &[&str], &[&str], &str)] = &[
+    ("beat", &["ender dragon", "enderdragon", "enderdrache", "enderdrachen"], &["dragon", "drachen"], "Shoot the crystals on the towers first, Sir: they heal the dragon. Then hit it whenever it lands on the portal in the middle. Slow falling potions and a water bucket save you from falls."),
+    ("beat", &["wither"], &[], "Fight it deep underground in a narrow tunnel, Sir, so it can't fly off. Below half its health arrows no longer hurt it: take a sword with Smite, and milk against the withering."),
+    ("beat", &["elder guardian", "elder guardians", "großen wächter"], &["guardian", "guardians", "wächter"], "Drink water breathing and go in close with a good sword, Sir. Three of them guard every monument, and milk ends their mining fatigue for a while."),
+    ("beat", &[], &["warden"], "Better not at all, Sir. Sneak, throw something to send it the wrong way, and leave: all it drops is a sculk catalyst."),
+    ("beat", &["endermen", "enderman"], &[], "Stand under a roof two blocks high, Sir: they are too tall to follow. Water hurts them, arrows never hit."),
+    ("beat", &[], &["blaze", "blazes", "lohe", "lohen"], "Drink fire resistance, Sir: then their fireballs do nothing. Snowballs hurt them, too."),
+    ("beat", &[], &["creeper", "creepers"], "Hit it and step back before it swells, Sir. A raised shield takes the whole blast, and creepers keep away from cats."),
+    ("beat", &[], &["ghast", "ghasts"], "Hit its fireball back at it, Sir, or take a bow: two arrows are enough."),
+    ("find", &["end portal", "endportal"], &["stronghold", "strongholds", "end"], "Throw eyes of ender, Sir, and follow them: where they sink into the ground, the stronghold is below you. Keep twelve for the portal."),
+    ("find", &["nether fortress", "nether fortresses", "netherfestung"], &["fortress", "fortresses", "festung"], "Walk the Nether in one direction for a few hundred blocks, Sir, and look for long bridges of dark brick, often across the lava."),
+    ("find", &["bastion remnant", "bastion remnants"], &["bastion", "bastions"], "In every part of the Nether but the basalt deltas, Sir. Wear something golden, so the piglins leave you alone; the brutes won't."),
+    ("find", &["ancient city", "ancient cities", "antike stadt"], &[], "Under high mountains, Sir, in the deep dark around Y minus 51. Sneak there, or the warden comes."),
+    ("find", &["trial chamber", "trial chambers"], &[], "Between Y minus 40 and minus 20, Sir, almost anywhere. A cartographer sells a map to one."),
+    ("find", &["woodland mansion", "woodland mansions", "waldanwesen"], &["mansion", "mansions"], "In dark forests, Sir, often thousands of blocks away. A cartographer sells a map to one."),
+    ("find", &["ocean monument", "ocean monuments", "ozeanmonument"], &["monument"], "In deep oceans, Sir. A cartographer sells a map to one."),
+    ("find", &["elytra", "elytras"], &[], "In the ships beside the End cities, Sir. After the dragon, go through the small gateway and search the outer islands."),
+    ("find", &["shulker shell", "shulker shells", "shulkers"], &[], "From the shulkers in the End cities, Sir, on the outer islands of the End."),
+    ("find", &["nether wart", "nether warts", "netherwarzen"], &[], "By the stairs in nether fortresses, Sir. One piece is enough: it grows on soul sand."),
+    ("find", &["blaze rod", "blaze rods", "lohenruten"], &["blaze", "blazes", "lohen"], "From blazes, Sir, at the spawners in a nether fortress."),
+    ("find", &["ender pearl", "ender pearls", "enderperlen"], &[], "From endermen, Sir: most of them are in the warped forest of the Nether. Piglins trade them for gold, too."),
+    ("find", &["wither skull", "wither skulls", "wither skeleton skull", "wither skeleton skulls"], &[], "From wither skeletons in nether fortresses, Sir. Few of them drop one, so take a sword with Looting."),
+    ("find", &["heart of the sea", "herz des meeres"], &[], "In buried treasure, Sir. The maps to it lie in shipwrecks and ocean ruins."),
+    ("find", &["totem of undying", "totem der unsterblichkeit"], &["totem"], "From evokers, Sir, in woodland mansions and in raids."),
+    ("find", &["netherite upgrade", "netherite template", "netherite upgrade template"], &["smithing template"], "In bastions, Sir, surely in the treasure room. Seven diamonds and a block of netherrack make a second one of it."),
+    ("find", &[], &["slime", "slimes", "slimeballs", "slimeball", "schleim"], "In swamps at night, Sir, most of all at full moon, and in some chunks below Y 40."),
+    ("find", &[], &["trident", "dreizack"], "From drowned who carry one, Sir. Looting raises the chance."),
+    ("find", &[], &["mending"], "From a librarian, Sir: put a lectern beside a villager without work, and break and place it again until the book is on offer."),
+    ("find", &[], &["sponge", "sponges", "schwämme"], "From elder guardians, Sir, and in some rooms of ocean monuments."),
+    ("find", &[], &["nether"], "Build a frame of obsidian four wide and five high, Sir, and light it with flint and steel. The corners may stay empty."),
+    ("make", &["nether portal", "netherportal"], &["portal"], "A frame of obsidian four wide and five high, Sir, lit with flint and steel. The corners may stay empty."),
+    ("light", &["nether portal", "netherportal"], &["portal"], "With flint and steel, Sir, or a fire charge."),
+    ("light", &[], &["beacon"], "On a pyramid of iron, gold, emerald, diamond or netherite blocks, Sir: nine for the smallest, 164 for the largest, with open sky above. Then give it an ingot or a gem."),
+    ("tame", &[], &["wolf", "wolves", "dog", "dogs", "hund", "wölfe"], "With bones, Sir. Keep giving them until you see hearts."),
+    ("tame", &[], &["cat", "cats", "katze", "katzen"], "With raw cod or salmon, Sir. Stand still and let it come to you."),
+    ("tame", &[], &["parrot", "parrots", "papagei"], "With seeds, Sir. Never with cookies: they kill it."),
+    ("tame", &[], &["horse", "horses", "donkey", "donkeys", "llama", "llamas", "pferd", "pferde"], "Mount it again and again until you see hearts, Sir."),
+    ("tame", &[], &["fox", "foxes", "fuchs"], "A fox can't be tamed, Sir. But feed two of them sweet berries: their cub trusts you."),
+    ("breed", &[], &["villager", "villagers", "dorfbewohner"], "They need a free bed and food, Sir: three loaves of bread each, or twelve carrots or potatoes."),
+    ("breed", &[], &["cow", "cows", "sheep", "goats", "mooshrooms", "kühe", "schafe", "ziegen"], "With wheat, Sir, one for each of the two."),
+    ("breed", &[], &["pig", "pigs", "schweine", "rabbits", "hasen"], "With carrots, Sir, one for each of the two."),
+    ("breed", &[], &["chicken", "chickens", "hühner"], "With seeds, Sir, one for each of the two."),
+    ("breed", &[], &["horse", "horses", "donkeys", "pferde"], "With golden apples or golden carrots, Sir, once both are tame."),
+    ("breed", &[], &["wolf", "wolves", "dogs", "wölfe", "hunde"], "With any meat, Sir, once both are tame and healthy."),
+    ("breed", &[], &["axolotls", "axolotl"], "With buckets of tropical fish, Sir, one for each of the two."),
+    ("breed", &[], &["bees", "bee", "bienen"], "With any flower, Sir, one for each of the two."),
+    ("breed", &[], &["turtles", "turtle", "schildkröten"], "With seagrass, Sir. They lay their eggs on the beach they come from."),
+    ("cure", &["zombie villager", "zombie villagers", "zombiedorfbewohner"], &[], "Throw a splash potion of weakness at it and feed it a golden apple, Sir. It takes a few minutes; keep it out of the sun."),
+];
+
+fn know_how(s: &str, ours: bool) -> Option<Value> {
+    static ASKED: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?:how (?:do|can|should|would) (?:i|you|we)(?: best| easily)?|how to|what do (?:i|you|we) need to|whats the (?:best|easiest) way to|where (?:do|can) (?:i|you|we)) (?P<do>beat|kill|defeat|fight|slay|survive|win against|find|get to|get|locate|reach|tame|breed|cure|heal|make|build|light|open|activate|power)",
+            r"|(?:wie|wo) (?P<tu>besiege|besiegt|töte|tötet|bekämpfe|finde|findet|bekomme|bekommt|kriege|zähme|zähmt|züchte|vermehre|heile|baue|baut|aktiviere) (?:ich|man)|(?P<is>where (?:is|are)|wo (?:ist|sind)))",
+            r" (?:an? |the |some |einen? |den |die |das )?(?P<what>[\p{L} ]+?)$",
+        ))
+    });
+    let c = ASKED.captures(s)?;
+    let way = match c.name("do").or(c.name("tu")).map_or("find", |m| m.as_str()) {
+        "beat" | "kill" | "defeat" | "fight" | "slay" | "survive" | "win against" | "besiege" | "besiegt" | "töte" | "tötet" | "bekämpfe" => "beat",
+        "tame" | "zähme" | "zähmt" => "tame",
+        "breed" | "züchte" | "vermehre" => "breed",
+        "cure" | "heal" | "heile" => "cure",
+        "make" | "build" | "baue" | "baut" => "make",
+        "light" | "open" | "activate" | "power" | "aktiviere" => "light",
+        _ => "find",
+    };
+    let what = &c["what"];
+    let at = KNOW.iter().position(|(how, alone, with, _)| *how == way && (alone.contains(&what) || ours && with.contains(&what)))?;
+    Some(json!({"action": "craft", "know": at}))
+}
+
 /// `ours`: the sentence names the game, or it runs.
 pub fn command(s: &str, ours: bool) -> Option<Value> {
     static NUMBERS: LazyLock<Regex> = LazyLock::new(|| re(r"(?:\b(?P<minus>minus) |(?P<dash>[-−]))?\b(?P<n>\d{1,8})\b"));
@@ -55,7 +130,7 @@ pub fn command(s: &str, ours: bool) -> Option<Value> {
     });
     static ORE: LazyLock<Regex> = LazyLock::new(|| {
         re(concat!(
-            r"^(?:where (?:do|can|should) (?:i|you|we) (?:find|mine|get|look for) (?P<a>.+)",
+            r"^(?:(?:where|how) (?:do|can|should) (?:i|you|we) (?:find|mine|get|look for) (?P<a>.+)",
             r"|(?:what(?:'?s| is) the best |what(?:'?s| is) the |at what |at which |what |which |best )(?:y[- ]?)?(?:level|height|layer|y)(?: is best| do i find| can i find| should i mine| is there| has)?(?: (?:for|to find|to mine|do|does|of|the most))* (?P<b>.+?)(?: spawn| spawns| at)?",
             r"|(?:auf welcher|in welcher) (?:höhe|ebene) (?:finde ich|gibt es|spawnen|spawnt|sind|ist) (?P<c>.+)|wo finde ich (?P<d>.+))$",
         ))
@@ -66,6 +141,9 @@ pub fn command(s: &str, ours: bool) -> Option<Value> {
             r"(?:potion of (?:the |instant )?(?P<a>.+)|(?P<b>.+?) potion|(?:wurf)?trank (?:der|des|von|mit) (?P<c>.+))$",
         ))
     });
+    if let Some(known) = know_how(s, ours) {
+        return Some(known);
+    }
     if ["nether", "overworld", "oberwelt"].iter().any(|word| s.contains(word)) {
         let at: Vec<i64> = NUMBERS.captures_iter(s).map(|c| if c.name("minus").or(c.name("dash")).is_some() { -1 } else { 1 } * c["n"].parse::<i64>().unwrap_or(0)).collect();
         let to = OF.captures(s).or_else(|| TO.captures_iter(s).last())?;
@@ -130,6 +208,9 @@ pub fn answer(args: &Value) -> Option<String> {
     if let Some(ore) = args["ore"].as_str() {
         return ORES.iter().find(|(names, _)| names[0] == ore).map(|(_, line)| line.to_string());
     }
+    if let Some(at) = args["know"].as_u64() {
+        return KNOW.get(at as usize).map(|(.., line)| line.to_string());
+    }
     let potion = args["potion"].as_str()?;
     POTIONS.iter().find(|(names, _)| names.contains(&potion)).map(|(_, how)| format!("{how}, Sir."))
 }
@@ -140,6 +221,32 @@ mod tests {
 
     fn told(said: &str) -> Option<String> {
         command(said, true).and_then(|args| answer(&args))
+    }
+
+    /// "How do I beat the Ender Dragon?" was answered by the language model: it was "a concept of destruction".
+    #[test]
+    fn what_a_player_asks_again_and_again_is_known() {
+        let alone = |said: &str| command(said, false).and_then(|args| answer(&args));
+        for (said, begins) in [
+            ("how do i beat the ender dragon", "Shoot the crystals"), ("wie besiege ich den enderdrachen", "Shoot the crystals"), ("where do i find an ancient city", "Under high mountains"),
+            ("how do i get an elytra", "In the ships"), ("how do i make a nether portal", "A frame of obsidian"), ("how do i find a nether fortress", "Walk the Nether"),
+            ("how can i cure a zombie villager", "Throw a splash potion"), ("whats the best way to kill the wither", "Fight it deep"),
+        ] {
+            assert!(alone(said).is_some_and(|line| line.starts_with(begins)), "{said}: {:?}", alone(said));
+        }
+        for (said, begins) in [
+            ("how do i tame a cat", "With raw cod"), ("how do i breed villagers", "They need a free bed"), ("how do i get to the end", "Throw eyes of ender"), ("how do i get to the nether", "Build a frame"),
+            ("how do i find diamonds", "Diamonds are"), ("how do i activate a beacon", "On a pyramid"), ("where is the stronghold", "Throw eyes"),
+        ] {
+            assert!(told(said).is_some_and(|line| line.starts_with(begins)), "{said}: {:?}", told(said));
+            assert_eq!(alone(said), None, "{said}: only of the game");
+        }
+        for said in ["how do i kill a process", "where is my phone", "how do i make a beacon", "how do i get to the station", "how do i open the door"] {
+            assert_eq!(know_how(said, true), None, "{said}");
+        }
+        for (_, alone, with, line) in KNOW {
+            assert!(!(alone.is_empty() && with.is_empty()) && line.contains("Sir") && line.ends_with('.') && line.len() < 220, "{line}");
+        }
     }
 
     #[test]

@@ -309,7 +309,8 @@ pub fn command(original: &str) -> Option<Value> {
         return Some(json!({"action": "elsewhere", "who": c.name("who").or(c.name("wen"))?.as_str().trim(), "place": place}));
     }
     static ANYBODY: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:any\w*|some\w*|every\w*|no|nobody|jemand|irgendwer|niemand|you|i|we|the|du|er|sie|wer)$"));
-    if RANG.captures(said).is_some_and(|c| !ANYBODY.is_match(&c["who"])) {
+    static MISSED: LazyLock<Regex> = LazyLock::new(|| order(r"who (?:called|rang|phoned)(?: me)?(?: today| yesterday| earlier| just now)?|who (?:has |just )?tried to (?:call|reach|ring|phone)(?: me)?(?: today)?|(?:do i have |are there |did i (?:get|miss|have) )?any (?:missed )?(?:phone )?calls(?: today)?|did i miss (?:a|any) (?:phone )?calls?|wer hat (?:mich )?(?:heute )?angerufen"));
+    if MISSED.is_match(said) || RANG.captures(said).is_some_and(|c| !ANYBODY.is_match(&c["who"])) {
         return Some(json!({"action": "calls"}));
     }
     if STATUS.is_match(said) {
@@ -1418,6 +1419,9 @@ mod tests {
         assert_eq!(command("Call Max on WhatsApp"), Some(json!({"action": "elsewhere", "who": "Max", "place": "WhatsApp"})));
         assert_eq!(command("Ruf Max über Discord an"), Some(json!({"action": "elsewhere", "who": "Max", "place": "Discord"})));
         assert_eq!(command("Did Max call?"), Some(json!({"action": "calls"})));
+        for said in ["Who tried to call me?", "Who called me today?", "Any missed calls?", "Wer hat mich angerufen?"] {
+            assert_eq!(command(said), Some(json!({"action": "calls"})), "{said}");
+        }
         assert_eq!(command("Hat Max angerufen?"), Some(json!({"action": "calls"})));
         for said in ["did anyone call me?", "did you call me?", "Hat jemand angerufen?", "Has the game called?"] {
             assert_ne!(command(said), Some(json!({"action": "calls"})), "{said}");

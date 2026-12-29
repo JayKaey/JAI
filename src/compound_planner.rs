@@ -706,7 +706,7 @@ fn resolved(parts: Vec<(String, bool)>, ctx: &ReflexContext) -> Option<Plan> {
             Resolved::Privacy(_) => return None,
             Resolved::Call(tool, _) if needs_confirmation(tool) => return None,
             // ("I hate this song, skip it": one song is skipped.)
-            Resolved::Call(tool, args) if matches!(tool, "control_music" | "open_jai_view") && plan.calls.last().is_some_and(|last| last.tool == tool && last.args == args) => {}
+            Resolved::Call(tool, args) if matches!(tool, "control_music" | "open_jai_view" | "respond_to_situation") && plan.calls.last().is_some_and(|last| last.tool == tool && last.args == args) => {}
             Resolved::Call(tool, args) => {
                 let panel = match (tool, args["view"].as_str()) {
                     ("open_jai_view", Some("earth")) => Some(&mut up.earth),

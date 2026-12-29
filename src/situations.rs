@@ -22,14 +22,14 @@ pub fn definition() -> Value {
 // A present decision, not a quoted phrase, a plan for later or an order for JAI to sleep.
 static BED: LazyLock<Regex> = LazyLock::new(|| {
     re(concat!(
-        r"^(?:(?:i think |i guess |looks like |i reckon |i suppose )?(?:(?:its |it is |tis |its about |its finally )?(?:time (?:for (?:me to )?|to )|bed ?time)|",
+        r"^(?:(?:good ?night|gute nacht) )?(?:(?:i think |i guess |looks like |i reckon |i suppose )?(?:(?:its |it is |tis |its about |its finally )?(?:time (?:for (?:me to )?|to )|bed ?time)|",
         r"i (?:really |probably )?(?:need to |have to |should |must |gotta |better |want to )|",
         r"(?:im|i am|ill be|i will be) (?:gonna |about to |ready to |ready for |off to |heading (?:off )?to |going (?:off )?to |trying to )|",
         r"lets |we should )(?:go to (?:bed|sleep)|fall asleep|hit the (?:hay|sack)|call it a night|turn in|bed|sleep)|",
         r"(?:its |it is )?(?:my )?bed ?time|(?:im|i am) (?:turning in|calling it a night)|",
         r"night night|good ?night|(?:es ist |wird |es wird )?(?:langsam )?zeit (?:ins bett zu gehen|schlafen zu gehen|zum schlafen|fürs bett)|",
         r"ich (?:gehe?|muss|will|sollte|werde) (?:jetzt |langsam |so langsam |dann )?(?:ins bett|schlafen)(?: gehen)?|ab ins bett|schlafenszeit|gute nacht)",
-        r"(?: now| tonight| for the night| dann| jetzt)?$"
+        r"(?: now| tonight| for the night| dann| jetzt)?(?: (?:so |and |und |also )?(?:good ?night|gute nacht))?$"
     ))
 });
 static BREAK: LazyLock<Regex> = LazyLock::new(|| {
@@ -544,6 +544,8 @@ mod tests {
             "I am going to bed now",
             "Time for me to hit the hay",
             "I think I'll be going to sleep",
+            "I'm going to sleep now, good night",
+            "Good night, I'm going to bed",
             "I should turn in",
             "It's bedtime",
             "Let's call it a night",

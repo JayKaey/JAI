@@ -34,9 +34,9 @@ pub struct ExamCoach {
     session: Arc<Mutex<Option<Session>>>,
 }
 
-fn is_stop(text: &str) -> bool {
+pub fn is_stop(text: &str) -> bool {
     let t = text.to_lowercase();
-    ["stop the quiz", "stop the exam", "end the quiz", "end the exam", "cancel the quiz", "quit the quiz", "i'm done", "that's enough", "stop quizzing", "beende das quiz", "hör auf"].iter().any(|p| t.contains(p))
+    ["stop the quiz", "stop the exam", "end the quiz", "end the exam", "cancel the quiz", "quit the quiz", "i'm done", "that's enough", "stop quizzing", "stop asking", "stop examining", "no more questions", "beende das quiz", "hör auf"].iter().any(|p| t.contains(p))
 }
 
 pub fn is_skip(text: &str) -> bool {
@@ -123,7 +123,12 @@ impl ExamCoach {
     async fn ask(&self, tools: &ToolContext, subject: &str, source: &str, asked: &[String]) -> Result<String, String> {
         let material = if source.is_empty() { format!("Topic: {subject}") } else { format!("Topic: {subject}\nSource material:\n{source}") };
         let previous = if asked.is_empty() { String::new() } else { format!("\nAlready asked (ask something different):\n- {}", asked.join("\n- ")) };
-        let instruction = "You are a strict but fair oral examiner for a German Gymnasium student. Ask exactly ONE clear exam question about the material that can be answered aloud in two or three sentences. Vary between facts, explanations and transfer questions. Reply with the question only, in English.";
+        static VOCABULARY: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"(?i)\b(?:vocab\w*|vokabel\w*|wortschatz)\b"));
+        let instruction = if VOCABULARY.is_match(subject) {
+            "You test someone's school vocabulary. Ask for the translation of exactly ONE common word, once into the other language, once back, for example: What is the French word for \"bread\"? or: What does \"maison\" mean? Take another word each time. Output only the question itself."
+        } else {
+            "You are a strict but fair oral examiner for a German Gymnasium student. Ask exactly ONE clear exam question about the material that can be answered aloud in two or three sentences. Vary between facts, explanations and transfer questions. Reply with the question only, in English."
+        };
         let reply = tools.pim.complete(instruction, &format!("{material}{previous}"), 120).await.ok_or("The language model is not available for the exam, Sir.")?;
         let q = reply.trim().trim_start_matches("Question:").trim().trim_matches('"').to_string();
         if q.is_empty() {
@@ -145,11 +150,11 @@ impl ExamCoach {
         let (score, feedback) = if is_skip(&answer) || answer.trim().is_empty() {
             (0, "Skipped.".to_string())
         } else {
-            let instruction = "You grade a student's spoken exam answer. Be fair; spoken answers are short. Reply exactly in this format:\nSCORE: <0-10>\nFEEDBACK: <one or two sentences: what was right, what was missing, the correct key point>";
+            let instruction = "You grade a spoken exam answer and speak to the person who gave it: say \"you\", never \"the student\". Be fair; spoken answers are short. Reply exactly in this format:\nSCORE: <0-10>\nFEEDBACK: <one or two sentences: what was right, what was missing, the correct key point>";
             let material = if s.source.is_empty() { String::new() } else { format!("\nSource material:\n{}", s.source.chars().take(6000).collect::<String>()) };
             let reply = tools
                 .pim
-                .complete(instruction, &format!("Topic: {}\nQuestion: {}\nStudent's answer: {answer}{material}", s.subject, s.current), 160)
+                .complete(instruction, &format!("Topic: {}\nQuestion: {}\nThe answer: {answer}{material}", s.subject, s.current), 160)
                 .await
                 .ok_or("The language model is not available to grade that, Sir.")?;
             let score = field(&reply, "SCORE").and_then(|v| parse_score(&v)).unwrap_or(5);

@@ -626,6 +626,9 @@ pub(crate) fn words_to_type(original: &str) -> Option<Value> {
     let please = c.name("please").filter(|please| quote.is_none() && c.name("enter").is_none() && !please.as_str().starts_with(',') && text.as_str().split_whitespace().count() > 3);
     let text = please.map_or(text.as_str(), |please| &original[text.start()..please.end()]).trim().trim_end_matches('.').trim_end();
     let text = if c.name("asked").is_some() { text.trim_end_matches('?') } else { text };
+    // ("Type hello everyone in the chat": where the pointer stands, not what is typed.)
+    static PLACE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\s+(?:in|into) (?:the|this|my) (?:chat|text ?box|text field|box|field|window)$|\s+(?:in|ins) (?:den|das|diesen|dieses) (?:chat|textfeld|feld|fenster)$"));
+    let text = PLACE.find(text).filter(|place| quote.is_none() && place.start() > 0).map_or(text, |place| &text[..place.start()]);
     let meant = c.name("colon").is_some() || quote.is_some() || !NAMED.is_match(text);
     (meant && !text.is_empty()).then(|| if c.name("enter").is_some() { json!({"action": "type", "text": text, "enter": true}) } else { json!({"action": "type", "text": text}) })
 }
@@ -805,6 +808,7 @@ mod tests {
         // "Type my address" is an order only once there is such a snippet.
         assert_eq!(snippet_command("type my address", "type my address"), None);
         crate::kit::put(SNIPPET, "address", &json!({"name": "address", "text": "12 Example Road"})).unwrap();
+        assert_eq!(words_to_type("Type hello everyone in the chat"), Some(json!({"action": "type", "text": "hello everyone"})));
         assert_eq!(snippet_command("type my address", "x"), Some(json!({"action": "type", "name": "address"})));
         assert_eq!(snippet_command("tippe meine address ein", "x"), Some(json!({"action": "type", "name": "address"})));
         assert_eq!(snippet_command("type hello world", "x"), None, "no snippet of that name");

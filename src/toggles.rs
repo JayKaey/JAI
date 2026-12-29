@@ -345,10 +345,21 @@ pub fn unknown(text: &str) -> Option<crate::intents::Intent> {
             (re(r"(?i)^(?:please )?(?:turn|make|set) (?:\w+|\w+'?s volume|\w+'?s voice) (?:up|louder|higher)(?: a (?:bit|little))? in (?:the )?(?:discord|call)[.!]?$"), "I can't set one person's volume in Discord, Sir. Shall I turn Discord up?"),
             (re(r"(?i)^(?:please )?(?:(?:start|stop|end) )?(?:shar(?:e|ing)|stream(?:ing)?)(?: my| the)?(?: screen| game)? (?:in|on|to) discord[.!]?$|^(?:please )?stop (?:sharing|streaming) my screen[.!]?$|^go live (?:in|on) discord[.!]?$"), "Discord lets only you start or end a share, Sir."),
             (re(r"(?i)^(?:tell me|let me know|notify me|say so) (?:when|once|if) (?:my friend )?(?:[\p{L}]{3,}|he) (?:comes|is|gets|goes) online[.!]?$"), "I can't see who is online, Sir."),
+            (re(r"(?i)^(?:please )?(?:don'?t|do not) (?:pick up|answer)(?: the phone| (?:any |my )?calls?| it)?(?: if (?:someone|anyone|somebody|anybody) (?:calls|rings))?[.!]?$|^geh nicht (?:ans telefon|ran)[.!]?$"), "Only a call from your own number gets through to me, Sir. The others I leave ringing."),
+            (re(r"(?i)^(?:please )?(?:invite \w+(?: (?:to|into) .+)?|join (?:my|a) friends?(?:'s)?(?: (?:game|party|call|server))?)[.!]?$"), "An invitation only goes from you, Sir: I can't send or take one."),
+            (re(r"(?i)^(?:what (?:game )?(?:are|is) (?:my friends?|\w+) playing|(?:which|who) of my friends (?:is|are) online|are (?:any of )?my friends online|is any(?:one|body) online)(?: right now| now)?\??$"), "Discord and Steam don't tell me that, Sir."),
+            (re(r"(?i)^(?:please )?let me sleep (?:in|longer|late)(?: tomorrow)?[.!]?$|^(?:ich will|ich möchte|lass mich) morgen ausschlafen[.!]?$"), "Shall I turn off your alarm for tomorrow, Sir?"),
+            (re(r"(?i)^(?:my|the) game (?:(?:has )?(?:just )?crashed|froze|is frozen)[.!]?$"), "Shall I start the last game again, Sir?"),
+            (re(r"(?i)^i (?:can'?t|cannot) find my phone[.!]?$|^i(?:'ve| have)? lost my phone[.!]?$|^ich finde mein handy nicht[.!]?$"), "Shall I ring your phone, Sir?"),
         ]
     });
     if let Some((_, line)) = DISCORDS.iter().find(|(asked, _)| asked.is_match(text.trim())) {
         return Some(crate::intents::Intent::Answer(line.to_string()));
+    }
+    // ("Discord is not responding": what helps, if he likes.)
+    static STUCK: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:my |the )?(?P<app>[\w.' -]{2,30}?) (?:is (?:frozen|stuck|hanging|not (?:responding|reacting))|(?:has )?(?:frozen|crashed|hung up|stopped (?:responding|working))|isn'?t (?:responding|reacting)|keeps (?:freezing|crashing)|hängt(?: sich auf)?|reagiert nicht(?: mehr)?|ist abgestürzt)[.!]?$"));
+    if let Some(app) = STUCK.captures(text.trim()).map(|c| c["app"].to_string()).filter(|app| crate::kit_notes::known_app(&app.to_lowercase())) {
+        return Some(crate::intents::Intent::Answer(format!("Shall I restart {app}, Sir?")));
     }
     static ONLY: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:please|hey|jai|jay|can you|could you)[, ]+)*(?:toggle|toggeln?) (?P<what>[\w' -]{2,40}?)(?:,? please)?[.!?]*$"));
     let what = ONLY.captures(text.trim()).filter(|_| choice(text).is_none())?["what"].to_lowercase();

@@ -395,7 +395,8 @@ impl WhatsApp {
             (None, Some(saved)) => Err(format!("You call them {reference}, Sir, but I find nobody saved as {saved} in your WhatsApp.")),
             (None, None) => {
                 // (The name he answers with is kept for them.)
-                let question = format!("I don't know who {reference} is on WhatsApp, Sir. What did you save them as?");
+                let who = if reference.contains(' ') { reference.to_string() } else { crate::kit_voice::capitalised(reference) };
+                let question = format!("I don't know who {who} is on WhatsApp, Sir. What did you save them as?");
                 if !cfg!(test) {
                     let _ = crate::missing::run(&json!({ "question": question, "orders": [format!("{reference} is saved as {{}}")], "tool": LINK_TOOL }));
                 }

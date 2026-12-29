@@ -38,8 +38,23 @@ static NOTE_DAY: LazyLock<Regex> = LazyLock::new(|| {
 static NOTE_SEARCH: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^what\s+did\s+i\s+(?:note|write\s+down|jot\s+down)\s+(?:about|on|for)\s+(.+)$|^(?:search|look\s+in|find\s+in)\s+(?:my\s+)?notes\s+(?:for\s+)?(.+)$|^was\s+habe\s+ich\s+(?:zu|über)\s+(.+?)\s+notiert$")
 });
+/// "What's the last note?", "read me my last note".
+static NOTE_LAST: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:whats|what\s+(?:is|was)|read|show|read\s+me|show\s+me|was\s+(?:ist|war)|lies(?:\s+mir)?|zeig(?:\s+mir)?)\s+)?(?:the\s+|my\s+|meine\s+|die\s+)?(?:last|latest|newest|letzte|neueste)\s+(?:note|notiz)(?:\s+vor)?$|^what\s+did\s+i\s+(?:just\s+|last\s+)?(?:note|write\s+down|jot\s+down)(?:\s+last)?$"));
 static NOTE_DELETE_LAST: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:delete|remove|scratch)\s+(?:the\s+|my\s+)?last\s+note$|^lösche?\s+die\s+letzte\s+notiz$"));
 static NOTE_CLEAR: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:delete|clear|remove)\s+all\s+(?:of\s+)?(?:my\s+)?notes$|^lösche?\s+alle\s+(?:meine\s+)?notizen$"));
+
+/// "Write that down for me", "schreib das auf": what was just said.
+static NOTE_THAT: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:(?:write|note|jot) (?:that|this|it) down|(?:make|take) (?:a )?note of (?:that|this|it)|(?:note|jot down|write down) (?:that|this)|(?:put|write|add|save) (?:that|this|it) (?:in|into|to) (?:my |the )?(?:notes|notebook)|schreib(?:e)?(?: mir| dir)? das(?: mal)? auf|notiere?(?: mir| dir)? das)(?: for me| für mich)?$")
+});
+
+/// What "that" is: his question with the answer to it, or his own remark.
+pub(crate) fn what_was_said(said: &str, answer: &str) -> String {
+    let asked = said.trim_end().ends_with('?') || crate::intents::only_asks(said);
+    let answer = answer.split("\nSpoken: ").next().unwrap_or_default().trim();
+    let line = if asked && !answer.is_empty() { format!("{} {answer}", said.trim()) } else { said.trim().to_string() };
+    crate::crash_guard::clip(&line, 600).to_string()
+}
 
 /// "Note: buy milk", "show my notes", "what did I note about the exam", "delete the last note".
 pub fn notebook_command(s: &str, original: &str) -> Option<Value> {
@@ -53,11 +68,17 @@ pub fn notebook_command(s: &str, original: &str) -> Option<Value> {
     if let Some(c) = NOTE_SEARCH.captures(s) {
         return Some(json!({"action": "show", "query": c.get(1).or(c.get(2)).or(c.get(3))?.as_str().trim()}));
     }
+    if NOTE_LAST.is_match(s) {
+        return Some(json!({"action": "show", "last": true}));
+    }
     if NOTE_DELETE_LAST.is_match(s) {
         return Some(json!({"action": "delete_last"}));
     }
     if NOTE_CLEAR.is_match(s) {
         return Some(json!({"action": "clear"}));
+    }
+    if NOTE_THAT.is_match(s) {
+        return Some(json!({"action": "add", "from_last_reply": true}));
     }
     // ("Note that my locker code is 4512", "make a note that …": what he is to remember for
     // good is the older order, his long-term memory.)
@@ -147,6 +168,19 @@ pub fn notes_text(query: Option<&str>, day: Option<&str>) -> (String, usize) {
     (notes.join("\n\n"), n)
 }
 
+/// The newest thing he was told to note: out of the notebook, or what "note that …" kept as a fact.
+pub fn last_note(ctx: &crate::tools::ToolContext) -> Result<String, String> {
+    let note = crate::kit::list(NOTE).pop().map(|(_, note, at)| (at, note["text"].as_str().unwrap_or("").to_string()));
+    let facts = ctx.memory.recall(None, None, 200).unwrap_or_default().into_iter().filter(|fact| !matches!(fact.category.as_str(), "persona" | "preference"));
+    let fact = facts.max_by(|a, b| a.updated_at.cmp(&b.updated_at)).and_then(|fact| {
+        let at = chrono::DateTime::parse_from_rfc3339(&fact.updated_at).ok()?.with_timezone(&chrono::Local);
+        Some((at.format("%Y-%m-%d %H:%M:%S%.3f").to_string(), crate::facts::to_him(&fact.value).unwrap_or(fact.value)))
+    });
+    let (at, text) = note.into_iter().chain(fact).max().ok_or("The notebook is empty, Sir.")?;
+    let text = capitalised(&text);
+    Ok(say(format!("{}\n{text}", at.get(..16).unwrap_or(&at)), &text))
+}
+
 pub fn notebook(args: &Value) -> Result<String, String> {
     match args["action"].as_str().unwrap_or("show") {
         "add" => {
@@ -175,6 +209,7 @@ pub fn notebook(args: &Value) -> Result<String, String> {
             crate::kit::close_text(NOTEBOOK);
             Ok(say(format!("{n} notes deleted."), if n == 0 { "The notebook was empty, Sir.".to_string() } else { format!("All {n} notes are gone, Sir.") }))
         }
+
         _ => {
             let (query, day) = (args["query"].as_str().filter(|q| !q.trim().is_empty()), args["day"].as_str());
             let (text, n) = notes_text(query, day);
@@ -1347,7 +1382,7 @@ pub(crate) fn tied(text: &str) -> Option<Value> {
     static FRONT: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)^(?:(?:(?:hey |ok |okay )?(?:jai|jay)|please|bitte)[\s,]+)*(?P<lead>{LEAD}) (?P<moment>[^,]+),\s*(?:then |dann )?(?P<order>.+)$")));
     static MAKES: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:rules?|protocols?|routines?|automations?|regeln?|protokolle?)\b"));
 
-    if text.len() > 240 || crate::intents::only_asks(text) || crate::later::a_setting(text) || crate::telephone::command(text).is_some() {
+    if text.len() > 240 || SEEKS.is_match(text) || crate::intents::only_asks(text) || crate::later::a_setting(text) || crate::telephone::command(text).is_some() {
         return None;
     }
     let s = crate::intents::normalize_phrase(text);
@@ -1400,6 +1435,9 @@ pub(crate) fn tied(text: &str) -> Option<Value> {
     });
     rule.or_else(|| rule_command(&s).filter(|rule| sure(rule, false) && (leads || !crate::later::ends_in_its_text(rule["then"].as_str().unwrap_or("")))))
 }
+
+/// "Look up when Bayern plays next": what stands behind these is looked for, and ties nothing.
+pub(crate) static SEEKS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:please )?(?:look up|find out|check|google|search(?: for)?|see|schau nach|finde heraus) (?:when|if|whether|wann|wenn|ob)\b"));
 
 /// No program and no PC is called that ("stop the music when it's over", "close Discord when you're done").
 static NO_PROGRAM: LazyLock<Regex> = LazyLock::new(|| {
@@ -1485,7 +1523,7 @@ pub fn parse_rule(s: &str) -> Option<(When, String)> {
 /// calendar", "list my rules", "delete rule 2", "delete the rule about Minecraft".
 pub fn rule_command(s: &str) -> Option<Value> {
     // ("Call me when my alarm goes off": the telephone's own setting, no sound to listen for.)
-    if crate::telephone::command(s).is_some() {
+    if SEEKS.is_match(s) || crate::telephone::command(s).is_some() {
         return None;
     }
     if RULE_LIST.is_match(s) {
@@ -1524,6 +1562,8 @@ pub fn rule_command(s: &str) -> Option<Value> {
         return None;
     }
     let (when, order) = parse_rule(s).filter(|(when, _)| !nothing_of_his(when))?;
+    // ("Look up when Bayern plays next" asks for the day.)
+
     // ("Tell me to sit up straight when I slouch".)
     let order = if POSTURE.is_match(&order) { "tell me".to_string() } else { order };
     // (Only what he can carry out is a rule: "when Discord closes I feel lonely" is talk.)
@@ -2004,9 +2044,17 @@ mod tests {
             assert_eq!(notebook_command(&plain(said), said), None, "{said}");
         }
         assert_eq!(notebook_command("show my notes", "x"), Some(json!({"action": "show"})));
+        for said in ["whats the last note", "what was my last note", "read me my last note", "show me the last note", "was ist meine letzte notiz", "what did i just write down"] {
+            assert_eq!(notebook_command(said, "x"), Some(json!({"action": "show", "last": true})), "{said}");
+        }
         assert_eq!(notebook_command("what did i note about the test", "x"), Some(json!({"action": "show", "query": "the test"})));
         assert_eq!(notebook_command("delete the last note", "x"), Some(json!({"action": "delete_last"})));
-        for said in ["note that down", "what is a note", "play a high note", "I noted nothing"] {
+        for said in ["Write that down for me", "note that down", "make a note of that", "Schreib das auf", "put that in my notes"] {
+            assert_eq!(notebook_command(&crate::intents::normalize_phrase(said), said), Some(json!({"action": "add", "from_last_reply": true})), "{said}");
+        }
+        assert_eq!(what_was_said("What is 15 percent of 80?", "12, Sir."), "What is 15 percent of 80? 12, Sir.");
+        assert_eq!(what_was_said("My locker is number 45", "Very well, Sir."), "My locker is number 45");
+        for said in ["what is a note", "play a high note", "I noted nothing"] {
             assert_eq!(notebook_command(&plain(said), said), None, "{said}");
         }
         // Kept, found by their words, and gone on his word.

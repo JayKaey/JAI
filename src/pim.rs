@@ -578,10 +578,10 @@ pub fn spoken_day(day: NaiveDate, today: NaiveDate) -> String {
     }
 }
 
-/// "Today", "tomorrow" or "on Saturday".
+/// "Today", "tomorrow", "yesterday" or "on Saturday".
 pub(crate) fn on_day(day: NaiveDate, today: NaiveDate) -> String {
     match spoken_day(day, today) {
-        soon if soon == "today" || soon == "tomorrow" => soon,
+        near if matches!(near.as_str(), "today" | "tomorrow" | "yesterday") => near,
         day => format!("on {day}"),
     }
 }

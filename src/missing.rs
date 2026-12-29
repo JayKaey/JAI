@@ -42,6 +42,7 @@ pub(crate) const OF_WHAT: &str = "Of what, Sir?";
 /// (what lacks something, what he asks, the orders the answer completes, their tool)
 static LACKS: LazyLock<Vec<(Regex, &str, &[&str], &str)>> = LazyLock::new(|| {
     vec![
+        (re(r"^close (?:everything|all(?: the)?(?: windows| programs| apps)?) (?:that )?i (?:dont|do not) (?:need|use)(?: anymore| any more| right now)?$"), "What may stay open, Sir?", &["close everything except {}"], "close_applications"),
         (
             re(&format!(r"^{SET}{A}(?:sleep\s?timer|einschlaftimer|schlaftimer)$")),
             "For how long, Sir?",
@@ -304,7 +305,7 @@ fn whole(asked: &Open, text: &str) -> Option<String> {
         Some(crate::brain::Fast::Other) => crate::system_power::request(order).is_some_and(|(_, ahead)| is("(power)") || asked.tool == crate::later::TOOL && ahead.is_some()),
         _ => false,
     };
-    let orders: Vec<String> = asked.orders.iter().flat_map(|order| [order.replace("{}", said).replace(" to to ", " to ").replace(" the the ", " the "), order.replace("{}", &bare)]).collect();
+    let orders: Vec<String> = asked.orders.iter().flat_map(|order| [order.replace("{}", said).replace(" to to ", " to ").replace(" the the ", " the ").replace(" at at ", " at ").replace(" um um ", " um "), order.replace("{}", &bare)]).collect();
     // (As it stands first, then put another way: "to forty".)
     let as_said = orders.iter().find(|order| meant(order, crate::brain::fast_as_said(order)));
     as_said.or_else(|| orders.iter().find(|order| meant(order, crate::brain::another_way(order).map(|(_, fast)| fast)))).cloned()
@@ -328,6 +329,7 @@ mod tests {
     fn what_an_order_lacks_is_asked_for_and_the_next_words_complete_it() {
         for (said, answer, want) in [
             ("Turn everything off", "The music.", "turn off The music"),
+            ("Close everything I don't need", "Discord", "close everything except Discord"),
             ("Remind me again in an hour", "Call Max.", "remind me in an hour to Call Max"),
             ("Mach alles aus", "the screens", "turn off the screens"),
             ("switch off everything", "PC", "turn off PC"),

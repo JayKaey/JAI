@@ -1271,7 +1271,12 @@ impl Brain {
                 crate::corrections::note(crate::corrections::TRANSLATED, &json!({ "words": words, "into": into }), true);
             }
             // "Translate good morning into Japanese": one bare request, nothing else in it.
-            Some(match one_shot(&self.inner.llm, &crate::translate::instruction(into), &words, 200).await {
+            let known = crate::translate::known(&words, into).map(str::to_string);
+            let translation = match known {
+                Some(known) => Some(known),
+                None => one_shot(&self.inner.llm, &crate::translate::instruction(into), &words, 200).await,
+            };
+            Some(match translation {
                 Some(translation) => {
                     let (shown, said) = crate::translate::reply(into, &translation);
                     if !crate::platform::in_test_session() {
@@ -2893,10 +2898,18 @@ impl Brain {
         if args.get("from_last_reply").and_then(Value::as_bool) != Some(true) {
             return args;
         }
-        let last = self.last_reply().await;
+        // ("Write that down": what he was told, with his question; else what he said himself.)
+        let last = if tool == "notebook" {
+            self.last_exchange(usize::MAX).await.map(|(said, answer)| crate::kit_notes::what_was_said(&said, &answer))
+        } else {
+            self.last_reply().await
+        };
         if let Some(obj) = args.as_object_mut() {
             obj.remove("from_last_reply");
             match (tool, last) {
+                ("notebook", text) => {
+                    obj.insert("text".into(), json!(text.unwrap_or_default()));
+                }
                 ("clipboard", Some(text)) => {
                     obj.insert("text".into(), json!(text));
                 }
@@ -3010,6 +3023,7 @@ impl Brain {
                 "close_application" if err.starts_with("I don't see a game") => err.to_string(),
                 "window_management" | "tile_windows" if err.ends_with(", Sir.") => err.to_string(),
                 "window_management" | "move_window_to_monitor" if err.contains("No open window matches 'Game'") => "I don't see a game running, Sir.".to_string(),
+                "window_management" if args["target_window"] == "last" && err.contains("No open window") => "I see no window that was put away, Sir.".to_string(),
                 "window_management" | "close_application" | "move_window_to_monitor" | "place_application_window" if err.contains("No open window") => {
                     let named = if app.is_empty() || crate::focus::is_pronoun(app_raw) { err.split('\'').nth(1).unwrap_or("that").to_string() } else { app };
                     if named.starts_with("your ") { format!("I can't see {named}, Sir.") } else { format!("I can't see a {named} window, Sir.") }
@@ -3028,7 +3042,13 @@ impl Brain {
                 }
                 "create_or_update_widget" if err.starts_with("No item") => "That's not on the list, Sir.".to_string(),
                 // The kinds that come up again and again are said in plain words (`plain_errors`).
-                _ => format!("I'm afraid that didn't work, Sir. {}", crate::plain_errors::plain(err).unwrap_or_else(|| first_sentence(err))),
+                // ("I don't know who Max is on WhatsApp, Sir. What did you save them as?": what he asks is said too.)
+                _ if err.trim_end().ends_with('?') && err.contains(", Sir.") => err.trim().to_string(),
+                // ("Your phone isn't connected, Sir." says it all already.)
+                _ => match crate::plain_errors::plain(err).unwrap_or_else(|| first_sentence(err)) {
+                    told if told.trim_end().ends_with(", Sir.") => told,
+                    told => format!("I'm afraid that didn't work, Sir. {told}"),
+                },
             });
         }
         // Every confirmation starts with a pre-rendered opener ("Right away, Sir.") so audio
@@ -3903,7 +3923,7 @@ impl Brain {
                     // (`examples`), and when its own line will do (the one the fast path says
                     // for it) that is his answer: the model is not asked again.
                     if let ([(name, args)], [outcome], true) = (carried.as_slice(), outcomes.as_slice(), from_router && !any_held) {
-                        if outcome.success && self.inner.tools.caller.is_sir() {
+                        if outcome.success && self.inner.tools.caller.is_sir() && crate::examples::sure(request) {
                             crate::examples::learn(request, name, args);
                         }
                         if let Some((display, spoken)) = self.own_line(name, args, outcome, request) {
@@ -4582,7 +4602,19 @@ Your previous tool failed its test run: {}. Fix it.", outcome.output);
 /// During an oral exam Sir's words are his answer — unless they are a command for JAI ("close
 /// yourself", "pause", "open Spotify"): those still run (a calculation stays an answer).
 fn is_command_not_answer(text: &str) -> bool {
-    intents::silent_quick_command(text).is_some()
+    // ("Stop the quiz" ends the exam, not the song quiz.)
+    if crate::exam_coach::is_stop(text) {
+        return false;
+    }
+    // ("Text Max that I'm late", "when is my next test?", "what's the last note?": marked as answers, 0 of 10.)
+    let his_own = || {
+        let said = intents::normalize_phrase(text);
+        let first = said.split(' ').next().unwrap_or("");
+        let asks = text.trim_end().ends_with('?') || crate::ears::QUESTION_WORDS.contains(&first) || crate::ears::QUESTION_WORDS.contains(&first.trim_end_matches('s'));
+        (asks || crate::ears::COMMAND_VERBS.contains(&first)) && !matches!(fast_as_said(text), None | Some(Fast::Other))
+    };
+    his_own()
+        || intents::silent_quick_command(text).is_some()
         || matches!(intents::parse_as_said(text), Some(Intent::Stop | Intent::Tool { .. } | Intent::Silent(_)))
         || matches!(intents::resolve_fuzzy(text), Some(Intent::Tool { name: "shutdown_jai" | "control_jai_lifecycle", .. }))
 }
@@ -6190,10 +6222,10 @@ mod tests {
 
     #[test]
     fn exam_answers_never_swallow_commands() {
-        for text in ["close ur self", "Pause", "Open Spotify", "Stop", "JAI, shut down"] {
+        for text in ["close ur self", "Pause", "Open Spotify", "Stop", "JAI, shut down", "Text Max that I'm late", "When is my next test?", "What's the last note?", "What's 200 euros in dollars?", "Got any new messages?"] {
             assert!(is_command_not_answer(text), "{text}");
         }
-        for text in ["Chlorophyll absorbs the light", "Carbon dioxide and water", "In the chloroplasts", "6 times 6"] {
+        for text in ["Chlorophyll absorbs the light", "Carbon dioxide and water", "In the chloroplasts", "6 times 6", "Stop the quiz", "Is it photosynthesis?"] {
             assert!(!is_command_not_answer(text), "{text}");
         }
     }

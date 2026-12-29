@@ -1379,7 +1379,7 @@ pub(crate) fn unheard_moment(text: &str) -> Option<Value> {
         ))
     });
     const SOUND: &[&str] = &["control_music", "control_audio_mixer", "media_and_volume_control"];
-    if asking() || crate::brain::rewording() || text.len() > 240 || crate::intents::only_asks(text) || a_setting(text) {
+    if asking() || crate::brain::rewording() || text.len() > 240 || crate::kit_notes::SEEKS.is_match(text) || crate::intents::only_asks(text) || a_setting(text) {
         return None;
     }
     // ("Lock the PC every hour": not now, and he keeps no such rule.)

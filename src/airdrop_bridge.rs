@@ -95,7 +95,8 @@ pub fn command(text: &str) -> Option<Value> {
     static SEND: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^(?:send|beam|push|transfer|copy|move|put|share|get|schicke?|sende|übertrage?|kopiere?) (?:me |mir )?(?P<what>.+?) (?:over )?(?:to|on|onto|auf|aufs|an) (?:(?:my|the|mein|meine|das) )?(?:phone|iphone|handy|smartphone|tablet|ipad|mobile)$")
     });
-    static NEWEST: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:my |the |meinen? |den |das )?(?:last|latest|newest|most recent|letzte[ns]?|neueste[ns]?) (?:(?P<shot>screenshot|bildschirmfoto)|download(?:ed file)?)$"));
+    static NEWEST: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:my |the |meinen? |den |das )?(?:last|latest|newest|most recent|letzte[ns]?|neueste[ns]?) (?:(?P<shot>screenshot|bildschirmfoto)(?: i took| i made)?|(?P<clip>clip)|download(?:ed file)?)$|^(?:that|this|the|diesen|den) (?:(?P<that>screenshot|bildschirmfoto)|(?P<clip2>clip))$"));
+    // ("The last clip": what the instant replay saved last.)
     static HIS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:this|that|these|the|diese[ns]?|die) (?:selected |marked |markierten? )?(?:files?|folders?|datei|dateien|ordner)$"));
     static NAMED: LazyLock<Regex> = LazyLock::new(|| {
         const AT: &str = "(?: (?:from|on|in|von|vom|aus|auf) (?:(?:my|the|meinem|meinen|dem|den) )?(?P<at>desktop|downloads?|documents|pictures|videos|music|schreibtisch|dokumenten?|bildern?|musik)(?: folder|ordner)?)?";
@@ -104,7 +105,7 @@ pub fn command(text: &str) -> Option<Value> {
     let s = crate::intents::normalize_phrase(text);
     let what = SEND.captures(&s)?["what"].to_string();
     let content = if let Some(c) = NEWEST.captures(&what) {
-        if c.name("shot").is_some() { "the last screenshot" } else { "the last download" }.to_string()
+        if c.name("shot").or(c.name("that")).is_some() { "the last screenshot" } else if c.name("clip").or(c.name("clip2")).is_some() { "the last clip" } else { "the last download" }.to_string()
     } else if HIS.is_match(&what) {
         "the selected files".to_string()
     } else {
@@ -160,6 +161,7 @@ async fn named_file(tools: &ToolContext, content: &str) -> Result<PathBuf, Strin
     let path = match content {
         "the last screenshot" => tokio::task::spawn_blocking(crate::image_viewer::latest_screenshot).await.map_err(|e| e.to_string())?.ok_or("I found no screenshot of yours, Sir.")?,
         "the last download" => crate::kit_files::newest_download(None, "")?.1,
+        "the last clip" => crate::instant_replay::last_clip().ok_or("There is no clip yet, Sir.")?,
         "the selected files" => match crate::kit_files::selected(tools, "what to send").await?.1 {
             one if one.len() == 1 => one.into_iter().next().unwrap_or_default(),
             several => return crate::kit_files::packed(several).await,

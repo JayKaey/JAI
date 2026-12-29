@@ -1095,7 +1095,7 @@ pub fn plain_question(text: &str) -> Option<Value> {
             (asks(r"(?:will there be|is there going to be|is there|are there|are there going to be) (?:a |an |any )?(?:thunder ?storms?|storms?|thunder|lightning)(?: coming)?|(?:is|are) (?:a |any |the )?(?:thunder ?storms?|storms?) (?:coming|likely|expected|forecast)|(?:is it going to|will it) (?:storm|thunder)|(?:gibt es|kommt|kommen|gibts)<wann> (?:ein |eine |einen )?(?:gewitter|sturm|unwetter)"), "storm"),
             (asks(r"(?:whats|what is|how high is|hows) the uv(?: index| level)?|(?:do|should|will|must) i (?:need|wear|use|put on|take|bring)(?: to (?:wear|use|put on|take|bring))? (?:some |my |any )?(?:sun ?screen|sun ?cream|sun ?glasses|sun ?block|sun ?lotion)(?: on)?|how strong is the sun|brauche ich<wann> (?:eine |meine )?(?:sonnencreme|sonnenbrille)|wie (?:hoch|stark) ist (?:der uv index|die sonne)"), "uv"),
             (asks(r"(?:will it|is it going to|is it gonna) rain|will it be (?:a )?rainy(?: day)?|is it raining|will it be raining|(?:is|will) there (?:be |going to be )?(?:any |some )?rain(?: coming)?(?: in the forecast)?|(?:will|do) we (?:get|have) (?:any |some )?rain|(?:wird|soll) es<wann> regnen|regnet es|gibt es<wann> regen|ist<wann> regen (?:in der vorhersage|vorhergesagt|angesagt|gemeldet)"), "rain"),
-            (asks(r"(?:will it|is it going to|is it gonna) snow|is it snowing|wird es<wann> schneien|schneit es"), "snow"),
+            (asks(r"(?:will it|is it going to|is it gonna) snow|(?:will there be|is there going to be|will we (?:get|have)|are we getting|do we get) (?:any )?snow|is it snowing|wird es<wann> schneien|schneit es"), "snow"),
             (asks(r"will it (?:be|get) (?:(?:over|under|above|below|more than|less than|(?:hotter|warmer|colder|cooler) than) )?(?:minus )?\d+ degrees|(?:whats|what is|what will) the temperature(?: be)?|(?:whats|what is|what will) (?:the |todays |tomorrows )?(?:high|low|highest temperature|lowest temperature|high temperature|low temperature)(?: be)?|(?:what|how many) degrees? (?:is it|will it be)|wie ?viel grad (?:ist|hat|wird|sind) es|how (?:cold|warm|hot|chilly) (?:is it|will it be|is it going to be|does it get|will it get)|(?:is it|will it be|is it going to be) (?:very |really |that )?(?:cold|warm|hot|chilly|freezing)|wie (?:kalt|warm|heiß) (?:ist|wird) es|(?:ist|wird) es<wann> (?:kalt|warm|heiß)"), "temperature"),
             (asks(r"(?:how strong |what |whats |how )is the wind(?: speed)?|(?:is it|will it be|is it going to be|how) (?:very |really |that )?(?:windy|stormy)(?: is it| will it be| is it going to be)?|(?:ist|wird) es<wann> (?:windig|stürmisch)|wie windig (?:ist|wird) es"), "wind"),
             (asks(r"(?:whats|what is|how high is) the humidity|how humid is it|wie hoch ist die luftfeuchtigkeit"), "humidity"),
@@ -1125,6 +1125,11 @@ pub fn plain_question(text: &str) -> Option<Value> {
     }
     // ("Should I take an umbrella to Berlin?")
     let s = if s.contains(" i take ") || s.contains(" i bring ") || s.contains(" i pack ") { s.replacen(" to ", " in ", 1) } else { s };
+    // ("Will it snow on New Year's Eve?", "will there be snow for Christmas?": a day, and no place.)
+    static FEAST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r" (?:(?:on|for|at|over|an|zu) )?((?:new years?|christmas)(?: eve| day)?|silvester|neujahr|heiligabend|weihnachten)$").expect("a feast"));
+    let today = Local::now().date_naive();
+    let feast = FEAST.captures(&s).and_then(|c| [today.year(), today.year() + 1].iter().find_map(|year| crate::sums::feast(&c[1], *year).map(|(_, day)| day).filter(|day| (0..=14).contains(&(*day - today).num_days()))));
+    let s = if feast.is_some() { FEAST.replace(&s, "").into_owned() } else { s };
     let (s, place) = elsewhere(text, &s).map_or((s.clone(), None), |(rest, place)| (rest, Some(place)));
     let ask = match ASKED.iter().find(|(asked, _)| asked.is_match(&s))?.1 {
         // (Of where he is, today or tomorrow, it is his own day's: `commute_advisor::wear_command`.)
@@ -1153,6 +1158,9 @@ pub fn plain_question(text: &str) -> Option<Value> {
         args["day"] = json!("week");
     } else if let Some(day) = day_asked(&s) {
         args["day"] = json!(day);
+    }
+    if let Some(day) = feast {
+        args["day"] = json!(day.to_string());
     }
     // (How humid it will be the forecast does not say.)
     if ask == "humidity" && args["day"].as_str().is_some_and(|day| day != "today") {
@@ -1860,6 +1868,14 @@ mod tests {
         let tense = |said: &str| plain_question(said).unwrap()["tense"].as_str().unwrap_or("").to_string();
         assert_eq!(["Is it raining?", "Regnet es?", "Is it raining today?", "How hot will it be today?", "Wie warm wird es?", "How cold is it?", "Will it rain?"].map(tense), ["now", "now", "", "later", "later", "", ""]);
         let plain = |said: &str| plain_question(said).map(|a| ["ask", "day", "part"].map(|key| a[key].as_str().unwrap_or("").to_string()));
+        // ("Will it snow on New Year's Eve?" and "… for New Year's?", within reach of the forecast.)
+        let (today, eve) = (Local::now().date_naive(), crate::sums::feast("new years eve", Local::now().year()).unwrap().1);
+        if (0..=14).contains(&(eve - today).num_days()) {
+            for said in ["Will it snow on New Year's Eve?", "Will there be snow for New Year's Eve?", "Will it be cold on Silvester?"] {
+                assert_eq!(plain(said).map(|told| told[1].clone()), Some(eve.to_string()), "{said}: {:?}", plain_question(said));
+                assert!(crate::brain::fast_as_said(said).is_some(), "{said}");
+            }
+        }
         for (said, asked) in [
             ("What's the weather?", ["weather", "", ""]),
             ("How's the weather tomorrow?", ["weather", "tomorrow", ""]),

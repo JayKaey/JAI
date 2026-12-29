@@ -88,7 +88,7 @@ fn of_sir(said: &str) -> Option<String> {
 
 /// The same back, as it is said to him: "Your bike lock code is 4711". None for what is no
 /// sentence, or none about him.
-fn to_him(kept: &str) -> Option<String> {
+pub(crate) fn to_him(kept: &str) -> Option<String> {
     let kept = plain(kept);
     let words: Vec<&str> = kept.split_whitespace().collect();
     if words.len() < 3 {

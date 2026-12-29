@@ -50,7 +50,7 @@ pub fn has_way_back(tool: &str, args: &Value) -> bool {
     let action = args["action"].as_str().unwrap_or("");
     match tool {
         "configure_interface" | "open_jai_view" | "spawn_native_window" | "set_listening_mode" => true,
-        "control_audio_mixer" => matches!(action, "set_master" | "change_master" | "mute_master" | "unmute_master" | "set_app" | "set_apps" | "change_app" | "mute_app" | "unmute_app" | "mute_others" | "quiet" | "loud" | "match_app" | "set_all_apps" | "no_sound" | "load_mix"),
+        "control_audio_mixer" => matches!(action, "set_master" | "change_master" | "mute_master" | "unmute_master" | "set_app" | "set_apps" | "change_app" | "mute_app" | "unmute_app" | "change_others" | "mute_others" | "quiet" | "loud" | "match_app" | "set_all_apps" | "no_sound" | "load_mix"),
         "media_and_volume_control" => matches!(action, "set_volume" | "volume_up" | "volume_down" | "mute" | "unmute"),
         "control_music" => matches!(action, "pause" | "stop_all" | "resume" | "play" | "play_from_playlist" | "pick_music") || action == "set_repeat" && args["state"] != "off",
         "close_application" => args["app_name"].as_str().is_some_and(crate::intents::known_app),

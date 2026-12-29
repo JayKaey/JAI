@@ -113,6 +113,45 @@ static NTH: LazyLock<Regex> = LazyLock::new(|| {
     ), DAY = DAY, N = PLACES))
 });
 
+/// "Wake me up an hour before school", "set an alarm for school tomorrow" (it rang in an hour's time).
+static WAKE: LazyLock<Regex> = LazyLock::new(|| {
+    re(&r"^(?:wake me(?: up)?|get me up|set (?:me )?an alarm|wecke? mich|stelle?(?: mir)? (?:einen|den) wecker)(?: DAY1)?(?: (?P<long>.+?) (?:before|vor)| (?:in time |rechtzeitig )?(?:for|für|zur)) (?:my |the |der |die |meiner )?(?:school(?: starts| begins)?|first (?:lesson|class|period)|schule|ersten stunde|schulbeginn)(?: DAY2)?$".replace("DAY1", &day_named("d1")).replace("DAY2", &day_named("d2")))
+});
+/// "Remind me tomorrow after school to buy bread" (it was nine in the morning).
+static ROUND: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+    [
+        r"^remind me(?: DAY1)? (?P<when>after|before) school(?: DAY2)? (?:to|that|about) (?P<what>.+)$",
+        r"^remind me (?:to|about|that) (?P<what>.+?)(?: DAY1)? (?P<when>after|before) school(?: DAY2)?$",
+        r"^erinnere? mich(?: DAY1)? (?P<when>nach|vor) der schule(?: DAY2)? (?:daran )?(?:dass ich |an )?(?P<what>.+)$",
+    ]
+    .iter()
+    .map(|said| re(&said.replace("DAY1", &day_named("d1")).replace("DAY2", &day_named("d2"))))
+    .collect()
+});
+
+fn day_named(name: &str) -> String {
+    format!("(?:on |am )?(?P<{name}>tomorrow|today|morgen|heute|monday|tuesday|wednesday|thursday|friday|montag|dienstag|mittwoch|donnerstag|freitag)")
+}
+
+/// `school_day` arguments for a reminder by the school bell.
+pub fn round_school(s: &str, original: &str) -> Option<Value> {
+    let c = ROUND.iter().find_map(|said| said.captures(s))?;
+    let day = c.name("d1").or(c.name("d2")).map(|day| day.as_str());
+    Some(json!({"action": "remind", "after": matches!(&c["when"], "after" | "nach"), "text": crate::ways::as_said(original, &c["what"]), "day": day}))
+}
+
+/// When school begins, or is over, on the day he means or else on the next school day, moved by
+/// `shift`: the first such moment still ahead.
+fn bell(lessons: &[Lesson], asked: Option<NaiveDate>, after: bool, shift: Days, now: chrono::NaiveDateTime) -> Option<chrono::NaiveDateTime> {
+    let held = || lessons.iter().filter(|l| l.status != LessonStatus::Cancelled && asked.is_none_or(|day| day == l.date));
+    let days: std::collections::BTreeSet<NaiveDate> = held().map(|l| l.date).collect();
+    days.into_iter().find_map(|day| {
+        let of_it = held().filter(|l| l.date == day);
+        let at = if after { of_it.map(|l| l.end).max()? } else { of_it.map(|l| l.start).min()? };
+        Some(day.and_time(at) + shift).filter(|at| *at > now)
+    })
+}
+
 /// "Do I have sport tomorrow?", "when is my next maths lesson?", "what room is physics in?", "who
 /// teaches English?": when, where and with whom one subject is.
 static ABOUT_ONE: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
@@ -147,6 +186,8 @@ static HOLIDAYS: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
         ("start", format!(r"how (?:long|much longer|many (?:more )?(?:days|weeks))(?: is it| are there| is left| are left| left| do i have to wait)?(?: until| till| to| before) {THEM}(?: (?:start|begin))?")),
         ("start", format!(r"wie (?:lange|viele (?:tage|wochen))(?: ist es| sind es)?(?: noch)?(?: bis)? {THEM}(?: noch)?")),
         ("end", format!(r"when (?:do|does|are|is|will) {THEM} (?:end|finish|over|be over)|how (?:long|much longer) (?:do|does|are|is|will) {THEM}(?: still)?(?: last| go on| left)?|how (?:long|many days|much) (?:is|are) left of {THEM}")),
+        ("end", format!(r"how (?:long|much longer|many (?:more )?(?:days|weeks))(?: is it| are there| do i have)?(?: left)? (?:until|till|before) (?:{THEM} (?:end|are over|is over)|school (?:starts|begins|is back)(?: again)?|(?:i|we) (?:have to|must) (?:go )?back to school)")),
+        ("end", r"wie (?:lange|viele tage)(?: ist es)?(?: noch)?(?: bis)? (?:zum ferienende|(?:die )?schule wieder (?:anfängt|beginnt|losgeht))".to_string()),
         ("end", format!(r"wann (?:enden {THEM}|(?:sind|hören) {THEM} (?:vorbei|zu ende|auf))|wie lange (?:gehen|dauern|sind|haben wir|habe? ich)(?: noch)? {THEM}(?: noch)?")),
 
         ("off", r"(?:when is|whens) (?:my|the|our) next (?:day off|free day|day without school)|when (?:do i|do we) next have (?:a day )?off|wann habe?n? (?:ich|wir) (?:wieder |das nächste mal |als nächstes )(?:schul)?frei|wann ist (?:mein|der) nächster? (?:freie|freier|schulfreie|schulfreier) tag".to_string()),
@@ -464,6 +505,18 @@ pub fn school_command(s: &str) -> Option<Value> {
     let pick = |c: &regex::Captures, names: &[&str]| names.iter().find_map(|n| c.name(n)).map(|m| m.as_str().trim().to_string());
     if PACK.is_match(s) {
         return Some(json!({"action": "tomorrow"}));
+    }
+    if let Some(c) = WAKE.captures(s) {
+        let day = c.name("d1").or(c.name("d2")).map(|day| day.as_str());
+        let before = match c.name("long") {
+            Some(long) => {
+                let words: Vec<&str> = long.as_str().split(' ').collect();
+                let (span, _) = crate::listening_lock::span_in(&words).filter(|(_, at)| *at == (0..words.len()))?;
+                Some(span.as_secs() / 60)
+            }
+            None => None,
+        };
+        return Some(json!({"action": "wake", "before": before, "day": day}));
     }
     if let Some(c) = PACK_TEACH.captures(s) {
         let subject = subject(&pick(&c, &["s", "s2"])?)?;
@@ -966,6 +1019,47 @@ pub async fn school(ctx: &crate::tools::ToolContext, args: &Value) -> Result<Str
             crate::kit::remove(HOMEWORK_DONE, &key);
             Ok(say("It is open again.", "That homework is open again, Sir."))
         }
+        "wake" if args["before"].is_null() => {
+            let day = args["day"].as_str().map(|day| format!(" {day}")).unwrap_or_default();
+            // (Without a timetable there is no first lesson to ask about.)
+            ctx.pim.lessons(today, today + Days::days(14)).await?;
+            crate::missing::run(&json!({ "question": "How long before your first lesson, Sir?", "orders": [format!("wake me {{}} before school{day}")], "tool": "school_day" }))
+        }
+        "wake" | "remind" => {
+            let now = chrono::Local::now().naive_local();
+            let asked = args["day"].as_str().and_then(|day| crate::pim::parse_day(day, today));
+            let wake = args["action"] == "wake";
+            let after = !wake && args["after"] == true;
+            let shift = if wake { Days::minutes(-args["before"].as_i64().unwrap_or(60)) } else { Days::minutes(if after { 10 } else { -45 }) };
+            let text = args["text"].as_str().unwrap_or("").trim();
+            let lessons = ctx.pim.lessons(asked.unwrap_or(today), asked.unwrap_or(today + Days::days(14))).await;
+            let Some(at) = lessons.as_ref().ok().and_then(|lessons| bell(lessons, asked, after, shift, now)) else {
+                if !wake {
+                    // (No timetable, or no school that day: at the time he says.)
+                    let day = args["day"].as_str().map(|day| format!(" {day}")).unwrap_or_default();
+                    return crate::missing::run(&json!({ "question": "At what time, Sir?", "orders": [format!("remind me{day} at {{}} to {text}"), format!("remind me{day} {{}} to {text}")], "tool": "reminders" }));
+                }
+                lessons?;
+                return Ok(say("No alarm set: no school then.", "There is no school then, Sir, so I set no alarm."));
+            };
+            let (tool, call) = if wake {
+                ("set_smart_morning_alarm", json!({ "wake_time": at.format("%H:%M").to_string(), "day": at.date().to_string() }))
+            } else {
+                let due = at.and_local_timezone(chrono::Local).earliest().ok_or("That hour does not exist, Sir.")?;
+                ("reminders", json!({ "action": "set", "text": text, "due_ms": due.timestamp_millis() }))
+            };
+            let done = Box::pin(ctx.execute(tool, &call)).await;
+            if !done.success {
+                return Err(done.output);
+            }
+            let (on, clock) = (crate::pim::on_day(at.date(), today), at.format("%-H:%M"));
+            let line = if wake {
+                format!("I'll wake you {on} at {clock}, Sir, {} before your first lesson.", crate::reminders::spoken_duration(-shift.num_seconds()))
+            } else {
+                format!("I'll remind you {on} at {clock}, Sir, {} school: {text}.", if after { "after" } else { "before" })
+            };
+            Ok(say(&line, &line))
+        }
         "holidays" => {
             let all = ctx.pim.holidays().await;
             if let Some(why) = ctx.pim.config().missing(crate::pim_config::WEBUNTIS).filter(|_| all.is_empty()) {
@@ -1232,6 +1326,13 @@ mod tests {
             ("Wann fangen die Sommerferien an?", json!({"action": "holidays", "ask": "start", "which": "sommer"})),
             ("Wie lange noch bis zu den Ferien?", json!({"action": "holidays", "ask": "next", "which": null})),
             ("When do the Christmas holidays end?", json!({"action": "holidays", "ask": "end", "which": "weihnacht"})),
+            ("Wake me up an hour before school", json!({"action": "wake", "before": 60, "day": null})),
+            ("Wake me tomorrow 90 minutes before my first lesson", json!({"action": "wake", "before": 90, "day": "tomorrow"})),
+            ("Set an alarm for school tomorrow", json!({"action": "wake", "before": null, "day": "tomorrow"})),
+            ("Weck mich eine Stunde vor der Schule", json!({"action": "wake", "before": 60, "day": null})),
+            ("How long is it until school starts again?", json!({"action": "holidays", "ask": "end", "which": null})),
+            ("How long until the holidays end?", json!({"action": "holidays", "ask": "end", "which": null})),
+            ("Wie lange noch, bis die Schule wieder anfängt?", json!({"action": "holidays", "ask": "end", "which": null})),
             ("Wie lange gehen die Ferien noch?", json!({"action": "holidays", "ask": "end", "which": null})),
             ("When is my next day off?", json!({"action": "holidays", "ask": "off", "which": null})),
             ("How many lessons do I have tomorrow?", json!({"action": "hours", "ask": "count", "day": "tomorrow"})),

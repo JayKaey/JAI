@@ -996,6 +996,7 @@ impl ToolContext {
             "whats_new" => Ok(crate::release_notes::spoken()),
             // ("What's open?" means his own things as well as Sir's programs.)
             "whats_open" if args["programs"] == true => crate::close_apps::told_open(args.get("monitor")).await.map(|theirs| match self.whats_open() {
+                own if args["own"] == true && own.starts_with("On the ") => format!("{theirs} {own}"),
                 own if args["own"] == true && !own.starts_with("Nothing") => format!("{theirs} Of mine: {own}"),
                 _ => theirs,
             }),
@@ -1454,14 +1455,13 @@ impl ToolContext {
         if let crate::hud_board::ScreenState::BoardActive { topic, block_count, .. } = crate::hud_board::screen_state() {
             lines.push(format!("The board is up on {topic}, with {block_count} block{}.", if block_count == 1 { "" } else { "s" }));
         }
-        for (what, names) in [
-            ("Blocks", named(crate::hud_dock::open_titles())),
-            ("Windows", named(self.widgets.windows().into_iter().map(|w| w.title).collect())),
-            ("On the widgets panel", named(self.widgets.widgets().into_iter().map(|w| w.title).collect())),
-        ] {
-            if !names.is_empty() {
-                lines.push(format!("{what}: {}.", names.join(", ")));
-            }
+        let views = named(crate::hud_dock::open_titles().into_iter().chain(self.widgets.windows().into_iter().map(|w| w.title)).collect());
+        if !views.is_empty() {
+            lines.push(format!("{}.", crate::briefing::join_and(&views)));
+        }
+        let widgets = named(self.widgets.widgets().into_iter().map(|w| w.title).collect());
+        if !widgets.is_empty() {
+            lines.push(format!("On the widgets panel: {}.", crate::briefing::join_and(&widgets)));
         }
         if lines.is_empty() {
             return "Nothing of mine is open, Sir: no board, no blocks, no windows and no widgets.".to_string();

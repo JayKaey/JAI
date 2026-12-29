@@ -377,7 +377,8 @@ to be found. Item names are understood in English and German, also by a part of 
 
 The game's sums need no look into it (`mc_sums.rs`): "nether coordinates for 800 and minus 1200" and back, "how many
 stacks is 1000?", "how many chests do I need for 5000 blocks?", "what's the best Y level for diamonds?", "how do I brew
-a potion of strength?". While Minecraft runs you can leave its name out. Nothing is downloaded, the running game is
+a potion of strength?". So is what a player asks again and again: "how do I beat the Ender Dragon?", "where do I find
+an ancient city?", "how do I tame a cat?", "how do I cure a zombie villager?". While Minecraft runs you can leave its name out. Nothing is downloaded, the running game is
 not touched, and the book is forgotten ten minutes after the last question.
 
 "What mods do I have?", "which Minecraft version am I playing?", "what does the mod Jade do?": he reads the `mods`
@@ -904,7 +905,8 @@ is in this file?" are about it. The console shows which file is loaded.
 
 Every volume request is carried out on the Windows mixer without the language model: the
 master volume, one app's own ("lower my browser's volume by 50 %", "Discord to 80 %"), "it" for
-what was just changed, "mute everything except Discord", and "make everything loud again",
+what was just changed, "mute everything except Discord", "make everything a bit quieter except the
+music", and "make everything loud again",
 which undoes his own changes. A level with a sign is always a step, never a level.
 
 "Save this mix as gaming" keeps the master volume and every app's own level under that name
@@ -2151,6 +2153,8 @@ most) and "delete the last screenshot" (he asks first; it goes to the Trash) nee
 school folder" and "rename the last screenshot to map". "… and open it" or "… and send it to my phone" behind such an
 order, or behind "take a screenshot", means the file it made. "What are my biggest files?" ("the largest files in my
 downloads") looks for twelve seconds at most, names the first three and lists eight with where they lie.
+"Empty my downloads folder" asks with the count, then all but half-fetched files goes to the Trash. "Send that
+screenshot to my phone" and "send my last clip to my phone" mean the newest one.
 "Eject my USB stick" asks UDisks2 to unmount it and to switch off its port, as Dolphin does.
 "Give my browser more processing power" ("divert processing power to Firefox") raises the weight of
 that program's own unit in systemd (`CPUWeight` 1000, 20 for "less", until the program is closed, "back to normal" or "divert processing power equally"; on Windows it is
@@ -3480,6 +3484,7 @@ Small helpers with no model and no network, in English and German:
 | "Half of 250", "add 19 percent to 250", "what percentage is 30 of 120", "the average of 4, 8 and 15", "5 feet 11 in centimetres", "is 97 prime" | everyday sums, worked out exactly instead of guessed by the model |
 | "What time is it in five hours", "what is 2 hours 45 minutes before 7 am", "how long is it from 9:40 to 13:15", "a film starts at 20:15 and runs 142 minutes, when does it end", "when do I have to leave to be there at 8 if it takes 45 minutes" | times of day, added up; two times without am or pm are the nearest pair |
 | "How long does it take to drive 120 km at 80 km/h", "how fast is 90 km in 45 minutes", "how long does a 50 GB download take at 100 megabits" | a way, a speed and a time: two of them make the third |
+| "What's another word for happy?", "what's the opposite of brave?", "what rhymes with time?", "what does ephemeral mean?", "was ist ein anderes Wort für schön?" | looked up in a dictionary (Datamuse, for German OpenThesaurus; only the word is sent), the best four said, up to eight shown |
 | "Which is bigger, 9.9 or 9.11", "how many letters are in banana", "how many r's are in strawberry", "spell lemon backwards", "what comes after Q" | figures and letters, counted instead of guessed |
 | "I have 50 euros and buy two games for 12.50 each, what's left", "a bus holds 52 people, how many buses do 180 people need" | the language model writes the sum, with the numbers of the story and no others; the calculator works it out and he tells both. A sum that leaves a number out, or that comes to something else than the model expected, is worked out a second time; where the doubt stays he says that he isn't certain, and answers as in any talk |
 | "What are the factors of 12", "is 84 divisible by 7", "what is the remainder of 17 divided by 5", "prime factors of 84" | worked out |
@@ -3665,7 +3670,10 @@ take the language model a few seconds.
   physics in?" and "who teaches English?", one lesson by "what do I have in the second period
   tomorrow?" (a cancelled one keeps its place); "how long do I still have school?" counts to the last
   bell. "How long until the holidays?", "when do the Easter holidays end?", "when does school start
-  again?" and "when is my next day off?" come from the timetable's own holidays.
+  again?" and "when is my next day off?" come from the timetable's own holidays. "Wake me up an hour
+  before school" ("set an alarm for school tomorrow": he asks how long before) counts back from the
+  first lesson that takes place, and "remind me tomorrow after school to buy bread" waits until ten
+  minutes after the last one ("before school": three quarters of an hour before the first).
 - **Homework by word.** "I have maths homework for Monday, page 45", "add physics homework by
   Friday", "wir haben in Mathe Seite 45 auf" keep it on this PC, beside what WebUntis and
   itslearning announce: "what homework is left?" ("what's due tomorrow?") and the week ahead show both, "maths homework done"

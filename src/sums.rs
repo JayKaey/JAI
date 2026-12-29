@@ -579,7 +579,7 @@ const FEASTS: &[(&str, &[&str], Day)] = &[
     ("Christmas", &["christmas day", "christmas", "xmas", "weihnachten"], Day::On(12, 25)),
     ("Boxing Day", &["boxing day", "zweiter weihnachtsfeiertag", "zweite weihnachtsfeiertag"], Day::On(12, 26)),
     ("New Year's Eve", &["new years eve", "silvester"], Day::On(12, 31)),
-    ("New Year's Day", &["new years day", "new year", "neujahr"], Day::On(1, 1)),
+    ("New Year's Day", &["new years day", "new years", "new year", "neujahr"], Day::On(1, 1)),
     ("Epiphany", &["epiphany", "three kings day", "heilige drei könige", "heiligen drei könige"], Day::On(1, 6)),
     ("Valentine's Day", &["valentines day", "valentinstag"], Day::On(2, 14)),
     ("Pi Day", &["pi day"], Day::On(3, 14)),

@@ -2218,6 +2218,16 @@ pub async fn mute_others(keep: &str) -> Result<String, String> {
     })
 }
 
+/// "Make everything a bit quieter except the music": every other app's own volume, by so much.
+pub async fn change_others(keep: &str, delta: f32) -> Result<String, String> {
+    let hit = apps_apply(targets(keep), true, Change { step: Some(delta / 100.0), ..Change::default() }).await?;
+    if hit.is_empty() {
+        return Ok(format!("Nothing but {} is playing.", spoken(keep)));
+    }
+    note_change(&hit);
+    Ok(format!("Everything but {} is {}: {}.", spoken(keep), if delta < 0.0 { "quieter" } else { "louder" }, names(&hit)))
+}
+
 /// "Make everything loud again": every level the mixer changed goes back to what it was
 /// before its first change. With nothing to put back, at least nothing stays muted.
 pub async fn restore() -> Result<String, String> {
@@ -2849,6 +2859,7 @@ pub async fn tool(args: &Value) -> Result<String, String> {
             })
         }
         "mute_others" | "mute_all_except" | "solo" => mute_others(app.ok_or("mute_others needs app (the one that keeps playing).")?).await,
+        "change_others" => change_others(app.ok_or("change_others needs app (the one that stays as it is).")?, args["delta"].as_f64().unwrap_or(-15.0) as f32).await,
         "restore" | "undo" | "reset" => match &about {
             Target::App(app) => restore_app(app).await,
             Target::Master => restore().await,
@@ -3411,7 +3422,7 @@ pub async fn write_path_check() -> Result<String, String> {
 pub fn ack(args: &Value, output: &str) -> String {
     let action = str_arg(args, &["action"]).unwrap_or("");
     match action {
-        "list" | "list_apps" | "status" | "list_mixes" | "mixes" | "get_master" | "get_app" | "muted" | "list_muted" | "no_sound" | "cant_hear" | "find_sound" | "device" | "output_device" | "devices" | "outputs" | "output_devices" | "switch_device" | "kept_apps" | "kept_volumes" => output.to_string(),
+        "list" | "list_apps" | "status" | "list_mixes" | "mixes" | "get_master" | "get_app" | "muted" | "list_muted" | "no_sound" | "cant_hear" | "find_sound" | "microphone" | "device" | "output_device" | "devices" | "outputs" | "output_devices" | "switch_device" | "kept_apps" | "kept_volumes" => output.to_string(),
         _ if bool_arg(args, "quiet") == Some(true) => String::new(),
         // (Nothing was done, so nothing is reported as done.)
         _ if output.contains(" already at ") => output.to_string(),

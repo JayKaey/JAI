@@ -336,6 +336,11 @@ async fn check_all(tools: &ToolContext) -> Result<String, String> {
         }
     };
     let (wa, mail, courses) = tokio::join!(wa, mail, courses);
+    // (Nothing came: said in so many words. The model made up a line of its own.)
+    if wa.is_empty() && matches!(mail, None | Some(Ok((0, _)))) && courses.is_none() {
+        let read = if mail.is_some() { "WhatsApp and your e-mail" } else { "WhatsApp" };
+        return Ok(crate::kit::say(format!("{read}: no unread messages."), "No new messages, Sir."));
+    }
     let mut sections = Vec::new();
     if wa.is_empty() {
         sections.push("WhatsApp: no unread messages.".to_string());

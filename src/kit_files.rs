@@ -98,6 +98,10 @@ static FOLDER_SIZE: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 /// "What are my biggest files?", "which files take up the most space?", "zeig mir die größten Dateien im Downloads-Ordner".
+/// "Delete everything in my downloads folder", "leere meinen Downloadordner".
+static EMPTY: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:delete|remove|trash|throw away|get rid of) (?:everything|all(?: the)?(?: files| things| stuff)?|all of it) (?:in|from|inside|out of) (?:my |the )?downloads?(?: folder)?$|^(?:empty|clear|clean|clear out|clean out|wipe) (?:out )?(?:my |the )?downloads?(?: folder)$|^(?:lösche?|entferne?) alles (?:in|aus) (?:meinem |den |dem )?downloads?(?: ?ordner)?$|^(?:leere?|räume?) (?:meinen |den )?downloads?(?: ?ordner)(?: auf| aus)?$")
+});
 static HEAVIEST: LazyLock<Regex> = LazyLock::new(|| {
     const IN: &str = r"(?: (?:in|on|of|inside|auf|im|in den) (?:my |the |meinen |meinem |den |dem )?(?:(?P<at>downloads?|documents|pictures|photos|videos|movies|music|desktop|dokumenten?|bildern?|fotos|musik|filmen?|schreibtisch)(?: folder|ordner)?|pc|computer|disk|drive|rechner))?";
     re(&format!(concat!(
@@ -179,6 +183,9 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
     static THEN: LazyLock<Regex> = LazyLock::new(|| re(r" (?:and|und|then|dann) (?:then |dann )?(?:open|send|show|copy|delete|move|print|zip|play|put|share|close|öffne|schicke?|zeige?|kopiere?|lösche?|drucke?|schließe?) "));
     if let Some(c) = RENAME_SHOT.captures(s).filter(|_| !THEN.is_match(s)) {
         return Some(json!({"action": "rename", "name": named(&c, &["a", "b"])?, "shot": "last"}));
+    }
+    if EMPTY.is_match(s) {
+        return Some(json!({"action": "empty_downloads"}));
     }
     if let Some(c) = HEAVIEST.captures(s) {
         return Some(json!({"action": "largest_files", "folder": pick(&c, &["at", "b"])}));
@@ -363,7 +370,7 @@ pub fn only_looks(args: &Value) -> bool {
         "describe_picture" => true,
         "read_picture" => args["copy"] != true,
         // (Without `confirmed` he only asks.)
-        "trash_screenshot" => args["confirmed"] != true,
+        "trash_screenshot" | "empty_downloads" => args["confirmed"] != true,
         _ => false,
     }
 }
@@ -420,6 +427,10 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
             Ok(say(format!("Your screenshots: {}", folder.display()), "Your screenshots, Sir."))
         }
         "trash_screenshot" => trash_screenshot(ctx, args).await,
+        "empty_downloads" => {
+            let folder = crate::disk_map::resolve(Some("downloads"))?;
+            empty_downloads(ctx, args, &folder)
+        }
         "shrink" => pictures(ctx, None, args["shot"].as_str()).await,
         "convert" => pictures(ctx, args["to"].as_str(), args["shot"].as_str()).await,
         "cut_out" => crate::cut_out::run(ctx, args).await,
@@ -783,6 +794,29 @@ const ARCHIVES: [&str; 9] = ["zip", "7z", "rar", "tar", "gz", "tgz", "xz", "bz2"
 async fn trash_screenshot(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     let last = tokio::task::spawn_blocking(crate::image_viewer::latest_screenshot).await.map_err(|e| e.to_string())?.ok_or("I found no screenshot of yours, Sir.")?;
     trash_newest(ctx, args, last, "screenshot", "file_helper")
+}
+
+/// All that lies in his downloads to the trash, on his yes: as much as he was asked about.
+fn empty_downloads(ctx: &ToolContext, args: &Value, folder: &Path) -> Result<String, String> {
+    use crate::duplicates::{to_trash, BIN};
+    // (What a browser is still fetching stays.)
+    let half = |name: &str| name.starts_with('.') || [".part", ".crdownload", ".tmp", ".download"].iter().any(|end| name.ends_with(end));
+    let there: Vec<PathBuf> = std::fs::read_dir(folder).map_err(|e| e.to_string())?.flatten().map(|entry| entry.path()).filter(|path| !half(&name_of(path))).collect();
+    if there.is_empty() {
+        return Ok(say("Nothing lies in your downloads folder.", "Your downloads folder is empty, Sir."));
+    }
+    let what = if there.len() == 1 { "the one thing".to_string() } else { format!("all {} things", there.len()) };
+    if args["confirmed"] != true {
+        ctx.focus.note_offer(crate::focus::PendingOffer { tool: "file_helper".into(), args: json!({"action": "empty_downloads", "count": there.len(), "confirmed": true}), terminate: None });
+        let asks = format!("Shall I put {what} in your downloads folder into the {BIN}, Sir?");
+        return Ok(say(&asks, &asks));
+    }
+    if args["count"].as_u64() != Some(there.len() as u64) {
+        return Err("Your downloads folder has changed since I asked, Sir, so I left it alone.".into());
+    }
+    let moved = to_trash(&there)?;
+    let line = if moved == there.len() { format!("Your downloads folder is empty, Sir. It all lies in the {BIN}.") } else { format!("{moved} of {} went into the {BIN}, Sir.", there.len()) };
+    Ok(say(&line, &line))
 }
 
 /// The newest file of a kind to the trash, on his yes: the very one he was asked about.
@@ -1659,6 +1693,10 @@ mod tests {
         assert_eq!(order("Show me my screenshots"), json!({"action": "screenshots"}));
         assert_eq!(order("Open my screenshots folder"), json!({"action": "screenshots"}));
         assert_eq!(order("Delete the last screenshot"), json!({"action": "trash_screenshot"}));
+        for said in ["Delete everything in my downloads folder", "empty my downloads folder", "Lösche alles in meinem Downloadordner"] {
+            assert_eq!(order(said), json!({"action": "empty_downloads"}), "{said}");
+            assert!(only_looks(&order(said)), "he asks first");
+        }
         assert_eq!(command("show me the last screenshot", "show me the last screenshot"), None, "a picture");
         let folder = tempfile::tempdir().unwrap();
         std::fs::create_dir(folder.path().join("inner")).unwrap();

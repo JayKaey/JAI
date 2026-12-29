@@ -170,6 +170,7 @@ fn asked() -> Option<usize> {
 /// taught has read the words.
 pub fn small(said: &str) -> Option<String> {
     const HELLO: &str = r"(?:(?:hello|hi|hiya|howdy|hey\s+there|hallo|hallöchen|servus|grüß\s+dich|greetings|good\s+(?:day|morning|afternoon|evening)|guten\s+(?:tag|morgen|abend))(?:\s+there)?(?:\s+(?:jai|sir))?)";
+    const SO: &str = r"(?:i\s?m|i\s+am|im)\s+(?:(?:so|really|very|pretty|super|just|still|a\s+bit|a\s+little)\s+)*";
     const HOW: &str = r"(?:how\s+are\s+you(?:\s+(?:doing|feeling))?|how(?:\s?s|\s+is)\s+it\s+going|how\s+do\s+you\s+(?:do|feel)|are\s+you\s+(?:ok|okay|alright|well)|what\s?s\s+up|wie\s+geht(?:\s?s|\s+es)(?:\s+dir)?|geht\s?s\s+dir\s+gut|alles\s+(?:gut|klar)(?:\s+bei\s+dir)?)";
     static LINES: LazyLock<Vec<(Regex, &'static [&'static str])>> = LazyLock::new(|| {
         let line = |said: &str, answers: &'static [&'static str]| (re(&format!(r"^(?:(?:ok|okay|well|so|oh|ah|hey|and|und|na|jai|yes|ja)\s+)*{said}(?:\s+(?:jai|sir|buddy|mate|my\s+friend|mein\s+freund|today|heute|again|too|auch))*$")), answers);
@@ -197,6 +198,16 @@ pub fn small(said: &str) -> Option<String> {
             line(r"(?:sleep\s+well|sweet\s+dreams|schlaf\s+(?:gut|schön)|träum\s+(?:was\s+)?schönes)", &["Good night, Sir."]),
             line(r"(?:wish\s+me\s+(?:good\s+)?luck|wünsch(?:e)?\s+mir\s+(?:viel\s+)?glück)", &["Good luck, Sir."]),
             line(r"(?:i\s?m\s+(?:fine|good|great|doing\s+(?:fine|well|great))|mir\s+geht(?:\s?s|\s+es)\s+(?:sehr\s+)?(?:gut|super|prima))", &["I'm glad to hear it, Sir."]),
+            // (How he is and how it went: "I'm so tired" muted the music by the model's guess, "I failed my test" looked for a note.)
+            line(&format!(r"(?:{SO}(?:tired|exhausted|sleepy|worn\s+out)|ich\s+bin\s+(?:(?:so|echt|total|sehr|richtig|ganz\s+schön)\s+)*(?:müde|erschöpft|kaputt|platt))"), &["An early night wouldn't hurt, Sir."]),
+            line(r"(?:i\s+have\s+(?:a|such\s+a)\s+(?:(?:bad|terrible|slight|really\s+bad)\s+)?headache|(?:i\s?ve\s+got|ive\s+got|i\s+got)\s+a\s+(?:(?:bad|terrible|slight)\s+)?headache|my\s+head\s+hurts|ich\s+habe?\s+(?:(?:so|echt|starke)\s+)*kopfschmerzen|mir\s+tut\s+der\s+kopf\s+weh|mein\s+kopf\s+tut\s+weh)", &["I'm sorry to hear that, Sir. Shall I turn on night light?"]),
+            line(&format!(r"(?:{SO}(?:sick|ill|unwell)|i\s+feel\s+(?:sick|ill|unwell|terrible|awful)|i\s+don\s?t\s+feel\s+(?:so\s+|very\s+)?(?:good|well|great)|mir\s+ist\s+(?:schlecht|übel)|mir\s+geht(?:\s?s|\s+es)\s+(?:gar\s+)?(?:nicht\s+(?:so\s+)?gut|schlecht)|ich\s+bin\s+krank)"), &["I'm sorry to hear that, Sir. Rest first, everything else can wait."]),
+            line(&format!(r"(?:{SO}(?:stressed(?:\s+out)?|nervous|worried|anxious|scared|afraid)|ich\s+bin\s+(?:(?:so|echt|total|sehr|ein\s+bisschen)\s+)*(?:gestresst|nervös|aufgeregt)|ich\s+habe?\s+(?:(?:so|echt|etwas)\s+)*angst)(?:\s+(?:about|because\s+of|for|of|before|vor|wegen|um)\s+.{{2,40}})?"), &["One thing at a time, Sir. You'll manage."]),
+            line(&format!(r"(?:{SO}(?:sad|lonely|upset|unhappy|depressed|heartbroken|feeling\s+(?:down|sad|lonely))|i\s+feel\s+(?:so\s+|really\s+|a\s+bit\s+)?(?:sad|lonely|down|alone)|ich\s+bin\s+(?:(?:so|echt|sehr)\s+)*(?:traurig|einsam|unglücklich))"), &["I'm sorry to hear that, Sir. I'm here if you want to talk about it."]),
+            line(r"(?:i\s+(?:got|have|had|wrote)\s+(?:a|an)\s+(?:(?:really|very|pretty)\s+)?(?:good|great|nice|better|perfect|excellent|amazing)\s+(?:grade|mark|result|score)(?:\s+(?:in|on|for|at)\s+.{2,30})?|i\s+(?:passed|aced|nailed|won)(?:\s+(?:my|the|it|that|this)(?:\s+.{2,30})?)?|(?:i|we)\s+(?:did\s+it|made\s+it|won)|ich\s+habe?\s+(?:eine?\s+)?(?:(?:sehr\s+)?gute?|super|eins|zwei)\s+(?:note\s+)?(?:.{2,30}\s+)?(?:bekommen|geschrieben)|ich\s+habe?\s+(?:.{2,30}\s+)?(?:bestanden|gewonnen)|(?:ich\s+habs|ich\s+hab\s+es|wir\s+habens)\s+geschafft)", &["Congratulations, Sir. Well earned."]),
+            line(r"(?:i\s+(?:failed|messed\s+up|blew|screwed\s+up)(?:\s+(?:my|the|it|that|this)(?:\s+.{2,30})?)?|i\s+got\s+a\s+(?:(?:really|very|pretty)\s+)?(?:bad|terrible|poor|horrible)\s+(?:grade|mark|result|score)(?:\s+(?:in|on|for|at)\s+.{2,30})?|(?:i|we)\s+lost(?:\s+(?:again|(?:the|my|our|that|this)\s+(?:game|match|round)))?|ich\s+habe?\s+(?:.{2,30}\s+)?(?:verloren|verhauen|verkackt)|ich\s+bin\s+durchgefallen|ich\s+habe?\s+eine?\s+schlechte\s+note(?:\s+.{2,30})?)", &["I'm sorry, Sir. The next one will go better."]),
+            line(r"(?:(?:that|this|it|das)(?:\s?s|\s+is|\s+ist|\s+war|\s+was|\s+looks|\s+sounds)\s+(?:(?:just|really|absolutely|pretty|so|much|a\s+lot|genau|echt|viel)\s+)*(?:perfect|great|good|better|nice|wonderful|lovely|perfekt|gut|super|besser|richtig)(?:\s+(?:now|like\s+that|thanks|thank\s+you|so|danke))*)", &["Very good, Sir."]),
+            line(r"(?:(?:please\s+)?(?:stop|quit)\s+(?:interrupting|cutting)\s+me(?:\s+off)?|(?:don\s?t|do\s+not)\s+(?:interrupt\s+me|cut\s+me\s+off)|let\s+me\s+finish(?:\s+(?:my\s+sentence|speaking|talking))?|you\s+(?:keep|always)\s+interrupt(?:ing)?\s+me|unterbrich\s+mich\s+nicht|lass\s+mich\s+(?:aus|zu\s+ende\s+)reden)", &["My apologies, Sir. Go on."]),
             line(r"test(?:ing)?(?:\s+(?:test|testing|one|two|three|1|2|3))*", &["Loud and clear, Sir."]),
             line(r"(?:(?:did|do|can)\s+you\s+(?:understand|get)\s+(?:me|that|it|what\s+i\s+(?:said|say))|(?:hast|verstehst)\s+du\s+(?:mich|das)(?:\s+verstanden)?)", &["Every word, Sir.", "Loud and clear, Sir."]),
             line(r"(?:how\s+old\s+are\s+you|wie\s+alt\s+bist\s+du)", &["I count in versions, Sir. This is {version}."]),
@@ -420,6 +431,17 @@ mod tests {
     #[test]
     fn small_talk_is_answered_at_once_and_an_order_is_none() {
         let said = |text: &str| small(text).unwrap_or_default();
+        // (How he is and how it went; each was a guess of the model's, one of them muted the music.)
+        for (remark, part) in [
+            ("I'm so tired", "early night"), ("Ich bin echt müde", "early night"), ("I have a headache", "Shall I turn on night light?"), ("I don't feel so good", "Rest first"),
+            ("I'm stressed about my test", "One thing at a time"), ("I'm nervous about tomorrow", "One thing at a time"), ("I'm sad", "here if you want to talk"), ("I got a good grade today", "Congratulations"), ("I passed my driving test", "Congratulations"),
+            ("I failed my test", "next one"), ("We lost the game", "next one"), ("okay that's perfect", "Very good"), ("That's much better", "Very good"), ("Stop interrupting me", "Go on"), ("Let me finish", "Go on"),
+        ] {
+            assert!(said(remark).contains(part), "{remark}: {}", said(remark));
+        }
+        for order in ["I'm so tired of this song", "I won't be home tonight", "I lost my phone", "I failed to open Discord", "That's perfect for tomorrow, set an alarm"] {
+            assert_eq!(small(order), None, "{order}");
+        }
         // (Late at night the greeting is another: "Burning the midnight oil, Sir?")
         let greeting = || crate::briefing::greeting(chrono::Timelike::hour(&chrono::Local::now()));
         for hello in ["hello there", "Hello.", "Hi Jai!", "Good evening", "Guten Abend, Jai"] {

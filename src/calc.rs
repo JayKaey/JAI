@@ -657,7 +657,8 @@ pub fn rates_day() -> Option<chrono::NaiveDate> {
 /// "50 dollars in euros" at the ECB's rate; the rate's day is said once it is days old.
 fn money(value: f64, from: &str, to: &str, today: chrono::NaiveDate) -> Option<String> {
     let ((from_code, from_said), (to_code, to_said)) = (currency(from)?, currency(to)?);
-    let day = rates_day()?;
+    // (Money it is: without a rate the model made one up.)
+    let Some(day) = rates_day() else { return Some("I have no exchange rates yet, Sir.".into()) };
     let per_euro = |code: &str| -> Option<f64> { if code == "EUR" { Some(1.0) } else { RATES.read().ok()?.as_ref()?.1.iter().find(|(c, _)| c == code).map(|(_, r)| *r) } };
     let out = value / per_euro(from_code)? * per_euro(to_code)?;
     // (Fridays' rates serve the weekend; older than that is worth saying.)

@@ -51,6 +51,7 @@ pub const TOOLS: &[&str] = &[
     crate::pc_settings::TOOL,
     crate::workshop::TOOL,
     "spell_word",
+    crate::word_lookup::TOOL,
     "put_away",
     "equation",
     "what_to_wear",
@@ -211,6 +212,7 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::kit_notes::birthday_command(original).map(|a| ("birthdays", a)))
         .or_else(|| crate::kit_notes::place_command(s).map(|a| ("put_away", a)))
         .or_else(|| crate::kit_voice::spell_command(s, original).map(|a| ("spell_word", a)))
+        .or_else(|| crate::word_lookup::command(s, original).map(|a| (crate::word_lookup::TOOL, a)))
         .or_else(|| crate::kit_notes::sleep_command(s).map(|a| ("sleep_timer", a)))
         // ("When I clap twice and say party time, …", before the plain "whenever …, …".)
         .or_else(|| crate::conditions::command(original).map(|a| ("manage_stark_protocol", a)))
@@ -251,7 +253,7 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::light_talk::command(s).map(|a| (crate::light_talk::TOOL, a)))
         // ("Set a timer": he asks for how long.)
         // (Not for the time of "a reminder for six: stretch", whose colon `s` has lost.)
-        .or_else(|| crate::missing::command(s).filter(|a| a["tool"] != "reminders" || a["question"] == crate::missing::OF_WHAT || !crate::reminders::says_when(original)).map(|a| (crate::missing::TOOL, a)))
+        .or_else(|| crate::missing::command(s).filter(|a| a["tool"] != "reminders" || crate::kit_school::round_school(s, original).is_none() && (a["question"] == crate::missing::OF_WHAT || !crate::reminders::says_when(original))).map(|a| (crate::missing::TOOL, a)))
         // ("Install <anything>" after everything that knows what it installs.)
         .or_else(|| crate::github_install::by_name_alone(s, original).map(|a| (crate::github_install::TOOL, a)))
 }
@@ -263,6 +265,7 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         "type_snippet" => crate::kit_typing::snippet(ctx, args).await,
         "press_keys" => crate::kit_typing::keys(ctx, args).await,
         "notebook" if args["action"] == "list" || args["action"] == "lists" => crate::kit_notes::read_list(&ctx.widgets.widgets(), args),
+        "notebook" if args["last"] == true => crate::kit_notes::last_note(ctx),
         "notebook" => {
             let said = crate::kit_notes::notebook(args)?;
             // ("Note that the maths test is on Friday" is kept as a fact: asked for as a note, it is found there.)
@@ -299,6 +302,7 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::pc_settings::TOOL => crate::pc_settings::run(args).await,
         crate::workshop::TOOL => crate::workshop::run(ctx, args).await,
         "spell_word" => crate::kit_voice::spell(args),
+        crate::word_lookup::TOOL => crate::word_lookup::run(ctx, args).await,
         "put_away" => crate::kit_notes::place(args),
         "birthdays" => crate::kit_notes::birthday(args),
         "equation" => crate::calc::equation(args),
@@ -372,7 +376,7 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
     let action = args["action"].as_str().unwrap_or("");
     is_tool(name)
         && (matches!(action, "show" | "list" | "lists" | "status" | "check" | "report")
-            || matches!(name, "evening_recap" | "internet_doctor" | "show_changes" | "hearing_log" | "next_lesson" | "spell_word" | "equation" | "what_to_wear" | crate::news::TOOL)
+            || matches!(name, "evening_recap" | "internet_doctor" | "show_changes" | "hearing_log" | "next_lesson" | "spell_word" | crate::word_lookup::TOOL | "equation" | "what_to_wear" | crate::news::TOOL)
             || (matches!(name, "put_away" | "birthdays") && matches!(action, "where" | "when" | "coming"))
             || (name == "games" && matches!(action, "playtime" | "last_played" | "craft" | "news" | "free" | "vram" | "download" | "routines" | "unplayed" | "wishlist" | "linux"))
             || (name == "games" && action == "mods" && crate::mc_mods::only_looks(args))
