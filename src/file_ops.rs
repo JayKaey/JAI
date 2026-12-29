@@ -579,7 +579,7 @@ pub(crate) fn file_uri(path: &Path) -> String {
     })
 }
 
-async fn open_path(path: &Path) -> Result<(), String> {
+pub(crate) async fn open_path(path: &Path) -> Result<(), String> {
     let p = path.display().to_string();
     #[cfg(windows)]
     {

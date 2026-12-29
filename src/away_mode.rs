@@ -465,7 +465,11 @@ pub fn intent(s: &str) -> Option<Value> {
         "im back", "i am back", "im home", "i am home", "im back home", "im home again", "back home", "ich bin wieder da", "ich bin zurück", "bin wieder da", "wieder da", "ich bin wieder zuhause",
         "ich bin wieder zu hause", "ich bin zuhause", "ich bin zu hause", "bin zurück",
     ];
-    if LEAVING.contains(&bare) {
+    // ("I'm going to school now.")
+    static TO: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::pattern::re(r"^(?:im|i am)(?: now| just)? (?:going|off|leaving|heading|heading off|heading out) (?:to|for) (?:school|work|training|class|the gym)(?: now)?$|^ich (?:gehe?|fahre?|muss)(?: jetzt)? (?:zur|in die) (?:schule|arbeit)(?: jetzt)?$|^ich muss(?: jetzt)? los$")
+    });
+    if LEAVING.contains(&bare) || TO.is_match(bare) {
         return Some(json!({ "action": "on" }));
     }
     if BACK.contains(&bare) {

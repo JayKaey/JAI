@@ -2787,6 +2787,15 @@ pub async fn tool(args: &Value) -> Result<String, String> {
         "change_master" | "volume_up" | "volume_down" | "change" | "change_app" | "change_app_volume" | "app_volume_up" | "app_volume_down" => {
             let delta = step.unwrap_or(10.0);
             let delta = if action.ends_with("down") { -delta.abs() } else { delta };
+            if let Some(times) = args["times"].as_f64() {
+                return match &about {
+                    Target::Master => set_master_volume(master_state().await?.0 * times as f32).await,
+                    Target::App(app) => {
+                        let level = sessions_of(app).await?.first().map(|s| s.level).ok_or_else(|| format!("{app} is not playing any audio right now, Sir."))?;
+                        set_app_volume(app, level * times as f32).await
+                    }
+                };
+            }
             match &about {
                 Target::Master => change_master_volume(delta).await,
                 Target::App(app) => change_app_volume(app, delta).await,

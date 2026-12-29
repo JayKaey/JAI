@@ -338,6 +338,18 @@ pub async fn settled(ctx: &ToolContext, text: &str) -> Option<Result<String, Str
 
 /// "Toggle <what he knows no switch of>": said so, where the model would guess at something else.
 pub fn unknown(text: &str) -> Option<crate::intents::Intent> {
+    // (What only Discord itself can do. The language model said it was done.)
+    static DISCORDS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
+        vec![
+            (re(r"(?i)^(?:please )?(?:turn|make|set) (?:\w+|\w+'?s volume|\w+'?s voice) (?:down|quieter|lower)(?: a (?:bit|little))? in (?:the )?(?:discord|call)[.!]?$"), "I can't set one person's volume in Discord, Sir. Shall I turn Discord down?"),
+            (re(r"(?i)^(?:please )?(?:turn|make|set) (?:\w+|\w+'?s volume|\w+'?s voice) (?:up|louder|higher)(?: a (?:bit|little))? in (?:the )?(?:discord|call)[.!]?$"), "I can't set one person's volume in Discord, Sir. Shall I turn Discord up?"),
+            (re(r"(?i)^(?:please )?(?:(?:start|stop|end) )?(?:shar(?:e|ing)|stream(?:ing)?)(?: my| the)?(?: screen| game)? (?:in|on|to) discord[.!]?$|^(?:please )?stop (?:sharing|streaming) my screen[.!]?$|^go live (?:in|on) discord[.!]?$"), "Discord lets only you start or end a share, Sir."),
+            (re(r"(?i)^(?:tell me|let me know|notify me|say so) (?:when|once|if) (?:my friend )?(?:[\p{L}]{3,}|he) (?:comes|is|gets|goes) online[.!]?$"), "I can't see who is online, Sir."),
+        ]
+    });
+    if let Some((_, line)) = DISCORDS.iter().find(|(asked, _)| asked.is_match(text.trim())) {
+        return Some(crate::intents::Intent::Answer(line.to_string()));
+    }
     static ONLY: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:please|hey|jai|jay|can you|could you)[, ]+)*(?:toggle|toggeln?) (?P<what>[\w' -]{2,40}?)(?:,? please)?[.!?]*$"));
     let what = ONLY.captures(text.trim()).filter(|_| choice(text).is_none())?["what"].to_lowercase();
     Some(if matches!(what.as_str(), "it" | "that" | "this" | "them" | "something") {

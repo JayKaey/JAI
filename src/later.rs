@@ -1826,6 +1826,11 @@ fn until_it_happens(text: &str) -> Option<(String, Value)> {
     });
     let c = FRONT.captures(text.trim()).or_else(|| UNTIL.captures(text.trim()))?;
     let end = crate::intents::normalize_phrase(&c["end"]);
+    // ("Mute me until I'm back".)
+    static BACK: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:im|i am|i get|i come) (?:back|home)(?: again| home)?|i return|ich (?:wieder (?:da|hier|zurück|zuhause)|zurück|zuhause) bin|ich (?:zurück|wieder)komme)$"));
+    if c.name("until").is_some() && BACK.is_match(&end) {
+        return Some((c["order"].to_string(), json!({"watch": "back"})));
+    }
     let words = if c.name("until").is_some() {
         vec![format!("when {end}"), format!("wenn {end}")]
     } else if let Some(c) = PLAYING.captures(&end) {
@@ -2681,6 +2686,14 @@ mod tests {
         assert_eq!(route("Text Max at eight that I'm on my way").1["order"], "Text Max that I'm on my way");
         assert_eq!(route("Text Max that I'll be there in ten minutes").0, "send_whatsapp_message");
         assert_eq!(route("Tell me in ten minutes that dinner is ready").0, "reminders");
+    }
+
+    #[test]
+    fn until_he_is_back_is_waited_for() {
+        for said in ["Mute me until I'm back", "Deafen me until I come back", "Stell Discord stumm, bis ich wieder da bin"] {
+            let args = order(said).unwrap_or_default();
+            assert_eq!((&args["action"], &args["once"]["watch"]), (&json!("for"), &json!("back")), "{said}: {args}");
+        }
     }
 
     #[test]

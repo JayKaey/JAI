@@ -198,6 +198,7 @@ pub fn small(said: &str) -> Option<String> {
             line(r"(?:wish\s+me\s+(?:good\s+)?luck|wünsch(?:e)?\s+mir\s+(?:viel\s+)?glück)", &["Good luck, Sir."]),
             line(r"(?:i\s?m\s+(?:fine|good|great|doing\s+(?:fine|well|great))|mir\s+geht(?:\s?s|\s+es)\s+(?:sehr\s+)?(?:gut|super|prima))", &["I'm glad to hear it, Sir."]),
             line(r"test(?:ing)?(?:\s+(?:test|testing|one|two|three|1|2|3))*", &["Loud and clear, Sir."]),
+            line(r"(?:(?:did|do|can)\s+you\s+(?:understand|get)\s+(?:me|that|it|what\s+i\s+(?:said|say))|(?:hast|verstehst)\s+du\s+(?:mich|das)(?:\s+verstanden)?)", &["Every word, Sir.", "Loud and clear, Sir."]),
             line(r"(?:how\s+old\s+are\s+you|wie\s+alt\s+bist\s+du)", &["I count in versions, Sir. This is {version}."]),
             line(r"(?:what\s+are\s+you\s+(?:doing|up\s+to)(?:\s+right\s+now)?|was\s+machst\s+du(?:\s+(?:gerade|so))*)", &["Keeping an ear open for you, Sir.", "Waiting for your next idea, Sir."]),
             line(r"(?:what\s?s\s+on\s+your\s+mind|what\s+are\s+you\s+thinking(?:\s+(?:about|of))?|anything\s+on\s+your\s+mind|woran\s+denkst\s+du(?:\s+gerade)?)", &["Only the work at hand, Sir."]),
@@ -347,6 +348,13 @@ mod tests {
 
     fn order(said: &str) -> Option<Value> {
         command(&crate::intents::normalize_phrase(said))
+    }
+
+    #[test]
+    fn he_says_that_he_understood() {
+        for said in ["Did you understand me?", "Do you understand me?", "Hast du mich verstanden?"] {
+            assert!(small(said).is_some_and(|line| line.ends_with("Sir.")), "{said}");
+        }
     }
 
     #[test]

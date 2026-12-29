@@ -119,6 +119,31 @@ fn player_name(app: &str) -> String {
 // ------------------------------------------------------------------------ name matching ----
 
 /// Lower-case letters and digits only ("Jay's Rock!" → "jaysrock").
+/// What is meant by a description: "the newest album of Powerwolf", "this song live". (Song, artist, album.)
+async fn described(said: &str, artist: Option<&str>) -> Result<Option<(Option<String>, String, Option<String>)>, String> {
+    use std::sync::LazyLock;
+    static NEWEST: LazyLock<crate::pattern::Regex> = LazyLock::new(|| {
+        const NEW: &str = "(?:newest|latest|most recent|new|neueste[ns]?|neue[ns]?)";
+        const WHAT: &str = "(album|record|song|single|track|lied)";
+        crate::pattern::re(&format!(r"(?i)^(?:(?:the |his |her |their |das |den |die )?{NEW} {WHAT}(?: (?:of|by|from|von) (.+))?|(.+?)(?:['’]s|s['’]?) {NEW} {WHAT})$"))
+    });
+    static THIS: LazyLock<crate::pattern::Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)^(?:this (?:song|one|track)|it|diese[sm] lied) (live|acoustic|instrumental|studio|extended|unplugged)$"));
+    if let Some(c) = NEWEST.captures(said) {
+        let group = |n: usize| c.get(n).map(|m| m.as_str());
+        let Some(artist) = group(2).or(group(3)).or(artist) else { return Ok(None) };
+        let album = group(1).or(group(4)).is_some_and(|what| matches!(what.to_lowercase().as_str(), "album" | "record"));
+        let (name, _) = crate::song_words::newest(artist, album).await?;
+        info!("[MUSIC] '{said}' is {name}");
+        return Ok(Some(if album { (None, artist.to_string(), Some(name)) } else { (Some(name), artist.to_string(), None) }));
+    }
+    if let Some(c) = THIS.captures(said) {
+        let now = now_playing().await.filter(|now| !now.title.trim().is_empty()).ok_or("Nothing is playing, Sir.")?;
+        let title = crate::music_lyrics::clean_title(&now.title);
+        return Ok(Some((Some(format!("{title} {}", c[1].to_lowercase())), crate::lyric_source::lead(&now.artist).to_string(), None)));
+    }
+    Ok(None)
+}
+
 pub(crate) fn compact(s: &str) -> String {
     s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
 }
@@ -1283,6 +1308,8 @@ impl MusicEngine {
             Some(now) => now.app.to_lowercase(),
             None => detect_player(preference).await.id().to_string(),
         };
+        let meant = if matches!(action.as_str(), "play" | "start" | "play_song" | "play_track" | "play_album") { described(song.or(album).unwrap_or(""), artist).await? } else { None };
+        let (song, artist, album) = meant.as_ref().map_or((song, artist, album), |(song, artist, album)| (song.as_deref(), Some(artist.as_str()), album.as_deref()));
         let named = song.or(playlist).or(artist).or(album).is_some();
         let style = str_arg(args, &["style", "mood", "genre"]).filter(|_| !named).map(|said| style_of(said).unwrap_or(said));
         match action.as_str() {
@@ -1381,7 +1408,11 @@ impl MusicEngine {
                 if action == "set_repeat" {
                     ONE_REPEATS.store(repeat_mode(&state) == "one", std::sync::atomic::Ordering::Release);
                 }
-                let playing = pipe(crate::sonora::playback("current-track"), crate::sonora::QUICK).await.ok().and_then(|v| crate::sonora::describe_current(&v));
+                let current = pipe(crate::sonora::playback("current-track"), crate::sonora::QUICK).await.ok();
+                let playing = current.as_ref().and_then(crate::sonora::describe_current);
+                if action == "seek" && current.is_some() && playing.is_none() {
+                    return Err(NOTHING_LOADED.into());
+                }
                 let done = match action.as_str() {
                     "set_shuffle" => format!("Shuffle is {} on Sonora", on_off(&state).unwrap_or("on")),
                     "set_repeat" => format!("Repeat is {} on Sonora", match repeat_mode(&state) { "one" => "on for this song", "all" => "on", _ => "off" }),
@@ -1404,6 +1435,11 @@ impl MusicEngine {
             "set_volume" | "volume" => {
                 let level = args.get("level").or_else(|| args.get("volume")).ok_or("set_volume needs 'level' (0-100, or a step such as \"+10\").")?;
                 crate::audio_mixer::player_volume(level).await
+            }
+            "newest" => {
+                let (name, year) = crate::song_words::newest(args["artist_name"].as_str().ok_or("Of which band, Sir?")?, args["of"] == "album").await?;
+                let line = format!("{name}, Sir, from {year}.");
+                Ok(format!("{line}\nSpoken: {line}"))
             }
             // ("How long is this song?", "which album is this?")
             "what_is_playing" if matches!(args["ask"].as_str(), Some("tempo" | "key" | "both")) => crate::song_sound::told(args["ask"].as_str().unwrap_or("")).await.map(|line| format!("{line}\nSpoken: {line}")),
@@ -3343,7 +3379,7 @@ pub fn tool_definition() -> Value {
         "parameters": {"type": "object", "properties": {
             "ask": {"type": "string", "enum": ["album", "artist", "long", "left", "tempo", "key", "both"], "description": "With what_is_playing: the one thing he asks about the song (both: its tempo and its key)"},
             "count": {"type": "integer", "description": "With next_track or previous_track: how many songs"},
-            "action": {"type": "string", "enum": ["play", "play_from_playlist", "pick_music", "pause", "stop_all", "resume", "next_track", "previous_track", "set_volume", "what_is_playing", "list_playlists", "save_alias", "set_preferred_player", "welcome_home", "queue_show", "queue_add", "play_next", "set_shuffle", "set_repeat", "seek", "loop", "like", "unlike", "clear_queue", "edit_playlist"]},
+            "action": {"type": "string", "enum": ["play", "play_from_playlist", "pick_music", "pause", "stop_all", "resume", "next_track", "previous_track", "set_volume", "what_is_playing", "newest", "list_playlists", "save_alias", "set_preferred_player", "welcome_home", "queue_show", "queue_add", "play_next", "set_shuffle", "set_repeat", "seek", "loop", "like", "unlike", "clear_queue", "edit_playlist"]},
             "state": {"type": "string"},
             "position": {"type": "string"},
             "song_name": {"type": "string"},

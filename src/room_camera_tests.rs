@@ -41,7 +41,7 @@ fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and
         ("Verfolge meine Computermaus", "follow", "mouse"),
         ("Stop tracking the mouse", "manual", "mouse"),
         ("Where did you last see my phone?", "recall", "phone"),
-        ("Where is my mouse?", "recall", "mouse"),
+        ("Where did you last see my mouse?", "recall", "mouse"),
         ("Wo hast du mein Handy zuletzt gesehen?", "recall", "phone"),
         ("Forget object locations", "clear_locations", ""),
         ("Forget what you saw", "forget", ""),

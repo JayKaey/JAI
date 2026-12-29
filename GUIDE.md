@@ -922,7 +922,7 @@ is one step up on what was just changed.
 away). "Turn the volume to 30 over ten minutes" and "fade Spotify to 20" go there bit by bit. "Fade out the music" takes five seconds in the background
 ("over ten minutes" as long as you say: at its end the player pauses and has its volume back), "fade it back in" returns to
 where it was, "turn it down slowly" is a step taken the same way, and any volume change he asks
-for meanwhile ends a fade. "Make Firefox as loud as Discord" and "make Firefox quieter than
+for meanwhile ends a fade. "Turn the music down by half" and "twice as loud" go by what it is now. "Make Firefox as loud as Discord" and "make Firefox quieter than
 Discord" read the other app's level off the mixer. "Set all apps to 100 %" (or "every volume",
 "all the volumes") sets their own levels and leaves the master alone; "my PC's volume" is the
 master. Questions ("is the sound on?") only ever read. Which device plays is
@@ -969,7 +969,9 @@ auf Sonora". What else is called so comes first (a game, a playlist, a style: "p
 order may stand beside a song: "play Bohemian Rhapsody and turn it up". And how it is played may stand
 behind it: "… on repeat" ("in Dauerschleife"), "… quietly", "… louder", "… at half volume", "… at 30
 percent", and for a playlist "… on shuffle". One song on repeat is over when you ask for the next one.
-"Play the album A Night at the Opera by Queen" plays the album, "play the live version of …" that one.
+"Play the album A Night at the Opera by Queen" plays the album, "play the live version of …" that one, "play this song
+live" the one that is on. "Play the newest album of Powerwolf" ("the newest song by …"; "what's their newest album" with the band's name tells it) asks
+Apple's catalogue what came out last; a live, a deluxe or a collected edition counts only where there is nothing else.
 A title he hears wrongly finds the song you have heard before by its sound: "Hellband for ladder" is
 "Hell Bent for Leather".
 A playlist may be named loosely: "play my rock playlist" takes the one with that word in its name,
@@ -1909,7 +1911,7 @@ Discord to 20 percent for half an hour", "turn on night light until six", "play 
 dark" (the music pauses then), "mach das HUD für eine Stunde rot". It is done now and put back by itself when the time is up: only what that order changed,
 and what Sir changed since stays. The end may also be something that happens: "mute Discord until
 the film is over", "do not disturb while I'm playing", "mute the music
-until the call is over", "turn the lights off until the download is done", "pause the music until the timer rings", "nicht stören, solange der Film läuft". When there
+until the call is over", "turn the lights off until the download is done", "pause the music until the timer rings", "nicht stören, solange der Film läuft", or you ("mute me until I'm back": away from mouse and keyboard for a minute, then there again). When there
 is nothing of the kind (no film plays), he says so and changes nothing. These ends are listed in "what is scheduled?"; "cancel that"
 keeps the change, "undo that" puts it back at once. Orders with a time of their own keep it
 ("mute for ten minutes", the sleep timer, timers, "keep the PC awake for two hours"). A restart drops the
@@ -2145,7 +2147,10 @@ The file orders ("rename this", "zip these", "print it twice", "copy the path of
 Dolphin's selection by copying it; with nothing selected he takes the folder itself, which the window's
 title names and Dolphin confirms over D-Bus. "What's in this folder?", "how big is this folder?", "which file here is
 the biggest?" and "what's the newest file in my downloads?" are answered aloud, and "open it" is the file just named. "Unzip my last download", "how big is my downloads folder" (he counts for eight seconds at
-most) and "delete the last screenshot" (he asks first; it goes to the Trash) need nothing selected.
+most) and "delete the last screenshot" (he asks first; it goes to the Trash) need nothing selected, nor do "zip my
+school folder" and "rename the last screenshot to map". "… and open it" or "… and send it to my phone" behind such an
+order, or behind "take a screenshot", means the file it made. "What are my biggest files?" ("the largest files in my
+downloads") looks for twelve seconds at most, names the first three and lists eight with where they lie.
 "Eject my USB stick" asks UDisks2 to unmount it and to switch off its port, as Dolphin does.
 "Give my browser more processing power" ("divert processing power to Firefox") raises the weight of
 that program's own unit in systemd (`CPUWeight` 1000, 20 for "less", until the program is closed, "back to normal" or "divert processing power equally"; on Windows it is
@@ -3267,6 +3272,8 @@ this picture" leaves only the subject sharp (`cut_out.rs`). The network is the o
 the processor at the lowest priority, about ten seconds a picture, and wants 8 GB of free memory meanwhile (else he says so);
 the picture itself stays as it is.
 
+"Where is my mouse?" ("I can't find my cursor", "wo ist mein Mauszeiger?") draws brackets that close in on the pointer.
+
 **"Make a QR code for my WiFi"** ("what's my WiFi password?", "zeig mir den WLAN-Code") shows the WiFi this PC is on,
 or was on last, as a code that a phone's camera takes. It holds the password: he neither says nor notes it, friends in a
 call can't ask for it, and the picture is deleted after ten minutes.
@@ -3655,7 +3662,8 @@ take the language model a few seconds.
   lessons are cancelled?", "is anything cancelled tomorrow?", "do I have a substitute teacher?",
   "is maths cancelled on Monday?" and "fällt morgen was aus?" tell what differs from the timetable.
   One subject is told by "do I have sport tomorrow?", "when is my next maths lesson?", "what room is
-  physics in?" and "who teaches English?"; "how long do I still have school?" counts to the last
+  physics in?" and "who teaches English?", one lesson by "what do I have in the second period
+  tomorrow?" (a cancelled one keeps its place); "how long do I still have school?" counts to the last
   bell. "How long until the holidays?", "when do the Easter holidays end?", "when does school start
   again?" and "when is my next day off?" come from the timetable's own holidays.
 - **Homework by word.** "I have maths homework for Monday, page 45", "add physics homework by

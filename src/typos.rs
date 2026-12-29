@@ -477,7 +477,8 @@ pub fn normalize_user_input_typos(text: &str) -> String {
     }
     // (A whole sentence his rules know in other words, before any of them takes a part of it.)
     if (2..=20).contains(&tokens.len()) {
-        if let Some(known) = crate::plain_english::known(text) {
+        // (Never without end: a wording that its own row took again read itself until the program fell over.)
+        if let Some(known) = crate::plain_english::known(text).filter(|known| crate::plain_english::known(known).is_none_or(|again| crate::plain_english::known(&again).is_none())) {
             return normalize_user_input_typos(&known);
         }
     }

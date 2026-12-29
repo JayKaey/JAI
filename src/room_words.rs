@@ -908,6 +908,10 @@ fn target(s: &str) -> Option<Value> {
     ] {
         if let Some(name) = s.strip_prefix(before).and_then(|n| n.strip_suffix(after)) {
             let target = subject(if matches!(action, "locate" | "recall") { off_its_place(name) } else { name });
+            // ("Where is my mouse?": the pointer, `kit_desk`.)
+            if target == "mouse" && matches!(before, "where is " | "where's " | "wheres " | "wo ist ") {
+                return None;
+            }
             // (His screen is seen in another way than the room is: "do you see my screen?")
             if objects::known(target) && !(target == "screen" && matches!(before, "do you see " | "see " | "siehst du " | "mein " | "meinen ")) {
                 return Some(json!({"action":action,"target":target}));

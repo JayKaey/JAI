@@ -86,9 +86,9 @@ static HOURS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
     const DAY: &str = r"(?: (?:today|tomorrow|on|this|right|now|for|heute|morgen|gerade|jetzt|am|(?:mon|tues|wednes|thurs|fri)day|(?:mon|diens|donners|frei)tag|mittwoch))*";
     let asks = |said: &str| re(&format!("^(?:{said}){DAY}$"));
     vec![
-        (asks(r"(?:do i have|have i got|is there|do we have) (?:any )?school|(?:hab|habe) ich(?: heute| morgen| am (?:\w+tag|mittwoch))? schule|ist(?: heute| morgen)? schule"), "any"),
+        (asks(r"(?:do i have|have i got|is there|do we have) (?:any )?school|do i (?:have|need) to go to school|muss ich(?: heute| morgen| am (?:\w+tag|mittwoch))? (?:in die|zur) schule|(?:hab|habe) ich(?: heute| morgen| am (?:\w+tag|mittwoch))? schule|ist(?: heute| morgen)? schule"), "any"),
         (asks(r"(?:when|what time|at what time) (?:does (?:my )?school (?:start|begin)|do i (?:start|have) school|do i (?:have to )?go back to school|is school|do i (?:have|need) to be (?:at|in) school)(?: again)?|(?:whats|what is|when is|whens) my first (?:lesson|class|subject|period)|(?:what|which lesson|which class) do (?:i|we) have first|wann (?:beginnt|fängt|startet|geht)(?: heute| morgen)? (?:die )?schule(?: wieder)?(?: an| los)?|wann (?:habe|muss) ich(?: heute| morgen)?(?: in der)? schule(?: sein)?|(?:was|welche stunde|welches fach) habe? ich(?: heute| morgen| am (?:\w+tag|mittwoch))? (?:als erstes|in der ersten(?: stunde)?)"), "start"),
-        (asks(r"(?:when|what time|at what time) (?:does (?:my )?school (?:end|finish)|is (?:my )?school (?:over|out)|do i (?:finish|get out of) school)|(?:whats|what is|when is|whens) my last (?:lesson|class|subject|period)|wann (?:ist|habe ich)(?: heute| morgen)? (?:die )?(?:schule aus|schulschluss|schule zu ende)"), "end"),
+        (asks(r"(?:when|what time|at what time) (?:does (?:my )?school (?:end|finish)|is (?:my )?school (?:over|out)|do i (?:finish|get out of) school)|(?:whats|what is|when is|whens) my last (?:lesson|class|subject|period)|wann (?:ist|habe ich)(?: heute| morgen)? (?:die )?(?:schule aus|schulschluss|schule zu ende)|wann habe ich(?: heute| morgen| am (?:\w+tag|mittwoch))? schluss"), "end"),
         (asks(r"how (?:long|much longer)(?: is it)? (?:until|till|before) (?:school (?:ends|is over|is out|finishes)|the end of school)|how (?:long|much longer) (?:do i|do we|will i) (?:still )?have (?:to be (?:at|in) )?school|how much longer (?:is|does) school(?: last| take| go on)?|wie lange (?:habe? ich|haben wir)(?: heute)?(?: noch)? (?:schule|unterricht)|wie lange(?: ist es)?(?: noch)? bis (?:zum )?schulschluss"), "until"),
         (asks(r"who (?:do i|do we) have next|who (?:teaches|gives|is teaching) my next (?:lesson|class)|(?:wen|bei wem) habe? ich als nächstes"), "who_next"),
         (asks(r"(?:what|which) (?:lesson|class|subject) (?:do i have next|is next|comes next)|(?:whats|what is|when is|whens|where is|wheres) my next (?:lesson|class|subject)|what do i have next|(?:what|which) room (?:do i have|am i in|is it) next|where do i (?:have to |need to )?(?:go|be) next|was habe ich als nächstes|welche stunde (?:kommt|habe ich) als nächstes|(?:wo|in welchen raum|in welchem raum) (?:muss|habe?|bin) ich als nächstes(?: hin| unterricht| sein)?"), "next"),
@@ -100,6 +100,18 @@ static HOURS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
 });
 
 const DAY: &str = r"(?:today|tomorrow|on|this|for|heute|morgen|am|übermorgen|the day after tomorrow|(?:mon|tues|wednes|thurs|fri)day|(?:mon|diens|donners|frei)tag|mittwoch)";
+
+/// Which lesson of the day, in English and in German.
+const PLACES: &str = "first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|erste|zweite|dritte|vierte|fünfte|sechste|siebte|achte|neunte|zehnte";
+/// "What do I have in the second period tomorrow?", "was habe ich morgen in der dritten Stunde?".
+static NTH: LazyLock<Regex> = LazyLock::new(|| {
+    re(&format!(concat!(
+        r"^(?:(?:what|which)(?: (?:lesson|class|subject))?(?: do (?:i|we) have| is)|whats)(?: {DAY})*(?: in| as)?(?: my| the| our)? (?P<a>{N}) (?:lesson|period|hour|class)(?: {DAY})*$",
+        r"|^(?:was|welches fach) (?:habe?n? (?:ich|wir)|ist)(?: {DAY})* (?:in der|meine|die) (?P<b>{N})n? stunde(?: {DAY})*$",
+        r"|^(?:do (?:i|we) have|have i got|is there)(?: a| an| the| my)? (?P<c>{N}) (?:lesson|period)(?: {DAY})*$",
+        r"|^(?:habe?|muss) ich(?: {DAY})* zur (?P<d>{N})n?(?: stunde)?(?: {DAY})*$",
+    ), DAY = DAY, N = PLACES))
+});
 
 /// "Do I have sport tomorrow?", "when is my next maths lesson?", "what room is physics in?", "who
 /// teaches English?": when, where and with whom one subject is.
@@ -167,6 +179,41 @@ fn free_periods(lessons: &[Lesson], day: NaiveDate, now: chrono::NaiveDateTime) 
     held.windows(2).map(|w| (w[0].end, w[1].start)).filter(|(from, to)| (*to - *from).num_minutes() >= 30 && day.and_time(*to) > now).collect()
 }
 
+/// When the periods are, as far as the lessons tell: a double lesson fills two of about 45 minutes.
+fn periods_of(lessons: &[Lesson]) -> Vec<crate::webuntis_client::Period> {
+    let mut starts: Vec<(NaiveTime, NaiveTime)> = lessons
+        .iter()
+        .flat_map(|l| {
+            let minutes = (l.end - l.start).num_minutes();
+            let n = ((minutes + 10) / 45).max(1);
+            let after = move |k: i64| l.start + chrono::Duration::minutes(minutes * k / n);
+            (0..n).map(move |k| (after(k), after(k + 1)))
+        })
+        .collect();
+    starts.sort();
+    starts.dedup_by(|next, kept| (next.0 - kept.0).num_minutes() < 20);
+    starts.into_iter().zip(1..).map(|((from, to), n)| (0, n, from, to)).collect()
+}
+
+/// What stands in the `n`th period of that day (None: no lesson at all). `grid`: when the school's periods are.
+fn period_line(n: u32, grid: &[crate::webuntis_client::Period], lessons: &[Lesson], day: NaiveDate, today: NaiveDate) -> Option<String> {
+    lessons.iter().find(|l| l.date == day)?;
+    let on = crate::pim::on_day(day, today);
+    let nth = PLACES.split('|').nth(n as usize - 1).unwrap_or("next");
+    let weekday = day.weekday().number_from_sunday();
+    let Some((_, _, from, to)) = grid.iter().find(|p| p.1 == n && p.0 == weekday).or_else(|| grid.iter().find(|p| p.1 == n)).copied() else {
+        return Some(format!("There is no {nth} period {on}, Sir."));
+    };
+    let middle = from + (to - from) / 2;
+    let at = from.format("%-H:%M");
+    let there = lessons.iter().filter(|l| l.date == day && l.start <= middle && l.end > middle).min_by_key(|l| l.status == LessonStatus::Cancelled);
+    Some(match there {
+        Some(l) if l.status == LessonStatus::Cancelled => format!("{} at {at} is cancelled, Sir.", l.display_subject()),
+        Some(l) => l.rooms.first().map_or(format!("{} at {at}, Sir.", l.display_subject()), |room| format!("{} in room {room} at {at}, Sir.", l.display_subject())),
+        None => format!("The {nth} period is free {on}, Sir."),
+    })
+}
+
 fn hours_line(ask: &str, lessons: &[Lesson], day: NaiveDate, now: chrono::NaiveDateTime) -> Option<String> {
     let at = |t: NaiveTime| t.format("%-H:%M").to_string();
     let with = |l: &Lesson| l.rooms.first().map_or(l.display_subject(), |room| format!("{} in room {room}", l.display_subject()));
@@ -174,6 +221,7 @@ fn hours_line(ask: &str, lessons: &[Lesson], day: NaiveDate, now: chrono::NaiveD
     held.sort_by_key(|l| l.start);
     let (first, last) = (held.first()?, held.iter().max_by_key(|l| l.end)?);
     let on = crate::pim::on_day(day, now.date());
+
     let to_come = held.iter().find(|l| l.start > now.time());
     Some(match (ask, to_come) {
         ("until", _) if day != now.date() || now.time() >= last.end => "School is over for today, Sir.".to_string(),
@@ -443,6 +491,9 @@ pub fn school_command(s: &str) -> Option<Value> {
         return Some(json!({"action": "hours", "ask": ask, "day": day}));
     }
     let day = || crate::integration_router::day_phrase(s);
+    if let Some(n) = NTH.captures(s).and_then(|c| pick(&c, &["a", "b", "c", "d"])).and_then(|word| PLACES.split('|').position(|place| place == word)) {
+        return Some(json!({"action": "hours", "ask": format!("lesson {}", n % 10 + 1), "day": day()}));
+    }
     if CHANGED[0].is_match(s) {
         return Some(json!({"action": "hours", "ask": "changed", "day": day()}));
     }
@@ -959,7 +1010,8 @@ pub async fn school(ctx: &crate::tools::ToolContext, args: &Value) -> Result<Str
                 lessons => lessons?,
             };
             // ("When does school start?" in the evening is about the next school day.)
-            if asked.is_none() && matches!(ask, "start" | "changed") && !lessons.iter().any(|l| l.date == day && l.start > now.time()) {
+            let nth = ask.strip_prefix("lesson ").and_then(|n| n.parse::<u32>().ok());
+            if asked.is_none() && (nth.is_some() || matches!(ask, "start" | "changed")) && !lessons.iter().any(|l| l.date == day && l.start > now.time()) {
                 day += Days::days(1);
                 while matches!(day.weekday(), chrono::Weekday::Sat | chrono::Weekday::Sun) {
                     day += Days::days(1);
@@ -971,7 +1023,17 @@ pub async fn school(ctx: &crate::tools::ToolContext, args: &Value) -> Result<Str
                 lessons = ctx.pim.lessons(today, today + Days::days(7)).await?;
                 day = (0..=7).map(|n| today + Days::days(n)).find(|day| !free_periods(&lessons, *day, now).is_empty()).unwrap_or(today);
             }
-            let told = if ask == "changed" { changed_line(&lessons, args["subject"].as_str(), day, today) } else { hours_line(ask, &lessons, day, now) };
+            let told = match nth {
+                Some(n) => {
+                    let mut grid = ctx.pim.periods().await;
+                    if grid.is_empty() {
+                        grid = periods_of(&ctx.pim.lessons(day, day + Days::days(7)).await.unwrap_or_default());
+                    }
+                    period_line(n, &grid, &lessons, day, today)
+                }
+                None if ask == "changed" => changed_line(&lessons, args["subject"].as_str(), day, today),
+                None => hours_line(ask, &lessons, day, now),
+            };
             let line = match told {
                 Some(line) => line,
                 None if matches!(ask, "next" | "who_next") => {
@@ -1288,6 +1350,9 @@ mod tests {
     #[test]
     fn the_timetable_answers_in_one_sentence() {
         assert_eq!(school_command("what lesson do i have tomorrow"), None, "that day's timetable");
+        for said in ["what do i have in the second period tomorrow", "what is my second lesson tomorrow", "was habe ich morgen in der zweiten stunde", "was ist morgen meine zweite stunde"] {
+            assert_eq!(school_command(said), Some(json!({"action": "hours", "ask": "lesson 2", "day": "tomorrow"})), "{said}");
+        }
         let lesson = |day: u32, start: NaiveTime, end: NaiveTime, subject: &str, status: LessonStatus| Lesson {
             date: d(day), start, end, subject: subject.into(), subject_long: subject.into(), teachers: Vec::new(), rooms: vec!["204".into()], original_rooms: Vec::new(), original_teachers: Vec::new(), status, note: String::new(),
         };
@@ -1296,6 +1361,13 @@ mod tests {
         let told = |ask: &str, day: u32, h: u32, m: u32| hours_line(ask, &all, d(day), d(17).and_time(t(h, m)));
         assert_eq!(told("any", 17, 7, 0).as_deref(), Some("Yes, Sir, today from 9:50 to 13:00."), "the first lesson is cancelled");
         assert_eq!(told("any", 19, 7, 0), None);
+        // (Three double lessons are six periods; the day after begins and ends with the first two.)
+        let nth = |n: u32, day: u32| period_line(n, &periods_of(&all), &all, d(day), d(17));
+        assert_eq!([1, 2, 3, 6, 7].map(|n| nth(n, 17).unwrap()), ["Physics at 8:00 is cancelled, Sir.", "Physics at 8:45 is cancelled, Sir.", "Mathematics in room 204 at 9:50, Sir.", "German in room 204 at 12:15, Sir.", "There is no seventh period today, Sir."]);
+        assert_eq!(nth(5, 18).as_deref(), Some("The fifth period is free tomorrow, Sir."));
+        assert_eq!(nth(1, 19), None, "no school at all");
+        let grid = [(0, 1, t(7, 15), t(8, 0)), (3, 1, t(8, 0), t(8, 45))];
+        assert_eq!(period_line(1, &grid, &all, d(18), d(17)).as_deref(), Some("The first period is free tomorrow, Sir."), "the school's own grid leads");
         assert_eq!(told("start", 18, 20, 0).as_deref(), Some("Tomorrow at 8:00, Sir, with Physics in room 204."));
         assert_eq!(told("end", 17, 10, 0).as_deref(), Some("Today at 13:00, Sir, after German."));
         assert_eq!(told("now", 17, 10, 0).as_deref(), Some("Mathematics in room 204 until 11:20, Sir."));

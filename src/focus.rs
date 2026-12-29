@@ -343,6 +343,11 @@ impl FocusTracker {
     }
 
     /// The file "that file" means.
+    /// The file an order made or named in the last two minutes: "… and send it to my phone".
+    pub fn file_just_made(&self) -> Option<PathBuf> {
+        self.read(|s| s.file.as_ref().filter(|f| f.fresh(Duration::from_secs(120))).map(|f| f.value.clone())).filter(|file| file.exists())
+    }
+
     pub fn last_file(&self) -> Option<PathBuf> {
         self.read(|s| s.file.as_ref().filter(|f| f.fresh(FILE_FOCUS_TTL)).map(|f| f.value.clone()))
     }

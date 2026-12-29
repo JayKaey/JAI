@@ -230,6 +230,19 @@ pub fn parse_holidays(v: &Value) -> Vec<Holiday> {
     out
 }
 
+/// One period of a weekday (1 is Sunday): its number, its begin and its end.
+pub type Period = (u32, u32, NaiveTime, NaiveTime);
+
+pub fn parse_periods(v: &Value) -> Vec<Period> {
+    let units = |day: &Value| day["timeUnits"].as_array().cloned().unwrap_or_default();
+    let days = v.as_array().into_iter().flatten().flat_map(|day| units(day).into_iter().enumerate().map(|(i, unit)| (day["day"].as_u64().unwrap_or(0) as u32, i as u32 + 1, unit)));
+    days.filter_map(|(day, nth, unit)| {
+        let number = unit["name"].as_str().and_then(|name| name.trim().trim_end_matches('.').parse().ok()).unwrap_or(nth);
+        Some((day, number, parse_time(&unit["startTime"])?, parse_time(&unit["endTime"])?))
+    })
+    .collect()
+}
+
 /// The holiday `day` falls in, if any.
 pub fn holiday_on(holidays: &[Holiday], day: NaiveDate) -> Option<&Holiday> {
     holidays.iter().find(|h| h.from <= day && day <= h.to)
@@ -578,6 +591,14 @@ impl WebUntis {
             return Err(SIGN_IN_FIRST.into());
         }
         self.rpc(cfg, auth, "getHolidays", json!({})).await.map(|v| parse_holidays(&v))
+    }
+
+    /// When the school's periods are (JSON-RPC `getTimegridUnits`).
+    pub async fn periods(&self, cfg: &WebUntisSettings, auth: Auth<'_>) -> Result<Vec<Period>, String> {
+        if auth.is_empty() {
+            return Err(SIGN_IN_FIRST.into());
+        }
+        self.rpc(cfg, auth, "getTimegridUnits", json!({})).await.map(|v| parse_periods(&v))
     }
 
     /// Exams and homework due in [from, to] (each best effort: schools switch them off).
@@ -932,6 +953,10 @@ mod tests {
         assert_eq!(holiday_line(&all[0]), "The autumn holidays: no school until Monday 2 November.");
         assert_eq!((holiday_name("Beweglicher Ferientag"), holiday_meant("when are the summer holidays"), holiday_meant("when are the holidays")), ("Beweglicher Ferientag".into(), Some("sommer"), None));
         assert!(parse_holidays(&json!({"error": "no"})).is_empty());
+        let t = |h: u32, m: u32| NaiveTime::from_hms_opt(h, m, 0).unwrap();
+        let grid = json!([{"day": 2, "timeUnits": [{"name": "0", "startTime": 715, "endTime": 800}, {"name": "1", "startTime": 800, "endTime": 845}]}, {"day": 3, "timeUnits": [{"name": "early", "startTime": 800, "endTime": 845}]}]);
+        assert_eq!(parse_periods(&grid), [(2, 0, t(7, 15), t(8, 0)), (2, 1, t(8, 0), t(8, 45)), (3, 1, t(8, 0), t(8, 45))]);
+        assert!(parse_periods(&json!({"error": "no right"})).is_empty());
     }
 
     #[test]

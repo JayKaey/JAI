@@ -141,6 +141,20 @@ fn lies_in(folders: &[PathBuf], name: &str) -> Option<PathBuf> {
     })
 }
 
+/// The file or folder of Sir's that is called so ("school", "documents/essay").
+pub(crate) async fn by_name(named: &str) -> Result<PathBuf, String> {
+    let (at, name) = named.split_once('/').and_then(|(at, name)| Some((place(&at.to_lowercase())?, name))).map_or((None, named), |(at, name)| (Some(at), name));
+    let folders: Vec<PathBuf> = match at {
+        Some(at) => vec![user_folder(at)],
+        None => PLACES.iter().map(|place| user_folder(place)).chain(crate::apps::home_dir()).collect(),
+    };
+    match place(&name.to_lowercase()).filter(|_| at.is_none()).map(user_folder).or_else(|| lies_in(&folders, name)) {
+        Some(path) => Ok(path),
+        None if at.is_some() => Err(format!("I find no {name} there, Sir.")),
+        None => crate::file_ops::resolve_existing(name, None).await.map_err(|_| format!("I find no file or folder called {name}, Sir.")),
+    }
+}
+
 /// The file or folder `command` names: several, or a folder, go as one zip.
 async fn named_file(tools: &ToolContext, content: &str) -> Result<PathBuf, String> {
     let path = match content {
@@ -150,18 +164,7 @@ async fn named_file(tools: &ToolContext, content: &str) -> Result<PathBuf, Strin
             one if one.len() == 1 => one.into_iter().next().unwrap_or_default(),
             several => return crate::kit_files::packed(several).await,
         },
-        named => {
-            let (at, name) = named.split_once('/').and_then(|(at, name)| Some((place(&at.to_lowercase())?, name))).map_or((None, named), |(at, name)| (Some(at), name));
-            let folders: Vec<PathBuf> = match at {
-                Some(at) => vec![user_folder(at)],
-                None => PLACES.iter().map(|place| user_folder(place)).chain(crate::apps::home_dir()).collect(),
-            };
-            match place(&name.to_lowercase()).filter(|_| at.is_none()).map(user_folder).or_else(|| lies_in(&folders, name)) {
-                Some(path) => path,
-                None if at.is_some() => return Err(format!("I find no {name} there, Sir.")),
-                None => crate::file_ops::resolve_existing(name, None).await.map_err(|_| format!("I find no file or folder called {name}, Sir."))?,
-            }
-        }
+        named => by_name(named).await?,
     };
     if path.is_dir() { crate::kit_files::packed(vec![path]).await } else { Ok(path) }
 }
@@ -179,6 +182,11 @@ pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, Strin
     let stark = &tools.stark;
     let drop = &stark.features.airdrop;
     let content = if args["file"] == true { named_file(tools, &content).await?.to_string_lossy().into_owned() } else { content };
+    // ("Take a screenshot and send it to my phone": that picture. It sent the text on the clipboard.)
+    let content = match tools.focus.file_just_made().filter(|file| content == "it" && file.is_file()) {
+        Some(file) => file.to_string_lossy().into_owned(),
+        None => content,
+    };
     let lower = content.to_lowercase();
     let (shown, said) = if matches!(lower.as_str(), "screenshot" | "screen" | "my screen") {
         let shot = screenshot().await?;

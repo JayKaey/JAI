@@ -228,6 +228,27 @@ impl Pim {
         }
     }
 
+    /// When the school's periods are, read from WebUntis once (none where it does not tell).
+    pub async fn periods(&self) -> Vec<webuntis_client::Period> {
+        static KNOWN: std::sync::OnceLock<Vec<webuntis_client::Period>> = std::sync::OnceLock::new();
+        if let Some(known) = KNOWN.get() {
+            return known.clone();
+        }
+        if self.config().missing(WEBUNTIS).is_some() {
+            return Vec::new();
+        }
+        let cfg = self.config().read(|s| s.webuntis.clone());
+        let (password, session) = self.untis_auth();
+        let auth = Auth { password: password.as_deref(), session: session.as_deref() };
+        match timed(self.untis().periods(&cfg, auth)).await {
+            Ok(all) => KNOWN.get_or_init(|| all).clone(),
+            Err(e) => {
+                warn!("[UNTIS] The time grid is unavailable: {e}");
+                Vec::new()
+            }
+        }
+    }
+
     /// Why `day` has no school, if it has none: a holiday, or a weekday whose lessons are all
     /// cancelled. None when there is school or WebUntis cannot tell.
     pub async fn no_school(&self, day: NaiveDate) -> Option<String> {

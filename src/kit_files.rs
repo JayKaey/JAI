@@ -97,6 +97,19 @@ static FOLDER_SIZE: LazyLock<Regex> = LazyLock::new(|| {
         r"^how\s+(?:big|large|full)\s+(?:is|are)\s+(?:my\s+|the\s+)?(?P<a>{AT})(?:\s+folder)?$|^how\s+much\s+(?:disk\s+)?(?:space|room|storage)\s+(?:do|does|are|is)\s+(?:my\s+|the\s+)?(?P<b>{AT})(?:\s+folder)?\s+(?:take|taking|use|using|need)(?:\s+up)?$|^wie\s+(?:groß|voll)\s+(?:ist|sind)\s+(?:mein|meine|der|die)\s+(?P<c>{AT})(?:[\s-]*ordner)?$|^wie\s+viel\s+(?:platz|speicher)\s+(?:brauchen|braucht|belegen|belegt)\s+(?:mein|meine|der|die)\s+(?P<d>{AT})(?:[\s-]*ordner)?$"
     ))
 });
+/// "What are my biggest files?", "which files take up the most space?", "zeig mir die größten Dateien im Downloads-Ordner".
+static HEAVIEST: LazyLock<Regex> = LazyLock::new(|| {
+    const IN: &str = r"(?: (?:in|on|of|inside|auf|im|in den) (?:my |the |meinen |meinem |den |dem )?(?:(?P<at>downloads?|documents|pictures|photos|videos|movies|music|desktop|dokumenten?|bildern?|fotos|musik|filmen?|schreibtisch)(?: folder|ordner)?|pc|computer|disk|drive|rechner))?";
+    re(&format!(concat!(
+        r"^(?:(?:what|which) are |whats |what is |show me |list |find |was sind |zeige?(?: mir)? )?(?:the |my |die |meine )?(?:\w+ )?(?:biggest|largest|heaviest|größten?) (?:files?|dateien|datei){IN}$",
+        r"|^(?:which|what|welche) (?:files|dateien) (?:are|take(?: up)?|sind|brauchen) (?:the |die |am )?(?:biggest|largest|most (?:space|room)|größten|meisten platz){TWO}$",
+    ), IN = IN, TWO = IN.replace("<at>", "<b>")))
+});
+/// "Zip my school folder", "zip the folder school": the folder's name.
+static ZIP_NAMED: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:zip|compress|pack)(?: up)? (?:(?:my |the )folder (?P<a>[\w .-]{2,40})|(?:my |the )?(?P<b>[\w .-]{2,40}?) folder)$|^(?:zippe?|packe?|komprimiere?) (?:den |meinen )?(?:ordner (?P<c>[\w .-]{2,40})|(?P<d>[\w .-]{2,40}?)[ -]?ordner)$"));
+/// "Rename the last screenshot to map".
+static RENAME_SHOT: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:rename|call|name) (?:my |the )?(?:last|latest|newest) screenshot (?:(?:to|as|into) )?(?P<a>.+)$|^(?:be)?nenne? (?:den |meinen )(?:letzten|neuesten) screenshot (?:um )?(?:in )?(?P<b>.+?)(?: um)?$"));
+
 /// "What's the largest folder in my downloads?", "which folder in my documents is the biggest?"
 static LARGEST: LazyLock<Regex> = LazyLock::new(|| {
     const IN: &str = r"(?:in|on|of|inside|auf|unter) (?:my |the |meinen |meinem |den |dem )?(?P<at>downloads?|documents|pictures|photos|videos|movies|music|desktop|home|dokumenten?|bildern?|fotos|musik|filmen?|schreibtisch)(?: folder|ordner)?";
@@ -162,7 +175,15 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
         let what = if c.name("bin").or(c.name("bin2")).is_some() { "bin" } else if c.name("temp").or(c.name("temp2")).is_some() { "temp" } else { "both" };
         return Some(json!({"action": "free_space", "what": what}));
     }
-    if let Some(c) = RENAME.captures(s) {
+    // ("Rename it to map and open it": two orders.)
+    static THEN: LazyLock<Regex> = LazyLock::new(|| re(r" (?:and|und|then|dann) (?:then |dann )?(?:open|send|show|copy|delete|move|print|zip|play|put|share|close|öffne|schicke?|zeige?|kopiere?|lösche?|drucke?|schließe?) "));
+    if let Some(c) = RENAME_SHOT.captures(s).filter(|_| !THEN.is_match(s)) {
+        return Some(json!({"action": "rename", "name": named(&c, &["a", "b"])?, "shot": "last"}));
+    }
+    if let Some(c) = HEAVIEST.captures(s) {
+        return Some(json!({"action": "largest_files", "folder": pick(&c, &["at", "b"])}));
+    }
+    if let Some(c) = RENAME.captures(s).filter(|_| !THEN.is_match(s)) {
         return Some(json!({"action": "rename", "name": named(&c, &["n", "n2", "n3"])?}));
     }
     if let Some(args) = s.contains("pdf").then(|| crate::pdf_kit::command(s, original)).flatten() {
@@ -184,6 +205,9 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
     }
     if ZIP.is_match(s) {
         return Some(json!({"action": "zip"}));
+    }
+    if let Some(folder) = ZIP_NAMED.captures(s).and_then(|c| named(&c, &["a", "b", "c", "d"])).filter(|folder| !matches!(folder.to_lowercase().as_str(), "this" | "that" | "selected" | "whole")) {
+        return Some(json!({"action": "zip", "folder": folder}));
     }
     if UNZIP.is_match(s) {
         return Some(json!({"action": "unzip"}));
@@ -334,7 +358,7 @@ pub fn only_looks(args: &Value) -> bool {
         "last_download" => args["tell"] == true,
         "free_space" => !args["confirmed"].as_bool().unwrap_or(false),
         // (Nothing goes without his click in the window.)
-        "duplicates" | "folder_size" | "largest_folder" | "folder_here" => true,
+        "duplicates" | "folder_size" | "largest_folder" | "largest_files" | "folder_here" => true,
         "pdf" => args["do"] == "count",
         "describe_picture" => true,
         "read_picture" => args["copy"] != true,
@@ -370,11 +394,22 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         "remove_folder" => remove_folder(args),
         "new_folder" => new_folder(ctx, args["name"].as_str().unwrap_or(""), args["at"].as_str()).await,
         "copy_path" => copy_path(ctx).await,
-        "rename" => rename(ctx, args["name"].as_str().unwrap_or("")).await,
-        "zip" => zip(ctx).await,
+        "rename" => rename(ctx, args["name"].as_str().unwrap_or(""), args["shot"] == "last").await,
+        "zip" => zip(ctx, args["folder"].as_str()).await,
         "unzip" => unzip(ctx, args["last"] == true).await,
         "folder_size" => folder_size(args["folder"].as_str().unwrap_or("")).await,
         "largest_folder" => largest_folder(args["folder"].as_str().unwrap_or("")).await,
+        "largest_files" => largest_files(args["folder"].as_str()).await,
+        // ("Zip my school folder and open it", `compound_planner`.)
+        "open_named" => {
+            // (Without a file the order before it failed, and has said so.)
+            let Some(file) = ctx.focus.file_just_made() else { return Ok(say("Nothing to open.", "")) };
+            if tied() {
+                return Ok(not_in_a_test(&format!("Would open {}", name_of(&file))));
+            }
+            crate::file_ops::open_path(&file).await?;
+            Ok(say(format!("Opened {}.", name_of(&file)), format!("Opening {}, Sir.", name_of(&file))))
+        }
         "folder_here" => folder_here(ctx, args).await,
         "screenshots" => {
             let last = tokio::task::spawn_blocking(crate::image_viewer::latest_screenshot).await.map_err(|e| e.to_string())?.ok_or("I found no screenshot of yours, Sir.")?;
@@ -618,8 +653,12 @@ fn keep_undo(done: &'static str, args: Value) {
 
 // -------------------------------------------------------------------------- the orders ----
 
-async fn rename(ctx: &ToolContext, said: &str) -> Result<String, String> {
-    let (_, items) = selected(ctx, "the file to rename").await?;
+async fn rename(ctx: &ToolContext, said: &str, last_shot: bool) -> Result<String, String> {
+    let items = if last_shot {
+        vec![tokio::task::spawn_blocking(crate::image_viewer::latest_screenshot).await.map_err(|e| e.to_string())?.ok_or("I found no screenshot of yours, Sir.")?]
+    } else {
+        selected(ctx, "the file to rename").await?.1
+    };
     let [item] = items.as_slice() else { return Err("Select just the one file to rename, Sir.".to_string()) };
     let name = new_name(item, said)?;
     let to = item.with_file_name(&name);
@@ -631,6 +670,7 @@ async fn rename(ctx: &ToolContext, said: &str) -> Result<String, String> {
     }
     std::fs::rename(item, &to).map_err(|e| format!("I couldn't rename {}, Sir: {e}", name_of(item)))?;
     keep_undo("The old name is back.", json!({"action": "move_back", "from": to, "to": item}));
+    ctx.focus.note_file(&to);
     Ok(say(format!("Renamed {} to {name}.", name_of(item)), format!("Renamed it to {name}, Sir.")))
 }
 
@@ -714,8 +754,14 @@ fn zip_args(out: &Path, items: &[PathBuf]) -> Vec<OsString> {
     args
 }
 
-async fn zip(ctx: &ToolContext) -> Result<String, String> {
-    let (folder, items) = selected(ctx, "what to zip").await?;
+async fn zip(ctx: &ToolContext, named: Option<&str>) -> Result<String, String> {
+    let (folder, items) = match named {
+        Some(name) => {
+            let path = crate::airdrop_bridge::by_name(name).await?;
+            (path.parent().map(Path::to_path_buf).unwrap_or_default(), vec![path])
+        }
+        None => selected(ctx, "what to zip").await?,
+    };
     let stem = match items.as_slice() {
         [one] => one.file_stem().map(|s| s.to_string_lossy().into_owned()),
         _ => folder.file_name().map(|s| s.to_string_lossy().into_owned()),
@@ -726,6 +772,7 @@ async fn zip(ctx: &ToolContext) -> Result<String, String> {
         return Ok(not_in_a_test(&format!("Would zip {} items into {}", items.len(), out.display())));
     }
     tar(zip_args(&out, &items)).await?;
+    ctx.focus.note_file(&out);
     let size = std::fs::metadata(&out).map(|m| crate::disk_map::spoken_size(m.len())).unwrap_or_default();
     Ok(say(format!("Zipped {} item{} into {} ({size}).", items.len(), if items.len() == 1 { "" } else { "s" }, name_of(&out)), format!("Zipped into {}, Sir.", name_of(&out))))
 }
@@ -880,6 +927,58 @@ fn by_weight(root: &Path, until: std::time::Instant) -> (Vec<(u64, String)>, boo
     (found, all)
 }
 
+/// The heaviest files under `root`, and whether there was time for all. (What lies in a hidden folder is a program's.)
+fn heaviest(root: &Path, until: std::time::Instant) -> (Vec<(u64, PathBuf)>, bool) {
+    const MOST: usize = 8;
+    let (mut found, mut open) = (Vec::<(u64, PathBuf)>::new(), vec![root.to_path_buf()]);
+    while let Some(folder) = open.pop() {
+        if std::time::Instant::now() > until {
+            return (found, false);
+        }
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let Ok(meta) = entry.metadata() else { continue };
+            if name.to_string_lossy().starts_with('.') || name == "AppData" {
+                continue;
+            }
+            if meta.is_dir() {
+                open.push(entry.path());
+            } else if meta.is_file() {
+                let at = found.partition_point(|(size, _)| *size >= meta.len());
+                if at < MOST {
+                    found.insert(at, (meta.len(), entry.path()));
+                    found.truncate(MOST);
+                }
+            }
+        }
+    }
+    (found, true)
+}
+
+async fn largest_files(named: Option<&str>) -> Result<String, String> {
+    use crate::disk_map::spoken_size;
+    let known = named.map(his_folder);
+    if tied() {
+        return Ok(not_in_a_test(&format!("Would weigh the files in {}", known.unwrap_or("home"))));
+    }
+    let root = match known {
+        Some(folder) => crate::disk_map::resolve(Some(folder))?,
+        None => crate::apps::home_dir().ok_or("I can't find your home folder, Sir.")?,
+    };
+    let (found, all) = tokio::task::spawn_blocking(move || heaviest(&root, std::time::Instant::now() + Duration::from_secs(12))).await.map_err(|e| e.to_string())?;
+    let at = |path: &Path| path.parent().map(name_of).unwrap_or_default();
+    let place = known.map_or("home folder".to_string(), |folder| format!("{folder} folder"));
+    let Some((most, first)) = found.first() else {
+        let line = format!("There is no file in your {place}, Sir.");
+        return Ok(say(&line, &line));
+    };
+    let then: Vec<String> = found.iter().skip(1).take(2).map(|(size, path)| format!("{} with {}", name_of(path), spoken_size(*size))).collect();
+    let line = format!("The largest file in your {place}{} is {}, Sir, with {}.", if all { "" } else { ", as far as I got in twelve seconds," }, name_of(first), spoken_size(*most));
+    let list: Vec<String> = found.iter().map(|(size, path)| format!("{:>10}  {}  ({})", spoken_size(*size), name_of(path), at(path))).collect();
+    let more = if then.is_empty() { String::new() } else { format!(" Then {}.", crate::briefing::join_and(&then)) };
+    Ok(say(format!("{line}\n{}", list.join("\n")), format!("{line}{more}")))
+}
+
 async fn largest_folder(named: &str) -> Result<String, String> {
     use crate::disk_map::spoken_size;
     let known = his_folder(named);
@@ -965,6 +1064,7 @@ async fn unzip(ctx: &ToolContext, last: bool) -> Result<String, String> {
         let _ = std::fs::remove_dir(&dest);
         return Err(e);
     }
+    ctx.focus.note_file(&dest);
     Ok(say(format!("Unpacked {} into {}.", name_of(archive), dest.display()), format!("Unpacked into the folder {}, Sir.", name_of(&dest))))
 }
 
@@ -1502,6 +1602,16 @@ mod tests {
         }
         assert_eq!(order("Convert this to JPG"), json!({"action": "convert", "to": "jpg"}));
         assert_eq!(order("Make my last screenshot smaller"), json!({"action": "shrink", "shot": "last"}));
+        assert_eq!(order("Rename the last screenshot to Map"), json!({"action": "rename", "name": "Map", "shot": "last"}));
+        assert_eq!(order("Rename this to salt and pepper"), json!({"action": "rename", "name": "salt and pepper"}));
+        assert!(command("rename this to map and open it", "Rename this to map and open it").is_none(), "two orders");
+        assert!(command("zip folder out of range", "zip directory out of range").is_none(), "what an error says");
+        for (said, folder) in [("What are my biggest files?", Value::Null), ("Show me my biggest files", Value::Null), ("Which files take up the most space?", Value::Null), ("the largest files in my downloads", json!("downloads")), ("Zeig mir die größten Dateien", Value::Null)] {
+            assert_eq!(order(said), json!({"action": "largest_files", "folder": folder}), "{said}");
+        }
+        for (said, folder) in [("Zip my school folder", "school"), ("zip the folder Holiday Pictures", "Holiday Pictures")] {
+            assert_eq!(order(said), json!({"action": "zip", "folder": folder}), "{said}");
+        }
         assert_eq!(order("Convert this screenshot to JPG"), json!({"action": "convert", "to": "jpg", "shot": "this"}));
         assert_eq!(order("save these pictures as webp"), json!({"action": "convert", "to": "webp"}));
         for said in ["Unzip my last download", "extract the latest zip", "unpack what I just downloaded", "Entpacke den letzten Download"] {

@@ -3114,7 +3114,7 @@ impl Brain {
                         Some(rest) => format!("Your playlists are {}, Sir.", rest.split(". Track index").next().unwrap_or(rest).trim_end_matches('.')),
                         None => first_sentence(out),
                     }),
-                    "what_is_playing" if out.contains("\nSpoken: ") => out.rsplit_once("\nSpoken: ").map(|(_, line)| line.trim().to_string()),
+                    "what_is_playing" | "newest" if out.contains("\nSpoken: ") => out.rsplit_once("\nSpoken: ").map(|(_, line)| line.trim().to_string()),
                     "what_is_playing" | "now_playing" => Some(match now_song(out).filter(|_| out.starts_with("Now playing: ")) {
                         Some(song) => format!("This is {song}, Sir."),
                         None => "Nothing is playing at the moment, Sir.".into(),

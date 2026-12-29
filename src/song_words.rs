@@ -81,6 +81,42 @@ fn first_year(found: &serde_json::Value, title: &str, artist: &str) -> Option<St
     same(found, title, artist).into_iter().filter_map(|one| one["releaseDate"].as_str()?.get(..4)).min().map(String::from)
 }
 
+/// An artist's newest album or song that is out, and its year: Apple's catalogue knows it.
+pub async fn newest(artist: &str, album: bool) -> Result<(String, String), String> {
+    let ask = |what: &'static str, with: Vec<(&'static str, String)>| async move {
+        let url = reqwest::Url::parse_with_params(&format!("https://itunes.apple.com/{what}"), with).map_err(|e| e.to_string())?;
+        crate::image_viewer::get_json(url.as_str(), std::time::Duration::from_secs(8)).await
+    };
+    let sorry = |e: String| {
+        tracing::info!("[MUSIC] Nobody says what is newest: {e}");
+        "I can't look that up just now, Sir.".to_string()
+    };
+    let none = || format!("I can't find a new {} of {artist}, Sir.", if album { "album" } else { "song" });
+    let who = ask("search", vec![("term", artist.into()), ("entity", "musicArtist".into()), ("limit", "5".into())]).await.map_err(sorry)?;
+    let all = who["results"].as_array().cloned().unwrap_or_default();
+    let named = |one: &&serde_json::Value| one["artistName"].as_str().is_some_and(|name| crate::music::compact(name) == crate::music::compact(artist));
+    let id = all.iter().find(named).or(all.first()).and_then(|one| one["artistId"].as_i64()).ok_or_else(none)?;
+    let entity = if album { "album" } else { "song" };
+    let found = ask("lookup", vec![("id", id.to_string()), ("entity", entity.into()), ("limit", "100".into()), ("sort", "recent".into())]).await.map_err(sorry)?;
+    newest_of(&found, album, &chrono::Utc::now().format("%Y-%m-%d").to_string()).ok_or_else(none)
+}
+
+/// The newest of them that is out by `today`, a live, a deluxe or a collected edition only where there is nothing else.
+fn newest_of(found: &serde_json::Value, album: bool, today: &str) -> Option<(String, String)> {
+    // ("Prelude (Original 1976 Masters)" came out in 2026; "Master of Puppets" is a name.)
+    static AGAIN: LazyLock<Regex> = LazyLock::new(|| {
+        crate::pattern::re(r"(?i)\b(?:live|deluxe|remaster(?:ed)?|anniversary|greatest|best of|edition|remix(?:ed)?|instrumentals?|karaoke|orchestral)\b|- (?:ep|single)$|[(\[][^)\]]*\b(?:masters?|version|mix|demos?|sessions?|reissue|acoustic|bonus)\b")
+    });
+    let key = if album { "collectionName" } else { "trackName" };
+    let name = |one: &serde_json::Value| one[key].as_str().unwrap_or("").to_string();
+    let out = |one: &&serde_json::Value| !name(one).is_empty() && one["releaseDate"].as_str().and_then(|day| day.get(..10)).is_some_and(|day| day <= today) && (!album || one["trackCount"].as_i64() >= Some(5));
+    let all: Vec<&serde_json::Value> = found["results"].as_array()?.iter().filter(out).collect();
+    let new: Vec<&&serde_json::Value> = all.iter().filter(|one| !AGAIN.is_match(&name(one))).collect();
+    let day = |one: &serde_json::Value| one["releaseDate"].as_str().map(String::from);
+    let one = new.into_iter().max_by_key(|one| day(one)).or(all.iter().max_by_key(|one| day(one)))?;
+    Some((crate::music_lyrics::clean_title(&name(one)), day(one)?.get(..4)?.to_string()))
+}
+
 /// "What genre is this song?"
 pub async fn genre(title: &str, artist: &str) -> String {
     let (title, artist) = (crate::music_lyrics::clean_title(title), crate::lyric_source::lead(artist));
@@ -197,6 +233,19 @@ pub async fn answer(llm: &LlmRuntime, ask: Ask) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_newest_album_is_the_last_one_made_and_not_the_last_one_sold() {
+        let one = |name: &str, day: &str, tracks: u32| serde_json::json!({"collectionName": name, "trackName": name, "releaseDate": format!("{day}T08:00:00Z"), "trackCount": tracks});
+        let found = serde_json::json!({"results": [
+            {"wrapperType": "artist"}, one("Night Drive (Live)", "2026-02-13", 20), one("Tomorrow's Album", "2027-03-01", 11), one("Night Drive (Deluxe Version)", "2025-08-01", 24),
+            one("One Song - Single", "2026-05-01", 1), one("Night Drive", "2025-06-01", 11), one("First Steps", "2019-01-01", 10), one("First Steps (Original 1976 Masters)", "2026-10-02", 10),
+        ]});
+        assert_eq!(newest_of(&found, true, "2026-12-29"), Some(("Night Drive".into(), "2025".into())));
+        let only = serde_json::json!({"results": [one("On Stage (Live)", "2026-02-13", 20)]});
+        assert!(newest_of(&only, true, "2026-12-29").is_some_and(|(name, _)| name.starts_with("On Stage")));
+        assert_eq!(newest_of(&serde_json::json!({"results": []}), true, "2026-12-29"), None);
+    }
 
     #[test]
     fn questions_about_a_songs_words_are_told_apart() {

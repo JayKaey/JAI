@@ -380,6 +380,14 @@ pub(super) struct Found {
     pub stays: bool,
 }
 
+/// Where the mouse pointer is, and the monitor it is on.
+pub fn pointer_and_screen() -> Result<(Vec2, [i32; 4]), String> {
+    let at = screen::pointer()?;
+    let screens = super::grip::screens();
+    let on = screens.iter().find(|m| m.contains(at.x as i32, at.y as i32)).or(screens.first()).ok_or("I can't see your monitors, Sir.")?;
+    Ok((at, on.rect))
+}
+
 /// The topmost window there.
 fn under(at: Vec2) -> Option<Found> {
     let there = |[l, t, r, b]: [i32; 4]| (l..r).contains(&(at.x as i32)) && (t..b).contains(&(at.y as i32));

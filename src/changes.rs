@@ -93,8 +93,22 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 pub const RELEASES: &[Release] = &[
     Release {
         date: "2026-12-29",
-        name: "What a song says",
+        name: "He calls you",
         entries: &[
+            added("Where is my mouse?", "“I can't find my mouse”: brackets close in on the pointer, on whichever screen it is."),
+            added("The newest album of a band", "“What's the newest album of Powerwolf?”, “play the latest song by …”, “play this song live”."),
+            added("Your biggest files", "“What are my biggest files?”, “the largest files in my downloads”: with where they lie."),
+            added("One lesson of the day", "“What do I have in the second period tomorrow?”, “was ist morgen meine dritte Stunde?”."),
+            added("Until I'm back", "“Mute me until I'm back”, “deafen me until I come back”: undone when you return."),
+            better("Volume by half and double", "“Turn the music down by half”, “twice as loud”: half or double of what it is now."),
+            better("Recipes", "“Find me a recipe for pancakes”, “such mir ein Rezept für …” opens a search in the browser."),
+            better("“… and open it”", "“Zip my school folder and open it”, “take a screenshot and send it to my phone”."),
+            better("Folders and screenshots by name", "“Zip my school folder”, “rename the last screenshot to map”."),
+            better("More of what you say", "“Get rid of this window”, “the internet is not working”, “no games after ten” and more."),
+            fixed("A screenshot for your phone", "“Take a screenshot and send it to my phone” sent the text of the clipboard."),
+            fixed("Down by half", "It took 50 points off, so quiet music went silent."),
+            fixed("The latest song by a band", "“Play the latest song by Powerwolf” played any of theirs."),
+            fixed("What only Discord can do", "One friend's volume, starting a share: he says that he can't. The model said it was done."),
             new("His contact card", "“Save yourself in my phone”: a code on the screen, and your phone's camera saves him.", "contact_card"),
             better("HD voice on the phone", "Where your line carries it, his voice and yours are as clear in a call as at the PC."),
             added("The picture of the day", "“Show me the picture of the day”: Wikipedia's, with what it shows. As a wallpaper too."),

@@ -601,6 +601,11 @@ fn carried(verb: &str, clause: &str, found: &Resolved) -> bool {
     }
 }
 
+/// Whether this call leaves a file that "it" means in the next order.
+fn makes_a_file(call: Option<&Call>) -> bool {
+    call.is_some_and(|call| call.tool == "screenshot" || call.tool == "file_helper" && matches!(call.args["action"].as_str(), Some("rename" | "zip" | "unzip" | "shrink" | "pdf")))
+}
+
 /// Whether this call ends of itself after its time.
 fn ends_by_itself(call: Option<&Call>) -> bool {
     call.is_some_and(|call| matches!((call.tool, call.args["action"].as_str()), ("sleep_timer", Some("set")) | (crate::later::TOOL, Some("for"))))
@@ -643,7 +648,13 @@ fn resolved(parts: Vec<(String, bool)>, ctx: &ReflexContext) -> Option<Plan> {
         }
         let video = plan.calls.last().filter(|c| c.tool == crate::youtube::TOOL)
             .and_then(|_| crate::youtube::control(&intents::normalize_phrase(&clause)));
+        // ("Zip my school folder and open it": once that file is there.)
+        let made = makes_a_file(plan.calls.last()) && intents::normalize_phrase(&clause).split(' ').any(|word| matches!(word, "it" | "es" | "sie" | "ihn"));
+        if made && !begins_stage {
+            stage += 1;
+        }
         let found = match (opened.then(|| intents::panel_command(&clause, up)).flatten(), video) {
+            _ if made && intents::opens_it(&clause) => Resolved::Call("file_helper", json!({"action": "open_named"})),
             (Some(args), _) => Resolved::Call("open_jai_view", args),
             (_, Some(args)) => Resolved::Call(crate::youtube::TOOL, args),
             // "Then stop it" after "let the music run for 15 minutes" says how that ends.
@@ -735,6 +746,21 @@ pub fn lanes(calls: &[Call]) -> Vec<Vec<Vec<usize>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn it_is_the_file_the_order_before_made() {
+        for (said, calls) in [
+            ("Zip my school folder and open it", [("file_helper", json!({"action": "zip", "folder": "school"})), ("file_helper", json!({"action": "open_named"}))]),
+            ("Rename the last screenshot to map and open it", [("file_helper", json!({"action": "rename", "name": "map", "shot": "last"})), ("file_helper", json!({"action": "open_named"}))]),
+            ("Take a screenshot and open it", [("screenshot", json!({})), ("file_helper", json!({"action": "open_named"}))]),
+        ] {
+            let plan = plan(said, &ReflexContext::default()).unwrap_or_else(|| panic!("{said}"));
+            assert_eq!(plan.calls.iter().map(|call| (call.tool, call.args.clone())).collect::<Vec<_>>(), calls, "{said}");
+            assert!(plan.calls[0].stage < plan.calls[1].stage, "{said}: once that file is there");
+        }
+        let (before, last) = before_the_question("Take a screenshot and send it to my phone", &ReflexContext::default()).expect("what is sent asks first");
+        assert_eq!((before[0].tool, last.tool, &last.args["content"]), ("screenshot", "beam_to_device", &json!("it")));
+    }
 
     #[test]
     fn a_part_may_be_for_another_device_or_ask_first() {

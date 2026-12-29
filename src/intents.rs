@@ -982,6 +982,7 @@ fn volume_phrase(s: &str) -> Option<Value> {
         words.retain(|w| !matches!(*w, "every" | "each" | "jede" | "jedes" | "jeder" | "app" | "apps" | "program" | "programs" | "programme"));
     }
     let mut level: Option<i64> = None;
+    let mut halved = false;
     let (mut relative, mut absolute) = (false, false);
     let mut direction = 0i64;
     let mut step: Option<i64> = None;
@@ -1041,7 +1042,10 @@ fn volume_phrase(s: &str) -> Option<Value> {
             // ("Turn Max down in Discord": a friend, no level.)
             "max" if matches!(words.get(i + 1), Some(&("down" | "up" | "louder" | "quieter" | "lower" | "softer" | "lauter" | "leiser"))) => return None,
             "max" | "maximum" | "full" | "voll" | "volle" | "maximal" if level.is_none() => level = Some(100),
-            "half" | "halb" | "halbe" | "hälfte" if level.is_none() => level = Some(50),
+            "half" | "halb" | "halbe" | "hälfte" | "double" if level.is_none() => {
+                level = Some(50);
+                halved = true;
+            }
             // Words that carry nothing here.
             "set" | "make" | "makes" | "put" | "bring" | "change" | "adjust" | "get" | "keep" | "have" | "mach" | "mache" | "machen" | "stell" | "stelle" | "stellen" | "setz" | "setze" | "the" | "my"
             | "your" | "a" | "die" | "der" | "das" | "den" | "dem" | "mein" | "meine" | "meinen" | "of" | "for" | "von" | "für" | "again" | "back" | "level" | "all" | "alle" | "more"
@@ -1120,6 +1124,10 @@ fn volume_phrase(s: &str) -> Option<Value> {
         direction = 0;
     }
     // A step: "by 50 %", "50 % louder", "a bit quieter", "turn it down".
+    // ("Down by half": half of what it is now. It took 50 points off.)
+    if direction != 0 && relative && halved && !percent {
+        return Some(json!({ "action": if app.is_some() { "change_app" } else { "change_master" }, "app": app, "times": if direction < 0 { 0.5 } else if s.contains("double") { 2.0 } else { 1.5 } }));
+    }
     if direction != 0 && (relative || !absolute || level.is_none()) && !(absolute && level.is_some()) {
         let delta = direction * level.or(step).unwrap_or(10);
         return Some(match app {
@@ -5499,6 +5507,20 @@ fn music_command(s: &str) -> Option<Intent> {
     if let Some(ask) = crate::song_sound::asked(s) {
         return music(json!({ "action": "what_is_playing", "ask": ask }));
     }
+    // "What's the newest album of Powerwolf?" (He told what was playing.)
+    static NEWEST: LazyLock<Regex> = LazyLock::new(|| {
+        const NEW: &str = "(?:newest|latest|most recent|last|neueste|letzte)";
+        const WHAT: &str = "(?:album|record|song|single|track|lied)";
+        re(&format!(r"^(?:whats|what is|what was|which is|which one is|which (?:album|song) is|tell me|was ist|wie hei(?:ß|ss)t) (?:(?:the |das )?{NEW} (?P<a>{WHAT}) (?:of|by|from|von) (?P<by>.+?)|(?P<whose>.+?)s {NEW}(?: (?P<b>{WHAT}))?)(?: called)?$"))
+    });
+    if let Some(c) = NEWEST.captures(s) {
+        // ("Which album is Powerwolf's newest?")
+        let what = c.name("a").or(c.name("b")).map(|what| what.as_str()).or(["album", "song"].into_iter().find(|what| s.starts_with(&format!("which {what} is")))).unwrap_or("");
+        let who = c.name("by").or(c.name("whose"))?.as_str();
+        if !what.is_empty() && !matches!(who, "this artist" | "this band" | "this singer" | "them" | "him" | "her" | "it" | "mine" | "today" | "yesterday") {
+            return music(json!({ "action": "newest", "artist_name": who, "of": if matches!(what, "album" | "record") { "album" } else { "song" } }));
+        }
+    }
     if WHAT_PLAYING.is_match(s) {
         return music(json!({ "action": "what_is_playing" }));
     }
@@ -5746,7 +5768,9 @@ fn music_command(s: &str) -> Option<Intent> {
             }
         }
         if not_a_site(artist) {
-            return if ANY_SONG.is_match(what) {
+            static NEW: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:newest|latest|neueste[ns]?)\s+(?:song|track|single|album|lied)$"));
+            // ("The latest song by Powerwolf": the one that came out last, `music::described`.)
+            return if ANY_SONG.is_match(what) && !NEW.is_match(what) {
                 music(json!({ "action": "play", "artist_name": artist }))
             } else {
                 music(json!({ "action": "play", "song_name": what, "artist_name": artist }))
@@ -6150,7 +6174,9 @@ pub fn parse_as_said(text: &str) -> Option<Intent> {
     if ASKS_HIMSELF.is_match(&s) {
         // ("Should I take my umbrella?", "Darf ich den Stick abziehen?": that he can say.)
         let wears = crate::commute_advisor::wear_command(&s).map(|args| Intent::Tool { name: "what_to_wear", args });
-        return wears.or_else(|| crate::eject::command(&s).map(|args| Intent::Tool { name: crate::eject::TOOL, args }));
+        // ("Muss ich morgen zur ersten Stunde?")
+        let school = || crate::kit_school::school_command(&s).filter(|args| args["action"] == "hours").map(|args| Intent::Tool { name: "school_day", args });
+        return wears.or_else(|| crate::eject::command(&s).map(|args| Intent::Tool { name: crate::eject::TOOL, args })).or_else(school);
     }
     if let Some(intent) = ultron_retired(&s) {
         return Some(intent);
@@ -8464,6 +8490,9 @@ mod tests {
         assert_eq!(m("Resume the music"), json!({"action": "resume"}));
         assert_eq!(m("Next song"), json!({"action": "next_track"}));
         assert_eq!(m("What's playing?"), json!({"action": "what_is_playing"}));
+        for (said, what) in [("What's the newest album of Powerwolf?", "album"), ("What is the latest song by Powerwolf called?", "song"), ("What is Powerwolf's newest album?", "album"), ("Which album is Powerwolf's newest?", "album"), ("Which one is Powerwolf's latest song?", "song"), ("Was ist das neueste Lied von Powerwolf?", "song")] {
+            assert_eq!(m(said), json!({"action": "newest", "artist_name": "powerwolf", "of": what}), "{said}");
+        }
         for (said, ask) in [("Which album is this?", "album"), ("What album is this song from?", "album"), ("How long is this song?", "long"), ("How much of this song is left?", "left"), ("Who is this by?", "artist"), ("Who sings this song?", "artist"), ("Wie lange geht das Lied noch?", "left"), ("Von wem ist das?", "artist")] {
             assert_eq!(m(said), json!({"action": "what_is_playing", "ask": ask}), "{said}");
         }
@@ -10377,6 +10406,9 @@ mod tests {
             ("volume to max", json!({"action": "set_master", "level": 100})),
             ("full volume", json!({"action": "set_master", "level": 100})),
             ("half volume", json!({"action": "set_master", "level": 50})),
+            ("turn the music down by half", json!({"action": "change_app", "app": "music", "times": 0.5})),
+            ("turn the music up by double", json!({"action": "change_app", "app": "music", "times": 2.0})),
+            ("turn the volume down by half", json!({"action": "change_master", "app": null, "times": 0.5})),
             ("Master volume to twenty five percent", json!({"action": "set_master", "level": 25})),
             ("much louder", json!({"action": "change_master", "delta": 20})),
             ("a little quieter", json!({"action": "change_master", "delta": -5})),

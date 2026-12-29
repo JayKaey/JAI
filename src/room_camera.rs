@@ -80,7 +80,7 @@ use tokio::{runtime::Handle, sync::oneshot};
 use tokio_util::sync::CancellationToken;
 pub use reads::{copy as copy_words, words as pointed_words};
 pub(crate) use tracks::unit;
-pub use that::{as_marked, at_his_finger, command as at_his_place, heard, pointing, points_at};
+pub use that::{as_marked, at_his_finger, command as at_his_place, heard, pointer_and_screen, pointing, points_at};
 pub use tracks::Mark;
 use tracks::{Profiles, Scene, ME};
 pub use vision::Look;

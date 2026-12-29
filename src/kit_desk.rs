@@ -82,6 +82,13 @@ fn site_of(words: &str) -> Option<(String, String)> {
     SITES.iter().find(|(word, ..)| *word == bare || word.replace(' ', "") == bare).map(|(_, site, said)| (site.to_string(), said.to_string()))
 }
 
+/// "Where is my mouse?", "I can't find my cursor", "wo ist mein Mauszeiger".
+static POINTER: LazyLock<Regex> = LazyLock::new(|| {
+    const IT: &str = r"(?:(?:my|the) )?(?:mouse(?: pointer| cursor)?|cursor|pointer)";
+    const ES: &str = r"(?:(?:die|meine|der|den|mein|meinen) )?(?:maus|mauszeiger|zeiger|cursor)";
+    re(&format!(r"^(?:where(?:s| is| did) {IT}(?: go| gone| at| now)?|(?:find|show me|locate) {IT}|i (?:cant|cannot|can not) (?:find|see) {IT}(?: any ?more)?|i(?: have|ve)? lost {IT}|wo ist {ES}(?: hin)?|ich (?:finde|sehe) {ES} nicht(?: mehr)?)$"))
+});
+
 /// An order at his desk: the tool's arguments. `original`: what he said (a link keeps its case).
 pub fn command(s: &str, original: &str) -> Option<Value> {
     let s = s.trim().trim_end_matches(['?', '.', '!']).trim();
@@ -91,6 +98,9 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
     if let Some(c) = DOWN.captures(s) {
         let (site, said) = site_of(["s", "s2", "s3", "s4"].iter().find_map(|n| c.name(n))?.as_str())?;
         return Some(json!({"action": "down", "site": site, "said": said}));
+    }
+    if POINTER.is_match(s) {
+        return Some(json!({"action": "find_pointer"}));
     }
     if WIFI.is_match(s) {
         return Some(json!({"action": "qr", "from": "wifi"}));
@@ -117,7 +127,7 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
 
 /// Every desk action only looks, or shows a block of his own. (The WiFi's code gives its password away.)
 pub fn only_looks(args: &Value) -> bool {
-    matches!(args["action"].as_str().unwrap_or(""), "colour" | "down" | "qr") && args["from"] != "wifi"
+    matches!(args["action"].as_str().unwrap_or(""), "colour" | "down" | "qr" | "find_pointer") && args["from"] != "wifi"
 }
 
 pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
@@ -125,8 +135,24 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         "colour" => colour().await,
         "down" => down(args["site"].as_str().unwrap_or(""), args["said"].as_str().unwrap_or("")).await,
         "qr" => qr(ctx, args).await,
+        "find_pointer" => find_pointer().await,
         other => Err(format!("The desk helper has no action '{other}'.")),
     }
+}
+
+/// Brackets that close in on the mouse pointer, on whichever screen it is.
+async fn find_pointer() -> Result<String, String> {
+    if cfg!(test) || crate::live_self_tester::dry() {
+        return Ok(say("Would mark the pointer (not from a test).", "There, Sir."));
+    }
+    let (at, [l, t, r, b]) = tokio::task::spawn_blocking(crate::room_camera::pointer_and_screen).await.map_err(|e| e.to_string())??;
+    let (x, y) = (at.x as i32, at.y as i32);
+    for (half, rest) in [(420, 500), (180, 500), (60, 0)] {
+        let (x0, y0) = ((x - half).max(l), (y - half).max(t));
+        crate::screen_marks::looking([x0, y0, (x + half).min(r) - x0, (y + half).min(b) - y0]);
+        tokio::time::sleep(Duration::from_millis(rest)).await;
+    }
+    Ok(say("The pointer is marked on your screen.", "There, Sir."))
 }
 
 // ----------------------------------------------------------------------------- colour ----
@@ -419,6 +445,9 @@ mod tests {
         assert_eq!(order("Is myschool.webuntis.com down?"), Some(json!({"action": "down", "site": "myschool.webuntis.com", "said": "myschool.webuntis.com"})));
         assert_eq!(order("Ist Twitch gerade down?"), Some(json!({"action": "down", "site": "twitch.tv", "said": "Twitch"})));
         assert_eq!(order("check if epic games is up"), Some(json!({"action": "down", "site": "epicgames.com", "said": "Epic Games"})));
+        for said in ["Where is my mouse?", "I can't find my mouse pointer", "where did the cursor go", "Wo ist mein Mauszeiger?"] {
+            assert_eq!(order(said), Some(json!({"action": "find_pointer"})), "{said}");
+        }
         assert_eq!(order("Make a QR code for this"), Some(json!({"action": "qr", "from": "selection"})));
         assert_eq!(order("QR code for my clipboard"), Some(json!({"action": "qr", "from": "clipboard"})));
         assert_eq!(order("turn this into a QR code"), Some(json!({"action": "qr", "from": "selection"})));

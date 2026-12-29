@@ -78,6 +78,8 @@ enum Kind {
     Played,
     /// The call he is in.
     Call,
+    /// Sir himself, once he was away from the PC.
+    Back { gone: bool },
     /// What his 3D printer prints.
     Print,
     /// The program his installer puts in.
@@ -419,6 +421,7 @@ fn describe(w: &Watch) -> String {
         Kind::Over { .. } => format!("{} to end", w.label),
         Kind::Played => "your game to end".into(),
         Kind::Call => "your call to end".into(),
+        Kind::Back { .. } => "you to come back".into(),
         Kind::Print => "your print to finish".into(),
         Kind::Installs => format!("{} to be installed", w.label),
         Kind::Level(level) => format!("the moment {}", level.words()),
@@ -493,6 +496,13 @@ async fn check() -> Vec<String> {
             }
             Kind::Played => when(kit_games::playing().is_none(), "Your game is over, Sir.".into()),
             Kind::Call => when(!crate::call_mode::in_call(), "Your call is over, Sir.".into()),
+            Kind::Back { gone } => {
+                let idle = crate::platform::idle_seconds().unwrap_or(0);
+                if let Some(x) = lock(&WATCHES).iter_mut().find(|x| x.id == w.id).filter(|_| !gone && idle >= 60) {
+                    x.kind = Kind::Back { gone: true };
+                }
+                when(*gone && idle < 10, "Welcome back, Sir.".into())
+            }
             // (How it went the installer tells itself.)
             Kind::Installs => match crate::github_install::view(|v| v.state) {
                 crate::github_install::State::Working => Seen::NotYet,
@@ -805,6 +815,7 @@ pub async fn look(watch: &str, target: &str) -> Result<Wait, Nothing> {
         },
         "call" if crate::call_mode::in_call() => wait(Kind::Call, "your call", "when your call is over".into(), None),
         "call" => no("I see no call going on".into()),
+        "back" => wait(Kind::Back { gone: false }, "you", "when you are back".into(), None),
         "level" => {
             let Some(level) = Level::of(target) else { return no("I did not catch which reading".into()) };
             match level.now() {

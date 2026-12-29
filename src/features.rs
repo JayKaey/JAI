@@ -789,7 +789,7 @@ pub fn route_text(text: &str) -> Option<Route> {
         return verbatim("beam_to_device", args);
     }
     if (device && has(&lower, &["send this", "send that", "send it", "beam", "push this", "push that", "put this on", "put that on", "share this", "share that", "throw this", "throw that"])) || has(&lower, &["airdrop", "air-drop", "air drop"]) {
-        let content = after(text, &lower, &[": "]).map(String::from).or(url).unwrap_or_else(|| if has(&lower, &["selected", "selection", "highlighted"]) { "selection".into() } else { "clipboard".into() });
+        let content = after(text, &lower, &[": "]).map(String::from).or(url).unwrap_or_else(|| if has(&lower, &["selected", "selection", "highlighted"]) { "selection".into() } else if has(&lower, &["send it", "beam it"]) { "it".into() } else { "clipboard".into() });
         return verbatim("beam_to_device", json!({ "content": content, "target": "phone" }));
     }
 

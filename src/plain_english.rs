@@ -525,6 +525,29 @@ fn in_other_words(s: &str) -> Option<String> {
             (r"^(?:show|list|open)(?: me)? (?:the |my )?(?:gesture list|list of gestures)$".to_string(), "which gestures do I have"),
             (r"^(?:(?:open|show|start)(?: me)? )?(?:the |my )?gestures? (?:editor|page|window)$".into(), "which gestures do I have"),
             (r"^(?:the |my )?connections$".into(), "open my integrations"),
+            (r"^play (?:that|the) (?:last|previous) (?:song|one) (?:one more time|once more|again please)$".into(), "play the last song again"),
+            (r"^(?:make (?:it|the music) )?half as loud$".into(), "turn the music down by half"),
+            (r"^(?:halve|halbiere?) (?:the |die )?(volume|music|lautstärke|musik)$".into(), "turn the $1 down by half"),
+            (r"^double (?:the )?(volume|music)$".into(), "turn the $1 up by double"),
+            (r"^(?:make (?:it|the music) )?twice as loud$".into(), "turn the music up by double"),
+            (r"^(?:find|search for|look up|look for|get|give)(?: me)? (?:a|an|some) ((?:(?:good|easy|quick|simple|cheap|healthy) )?(?:\S+ ){1,3})recipes?$".into(), "google ${1}recipe"),
+            (r"^(?:find|search for|look up|look for|get|give)(?: me)? (?:a|an|some) ((?:(?:good|easy|quick|simple|cheap|healthy) )?recipes? for .+)$".into(), "google $1"),
+            (r"^(?:suche?|finde?|gib|zeige?)(?: mir)? (?:ein(?:faches)? )?(rezept für .+)$".into(), "google $1"),
+            (r"^how (?:do|can) i change (?:your|the) (?:colou?rs?|theme|look)$|^(?:show me your|what|which) themes(?: do you have| are there| can you wear)?$|^change your (?:colou?rs?|look)$".into(), "change the theme"),
+            (r"^(?:get rid of|shut) this window$".into(), "close this window"),
+            (r"^(?:make|size|resize) this window (?:to )?half (?:of )?(?:the|my) (?:screen|monitor)$".into(), "put this window on the left half"),
+            (r"^(?:how long (?:is it )?(?:until|till|before) my (?:next )?alarm(?: rings| goes off)?|(?:when|what time) do i (?:have to|need to|must) (?:get|wake) up(?: tomorrow)?|wann muss ich(?: morgen)? aufstehen|wann klingelt mein wecker)$".into(), "when is my next alarm"),
+            (r"^pause (?:the )?(?:hand control|gestures?(?: control)?)(?: (for .+))?$".into(), "turn off hand control $1"),
+            (r"^(?:find|search for|look for|where is|wheres) my (?:file|document) (?:called|named) (.+)$".into(), "find the file $1"),
+            (r"^(?:find|search for|look for|where is|wheres) my ((?:\S+ ){0,3}(?:essay|presentation|document|pdf|paper|report|spreadsheet|slides|application|cv|letter))$".into(), "find the file $1"),
+            (r"^rewind$|^spule? zurück$".into(), "rewind ten seconds"),
+            (r"^(?:(?:spiele?|mach|starte) (?:das lied|den song|es|das) )?(?:noch(?: ?mal)? |nochmals |wieder )?von (?:vorne?|anfang)(?: an)?$".into(), "start this song over"),
+            (r"^open (?:the |my )?(\S+(?: \S+)?) on the (left|right) (?:monitor|screen) and (?:the |my )?(\S+) on the (left|right) (?:one|monitor|screen)$".into(), "open $1 on the $2 monitor and open $3 on the $4 monitor"),
+            (r"^turn (?:it|them|everyone|everybody|all of them) (up|down)(?: a (?:bit|little))? in (?:the )?(?:discord|call)$".into(), "turn discord $1"),
+            (r"^(?:tell me|let me know|say so) when (github|discord|youtube|steam|twitch|spotify|netflix|reddit|wikipedia|google|whatsapp|webuntis|itslearning|roblox|\S+\.\S+) (?:is|comes|goes) online$".into(), "tell me when $1 is back online"),
+            (r"^(?:where(?: is|s) )?(?:the |my )?(?:internet|wifi|wlan|network|connection)(?: connection)? (?:is(?: not|nt)|doesnt|does not|isnt) (?:working|work|there)(?: anymore)?$|^(?:the |my |das )?(?:internet|wifi|wlan) (?:is (?:down|broken|gone|dead)|geht nicht|ist weg)$".into(), "is my internet working"),
+            (r"^(?:(?:no|keine) )?(?:more )?(?:games|gaming|playing|spiele)(?: anymore| mehr)? (?:after|past|nach) (.+)$|^(?:dont|do not) let me (?:play|game)(?: any ?more| longer)? (?:after|past) (.+)$|^stop me(?: from (?:playing|gaming))? at (.+)$".into(), "remind me at $1$2$3 to stop playing"),
+            (r"^(?:keep an eye on|watch|look after) (?:the|my) print(?:er)?$".into(), "tell me when the print is finished"),
             (r"^(?:whats|what is) planned for later$|^was ist für später geplant$".into(), "what have you planned"),
             (r"^(tomorrow(?: morning| afternoon| evening| night)?|(?:on |next )?(?:mon|tues|wednes|thurs|fri|satur|sun)day|the day after tomorrow) (tell me (?:what|when|which|if|whether|my|about my)\b.+)$".into(), "$2 $1"),
             (r"^sage? mir was ich (heute|morgen|übermorgen|am \S+tag|am mittwoch) (?:habe|vorhabe|zu tun habe)$".into(), "was habe ich $1 vor"),
@@ -748,6 +771,14 @@ mod tests {
     fn an_order_in_other_words_is_the_order_he_knows() {
         for (said, meant) in [
             ("Show me the gesture list", "which gestures do i have"),
+            ("Noch mal von vorne", "start this song over"),
+
+            ("Halve the volume", "turn the volume down by half"),
+            ("Change your colour", "change the theme"),
+            ("Pause hand control for ten minutes", "turn off hand control for ten minutes"),
+            ("No games after ten", "remind me at ten to stop playing"),
+            ("Tell me when GitHub is online", "tell me when github is back online"),
+            ("Spiel das Lied noch mal von vorne", "start this song over"),
 
             ("The lyrics are half a second late", "the lyrics are 500 milliseconds late"),
             ("Change the party style", "next lyrics style"),
@@ -831,6 +862,21 @@ mod tests {
         for said in ["Did anyone message me?", "What happened in my room today?", "I can't hear Discord", "Ich höre Discord nicht", "Which lessons are cancelled?", "What did Goethe write?", "If it rains tomorrow, remind me at seven and open the mixer", "Where did I put my keys and why?", "Read the last message", "What happened in the last episode of that show?", "Wake me up later"] {
             assert_eq!(in_other_words(&crate::intents::normalize_phrase(said)), None, "{said}");
         }
+    }
+
+    /// (Such a wording made the program fall over: "open the browser on the left monitor and Discord on the right one".)
+    #[test]
+    fn a_wording_is_not_put_in_other_words_again_and_again() {
+        for said in ["Open the browser on the left monitor and Discord on the right one", "Get rid of this window", "Pause hand control for an hour", "No games after ten", "Find my English essay", "The internet is not working"] {
+            let wording = known(said).unwrap_or_default();
+            assert!(!wording.is_empty() && known(&wording).is_none(), "{said}: {wording}, {:?}", known(&wording));
+        }
+        for (said, wording) in [("Find me an easy recipe for pancakes", "google easy recipe for pancakes"), ("Search for a pancake recipe", "google pancake recipe"), ("Such mir ein Rezept für Pfannkuchen", "google rezept für pfannkuchen")] {
+            assert_eq!(known(said).map(|found| found.to_lowercase()).as_deref(), Some(wording), "{said}");
+        }
+        assert_eq!(known("Find my file called report").as_deref(), Some("find the file report"));
+        assert_eq!(known("Kill this window"), None, "that ends its program");
+        assert_eq!(crate::typos::normalize_user_input_typos("Open the browser on the left monitor and Discord on the right one"), "open browser on the left monitor and open Discord on the right monitor");
     }
 
     /// What was read as something else, or by nothing.
