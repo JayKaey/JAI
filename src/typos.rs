@@ -435,6 +435,13 @@ pub fn normalize_user_input_typos(text: &str) -> String {
     if let Some(meant) = crate::speech_repair::repaired(text) {
         return normalize_user_input_typos(&meant);
     }
+    // ("Never mind the weather, play music": the order behind it counts.)
+    static LET_GO: LazyLock<Regex> = LazyLock::new(|| {
+        crate::pattern::re(r"(?i)^(?:(?:oh|ah|no|nein|ach|okay|ok),? )?(?:never ?mind\b[^,.;!?]{0,30}|(?:forget|scrap|vergiss) (?:about )?(?:it|that|this|es|das)|egal|schon gut)[,.;!]\s*(?:(?:and|just|but|und|aber|then|dann)\s+)?(?P<rest>\S+\s.+)$")
+    });
+    if let Some(rest) = LET_GO.captures(text).and_then(|c| c.name("rest")).filter(|rest| crate::intents::parse(rest.as_str()).is_some()) {
+        return normalize_user_input_typos(rest.as_str());
+    }
     if let Some(order) = polite_gerund(text) {
         return normalize_user_input_typos(&order);
     }
@@ -498,6 +505,19 @@ pub fn normalize_user_input_typos(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_order_behind_never_mind_counts() {
+        for (said, meant) in [
+            ("Never mind the weather, play music", "play music"), ("Forget it, open Discord", "open Discord"), ("Ah, never mind. What time is it?", "What time is it?"), ("Vergiss es, öffne Discord", "öffne Discord"),
+        ] {
+            assert_eq!(normalize_user_input_typos(said), meant, "{said}");
+        }
+        for said in ["Never mind, I found it", "Forget my birthday, and open Discord", "never mind", "Forget it"] {
+            assert_eq!(normalize_user_input_typos(said), said, "{said}");
+        }
+        assert!(["Danke, Jay, das war perfekt", "Thanks Jay, that was perfect!"].iter().all(|said| crate::intents::courtesy(said).is_some()));
+    }
 
     #[test]
     fn little_words_around_an_order_go() {

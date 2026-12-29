@@ -476,6 +476,8 @@ pub struct TelephoneSettings {
     pub user: String,
     /// Sir's number: the one he rings, and the only one whose calls he takes.
     pub number: String,
+    /// The number he rings from and is reached at, for his contact card.
+    pub own: String,
     /// Whose assistant he is, as he tells other people.
     pub name: String,
     /// How long Sir's call rings before he takes it: somebody at home may be quicker.
@@ -488,7 +490,7 @@ pub struct TelephoneSettings {
 
 impl Default for TelephoneSettings {
     fn default() -> Self {
-        Self { enabled: true, router: String::new(), user: String::new(), number: String::new(), name: String::new(), after_secs: 10, alarms: false, alerts: false }
+        Self { enabled: true, router: String::new(), user: String::new(), number: String::new(), own: String::new(), name: String::new(), after_secs: 10, alarms: false, alerts: false }
     }
 }
 

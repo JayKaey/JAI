@@ -3022,8 +3022,8 @@ do that", under PC power).
 ## Telephone
 
 J.A.I. can have a telephone line of his own: he logs in at your router as one more IP phone, with
-no service in between (`telephone.rs`, the line itself is `phone_sip.rs`: SIP and G.711, nothing
-else). He rings from your home number; saved in your phone as "J.A.I.", it shows his name.
+no service in between (`telephone.rs`, the line itself is `phone_sip.rs`: SIP, the sound in HD
+(G.722) where the line carries it, else G.711). He rings from your home number; saved in your phone as "J.A.I.", it shows his name.
 
 **Setting it up, once.**
 
@@ -3033,7 +3033,10 @@ else). He rings from your home number; saved in your phone as "J.A.I.", it shows
 2. In the connections, under Telephone, type the same user name and password, your number, your
    name as he tells it to others, and a code of 4 to 8 digits. The password and the code are sealed
    in the vault. "Save and call me now" tries it.
-3. On an iPhone, "Emergency Bypass" under the contact's ringtone lets his call ring in silent mode;
+3. "Save yourself in my phone" (or "show me your contact card") draws his contact card as a code: your
+   phone's camera reads it and saves him. The first time he asks which number he rings from, which is
+   your home number; it stands under Telephone too.
+4. On an iPhone, "Emergency Bypass" under the contact's ringtone lets his call ring in silent mode;
    on Android a starred contact may ring through "Do not disturb".
 
 **He calls you.** "Call me", "call me in ten minutes", "call me and read me the news", "call me when
@@ -3148,7 +3151,7 @@ that follows, and the probes that were late in it are named in the log and in th
 "Show an alert that says dinner is ready", "put up a sign that says do not disturb", "put happy birthday on
 the screen", "schreib Hallo auf den Bildschirm": the words as large as they fit in a window in the middle of
 the screen you are using, an alert in the alert colour (`big_words.rs`). "Throw up a critical alert" asks what
-it should say. It stays until "dismiss", "close the alert" or its own cross; with a time in front ("in ten
+it should say. It stays until "dismiss", "close the alert" or its own cross ("red alert" and "stand down" do just that); with a time in front ("in ten
 minutes …") it comes up then.
 
 ## Pictures and videos by what they show
@@ -3157,6 +3160,7 @@ minutes …") it comes up then.
 mit Bergen ein" looks through the free picture libraries (Openverse, Wikimedia Commons, Wikipedia, NASA) for
 one that is wide and large enough, keeps it in `Pictures/Wallpapers` and puts it behind him; "another
 wallpaper" takes the next one. "Make this my wallpaper" takes the picture you have open or selected.
+"Show me the picture of the day" brings Wikipedia's, with what it shows; it can be the wallpaper as well.
 
 "Play the video holiday", "play the movie Interstellar on my second screen" and "play the newest video in my
 downloads" open a file of your own in your video player; if he finds none by that name he offers YouTube.

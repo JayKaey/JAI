@@ -95,6 +95,15 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-29",
         name: "What a song says",
         entries: &[
+            new("His contact card", "“Save yourself in my phone”: a code on the screen, and your phone's camera saves him.", "contact_card"),
+            better("HD voice on the phone", "Where your line carries it, his voice and yours are as clear in a call as at the PC."),
+            added("The picture of the day", "“Show me the picture of the day”: Wikipedia's, with what it shows. As a wallpaper too."),
+            added("Red alert", "“Red alert” puts it on your screen in red, “stand down” takes it away."),
+            better("Questions for later", "“In ten minutes tell me about black holes”, “give me a riddle in ten minutes”."),
+            better("The order behind \"never mind\"", "“Never mind the weather, play music” and “forget it, open Discord” do what follows."),
+            fixed("A message for later", "“Text Max in ten minutes that I'm late” waits; no contact “Max in ten minutes” is looked for."),
+            fixed("Questions for a day", "“Tomorrow, tell me my first lesson” and “Was habe ich am Freitag?” get their answer."),
+            fixed("Call Max on WhatsApp", "He guessed. Now he says that he can't, and offers to call Max from his own line."),
             new("Big words on your screen", "“Show an alert that says dinner is ready”, “put happy birthday on the screen”.", "big_words"),
             added("A wallpaper of anything", "“Set my wallpaper to a galaxy”, “another wallpaper”: a free picture, kept in your Pictures."),
             added("Your own videos by name", "“Play the video holiday on my second screen”, “let's watch a movie”, “play my newest video”."),
@@ -2122,6 +2131,13 @@ pub const RELEASES: &[Release] = &[
 
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
+    Explanation {
+        id: "contact_card",
+        title: "His contact card",
+        what: "J.A.I. as a contact in your phone, so that his calls show his name. He draws his card as a code, your phone's camera reads it and offers to save him: J.A.I., with the number he rings from. The first time he asks for that number: it is your home number, the one your router gives his line.",
+        say: &["Jay, save yourself in my phone.", "Jay, show me your contact card.", "Jay, your number is 0123 456789."],
+        know: "The number stands under Telephone in the connections and can be changed there. On an iPhone the switch \"Emergency Bypass\" in the contact's ringtone lets him ring in silent mode too.",
+    },
     Explanation {
         id: "big_words",
         title: "Big words on your screen",

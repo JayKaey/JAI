@@ -372,6 +372,12 @@ async fn this_wifi() -> Result<(String, String), String> {
     Ok((name, password.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")))
 }
 
+/// `text` as a code on the screen, for a phone's camera.
+pub(crate) async fn show_code(ctx: &ToolContext, text: &str) -> Result<(), String> {
+    let path = qr_png(text)?;
+    crate::image_viewer::run_tool(ctx, &json!({"path": path, "query": "QR code"})).await.map(|_| ())
+}
+
 async fn qr(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     if args["from"] == "wifi" {
         return wifi_qr(ctx).await;
@@ -388,8 +394,7 @@ async fn qr(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     if text.is_empty() {
         return Err("Select the link first, Sir, or copy it.".to_string());
     }
-    let path = qr_png(text)?;
-    crate::image_viewer::run_tool(ctx, &json!({"path": path, "query": "QR code"})).await?;
+    show_code(ctx, text).await?;
     let shown: String = text.chars().take(120).collect();
     Ok(say(format!("QR code for: {shown}"), "There's the QR code, Sir."))
 }

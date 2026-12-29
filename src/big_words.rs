@@ -56,10 +56,10 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
     // ("… an alert that says X", "… a banner with the words X on my screen")
     static SAYS: LazyLock<Regex> = LazyLock::new(|| {
         re(&format!(concat!(
-            r"^(?:show|display|throw|put|bring|pop|flash|give|raise|post)(?: me| us)?(?: up)? an? (?:{LOOKS} )*(?:alert|warning|message|banner|sign)(?: window| box)?(?: {ON})?",
-            r" (?:(?:that |which )?(?:says?|saying|reads?|reading)|with (?:the )?(?:words?|text|message))(?: that)? (?P<a>.+?)(?: {ON})?$",
-            r"|^(?:zeige?|blende|mache?|gib)(?: mir| uns)?(?: mal)? eine?n? (?:{LOOKS} )*(?:warnung|warnmeldung|meldung|hinweis|schild|banner)(?: {ON})?(?: ein)?",
-            r" (?:(?:auf (?:der|dem) )?(?:die|der|das)? ?(?:sagt|steht)|mit (?:dem text|den worten|der aufschrift)) (?P<b>.+)$",
+            r"^(?:(?:show|display|throw|put|bring|pop|flash|give|raise|post)(?: me| us)?(?: up)? an? (?:{LOOKS} )*(?:alert|warning|message|notification|banner|sign)|send(?: me| us)? an? (?:{LOOKS} )*(?:alert|warning|notification))(?: window| box)?(?: {ON})?",
+            r" (?:(?:that |which )?(?:says?|saying|reads?|reading)|with (?:the )?(?:words?|text|message)|that)(?: that)? (?P<a>.+?)(?: {ON})?$",
+            r"|^(?:zeige?|blende|mache?|gib)(?: mir| uns)?(?: mal)? eine?n? (?:{LOOKS} )*(?:warnung|warnmeldung|meldung|hinweis|schild|banner|benachrichtigung)(?: {ON})?(?: ein)?",
+            r" (?:(?:(?:auf (?:der|dem) )?(?:die|der|das)? ?(?:sagt|steht)|mit (?:dem text|den worten|der aufschrift)) (?P<b>.+)|dass (?P<d>.+))$",
         ), LOOKS = LOOKS, ON = ON))
     });
     // ("Throw up a critical alert": what it says he asks.)
@@ -87,6 +87,13 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
         ), LOOKS = LOOKS, ON = ON))
     });
     let s = s.trim_end_matches(['?', '.', '!']);
+    // (As on a bridge.)
+    if matches!(s, "red alert" | "roter alarm" | "alarmstufe rot") {
+        return Some(json!({"action": "show", "text": "Red alert", "alert": true}));
+    }
+    if matches!(s, "stand down" | "stand down red alert" | "cancel red alert" | "cancel the red alert" | "end the red alert" | "entwarnung") {
+        return Some(json!({"action": "close"}));
+    }
     if DOWN.is_match(s) {
         // ("Take the sign down" where none is up: he says so, and no program is looked for.)
         static NAMED: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:alert|warning|banner|sign|warnung|warnmeldung|schild)\b"));
@@ -96,7 +103,7 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
         return Some(json!({"action": "show", "alert": true}));
     }
     let (words, before) = if let Some(c) = SAYS.captures(s) {
-        let words = c.name("a").or(c.name("b"))?;
+        let words = ["a", "b", "d"].iter().find_map(|g| c.name(g))?;
         (words.as_str(), &s[..words.start()])
     } else {
         let c = WORDS.captures(s)?;
@@ -106,7 +113,8 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
         return None;
     }
     let alert = ["alert", "warn", "critical", "urgent", "emergency", " red ", " rote", "kritische", "dringende"].iter().any(|word| before.contains(word));
-    let mut args = json!({"action": "show", "text": crate::ways::as_said(original, words)});
+    let text = crate::ways::as_said(original, words);
+    let mut args = json!({"action": "show", "text": if before.ends_with("dass ") { crate::whatsapp_client::main_clause(&text) } else { text }});
     if alert {
         args["alert"] = json!(true);
     }
@@ -158,7 +166,7 @@ mod tests {
         }
         for not in [
             "write a note on my screen", "write me a note on my screen", "show the weather on my screen", "put Discord on the screen", "write it on the screen", "show me the message from Max", "alert me at five", "alert me when the download is done",
-            "show me the words of this song", "write hello", "put the timer on my screen", "show me the text on the screen", "red alert", "say dinner is ready", "show me the warnings", "put a picture of a cat on my screen",
+            "show me the words of this song", "write hello", "put the timer on my screen", "show me the text on the screen", "say dinner is ready", "show me the warnings", "put a picture of a cat on my screen",
         ] {
             assert_eq!(order(not), None, "{not}");
         }
@@ -168,6 +176,11 @@ mod tests {
     fn a_sign_stands_until_it_is_taken_down() {
         assert_eq!(order("dismiss"), None, "nothing is up");
         assert_eq!(order("take the sign down"), Some(json!({"action": "close"})), "he says that there is none");
+        assert_eq!(order("Red alert!"), Some(json!({"action": "show", "text": "Red alert", "alert": true})));
+        assert_eq!(order("Stand down."), Some(json!({"action": "close"})));
+        assert_eq!(order("show a notification that says hello"), Some(json!({"action": "show", "text": "hello"})));
+        assert_eq!(order("send a notification that dinner is ready"), Some(json!({"action": "show", "text": "dinner is ready"})));
+        assert_eq!(order("zeig eine Benachrichtigung, dass das Essen fertig ist"), Some(json!({"action": "show", "text": "das Essen ist fertig"})));
         assert!(run(&json!({"action": "close"})).is_err());
         run(&json!({"action": "show", "text": "Dinner", "alert": true})).unwrap();
         assert!(shown().is_some_and(|sign| sign.text == "Dinner" && sign.alert));

@@ -327,6 +327,7 @@ mod voice_block;
 mod persona;
 mod phonemizer;
 mod phone_link;
+mod g722;
 mod phone_sip;
 mod photo3d;
 #[cfg(test)]

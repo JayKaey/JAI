@@ -562,6 +562,10 @@ pub(crate) fn hourless(text: &str) -> Option<Value> {
         let looks = matches!(reading(bare), Reading::Call(tool, args) if crate::tools::only_looks(&tool, &args)) && !crate::did_you_mean::looks_like_an_order(bare);
         // ("A study plan for my maths test on Friday": the day is the test's.)
         let looks = looks || matches!(reading(bare), Reading::Call(_, args) if args["action"] == "study_plan");
+        // ("Tomorrow, tell me what I have": the day is what he asks about, not when he wants to be told.)
+        let about_it = |args: &Value| ["day", "date_or_range"].iter().any(|key| args[*key].as_str().is_some_and(|day| day != "today"));
+        let once = !["every", "each", "jede", "täglich", "werktags"].iter().any(|word| day.to_lowercase().starts_with(word));
+        let looks = looks || once && matches!(shape, 3 | 6) && matches!(reading(&format!("{bare} {day}")), Reading::Call(tool, args) if crate::tools::only_looks(&tool, &args) && about_it(&args));
         ASKING.with(|asking| asking.set(false));
         let question = match shape {
             0 | 1 => "When, Sir?".to_string(),
@@ -1612,6 +1616,14 @@ pub fn order(text: &str) -> Option<Value> {
         let (end, order) = text.split_at(until.then(|| time_in_front(text)).flatten()?);
         Some(format!("{} {}", order.trim_matches([' ', ',', '.', '!']), end.trim().to_lowercase()))
     });
+    // ("Text Max in ten minutes that I'm late": the time stands between whom and what.)
+    static BETWEEN: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"(?i)^(?P<front>(?:(?:please|bitte) )?(?:text|message|write(?: to)?|tell|whatsapp|schreibe?|sage?|schicke?) (?P<whom>.+?)),? (?P<time>(?:(?:tomorrow|tonight|today|morgen|heute)(?: \w+)? )?(?:in|at|um) .+?),? (?P<rest>(?:that|dass) .+)$")
+    });
+    let turned = turned.or_else(|| {
+        let c = BETWEEN.captures(text).filter(|c| only_a_time(&c["time"]) && !["me", "us", "mir", "uns"].contains(&c["whom"].to_lowercase().as_str()))?;
+        Some(format!("{}, {} {}", &c["time"], &c["front"], &c["rest"]))
+    });
     let text = turned.as_deref().unwrap_or(text);
     if !cfg!(test) {
         if let Some((_, decided, _)) = lock(&DECIDED).iter().find(|(said, _, at)| said == text && at.elapsed() < Duration::from_secs(2)) {
@@ -1708,7 +1720,10 @@ fn decide(text: &str, found: &Clause) -> Option<Value> {
     // dialogue, with its double check ("shut down my PC in ten minutes" is asked about now, as it always was).
     static TURNED: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:habe?|haben|treffe|treffen) (?:ich|wir)\b"));
     let tells = |said: &str| crate::compound_planner::clauses(said).iter().all(|(clause, _)| crate::intents::only_tells(clause) || TURNED.is_match(clause));
-    if crate::intents::only_asks(text) || tells(text) || tells(rest) || crate::system_power::power_request(text).is_some() || crate::system_power::power_request(rest).is_some() {
+    // (A riddle is made up, and "in ten minutes" is when he wants it.)
+    static RIDDLE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:give me|tell me|gib mir|erzähle? mir) (?:a|an|another|eine?n?) (?:\w+ )?(?:riddle|joke|fact|story|rätsel|witz|geschichte)[.!]?$"));
+    let riddle = RIDDLE.is_match(rest);
+    if crate::intents::only_asks(text) || !riddle && (tells(text) || tells(rest)) || crate::system_power::power_request(text).is_some() || crate::system_power::power_request(rest).is_some() {
         return None;
     }
     let ctx = crate::intent_engine::ReflexContext::live();
@@ -1746,7 +1761,11 @@ fn decide(text: &str, found: &Clause) -> Option<Value> {
     let so = reading(rest);
     // ("At four, mute Discord until six": what lasts a while begins then.)
     let lasts = || span_clause(rest).or_else(|| until_clause(rest)).is_some_and(|inner| decide_span(rest, &inner).is_some());
-    if !matches!(so, Reading::Call(ref tool, _) if order(tool)) && crate::listening_lock::parse(rest).is_none() && !lasts() {
+    // ("In ten minutes tell me about black holes", "give me a riddle in ten minutes": told by the model, then. "Explain
+    // it in two minutes" is how long it may take.)
+    static TOLD: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:tell me|explain|erzähle? mir|erkläre? mir) (?:about|something|more|how|why|what|etwas|was|von|wie|warum)\b.{3,}"));
+    let told = !matches!(so, Reading::Call(..)) && (found.leads && TOLD.is_match(rest) || riddle);
+    if !told && !matches!(so, Reading::Call(ref tool, _) if order(tool)) && crate::listening_lock::parse(rest).is_none() && !lasts() {
         return None;
     }
     // ("Play Dinner at Eight": the hour is the song's.)
@@ -1767,7 +1786,8 @@ fn decide(text: &str, found: &Clause) -> Option<Value> {
     if !when && understood_whole(text, rest, &found.words) {
         return None;
     }
-    Some(found.when.args(rest))
+    // ("Tomorrow, tell me what I have" asks about tomorrow, not at what time.)
+    Some(found.when.args(rest)).filter(|args| !told || args["action"] != "ask")
 }
 
 /// An order that is to last so long ("make the HUD red for an hour"): carried out now and taken
@@ -2635,6 +2655,34 @@ pub(crate) fn forget_all() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_the_model_tells_waits_for_its_time() {
+        for (said, told) in [("In ten minutes tell me about black holes", "tell me about black holes"), ("Give me a riddle in ten minutes", "Give me a riddle"), ("Tell me a joke in ten minutes", "Tell me a joke"), ("In zehn Minuten erzähl mir etwas über Rom", "erzähl mir etwas über Rom")] {
+            let args = order(said).unwrap_or_default();
+            assert_eq!((&args["in_s"], args["order"].as_str()), (&json!(600), Some(told)), "{said}");
+        }
+        for said in ["Tomorrow, tell me what I have", "Explain black holes in two minutes", "Tell me about black holes in ten minutes", "Give me a riddle"] {
+            assert_eq!(order(said), None, "{said}");
+        }
+    }
+
+    #[test]
+    fn a_day_in_front_of_a_question_is_its_day_and_a_time_between_is_the_orders() {
+        let route = |said: &str| crate::phrasings::route(said).unwrap_or_default();
+        for said in ["Tomorrow, tell me what I have", "On Friday tell me what I have", "Tomorrow tell me my first lesson"] {
+            assert_eq!(super::hourless(said), None, "{said}");
+        }
+        for said in ["On Friday tell me a joke", "Every morning tell me the news", "Tomorrow morning tell me the news"] {
+            assert_eq!((route(said).0.as_str(), &route(said).1["action"]), (TOOL, &json!("ask")), "{said}");
+        }
+        for (said, meant) in [("Text Max in ten minutes that I'm late", "Text Max that I'm late"), ("Schreib Max in zehn Minuten, dass ich losfahre", "Schreib Max dass ich losfahre")] {
+            assert_eq!((&order(said).unwrap_or_default()["in_s"], order(said).unwrap_or_default()["order"].as_str()), (&json!(600), Some(meant)), "{said}");
+        }
+        assert_eq!(route("Text Max at eight that I'm on my way").1["order"], "Text Max that I'm on my way");
+        assert_eq!(route("Text Max that I'll be there in ten minutes").0, "send_whatsapp_message");
+        assert_eq!(route("Tell me in ten minutes that dinner is ready").0, "reminders");
+    }
+
     #[test]
     fn an_order_from_one_time_to_another_begins_then_and_ends_then() {
         let plain = |said: &str| super::from_then_to(said);

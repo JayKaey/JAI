@@ -199,7 +199,7 @@ fn order(body: &str) -> Regex {
 
 static ME: LazyLock<Regex> = LazyLock::new(|| {
     order(concat!(
-        r"(?:(?:call|phone) (?:me|my PHONE)(?: up| back)?(?: on my PHONE)?|ring me(?: up)?|give me a (?:phone )?(?:call|ring)",
+        r"(?:(?:call|phone) (?:me|my PHONE)(?: up| back)?(?: on my PHONE)?|ring me(?: up)?|give me a (?:phone )?(?:call|ring)|gib mir (?:bitte |mal |kurz )*einen anruf",
         r"|rufe? (?:bitte |mal |kurz )*(?:mich|mein PHONE)(?: mal| bitte| jetzt| kurz)*(?: auf (?:meinem|dem) PHONE)? an)",
         r"(?:,? (?:now|right now|please|jetzt|bitte))*(?:(?:,? (?:and|und)|,)(?: then| dann)? (?P<rest>(?:read|let me know|tell|say|remind|give|brief|sing|explain|talk|wake|sag|sage|lies|erzähl|erzähle|erinner|erinnere|gib|weck|wecke) .+))?",
     ))
@@ -228,7 +228,7 @@ static HANG_UP: LazyLock<Regex> = LazyLock::new(|| order(r"(?:hang up|put (?:the
 static STATUS: LazyLock<Regex> = LazyLock::new(|| {
     order(concat!(
         r"(?:is your (?:tele)?phone(?: line)? (?:connected|working|online|set up|ready)|do you have (?:a |your own )(?:tele)?phone(?: line| number)?|are you connected to my (?:router|fritz ?box)",
-        r"|(?:what'?s|what is) your (?:tele)?phone number|(?:what|which) number (?:do|are) you (?:call(?:ing)?|ring(?:ing)?)(?: me)? (?:from|with)|(?:(?:can you|are you able to|do you know how to) )?(?:make (?:phone )?calls|call people|use the (?:tele)?phone)|bist du mit (?:meiner fritz ?box|meinem router) verbunden|(?:kannst du )?telefonieren|ist dein telefon verbunden)",
+        r"|(?:what'?s|what is) your (?:(?:tele)?phone )?number|(?:give|tell) me your (?:(?:tele)?phone )?number|wie (?:ist|lautet) deine (?:telefon|handy)?nummer|(?:gib|sag) mir deine (?:telefon|handy)?nummer|(?:what|which) number (?:do|are) you (?:call(?:ing)?|ring(?:ing)?)(?: me)? (?:from|with)|(?:(?:can you|are you able to|do you know how to) )?(?:make (?:phone )?calls|call people|use the (?:tele)?phone)|bist du mit (?:meiner fritz ?box|meinem router) verbunden|(?:kannst du )?telefonieren|ist dein telefon verbunden)",
     ))
 });
 static SETUP: LazyLock<Regex> = LazyLock::new(|| {
@@ -240,6 +240,36 @@ static SETUP: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 static QUIET: LazyLock<Regex> = LazyLock::new(|| order(r"(?:(?:stop|quit) (?:calling|ringing|phoning) (?:me|my PHONE)|(?:don'?t|do not|never) (?:call|ring|phone) (?:me|my PHONE)|rufe? mich nicht (?:mehr )?an)(?: anymore| any more| again| ever again| please| bitte)*"));
+
+/// "Save yourself in my phone": his contact card, and the number that stands on it.
+static CARD: LazyLock<Regex> = LazyLock::new(|| {
+    order(concat!(
+        r"(?:(?:save|store|add|put) (?:yourself|your (?:contact card|contact|number))(?: as a contact)? (?:in|into|to|on) my (?:PHONE|contacts|address book|phone book)(?: as a contact)?",
+        r"|(?:show|give|send|make)(?: me)? (?:your (?:contact card|business card|contact|vcard)|a (?:contact card|vcard) of yourself)(?: (?:for|to) my PHONE)?",
+        r"|(?:(?:how (?:do|can)|can|could|may) i|i(?: want to|'d like to| would like to)) (?:save|store|add) you(?: as a contact| in my PHONE| to my contacts| in my contacts){1,2}",
+        r"|(?:your|our home|my home|the home) (?:phone |telephone )?number is (?P<number>\+?[\d(][\d /().-]{3,}\d)",
+        r"|(?:speicher|speichere|trag|trage) dich (?:bitte )?(?:als kontakt )?(?:in|auf) mein(?:e|em|en)? (?:PHONE|kontakten?|telefonbuch|adressbuch)(?: als kontakt)?(?: ein)?",
+        r"|(?:zeige?|gib|schicke?)(?: mir)? deine (?:kontaktkarte|visitenkarte|kontaktdaten)",
+        r"|wie (?:speichere|kann|trage) ich dich(?: als kontakt| in meinem PHONE| in meinen kontakten| in meine kontakte){1,2}(?: speichern| ein)?",
+        r"|(?:deine|unsere) ?(?:telefon|festnetz)?nummer (?:ist|lautet) (?P<nummer>\+?[\d(][\d /().-]{3,}\d))",
+    ))
+});
+/// "Call Max on WhatsApp": no line of his.
+static OTHER_LINE: LazyLock<Regex> = LazyLock::new(|| {
+    order(concat!(
+        r"(?:(?:call|phone|ring)(?: up)? (?P<who>[^,]+?) (?:on|via|over|through|in)|rufe? (?P<wen>[^,]+?) (?:über|auf|per|in))",
+        r" (?P<place>whatsapp|discord|facetime|teams|skype|signal|telegram|snapchat|instagram)(?: an)?",
+    ))
+});
+/// "Did Max call?": he hears his own line only.
+static RANG: LazyLock<Regex> = LazyLock::new(|| {
+    order(r"(?:did|has|hat) (?P<who>(?:my |mein |meine )?[\w-]+) (?:just |mich |schon )?(?:call|called|phone|phoned|rung|angerufen)(?: me| us| back| today| again| yet| heute)*")
+});
+
+/// What a phone's camera reads as a contact to save.
+fn card(number: &str) -> String {
+    format!("BEGIN:VCARD\r\nVERSION:3.0\r\nN:;J.A.I.;;;\r\nFN:J.A.I.\r\nTEL;TYPE=VOICE:{number}\r\nEND:VCARD")
+}
 
 /// An order for the telephone, in the words as they were said.
 pub fn command(original: &str) -> Option<Value> {
@@ -268,6 +298,19 @@ pub fn command(original: &str) -> Option<Value> {
     }
     if on_the_phone() && HANG_UP.is_match(said) {
         return Some(json!({"action": "hang_up"}));
+    }
+    if let Some(c) = CARD.captures(said) {
+        let number = c.name("number").or(c.name("nummer"));
+        return Some(number.map_or_else(|| json!({"action": "card"}), |n| json!({"action": "card", "number": n.as_str().trim()})));
+    }
+    if let Some(c) = OTHER_LINE.captures(said) {
+        const NAMES: [&str; 9] = ["WhatsApp", "Discord", "FaceTime", "Teams", "Skype", "Signal", "Telegram", "Snapchat", "Instagram"];
+        let place = NAMES.iter().find(|name| name.eq_ignore_ascii_case(&c["place"]))?;
+        return Some(json!({"action": "elsewhere", "who": c.name("who").or(c.name("wen"))?.as_str().trim(), "place": place}));
+    }
+    static ANYBODY: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:any\w*|some\w*|every\w*|no|nobody|jemand|irgendwer|niemand|you|i|we|the|du|er|sie|wer)$"));
+    if RANG.captures(said).is_some_and(|c| !ANYBODY.is_match(&c["who"])) {
+        return Some(json!({"action": "calls"}));
     }
     if STATUS.is_match(said) {
         return Some(json!({"action": "status"}));
@@ -1077,7 +1120,7 @@ fn show(shown: &mut String, who: &str, line: &str) {
 // -------------------------------------------------------------------------------- tool ----
 
 pub fn only_looks(args: &Value) -> bool {
-    matches!(args["action"].as_str(), Some("status" | "setup"))
+    matches!(args["action"].as_str(), Some("status" | "setup" | "calls")) || args["action"] == "card" && args["number"].is_null()
 }
 
 pub fn definition() -> Value {
@@ -1085,7 +1128,7 @@ pub fn definition() -> Value {
         "name": TOOL,
         "description": "J.A.I.'s own telephone: call Sir's phone (\"call me\", \"call me and remind me to …\"), call somebody else and tell them or ask them something (\"call Max and tell him I'm late\"), hang up, or let alarms ring Sir's phone too.",
         "parameters": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["call_me", "call", "hang_up", "alarms", "status", "setup"]},
+            "action": {"type": "string", "enum": ["call_me", "call", "hang_up", "alarms", "status", "card", "setup"]},
             "who": {"type": "string", "description": "a contact's name"},
             "number": {"type": "string"},
             "what": {"type": "string", "description": "what to tell or ask them: \"tell him I'm late\""},
@@ -1118,6 +1161,39 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
             };
             return Ok(say(line, line));
         }
+        // (It holds the home number: for Sir's own screen.)
+        "card" if ctx.caller.guest().is_some() => return Err("That is for Sir to show.".into()),
+        "card" => {
+            if let Some(number) = text("number") {
+                ctx.config.update(|c| c.telephone.own = number.to_string());
+            }
+            let (own, cc) = ctx.config.read(|c| (c.telephone.own.trim().to_string(), c.whatsapp.default_country_code.clone()));
+            if own.is_empty() {
+                return crate::missing::run(&json!({"question": "Which number do I ring from, Sir?", "orders": ["your number is {}"], "tool": TOOL}));
+            }
+            let number = if own.starts_with('*') { own } else { normalize_phone(&own, &cc) };
+            crate::kit_desk::show_code(ctx, &card(&number)).await?;
+            return Ok(say(format!("J.A.I.'s contact card with {number}, as a code."), "My card, Sir: your phone's camera saves me from there."));
+        }
+        "calls" => return Ok(say("Only calls to J.A.I.'s own line are known here.", "I only hear my own line, Sir; your phone's calls I can't see.")),
+        "elsewhere" => {
+            let (who, place) = (text("who").unwrap_or("them"), text("place").unwrap_or("there"));
+            let instead = if matches!(who.to_lowercase().as_str(), "me" | "mich") {
+                Some((json!({"action": "call_me"}), "ring your phone".to_string()))
+            } else {
+                let known = ctx.stark.contacts.resolve(who).ok().filter(|c| !c.phone_number.trim().is_empty());
+                known.map(|c| (json!({"action": "call", "who": c.name}), format!("call {} from my own line", c.name)))
+            };
+            let line = match instead.filter(|_| phone.is_ok_and(|phone| phone.up().is_ok())) {
+                Some((args, what)) => {
+                    let line = format!("I can't call on {place}, Sir. Shall I {what}?");
+                    crate::ask_first::hold("call", TOOL, &args, &line);
+                    line
+                }
+                None => format!("I can't call on {place}, Sir."),
+            };
+            return Ok(say(&line, &line));
+        }
         _ => {}
     }
     let phone = phone?;
@@ -1139,7 +1215,8 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     match action {
         "status" => {
             let number = if settings.number.trim().is_empty() { " Your own number is missing." } else { "" };
-            let line = up.map_or_else(|why| why, |_| format!("My phone is connected, Sir. I call from your home number.{number}"));
+            let own = Some(settings.own.trim()).filter(|own| !own.is_empty()).map_or_else(String::new, |own| format!(", {own}"));
+            let line = up.map_or_else(|why| why, |_| format!("My phone is connected, Sir. I call from your home number{own}.{number}"));
             Ok(say(&line, &line))
         }
         _ if WITH_OTHERS.load(Ordering::Acquire) => Err("I'm on the phone already, Sir.".into()),
@@ -1227,9 +1304,9 @@ mod tests {
 
     /// A pretend house for a whole J.A.I. in a hidden session, whose router setting is
     /// `127.0.0.1:<JAI_HOUSE>`: the router, and a phone that does what the lines of the file
-    /// `JAI_PHONE` say: "taken" (a call is up), "say <raw 8 kHz s16>" (once he has been quiet),
+    /// `JAI_PHONE` say: "taken" (a call is up), "say <raw 8 kHz s16, or 16 kHz as .hd>" (once he has been quiet),
     /// "over him <raw>" (at once), "keys <digits>", "wait <s>", "ring <number>", "hang up", "ended".
-    /// What it hears goes to `JAI_PHONE_HEARS`. No real line is touched.
+    /// What it hears goes to `JAI_PHONE_HEARS` (16 kHz). `JAI_HOUSE_HD=1`: a line with HD voice. No real line is touched.
     #[tokio::test(flavor = "multi_thread")]
     #[ignore]
     async fn a_pretend_house() {
@@ -1240,7 +1317,7 @@ mod tests {
         let vault = crate::vault::Vault::open(var("JAI_VAULT_DB")).unwrap();
         vault.set_secret(VAULT_SERVICE, PASSWORD, "test-pass").unwrap();
         vault.set_secret(VAULT_SERVICE, CODE, "2468").unwrap();
-        let router = Arc::new(router_at(Account { host: String::new(), user: "jai".into(), password: "test-pass".into() }, "take", port).await);
+        let router = Arc::new(router_at(Account { host: String::new(), user: "jai".into(), password: "test-pass".into() }, "take", port, var("JAI_HOUSE_HD") == "1").await);
         let began = Instant::now();
         let log = move |what: &str| println!("{:7.2} {what}", began.elapsed().as_secs_f32());
         let (queue, heard, spoke) = (Arc::new(Mutex::new(std::collections::VecDeque::<f32>::new())), Arc::new(Mutex::new(Vec::<i16>::new())), Arc::new(Mutex::new(Instant::now())));
@@ -1263,7 +1340,8 @@ mod tests {
                 lock(&all).extend(pcm.iter().map(|s| (s * 32_767.0) as i16));
             }
         });
-        let raw = |path: &str| -> Vec<f32> { std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}")).chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32_768.0).collect() };
+        let raw = |path: &str| -> Vec<f32> { std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}")).chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32_768.0).collect::<Vec<f32>>() };
+        let raw = |path: &str| crate::dsp::resample(&raw(path), if path.ends_with(".hd") { RATE } else { RATE / 2 }, RATE);
         let until = |what: &'static str, done: Box<dyn Fn() -> bool + Send>| async move {
             let since = Instant::now();
             while !done() && since.elapsed() < Duration::from_secs(150) {
@@ -1317,6 +1395,37 @@ mod tests {
         }
         println!("requests: {:?}", lock(&router.seen));
         std::fs::write(var("JAI_PHONE_HEARS"), lock(&heard).iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
+    }
+
+    /// The owner, 2026-12-29: "I should be able to safe JAI as a contact in my phone".
+    #[test]
+    fn his_card_is_read_by_a_phone() {
+        for said in [
+            "Save yourself in my phone", "save yourself as a contact in my phone", "Add yourself to my contacts", "give me your contact card", "Show me your contact card.", "How do I save you as a contact?",
+            "Can I save you in my phone as a contact?", "Speicher dich in meinem Handy", "Trag dich in meine Kontakte ein", "Zeig mir deine Visitenkarte", "Wie speichere ich dich als Kontakt?",
+        ] {
+            assert_eq!(command(said), Some(json!({"action": "card"})), "{said}");
+            assert!(only_looks(&json!({"action": "card"})));
+        }
+        for (said, number) in [("Your number is 0123 456789", "0123 456789"), ("your phone number is +49 123 456789.", "+49 123 456789"), ("Deine Nummer ist 0123/456789", "0123/456789")] {
+            assert_eq!(command(said), Some(json!({"action": "card", "number": number})), "{said}");
+        }
+        for said in ["save my number", "add Max to my contacts", "show me the contacts", "my number is 0123 456789", "save this in my phone"] {
+            assert_ne!(command(said).map(|args| args["action"].clone()), Some(json!("card")), "{said}");
+        }
+        let card = card(&normalize_phone("0123 456789", "+49"));
+        assert!(card.contains("\r\nTEL;TYPE=VOICE:+49123456789\r\n") && card.contains("FN:J.A.I.") && crate::satellite::qr_matrix(&card).is_some(), "{card}");
+        assert_eq!(command("Call Max on WhatsApp"), Some(json!({"action": "elsewhere", "who": "Max", "place": "WhatsApp"})));
+        assert_eq!(command("Ruf Max über Discord an"), Some(json!({"action": "elsewhere", "who": "Max", "place": "Discord"})));
+        assert_eq!(command("Did Max call?"), Some(json!({"action": "calls"})));
+        assert_eq!(command("Hat Max angerufen?"), Some(json!({"action": "calls"})));
+        for said in ["did anyone call me?", "did you call me?", "Hat jemand angerufen?", "Has the game called?"] {
+            assert_ne!(command(said), Some(json!({"action": "calls"})), "{said}");
+        }
+        for said in ["What's your number?", "Wie ist deine Nummer?", "Give me your phone number"] {
+            assert_eq!(command(said), Some(json!({"action": "status"})), "{said}");
+        }
+        assert_eq!(command("Gib mir einen Anruf"), Some(json!({"action": "call_me"})));
     }
 
     /// Nothing is said in anybody's ear that Sir has not said yes to.
@@ -1390,7 +1499,7 @@ mod tests {
         assert!(goes_on("Call Max", "tell him I'm late") && goes_on("call me", "read me the news") && !goes_on("Call Max", "open Discord") && !goes_on("open Discord", "tell him I'm late"));
         assert_eq!(time_first("Call Max in ten minutes and tell him I'm on my way").as_deref(), Some("in ten minutes Call Max and tell him I'm on my way"));
         assert_eq!(time_first("Ruf Max in zehn Minuten an und sag ihm, dass ich komme").as_deref(), Some("in zehn Minuten Ruf Max an und sag ihm, dass ich komme"));
-        for said in ["Call Max and open Discord", "call Max in ten minutes", "Call me Max", "call it a day", "call me when the download is done", "call him", "Hang up", "call a friend", "who did call me", "call me in ten minutes", "phone", "ring my phone", "call Max on WhatsApp", "call Max on my phone", "connect my phone"] {
+        for said in ["Call Max and open Discord", "call Max in ten minutes", "Call me Max", "call it a day", "call me when the download is done", "call him", "Hang up", "call a friend", "who did call me", "call me in ten minutes", "phone", "ring my phone", "call Max on my phone", "connect my phone"] {
             assert_eq!(command(said), None, "{said}");
         }
         assert_eq!(with_reason("call me", "when your download is done").as_deref(), Some("call me and say that your download is done"));
@@ -1444,7 +1553,7 @@ mod tests {
 
     #[test]
     fn talk_over_him_is_noticed_and_his_echo_is_not() {
-        let tone = |level: f32, ms: usize| -> Vec<f32> { (0..ms * 8).map(|i| (i as f32 * 0.7).sin() * level).collect() };
+        let tone = |level: f32, ms: usize| -> Vec<f32> { (0..ms * 16).map(|i| (i as f32 * 0.35).sin() * level).collect() };
         let mut ear = Ear::new();
         assert_eq!(ear.hear(&tone(0.0005, 600), true), (false, None));
         assert!(!ear.hear(&tone(0.01, 900), true).0, "an echo");
@@ -1452,7 +1561,7 @@ mod tests {
         ear.hear(&tone(0.0005, 600), true);
         assert!(ear.hear(&tone(0.2, 700), true).0, "talk");
         let (_, said) = ear.hear(&tone(0.0005, 900), false);
-        assert!(said.is_some_and(|(clip, voiced)| voiced > 500 && clip.len() > 5_000));
+        assert!(said.is_some_and(|(clip, voiced)| voiced > 500 && clip.len() > 10_000));
         // A bare "yes" is short.
         let mut ear = Ear::new();
         ear.hear(&tone(0.0005, 600), false);

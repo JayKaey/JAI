@@ -47,7 +47,7 @@ const SWITCHES: [Switch; 11] = [
 static SWITCH: LazyLock<Regex> = LazyLock::new(|| {
     let names: Vec<String> = SWITCHES.iter().map(|s| format!("(?P<{}>{})", s.key, s.names)).collect();
     Regex::new(&format!(
-        r"^(?:(?:please\s+)?(?:turn|switch|put|go\s+(?:in)?to|enter|start|begin|open|show|use|give\s+me|schalte?|mach|starte?)\s+)?(?P<pre>on|off|an|aus|enable|disable|stop|leave|end|exit|close|hide|no|without|skip)?\s*(?:the\s+|your\s+|my\s+|a\s+|den\s+|die\s+|das\s+|deinen?\s+)?(?:{})(?:\s+(?P<post>on|off|an|aus|ein|again|please|now))?$",
+        r"^(?:(?:please\s+)?(?:turn|switch|put|go\s+(?:in)?to|enter|start|begin|open|show|use|give\s+me|schalte?|mach|starte?|aktiviere?)\s+)?(?P<pre>on|off|an|aus|enable|disable|deaktiviere?|stop|leave|end|exit|close|hide|no|without|skip)?\s*(?:the\s+|your\s+|my\s+|a\s+|den\s+|die\s+|das\s+|deinen?\s+)?(?:{})(?:\s+(?P<post>on|off|an|aus|ein|again|please|now))?$",
         names.join("|")
     ))
     .expect("valid switch regex")
@@ -305,7 +305,7 @@ pub fn command(s: &str) -> Option<Value> {
     let c = SWITCH.captures(s)?;
     let key = SWITCHES.iter().map(|sw| sw.key).find(|key| c.name(key).is_some())?;
     let word = |name: &str| c.name(name).map(|m| m.as_str());
-    let off = |w: &str| matches!(w, "off" | "aus" | "disable" | "stop" | "leave" | "end" | "exit" | "close" | "hide" | "no" | "without" | "skip");
+    let off = |w: &str| matches!(w, "off" | "aus" | "disable" | "deaktivier" | "deaktiviere" | "stop" | "leave" | "end" | "exit" | "close" | "hide" | "no" | "without" | "skip");
     let on = !(word("pre").is_some_and(off) || word("post").is_some_and(off));
     Some(json!({ key: on }))
 }

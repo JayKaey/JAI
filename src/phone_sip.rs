@@ -1,6 +1,6 @@
 //! The telephone line: SIP over UDP with Sir's router as the registrar (a FRITZ!Box calls it an
-//! IP phone), the sound as G.711 over RTP. Nothing of J.A.I. is known here: `telephone` holds
-//! the talk.
+//! IP phone), the sound over RTP, in HD (G.722) where the line carries it, else as G.711. Nothing of J.A.I. is
+//! known here: `telephone` holds the talk.
 //!
 //! One task owns the socket. It is connected to the registrar, so a packet from anybody else
 //! never arrives; it logs in, keeps the login alive and carries one call at a time. A login the
@@ -14,9 +14,12 @@ use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
-/// The line's sound: mono, 8,000 samples a second, in packets of 20 ms.
-pub const RATE: u32 = 8_000;
-pub const FRAME: usize = 160;
+/// The line's sound: mono, 16,000 samples a second, in packets of 20 ms. (HD voice carries all of it, the old laws
+/// half as many.)
+pub const RATE: u32 = 16_000;
+pub const FRAME: usize = 320;
+/// How far a packet's time goes on, whatever it carries (the clock counts 8,000 a second, for HD voice too).
+const CLOCK: u32 = 160;
 const PORT: u16 = 5060;
 /// How long a login is asked for (s); it is renewed at half of what is granted.
 const EXPIRES: u64 = 300;
@@ -288,13 +291,27 @@ fn credentials(msg: &Msg, account: &Account, method: &str, uri: &str) -> Option<
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Law {
+    /// HD voice (`g722`).
+    Wide,
     A,
     Mu,
 }
 
 impl Law {
     fn kind(self) -> u8 {
-        if self == Law::A { 8 } else { 0 }
+        match self {
+            Law::Wide => 9,
+            Law::A => 8,
+            Law::Mu => 0,
+        }
+    }
+
+    fn name(kind: u8) -> &'static str {
+        match kind {
+            9 => "G722",
+            8 => "PCMA",
+            _ => "PCMU",
+        }
     }
 
     fn pack(self, sample: f32) -> u8 {
@@ -308,7 +325,7 @@ impl Law {
                 let segment = bits(level >> 5).min(7);
                 ((segment << 4 | level >> segment.max(1) & 0xF) as u8) ^ mask
             }
-            Law::Mu => {
+            _ => {
                 let (mask, level) = if sample >= 0 { (0xFF, sample >> 2) } else { (0x7F, -(sample >> 2)) };
                 let level = level.min(8_159) + 33;
                 let segment = bits(level >> 6).min(7);
@@ -325,13 +342,61 @@ impl Law {
                 let level = if segment == 0 { step + 8 } else { (step + 0x108) << (segment - 1) };
                 if v & 0x80 != 0 { level } else { -level }
             }
-            Law::Mu => {
+            _ => {
                 let v = !byte as i32 & 0xFF;
                 let level = ((((v & 0xF) << 3) + 0x84) << ((v & 0x70) >> 4)) - 0x84;
                 if v & 0x80 != 0 { -level } else { level }
             }
         };
         wide as f32 / 32_768.0
+    }
+}
+
+/// His sound into packets.
+struct Packer {
+    law: Law,
+    wide: crate::g722::Encoder,
+    down: crate::dsp::StreamResampler,
+}
+
+impl Packer {
+    fn new(law: Law) -> Self {
+        Self { law, wide: crate::g722::Encoder::new(), down: crate::dsp::StreamResampler::new(RATE, RATE / 2) }
+    }
+
+    fn pack(&mut self, pcm: &[f32]) -> Vec<u8> {
+        if self.law == Law::Wide {
+            return self.wide.pack(pcm);
+        }
+        let mut low = Vec::with_capacity(pcm.len() / 2 + 1);
+        self.down.process(pcm, &mut low);
+        low.into_iter().map(|s| self.law.pack(s)).collect()
+    }
+}
+
+/// Packets into the sound he hears.
+struct Unpacker {
+    law: Law,
+    wide: crate::g722::Decoder,
+    last: f32,
+}
+
+impl Unpacker {
+    fn new(law: Law) -> Self {
+        Self { law, wide: crate::g722::Decoder::new(), last: 0.0 }
+    }
+
+    fn unpack(&mut self, held: &[u8]) -> Vec<f32> {
+        if self.law == Law::Wide {
+            return self.wide.unpack(held);
+        }
+        held.iter()
+            .flat_map(|b| {
+                let (before, now) = (self.last, self.law.unpack(*b));
+                self.last = now;
+                [(before + now) / 2.0, now]
+            })
+            .collect()
     }
 }
 
@@ -361,17 +426,18 @@ fn far(sdp: &str) -> Option<Far> {
             _ => {}
         }
     }
-    let law = kinds.iter().find_map(|k| [Law::A, Law::Mu].into_iter().find(|law| law.kind() == *k))?;
+    // (HD voice wherever it is offered, else what they name first.)
+    let law = if kinds.contains(&9) { Law::Wide } else { kinds.iter().find_map(|k| [Law::A, Law::Mu].into_iter().find(|law| law.kind() == *k))? };
     Some(Far { to: SocketAddr::new(address?, port), law, keys }).filter(|_| port != 0)
 }
 
-/// What he can take, for the other side: either law, or the one that is settled.
+/// What he can take, for the other side: HD voice, else either law, or the one that is settled.
 fn sdp(here: SocketAddr, session: u64, settled: Option<Far>) -> String {
     let ip = here.ip();
-    let kinds = settled.map_or(vec![8, 0], |far| vec![far.law.kind()]);
+    let kinds = settled.map_or(vec![9, 8, 0], |far| vec![far.law.kind()]);
     let keys = settled.map_or(Some(101), |far| far.keys);
     let list: String = kinds.iter().chain(keys.iter()).map(|k| format!(" {k}")).collect();
-    let maps: String = kinds.iter().map(|k| format!("a=rtpmap:{k} {}/8000\r\n", if *k == 8 { "PCMA" } else { "PCMU" })).collect();
+    let maps: String = kinds.iter().map(|k| format!("a=rtpmap:{k} {}/8000\r\n", Law::name(*k))).collect();
     let keys: String = keys.map(|k| format!("a=rtpmap:{k} telephone-event/8000\r\na=fmtp:{k} 0-15\r\n")).unwrap_or_default();
     let kind = if ip.is_ipv6() { "IP6" } else { "IP4" };
     format!("v=0\r\no=jai {session} 1 IN {kind} {ip}\r\ns=J.A.I.\r\nc=IN {kind} {ip}\r\nt=0 0\r\nm=audio {} RTP/AVP{list}\r\n{maps}{keys}a=ptime:20\r\na=sendrecv\r\n", here.port())
@@ -398,20 +464,26 @@ async fn sound(socket: UdpSocket, far: Arc<Mutex<Far>>, voice: Voice, heard: mps
     let (mut number, mut time, source) = (source as u16, (source >> 16) as u32, (source >> 48) as u32);
     let (mut expected, mut key, mut last) = (None::<u16>, None::<u32>, Instant::now());
     let mut buf = [0u8; 2048];
+    let settled = lock(&far).law;
+    let (mut out, mut into) = (Packer::new(settled), Unpacker::new(settled));
     loop {
         tokio::select! {
             _ = ended(&mut over) => return,
             _ = tick.tick() => {
                 let Far { to, law, .. } = *lock(&far);
+                if out.law != law {
+                    out = Packer::new(law);
+                }
                 let mut data = vec![0x80, law.kind()];
                 data.extend(number.to_be_bytes());
                 data.extend(time.to_be_bytes());
                 data.extend(source.to_be_bytes());
-                {
+                let said: Vec<f32> = {
                     let mut said = lock(&voice.0);
-                    data.extend((0..FRAME).map(|_| law.pack(said.pop_front().unwrap_or(0.0))));
-                }
-                (number, time) = (number.wrapping_add(1), time.wrapping_add(FRAME as u32));
+                    (0..FRAME).map(|_| said.pop_front().unwrap_or(0.0)).collect()
+                };
+                data.extend(out.pack(&said));
+                (number, time) = (number.wrapping_add(1), time.wrapping_add(CLOCK));
                 let _ = socket.send_to(&data, to).await;
                 if last.elapsed() > DEAF {
                     return hang_up();
@@ -437,7 +509,10 @@ async fn sound(socket: UdpSocket, far: Arc<Mutex<Far>>, voice: Voice, heard: mps
                         let _ = heard.send(Heard::Sound(vec![0.0; missing as usize * FRAME]));
                     }
                     expected = Some(at.wrapping_add(1));
-                    if heard.send(Heard::Sound(held.iter().map(|b| law.unpack(*b)).collect())).is_err() {
+                    if into.law != law {
+                        into = Unpacker::new(law);
+                    }
+                    if heard.send(Heard::Sound(into.unpack(held))).is_err() {
                         return;
                     }
                 }
@@ -1083,6 +1158,7 @@ pub(crate) mod pretend {
         /// What arrives as sound, and where to send some.
         pub sound: Arc<UdpSocket>,
         pub phone: Arc<Mutex<Option<SocketAddr>>>,
+        ways: Mutex<(Packer, Unpacker)>,
     }
 
     pub enum Do {
@@ -1093,10 +1169,11 @@ pub(crate) mod pretend {
 
     /// What it does with a call: "take", "busy", "ring" (for ever) or "decline".
     pub async fn router(account: Account, does: &'static str) -> Router {
-        router_at(account, does, 0).await
+        router_at(account, does, 0, false).await
     }
 
-    pub async fn router_at(account: Account, does: &'static str, port: u16) -> Router {
+    pub async fn router_at(account: Account, does: &'static str, port: u16, hd: bool) -> Router {
+        let law = if hd { Law::Wide } else { Law::A };
         let socket = UdpSocket::bind(("127.0.0.1", port)).await.unwrap();
         let sound = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
         let (at, port) = (socket.local_addr().unwrap(), sound.local_addr().unwrap().port());
@@ -1106,8 +1183,8 @@ pub(crate) mod pretend {
         let (log, place) = (seen.clone(), phone.clone());
         tokio::spawn(async move {
             let mut buf = vec![0u8; 16_384];
-            let (mut from, mut dialog) = (None::<SocketAddr>, None::<Msg>);
-            let body = format!("v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio {port} RTP/AVP 8 101\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:101 telephone-event/8000\r\n");
+            let (mut from, mut dialog, kind) = (None::<SocketAddr>, None::<Msg>, law.kind());
+            let body = format!("v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio {port} RTP/AVP {kind} 101\r\na=rtpmap:{kind} {}/8000\r\na=rtpmap:101 telephone-event/8000\r\n", Law::name(kind));
             loop {
                 tokio::select! {
                     got = socket.recv_from(&mut buf) => {
@@ -1181,7 +1258,7 @@ pub(crate) mod pretend {
                 }
             }
         });
-        Router { at, seen, tell, sound, phone }
+        Router { at, seen, tell, sound, phone, ways: Mutex::new((Packer::new(law), Unpacker::new(law))) }
     }
 
     impl Router {
@@ -1204,11 +1281,15 @@ pub(crate) mod pretend {
         /// One packet of it, once a call is up.
         pub async fn packet(&self, frame: &[f32], number: u16) {
             let Some(to) = *lock(&self.phone) else { return };
-            let mut data = vec![0x80, 8];
+            let (kind, held) = {
+                let out = &mut lock(&self.ways).0;
+                (out.law.kind(), out.pack(frame))
+            };
+            let mut data = vec![0x80, kind];
             data.extend(number.to_be_bytes());
-            data.extend((number as u32 * 160).to_be_bytes());
+            data.extend((number as u32 * CLOCK).to_be_bytes());
             data.extend([1, 2, 3, 4]);
-            data.extend(frame.iter().map(|s| Law::A.pack(*s)));
+            data.extend(held);
             self.sound.send_to(&data, to).await.unwrap();
         }
 
@@ -1216,7 +1297,8 @@ pub(crate) mod pretend {
         pub async fn hears(&self) -> Vec<f32> {
             let mut data = [0u8; 2_048];
             let size = self.sound.recv_from(&mut data).await.unwrap().0;
-            if size <= 12 || data[1] & 0x7f != 8 { Vec::new() } else { data[12..size].iter().map(|b| Law::A.unpack(*b)).collect() }
+            let into = &mut lock(&self.ways).1;
+            if size <= 12 || data[1] & 0x7f != into.law.kind() { Vec::new() } else { into.unpack(&data[12..size]) }
         }
 
         /// Presses a key, as a phone does it: the same press in three packets.
@@ -1273,7 +1355,7 @@ mod tests {
         for _ in 0..30 {
             let (size, _) = tokio::time::timeout(Duration::from_secs(2), router.sound.recv_from(&mut buf)).await.unwrap().unwrap();
             let (kind, _, _, held) = packet(&buf[..size]).unwrap();
-            assert_eq!((kind, held.len()), (8, FRAME));
+            assert_eq!((kind, held.len()), (8, FRAME / 2));
             loud += held.iter().filter(|b| Law::A.unpack(**b).abs() > 0.3).count();
         }
         assert!(loud > 1_000, "{loud}");
@@ -1289,8 +1371,8 @@ mod tests {
         while let Ok(Some(piece)) = tokio::time::timeout(Duration::from_millis(400), call.heard.recv()).await {
             heard.push(piece);
         }
-        let sizes: Vec<(usize, bool)> = heard.iter().filter_map(|h| match h { Heard::Sound(s) => Some((s.len(), s[0] > 0.2)), _ => None }).collect();
-        assert_eq!(sizes, [(160, true), (320, false), (160, true)]);
+        let sizes: Vec<(usize, bool)> = heard.iter().filter_map(|h| match h { Heard::Sound(s) => Some((s.len(), s[99] > 0.2)), _ => None }).collect();
+        assert_eq!(sizes, [(FRAME, true), (2 * FRAME, false), (FRAME, true)]);
         assert_eq!(heard.iter().filter_map(|h| match h { Heard::Key(k) => Some(*k), _ => None }).collect::<String>(), "5#");
         // Hung up by letting go of it, and the line is free again.
         assert_eq!(line.call("0151 666", Duration::from_secs(5)).await.err(), Some(NoCall::Engaged));
@@ -1343,6 +1425,33 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(3), call.over()).await.expect("they hung up");
     }
 
+    /// HD voice, both ways: a tone no old line carries arrives.
+    #[tokio::test]
+    async fn a_line_that_can_speaks_in_hd() {
+        let router = router_at(account(), "take", 0, true).await;
+        let (line, _calls) = Line::open(Account { host: router.at.to_string(), ..account() }, |_| None);
+        line.settled(Duration::from_secs(5)).await;
+        let mut call = line.call("0151 555", Duration::from_secs(5)).await.unwrap_or_else(|why| panic!("{why:?}"));
+        // (6 kHz: how much of it a stretch holds.)
+        let tone: Vec<f32> = (0..RATE).map(|i| (i as f32 * 0.375 * std::f32::consts::TAU).sin() * 0.3).collect();
+        let holds = |pcm: &[f32]| {
+            let sum = |f: fn(f32) -> f32| pcm.iter().enumerate().map(|(i, s)| s * f(i as f32 * 0.375 * std::f32::consts::TAU)).sum::<f32>();
+            sum(f32::sin).hypot(sum(f32::cos)) * 2.0 / pcm.len().max(1) as f32
+        };
+        call.voice.say(&tone, RATE);
+        let mut there = Vec::new();
+        for _ in 0..30 {
+            there.extend(tokio::time::timeout(Duration::from_secs(2), router.hears()).await.unwrap());
+        }
+        assert!(there.len() == 30 * FRAME && holds(&there[3_200..]) > 0.2, "{} {}", there.len(), holds(&there[3_200..]));
+        router.say(&tone[..10 * FRAME], 10).await;
+        let mut here = Vec::new();
+        while let Ok(Some(Heard::Sound(piece))) = tokio::time::timeout(Duration::from_millis(400), call.heard.recv()).await {
+            here.extend(piece);
+        }
+        assert!(here.len() == 10 * FRAME && holds(&here[640..]) > 0.2, "{} {}", here.len(), holds(&here[640..]));
+    }
+
     #[test]
     fn the_sound_survives_the_line() {
         for law in [Law::A, Law::Mu] {
@@ -1362,7 +1471,9 @@ mod tests {
         }
         let msg = Msg::read(b"INVITE sip:jai@box SIP/2.0\r\nf: \"Max; M\" <sip:%2B49151@box;user=phone>\r\n ;tag=9\r\nRecord-Route: <sip:a>, <sip:b>\r\n\r\nc=IN IP4 10.0.0.1\r\nm=audio 4000/1 RTP/AVP 9 0 96\r\na=rtpmap:96 telephone-event/8000\r\nm=video 5000 RTP/AVP 8\r\nc=IN IP4 10.0.0.9\r\n").unwrap();
         assert_eq!((caller(&msg).as_str(), param(msg.get("From"), "tag"), msg.routes()), ("+49151", Some("9"), vec!["<sip:a>".to_string(), "<sip:b>".into()]));
-        assert_eq!(far(&msg.body), Some(Far { to: "10.0.0.1:4000".parse().unwrap(), law: Law::Mu, keys: Some(96) }));
-        assert!(far("c=IN IP4 10.0.0.1\r\nm=audio 4000 RTP/AVP 9\r\n").is_none() && Msg::read(b"\r\n\r\n").is_none());
+        assert_eq!(far(&msg.body), Some(Far { to: "10.0.0.1:4000".parse().unwrap(), law: Law::Wide, keys: Some(96) }));
+        let law = |kinds: &str| far(&format!("c=IN IP4 10.0.0.1\r\nm=audio 4000 RTP/AVP {kinds}\r\n")).map(|far| far.law);
+        assert_eq!([law("9"), law("8 0 9 101"), law("0 8"), law("18 101")], [Some(Law::Wide), Some(Law::Wide), Some(Law::Mu), None]);
+        assert!(Msg::read(b"\r\n\r\n").is_none());
     }
 }

@@ -221,6 +221,9 @@ fn telephone(ui: &mut Ui, p: &Palette, line: &mut TelephoneSettings, typed: &mut
         ui.label("Your number");
         text_field(ui, &mut line.number, "0151 …, or **620 for a phone at home");
         ui.end_row();
+        ui.label("His number");
+        text_field(ui, &mut line.own, "your home number, for his contact card");
+        ui.end_row();
         ui.label("Your name");
         text_field(ui, &mut line.name, "\"the AI assistant of …\", to other people");
         ui.end_row();
@@ -1463,7 +1466,7 @@ mod tests {
             stage.raster(&frame).save(&format!("hub_telephone_{width}"));
             assert_eq!(visual::clipped_text(&frame), Vec::<String>::new(), "at {width} px");
             assert_eq!(visual::text_over_text(&frame), Vec::<String>::new(), "at {width} px");
-            for shown in ["Telephone", "User name", "Your number", "Code", "My alarms ring", "Save and call me now", "Connected", "fritz.box"] {
+            for shown in ["Telephone", "User name", "Your number", "His number", "Code", "My alarms ring", "Save and call me now", "Connected", "fritz.box"] {
                 assert!(!frame.find_text(shown).is_empty(), "{shown} is not in the hub at {width} px");
             }
         }

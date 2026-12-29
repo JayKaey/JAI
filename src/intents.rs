@@ -2552,7 +2552,7 @@ fn panel_args(text: &str, s: &str, up: PanelsUp) -> Option<Value> {
 
     // ---- The Earth while it is up: its camera, its layers and its look.
     if up.earth {
-        static ZOOM: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:zoom\s+(in|out)(?:\s+(?:a\s+bit|a\s+little|more|further|some|a\s+lot))?|(rein|hinein|raus|heraus)zoomen)$"));
+        static ZOOM: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:zoom\s+(in|out)(?:\s+(?:a\s+bit|a\s+little|more|further|some|a\s+lot))?(?:\s+(?:of|on|from)\s+(?:the\s+)?(?:earth|globe|map))?|(rein|hinein|raus|heraus)zoomen)$"));
         if let Some(c) = ZOOM.captures(s) {
             let inward = c.get(1).map_or_else(|| matches!(c.get(2).map(|m| m.as_str()), Some("rein" | "hinein")), |m| m.as_str() == "in");
             return Some(earth(if inward { "zoom_in" } else { "zoom_out" }));
@@ -2705,6 +2705,10 @@ fn panel_args(text: &str, s: &str, up: PanelsUp) -> Option<Value> {
     // (2026-12-02: the words "my house" were looked up as a place's name).
     static HOME: LazyLock<Regex> =
         LazyLock::new(|| re(r"^(?:show|find|fly\s+(?:me\s+)?to|zoom\s+(?:in\s+)?(?:on|to|into)|zeig|zeige|flieg\s+(?:zu|nach))\s+(?:me\s+|mir\s+)?(.+?)(?:\s+(?:on|auf)\s+(?:the|my|der|dem|die)\s+(?:globe|earth|map|world\s+map|erde|globus|karte|weltkarte))?$"));
+    // ("Take me home" is said of the globe only while it is up.)
+    if matches!(s, "fly home" | "fly me home" | "fly back home" | "flieg nach hause") || up.earth && matches!(s, "take me home" | "take me back home" | "go home" | "bring mich nach hause") {
+        return Some(json!({ "view": "earth", "action": "show_place", "place": "home" }));
+    }
     if let Some(c) = HOME.captures(s) {
         if crate::earth::is_home(&c[1]) {
             return Some(json!({ "view": "earth", "action": "show_place", "place": "home" }));
@@ -3620,7 +3624,7 @@ fn app_switch(s: &str) -> Option<Intent> {
 /// over again, a bare "JAI" a goodnight. (Raw words: `normalize` strips both as fillers.)
 pub(crate) fn courtesy(text: &str) -> Option<&'static str> {
     static THANKS: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^(?:(?:ok|okay|great|perfect|nice|good|cool|awesome|brilliant|lovely|super|prima|klasse|toll|gut|that(?:\s?s|\s+was)\s+(?:perfect|great|good|helpful|nice)|das\s+war\s+(?:perfekt|super|toll|gut|klasse))\s+)?(?:thanks|thank\s+you|cheers|many\s+thanks|danke|danke\s+dir|danke\s+schön|danke\s+schoen|vielen\s+dank)(?:\s+(?:very\s+much|so\s+much|a\s+lot|a\s+million))?(?:\s+(?:jai|sir))?(?:\s+(?:that\s+was\s+(?:perfect|great|good|helpful|nice)|das\s+war\s+(?:perfekt|super|toll|gut|klasse)))?$")
+        re(r"^(?:(?:ok|okay|great|perfect|nice|good|cool|awesome|brilliant|lovely|super|prima|klasse|toll|gut|that(?:\s?s|\s+was)\s+(?:perfect|great|good|helpful|nice)|das\s+war\s+(?:perfekt|super|toll|gut|klasse))\s+)?(?:thanks|thank\s+you|cheers|many\s+thanks|danke|danke\s+dir|danke\s+schön|danke\s+schoen|vielen\s+dank)(?:\s+(?:very\s+much|so\s+much|a\s+lot|a\s+million))?(?:\s+(?:jai|jay|sir))?(?:\s+(?:that\s+was\s+(?:perfect|great|good|helpful|nice)|das\s+war\s+(?:perfekt|super|toll|gut|klasse)))?$")
     });
     const REPLIES: [&str; 3] = ["You're welcome, Sir.", "My pleasure, Sir.", "Any time, Sir."];
     static SAID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

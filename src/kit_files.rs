@@ -307,7 +307,7 @@ pub fn video_command(s: &str) -> Option<Value> {
     });
     // ("Let's watch a movie": which one he asks.)
     static A_FILM: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^(?:(?:lets|let us|i want to|i wanna|id like to|can we) )?(?:play|watch|put on|start|see)(?: me| us)? (?:a|some|another) (?:movies?|films?)(?: (?:now|tonight|together))?(?P<on> on (?:my|the) .*(?:screen|monitor|tv)(?: \d)?)?$|^(?:spiele?|starte?|schauen? wir|ich (?:möchte|will)) (?:einen|irgendeinen) film(?: (?:schauen|sehen|gucken|an|ab))?$")
+        re(r"^(?:(?:lets|let us|i want to|i wanna|id like to|can we) )?(?:play|watch|put on|start|see)(?: me| us)? (?:a|some|another) (?:movies?|films?)(?: (?:now|tonight|together))?(?P<on> on (?:my|the) .*(?:screen|monitor|tv)(?: \d)?)?$|^(?:spiele?|starte?|schauen? wir|ich (?:möchte|will)) (?:einen|irgendeinen) film(?: (?:schauen|sehen|gucken|an|ab))?$|^(?:(?:its|it is|start|turn on|begin|activate) )?(?:the )?(?:movie|film) (?:night|mode|time)$|^(?:film|kino)abend$")
     });
     let s = s.trim_end_matches(['?', '.', '!']);
     if let Some(c) = A_FILM.captures(s) {

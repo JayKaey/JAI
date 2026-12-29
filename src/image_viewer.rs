@@ -863,6 +863,51 @@ pub fn parse_wikipedia(v: &Value) -> Vec<Picture> {
     found.into_iter().map(|(_, p)| p).collect()
 }
 
+/// Wikipedia's picture of the day: what it shows is its title; its largest rendition waits in `alt`.
+fn parse_day(v: &Value) -> Option<Picture> {
+    static SIZE: LazyLock<Regex> = LazyLock::new(|| re(r"/\d+px-"));
+    let image = &v["image"];
+    let text = |field: &str| strip_html(image[field]["text"].as_str().unwrap_or("")).trim().to_string();
+    let (thumb, original) = (image["thumbnail"]["source"].as_str()?, image["image"]["source"].as_str()?);
+    let width = image["image"]["width"].as_u64().unwrap_or(0);
+    let wide = |px: u64| if width > px { SIZE.replace(thumb, format!("/{px}px-")).into_owned() } else { original.to_string() };
+    // (Its description may be a page long: the first sentence or two.)
+    let mut title = String::new();
+    for part in text("description").split_inclusive(". ") {
+        if title.chars().count() >= 40 {
+            break;
+        }
+        title.push_str(part);
+    }
+    if title.is_empty() {
+        let name = image["title"].as_str().unwrap_or("").trim_start_matches("File:");
+        title = name.rsplit_once('.').map_or(name, |(stem, _)| stem).replace('_', " ");
+    }
+    Some(Picture {
+        title: title.trim().trim_end_matches('.').chars().take(240).collect(),
+        thumb: thumb.to_string(),
+        full: wide(1920),
+        alt: vec![wide(3840)],
+        source: "Wikimedia Commons".into(),
+        creator: text("artist").chars().take(80).collect(),
+        license: image["license"]["type"].as_str().unwrap_or("").to_string(),
+        page: image["file_page"].as_str().unwrap_or("").to_string(),
+        local: None,
+        when: String::new(),
+    })
+}
+
+/// "The picture of the day" ("show me a picture of the day" arrives as "the day").
+fn is_the_day(query: &str) -> bool {
+    matches!(query.to_lowercase().as_str(), "the day" | "day" | "picture of the day" | "the picture of the day" | "photo of the day")
+}
+
+async fn of_the_day() -> Result<Picture, String> {
+    let day = chrono::Utc::now().format("%Y/%m/%d");
+    let v = get_json(&format!("https://en.wikipedia.org/api/rest_v1/feed/featured/{day}"), SOURCE_TIMEOUT).await?;
+    parse_day(&v).ok_or_else(|| "no picture of the day".to_string())
+}
+
 const EPIC_API: &str = "https://epic.gsfc.nasa.gov/api/natural";
 
 /// NASA EPIC: the whole sunlit Earth from DSCOVR, 1.5 million km out, a frame every hour or two.
@@ -1008,6 +1053,8 @@ pub(crate) async fn wallpaper(subject: &str) -> Result<(PathBuf, String), String
     let folder = crate::disk_map::known_folder("Pictures").ok_or("I can't find your Pictures folder, Sir.")?.join("Wallpapers");
     for curated in [true, false] {
         let addresses = match curated {
+            true if is_the_day(&subject) => of_the_day().await.ok().into_iter().flat_map(|p| p.alt.clone().into_iter().map(move |url| (url, p.credit()))).collect(),
+            false if is_the_day(&subject) => Vec::new(),
             true if found.is_empty() => views_of(&subject).await,
             true => found.clone(),
             false => addresses_of(&search(&subject, "auto").await.pictures),
@@ -1031,7 +1078,7 @@ pub(crate) async fn wallpaper(subject: &str) -> Result<(PathBuf, String), String
         }
     }
     *had() = (subject.clone(), Vec::new(), Vec::new());
-    Err(format!("I found no {}picture of that large enough for your desktop, Sir.", if seen.is_empty() { "" } else { "other " }))
+    Err(format!("I found no {}picture of that which fits your desktop, Sir.", if seen.is_empty() { "" } else { "other " }))
 }
 
 /// Where pictures lie, each with its credit; no chart, map or cover (the first "galaxy" was a table of three).
@@ -1479,8 +1526,8 @@ async fn show(args: &Value) -> Result<String, String> {
         return Ok("Refused: the picture viewer shows safe-for-work pictures only.\nSpoken: I keep the pictures on the HUD safe for work, Sir.".into());
     }
     let source = str_arg(args, &["source"]).unwrap_or("auto").to_lowercase();
-    let earth = is_the_earth(&query);
-    let label = if earth { "the Earth".to_string() } else { query.clone() };
+    let (earth, day) = (is_the_earth(&query), is_the_day(&query));
+    let label = if earth { "the Earth".to_string() } else if day { "the picture of the day".to_string() } else { query.clone() };
     // The block is up at once; the pictures follow.
     let searching = match source.as_str() {
         "openverse" => "Searching Openverse…".to_string(),
@@ -1488,12 +1535,20 @@ async fn show(args: &Value) -> Result<String, String> {
         "nasa" => "Searching NASA's library…".to_string(),
         "epic" => "Fetching NASA EPIC…".to_string(),
         _ if earth => "Fetching today's Earth from NASA EPIC…".to_string(),
+        _ if day => "Fetching Wikipedia's picture of the day…".to_string(),
         _ => "Searching Openverse and Wikimedia Commons…".to_string(),
     };
     let id = open_block(Album { label: label.clone(), items: Vec::new(), index: 0, version: 0, note: searching, busy: true }, false);
     let block = Some(id.as_str());
     let started = Instant::now();
-    let found = if offline() { demo_pictures(&query) } else { search(&query, &source).await };
+    let found = if offline() {
+        demo_pictures(&query)
+    } else if day {
+        let picture = of_the_day().await;
+        Found { failed: picture.as_ref().err().map(|e| format!("Wikipedia: {e}")).into_iter().collect(), pictures: picture.into_iter().collect(), used: vec!["Wikipedia"] }
+    } else {
+        search(&query, &source).await
+    };
     info!("[IMAGES] '{query}': {} pictures from {:?} in {} ms{}", found.pictures.len(), found.used, started.elapsed().as_millis(), if found.failed.is_empty() { String::new() } else { format!(" (failed: {})", found.failed.join("; ")) });
     if found.pictures.is_empty() {
         update_in(block, |a| {
@@ -1522,6 +1577,8 @@ async fn show(args: &Value) -> Result<String, String> {
     };
     let spoken = if earth {
         format!("The Earth as DSCOVR sees it, Sir — {n} frames from a million and a half kilometres out.")
+    } else if day {
+        format!("The picture of the day, Sir: {}.", first.title.trim_end_matches('.'))
     } else if blocks > 1 {
         format!("Here's {label}, Sir — {blocks} pictures side by side.")
     } else {
@@ -1809,6 +1866,17 @@ mod tests {
                 println!("   {url} ({credit})");
             }
         }
+    }
+
+    #[test]
+    fn the_picture_of_the_day_says_what_it_shows() {
+        let v = json!({"image": {
+            "title": "File:Pallenis.jpg", "thumbnail": {"source": "https://t.org/thumb/4/44/Pallenis.jpg/960px-Pallenis.jpg"}, "image": {"source": "https://u.org/4/44/Pallenis.jpg", "width": 2660, "height": 1847},
+            "description": {"text": "Flower and leaves of <i>Pallenis maritima</i> on the coast. It grows near the sea. It is yellow."}, "artist": {"text": "Max Mustermann"}, "license": {"type": "CC BY-SA 4.0"}, "file_page": "https://c.org/p"}});
+        let day = parse_day(&v).unwrap();
+        assert_eq!((day.title.as_str(), day.full.as_str(), day.alt[0].as_str()), ("Flower and leaves of Pallenis maritima on the coast", "https://t.org/thumb/4/44/Pallenis.jpg/1920px-Pallenis.jpg", "https://u.org/4/44/Pallenis.jpg"));
+        assert!(day.credit().contains("Max Mustermann") && parse_day(&json!({})).is_none());
+        assert!(is_the_day("the day") && is_the_day("Picture of the day") && !is_the_day("the day of the dead"));
     }
 
     #[test]
