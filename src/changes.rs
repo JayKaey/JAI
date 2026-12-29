@@ -95,6 +95,12 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-29",
         name: "What a song says",
         entries: &[
+            new("J.A.I. on the phone", "He rings you, wakes you, takes your calls behind a code and calls others for you.", "telephone"),
+            added("Wake-up calls", "Your alarm rings your phone too, again and again until you're up or put it off."),
+            added("Calls to others", "He asks you first, says at once that he is an AI and whose, and brings the answer back."),
+            better("An order behind \"stop\"", "\"Stop. What time is it?\" and \"okay, that's enough. What day is it?\" do what follows."),
+            fixed("The morning alarm greeted you twice", "Now once, with the time and your briefing."),
+            better("Alarms in so many minutes", "\"Wake me in 20 minutes with my gym playlist\" now plays it."),
             new("Your Minecraft mods by word", "Which you have, which have a newer version, and a new one put in after your yes.", "mc_mods"),
             new("Recipes from your own Minecraft", "What anything takes, in any amount, your mods included, with the table drawn.", "mc_craft"),
             added("Minecraft's sums", "The Nether's coordinates, stacks and chests, ore heights, potions, enchantments."),
@@ -2093,6 +2099,13 @@ pub const RELEASES: &[Release] = &[
 
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
+    Explanation {
+        id: "telephone",
+        title: "J.A.I. on the phone",
+        what: "He has a telephone line of his own through your router, with no service in between. He rings your phone when you ask him to, when your alarm goes off or when what you waited for is done, and you talk with him as you do here: the news, a timer, a message. You can call him as well: he asks for your code first. For other people he asks you before he dials, says at once that he is an AI and whose, passes your words on and tells you the answer.",
+        say: &["Jay, call me.", "Jay, call me when my alarm goes off.", "Jay, call me when the download is done.", "Jay, wake me up with a call at seven.", "Jay, call Max and tell him I'm late.", "Jay, is your phone connected?"],
+        know: "The line is an IP phone on your router (on a FRITZ!Box under Telefonie, Telefoniegeräte). Its user name and password go into the connections, under Telephone. A call to a mobile costs what your contract says, and the PC must be on. Emergency and premium numbers he never dials, and nothing others say is written down.",
+    },
     Explanation {
         id: "quizzes",
         title: "Quizzes on more subjects",

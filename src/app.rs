@@ -370,6 +370,7 @@ impl Jai {
         crate::voice_memos::install(app.inner.stt.clone());
         // JAI's own Discord account (connects once Sir has pasted its token).
         crate::discord_bot::start(app.clone(), app.inner.stt.clone(), app.inner.tts.clone(), app.inner.shutdown.clone());
+        crate::telephone::start(app.clone(), app.inner.stt.clone(), app.inner.tts.clone());
         app
     }
 

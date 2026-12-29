@@ -2174,7 +2174,7 @@ enum Job {
     Clause { text: String, generation: u64, released: Instant, mood: Option<jai_voice_dsp::Mood> },
     Finish { generation: u64 },
     /// Speech for the phone app: rendered with the same voice, played nowhere (48 kHz samples).
-    Render { text: String, reply: mpsc::Sender<Vec<f32>> },
+    Render { text: String, voice: Option<&'static str>, reply: mpsc::Sender<Vec<f32>> },
 }
 
 /// The most a reply's first clause should wait for its first sound.
@@ -2427,8 +2427,18 @@ impl TtsController {
     /// it queues behind what the PC is saying. None when the voice is not ready or the wait
     /// (`timeout`) runs out.
     pub fn render(&self, text: &str, timeout: Duration) -> Option<Vec<f32>> {
+        self.render_as(text, None, timeout)
+    }
+
+    /// `render` for other people's ears (the telephone): his built-in voice, never the one Sir
+    /// has made for himself.
+    pub fn render_for_others(&self, text: &str, timeout: Duration) -> Option<Vec<f32>> {
+        self.render_as(text, Some(JAI_VOICE_BLEND), timeout)
+    }
+
+    fn render_as(&self, text: &str, voice: Option<&'static str>, timeout: Duration) -> Option<Vec<f32>> {
         let (reply, rx) = mpsc::channel();
-        self.inner.jobs.send(Job::Render { text: text.to_string(), reply }).ok()?;
+        self.inner.jobs.send(Job::Render { text: text.to_string(), voice, reply }).ok()?;
         let audio = rx.recv_timeout(timeout).ok().filter(|a| !a.is_empty())?;
         Some(resample_voice(&audio, jai_voice_dsp::MASTER_RATE, KOKORO_RATE))
     }
@@ -2980,8 +2990,8 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
                     }
                 }
             }
-            Job::Render { text, reply } => {
-                let voice = inner.voice.read().unwrap_or_else(|e| e.into_inner()).clone();
+            Job::Render { text, voice, reply } => {
+                let voice = voice.map_or_else(|| inner.voice.read().unwrap_or_else(|e| e.into_inner()).clone(), str::to_string);
                 let speed = f32::from_bits(inner.speed.load(Ordering::Relaxed));
                 let mut splitter = ClauseSplitter::for_text();
                 let mut clauses = splitter.push(&text);

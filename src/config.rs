@@ -331,6 +331,8 @@ pub struct JaiConfig {
     pub discord_bot: DiscordBotSettings,
     /// Away Mode: the answering machine, alerts to Sir's phone and the digest when he's back.
     pub away: AwaySettings,
+    /// JAI's own telephone, an IP phone on Sir's router (its password and the code live in the vault).
+    pub telephone: TelephoneSettings,
     /// The mobile web satellite (phone / iPad HUD with live GPS).
     pub satellite: SatelliteSettings,
     /// On another PC than Sir's: the address of Sir's PC, the main one (`fleet`). Empty on
@@ -460,6 +462,33 @@ pub struct AwaySettings {
 impl Default for AwaySettings {
     fn default() -> Self {
         Self { auto_after_locked_mins: 10, alert_on_unlock: true, alert_on_usb: true, answering_machine: true }
+    }
+}
+
+/// JAI's own telephone (`telephone`). The password and the code are in the vault, never here.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TelephoneSettings {
+    pub enabled: bool,
+    /// The router he logs in at; empty: this network's own.
+    pub router: String,
+    /// The user name of the IP phone set up for him there.
+    pub user: String,
+    /// Sir's number: the one he rings, and the only one whose calls he takes.
+    pub number: String,
+    /// Whose assistant he is, as he tells other people.
+    pub name: String,
+    /// How long Sir's call rings before he takes it: somebody at home may be quicker.
+    pub after_secs: u32,
+    /// A ringing alarm rings Sir's phone too.
+    pub alarms: bool,
+    /// While Sir is away, what he has to tell rings Sir's phone.
+    pub alerts: bool,
+}
+
+impl Default for TelephoneSettings {
+    fn default() -> Self {
+        Self { enabled: true, router: String::new(), user: String::new(), number: String::new(), name: String::new(), after_secs: 10, alarms: false, alerts: false }
     }
 }
 
@@ -743,6 +772,7 @@ impl Default for JaiConfig {
             whatsapp: WhatsAppSettings::default(),
             discord_bot: DiscordBotSettings::default(),
             away: AwaySettings::default(),
+            telephone: TelephoneSettings::default(),
             satellite: SatelliteSettings::default(),
             main_pc: String::new(),
             location: LocationSettings::default(),

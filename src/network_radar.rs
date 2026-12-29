@@ -1828,6 +1828,11 @@ pub(crate) fn default_gateway() -> Option<Ipv4Addr> {
     native::parse_routes(&std::fs::read_to_string("/proc/net/route").ok()?).into_iter().min_by_key(|r| r.2).map(|r| r.1)
 }
 
+#[cfg(windows)]
+pub(crate) fn default_gateway() -> Option<Ipv4Addr> {
+    pick_adapter(native::adapters()).map(|adapter| adapter.gateway)
+}
+
 /// The name `ip` has on the network (reverse DNS and whatever the system resolver adds).
 pub(crate) fn host_name(ip: Ipv4Addr) -> Option<String> {
     native::reverse_name(ip)

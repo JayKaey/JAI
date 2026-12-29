@@ -1872,7 +1872,11 @@ fn until_clause(text: &str) -> Option<Clause> {
 /// `fast_before_the_parser`): "what is scheduled" would otherwise be the calendar's, "cancel
 /// that" the conversation's.
 pub fn route(text: &str) -> Option<Value> {
-    let whole = without_the_pause(text);
+    // ("Call Mom and ask her when dinner is ready": the question holds the "when".)
+    if crate::telephone::command(text).is_some_and(|args| args["what"].is_string()) {
+        return None;
+    }
+    let whole = without_the_pause(text).or_else(|| crate::telephone::time_first(text));
     let text = whole.as_deref().unwrap_or(text);
     order(text).or_else(|| hourless(text)).or_else(|| cancel_just_made(text)).or_else(|| command(&crate::intents::normalize_phrase(text)))
 }
@@ -2400,13 +2404,13 @@ pub fn happened(keys: &[String], quiet: bool, now: DateTime<Local>) {
         let mut gone = Vec::new();
         for key in keys {
             let Some(at) = w.planned.iter().position(|p| p.key == *key && p.once.is_some()) else { continue };
-            let wait = w.planned[at].once.take().map_or(0, |(_, wait)| wait);
+            let (told, wait) = w.planned[at].once.take().unwrap_or_default();
             if w.planned[at].back.is_some() {
                 // (What was to last until then: `backs_due`.)
                 w.planned[at].due = now;
             } else if wait == 0 && !w.planned[at].power.is_some_and(|action| action.is_announced()) {
                 let p = w.planned.remove(at);
-                w.now.push((p.order.clone(), quiet));
+                w.now.push((crate::telephone::with_reason(&p.order, &told).unwrap_or_else(|| p.order.clone()), quiet));
                 gone.push(p);
             } else {
                 w.planned[at].due = now + AHEAD.max(Span::seconds(wait));

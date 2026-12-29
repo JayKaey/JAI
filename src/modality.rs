@@ -415,6 +415,8 @@ impl ModalityStore {
             fullscreen_app: needs_fullscreen && fullscreen_app_active(),
             voice_muted: self.voice_muted(),
         };
+        // (On the phone there is nothing to read.)
+        let trigger = if crate::telephone::with_sir() { Trigger::Forced } else { trigger };
         let gate = gate(&mode, trigger, &ctx);
         self.aloud.store(gate.speaks(), Ordering::Release);
         gate

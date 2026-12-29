@@ -1154,6 +1154,9 @@ impl Brain {
         let text = match crate::reasons::order_alone(&text).filter(|_| !story) {
             Some(order) => {
                 info!("[NLU] The order in '{text}' is '{order}'");
+                if his_turn && crate::reasons::stops_first(&text) {
+                    crate::smart_alarm::hush();
+                }
                 order
             }
             None => text,
@@ -5092,8 +5095,9 @@ fn sound_intent(text: &str) -> Option<Intent> {
 /// Orders whose "mute" and "play" are neither the mixer's nor the music's: Sir's microphone in a
 /// call ("mute me in Discord") and chess ("play chess with me", "knight to f3" at the board).
 pub(crate) fn before_the_sound(text: &str) -> Option<(&'static str, Value)> {
-    crate::call_mode::command(text)
-        .map(|a| (crate::call_mode::TOOL, a))
+    crate::telephone::command(text)
+        .map(|a| (crate::telephone::TOOL, a))
+        .or_else(|| crate::call_mode::command(text).map(|a| (crate::call_mode::TOOL, a)))
         // ("Turn the music down to 20 percent when I talk": no level for now.)
         .or_else(|| crate::voice_duck::command(&intents::normalize_phrase(text)).map(|a| ("control_audio_mixer", a)))
         .or_else(|| crate::chess::command(&intents::normalize_phrase(text)).map(|a| (crate::chess::TOOL, a)))

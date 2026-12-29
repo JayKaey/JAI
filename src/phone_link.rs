@@ -320,7 +320,7 @@ pub async fn send(stark: &StarkSystems, raw: &Value, wait: Duration) -> Result<S
     let (kind, args) = build_action(raw)?;
     let link = &stark.phone;
     if !link.connected() {
-        return Err(NOT_CONNECTED.into());
+        return crate::telephone::find().filter(|_| kind == "ring").ok_or(NOT_CONNECTED.into());
     }
     let kinds = link.kinds();
     if !kinds.is_empty() && !kinds.contains(&kind) {
@@ -466,6 +466,10 @@ fn tool(kind: &str, args: Value) -> Option<(&'static str, Value)> {
 /// meinem Handy anrufen". `from_app`: the turn came from the phone app, where the words need
 /// no "on my phone" for the orders only a phone can do.
 pub fn command(text: &str, from_app: bool) -> Option<(&'static str, Value)> {
+    // ("Call me", "call Max and tell him …" are J.A.I.'s own calls; the app dials "call Max".)
+    if crate::telephone::command(text).is_some_and(|own| own["action"] != "call" || !own["what"].is_null() || !from_app) {
+        return None;
+    }
     let marked = MARKED.is_match(text);
     // ("My phone shop" is a shop.)
     if (!marked && !from_app) || re!(r"(?i)\b(?:i?phone|handy|smartphone)\s+(?:shop|store|provider|company|bill|contract|plan|case|screen|charger|number|laden|vertrag|rechnung)\b").is_match(text) {

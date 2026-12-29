@@ -15,13 +15,14 @@ use crate::web_connector::host_of;
 fn bold(size: f32) -> egui::FontId {
     face(Face::Head, super::ts(size))
 }
-use crate::config::{AcousticSettings, AwaySettings, DiscordBotSettings, FeatureSettings, LocationSettings, SatelliteSettings, WhatsAppSettings};
+use crate::config::{AcousticSettings, AwaySettings, DiscordBotSettings, FeatureSettings, LocationSettings, SatelliteSettings, TelephoneSettings, WhatsAppSettings};
 use crate::pim::Pim;
 use crate::pim_config::{self, PimSettings, WebFeed, CALENDAR, EMAIL, FEEDS, LMS, WEBUNTIS};
 use eframe::egui::{self, RichText, Ui};
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::runtime::Handle;
 
 #[path = "gui_smart_home.rs"]
@@ -117,6 +118,8 @@ pub(super) struct Hub {
     discord_token: String,
     /// Client id and secret of Sir's own Discord application, newly typed.
     discord_app: [String; 2],
+    /// The telephone's password and the code for calling him, newly typed.
+    phone_secrets: [String; 2],
     /// A newly typed Mapillary client token for street view (blank = keep the stored one).
     mapillary_token: String,
     printer_code: String,
@@ -137,6 +140,7 @@ struct QuickDraft {
     acoustic: AcousticSettings,
     discord_bot: DiscordBotSettings,
     away: AwaySettings,
+    telephone: TelephoneSettings,
 }
 
 impl Default for Hub {
@@ -158,6 +162,7 @@ impl Default for Hub {
             tunnel_token: String::new(),
             discord_token: String::new(),
             discord_app: Default::default(),
+            phone_secrets: Default::default(),
             mapillary_token: String::new(),
             printer_code: String::new(),
             node_form: Default::default(),
@@ -198,6 +203,60 @@ fn own_discord_app(ui: &mut Ui, p: &Palette, typed: &mut [String; 2], stored: bo
     }
     muted(ui, "Without it he mutes you by cutting your microphone off from Discord. With it he presses Discord's own mute and deafen. On discord.com/developers open your application's OAuth2 page, copy both here and add http://localhost there as a redirect. Discord asks you once whether he may.");
     taken
+}
+
+/// Quick Connections: JAI's own telephone, an IP phone on Sir's router. True: ring Sir now.
+fn telephone(ui: &mut Ui, p: &Palette, line: &mut TelephoneSettings, typed: &mut [String; 2], stored: [bool; 2], state: Option<String>, result: Option<(bool, String)>) -> bool {
+    ui.add_space(6.0);
+    ui.label(RichText::new("Telephone (he calls you, and you call him)").font(bold(12.5)).color(p.text));
+    crate::holo_ui::toggle(ui, &mut line.enabled, "Enabled");
+    let [password, code] = typed;
+    egui::Grid::new("hub_telephone").num_columns(2).spacing([12.0, 7.0]).show(ui, |ui| {
+        ui.label("User name");
+        text_field(ui, &mut line.user, "of the IP phone made for him on your router");
+        ui.end_row();
+        ui.label("Password");
+        secret_field(ui, password, stored[0]);
+        ui.end_row();
+        ui.label("Your number");
+        text_field(ui, &mut line.number, "0151 …, or **620 for a phone at home");
+        ui.end_row();
+        ui.label("Your name");
+        text_field(ui, &mut line.name, "\"the AI assistant of …\", to other people");
+        ui.end_row();
+        ui.label("Code");
+        let hint = if stored[1] { "•••••• stored encrypted (type to replace)" } else { "4 to 8 digits: he asks you for them when you call" };
+        crate::holo_ui::slot(ui, egui::TextEdit::singleline(code).password(true).hint_text(hint).desired_width(300.0));
+        ui.end_row();
+        ui.label("Router");
+        text_field(ui, &mut line.router, "empty: the one of this network");
+        ui.end_row();
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label("He takes my call after");
+        ui.add(crate::holo_ui::Number::new(&mut line.after_secs).range(0..=30).suffix(" s"));
+        ui.label("of ringing (somebody at home may be quicker)");
+    });
+    crate::holo_ui::toggle(ui, &mut line.alarms, "My alarms ring my phone too");
+    crate::holo_ui::toggle(ui, &mut line.alerts, "Alerts and reminders ring my phone while I'm away");
+    let ring = ui
+        .horizontal_wrapped(|ui| {
+            let ring = crate::holo_ui::key(ui, "Save and call me now").clicked();
+            let (text, colour) = match state {
+                Some(state) if state.starts_with("Connected") => (state, p.nominal),
+                Some(state) if state.starts_with("Logging") => (state, p.muted),
+                Some(state) => (state, p.alert),
+                None => ("Not set up yet".to_string(), p.muted),
+            };
+            ui.label(RichText::new(text).font(face(Face::Body, 11.0)).color(colour));
+            ring
+        })
+        .inner;
+    if let Some((ok, text)) = result {
+        ui.label(RichText::new(text).font(face(Face::Body, 11.5)).color(if ok { p.accent } else { p.alert }));
+    }
+    muted(ui, "On a FRITZ!Box open fritz.box → Telefonie → Telefoniegeräte → Neues Gerät einrichten → Telefon → LAN/WLAN (IP-Telefon), choose a user name and a password there and type the same two here. He rings from your home number: saved in your phone as J.A.I., it shows his name. Your calls to that number are taken only from the number above and only with the code. Calls to a mobile cost what your contract says; the PC must be on.");
+    ring
 }
 
 /// Quick Connections: JAI's own Discord account and Away Mode. Needs nothing of the running
@@ -366,6 +425,7 @@ impl Hub {
                 acoustic: c.acoustic.clone(),
                 discord_bot: c.discord_bot.clone(),
                 away: c.away.clone(),
+                telephone: c.telephone.clone(),
             }));
         }
         if self.field.is_none() {
@@ -613,6 +673,7 @@ impl Hub {
             c.acoustic = q.acoustic.clone();
             c.discord_bot = q.discord_bot.clone();
             c.away = q.away.clone();
+            c.telephone = q.telephone.clone();
         });
         app.set_acoustic(&q.acoustic);
         let mut note = "Saved. Satellite port or HTTPS changes apply after a restart.".to_string();
@@ -636,6 +697,22 @@ impl Hub {
         }
         // The account reconnects with the new token or settings.
         crate::discord_bot::kick();
+        // The telephone's password and code, sealed in the vault as well; the line logs in anew.
+        let [password, code] = &mut self.phone_secrets;
+        if !code.trim().is_empty() && !((4..=8).contains(&code.trim().len()) && code.trim().chars().all(|c| c.is_ascii_digit())) {
+            note = "Saved, but the code for calling him must be 4 to 8 digits.".to_string();
+            code.clear();
+        }
+        for (name, typed) in [(crate::telephone::PASSWORD, password), (crate::telephone::CODE, code)] {
+            if typed.trim().is_empty() {
+                continue;
+            }
+            match app.tools().pim.config().vault().set_secret(crate::telephone::VAULT_SERVICE, name, typed.trim()) {
+                Ok(()) => typed.clear(),
+                Err(e) => note = format!("Saved, but the telephone's {name} could not be stored: {e}"),
+            }
+        }
+        crate::telephone::kick();
         // Street view's Mapillary token: sealed in the vault too (never asked for in chat).
         if !self.mapillary_token.trim().is_empty() {
             match crate::street_view::clean_token(&self.mapillary_token) {
@@ -749,6 +826,23 @@ impl Hub {
         // ---- JAI's own Discord account and Away Mode -------------------------------------
         let bot_stored = tools.pim.config().vault().has_secret(crate::discord_bot::VAULT_SERVICE, crate::vault::TOKEN);
         account_and_away(ui, p, &mut q.discord_bot, &mut q.away, &mut self.discord_token, bot_stored, &self.results);
+
+        // ---- JAI's own telephone ----------------------------------------------------------
+        let stored = [crate::telephone::PASSWORD, crate::telephone::CODE].map(|name| vault.has_secret(crate::telephone::VAULT_SERVICE, name));
+        let result = lock(&self.results).get(crate::telephone::TOOL).cloned();
+        if telephone(ui, p, &mut q.telephone, &mut self.phone_secrets, stored, crate::telephone::state(), result) {
+            self.quick = Some(q.clone());
+            self.save_quick(app);
+            let (tools, results) = (tools.clone(), self.results.clone());
+            rt.spawn(async move {
+                // (The line logs in first.)
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                let out = tools.execute(crate::telephone::TOOL, &json!({"action": "call_me"})).await;
+                let line = out.output.rsplit("\nSpoken: ").next().unwrap_or(&out.output).to_string();
+                lock(&results).insert(crate::telephone::TOOL, (out.success, line));
+                request_repaint();
+            });
+        }
 
         // ---- Street view (Mapillary, optional) ------------------------------------------
         section(ui, "Street view (Mapillary, optional)");
@@ -1354,7 +1448,28 @@ mod tests {
         assert!(Tab::of(None) == Tab::SignIn && Tab::of(Some(EMAIL)) == Tab::Email);
     }
 
-    /// JAI's Discord account and Away Mode in the hub, drawn offscreen at its width and at a
+    #[test]
+    fn the_telephones_settings_are_shown_whole() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let p = Palette::new(&crate::interface::InterfaceSettings::default());
+        for width in [540.0, 400.0] {
+            let (mut line, mut typed) = (TelephoneSettings { user: "jai".into(), ..Default::default() }, <[String; 2]>::default());
+            let mut stage = Stage::new(egui::vec2(width + 80.0, 620.0));
+            let frame = stage.frames(4, &mut |ctx| {
+                egui::Window::new("hub").title_bar(false).fixed_pos(egui::pos2(20.0, 20.0)).fixed_size(egui::vec2(width, 560.0)).show(ctx, |ui| {
+                    telephone(ui, &p, &mut line, &mut typed, [true, false], Some("Connected: he can call and be called".into()), Some((true, "I'm calling you, Sir.".into())));
+                });
+            });
+            stage.raster(&frame).save(&format!("hub_telephone_{width}"));
+            assert_eq!(visual::clipped_text(&frame), Vec::<String>::new(), "at {width} px");
+            assert_eq!(visual::text_over_text(&frame), Vec::<String>::new(), "at {width} px");
+            for shown in ["Telephone", "User name", "Your number", "Code", "My alarms ring", "Save and call me now", "Connected", "fritz.box"] {
+                assert!(!frame.find_text(shown).is_empty(), "{shown} is not in the hub at {width} px");
+            }
+        }
+    }
+
+    /// The hub's section on JAI's own Discord account, Away Mode below it, at its width and in a
     /// narrow one: nothing cut off, nothing drawn over anything else, every control there.
     #[test]
     fn the_discord_account_and_away_mode_settings_are_shown_whole() {

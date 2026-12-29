@@ -324,6 +324,7 @@ mod voice_block;
 mod persona;
 mod phonemizer;
 mod phone_link;
+mod phone_sip;
 mod photo3d;
 #[cfg(test)]
 mod phrasings;
@@ -376,6 +377,7 @@ mod stress_tester;
 mod study_assistant;
 mod system_power;
 mod target_practice;
+mod telephone;
 mod teleport;
 mod telemetry;
 mod theme_store;

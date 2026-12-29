@@ -121,7 +121,28 @@ fn of_its_day(text: &str) -> Option<String> {
     })
 }
 
+/// "Okay, that's enough. What day is it today?": he has fallen silent as Sir spoke, and what is
+/// wanted is the rest.
+fn after_enough(text: &str) -> Option<&str> {
+    static LEAD: LazyLock<Regex> = LazyLock::new(|| re(concat!(
+        r"(?i)^(?:(?:ok(?:ay)?|al+ ?right|right|good|great|well|yes|yeah|jay|gut|ja|na gut)[,.!]* +)*",
+        r"(?:(?:stop+(?: it| that)?|halt|enough|wait|hold on|that(?:'?s| is) (?:enough|it|fine)(?: (?:for now|for today|news|information|info|details))?|that(?:'?ll| will) do|(?:i )?got it|thanks|thank you|never ?mind(?: that)?|forget it",
+        r"|shut up|be quiet|warte|genug|(?:das )?reicht(?: mir)?|danke|verstanden|alles klar|schon gut|vergiss es|ruhe)(?:,? (?:thanks|thank you|danke|jay|sir|please|bitte|now|jetzt))*[,.!;]* *)+[.!;] *(?P<rest>[^\s.!?]+ .+)$")));
+    let rest = LEAD.captures(text)?.name("rest")?.as_str();
+    (rest.ends_with('?') || crate::brain::fast_as_said(rest).is_some()).then_some(rest)
+}
+
+/// Whether what rings is to fall silent as well: "Stop. What time is it?"
+pub fn stops_first(text: &str) -> bool {
+    static STOPS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:stop+|halt|enough|shut up|quiet|reicht|genug|ruhe)\b"));
+    let text = text.trim();
+    after_enough(text).is_some_and(|rest| STOPS.is_match(&text[..text.len() - rest.len()]))
+}
+
 fn alone(text: &str) -> Option<String> {
+    if let Some(rest) = after_enough(text.trim()) {
+        return Some(alone(rest).unwrap_or_else(|| rest.to_string()));
+    }
     let said = text.trim().trim_end_matches(['.', '!']);
     if let Some(order) = crate::later::waited(said.trim_end_matches('?')).or_else(|| crate::later::at_leisure(said)) {
         return Some(order);
@@ -199,6 +220,20 @@ mod tests {
         }
         for no in ["Trag Training abends um acht ein", "Schreib Max, ich komme abends um acht", "Weck mich morgens um sieben", "Mach morgen abends um zehn die Musik aus", "Was mache ich abends um zehn?"] {
             assert_eq!(order_alone(no), None, "{no}");
+        }
+        for (said, order, silent) in [
+            ("Okay, that's enough. What day is it today?", "What day is it today?", true),
+            ("Stop. What time is it?", "What time is it?", true),
+            ("Stop, stop. Read me the news.", "Read me the news.", true),
+            ("That's enough news. What time is it?", "What time is it?", true),
+            ("Alright, thanks. What day is it today?", "What day is it today?", false),
+            ("Das reicht. Wie spät ist es?", "Wie spät ist es?", true),
+            ("Danke, das reicht. Öffne Discord.", "Öffne Discord.", true),
+        ] {
+            assert_eq!((order_alone(said).as_deref(), stops_first(said)), (Some(order), silent), "{said}");
+        }
+        for no in ["Stop.", "Stop. Stop. Stop.", "Thanks. Bye.", "That's enough music.", "Stop the music. What time is it?", "Thanks for the flowers. They are lovely."] {
+            assert!(after_enough(no).is_none() && !stops_first(no), "{no}");
         }
     }
 

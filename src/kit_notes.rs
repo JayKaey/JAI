@@ -1339,7 +1339,7 @@ pub(crate) fn tied(text: &str) -> Option<Value> {
     static FRONT: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)^(?:(?:(?:hey |ok |okay )?(?:jai|jay)|please|bitte)[\s,]+)*(?P<lead>{LEAD}) (?P<moment>[^,]+),\s*(?:then |dann )?(?P<order>.+)$")));
     static MAKES: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:rules?|protocols?|routines?|automations?|regeln?|protokolle?)\b"));
 
-    if text.len() > 240 || crate::intents::only_asks(text) || crate::later::a_setting(text) {
+    if text.len() > 240 || crate::intents::only_asks(text) || crate::later::a_setting(text) || crate::telephone::command(text).is_some() {
         return None;
     }
     let s = crate::intents::normalize_phrase(text);
@@ -1476,6 +1476,10 @@ pub fn parse_rule(s: &str) -> Option<(When, String)> {
 /// "Whenever Minecraft starts, set the music to 20 percent", "every day at 7:30 open my
 /// calendar", "list my rules", "delete rule 2", "delete the rule about Minecraft".
 pub fn rule_command(s: &str) -> Option<Value> {
+    // ("Call me when my alarm goes off": the telephone's own setting, no sound to listen for.)
+    if crate::telephone::command(s).is_some() {
+        return None;
+    }
     if RULE_LIST.is_match(s) {
         return Some(json!({"action": "list"}));
     }

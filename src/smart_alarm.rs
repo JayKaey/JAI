@@ -38,6 +38,8 @@ pub struct Alarm {
 
 /// An alarm is ringing: "stop", "I'm up" or "snooze" end it (`hush`).
 static RINGING: AtomicBool = AtomicBool::new(false);
+/// The one that rang last was stopped or put off by Sir, not only over.
+static STOPPED: AtomicBool = AtomicBool::new(false);
 /// The ringing one was snoozed: it says nothing now, it rings again soon.
 static SNOOZED: AtomicBool = AtomicBool::new(false);
 /// What the one that rang last is for, and its music: a snoozed one keeps them.
@@ -60,7 +62,16 @@ pub fn ringing() -> bool {
 
 /// Stops the alarm that rings; whether one did.
 pub fn hush() -> bool {
-    RINGING.swap(false, Ordering::AcqRel)
+    let rang = RINGING.swap(false, Ordering::AcqRel);
+    if rang {
+        STOPPED.store(true, Ordering::Release);
+    }
+    rang
+}
+
+/// Whether Sir has stopped the one that rang last, or put it off.
+pub fn was_stopped() -> bool {
+    STOPPED.load(Ordering::Acquire)
 }
 
 /// The minute `minutes` from now ("in 20 minutes", a snooze), rounded up: never today's minute
@@ -491,6 +502,9 @@ impl AlarmClock {
                 let morning = label.is_empty() && wake < NaiveTime::from_hms_opt(11, 0, 0).unwrap_or_default() && args.get("in_minutes").is_none() && days.is_none_or(|days| days & 96 == 0);
                 let adjust = crate::tools::bool_arg(args, "adjust_for_cancelled_classes").unwrap_or(true) && morning;
                 let playlist = str_arg(args, &["playlist_name", "playlist"]);
+                // ("With a call": no music of that name, his phone rings too.)
+                let called = if playlist.is_some_and(crate::telephone::means_a_call) { crate::telephone::alarms_too(tools) } else { "" };
+                let playlist = playlist.filter(|_| called.is_empty());
                 let a = self.add(wake, &str_arg(args, &["day", "date"]).unwrap_or("").to_lowercase(), &repeat, adjust, playlist, label)?;
                 let when = day_word(a.date, Local::now().date_naive());
                 tools.stark.pulse(&["brain", "alarm", "webuntis"], false);
@@ -505,7 +519,7 @@ impl AlarmClock {
                         if adjust { format!(", WebUntis checked {DAWN_CHECK_MIN} min before — cancelled first lessons move it later") } else { String::new() }
                     ),
                     format!(
-                        "Alarm set for {} {}, Sir{}{}{}.",
+                        "Alarm set for {} {}, Sir{}{}{}.{called}",
                         wake.format("%H:%M"),
                         days.map_or_else(|| when.clone(), crate::reminders::repeat_label),
                         if label.is_empty() { String::new() } else { format!(": {label}") },
@@ -572,6 +586,8 @@ async fn sound_until_stopped() -> bool {
 /// for. A wake-up: music fading in (or the tone), then the greeting and the morning briefing.
 async fn ring(tools: ToolContext, a: Alarm) {
     *RANG.lock().unwrap_or_else(|e| e.into_inner()) = (a.label.clone(), a.playlist.clone());
+    STOPPED.store(false, Ordering::Release);
+    crate::telephone::alarm(&a.label, wakes_him(&a));
     // "Mute" before bed silenced every output: an alarm is heard all the same.
     if crate::audio_mixer::is_muted().await {
         let _ = crate::audio_mixer::set_master_mute(false).await;
@@ -625,12 +641,17 @@ async fn wake_up(tools: ToolContext, a: Alarm) {
         return;
     }
     let shift = if a.shifted.is_some_and(|s| s != a.wake) { format!(" I let you sleep in a little: {}.", a.reason) } else { String::new() };
-    let greeting = format!("Good morning, Sir. It's {}.{shift}", a.effective().format("%H:%M"));
     let briefing = crate::briefing::executive(&tools, Some("morning")).await;
     let briefing = briefing.rsplit("\nSpoken: ").next().unwrap_or(&briefing).chars().take(900).collect::<String>();
-    let _ = tools.stark.events.send(StarkEvent::Alert(format!("{greeting} {briefing}")));
+    // (The briefing greets him and tells the time itself: up to 3.95 he heard both twice.)
+    const HELLO: &str = "Good morning, Sir.";
+    let line = match briefing.strip_prefix(HELLO) {
+        Some(rest) => format!("{HELLO}{shift}{rest}"),
+        None => format!("{HELLO} It's {}.{shift} {briefing}", a.effective().format("%H:%M")),
+    };
+    let _ = tools.stark.events.send(StarkEvent::Alert(line));
     // Back to the music once the briefing has been read, unless he has stopped it.
-    if music && rings_on(40).await && hush() {
+    if music && rings_on(40).await && RINGING.swap(false, Ordering::AcqRel) {
         let _ = Box::pin(tools.execute("control_music", &json!({ "action": "resume" }))).await;
     }
 }

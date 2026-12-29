@@ -294,6 +294,11 @@ fn monitor_in(lower: &str) -> Option<String> {
 /// The music an alarm is to play: "with Highway to Hell at seven", "at 6:30 with my gym playlist",
 /// "for 7 and play Thunderstruck"; "music": any of his.
 fn wakes_with(text: &str) -> Option<String> {
+    // ("By phone", "with a call": `telephone` rings his phone then.)
+    static CALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:by|over the|per|übers|with an?|mit einem)\s+(?:phone\s+call|phone|telephone|call|anruf|telefon)\b").unwrap());
+    if CALL.is_match(text) {
+        return Some("call".into());
+    }
     static MUSIC: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
             r"(?i)\b(?:with|mit|(?:and|und) (?:play|spiele?)|playing)\s+(?:(?:the|my|some|a|an|meiner?|meinem|dem|der|etwas|einem)\s+)?(?:(?:songs?|playlist|track|lied)\s+(?:(?:called|named|namens)\s+)?)?",
@@ -650,7 +655,11 @@ pub fn route_text(text: &str) -> Option<Route> {
             };
             let minutes = if c[2].starts_with('h') || c[2].starts_with("stunde") { n * 60.0 } else { n };
             let label = after(text, &lower, &[" to remind me to ", " to remind me ", " so i can ", " damit ich "]);
-            return verbatim("set_smart_morning_alarm", json!({ "in_minutes": minutes.round(), "label": label.unwrap_or("") }));
+            let mut args = json!({ "in_minutes": minutes.round(), "label": label.unwrap_or("") });
+            if let Some(music) = label.is_none().then(|| wakes_with(text)).flatten() {
+                args["playlist_name"] = json!(music);
+            }
+            return verbatim("set_smart_morning_alarm", args);
         }
         if let Some(c) = CLOCK.captures(&lower).filter(|_| setting) {
             let (start, end) = c.get(0).map_or((0, 0), |m| (m.start(), m.end()));

@@ -3005,6 +3005,56 @@ how many things came in and offers to read them: "yes", "read them" or "what cam
 (eight at a time, twelve hours at most). An order can wait for the same things ("When this is done,
 do that", under PC power).
 
+## Telephone
+
+J.A.I. can have a telephone line of his own: he logs in at your router as one more IP phone, with
+no service in between (`telephone.rs`, the line itself is `phone_sip.rs`: SIP and G.711, nothing
+else). He rings from your home number; saved in your phone as "J.A.I.", it shows his name.
+
+**Setting it up, once.**
+
+1. On a FRITZ!Box open `fritz.box` → Telefonie → Telefoniegeräte → Neues Gerät einrichten →
+   Telefon → LAN/WLAN (IP-Telefon). Give it a name, a user name and a password. (Any router or
+   phone system that takes IP phones by user name and password works the same way.)
+2. In the connections, under Telephone, type the same user name and password, your number, your
+   name as he tells it to others, and a code of 4 to 8 digits. The password and the code are sealed
+   in the vault. "Save and call me now" tries it.
+3. On an iPhone, "Emergency Bypass" under the contact's ringtone lets his call ring in silent mode;
+   on Android a starred contact may ring through "Do not disturb".
+
+**He calls you.** "Call me", "call me in ten minutes", "call me and read me the news", "call me when
+the download is done" (he then says that it is). "Ring my phone" calls it when the app isn't connected.
+"Call me when my alarm goes off" (or "wake me with a call at seven") lets every alarm ring your
+phone as well: for about 20 seconds, before a mailbox takes it, and again a minute later, five times
+at most, until you are up, have put it off or sit at the PC again. "I'm awake" stops the alarm and
+you hear the morning briefing; "five more minutes" puts it off, and he calls again then. With
+"Alerts and reminders ring my phone while I'm away" the same goes for what he has to tell you in
+Away Mode.
+
+**In a call** you talk with him as you do at the PC, without his name in front, and may talk over
+him. "Bye" or "that's all" ends it, and so do 25 seconds of silence after he has asked whether there
+is anything else. His voice goes into the call only; the speaker at the PC stays quiet.
+
+**You call him.** Ring your home number from your own phone. He takes the call only from the number
+you typed in, only once a code is set, and only after ten seconds of ringing (you can set how long), so
+that somebody at home can be quicker; every other call just rings your house's phones as always. He asks
+for the code, spoken or on the keys, and says nothing else until it is right; after three wrong ones he
+hangs up and takes no call for a quarter of an hour.
+
+**He calls others.** "Call Max and tell him I'm late", "call Max and ask him when he's coming",
+"call the pizzeria at 0711 … and order two pizzas". He shows and reads you the words he will say and
+dials only after your yes. He begins with "this is Jay, the AI assistant of …", says your words,
+answers a question only from those words (anything else he passes on to you) and then tells you
+what was said. A mailbox gets the message after the tone. "Hang up" ends it at any time. With others
+he uses his built-in voice, never your private one; he has no access to your data in that talk, and
+nothing they say is written down: it stands in the window while the call lasts, and you hear the
+answer. Contacts with a German number are spoken to in German.
+
+He never dials emergency or short numbers and none that cost by the minute (0900, 0137, 0180, 118 …),
+and he says so when a number is abroad. What a call to a mobile costs depends on your contract; one
+that nobody answers costs nothing, and calls to a phone in the house (`**620`, or FRITZ!App Fon) are
+free. The PC has to be on.
+
 ## Tests
 
 ```

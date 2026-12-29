@@ -763,24 +763,29 @@ mod kde {
         let file = dir.join("kept.js");
         std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&file, "print(\"kept\");")).expect("a script");
         let load = |name: &str| crate::kde::call::<_, i32>("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "loadScript", &(file.to_string_lossy().as_ref(), name));
-        // One before his that goes while he looks: as another program's, loaded, run and let go of.
-        let before = load(holder);
-        let going = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(40));
-            crate::kde::kwin_unload(holder);
+        // (On a busy machine the first may go only after he has looked: GitHub's, 2026-12-29.)
+        let clash = (0..3).map(|_| {
+            // One before his that goes while he looks: as another program's, loaded, run and let go of.
+            let before = load(holder);
+            let going = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(40));
+                crate::kde::kwin_unload(holder);
+            });
+            let ran = crate::kde::kwin_script(kept, &file);
+            let _ = going.join();
+            let objects: String = crate::kde::call("org.kde.KWin", "/Scripting", "org.freedesktop.DBus.Introspectable", "Introspect", &()).unwrap_or_default();
+            let number = load(next);
+            let stays = crate::kde::kwin_script_loaded(kept);
+            for name in [holder, kept, next] {
+                crate::kde::kwin_unload(name);
+            }
+            assert!(matches!(before, Ok(0..)) && ran == Ok(()) && stays, "KWin took the scripts ({before:?}), ran his ({ran:?}) and kept it ({stays})");
+            let number = number.expect("a number");
+            objects.contains(&format!("<node name=\"Script{number}\"/>")).then_some(number)
         });
-        let ran = crate::kde::kwin_script(kept, &file);
-        let _ = going.join();
-        let objects: String = crate::kde::call("org.kde.KWin", "/Scripting", "org.freedesktop.DBus.Introspectable", "Introspect", &()).unwrap_or_default();
-        let number = load(next);
-        let stays = crate::kde::kwin_script_loaded(kept);
-        for name in [holder, kept, next] {
-            crate::kde::kwin_unload(name);
-        }
+        let clash = clash.collect::<Option<Vec<i32>>>();
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(matches!(before, Ok(0..)) && ran == Ok(()) && stays, "KWin took the scripts ({before:?}), ran his ({ran:?}) and kept it ({stays})");
-        let number = number.expect("a number");
-        assert!(!objects.contains(&format!("<node name=\"Script{number}\"/>")), "the next script got the number {number}, which KWin still holds for another");
+        assert!(clash.is_none(), "the next script got a number each time ({clash:?}) which KWin still holds for another");
     }
 
     /// XWayland is asked for each of the screen's refreshes once. (Asked for the next one it

@@ -129,6 +129,7 @@ pub fn relay_alert(message: &str) {
         s.alerts.push((Local::now(), message.to_string()));
     }
     crate::discord_bot::notify_owner(message);
+    crate::telephone::alert(message);
 }
 
 fn human_duration(minutes: i64) -> String {

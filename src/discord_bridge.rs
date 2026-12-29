@@ -570,13 +570,19 @@ pub struct CallVad {
     in_speech: bool,
     quiet_ms: u32,
     voiced_ms: u32,
+    least_ms: u32,
 }
 
 impl CallVad {
     pub const FRAME_MS: usize = 20;
 
     pub fn new(rate: usize) -> Self {
-        Self { rate, floor_db: -70.0, pre: VecDeque::new(), speech: Vec::new(), in_speech: false, quiet_ms: 0, voiced_ms: 0 }
+        Self { rate, floor_db: -70.0, pre: VecDeque::new(), speech: Vec::new(), in_speech: false, quiet_ms: 0, voiced_ms: 0, least_ms: 300 }
+    }
+
+    /// A bare "yes" is speech too (on the phone, where nobody else talks).
+    pub fn also_short(self) -> Self {
+        Self { least_ms: 160, ..self }
     }
 
     pub fn frame_len(&self) -> usize {
@@ -621,7 +627,7 @@ impl CallVad {
             self.in_speech = false;
             let clip = std::mem::take(&mut self.speech);
             let voiced = std::mem::replace(&mut self.voiced_ms, 0);
-            return (voiced >= 300).then_some((clip, voiced));
+            return (voiced >= self.least_ms).then_some((clip, voiced));
         }
         None
     }

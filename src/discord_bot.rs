@@ -981,6 +981,16 @@ impl Bot {
         Ok(())
     }
 
+    /// His voice goes into this call again, where it did before a phone call took it.
+    fn takes_voice_back(&self) {
+        let sink = {
+            let s = lock(&self.state);
+            s.voice.handle.as_ref().filter(|_| s.voice.talk).map(|handle| handle.audio())
+        };
+        self.host.voice_tap(sink);
+        self.refresh_exclusive();
+    }
+
     /// Sir is in the call JAI talks in: he hears JAI through Discord, so the speaker at
     /// the PC stays quiet (no echo of every sentence a moment later).
     fn refresh_exclusive(&self) {
@@ -1431,6 +1441,14 @@ pub fn clean_token(raw: &str) -> Option<String> {
 pub fn kick() {
     if let Some(bot) = bot() {
         bot.kick();
+    }
+}
+
+/// A phone call is over: his voice is the one of the call he talks in again, or the speaker's alone.
+pub fn voice_back() {
+    match bot() {
+        Some(bot) => bot.takes_voice_back(),
+        None => crate::tts::set_voice_exclusive(false),
     }
 }
 

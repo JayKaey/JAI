@@ -127,6 +127,13 @@ fn tells_when(last: &str, next: &str) -> bool {
         && ["wenn ", "sobald ", "falls ", "when ", "once ", "if ", "as soon as "].iter().any(|word| next.starts_with(word))
 }
 
+/// "Remind me when I'm back, call Max": of what comes behind the comma.
+fn reminds_when(last: &str) -> bool {
+    let last = last.to_lowercase();
+    ["remind me when ", "remind me once ", "remind me as soon as ", "erinnere mich wenn ", "erinner mich wenn ", "erinnere mich sobald "].iter().any(|head| last.replace(',', "").starts_with(head))
+        && ![" to ", " that ", " about ", " an ", " daran"].iter().any(|what| last.contains(what))
+}
+
 /// The clauses of a sentence and whether each begins a later stage ("…, then …"). One clause:
 /// an ordinary command.
 pub fn clauses(text: &str) -> Vec<(String, bool)> {
@@ -147,7 +154,7 @@ pub fn clauses(text: &str) -> Vec<(String, bool)> {
             carried |= staged;
             continue;
         }
-        if let Some((last, _)) = out.last_mut().filter(|(last, _)| tells_when(last, &clause) || crate::kit_school::same_homework(last, &clause) || crate::deal_sniper::goes_on(last, &clause)) {
+        if let Some((last, _)) = out.last_mut().filter(|(last, _)| tells_when(last, &clause) || reminds_when(last) && text.contains(&format!("{last}, {clause}")) || crate::telephone::goes_on(last, &clause) || crate::kit_school::same_homework(last, &clause) || crate::deal_sniper::goes_on(last, &clause)) {
             *last = format!("{last}, {clause}");
             continue;
         }
@@ -967,6 +974,9 @@ mod tests {
         // The wake word and a courtesy are nobody's clause; one command stays one command.
         assert_eq!(clauses("JAI, pause the music, please."), vec![("pause the music".to_string(), false)]);
         assert_eq!(clauses("What time is it?"), vec![("What time is it?".to_string(), false)]);
+        for (text, orders) in [("Remind me when I'm back, call Max", 1), ("Remind me when I'm back to call mom, open Discord", 2), ("Remind me when the download is done and open Discord", 2)] {
+            assert_eq!(clauses(text).len(), orders, "{text}");
+        }
         assert_eq!(clauses("JAI, and then, please"), Vec::new());
     }
 
