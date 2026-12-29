@@ -3143,6 +3143,32 @@ that follows, and the probes that were late in it are named in the log and in th
 
 `JAI.exe --help` lists all options.
 
+## Big words on the screen
+
+"Show an alert that says dinner is ready", "put up a sign that says do not disturb", "put happy birthday on
+the screen", "schreib Hallo auf den Bildschirm": the words as large as they fit in a window in the middle of
+the screen you are using, an alert in the alert colour (`big_words.rs`). "Throw up a critical alert" asks what
+it should say. It stays until "dismiss", "close the alert" or its own cross; with a time in front ("in ten
+minutes …") it comes up then.
+
+## Pictures and videos by what they show
+
+"Set my wallpaper to a galaxy", "use a picture of the Alps as my wallpaper" or "stell mir einen Hintergrund
+mit Bergen ein" looks through the free picture libraries (Openverse, Wikimedia Commons, Wikipedia, NASA) for
+one that is wide and large enough, keeps it in `Pictures/Wallpapers` and puts it behind him; "another
+wallpaper" takes the next one. "Make this my wallpaper" takes the picture you have open or selected.
+
+"Play the video holiday", "play the movie Interstellar on my second screen" and "play the newest video in my
+downloads" open a file of your own in your video player; if he finds none by that name he offers YouTube.
+"Let's watch a movie" asks which one. "Open the newest file in my documents" and "show me the latest picture
+in my downloads" go by the day a file was saved.
+"Show me a video of a rocket launch" and "play some cat videos" go to YouTube at once.
+
+## Reports again
+
+"What reports do I have?" names them with their days, "bring up my report on black holes" and "show me the
+report on VR again" put one back on the board.
+
 ## How he works, live
 
 "Bring up your flow diagram of how you work" opens a window with his seven stages: ears, writing down,

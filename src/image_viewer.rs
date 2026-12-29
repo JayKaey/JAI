@@ -981,6 +981,110 @@ pub(crate) async fn photos(query: &str) -> Vec<Picture> {
     search(query, "auto").await.pictures
 }
 
+/// What `wallpaper` answers where nothing was ever asked for.
+pub(crate) const WHICH: &str = "What should it show, Sir?";
+
+/// A wide and large picture of `subject` from the web, kept among his pictures, and where it is from. Asked for the same
+/// again, or for nothing by name, it is the next one.
+pub(crate) async fn wallpaper(subject: &str) -> Result<(PathBuf, String), String> {
+    /// What was last asked for, the pictures of it he has had, and those found (each with its credit): "another
+    /// wallpaper" asks nobody again.
+    type Had = (String, Vec<String>, Vec<(String, String)>);
+    static HAD: Mutex<Had> = Mutex::new((String::new(), Vec::new(), Vec::new()));
+    let had = || HAD.lock().unwrap_or_else(|e| e.into_inner());
+    if !subject.is_empty() && had().0 != subject {
+        *had() = (subject.to_string(), Vec::new(), Vec::new());
+    }
+    let (subject, seen, found) = had().clone();
+    if subject.is_empty() {
+        return Err(WHICH.into());
+    }
+    if is_unsafe(&subject) {
+        return Err("Not on your desktop, Sir.".into());
+    }
+    if offline() {
+        return Err("I don't look for pictures in a test.".into());
+    }
+    let folder = crate::disk_map::known_folder("Pictures").ok_or("I can't find your Pictures folder, Sir.")?.join("Wallpapers");
+    for curated in [true, false] {
+        let addresses = match curated {
+            true if found.is_empty() => views_of(&subject).await,
+            true => found.clone(),
+            false => addresses_of(&search(&subject, "auto").await.pictures),
+        };
+        if curated {
+            had().2 = addresses.clone();
+        }
+        for (url, credit) in addresses.into_iter().filter(|(url, _)| !seen.contains(url)).take(8) {
+            had().1.push(url.clone());
+            let Ok(Fetched::Bytes { bytes, .. }) = fetch(&url, false, None).await else { continue };
+            let Ok(reader) = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format() else { continue };
+            let Some(kind) = reader.format().filter(|f| matches!(f, image::ImageFormat::Jpeg | image::ImageFormat::Png | image::ImageFormat::WebP)) else { continue };
+            if !reader.into_dimensions().is_ok_and(|(w, h)| fits_a_desktop(w.into(), h.into())) {
+                continue;
+            }
+            let name: String = subject.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).take(40).collect();
+            let path = folder.join(format!("{name}-{:08x}.{}", stable_hash(&url) as u32, kind.extensions_str()[0]));
+            tokio::fs::create_dir_all(&folder).await.map_err(|e| format!("I can't make a folder for it, Sir: {e}"))?;
+            tokio::fs::write(&path, &bytes).await.map_err(|e| format!("I can't keep the picture, Sir: {e}"))?;
+            return Ok((path, credit));
+        }
+    }
+    *had() = (subject.clone(), Vec::new(), Vec::new());
+    Err(format!("I found no {}picture of that large enough for your desktop, Sir.", if seen.is_empty() { "" } else { "other " }))
+}
+
+/// Where pictures lie, each with its credit; no chart, map or cover (the first "galaxy" was a table of three).
+fn addresses_of(pictures: &[Picture]) -> Vec<(String, String)> {
+    static NO_VIEW: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"(?i)\b(?:diagrams?|charts?|maps?|posters?|infographics?|logos?|covers?|label(?:l?ed)?|annotated|populations?|plots?|graphs?|comparison|timeline|screenshots?|seal|flags?|stamps?|samsung|magazine|scan|drawings?|karte|wappen|mating|dead|skeletons?|skulls?|anatomy)\b")
+    });
+    let shown = pictures.iter().filter(|p| !NO_VIEW.is_match(&p.title) && !is_unsafe(&p.title));
+    shown.flat_map(|p| std::iter::once(&p.full).chain(p.alt.iter().take(1)).map(|url| (url.clone(), p.credit()))).filter(|(url, _)| url.starts_with("http")).collect()
+}
+
+/// Commons' photos that are large and wide enough for a desktop, 3840 pixels wide at most.
+fn parse_views(v: &Value) -> Vec<Picture> {
+    let mut v = v.clone();
+    if let Some(pages) = v["query"]["pages"].as_object_mut() {
+        pages.retain(|_, page| {
+            let info = &page["imageinfo"][0];
+            let (w, h) = (info["width"].as_u64().unwrap_or(0), info["height"].as_u64().unwrap_or(0));
+            info["mime"] == "image/jpeg" && fits_a_desktop(w, h)
+        });
+    }
+    parse_wikimedia(&v).into_iter().map(|p| Picture { full: p.thumb.clone(), alt: Vec::new(), ..p }).collect()
+}
+
+fn fits_a_desktop(w: u64, h: u64) -> bool {
+    w >= 1600 && w * 3 >= h * 4 && w <= h * 3
+}
+
+/// Pictures made to be looked at: what Wikimedia Commons' people picked as its best, then wide and large ones of
+/// Openverse (its photo shops hand out small copies only), then those of Wikipedia's article.
+async fn views_of(subject: &str) -> Vec<(String, String)> {
+    let best = wikimedia_url(&format!("{subject} filew:>1900 incategory:\"Featured pictures on Wikimedia Commons|Quality images\""), 20).replace("iiurlwidth=400", "iiurlwidth=3840");
+    let best = async {
+        for pause in [0, 1200, 2500] {
+            tokio::time::sleep(Duration::from_millis(pause)).await;
+            // ("Search is currently too busy. Please try again later.")
+            if let Some(v) = get_json(&best, SOURCE_TIMEOUT).await.ok().filter(|v| !v["error"].is_object()) {
+                return parse_views(&v);
+            }
+        }
+        Vec::new()
+    };
+    let wide = format!("{}&aspect_ratio=wide&size=large&source=wikimedia,nasa", openverse_url(subject, 20));
+    let article = format!(
+        "https://en.wikipedia.org/w/api.php?action=query&format=json&generator=images&titles={}&gimlimit=100&redirects=1&prop=imageinfo&iiprop=url|mime|size|extmetadata&iiurlwidth=3840&iiextmetadatafilter=LicenseShortName|Artist|ObjectName",
+        urlencoding::encode(subject)
+    );
+    let (mut found, (_, wide), (_, article)) = tokio::join!(best, from_source("Openverse", wide, parse_openverse), from_source("Wikipedia", article, parse_views));
+    found.extend(wide.unwrap_or_default());
+    found.extend(article.unwrap_or_default());
+    addresses_of(&found)
+}
+
 /// The stand-in album of tests and dry runs.
 fn demo_pictures(query: &str) -> Found {
     let label = if is_the_earth(query) { "The Earth".to_string() } else { title_case(query) };
@@ -1611,7 +1715,8 @@ fn phrase(raw: &str, s: &str) -> Option<Value> {
     if let Some(c) = PATH.captures(raw) {
         return Some(json!({"path": c["p"].trim()}));
     }
-    if NEXT.is_match(s) {
+    // ("Next wallpaper" is the desktop's, `bg_media`.)
+    if NEXT.is_match(s) && !["wallpaper", "background", "hintergrund"].iter().any(|word| s.contains(word)) {
         return Some(json!({"action": "next"}));
     }
     if PREVIOUS.is_match(s) {
@@ -1690,6 +1795,35 @@ mod tests {
 
     /// Wikipedia's answer as it came on 2026-11-22: the articles' lead pictures in the search's
     /// order, a huge original as the 1280 px rendition, an article without a picture left out.
+    /// `JAI_LIVE_PICTURES="alps,racing car" cargo test --release which_views_are_found -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore = "asks the public picture libraries"]
+    async fn which_views_are_found() {
+        let Ok(subjects) = std::env::var("JAI_LIVE_PICTURES") else { return };
+        for subject in subjects.split(',') {
+            // (The libraries slow down who asks too fast.)
+            tokio::time::sleep(Duration::from_secs(12)).await;
+            let found = views_of(subject.trim()).await;
+            println!("{subject}: {}", found.len());
+            for (url, credit) in found.iter().take(4) {
+                println!("   {url} ({credit})");
+            }
+        }
+    }
+
+    #[test]
+    fn a_wallpaper_is_no_chart() {
+        let mut found = demo_pictures("galaxy").pictures;
+        for (picture, title) in found.iter_mut().zip(["Transitional Galaxy Populations", "Samsung Galaxy Note", "Andromeda Galaxy", "Map of the galaxy", "Galaxy diagram", "Stars"]) {
+            (picture.title, picture.full) = (title.to_string(), format!("https://example.org/{title}.jpg"));
+        }
+        let kept: Vec<String> = addresses_of(&found).into_iter().map(|(url, _)| url).collect();
+        assert_eq!(kept, ["https://example.org/Andromeda Galaxy.jpg", "https://example.org/Stars.jpg"]);
+        let page = |n: u32, mime: &str, w: u32, h: u32| json!({"title": format!("File:View {n}.jpg"), "imageinfo": [{"mime": mime, "url": format!("https://u.org/{n}.jpg"), "thumburl": format!("https://u.org/thumb/{n}/3840px-{n}.jpg"), "width": w, "height": h}]});
+        let v = json!({"query": {"pages": {"1": page(1, "image/jpeg", 6000, 4000), "2": page(2, "image/jpeg", 3000, 4500), "3": page(3, "image/svg+xml", 6000, 4000), "4": page(4, "image/jpeg", 900, 600), "5": page(5, "image/jpeg", 9000, 2000)}}});
+        assert_eq!(parse_views(&v).iter().map(|p| p.full.as_str()).collect::<Vec<_>>(), ["https://u.org/thumb/1/3840px-1.jpg"]);
+    }
+
     #[test]
     fn wikipedia_gives_the_things_own_picture_first() {
         let v = serde_json::json!({"query": {"pages": [

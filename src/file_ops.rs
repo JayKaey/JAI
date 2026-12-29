@@ -475,6 +475,11 @@ pub fn find(query: &str, extension: Option<&str>, hint: Option<&str>, limit: usi
     find_in(query, extension, hint, limit, false)
 }
 
+/// The file `name` means among those of these kinds ("mp4,mkv"); None where one is only near it.
+pub(crate) fn surely(name: &str, kinds: &str) -> Option<PathBuf> {
+    find_in(name, Some(kinds), None, 1, true).into_iter().find(|hit| !hit.loose && !hit.is_dir).map(|hit| hit.path)
+}
+
 /// [`find`]; with `nearest`, nothing by that name gives the closest names (marked loose). Only
 /// for Sir's own search: the loose pass reads every name without the first-letter cut.
 fn find_in(query: &str, extension: Option<&str>, hint: Option<&str>, limit: usize, nearest: bool) -> Vec<Hit> {

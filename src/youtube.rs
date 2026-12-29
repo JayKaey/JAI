@@ -252,9 +252,14 @@ pub fn command(s: &str) -> Option<Value> {
     let s = s.strip_suffix(" i saved for later").or_else(|| s.strip_suffix(" i left open for later")).unwrap_or(s);
     // ("Play the video at double speed": a speed is the video's before him, whichever page it is on.)
     static ITS_SPEED: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:video|film|movie)s?\b|^(?:play|watch|run|set) (?:this|it|that) (?:at|to) .+ speed$"));
-    let Some(site) = SITE.find(s) else { return ITS_SPEED.is_match(s).then(|| control(s)).flatten().filter(|args| args["action"] == "speed") };
+    let Some(site) = SITE.find(s) else { return ITS_SPEED.is_match(s).then(|| control(s)).flatten().filter(|args| args["action"] == "speed").or_else(|| a_video(s)) };
     static PRIVATE: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:private|incognito|inkognito|youtube music)\b"));
     if PRIVATE.is_match(s) {
+        return None;
+    }
+    // ("Put YouTube on the second screen": its window.)
+    static ITS_PLACE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:on|onto|to|over to|auf) (?:(?:my|the|den|dem|meinem|meinen) )?(?:[\w-]+ )?(?:screen|monitor|display|tv|bildschirm|fernseher)(?: \w+)?$"));
+    if ITS_PLACE.is_match(s[site.end()..].trim()) && matches!(s[..site.start()].trim(), "put" | "move" | "bring" | "stell" | "schieb" | "pack") {
         return None;
     }
     let lead = s[..site.start()].trim().trim_start_matches("jay ").trim_start_matches("just ");
@@ -293,6 +298,33 @@ pub fn command(s: &str) -> Option<Value> {
         return Some(args);
     }
     request(plain)
+}
+
+/// "Show me a video of a rocket launch", "play some cat videos", "zeig mir ein Video über Vulkane": something to
+/// watch and none of his own, whatever the site.
+fn a_video(s: &str) -> Option<Value> {
+    static ASKED: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?:(?:id like|i want|i wanna|lets|let me)(?: to)? )?(?:play|watch|see|show|find|put on|pull up|bring up)(?: me| us)? ",
+            r"(?:(?:an?|some|a few|another|more|the (?:latest|newest|best)) )?(?:(?:good|funny|nice|cool|short|new|latest|popular|great|interesting) )*videos? (?:of|about|with|by) (?P<a>.+)",
+            r"|(?:play|watch|show|find|put on)(?: me| us)? (?:(?:some|a few|an?) )?(?:(?:good|nice|cool|short|new|more) )*(?P<b>(?:[\pL-]+ ){1,3})videos?",
+            r"|(?:spiele?|zeige?|suche?|finde?)(?: mir| uns)?(?: mal)? (?:(?:ein(?:ige|en|e)?|ein paar) )?(?:(?:gute|lustige|kurze|neue)[sn]? )*videos? (?:über|von|mit|zu) (?:(?:dem|der|den|das|die|einem|einer|einen|ein|eine) )?(?P<c>.+?)(?: ab| an)?)$",
+        ))
+    });
+    // (His own: by their owner, their day or where they lie.)
+    static HIS: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:my|mine|me|us|it|this|that|these|those|today|todays|yesterday|yesterdays|tonight|mein\w*|mir|dies\w*|gestern|heute)\b"));
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:the|last|latest|newest|all|any|music|screen|recorded|downloaded|saved|camera|phone|call|party|highlight|open|other|next|previous|first|die|das|alle|letzten?)\b"));
+    static ANOTHER: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:play|show|watch|put on|give)(?: me| us)? another video$|^(?:spiele?|zeige?)(?: mir| uns)? ein anderes video$"));
+    if ANOTHER.is_match(s) {
+        return Some(json!({"action": "another"}));
+    }
+    let c = ASKED.captures(s)?;
+    let topic = c.name("a").or(c.name("b")).or(c.name("c"))?.as_str().trim();
+    if HIS.is_match(topic) || c.name("b").is_some() && NAMED.is_match(topic) {
+        return None;
+    }
+    let topic = ["an ", "a ", "the "].iter().find_map(|article| topic.strip_prefix(article)).unwrap_or(topic);
+    request(&format!("play a video about {topic}"))
 }
 
 fn request(plain: &str) -> Option<Value> {
@@ -548,6 +580,10 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     if ctx.caller.guest().is_some() {
         return Err("I keep these browser tabs for their owner, Sir.".into());
     }
+    // ("Play a video": of what he asks.)
+    if args["action"] == "play" && matches!(args["topic"].as_str(), Some("a" | "an" | "some" | "any" | "ein" | "irgendein")) {
+        return crate::missing::run(&json!({"question": "What about, Sir?", "orders": ["play a video about {}"], "tool": TOOL}));
+    }
     static PLAYER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let player = PLAYER.lock().await;
     let turns = if matches!(args["action"].as_str(), Some("play" | "another")) { ctx.memory.recent_turns(120) } else { Vec::new() };
@@ -605,6 +641,15 @@ mod tests {
             assert!(order(text).is_none(), "{text}");
         }
         assert_eq!(order("play a video about space on YouTube"), Some(json!({"action":"play","topic":"space"})));
+        for (said, topic) in [
+            ("Show me a video of a rocket launch", "rocket launch"), ("Play some cat videos", "cat"), ("Watch a video about Mars", "mars"), ("Show me videos of red pandas", "red pandas"),
+            ("Play the latest video of Veritasium", "veritasium"), ("Zeig mir ein Video über Vulkane", "vulkane"), ("Spiel ein Video von einem Raketenstart", "raketenstart"), ("Play a video of the northern lights", "northern lights"),
+        ] {
+            assert_eq!(order(said), Some(json!({"action":"play","topic":topic})), "{said}");
+        }
+        for not in ["show me the videos of yesterday", "show my videos", "play the last videos", "show me a video of my screen", "play the video holiday", "show me all videos", "make a video of my clips", "show me videos of today", "play music videos"] {
+            assert_eq!(order(not), None, "{not}");
+        }
         assert_eq!(order("Spiel ein Video über den Mond auf YouTube"), Some(json!({"action":"play","topic":"den mond"})));
         assert_eq!(order("play the second YouTube tab"), Some(json!({"action":"play","tab":"2"})));
         assert_eq!(order("play my last YouTube video"), Some(json!({"action":"play","tab":"last"})));
@@ -698,6 +743,7 @@ mod tests {
             ("captions off", json!({"action":"captions","on":false})),
             ("wenn ich nur mitlesen könnte was die sagen", json!({"action":"captions","on":true})),
             ("not this one", json!({"action":"another"})),
+            ("play another video", json!({"action":"another"})),
             ("vollbild aus", json!({"action":"fullscreen","on":false})),
             ("skip the ad", json!({"action":"skip_ad"})),
         ] {

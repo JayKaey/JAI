@@ -1030,11 +1030,11 @@ pub fn definitions() -> Vec<Value> {
         "type": "function",
         "function": {
             "name": TOOL,
-            "description": "Your HUD board of blocks (notes, charts, figures, photos, maps). research (topic): a research agent reads 20-50 web sources into a report, announced when done; present: shows it; recall (topic): an earlier report. show_map (place): a dark map with photos, for a venue you picked when Sir asks where to go. maximize / minimize / pin / copy / export (target: a block or words of its header; export format markdown or json), flip_note, find (target: words in every block; empty clears), tidy (windows in a grid around the orb), walkthrough ('walk me through it'), tour ('show me around': the HUD's own parts, one by one), close (target: an in-app block such as 'feature lab'; none: the board), remove (one block), clear (everything leaves, screen stays), sign_off (screen down), restore ('bring back the screen'), wake, status. Questions about the board are answered from the live context.",
+            "description": "Your HUD board of blocks (notes, charts, figures, photos, maps). research (topic): a research agent reads 20-50 web sources into a report, announced when done; present: shows it; recall (topic): an earlier report; reports: which there are. show_map (place): a dark map with photos, for a venue you picked when Sir asks where to go. maximize / minimize / pin / copy / export (target: a block or words of its header; export format markdown or json), flip_note, find (target: words in every block; empty clears), tidy (windows in a grid around the orb), walkthrough ('walk me through it'), tour ('show me around': the HUD's own parts, one by one), close (target: an in-app block such as 'feature lab'; none: the board), remove (one block), clear (everything leaves, screen stays), sign_off (screen down), restore ('bring back the screen'), wake, status. Questions about the board are answered from the live context.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["research", "present", "walkthrough", "tour", "recall", "show_map", "maximize", "minimize", "flip_note", "pin", "copy", "export", "find", "tidy", "close", "remove", "clear", "sign_off", "wake", "restore", "status"]},
+                    "action": {"type": "string", "enum": ["research", "present", "walkthrough", "tour", "recall", "reports", "show_map", "maximize", "minimize", "flip_note", "pin", "copy", "export", "find", "tidy", "close", "remove", "clear", "sign_off", "wake", "restore", "status"]},
                     "topic": {"type": "string", "description": "research / recall: the subject."},
                     "place": {"type": "string", "description": "show_map: the place or venue."},
                     "target": {"type": "string", "description": "maximize / close / remove / pin / copy / export: which block. find: the words to look for."},
@@ -1155,6 +1155,7 @@ async fn run_action(tools: &ToolContext, args: &Value, action: &str) -> Result<S
             recall(&db, None)
         }
         "recall" => recall(&db, Some(arg(args, "topic")).filter(|t| !t.is_empty())),
+        "reports" => Ok(reports_kept(&list_reports(&db, 12))),
         "show_map" => {
             let place = arg(args, "place");
             let place = if place.is_empty() { arg(args, "topic") } else { place };
@@ -1368,6 +1369,21 @@ fn recall(db: &str, topic: Option<&str>) -> Result<String, String> {
     let (blocks, sources) = present(report);
     let line = format!("Here's the {topic} report from {when}, Sir. {}", presented_line(blocks, sources, stacked).trim_start_matches("Screen's awake. "));
     Ok(spoken(format!("Recalled: {topic} ({blocks} blocks, {sources} sources)"), line))
+}
+
+/// The reports he has kept, the newest first: all of them to read, the first four to hear.
+fn reports_kept(reports: &[(i64, String, String, usize, usize)]) -> String {
+    let named: Vec<String> = reports.iter().map(|(_, topic, at, ..)| format!("{topic} from {}", at.get(..10).map(spoken_day).unwrap_or_default())).collect();
+    if named.is_empty() {
+        return spoken("No saved reports.", "I have made you no report yet, Sir.");
+    }
+    let more = match named.len().saturating_sub(4) {
+        0 => String::new(),
+        n => format!(", and {n} older"),
+    };
+    let first = &named[..named.len().min(4)];
+    let first = if more.is_empty() { crate::briefing::join_and(first) } else { first.join(", ") };
+    spoken(format!("Reports: {}", named.join("; ")), format!("{}, Sir: {first}{more}.", if named.len() == 1 { "One report".to_string() } else { format!("{} reports", named.len()) }))
 }
 
 /// "today", "yesterday", "the 2nd of November".
@@ -3659,6 +3675,8 @@ mod tests {
         assert_eq!(back, vr);
         assert_eq!(load_report(&path, None).unwrap().topic, "solid-state batteries");
         assert_eq!(list_reports(&path, 10).len(), 2);
+        let told = reports_kept(&list_reports(&path, 10));
+        assert!(told.contains("2 reports, Sir: ") && told.contains(" and ") && reports_kept(&[]).contains("no report yet"), "{told}");
         assert!(load_report(&path, Some("zebras")).is_none());
         let _ = std::fs::remove_dir_all(dir);
     }

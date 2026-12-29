@@ -210,7 +210,7 @@ static PUT: LazyLock<Regex> = LazyLock::new(|| {
 static WHERE: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^where\s+(?:did|have)\s+i\s+(?:put|left|leave|placed|place|stored|store|hid|hide)\s+(?:my\s+|the\s+)?(?P<a>.+)$|^wo\s+habe?\s+ich\s+(?:mein(?:e|en)?\s+|die\s+|den\s+|das\s+)?(?P<b>.+?)\s+(?:hingelegt|gelegt|gelassen|hingetan|hingestellt|versteckt)$")
 });
-static WHERE_IS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:where\s+(?:is|are|s)|wheres|wo\s+(?:ist|sind|liegt|liegen))\s+(?:my|mein|meine)\s+(?P<a>.+)$"));
+static WHERE_IS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:where\s+(?:is|are|s)|wheres|wo\s+(?:ist|sind|liegt|liegen))\s+(?:my|our|mein|meine|(?P<the>the|der|die|das))\s+(?P<a>.+)$"));
 
 /// "Where is my bike?", of a thing whose place he told: that place, unless the camera has seen it since.
 pub fn kept_where(s: &str) -> Option<Value> {
@@ -248,12 +248,19 @@ pub fn nowhere_kept(s: &str) -> bool {
 /// X" is only his when he told J.A.I. where X is: else it is a question for the rest of him.
 pub fn place_command(s: &str) -> Option<Value> {
     let s = s.trim_end_matches(['?', '.', '!']);
+    // ("The spare batteries are in the kitchen drawer": his own, as "my batteries" are.)
+    let his = ["the spare ", "the extra ", "the other "].iter().find(|w| s.starts_with(**w)).map(|w| s.replacen(*w, &format!("my {}", &w[4..]), 1));
+    let s = his.as_deref().unwrap_or(s);
     let pick = |c: &regex::Captures, names: &[&str]| names.iter().find_map(|n| c.name(n)).map(|m| m.as_str().trim().to_string());
     if let Some(c) = WHERE.captures(s) {
         return Some(json!({"action": "where", "thing": pick(&c, &["a", "b"])?}));
     }
     if let Some(c) = WHERE_IS.captures(s) {
         let thing = pick(&c, &["a"])?;
+        // ("Where is the hammer?": the very thing he told the place of, nothing like it.)
+        if c.name("the").is_some() && !kept_places().iter().any(|(kept, _)| *kept == thing_key(&thing)) {
+            return None;
+        }
         return kept_place(&thing).map(|_| json!({"action": "where", "thing": thing}));
     }
     let c = PUT.captures(s)?;
@@ -1289,7 +1296,8 @@ fn every_so_often(text: &str, s: &str) -> Option<Value> {
     let behind = order.split(' ').next().is_some_and(|first| s.starts_with(first));
     let theirs = s.starts_with("play every ") || crate::system_power::power_meant(&order).is_some() || behind && crate::later::ends_in_its_text(&order);
     // ("Minimize everything every hour": a window is put away, none is closed.)
-    let weighty = |asked: crate::brain::Asked| asked.weighty && !(asked.call.starts_with("window_management ") && !asked.call.contains("\"close"));
+    // ("Every thirty minutes play a cat video.")
+    let weighty = |asked: crate::brain::Asked| asked.weighty && !(asked.call.starts_with("window_management ") && !asked.call.contains("\"close") || asked.call.starts_with("control_youtube ") && asked.call.contains("\"play\""));
     if told || theirs || !crate::later::carries_out(&order) || crate::brain::asked_of(&order).is_some_and(weighty) {
         return None;
     }
@@ -2103,12 +2111,14 @@ mod tests {
         assert_eq!(said("Ich habe den Schlüssel in die Schublade gelegt").as_deref(), Some("schlüssel liegt in der schublade"));
         assert_eq!(said("Meine Brille liegt auf dem Schreibtisch").as_deref(), Some("brille liegt auf dem schreibtisch"));
         assert_eq!(said("Mein Handy liegt im Auto").as_deref(), Some("handy liegt im auto"));
+        assert_eq!(said("The spare batteries are in the kitchen drawer").as_deref(), Some("your spare batteries are in the kitchen drawer"));
         // Not a thing put somewhere: a mode, a state, a name, a question.
         for said in ["my phone is on silent", "my pc is in game mode", "my name is in the credits", "my next lesson is in room 3", "what is in my notes", "where is the iss", "the weather is in the news"] {
             assert_eq!(heard(said), None, "{said}");
         }
         // "Where did I put …" is always his; "where is my …" only once he told J.A.I.
         assert_eq!(heard("where is my wallet"), None);
+        assert_eq!(heard("where are the spare batteries"), None);
         assert!(place(&json!({"action": "where", "thing": "wallet"})).unwrap().contains("haven't told me"));
         for said in ["My keys are in the top drawer.", "Ich habe meinen Ladekabel in die Tasche gelegt"] {
             place(&heard(said).unwrap()).unwrap();

@@ -29,6 +29,11 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
     if ALL.is_match(s) {
         return Some(json!({"action": "clear"}));
     }
+    // ("Put a note on my desktop": what it says he asks.)
+    static EMPTY: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:put|stick|pin|leave|write|make|add)\s+(?:me\s+)?(?:up\s+)?(?:a|another)\s+(?:sticky\s+|new\s+)?note\s+(?:on|onto)\s+(?:my|the)\s+(?:screen|desktop|monitor)$|^(?:kleb|pinn?|schreib|mach)e?\s+(?:mir\s+)?eine\s+notiz\s+auf\s+(?:den|meinen)\s+(?:bildschirm|desktop)$"));
+    if EMPTY.is_match(s) {
+        return Some(json!({"action": "put"}));
+    }
     if let Some(c) = PUT.captures(s) {
         let heard = c.name("text").or_else(|| c.name("text2"))?.as_str().trim_start_matches(':').trim();
         // (What follows "screen" as it was said, with its capitals and its "5:30".)
@@ -104,7 +109,9 @@ fn meant(what: &str) -> Option<(String, String)> {
 pub fn run(args: &Value) -> Result<String, String> {
     match args["action"].as_str().unwrap_or("") {
         "put" => {
-            let text = args["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).ok_or("What shall the note say, Sir?")?;
+            let Some(text) = args["text"].as_str().map(str::trim).filter(|t| !t.is_empty()) else {
+                return crate::missing::run(&json!({"question": "What shall the note say, Sir?", "orders": ["write a note on my screen that says {}"], "tool": TOOL}));
+            };
             let mut text = text.to_string();
             if let Some(first) = text.get(..1) {
                 text.replace_range(..1, &first.to_uppercase());

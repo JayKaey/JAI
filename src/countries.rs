@@ -99,6 +99,11 @@ pub fn has_capital(city: &str) -> bool {
     LANDS.iter().any(|land| is_capital(city, land))
 }
 
+/// Whether `name` is a country or one of its states.
+pub fn is_land(name: &str) -> bool {
+    land(name).is_some()
+}
+
 fn capital(land: &Land) -> String {
     land.line.map_or_else(|| format!("The capital of {} is {}, Sir.", land.told, land.capital), String::from)
 }

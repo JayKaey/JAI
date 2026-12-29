@@ -95,6 +95,17 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-29",
         name: "What a song says",
         entries: &[
+            new("Big words on your screen", "“Show an alert that says dinner is ready”, “put happy birthday on the screen”.", "big_words"),
+            added("A wallpaper of anything", "“Set my wallpaper to a galaxy”, “another wallpaper”: a free picture, kept in your Pictures."),
+            added("Your own videos by name", "“Play the video holiday on my second screen”, “let's watch a movie”, “play my newest video”."),
+            added("Videos of anything", "“Show me a video of a rocket launch”, “play some cat videos”: he picks one on YouTube."),
+            added("Your old reports", "“What reports do I have?”, “bring up my report on black holes”: back on the board."),
+            added("Greeting your guests", "“Greet my guests”, “say hello to my friend Max”."),
+            better("Places on the Earth", "“Rotate the earth to Japan”, “zoom in on Paris”, “where is Iceland?”."),
+            better("Notes and the print by word", "“Put a note on my desktop” asks what it says; “show me the print” tells how far it is."),
+            better("Said another way", "“In ten minutes say dinner is ready”, “a ten second timer”, “the newest file in my documents”."),
+            fixed("Clear the highlight", "It asked to delete your highlight clips. Now it takes the camera's mark away."),
+            fixed("Where is my …?", "For a thing you never told him the place of he guessed. Now he says that he doesn't know."),
             new("How he works, live", "His stages from ear to voice, lit as they work on what you say, with the time each took.", "how_i_work"),
             new("What's in your food", "Calories, protein, carbohydrates and fat of 88 foods, by piece, weight or held up to the camera.", "food_facts"),
             added("News of a place or a thing", "“What's going on in Berlin?”, “news about VR headsets”: the headlines, read and on a card."),
@@ -2111,6 +2122,13 @@ pub const RELEASES: &[Release] = &[
 
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
+    Explanation {
+        id: "big_words",
+        title: "Big words on your screen",
+        what: "A few words, as large as they fit, in a window in the middle of the screen you are using: for the family in the next room, for a birthday, or as a warning in red whose lines breathe for a while. It stays until you dismiss it or close the window. Said without the words, he asks for them.",
+        say: &["Jay, show an alert that says dinner is ready.", "Jay, put happy birthday Max on the screen.", "Jay, dismiss the alert."],
+        know: "It works with a time too: \"in ten minutes show an alert that says take the pizza out\". Up to 160 characters; for something to keep, a note on the desktop is better.",
+    },
     Explanation {
         id: "how_i_work",
         title: "How he works, live",

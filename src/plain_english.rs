@@ -523,6 +523,14 @@ fn in_other_words(s: &str) -> Option<String> {
     static SAID: LazyLock<(regex::RegexSet, Vec<(String, OnceLock<Regex>, &str)>)> = LazyLock::new(|| {
         let rows = [
             (r"^(?:show|list|open)(?: me)? (?:the |my )?(?:gesture list|list of gestures)$".to_string(), "which gestures do I have"),
+            (r"^(?:(?:open|show|start)(?: me)? )?(?:the |my )?gestures? (?:editor|page|window)$".into(), "which gestures do I have"),
+            (r"^(?:the |my )?connections$".into(), "open my integrations"),
+            (r"^(?:show|display|open)(?: me)? (?:a|the) (?:timer|countdown) (?:for|of) (.+?)(?: on (?:the|my) screen)?$".into(), "set a timer for $1"),
+            (r"^(?:show|put|throw|pull|bring|give|get)(?: me)?(?: up)? (?:a|the) (.+?)[ -](second|minute|hour)s? (?:timer|countdown)(?: up)?(?: on (?:the|my) screen)?$".into(), "set a timer for $1 ${2}s"),
+            (r"^((?:in|at|tomorrow at) (?:[\w:]+ ){1,4}?)(?:say|tell (?:me|us|everyone|everybody|them)|announce|let (?:me|us|everyone) know) that (.+)$".into(), "remind me ${1}that $2"),
+            (r"^((?:in|at|tomorrow at) (?:[\w:]+ ){1,4}?)say (.+ (?:is|are|has|have|was|we|you|its|time)(?: .+)?)$".into(), "remind me ${1}that $2"),
+            (r"^(?:show(?: me)?|bring up|pull up|open|give me) the (?:report on the weather|weather report)$".into(), "show me the weather"),
+            (r"^(?:where (?:are|is)|wheres|wo sind) (?:my|meine) (downloads|documents|pictures|photos|screenshots|videos)(?: folder)?$".into(), "open my $1 folder"),
             (r"^(?:open|pull|bring|put|throw)(?: up)? (?:me )?(?:the |a )?(?:weather|forecast)(?: report| forecast)? (?:in|for) (.+)$".into(), "show me the weather in $1"),
             (r"^(?:open|pull|bring|put|throw)(?: up)? (?:me )?(?:the |a )?(?:weather|forecast)(?: report| forecast)?$".into(), "show me the weather"),
             (r"^get rid of the (weather|news|notebook|calendar|settings)(?: card| window| panel| view)?$".into(), "hide the $1"),

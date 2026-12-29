@@ -181,6 +181,10 @@ pub fn small(said: &str) -> Option<String> {
             line(r"(?:(?:very\s+)?(?:good|great|nice|excellent|fantastic|amazing)\s+(?:job|work|boy|one)|well\s+done|you(?:\s?re|\s+are)\s+(?:the\s+best|(?:so\s+|really\s+|very\s+)?(?:great|awesome|amazing|brilliant|smart|clever|good|funny|helpful|cool)|a\s+genius|a\s+legend)|i\s+(?:love|like)\s+you|(?:sehr\s+)?gut\s+gemacht|gute\s+arbeit|du\s+bist\s+(?:der\s+beste|(?:echt\s+|so\s+|sehr\s+)?(?:super|toll|klasse|genial|gut|cool|lustig|schlau))|ich\s+(?:liebe|mag)\s+dich)", &["Thank you, Sir.", "Most kind, Sir.", "I do my best, Sir."]),
             line(r"(?:(?:that(?:\s?s|\s+is|\s+was)\s+)?(?:very\s+|really\s+|so\s+|pretty\s+)?(?:funny|hilarious)|ha\s?ha(?:\s?ha)*|lol|das\s+(?:ist|war)\s+(?:sehr\s+|echt\s+|richtig\s+)?(?:lustig|witzig))", &["I do my best, Sir.", "I'm glad it pleased you, Sir."]),
             line(r"(?:you(?:\s?re|\s+are)\s+(?:so\s+|really\s+)?(?:stupid|dumb|useless|an\s+idiot|annoying|bad)|you\s+suck|du\s+bist\s+(?:so\s+|echt\s+)?(?:dumm|doof|blöd|nutzlos|nervig))", &["My apologies, Sir."]),
+            line(
+                r"(?:(?:greet|welcome|introduce\s+yourself\s+to|say\s+(?:hello|hi)\s+to)\s+(?:my\s+|the\s+|our\s+)?(?:guests?|visitors?|friends?|parents|family|class|everyone|everybody|viewers|audience)(?:\s+here)?|(?:begrüß|grüß)e?\s+(?:meine\s+|die\s+|unsere\s+)?(?:gäste|freunde|eltern|familie|klasse|alle)|stell(?:e)?\s+dich\s+(?:meinen|den)\s+(?:gästen|freunden|eltern)\s+vor)",
+                &["{hello_all} I'm J.A.I. I run this PC, keep an eye on the day and answer when I'm called. Make yourselves at home."],
+            ),
             line(r"(?:(?:i\s?m\s+|i\s+am\s+)?(?:so\s+|very\s+)?sorry(?:\s+about\s+that)?|my\s+(?:bad|mistake|fault)|entschuldigung|(?:es\s+)?tut\s+mir\s+leid)", &["No harm done, Sir."]),
             line(r"(?:(?:good\s?)?bye(?:\s+bye)?|see\s+(?:you|ya)(?:\s+(?:later|soon|around|then))?|(?:i\s?ll\s+)?talk\s+to\s+you\s+later|until\s+later|tschüss|tschau|ciao|bis\s+(?:später|dann|bald|gleich)|auf\s+wiedersehen)", &["Until later, Sir."]),
             line(r"(?:see\s+you\s+tomorrow|until\s+tomorrow|bis\s+morgen)", &["Until tomorrow, Sir."]),
@@ -215,6 +219,7 @@ pub fn small(said: &str) -> Option<String> {
     let words = crate::intents::raw_words(said);
     let (_, answers) = LINES.iter().find(|(asked, _)| asked.is_match(&words))?;
     let line = answers[SAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % answers.len()];
+    let line = line.replace("{hello_all}", match chrono::Timelike::hour(&chrono::Local::now()) { 5..=11 => "Good morning, everyone.", 12..=17 => "Good afternoon, everyone.", _ => "Good evening, everyone." });
     Some(line.replace("{hello}", crate::briefing::greeting(chrono::Timelike::hour(&chrono::Local::now()))).replace("{version}", crate::fleet::VERSION))
 }
 
@@ -230,12 +235,18 @@ pub fn said_aloud(said: &str) -> Option<String> {
     if said.len() > 300 {
         return None;
     }
-    let line = SAY.captures(said.trim())?["line"].to_string();
+    // ("Greet Max.")
+    static GREET: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:please|now|jai|jay)[, ]+)*(?:greet|begrüß(?:e)?|grüß(?:e)?) (?P<who>\p{L}+(?: (?:and|und) \p{L}+)?)(?:,? please)?[.!]*$"));
+    let greeted = GREET.captures(said.trim()).filter(|c| !matches!(c["who"].to_lowercase().as_str(), "him" | "her" | "them" | "me" | "guests" | "visitors" | "ihn" | "sie" | "mich" | "gäste")).map(|c| format!("say hello to {}", &c["who"]));
+    let line = SAY.captures(greeted.as_deref().unwrap_or(said.trim()))?["line"].to_string();
     if OTHER.is_match(&line) || line.rsplit_once(" in ").is_some_and(|(_, tongue)| crate::translate::language(tongue).is_some()) {
         return None;
     }
     let first_up = |s: &str| s.chars().take(1).flat_map(char::to_uppercase).chain(s.chars().skip(1)).collect::<String>();
     let joins = |word: &str| matches!(word, "and" | "und");
+    // ("Say hello to my friend Max", "… to my brother Tom": by their name.)
+    static KIN: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?P<what>.+ to )my (?:best )?(?:friend|brother|sister|buddy|cousin|guest|teacher|neighbour|neighbor|girlfriend|boyfriend|uncle|aunt) (?P<who>\p{L}+(?: and \p{L}+)?)$"));
+    let line = KIN.replace(&line, "${what}${who}").into_owned();
     let line = match TO.captures(&line) {
         Some(c) if ALL.is_match(&c["who"]) => format!("{}, everyone", &c["what"]),
         // ("Hello to my mum": he does not call her that.)
@@ -380,6 +391,9 @@ mod tests {
         for (said, line) in [
             ("Say good night.", "Good night, Sir."),
             ("say hello", "Hello, Sir."),
+            ("say hello to my friend Max", "Hello, Max."),
+            ("Greet Max", "Hello, Max."),
+            ("say good night to my brother tom", "Good night, Tom."),
             ("Please say \"dinner is ready\"", "Dinner is ready."),
             ("say I'm late, hurry up!", "I'm late, hurry up."),
             ("Say hello to Max", "Hello, Max."),

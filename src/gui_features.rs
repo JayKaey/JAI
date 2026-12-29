@@ -63,6 +63,7 @@ const DEMOS: &[(&str, &str)] = &[
     (crate::telephone::TOOL, r#"{"action":"status"}"#),
     (crate::loans::TOOL, r#"{"action":"list"}"#),
     (crate::how_i_work::TOOL, r#"{"action":"show"}"#),
+    (crate::big_words::TOOL, r#"{"action":"show","text":"Dinner is ready","alert":true}"#),
     (crate::foods::TOOL, r#"{"food":"a banana"}"#),
     (crate::unit_price::TOOL, r#"{"offers":["750 g for 2.49", "1 kg for 3.10"]}"#),
     (crate::finish_together::TOOL, r#"{"action":"plan","finish":"19:00","tasks":"rice 20 minutes, vegetables 10 minutes"}"#),

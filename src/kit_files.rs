@@ -213,6 +213,20 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
     if let Some(c) = NEW_FOLDER.captures(s) {
         return Some(json!({"action": "new_folder", "name": named(&c, &["n", "n2", "n3"]).unwrap_or_default()}));
     }
+    // ("Open the newest file in my documents", "show me the latest picture in my downloads".)
+    static NEWEST: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?P<v>open|show(?: me)?|öffne|zeige?(?: mir)?) (?:(?:the|my|die|das|den) )?(?:newest|latest|last|most recent|neueste|neuste|letzte)[ns]? (?:file|datei|(?P<kind>pdf|document|picture|photo|image|zip|dokument|bild|foto)) (?:in|from|on|aus|in|auf|von) (?:(?:my|the|meinem|meinen|dem|den) )?(?P<at>downloads?|documents?|desktop|pictures|videos|music|dokumenten?|bildern?|schreibtisch|musik)(?: folder|ordner)?$")
+    });
+    // ("Show me the newest file in Downloads" is told, `folder_here`.)
+    if let Some(c) = NEWEST.captures(s).filter(|c| c.name("kind").is_some() || ["open", "öffne"].iter().any(|open| c["v"].starts_with(open))) {
+        let kind = match c.name("kind").map(|kind| kind.as_str()) {
+            Some("dokument") => "document",
+            Some("bild" | "foto") => "picture",
+            kind => kind.unwrap_or(""),
+        };
+        let open = c["v"].starts_with("open") || c["v"].starts_with("öffne") || matches!(kind, "picture" | "photo" | "image");
+        return Some(json!({"action": "last_download", "reveal": !open, "kind": kind, "at": his_folder(&c["at"])}));
+    }
     if let Some(c) = LAST_DOWNLOAD.captures(s) {
         let verb = pick(&c, &["v", "v2", "v3", "v4", "v5"])?;
         let mut args = json!({"action": "last_download", "reveal": !matches!(verb.as_str(), "open" | "öffne")});
@@ -266,6 +280,53 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
     Some(json!({"action": "recent", "when": when, "open": open, "kind": kind}))
 }
 
+/// "Play the video holiday on my second screen", "play the newest video in my downloads", "play holiday.mp4": a video of
+/// his own. (What a video is to be about is YouTube's, a clip of a game the replay's.)
+pub fn video_command(s: &str) -> Option<Value> {
+    static VIDEO: LazyLock<Regex> = LazyLock::new(|| {
+        const SCREEN: &str = r"(?: (?P<m>(?:on|auf) (?:(?:my|the|meinem|dem) )?(?:\w+ )?(?:screen|monitor|display|tv|bildschirm|fernseher)(?: \w+)?))?";
+        const PLAY: &str = "(?:play|watch|start|open|spiele?|öffne)(?: me| us| mir)?";
+        re(&format!(
+            concat!(
+                r"^{PLAY} (?:(?:the|my|das|mein) )?(?:last|latest|newest|most recent|letzte|neueste|neuste)[ns]? (?:video|movie|film)(?: file)?(?: (?:in|from|on|aus|im) (?:(?:my|the|meinem|meinen|den) )?(?P<at>downloads?|videos|movies|pictures|desktop|documents)(?: folder)?)?{M}(?: ab)?$",
+                r"|^{PLAY} (?:(?:the|my|das|den|mein|meinen) )?(?:video|movie|film)(?: file)? (?:(?:called|named|namens) )?(?P<name>.+?){SCREEN}(?: ab)?$",
+                r"|^{PLAY} (?:(?:the|my) )?(?:file )?(?P<file>[\w .-]+\.(?:mp4|mkv|webm|mov|avi|m4v)){F}(?: ab)?$",
+            ),
+            PLAY = PLAY,
+            SCREEN = SCREEN,
+            M = SCREEN.replace("<m>", "<m2>"),
+            F = SCREEN.replace("<m>", "<m3>"),
+        ))
+    });
+    // ("Play the video again", "… at double speed", "… about trains", "open the video player", "play the movie theme".)
+    static NOT: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:ab|an|aus|weiter|nochmal|noch einmal|wieder|bitte|clips?|downloader|converter|trimmer|cutter|maker|studio|mode|player|editor|editing|settings|folder|library|call|chat|games?|recording|recorder|memo|wall|card|app|tabs?|again|back|at|from|in|on|of|about|by|with|for|to|until|till|now|faster|slower|louder|please|and|then|it|that|this|i|we|you|number|\d+|von|über|mit|im|in|auf|nochmal|noch|weiter)\b",
+            r"|\b(?:youtube|netflix|twitch|disney|prime|soundtrack|theme|music|song|and|und|then|tab)\b",
+        ))
+    });
+    // ("Let's watch a movie": which one he asks.)
+    static A_FILM: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:(?:lets|let us|i want to|i wanna|id like to|can we) )?(?:play|watch|put on|start|see)(?: me| us)? (?:a|some|another) (?:movies?|films?)(?: (?:now|tonight|together))?(?P<on> on (?:my|the) .*(?:screen|monitor|tv)(?: \d)?)?$|^(?:spiele?|starte?|schauen? wir|ich (?:möchte|will)) (?:einen|irgendeinen) film(?: (?:schauen|sehen|gucken|an|ab))?$")
+    });
+    let s = s.trim_end_matches(['?', '.', '!']);
+    if let Some(c) = A_FILM.captures(s) {
+        return Some(json!({"action": "play_video", "ask": c.name("on").map_or("", |on| on.as_str())}));
+    }
+    let c = VIDEO.captures(s)?;
+    let mut args = json!({"action": "play_video"});
+    match c.name("name").or(c.name("file")) {
+        Some(name) if NOT.is_match(name.as_str()) => return None,
+        Some(name) => args["name"] = json!(name.as_str()),
+        None => args["folder"] = json!(his_folder(c.name("at").map_or("videos", |at| at.as_str()))),
+    }
+    if let Some(screen) = c.name("m").or(c.name("m2")).or(c.name("m3")) {
+        let screen = screen.as_str();
+        args["monitor"] = crate::intents::monitor_value(screen).or_else(|| crate::intents::monitor_value(screen.split_once(' ')?.1)).unwrap_or(json!("other"));
+    }
+    Some(args)
+}
+
 /// Whether the call only reads (a question may ask for it).
 pub fn only_looks(args: &Value) -> bool {
     match args["action"].as_str().unwrap_or("") {
@@ -303,7 +364,8 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
             let name = name_of(&path);
             Ok(say(format!("{name}, {ago}\nShall I open it, Sir?"), format!("{name}, {ago}, Sir. Shall I open it?")))
         }
-        "last_download" => last_download(args["reveal"].as_bool().unwrap_or(false), args["when"].as_str(), args["kind"].as_str().unwrap_or("")).await,
+        "last_download" => last_download(args).await,
+        "play_video" => play_video(ctx, args).await,
         "move_back" => move_back(args),
         "remove_folder" => remove_folder(args),
         "new_folder" => new_folder(ctx, args["name"].as_str().unwrap_or(""), args["at"].as_str()).await,
@@ -1061,30 +1123,77 @@ fn finished_download(name: &str) -> bool {
 
 /// The newest finished file of his Downloads folder (from that day, of that kind), and when it came.
 pub(crate) fn newest_download(when: Option<&str>, kind: &str) -> Result<(std::time::SystemTime, PathBuf), String> {
+    newest_in("Downloads", when, kind)
+}
+
+fn newest_in(at: &str, when: Option<&str>, kind: &str) -> Result<(std::time::SystemTime, PathBuf), String> {
     let today = Local::now().date_naive();
     let day = when.and_then(|when| match when {
         "today" => Some(today),
         "yesterday" => today.pred_opt(),
         _ => None,
     });
-    let folder = crate::disk_map::known_folder("Downloads").ok_or("I can't find your Downloads folder, Sir.")?;
+    let folder = crate::disk_map::known_folder(at).ok_or_else(|| format!("I can't find your {at} folder, Sir."))?;
     std::fs::read_dir(&folder)
-        .map_err(|e| format!("I can't read your Downloads folder, Sir: {e}"))?
+        .map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { format!("There is no {at} folder on this PC, Sir.") } else { format!("I can't read your {at} folder, Sir: {e}") })?
         .flatten()
         .filter(|e| finished_download(&e.file_name().to_string_lossy()) && of_kind(&e.file_name().to_string_lossy(), kind))
         .filter_map(|e| Some((e.metadata().ok().filter(|m| m.is_file())?.modified().ok()?, e.path())))
         .filter(|(at, _)| day.is_none_or(|day| chrono::DateTime::<Local>::from(*at).date_naive() == day))
         .max_by_key(|(at, _)| *at)
         .ok_or_else(|| match (when, kind) {
-            (None, "") => "Your Downloads folder is empty, Sir.".to_string(),
-            (None, kind) => format!("There is no {kind} in your Downloads folder, Sir."),
-            (Some(when), "") => format!("Your Downloads folder has nothing from {when}, Sir."),
-            (Some(when), kind) => format!("Your Downloads folder has no {kind} from {when}, Sir."),
+            (None, "") => format!("Your {at} folder is empty, Sir."),
+            (None, kind) => format!("There is no {kind} in your {at} folder, Sir."),
+            (Some(when), "") => format!("Your {at} folder has nothing from {when}, Sir."),
+            (Some(when), kind) => format!("Your {at} folder has no {kind} from {when}, Sir."),
         })
 }
 
-async fn last_download(reveal: bool, when: Option<&str>, kind: &str) -> Result<String, String> {
-    let (_, newest) = newest_download(when, kind)?;
+/// "downloads" is the folder Downloads.
+fn folder_name(folder: &str) -> String {
+    folder.chars().take(1).flat_map(char::to_uppercase).chain(folder.chars().skip(1)).collect()
+}
+
+/// One of his own videos, by its name or the newest of a folder, in the player his desktop has for it.
+async fn play_video(ctx: &ToolContext, args: &Value) -> Result<String, String> {
+    if let Some(on) = args["ask"].as_str() {
+        return crate::missing::run(&json!({"question": "Which one, Sir?", "orders": [format!("play the movie {{}}{on}")], "tool": "file_helper"}));
+    }
+    let name = args["name"].as_str().unwrap_or("").to_string();
+    let path = if name.is_empty() {
+        newest_in(&folder_name(args["folder"].as_str().unwrap_or("videos")), None, "video")?.1
+    } else {
+        let wanted = name.clone();
+        let found = tokio::task::spawn_blocking(move || crate::file_ops::surely(&wanted, "mp4,mkv,webm,mov,avi,m4v")).await.map_err(|e| e.to_string())?;
+        let Some(path) = found else {
+            let line = format!("I found no video called {name} on this PC, Sir. Shall I play a video about {name} on YouTube?");
+            ctx.focus.note_offer(crate::focus::PendingOffer { tool: crate::youtube::TOOL.into(), args: json!({"action": "play", "topic": name}), terminate: None });
+            return Ok(say(&line, &line));
+        };
+        path
+    };
+    let title = path.file_stem().map(|stem| stem.to_string_lossy().replace(['_', '.'], " ")).unwrap_or_default();
+    if tied() {
+        return Ok(not_in_a_test(&format!("Would play {title}")));
+    }
+    #[cfg(not(windows))]
+    let before = crate::plasma::available().then(crate::plasma::windows);
+    crate::file_ops::open_with(&path, None).await?;
+    if !args["monitor"].is_null() {
+        #[cfg(not(windows))]
+        if let Some(before) = before {
+            let _ = tokio::task::spawn_blocking(move || crate::apps::window_comes(&[], &before)).await;
+        }
+        #[cfg(windows)]
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        crate::monitors::move_app(crate::winctl::WindowTarget::Active, args["monitor"].clone()).await?;
+    }
+    Ok(say(format!("Playing {}", path.display()), format!("Playing {title}, Sir.")))
+}
+
+async fn last_download(args: &Value) -> Result<String, String> {
+    let reveal = args["reveal"] == true;
+    let (_, newest) = newest_in(&folder_name(args["at"].as_str().unwrap_or("downloads")), args["when"].as_str(), args["kind"].as_str().unwrap_or(""))?;
     let name = name_of(&newest);
     if tied() {
         return Ok(not_in_a_test(&format!("Would {} {name}", if reveal { "show" } else { "open" })));
@@ -1178,6 +1287,7 @@ fn of_kind(name: &str, kind: &str) -> bool {
         "presentation" => &["ppt", "pptx", "odp", "key"],
         "spreadsheet" => &["xls", "xlsx", "ods", "csv"],
         "picture" | "photo" | "image" => &PICTURES,
+        "video" => &["mp4", "mkv", "webm", "mov", "avi", "m4v"],
         "zip" => &["zip", "7z", "rar", "tar", "gz", "xz", "zst"],
         _ => return true,
     };
@@ -1460,6 +1570,24 @@ mod tests {
         assert_eq!(order("new folder on the desktop called games"), json!({"action": "new_folder", "name": "games", "at": "desktop"}));
         assert_eq!(order("create a new folder on my desktop"), json!({"action": "new_folder", "name": "", "at": "desktop"}));
         assert_eq!(order("open the pdf I just downloaded"), json!({"action": "last_download", "reveal": false, "kind": "pdf"}));
+        assert_eq!(order("open the newest file in my documents"), json!({"action": "last_download", "reveal": false, "kind": "", "at": "documents"}));
+        assert_eq!(order("show me the latest picture in my downloads"), json!({"action": "last_download", "reveal": false, "kind": "picture", "at": "downloads"}));
+        assert_eq!(video_command("lets watch a movie"), Some(json!({"action": "play_video", "ask": ""})));
+        for not in ["spiel das video ab", "open video clip", "open the video editor", "play the video again"] {
+            assert_eq!(video_command(not), None, "{not}");
+        }
+        assert_eq!(video_command("play a movie on my second screen"), Some(json!({"action": "play_video", "ask": " on my second screen"})));
+        let video = |said: &str| video_command(&crate::intents::normalize_phrase(said));
+        assert_eq!(video("Play the video holiday on my second screen"), Some(json!({"action": "play_video", "name": "holiday", "monitor": 2})));
+        assert_eq!(video("Play the movie Interstellar"), Some(json!({"action": "play_video", "name": "interstellar"})));
+        assert_eq!(video("Play holiday.mp4"), Some(json!({"action": "play_video", "name": "holiday.mp4"})));
+        assert_eq!(video("Play the newest video in my downloads"), Some(json!({"action": "play_video", "folder": "downloads"})));
+        assert_eq!(video("Spiel das Video Urlaub ab"), Some(json!({"action": "play_video", "name": "urlaub"})));
+        assert_eq!(video("Watch my latest video"), Some(json!({"action": "play_video", "folder": "videos"})));
+        for not in ["play the video again", "play the video at double speed", "play the video about trains", "open the video player", "play the movie soundtrack of Dune", "play the video on YouTube", "play a video", "play the video", "play my last clip", "start the video call with Max", "play the video from the start", "play the video in full screen"] {
+            assert_eq!(video(not), None, "{not}");
+        }
+
         assert_eq!([of_kind("Report.PDF", "pdf"), of_kind("setup.zip", "pdf"), of_kind("setup.zip", "zip"), of_kind("notes", ""), of_kind("notes", "image")], [true, false, true, true, false]);
         assert_eq!(order("open the file I downloaded yesterday"), json!({"action": "last_download", "reveal": false, "when": "yesterday"}));
         assert_eq!(order("Erstelle einen neuen Ordner namens Ferien"), json!({"action": "new_folder", "name": "Ferien"}));

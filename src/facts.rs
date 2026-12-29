@@ -1,5 +1,5 @@
-//! What Sir has him remember ("remember that the spare key is under the flower pot") and asks
-//! after ("where is the spare key?"): kept and answered at once, without the language model. It
+//! What Sir has him remember ("remember that the garage key is under the flower pot") and asks
+//! after ("where is the garage key?"): kept and answered at once, without the language model. It
 //! still has what is said in German or in a longer way (`Brain::memory_command`), and every
 //! question that no kept fact answers for certain.
 
@@ -368,6 +368,32 @@ fn asked(text: &str, all: &[MemoryEntry]) -> Option<String> {
 /// Who Sir is, asked by himself, and what only he could have told and has not: said so, where the model
 /// would make it up. ("What is Max allergic to?" got "latex, which is why he wears the suit".)
 pub fn unknown(text: &str, memory: &MemoryManager, account: impl FnOnce() -> Option<String>) -> Option<String> {
+    // ("Where is my light bulb battery?", of a thing he never told the place of: no guess of the model's.)
+    fn nowhere_told(text: &str, memory: &MemoryManager) -> Option<String> {
+        static WHERE: LazyLock<Regex> = LazyLock::new(|| {
+            const HIS: &str = "(?:my|our|the (?:spare|extra|other)|meine?n?|unsere?n?)";
+            re(&format!(
+                concat!(
+                    r"(?i)^{L}(?:(?:do you (?:know|remember)|tell me|any idea|weißt du|sag mir)[, ]+)?(?:",
+                    r"(?:where(?:'s| is| are|'re)|where did (?:i|we) (?:put|leave)|wo (?:ist|sind|liegt|liegen|habe? ich)) {H} (?P<a>.+?)(?: (?:again|now|right now|hingelegt|gelassen|schon wieder|gerade))?",
+                    r"|(?:where|wo) {H} (?P<b>.+?) (?:is|are|ist|sind|liegt|liegen))$",
+                ),
+                L = LEAD,
+                H = HIS
+            ))
+        });
+        // (People, days, the PC and what is on its way: another's to say.)
+        static NO_THING: LazyLock<Regex> = LazyLock::new(|| {
+            re(r"(?i)\b(?:downloads?|files?|folders?|documents?|pictures?|photos?|videos?|screenshots?|settings?|windows?|tabs?|cursor|pointer|taskbar|apps?|games?|playlists?|songs?|package|parcel|orders?|delivery|flight|train|bus|lesson|class|exam|test|appointment|meeting|event|next|last|mom|mum|mother|dad|father|parents?|brother|sister|friends?|girlfriend|boyfriend|wife|husband|teacher|home|house|school|location|position|mama|papa|mutter|vater|eltern|bruder|schwester|freund\w*|lehrer\w*|paket|zuhause|haus|schule|termin|flug|stunde|dateien|bilder|when|if|while|because)\b")
+        });
+        let c = WHERE.captures(text)?;
+        let thing = c.name("a").or(c.name("b"))?.as_str().trim();
+        if NO_THING.is_match(thing) || thing.split_whitespace().count() > 5 || !holding(&telling(thing), &all(memory)).is_empty() {
+            return None;
+        }
+        let many = thing.ends_with('s') && !thing.ends_with("ss") || text.contains(" are ") || text.contains(" sind ");
+        Some(format!("You haven't told me where your {thing} {}, Sir.", if many { "are" } else { "is" }))
+    }
     static NAME: LazyLock<Regex> = LazyLock::new(|| {
         re(&format!(r"(?i)^{LEAD}(?:(?:do you (?:know|remember)|tell me|say)[, ]+)?(?:what(?:'s| is) my (?:first )?name|my name|who i am|wie hei(?:ß|ss)e ich|wie ist mein name)$"))
     });
@@ -388,6 +414,9 @@ pub fn unknown(text: &str, memory: &MemoryManager, account: impl FnOnce() -> Opt
     // (A number half like it, another lock's, is no answer to it.)
     static EXACT: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:code|number|password|passcode|pin|combination|iban|plate|size|age|height|weight|birthday|old|tall|allergic)s?\b"));
     let text = plain(text);
+    if let Some(line) = nowhere_told(&text, memory) {
+        return Some(line);
+    }
     if NAME.is_match(&text) {
         let told = memory.list(1000).unwrap_or_default().into_iter().find(|m| matches!(m.key.as_str(), "user_name" | "name" | "sir_name" | "sirs_name")).map(|m| m.value);
         // (A sentence about his name is the model's to read.)
@@ -420,7 +449,7 @@ fn forgotten(text: &str, all: &[MemoryEntry]) -> Option<Intent> {
 }
 
 /// What other rules of his would take with less than he knows: "what do you know about Max?" (they
-/// look through old talk), and "where did I put the spare key?" where only a fact tells it.
+/// look through old talk), and "where did I put the garage key?" where only a fact tells it.
 pub fn first(text: &str, memory: &MemoryManager) -> Option<Intent> {
     static ABOUT: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)^{LEAD}(?:what (?:do|did) (?:you know|i tell you|you remember|you have)|tell me (?:everything|all|what)(?: that)? you (?:know|remember)|what have i told you)(?: about| of| on) (?P<who>.+)$")));
     let text = plain(text);
@@ -455,6 +484,20 @@ mod tests {
 
     /// A talk about his things: what is kept, corrected, answered and forgotten, and what is not his.
     #[test]
+    fn where_a_thing_is_that_he_never_told_is_said_plainly() {
+        let dir = tempfile::tempdir().unwrap();
+        let memory = MemoryManager::open(dir.path().join("memory.db")).unwrap();
+        let said = |text: &str| unknown(text, &memory, || None);
+        assert_eq!(said("Where is my light bulb battery?").as_deref(), Some("You haven't told me where your light bulb battery is, Sir."));
+        assert_eq!(said("Where are the spare batteries?").as_deref(), Some("You haven't told me where your batteries are, Sir."));
+        assert_eq!(said("Do you know where my passport is?").as_deref(), Some("You haven't told me where your passport is, Sir."));
+        assert!(said("Wo ist mein Ladekabel?").is_some_and(|line| line.contains("Ladekabel")));
+        for not in ["Where are my downloads?", "Where is my mom?", "Where is the bathroom?", "Where is my next lesson?", "Where is my package?", "Where is Berlin?"] {
+            assert_eq!(said(not), None, "{not}");
+        }
+    }
+
+    #[test]
     fn what_he_was_told_is_answered_in_his_words() {
         let _store = crate::kit::test_lock();
         let path = std::env::temp_dir().join(format!("jai_facts_{}.db", uuid::Uuid::new_v4()));
@@ -465,10 +508,10 @@ mod tests {
             ("What was the code for my bicycle lock again?", "Your bike lock code is 4711, Sir."),
             ("Remember that my bike lock code is 4712", "bike_lock_code"),
             ("What's my bike lock code?", "Your bike lock code is 4712, Sir."),
-            ("Please remember that the spare key is under the blue flower pot.", "spare_key_place"),
-            ("Where is the spare key?", "The spare key is under the blue flower pot, Sir."),
-            ("Do you know where the spare key is?", "The spare key is under the blue flower pot, Sir."),
-            ("Where did I put the spare key?", "The spare key is under the blue flower pot, Sir."),
+            ("Please remember that the garage key is under the blue flower pot.", "garage_key_place"),
+            ("Where is the garage key?", "The garage key is under the blue flower pot, Sir."),
+            ("Do you know where the garage key is?", "The garage key is under the blue flower pot, Sir."),
+            ("Where did I put the garage key?", "The garage key is under the blue flower pot, Sir."),
             ("Jay, remember that Max is allergic to nuts", "max_allergic_nuts"),
             ("What is Max allergic to?", "Max is allergic to nuts, Sir."),
             ("Is Max allergic to nuts?", "Max is allergic to nuts, Sir."),
@@ -568,7 +611,7 @@ mod tests {
             ("Remember that Max lives in Hamburg", "max_lives"),
             ("Remember that my sister lives in Rome", "sister_lives"),
             ("Remember that Anna is on the football team", "anna_football_team"),
-            ("Remember that the spare key is under the blue flower pot", "spare_key_place"),
+            ("Remember that the garage key is under the blue flower pot", "garage_key_place"),
             ("My favourite hobby is swimming", "favourite_hobby"),
             ("My favourite song is playing", "None"),
             ("My favourite song is on, turn it up", "None"),

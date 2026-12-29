@@ -461,7 +461,66 @@ pub(crate) fn of_a_picture(text: &str) -> bool {
 static OF_A_PICTURE: LazyLock<crate::pattern::Regex> = LazyLock::new(|| crate::pattern::Regex::new(r"(?i)\b(?:of|from|in|von|aus|bei)\s+(?:this|that|the|these|those|my|a|an|diese[mn]|dem|den|einem|meine[mn])\s+(?:\w+\s+)?(?:picture|photo|image|pic|screenshot|selfie|bild|bildern|foto)s?\b").expect("valid regex"));
 /// "Make this picture my wallpaper": the one open in front or selected (`kit_files::these_pictures`).
 pub const THIS_PICTURE: &str = "this picture";
-static THIS: LazyLock<crate::pattern::Regex> = LazyLock::new(|| crate::pattern::Regex::new(r"(?i)\b(?:this|that|the selected|dieses|das ausgewählte) (?:picture|image|photo|pic|bild|foto)\b").expect("valid regex"));
+static THIS: LazyLock<crate::pattern::Regex> = LazyLock::new(|| {
+    crate::pattern::Regex::new(concat!(
+        r"(?i)\b(?:this|that|the selected|dieses|das ausgewählte) (?:picture|image|photo|pic|bild|foto)\b",
+        r"|\b(?:set|use|make|put|take) (?:this|that|it)(?: one)? (?:as |for )?(?:my|the) (?:desktop )?(?:wallpaper|background)\b",
+    ))
+    .expect("valid regex")
+});
+/// Before what a picture from the web is to show ("set my wallpaper to a galaxy"); nothing after it asks for another of the same.
+pub const FROM_WEB: &str = "web:";
+
+/// What the picture from the web is to show, or "" for "another wallpaper". `s`: the normalised phrase without its monitor.
+fn from_the_web(s: &str) -> Option<String> {
+    use crate::pattern::{re, Regex};
+    static ASKED: LazyLock<Regex> = LazyLock::new(|| {
+        const PAPER: &str = r"(?:desktop |screen )?(?:wallpaper|background|backdrop|hintergrundbild|hintergrund|desktophintergrund)(?: picture| image| photo)?";
+        const NICE: &str = r"(?:(?:new|nice|good|cool|beautiful|pretty|better|schöne[ns]?|neue[ns]?|coole[ns]?|gute[ns]?) )*";
+        const PICTURE: &str = r"(?:(?:picture|photo|image|pic|wallpaper|bild|foto)s? (?:of|with|showing|about|von|mit) (?:an? |some |the )?)?";
+        re(&format!(
+            concat!(
+                r"^(?:set|change|make|turn|switch) (?:my |the |your |this )?{P} (?:to|into) (?:an? |some |the )?{N}{PIC}(?P<a>.+)$",
+                r"|^(?:use|put|set|take|make|get|find)(?: me)? (?:an? |some )?{N}(?:picture|photo|image|pic)s? (?:of|with|showing) (?:an? |some |the )?(?P<b>.+?) (?:as|for|on) (?:my |the |a )?{P}$",
+                r"|^(?:find|get|give|show|look for|search for|i want|i need|id like|put up|set)(?: me)? (?:an? |some )?{N}{P} (?:of|with|showing|about) (?:an? |some |the )?(?P<c>.+)$",
+                r"|^(?:i want|id like|give me|put|use|set) (?:an? |some |the )?(?P<d>.+?) as (?:my |the |a )?{P}$",
+                r"|^(?:setze?|stelle?|mache?|nimm|suche?|finde?|gib|zeige?|ich (?:möchte|will|hätte gerne?))(?: mir| mal)* (?:eine?n? |den |das |meinen )?{N}{P} (?:mit|von|über|auf) (?:dem |der |den |einem |einer |ein |eine )?(?P<e>.+?)(?: ein| um| haben)?$",
+                r"|^(?:ich (?:möchte|will|hätte gerne?)|nimm|setze?|mache?) (?:eine?n? |den |die |das )?(?P<f>.+?) als (?:mein(?:en)? |den )?{P}(?: haben)?$",
+            ),
+            P = PAPER,
+            N = NICE,
+            PIC = PICTURE,
+        ))
+    });
+    static ANOTHER: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?:give me|show me|find me|find|set|get|i want|id like|put up|gib mir|zeig mir|ich will|ich möchte) )?(?:another|a different|a new|the next|next|einen anderen|ein anderes|einen neuen|ein neues|nächstes) (?:desktop )?(?:wallpaper|background|hintergrundbild|hintergrund)$",
+            r"|^(?:set|change) (?:my |the )?(?:wallpaper|background) to something (?:else|new|different)$|^i (?:dont|do not) like (?:this|that|the|my) (?:wallpaper|background)$",
+        ))
+    });
+    // (A colour or a look is the interface's, a picture of his own is no picture from the web.)
+    static NOT: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?:dark|light|bright|plain|solid|pure|deep|dunkel|hell)\w* )?(?:black|white|red|blue|green|yellow|orange|purple|pink|gr[ea]y|gold|silver|brown|cyan|turquoise|violet|schwarz|weiß|rot|blau|grün|gelb|lila|rosa|grau|braun|türkis|dark|darker|light|lighter|bright|brighter|transparent|see[ -]through)(?: and \w+)?$",
+            // ("The meeting picture" is one of his own.)
+            r"|\b(?:picture|photo|image|screenshot|wallpaper|bild|foto)s?$",
+            r"|^(?:none|nothing|default|normal|standard|original|slideshow|diashow|video|gif|live|on|off|full ?screen|yourself|you|dich|it|this|that|these|mine|something .+|(?:my|your|mein\w*|dein\w*|dies\w*|last|latest|newest|same|old|previous|first|selected) .+|.+ (?:folder|ordner|opacity|percent|theme))$",
+        ))
+    });
+    if ANOTHER.is_match(s) {
+        return Some(String::new());
+    }
+    let c = ASKED.captures(s)?;
+    let subject = ["a", "b", "c", "d", "e", "f"].iter().find_map(|g| c.name(g))?.as_str().trim();
+    // (The libraries are searched in English: "Bergen" is a town in Norway there.)
+    const GERMAN: [(&str, &str); 22] = [
+        ("berge", "mountains"), ("bergen", "mountains"), ("sonnenuntergang", "sunset"), ("sonnenaufgang", "sunrise"), ("wald", "forest"), ("meer", "sea"), ("strand", "beach"),
+        ("weltraum", "space"), ("weltall", "space"), ("sterne", "stars"), ("sternen", "stars"), ("sternenhimmel", "starry sky"), ("nordlicht", "northern lights"), ("nordlichter", "northern lights"),
+        ("nordlichtern", "northern lights"), ("wasserfall", "waterfall"), ("schnee", "snow"), ("katze", "cat"), ("katzen", "cats"), ("hund", "dog"), ("blumen", "flowers"), ("galaxie", "galaxy"),
+    ];
+    let subject = GERMAN.iter().find(|(german, _)| *german == subject).map_or(subject, |(_, english)| english);
+    (!NOT.is_match(subject) && subject.split(' ').count() <= 8).then(|| subject.to_string())
+}
 /// "Make the last screenshot my wallpaper".
 const LAST_SHOT: &str = "the last screenshot";
 static SHOT: LazyLock<crate::pattern::Regex> = LazyLock::new(|| crate::pattern::Regex::new(r"(?i)\b(?:last|latest|newest|letzten?|neuesten?) (?:screenshot|screen ?shot|bildschirmfoto)\b").expect("valid regex"));
@@ -542,6 +601,13 @@ pub fn command(text: &str) -> Option<Value> {
     }
     if let Some(on) = sound {
         args.insert("background_sound".into(), json!(on));
+    }
+    if args.is_empty() && background {
+        let said = MONITOR.replace(text, "");
+        if let Some(subject) = from_the_web(&crate::intents::normalize_phrase(&said)) {
+            args.insert("background_media".into(), json!(format!("{FROM_WEB}{subject}")));
+            monitor_arg(&mut args);
+        }
     }
     if args.is_empty() && whole_active() && has(&["show the board", "show your board", "bring up the board", "board anzeigen", "zeig das board", "zeige das board", "show the hud", "show me the board"]) {
         args.insert("show_board".into(), json!(true));
@@ -1344,7 +1410,15 @@ mod tests {
         assert_eq!(media("Diashow aus meinem Bilder-Ordner"), Some("bilder".into()));
         assert_eq!(media("set my wallpaper to sunset.png"), Some("sunset.png".into()));
         assert_eq!(media("Make the last screenshot my wallpaper"), Some(LAST_SHOT.into()));
-        for said in ["Make this picture my wallpaper", "Set this photo as my background", "Use this image as my wallpaper", "Mach dieses Bild zu meinem Hintergrundbild"] {
+        for (said, subject) in [
+            ("Set my wallpaper to a galaxy", "galaxy"), ("Set my wallpaper to a picture of the mountains", "mountains"), ("Change my wallpaper to a galaxy", "galaxy"), ("Find me a wallpaper with a sunset", "sunset"),
+            ("Use a picture of the Alps as my wallpaper", "alps"), ("Give me a wallpaper of the northern lights", "northern lights"), ("I want a sunset as my background", "sunset"), ("Another wallpaper", ""), ("Next wallpaper please", ""),
+            ("Ich möchte einen Sonnenuntergang als Hintergrund", "sunset"), ("Stell mir einen Hintergrund mit Bergen ein", "mountains"), ("Set the wallpaper to something else", ""),
+        ] {
+            assert_eq!(media(said), Some(format!("{FROM_WEB}{subject}")), "{said}");
+        }
+        assert_eq!(said("Set my wallpaper to a galaxy on monitor 2").unwrap(), json!({"background_media": "web:galaxy", "background_monitor": "2"}));
+        for said in ["Make this my wallpaper", "Use it as my background", "Make this picture my wallpaper", "Set this photo as my background", "Use this image as my wallpaper", "Mach dieses Bild zu meinem Hintergrundbild"] {
             assert_eq!(media(said), Some(THIS_PICTURE.into()), "{said}");
         }
         for said in ["Make the background of my last screenshot white", "Remove the background of the last screenshot"] {

@@ -40,17 +40,17 @@ pub fn definition() -> Value {
     json!({"type":"function","function":{"name":TOOL,
     "description":"Sir's 3D printer on the home network: how far the print is, how long it still takes, its layer, how hot it is; pause, resume or stop the print.",
     "parameters":{"type":"object","required":["action"],"properties":{
-        "action":{"type":"string","enum":["status","left","layer","heat","pause","resume","stop"]}
+        "action":{"type":"string","enum":["status","left","layer","heat","camera","pause","resume","stop"]}
     }}}})
 }
 
 pub fn only_looks(action: &str) -> bool {
-    matches!(action, "status" | "left" | "layer" | "heat")
+    matches!(action, "status" | "left" | "layer" | "heat" | "camera")
 }
 
 /// `s`: the fast path's normalised phrase.
 pub fn command(s: &str) -> Option<Value> {
-    static ORDERS: LazyLock<[(&str, Regex); 7]> = LazyLock::new(|| {
+    static ORDERS: LazyLock<[(&str, Regex); 8]> = LazyLock::new(|| {
         const PRINT: &str = r"(?:(?:the|my|that|this) )?(?:3d |3 d )?(?:print|print job|printing)";
         const PRINTER: &str = r"(?:(?:the|my) )?(?:3d |3 d )?printer";
         const DRUCK: &str = r"(?:(?:der|den|mein|meinen|vom|das) )?(?:3d |3 d )?druck";
@@ -58,6 +58,7 @@ pub fn command(s: &str) -> Option<Value> {
         const DONE: &str = r"(?:done|finished|ready|complete|completed|over|through)";
         let whole = |said: String| re(&format!(r"^(?:{said})$"));
         [
+            ("camera", whole(r"(?:(?:show me|show|open|let me see|zeig mir|zeige mir) )?(?:(?:the|my|die) )?(?:(?:3d |3 d )?printers? (?:camera|cam|webcam|video|live ?stream|feed)|(?:camera|cam|webcam) (?:of|on|in) (?:the|my) (?:3d |3 d )?printer|drucker ?kamera|kamera (?:des|vom|im) druckers?)".into())),
             ("pause", whole(format!(r"(?:pause|halt|hold) (?:{PRINT}|{PRINTER})|halte? {DRUCK} an|pausiere? (?:{DRUCK}|{DRUCKER})|{DRUCK} (?:pausieren|anhalten)"))),
             ("resume", whole(format!(r"(?:resume|continue|unpause|go on with|carry on with) (?:{PRINT}|{PRINTER})|start (?:{PRINT}|{PRINTER})|let {PRINT} (?:go on|continue)|setze? {DRUCK} fort|{DRUCK} (?:fortsetzen|weiter)|druck(?:e)? weiter"))),
             ("stop", whole(format!(r"(?:stop|cancel|abort|end|kill) (?:{PRINT}|{PRINTER})|br(?:i|e)che? {DRUCK} ab|stoppe? (?:{DRUCK}|{DRUCKER})|{DRUCK} (?:abbrechen|stoppen)"))),
@@ -65,7 +66,7 @@ pub fn command(s: &str) -> Option<Value> {
             ("heat", whole(format!(r"(?:what|which) temperature (?:is|does|has) (?:the nozzle|the hot ?end|the (?:print ?)?bed|the build plate|{PRINTER})(?: at| have| got)?(?: now| right now)?|how (?:hot|warm) is (?:the nozzle|the hot ?end|the (?:print ?)?bed|the build plate|{PRINTER})(?: now| right now)?|is (?:the nozzle|the hot ?end|the print ?bed|the build plate) (?:still |already )?(?:hot|warm|ready|cold|cool|heated)(?: enough| yet| already| now)?|(?:whats|what is) the (?:nozzle|print ?bed|printer)s? temperature|wie (?:heiß|warm) ist (?:die düse|das druckbett|{DRUCKER})"))),
             ("left", whole(format!(r"how (?:long|much longer|much time) (?:until|till|before|is left on|left on|left for|does|will|is) {PRINT}(?: (?:is|be))?(?: still)?(?: {DONE}| take| need| last)?(?: still| left)?|how much longer (?:does|will|for) {PRINT}(?: (?:take|need|last))?|how much (?:of {PRINT} is (?:still )?left|is (?:still )?left of {PRINT})|when (?:is|will|does) {PRINT}(?: be)?(?: {DONE}| finish| end)|wie lange (?:braucht|dauert|läuft) {DRUCK}(?: noch)?|wann ist {DRUCK} fertig"))),
             ("status", whole(format!(
-                r"(?:(?:show me|show|look at|look after|zeig mir|zeige mir) {PRINTER}|(?:tell me )?how {PRINT} is (?:going|doing|coming along|coming on|looking)|(?:show me|show|look at) {PRINTER} and tell me how (?:it|{PRINT}) is (?:going|doing|coming along|coming on|looking))|hows {PRINT}(?: (?:going|doing|coming along|coming on|looking))?|how is {PRINT}(?: (?:going|doing|coming along|coming on|looking))?|how far(?: along)? is {PRINT}|how much of {PRINT} is {DONE}|(?:whats|what is) {PRINTER} (?:doing|up to)|is {PRINT} (?:still )?(?:{DONE}|running|going|printing)(?: yet| already)?|is {PRINTER} (?:still )?(?:{DONE}|running|printing|busy|idle|working)(?: yet| already| now)?|(?:whats |what is )?(?:the )?(?:status|progress) of (?:{PRINT}|{PRINTER})|(?:(?:the|my) )?(?:3d )?print(?:er)? (?:status|progress)|check (?:on )?(?:{PRINT}|{PRINTER})|has {PRINT} (?:already )?(?:{DONE}|stopped|failed|ended)(?: yet| already)?|(?:whats|what is|wheres|where is) {PRINT} at(?: now| right now)?|(?:how many percent|what percent(?:age)?) is {PRINT}(?: at| on| {DONE})?|what (?:am i|are we|is it|is {PRINTER}) printing(?: right now| now| at the moment)?|whats {PRINTER} printing(?: right now| now| at the moment)?|is {PRINTER} (?:on|off|online|offline|connected)(?: right now| now)?|hat {DRUCKER} aufgehört|druckt (?:{DRUCKER}|er|es) (?:noch|schon|gerade)|(?:wie viel|wieviel) prozent hat {DRUCK}|bei (?:wie viel|wieviel) prozent ist {DRUCK}|wie weit ist {DRUCK}|wie läuft {DRUCK}|ist {DRUCK} (?:schon )?fertig|was macht {DRUCKER}|druck(?:er)?status"
+                r"(?:(?:show me|show|let me see|look at|look after|zeig mir|zeige mir) (?:{PRINTER}|{PRINT}|{DRUCK})|(?:show me|let me see|tell me) (?:what {PRINTER} is|whats {PRINTER}) (?:doing|printing|up to)|how did (?:(?:the|my) )?(?:last |latest )?(?:3d |3 d )?print(?:ing)? (?:go|turn out|come out|do|finish)|did (?:the|my) (?:last |latest )?(?:3d |3 d )?print (?:work(?: out)?|turn out(?: well)?|succeed|fail|go well)|wie (?:ist|war) der (?:letzte )?(?:3d |3 d )?druck(?: geworden| gelaufen)?|zeige? mir was {DRUCKER} (?:gerade )?(?:macht|druckt)|(?:tell me )?how {PRINT} is (?:going|doing|coming along|coming on|looking)|(?:show me|show|look at) {PRINTER} and tell me how (?:it|{PRINT}) is (?:going|doing|coming along|coming on|looking))|hows {PRINT}(?: (?:going|doing|coming along|coming on|looking))?|how is {PRINT}(?: (?:going|doing|coming along|coming on|looking))?|how far(?: along)? is {PRINT}|how much of {PRINT} is {DONE}|(?:whats|what is) {PRINTER} (?:doing|up to)|is {PRINT} (?:still )?(?:{DONE}|running|going|printing)(?: yet| already)?|is {PRINTER} (?:still )?(?:{DONE}|running|printing|busy|idle|working)(?: yet| already| now)?|(?:whats |what is )?(?:the )?(?:status|progress) of (?:{PRINT}|{PRINTER})|(?:(?:the|my) )?(?:3d )?print(?:er)? (?:status|progress)|check (?:on )?(?:{PRINT}|{PRINTER})|has {PRINT} (?:already )?(?:{DONE}|stopped|failed|ended)(?: yet| already)?|(?:whats|what is|wheres|where is) {PRINT} at(?: now| right now)?|(?:how many percent|what percent(?:age)?) is {PRINT}(?: at| on| {DONE})?|what (?:am i|are we|is it|is {PRINTER}) printing(?: right now| now| at the moment)?|whats {PRINTER} printing(?: right now| now| at the moment)?|is {PRINTER} (?:on|off|online|offline|connected)(?: right now| now)?|hat {DRUCKER} aufgehört|druckt (?:{DRUCKER}|er|es) (?:noch|schon|gerade)|(?:wie viel|wieviel) prozent hat {DRUCK}|bei (?:wie viel|wieviel) prozent ist {DRUCK}|wie weit ist {DRUCK}|wie läuft {DRUCK}|ist {DRUCK} (?:schon )?fertig|was macht {DRUCKER}|druck(?:er)?status"
             ))),
         ]
     });
@@ -438,6 +439,9 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     let action = args["action"].as_str().unwrap_or("status").to_lowercase();
     if !only_looks(&action) && !matches!(action.as_str(), "pause" | "resume" | "stop") {
         return Err(format!("Unknown printer action '{action}'."));
+    }
+    if action == "camera" {
+        return Ok(say("No picture from the printer.", "I can't see through your printer's camera, Sir. I only read how far it is."));
     }
     let sure = args["confirmed"] == true;
     match tokio::task::spawn_blocking(move || visit(|printer| carry_out(printer, &action, sure))).await.map_err(|e| e.to_string())? {

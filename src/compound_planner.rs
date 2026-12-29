@@ -845,7 +845,9 @@ mod tests {
             assert_eq!(calls.len(), 2, "{said}: {calls:?}");
             assert!(calls[0].starts_with("earth ") && calls[1].starts_with("earth ") && calls[1].to_lowercase().contains("new york"), "{said}: {calls:?}");
         }
-        assert_eq!(views("zoom into New York and pause the music"), None, "no Earth up: not the Earth's");
+        // (A place known by its name is the Earth's, up or not.)
+        assert_eq!(views("zoom into New York and pause the music").map(|calls| calls.len()), Some(2));
+        assert_eq!(views("zoom into the report and pause the music"), None, "no Earth up: not the Earth's");
     }
 
     /// "Play Bohemian Rhapsody and turn it up" was searched for as one name (2026-12-28).

@@ -2686,6 +2686,21 @@ fn panel_args(text: &str, s: &str, up: PanelsUp) -> Option<Value> {
             return Some(at(earth("show_place"), &c[1]));
         }
     }
+    // "Rotate the earth to Japan", "zoom in on Paris", "fly to New York", "where is Iceland?": a place he surely knows,
+    // even before the Earth is up.
+    static GO_THERE: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?:rotate|turn|spin|move|swing|center|centre|drehe?)\s+(?:the\s+|die\s+|den\s+)?(?:earth|globe|world|erde|weltkugel|globus)(?:\s+(?:around|round))?\s+(?:to|towards?|on|over\s+to|zu|nach|auf)",
+            r"|zoom\s+(?:in\s+)?(?:on|to|into|onto|auf)|(?:fly|travel|take\s+me|bring\s+me)\s+(?:me\s+)?(?:over\s+)?to|(?:flieg|fliege|bring\s+mich|reise)\s+(?:nach|zu(?:m|r)?)",
+            r"|where\s+(?:is|are|on\s+earth\s+is)|wheres|wo\s+(?:ist|liegt|sind|liegen))\s+(?:the\s+|der\s+|die\s+|das\s+)?(.+)$",
+        ))
+    });
+    static LANDMARK: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:eiffel tower|eiffelturm|big ben|statue of liberty|freiheitsstatue|colosseum|kolosseum|great wall of china|chinesische mauer|taj mahal|golden gate bridge|(?:mount|mt) everest|grand canyon|niagara falls|sahara|amazon rainforest|pyramids(?: of giza)?|pyramiden|brandenburg gate|brandenburger tor|alps|alpen|himalayas?|stonehenge|machu picchu|north pole|nordpol|south pole|südpol|dead sea|black forest|schwarzwald|bermuda triangle|vatican(?: city)?|area 51|africa|afrika|europe|europa|asia|asien|(?:north|south) america|(?:nord|süd)amerika|antarctica|antarktis|(?:atlantic|pacific|indian|arctic) ocean|atlantik|pazifik|mediterranean(?: sea)?|mittelmeer)$")
+    });
+    if let Some(c) = GO_THERE.captures(s).filter(|c| crate::earth::gazetteer(&c[1]).is_some() || crate::countries::has_capital(&c[1]) || crate::countries::is_land(&c[1]) || LANDMARK.is_match(&c[1])) {
+        return Some(at(earth("show_place"), &c[1]));
+    }
     // "Show me my house", "zeig mir mein Zuhause": his home from the settings, on the Earth
     // (2026-12-02: the words "my house" were looked up as a place's name).
     static HOME: LazyLock<Regex> =
@@ -2908,7 +2923,9 @@ fn panel_args(text: &str, s: &str, up: PanelsUp) -> Option<Value> {
             let place = (1..=5).find_map(|i| c.get(i))?.as_str();
             // (And "zeig mir die Freiheitsstatue".)
             let place = ["the ", "die ", "der ", "das "].iter().find_map(|a| place.strip_prefix(a)).unwrap_or(place);
-            if !not_a_place(place) && !NOT_ON_A_GLOBE.is_match(place) && place.split(' ').count() <= 4 && !(c.get(5).is_some() && another_order(text)) {
+            // ("Where are the spare batteries?": in a drawer of his.)
+            static AT_HOME: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:spare|extra|keys?|remote|batter(?:y|ies)|chargers?|scissors|glasses|wallet|purse|passport|phone|handy|schlüssel|fernbedienung|batterien?|ladekabel|schere|brille|geldbeutel)\b"));
+            if !not_a_place(place) && !NOT_ON_A_GLOBE.is_match(place) && !AT_HOME.is_match(place) && crate::kit_notes::place_command(s).is_none() && place.split(' ').count() <= 4 && !(c.get(5).is_some() && another_order(text)) {
                 return Some(at(earth("show_place"), place));
             }
         }
@@ -5096,6 +5113,11 @@ fn monitor_command(s: &str) -> Option<Intent> {
         return Some(Intent::Tool { name: "move_window_to_monitor", args: json!({ "app_or_window_name": "jai", "target_monitor": monitor }) });
     }
     if let Some(c) = MOVE_TO.captures(s) {
+        // ("Put Discord on the screen": to the front, wherever it stands.)
+        let program = c[1].trim_start_matches("the ").trim_start_matches("my ");
+        if matches!(&c[2], "the screen" | "my screen" | "den bildschirm" | "meinen bildschirm") && crate::apps::find_spec(program).is_some() {
+            return Some(Intent::Tool { name: "window_management", args: json!({ "action": "focus", "target_window": program }) });
+        }
         let monitor = monitor_value(&c[2])?;
         let what = c[1].trim();
         // ("Move the party lyrics back to monitor one": where to, no part of its name.)
@@ -6570,6 +6592,27 @@ pub fn board_command(text: &str, active: bool, spotlight: bool) -> Option<Intent
         }
         return tool(json!({ "action": "show_map", "place": original_case(text, c[1].trim()) }));
     }
+    // "Bring up my report on black holes", "show me the report on VR again", "what reports do I have?"
+    static REPORT_ON: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:bring\s+(?:up|back)|pull\s+up|show(?:\s+me)?|open|put\s+up|get(?:\s+me)?|find|zeige?(?:\s+mir)?|öffne|hole?(?:\s+mir)?)\s+(?:that|the|my|your|den|meinen|deinen)\s+(?:(?:old|last|latest|previous|earlier|alten|letzten)\s+)?(?:report|bericht)",
+            r"\s+(?:on|about|of|over|for|über|zu|zum|zur|von)\s+(?:the\s+|den\s+|die\s+|das\s+|der\s+)?(.+?)(?:\s+(?:again|once\s+more|from\s+(?:earlier|yesterday|before|last\s+week)|(?:that\s+)?you\s+(?:gave|made|did|showed|wrote|prepared)(?:\s+(?:for\s+)?me)?(?:\s+(?:earlier|before|yesterday|last\s+week))?|nochmal|noch\s+(?:ein)?mal|wieder|von\s+(?:gestern|vorhin)))*$",
+        ))
+    });
+    static REPORTS: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?:show(?:\s+me)?|list|open|bring\s+up|zeige?(?:\s+mir)?)\s+(?:all\s+)?(?:of\s+)?(?:my|your|the|meine|deine|die|alle)\s+(?:(?:old|past|earlier|previous|saved|finished|alten|gespeicherten|früheren)\s+)?(?:reports|berichte)",
+            r"|(?:what|which)\s+reports\s+(?:do\s+(?:i|you|we)\s+have|have\s+you\s+(?:made|done|written|saved)|are\s+there|did\s+you\s+(?:make|write|do))(?:\s+for\s+me)?|welche\s+berichte\s+(?:habe?\s+ich|hast\s+du|gibt\s+es)(?:\s+(?:gemacht|geschrieben))?|my\s+(?:old\s+)?reports)$",
+        ))
+    });
+    // (Of his week, his PC or the weather: others' reports.)
+    static OTHERS: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:my|me|today|yesterday|week|month|day|weather|crash|bug|error|errors|battery|disk|mein\w*|wetter|woche|tag)\b"));
+    if REPORTS.is_match(&s) {
+        return tool(json!({ "action": "reports" }));
+    }
+    if let Some(c) = REPORT_ON.captures(&s).filter(|c| !OTHERS.is_match(&c[1])) {
+        return tool(json!({ "action": "recall", "topic": c[1].trim() }));
+    }
     if let Some(c) = BOARD_RECALL.captures(&s) {
         return tool(json!({ "action": "recall", "topic": c[1].trim() }));
     }
@@ -7216,6 +7259,12 @@ mod board_tests {
         assert_eq!(board("Can you do a state of VR report for me?", false, false), Some(json!({"action": "research", "topic": "state of VR"})));
         assert_eq!(board("Yes please, present the report.", false, false), Some(json!({"action": "present"})));
         assert_eq!(board("Bring up that VR report you gave me earlier", false, false), Some(json!({"action": "recall", "topic": "vr"})));
+        for (said, topic) in [("Bring up my report on black holes", "black holes"), ("Show me the report on VR again", "vr"), ("Open the report about electric cars you made yesterday", "electric cars"), ("Zeig mir den Bericht über Vulkane nochmal", "vulkane")] {
+            assert_eq!(board(said, false, false), Some(json!({"action": "recall", "topic": topic})), "{said}");
+        }
+        for said in ["Show me my old reports", "What reports do I have?", "Which reports have you made for me?", "List my reports", "Welche Berichte habe ich?"] {
+            assert_eq!(board(said, false, false), Some(json!({"action": "reports"})), "{said}");
+        }
         assert_eq!(board("Can you maximize the chart please?", true, false), Some(json!({"action": "maximize", "target": "chart"})));
         assert_eq!(board("Maximize that for me", true, false), Some(json!({"action": "maximize", "target": ""})));
         assert_eq!(board("Back to board", true, true), Some(json!({"action": "minimize"})));
@@ -9456,6 +9505,9 @@ mod tests {
         assert_eq!((fly["action"].as_str(), fly["place"].as_str()), (Some("show_place"), Some("New York")));
         assert_eq!(panel_command("fly to new york", earth_up).unwrap()["place"], "New York");
         assert_eq!(panel_command("Show me Paris on the globe", none).unwrap()["place"], "Paris");
+        for (said, place) in [("fly to Tokyo", "Tokyo"), ("Rotate the earth to Japan", "Japan"), ("turn the globe to Brazil", "Brazil"), ("zoom in on Germany", "Germany"), ("where is Iceland?", "Iceland"), ("where is the Eiffel Tower?", "Eiffel Tower"), ("spin the earth to Africa", "Africa")] {
+            assert_eq!(panel_command(said, none).unwrap_or_else(|| panic!("{said}"))["place"], place, "{said}");
+        }
         let flights = panel_command("Show me the flights over New York", none).unwrap();
         assert_eq!((flights["action"].as_str(), flights["place"].as_str()), (Some("show_flights"), Some("New York")));
         is("Where is the ISS?", none, "earth", "show_iss");
@@ -9471,7 +9523,9 @@ mod tests {
             ("zoom in", none),
             ("go to page 2", earth_up),
             ("go to sleep", earth_up),
-            ("fly to Tokyo", none),
+            ("fly to the supermarket", none),
+            ("where is Max", none),
+            ("take me to school", none),
             ("switch back", none),
             ("open Discord", earth_up),
             ("What is using my disk?", none),

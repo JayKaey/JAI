@@ -176,6 +176,10 @@ pub fn command(s: &str) -> Option<Value> {
         ]
         .map(|(what, words)| (what, re(&words)))
     });
+    // ("Clear the highlight": the mark the camera drew, `room_camera`.)
+    if s.ends_with(" highlight") && !s.contains("my ") {
+        return None;
+    }
     if let Some(args) = film_command(&s.replace(['\'', '’'], "")) {
         return Some(args);
     }
@@ -317,6 +321,17 @@ fn listed<'a>(clips: impl Iterator<Item = &'a Path>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_mark_of_the_camera_is_no_clip() {
+        for said in ["clear the highlight", "remove the highlight", "turn off the highlight", "stop the highlight"] {
+            assert_eq!(command(said), None, "{said}");
+            assert_eq!(crate::room_camera::command(said), Some(json!({"action": "manual"})), "{said}");
+        }
+        assert_eq!(command("delete my highlights"), Some(json!({ "action": "trash", "of": "highlights" })));
+        assert_eq!(crate::room_camera::command("highlight the mug on my desk"), Some(json!({"action": "locate", "target": "cup"})));
+        assert_eq!(crate::room_camera::command("mark the bottle on the table"), Some(json!({"action": "locate", "target": "bottle"})));
+    }
 
     #[test]
     fn the_orders_for_highlights_and_films_are_read() {

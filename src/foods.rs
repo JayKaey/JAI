@@ -158,11 +158,13 @@ pub fn command(s: &str) -> Option<Value> {
             r"|^(?:whats|what is|what are|tell me|show me) (?:the )?(?:nutrients|nutrition(?:al)?(?: (?:facts|values?|info))?|macros) (?:in|of|for) (?P<all>.+)$",
             r"|^(?:wie ?viele?|wieviel) {de} (?:hat|haben|sind in|ist in|stecken in|steckt in) (?P<essen>.+)$",
             r"|^(?:was sind )?(?:die )?(?:nährwerte|nährstoffe) (?:von|in|für) (?P<alles>.+)$",
+            // ("What's in a banana?", where he knows the food.)
+            r"|^(?:whats|what is) in (?P<it>(?:an? |one |two |\d).+)$",
         ), part = part, de = part.replace("part", "teil")))
     });
     static AMOUNT: LazyLock<Regex> = LazyLock::new(|| re(r"^(?P<n>\d+(?:[.,]\d+)?|[a-zäöü]+) ?(?P<g>g|grams?|gramm|kg|kilos?|kilograms?)?(?: of| von)? (?P<what>.+)$"));
     let c = ASKED.captures(s)?;
-    let named = ["food", "all", "essen", "alles"].iter().find_map(|g| c.name(g))?.as_str().trim();
+    let named = ["food", "all", "essen", "alles", "it"].iter().find_map(|g| c.name(g))?.as_str().trim();
     let part = c.name("part").or_else(|| c.name("teil")).and_then(|said| PARTS.iter().find(|(_, words)| words.split('|').any(|word| word == said.as_str())).map(|(part, _)| *part));
     let mut args = json!({});
     if let Some(part) = part {
@@ -230,7 +232,11 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     let named = args["food"].as_str().unwrap_or("").trim();
     let found = if named == "this" {
         let told = Box::pin(ctx.execute(crate::room_camera::TOOL, &json!({"action": "holding"}))).await.output;
-        food_in(&told).ok_or_else(|| format!("{} I don't know its figures.", told.split("\nSpoken:").next().unwrap_or("").trim()))?
+        food_in(&told).ok_or_else(|| {
+            let told = told.split("\nSpoken:").next().unwrap_or("").trim();
+            // (No camera, nothing in his hand: that alone is the answer.)
+            if told.starts_with("You're holding") { format!("{told} I don't know its figures.") } else { told.to_string() }
+        })?
     } else {
         food(named).ok_or_else(|| format!("I don't have the figures for {named}, Sir."))?
     };
@@ -258,6 +264,7 @@ mod tests {
         assert_eq!(said("what are the nutrients in broccoli"), "100 grams of broccoli have about 34 calories, Sir: 2.8 grams of protein, 7 of carbohydrates and 0.4 of fat.");
         assert_eq!(command("what are the nutrients in this"), Some(json!({"food": "this"})));
         assert_eq!(command("how many calories does this have"), Some(json!({"food": "this", "part": "energy"})));
+        assert_eq!((command("whats in a banana"), command("whats in a name")), (command("what are the nutrients in a banana"), None));
         for other in ["how many calories did i burn", "how much fat is in my diet", "how many calories does a dinosaur need", "what are the nutrients in soil"] {
             assert_eq!(command(other), None, "{other}");
         }

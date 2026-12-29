@@ -3424,7 +3424,7 @@ impl Brain {
                 // ("Of": what a reminder "two days before Christmas" is about.)
                 let what = args["of"].as_str().map_or_else(|| crate::reminders::addressed_to_sir(args["text"].as_str().unwrap_or("that").trim_end_matches('.')), str::to_string);
                 // ("Don't let me forget the milk": of a thing.)
-                let to = if args["of"].is_string() || crate::reminders::is_thing(&what) { "of" } else { "to" };
+                let to = if crate::reminders::is_told(&what) { "that" } else if args["of"].is_string() || crate::reminders::is_thing(&what) { "of" } else { "to" };
                 let repeats = due.and_then(|due| crate::reminders::code_of(&args["repeat"], due).map(|code| crate::reminders::repeats_at(code, due)));
                 match due {
                     Some(_) if repeats.is_some() && args["text"] == "what time it is" => format!("Very good, Sir. I'll tell you the time {}.", repeats.unwrap_or_default()),
@@ -5108,6 +5108,8 @@ pub(crate) fn before_the_sound(text: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::voice_duck::command(&intents::normalize_phrase(text)).map(|a| ("control_audio_mixer", a)))
         .or_else(|| crate::chess::command(&intents::normalize_phrase(text)).map(|a| (crate::chess::TOOL, a)))
         .or_else(|| crate::room_camera::at_his_place(text))
+        // ("Show an alert that says …": no alarm, no window called "alert".)
+        .or_else(|| crate::big_words::command(&intents::normalize_phrase(text), text).map(|a| (crate::big_words::TOOL, a)))
 }
 
 /// His own sounds and Sir's memos ("play rain sounds", "stop the sounds", "record a memo", "play
@@ -5120,6 +5122,7 @@ pub(crate) fn own_sound_order(text: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::party_lyrics::command(text).map(|a| (crate::party_lyrics::TOOL, a)))
         .or_else(|| crate::situations::command(&s, text))
         .or_else(|| crate::youtube::command(&s).map(|a| (crate::youtube::TOOL, a)))
+        .or_else(|| crate::kit_files::video_command(&s).map(|a| ("file_helper", a)))
         .or_else(|| crate::focus_sounds::command(&s).map(|a| (crate::focus_sounds::TOOL, a)))
         .or_else(|| crate::voice_memos::command(&s).map(|a| (crate::voice_memos::TOOL, a)))
         .or_else(|| crate::tones::command(&s, text).map(|a| (crate::tones::TOOL, a)))

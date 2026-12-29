@@ -538,7 +538,7 @@ fn order(s: &str) -> Option<Value> {
         "hide the camera preview" | "hide camera preview" | "close your camera" | "hide your camera" | "schließ deine kamera" | "hide the room camera" | "minimize the camera" | "close the room camera" | "close room camera" | "kamera ausblenden" | "schließ die raumkamera" => "hide",
         "forget object locations" | "clear object locations" | "forget where you saw things" | "vergiss die objektpositionen" => "clear_locations",
         "forget what you saw" | "forget what you have seen" | "forget everything you saw" | "delete what you saw" | "clear your camera memory" | "vergiss was du gesehen hast" => "forget",
-        "stop following" | "stop following me" | "stop tracking" | "stop highlighting" | "remove the box" | "stop moving the camera" | "stop looking" | "stop the search" | "folge mir nicht mehr" | "kamera anhalten" => "manual",
+        "stop following" | "stop following me" | "stop tracking" | "stop highlighting" | "remove the box" | "clear the highlight" | "remove the highlight" | "hide the highlight" | "turn off the highlight" | "stop the highlight" | "clear that highlight" | "take the highlight away" | "clear the box" | "stop moving the camera" | "stop looking" | "stop the search" | "folge mir nicht mehr" | "kamera anhalten" => "manual",
         "are you watching" | "are you watching me" | "are you still watching" | "are you still watching me" | "are you observing me" | "is the camera watching me" | "is the webcam watching me" | "room camera status" | "camera status" | "is the room camera on" | "beobachtest du mich" | "beobachtest du mich noch" | "schaust du mir zu" => "status",
         "show both cameras" | "show me my cameras" | "show me my camera feeds" | "show my cameras" | "zeig mir meine kameras" | "zeig mir beide kameras" => {
             return Some(json!({ "action": "preview", "overview": true }));
@@ -878,6 +878,14 @@ const UNNAMED: [(&str, &str); 22] = [
     ("decke", "blanket"), ("kissen", "pillow"), ("jacke", "jacket"), ("pullover", "sweater"), ("handtuch", "towel"), ("socken", "pair of socks"), ("ladegerät", "phone charger"), ("feuerzeug", "lighter"), ("taschenlampe", "flashlight"),
 ];
 
+/// "The mug on my desk" is the mug.
+fn off_its_place(name: &str) -> &str {
+    static PLACE: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(.+?) (?:(?:that is|thats|which is) )?(?:(?:lying|standing|sitting) )?(?:on|in|under|near|by|auf|in|unter|neben) (?:my|the|this|dem|der|meinem|meiner) (?:desk|table|room|shelf|bed|couch|sofa|chair|floor|schreibtisch|tisch|zimmer|regal|bett|boden|stuhl)$")
+    });
+    PLACE.captures(name).and_then(|c| c.get(1)).map_or(name, |thing| thing.as_str())
+}
+
 /// Where a thing is, was, and who or what the camera should turn to.
 fn target(s: &str) -> Option<Value> {
     // (What the detector has no name for he looks for himself.)
@@ -887,7 +895,7 @@ fn target(s: &str) -> Option<Value> {
         ("stop tracking ", "", "manual"), ("stop following ", "", "manual"), ("stop highlighting ", "", "manual"),
         ("show me where ", " is", "locate"), ("show me where is ", "", "locate"), ("show where ", " is", "locate"),
         ("show me ", " on camera", "locate"), ("show me ", " on the camera", "locate"), ("show me ", " in the room", "locate"),
-        ("highlight ", "", "locate"), ("put a red box around ", "", "locate"), ("put a box around ", "", "locate"),
+        ("highlight ", "", "locate"), ("mark ", "", "locate"), ("point at ", "", "locate"), ("circle ", "", "locate"), ("put a red box around ", "", "locate"), ("put a box around ", "", "locate"),
         ("zeig mir wo ", " ist", "locate"), ("zeige mir wo ", " ist", "locate"), ("markiere ", "", "locate"),
         ("where did you last see ", "", "recall"), ("where did you see ", " last", "recall"), ("where was ", " last seen", "recall"),
         ("where is ", "", "recall"), ("where's ", "", "recall"), ("wheres ", "", "recall"), ("where are ", "", "recall"), ("where did i put ", "", "recall"), ("where did i leave ", "", "recall"),
@@ -899,7 +907,7 @@ fn target(s: &str) -> Option<Value> {
         ("wo ist ", "", "recall"), ("wo sind ", "", "recall"), ("wo hast du ", " zuletzt gesehen", "recall"), ("hast du ", " gesehen", "recall"), ("siehst du ", "", "recall"), ("wo habe ich ", " hingelegt", "recall"), ("wo hab ich ", " hingelegt", "recall"),
     ] {
         if let Some(name) = s.strip_prefix(before).and_then(|n| n.strip_suffix(after)) {
-            let target = subject(name);
+            let target = subject(if matches!(action, "locate" | "recall") { off_its_place(name) } else { name });
             // (His screen is seen in another way than the room is: "do you see my screen?")
             if objects::known(target) && !(target == "screen" && matches!(before, "do you see " | "see " | "siehst du " | "mein " | "meinen ")) {
                 return Some(json!({"action":action,"target":target}));

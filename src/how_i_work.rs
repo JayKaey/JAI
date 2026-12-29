@@ -228,7 +228,7 @@ pub fn seconds(ms: u64) -> String {
 pub fn definition() -> Value {
     json!({"type": "function", "function": {"name": TOOL,
         "description": "Show my flow diagram: how I work, stage by stage, live, with the times of the last answer. Or tell how long the last answer took and why it was slow.",
-        "parameters": {"type": "object", "properties": {"action": {"type": "string", "enum": ["show", "time"]}}}}})
+        "parameters": {"type": "object", "properties": {"action": {"type": "string", "enum": ["show", "time", "close"]}}}}})
 }
 
 pub fn command(s: &str) -> Option<Value> {
@@ -248,11 +248,19 @@ pub fn command(s: &str) -> Option<Value> {
             r"|warum (?:hat|dauert|war) (?:das|es) (?:so|gerade so) (?:lange?|langsam)(?: gedauert)?|wie lange? hast du(?: dafür)? gebraucht|wie lange? hat das gedauert)$",
         ))
     });
-    let action = if SHOW.is_match(s) { "show" } else { TIME.is_match(s).then_some("time")? };
+    // (No program is called that.)
+    static CLOSE: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:close|hide|dismiss|put away|get rid of|take down|remove) (?:(?:the|your|that) )?(?:flow ?(?:diagram|chart)|(?:work|process) ?flow)(?: window)?(?: again)?$|^(?:schließe?|mache?|blende) (?:das|dein) (?:fluss|ablauf)diagramm(?: (?:zu|aus|weg))?$")
+    });
+    let action = if SHOW.is_match(s) { "show" } else if CLOSE.is_match(s) { "close" } else { TIME.is_match(s).then_some("time")? };
     Some(json!({ "action": action }))
 }
 
 pub fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
+    if args["action"] == "close" {
+        close();
+        return Ok(say("Closed.", ""));
+    }
     if args["action"] == "time" {
         // (The question itself is the sentence on its way: asked is the one before.)
         let line = turns().1.as_ref().and_then(Turn::account).map_or("There is nothing I could tell you about yet, Sir.".to_string(), |account| format!("{account}, Sir."));
@@ -318,6 +326,9 @@ mod tests {
         }
         for said in ["why was that so slow", "why did that take so long", "how long did that take", "what took you so long", "warum hat das so lange gedauert", "wie lange hast du gebraucht"] {
             assert_eq!(command(said), Some(json!({"action": "time"})), "{said}");
+        }
+        for said in ["close the flow diagram", "hide the flow chart again", "schließ das flussdiagramm"] {
+            assert_eq!(command(said), Some(json!({"action": "close"})), "{said}");
         }
         for said in ["how does a fridge work", "how do you work out a percentage", "how long did the film take", "show me the diagram", "why is my internet so slow"] {
             assert_eq!(command(said), None, "{said}");

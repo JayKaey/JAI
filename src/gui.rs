@@ -93,6 +93,8 @@ mod fireworks_view;
 /// The look back at a year, a month or a week.
 #[path = "gui_look_back.rs"]
 mod look_back_view;
+#[path = "gui_big_words.rs"]
+mod big_words_view;
 #[path = "gui_how_i_work.rs"]
 mod how_i_work_view;
 #[path = "gui_mc_craft.rs"]
@@ -7044,6 +7046,7 @@ impl HudApp {
         look_back_view::show(ctx);
         mc_craft_view::show(ctx);
         how_i_work_view::show(ctx);
+        big_words_view::show(ctx);
         workshop_view::show(ctx);
         maker::show(ctx, &self.rt);
         github_view::show(ctx);

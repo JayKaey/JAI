@@ -102,6 +102,14 @@ pub fn addressed_to_sir(text: &str) -> String {
         .join(" ")
 }
 
+/// "Dinner is ready", "the shop closes at six": something that is so, no deed of his.
+pub fn is_told(text: &str) -> bool {
+    static TOLD: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"(?i)^(?:(?:the|my|your|our|his|her|their|an?|der|die|das|mein\w*|dein\w*) (?:[\w'-]+ ){1,3}|[\w'-]+ )(?:is|are|has|was|were|will|starts?|ends?|begins?|opens?|closes?|ist|sind|hat|beginnt|endet|öffnet|schließt)\b")
+    });
+    TOLD.is_match(text)
+}
+
 /// "The milk", "your dentist appointment", "Max's birthday": reminded of, not to.
 pub fn is_thing(what: &str) -> bool {
     static THING: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:the|your|a|an|his|her|their|some|that|this|\w+['’]s|der|die|das|den|dem|ein|eine|einen|mein\w*)\s"));
@@ -2477,6 +2485,7 @@ mod tests {
             assert_eq!(asked(other), None, "{other}");
         }
         assert!(is_thing("the milk") && is_thing("Max's birthday") && !is_thing("call Max"));
+        assert!(is_told("dinner is ready") && is_told("the shop closes at six") && !is_told("check if the oven is hot") && !is_told("call the doctor") && !is_told("the milk"));
         assert_eq!(parse_request("create a reminder for the laundry at 8 pm", now).map(|(_, what)| what).as_deref(), Some("the laundry"));
         assert_eq!(parse_request("don't let me forget the milk at 6 pm", now).map(|(_, what)| what).as_deref(), Some("the milk"));
     }
