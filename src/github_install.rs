@@ -705,7 +705,7 @@ impl Drop for Spot {
 }
 
 /// Runs what would hold up the others on a thread of its own.
-async fn aside<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Result<R, String> {
+pub(crate) async fn aside<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Result<R, String> {
     tokio::task::spawn_blocking(f).await.map_err(|e| e.to_string())
 }
 

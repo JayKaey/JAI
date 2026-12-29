@@ -26,7 +26,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 static READ_START: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^read\s+(?:(?:this|that|it)\s+(?:to\s+me|aloud|out\s+loud|out)|me\s+(?:this|that)|(?:me\s+)?(?:the\s+selection|the\s+selected\s+text|what\s+i\s+(?:selected|marked|highlighted))(?:\s+(?:to\s+me|aloud|out\s+loud|out))?)$|^read\s+(?:the\s+|my\s+)?(?P<clip>clipboard|what\s+i\s+copied)(?:\s+(?:to\s+me|aloud|out\s+loud|out))?$|^lies\s+mir\s+(?:das|die\s+auswahl|den\s+text|die\s+markierung)\s+vor$|^lies\s+(?:die\s+auswahl|den\s+markierten\s+text)\s+vor$")
 });
-static READ_ON: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:read\s+on|continue\s+reading|keep\s+reading|go\s+on\s+reading|carry\s+on\s+reading|lies\s+weiter)$"));
+static READ_ON: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:read\s+on|continue\s+reading|keep\s+reading|go\s+on\s+reading|carry\s+on\s+reading|lies\s+weiter|read\s+(?:me\s+|out\s+)?(?:the\s+)?(?:rest|others|other\s+ones|remaining(?:\s+ones)?)(?:\s+of\s+(?:it|them|those|the\s+list))?(?:\s+to\s+me|\s+aloud|\s+out(?:\s+loud)?)?|lies\s+(?:mir\s+)?(?:den\s+rest|die\s+anderen)(?:\s+vor)?)$"));
 static READ_STOP: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:stop\s+reading|(?:thats|that\s+is)\s+enough\s+reading|hör\s+auf\s+(?:zu\s+lesen|vorzulesen))$"));
 
 /// "Read this to me", "read my clipboard", "read on", "stop reading".
@@ -39,6 +39,28 @@ pub fn read_command(s: &str) -> Option<Value> {
     }
     let c = READ_START.captures(s)?;
     Some(json!({"action": "start", "from": if c.name("clip").is_some() { "clipboard" } else { "selection" }}))
+}
+
+/// What his last answer showed as a list and did not say, and since when: "continue reading" goes on with it.
+static UNSAID: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+
+/// He answers with a card and a line.
+pub fn shown(display: &str, spoken: &str) {
+    let left = unsaid(display, spoken);
+    *lock(&UNSAID) = (!left.is_empty()).then(|| (left, Instant::now()));
+}
+
+fn unsaid(display: &str, spoken: &str) -> String {
+    static MARK: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:\d{1,2}[.)]?|[-*•])\s+"));
+    let letters = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let said = letters(spoken);
+    let left = display.lines().map(str::trim).filter_map(|line| {
+        let item = line[MARK.find(line)?.end()..].replace("**", "");
+        // (Columns stand two spaces apart; the last one holds the words.)
+        let words = item.rsplit("  ").next()?.trim().trim_end_matches('.');
+        (!said.contains(&letters(words))).then(|| format!("{words}."))
+    });
+    left.collect::<Vec<_>>().join(" ")
 }
 
 /// What is still to be read, part by part.
@@ -75,6 +97,18 @@ pub fn parts(text: &str) -> Vec<String> {
         out.push(part.trim().to_string());
     }
     out
+}
+
+#[cfg(test)]
+#[test]
+fn what_a_list_showed_and_he_did_not_say_is_still_to_be_read() {
+    let card = "01  28 Dec  Two dead in Musterstadt\n\n02  28 Dec  Exports hit a record.\n\n- **Jade**: names what you look at\n\nSource: DW · read at 06:23";
+    assert_eq!(unsaid(card, "Here's the news, Sir: Two dead in Musterstadt. Exports hit a record."), "Jade: names what you look at.");
+    assert_eq!(unsaid(card, "Two dead in Musterstadt."), "Exports hit a record. Jade: names what you look at.");
+    assert_eq!(unsaid("It is 21 °C in Musterstadt.", "21 degrees, Sir."), "");
+    for said in ["continue reading", "read the rest", "read me the others", "read the rest of the list", "lies den rest vor"] {
+        assert_eq!(read_command(said), Some(json!({"action": "continue"})), "{said}");
+    }
 }
 
 fn next_part() -> Option<(String, usize)> {
@@ -129,7 +163,11 @@ pub async fn read_aloud(ctx: &ToolContext, args: &Value) -> Result<String, Strin
             let left = std::mem::take(&mut *lock(&READING)).len();
             Ok(say("Reading stopped.", if left > 0 { "I'll stop there, Sir." } else { "I had finished, Sir." }))
         }
-        "continue" => match next_part() {
+        "continue" => match next_part().or_else(|| {
+            let (left, _) = lock(&UNSAID).take().filter(|(_, at)| at.elapsed().as_secs() < 300)?;
+            *lock(&READING) = parts(&left);
+            next_part()
+        }) {
             Some((part, left)) => Ok(read(part, left)),
             None => Err("There is nothing left to read, Sir.".to_string()),
         },

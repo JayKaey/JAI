@@ -3783,6 +3783,10 @@ fn said_as_an_order(order: &str, tool: &str, args: &Value) -> bool {
 /// Whether this call is more than the plain question `text` warrants ("are you in orb mode?"
 /// holds the words that switch it on).
 pub fn beyond_the_question(text: &str, tool: &str, args: &Value) -> bool {
+    // ("Do you want to play chess?": an invitation, and he comes along.)
+    static INVITES: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:do you (?:want to|wanna|feel like)|would you like to|(?:do )?you wanna|want to|wanna|hast du lust|willst du|möchtest du|wollen wir|sollen wir) (?:.* )?(?:play|playing|spielen|race|game|round)\b")
+    });
     // (The WiFi's password is asked for, and its code is the answer; so is the folder to "where are my clips?".)
     only_asks(text)
         && !crate::tools::only_looks(tool, args)
@@ -3796,6 +3800,7 @@ pub fn beyond_the_question(text: &str, tool: &str, args: &Value) -> bool {
         // (What Sir taught as a trigger is his order in whatever form he taught it, and an answer in an oral
         // exam is an answer: "is it photosynthesis?".)
         && !matches!(tool, "manage_voice_macro" | "run_forged_tool" | "run_custom_skill" | "answer_oral_exam")
+        && !INVITES.is_match(&normalize(text))
 }
 
 static CANCEL_THAT: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:cancel|abort|scrap) (?:that|it|this|that one)(?: again)?$|^(?:brich|breche) (?:das|es) (?:wieder )?ab$|^storniere? (?:das|es)$"));
@@ -7649,6 +7654,9 @@ mod tests {
             assert_eq!(crate::phrasings::route(asked).map(|(tool, _)| tool).as_deref(), Some(answer), "{asked}");
         }
         assert!(beyond_the_question("Is the stick ejected?", "eject_drive", &json!({"all": false})));
+        let chess = json!({"action": "start"});
+        assert!(!beyond_the_question("Do you want to play chess?", "chess", &chess) && !beyond_the_question("Hast du Lust, Schach zu spielen?", "chess", &chess));
+        assert!(beyond_the_question("Do you play music at night?", "control_music", &json!({"action": "play"})));
         // Seen live 2026-11-14: "hide the words beside the orb" hid the orb's panel. The
         // layout's words are asked before the fast path, and took "hide … orb" for theirs.
         for said in ["Hide the words beside the orb", "JAI, show the words next to the orb", "Make the corner orb smaller", "Hide the clock"] {

@@ -187,10 +187,13 @@ pub fn manner() -> String {
     format!("{}/{:?}", ACCENTS[ACCENT.load(Ordering::Relaxed) as usize].0[0], asked())
 }
 
-/// Direct English synthesis must leave custom accents and mixed-language lines to eSpeak.
-pub(crate) fn plain_english(text: &str) -> bool {
-    ACCENT.load(Ordering::Relaxed) == 0 && asked() == Lang::En && sentence_language(text) == Lang::En &&
-        language_runs(text).iter().all(|(language, _)| *language == Lang::En)
+/// What direct English synthesis reads: the line, a German name in it spelt as an English voice says it. None: a
+/// custom accent, another language or a German phrase, which are eSpeak's.
+/// (One "Berlin" gave a whole headline to the other voice, in the middle of the news: Sir, 2026-12-29.)
+pub(crate) fn plain_english(text: &str) -> Option<String> {
+    (ACCENT.load(Ordering::Relaxed) == 0 && asked() == Lang::En && sentence_language(text) == Lang::En &&
+        language_runs(text).iter().all(|(language, run)| *language == Lang::En || run.split_whitespace().count() < 4))
+    .then(|| english_spelling(text))
 }
 
 /// The language a request asks an answer in ("say good morning in French", "was heißt danke auf

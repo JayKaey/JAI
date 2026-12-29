@@ -159,6 +159,11 @@ fn words(text: &str) -> Option<String> {
     Some(line.replace(',', " ").split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase())
 }
 
+/// A clause as the English model reads it; None: another voice must say it.
+fn own_words(text: &str) -> Option<String> {
+    crate::phonemizer::plain_english(text).map(|line| nano::script(&line)).filter(|line| nano::parts(line).is_some())
+}
+
 pub(crate) struct Voice {
     direct: nano::Engine,
     colour: colour::Converter,
@@ -219,15 +224,12 @@ impl Voice {
         Ok(Self { direct, colour, profile, lines, stamp })
     }
 
-    /// The English model has its own rhythm and speaker. For mixed languages,
+    /// The English model has its own rhythm and speaker. For whole phrases in another language,
     /// pronunciation overrides, unusual rates or inconclusive output, keep eSpeak's diction.
     pub(crate) fn speak(&mut self, text: &str, speed: f32, mood: Mood, cancelled: &dyn Fn() -> bool) -> Result<Option<Vec<f32>>> {
         let pitch = 2f32.powf(mood.pitch_st / 12.);
         let factor = speed / pitch;
-        if !TEMPO_RANGE.contains(&factor) || !crate::phonemizer::plain_english(text) {
-            return Ok(None);
-        }
-        let line = nano::script(text);
+        let Some(line) = own_words(text).filter(|_| TEMPO_RANGE.contains(&factor)) else { return Ok(None) };
         let Some(parts) = nano::parts(&line) else { return Ok(None) };
         let raw = self.direct.speak(&self.profile.prompt, &parts, cancelled)?;
         let shifted = if mood.pitch_st.abs() > 0.01 { crate::jai_voice_dsp::hermite_resample(&raw, pitch as f64) } else { raw };
@@ -305,6 +307,52 @@ mod tests {
         profile.mix = PrivateMix::Natural;
         let json = serde_json::to_string(&profile).unwrap();
         assert_eq!(serde_json::from_str::<Profile>(&json).unwrap().mix, PrivateMix::Natural);
+    }
+
+    #[test]
+    fn a_german_name_or_an_accent_keeps_his_own_voice() {
+        let own = |text: &str| own_words(&crate::tts::normalize_for_speech(text));
+        for text in [
+            "Germany news: Police probe homophobic attack at Berlin bar.", "Here's what DW reports from Germany, Sir: Germany: 2 dead, several missing after apartment building collapses.",
+            "Herr Müller moved the lesson to room 204.", "Now playing Déjà Vu by Beyoncé (live).", "It's 21 °C & sunny, 40 % humidity.", "Bremen 2, Freiburg 1.", "The B2 exam, an MP3 and a 4K film.",
+        ] {
+            assert!(own(text).is_some(), "{text}: {:?}", crate::tts::normalize_for_speech(text));
+        }
+        assert_eq!(own("Police probe attack at Berlin bar.").as_deref(), Some("Police probe attack at Berlin bar."));
+        for text in ["Die Bahn kommt heute nicht pünktlich an.", "Добрый вечер, Sir."] {
+            assert_eq!(own(text), None, "{text}");
+        }
+    }
+
+    /// Which clauses of the texts in `JAI_LINES` (one a line) another voice would say, and why. With `JAI_VOICE_DIR`
+    /// (his folder `private_voice`) they are made too.
+    #[test]
+    #[ignore]
+    fn every_clause_in_one_voice() {
+        let Ok(path) = std::env::var("JAI_LINES") else { return };
+        let mut voice = std::env::var("JAI_VOICE_DIR").ok().map(|dir| Voice::open(Path::new(&dir), 6).unwrap());
+        let (mut all, mut other, mut before) = (0, 0, 0);
+        for line in fs::read_to_string(path).unwrap().lines() {
+            let mut splitter = crate::tts::ClauseSplitter::for_text();
+            let mut clauses = splitter.push(line);
+            clauses.extend(splitter.flush());
+            for clause in clauses {
+                let speech = crate::tts::normalize_for_speech(&clause);
+                all += 1;
+                before += usize::from(crate::phonemizer::language_runs(&speech).len() > 1 || !speech.is_ascii());
+                let why = match (own_words(&speech), &mut voice) {
+                    (None, _) => "another voice".to_string(),
+                    (Some(line), Some(voice)) => match voice.direct.speak(&voice.profile.prompt, &nano::parts(&line).unwrap(), &|| false) {
+                        Ok(_) => continue,
+                        Err(e) => e.to_string(),
+                    },
+                    _ => continue,
+                };
+                other += 1;
+                println!("{why}: {speech}");
+            }
+        }
+        println!("{other} of {all} clauses in another voice ({before} hold a German word or an accent)");
     }
 
     #[test]

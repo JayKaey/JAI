@@ -237,7 +237,11 @@ fn asked_politely(text: &str) -> Option<String> {
     // ("Can you sleep?", "can you read?" ask about him.)
     const ALONE: [&str; 12] = ["stop", "pause", "resume", "continue", "skip", "mute", "unmute", "repeat", "listen", "shuffle", "hurry", "leave"];
     let said = text.trim().trim_end_matches(['?', '.', '!', ' ']);
-    let is_order = |order: &str| crate::brain::fast_as_said(order).is_some() || crate::later::route(order).is_some() || crate::ear::is_order(order) || crate::later::its_time_plain(order).is_some();
+    // (And what the model puts into words: "translate this line", "explain this song".)
+    let is_order = |order: &str| {
+        crate::brain::fast_as_said(order).is_some() || crate::later::route(order).is_some() || crate::ear::is_order(order) || crate::later::its_time_plain(order).is_some()
+            || crate::song_words::asked(order).is_some() || crate::translate::parse(order).is_some()
+    };
     if let Some(order) = as_a_german_order(TAILS[1].find(said).map_or(said, |tail| &said[..tail.start()])) {
         let order = normalize_user_input_typos(&order);
         return is_order(&order).then_some(order);
@@ -248,7 +252,7 @@ fn asked_politely(text: &str) -> Option<String> {
     let verb = order.split([' ', ',']).next().unwrap_or("").to_lowercase();
     // ("Tell me a riddle real quick", "add milk to the list already": no words of his at their end.)
     let small = order.to_lowercase();
-    let tails = if small.starts_with("tell me ") || verb == "add" && small.contains(" to ") { 2 } else if OWN_WORDS.contains(&verb.as_str()) { 1 } else if TITLES.contains(&verb.as_str()) || crate::system_power::power_request(said).is_some() { 0 } else { 2 };
+    let tails = if small.starts_with("tell me ") || verb == "add" && small.contains(" to ") || verb == "play" && small.contains(" clip") { 2 } else if OWN_WORDS.contains(&verb.as_str()) { 1 } else if TITLES.contains(&verb.as_str()) || crate::system_power::power_request(said).is_some() { 0 } else { 2 };
     // ("Fifteen minutes from now", "bis jetzt" are times.)
     let time = |before: &str| before.rsplit(' ').next().is_some_and(|word| ["from", "until", "till", "by", "for", "since", "up", "ab", "bis", "von"].contains(&word.to_lowercase().as_str()));
     let tail = TAILS[tails].find(order).filter(|tail| !time(&order[..tail.start()])).or_else(|| TAILS[1].find(order));
@@ -502,7 +506,7 @@ mod tests {
         assert_eq!(asked_politely("Kannst du meine Notizen aufmachen?").as_deref(), Some("Öffne meine Notizen"));
         for (said, order) in [
             ("And now turn the volume down slowly", "Turn the volume down slowly"), ("Okay Jay, and then mute Discord", "Mute Discord"), ("Dude, skip this song", "Skip this song"), ("Skip this song, bro", "Skip this song"),
-            ("Tell me a riddle real quick", "Tell me a riddle"), ("Add milk to the shopping list already", "Add milk to the shopping list"), ("Hey man, open Firefox, thanks", "Open Firefox"), ("Good evening, open Firefox", "Open Firefox"), // ("Good morning, …" brings the briefing with it.)
+            ("Tell me a riddle real quick", "Tell me a riddle"), ("Translate this page into German, please", "Translate this page into German"), ("I want you to translate this line", "Translate this line"), ("Play my best clip right now", "Play my best clip"), ("Add milk to the shopping list already", "Add milk to the shopping list"), ("Hey man, open Firefox, thanks", "Open Firefox"), ("Good evening, open Firefox", "Open Firefox"), // ("Good morning, …" brings the briefing with it.)
         ] {
             assert_eq!(asked_politely(said).as_deref(), Some(order), "{said}");
         }

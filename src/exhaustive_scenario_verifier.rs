@@ -2265,6 +2265,11 @@ mod tests {
                 _ if put_off.is_some() => put_off.unwrap_or_default(),
                 (Some(plan), _) => format!("PLAN {}", plan.calls.iter().map(|call| format!("{} {}", call.tool, call.args)).collect::<Vec<_>>().join(" ; ")),
                 (None, Some((tool, args))) => format!("{tool} {args}"),
+                (None, None) if crate::compound_planner::around_the_words(line, &ctx).is_some() => {
+                    let (before, words, after) = crate::compound_planner::around_the_words(line, &ctx).unwrap_or_default();
+                    let tools = |calls: &[crate::compound_planner::Call]| calls.iter().map(|call| call.tool).collect::<Vec<_>>().join(" ; ");
+                    format!("PLAN {} [{words}: by the model] {}", tools(&before), tools(&after))
+                }
                 (None, None) => match crate::intents::parse(&crate::typos::normalize_user_input_typos(line)) {
                     Some(crate::intents::Intent::Stop) => "(stop)".to_string(),
                     Some(crate::intents::Intent::Time) => "(the time)".to_string(),
@@ -2291,7 +2296,33 @@ mod tests {
             let found = crate::phrasings::route(line).filter(|(tool, _)| one && !tool.starts_with('('));
             let undone = if found.as_ref().is_some_and(|(tool, args)| crate::intents::beyond_the_question(line, tool, args)) { "   LEFT UNDONE, a question" } else { "" };
             let really = found.map(|(tool, args)| format!("{tool} {args}")).filter(|really| *really != went);
-            println!("{:<4}{:<4}{as_said:<52} {went}{}{undone}", meant[0], meant[1], really.map(|r| format!("   REALLY {r}")).unwrap_or_default());
+            // (Said another way it may be an order after all, unless it only asks.)
+            let reworded = match crate::brain::another_way(line).filter(|_| went.contains("THE LANGUAGE MODEL")) {
+                Some((wording, crate::brain::Fast::Intent(crate::intents::Intent::Tool { name, args }))) => {
+                    format!("   AS '{wording}' {name} {args}{}", if crate::intents::beyond_the_question(line, name, &args) { " LEFT UNDONE, a question" } else { "" })
+                }
+                _ => String::new(),
+            };
+            // (And what a moment after an order is taken for that order put right: `JAI_LAST`.)
+            let last = std::env::var("JAI_LAST").unwrap_or_else(|_| "open Spotify".into());
+            crate::corrections::began(&last);
+            if let Some(crate::brain::Fast::Intent(crate::intents::Intent::Tool { name, args })) = crate::brain::fast_as_said(&last) {
+                crate::corrections::note(name, &args, true);
+            }
+            let after = crate::corrections::taken_up(line).map_or(String::new(), |meant| format!("   AFTER AN ORDER {meant:?}")) + &crate::amends::claims(line).iter().map(|claim| format!("   AFTER {claim}")).collect::<String>();
+            // (What takes a sentence before the brain hears it: `Jai::dispatch`.)
+            let gate = if crate::stop_activity::told_to_wait(line) {
+                "   BEFORE he waits".to_string()
+            } else if crate::room_camera::is_stop(line) {
+                "   BEFORE he stops watching".to_string()
+            } else {
+                match crate::app::Jai::admit(line) {
+                    crate::app::Admission::Privacy(cmd) => format!("   BEFORE {cmd:?}"),
+                    crate::app::Admission::Compound { privacy, rest } => format!("   BEFORE {privacy:?}, then \"{rest}\""),
+                    crate::app::Admission::Turn => crate::intents::instant_stop(line).map(|scope| format!("   BEFORE stop {scope:?}")).unwrap_or_default(),
+                }
+            };
+            println!("{:<4}{:<4}{as_said:<52} {went}{}{undone}{reworded}{after}{gate}", meant[0], meant[1], really.map(|r| format!("   REALLY {r}")).unwrap_or_default());
         }
     }
 

@@ -2468,7 +2468,7 @@ fn in_full(s: &str) -> Option<String> {
 fn in_plain_words(s: &str) -> Vec<String> {
     const FRONT: &[(&str, &str)] = &[
         ("let me see ", "show me "), ("display ", "show me "), ("tell me the ", "what is the "), ("tell me my ", "what is my "), ("get rid of ", "delete "), ("begin ", "start "), ("end ", "stop "),
-        ("do you want to play ", "lets play "), ("would you like to play ", "lets play "), ("want to play ", "lets play "), ("wanna play ", "lets play "), ("disable ", "turn off "), ("enable ", "turn on "), ("reduce ", "lower "), ("launch ", "open "), ("quit ", "close "),
+        ("do you want to play ", "lets play "), ("do you wanna play ", "lets play "), ("would you like to play ", "lets play "), ("want to play ", "lets play "), ("wanna play ", "lets play "), ("disable ", "turn off "), ("enable ", "turn on "), ("reduce ", "lower "), ("launch ", "open "), ("quit ", "close "),
     ];
     const WITHIN: &[(&str, &str)] = &[
         (" have i got ", " do i have "), (" directory ", " folder "), (" latest ", " last "), (" this track ", " this song "), (" that track ", " that song "), (" the track ", " the song "), (" this evening ", " tonight "),

@@ -380,6 +380,16 @@ stacks is 1000?", "how many chests do I need for 5000 blocks?", "what's the best
 a potion of strength?". While Minecraft runs you can leave its name out. Nothing is downloaded, the running game is
 not touched, and the book is forgotten ten minutes after the last question.
 
+"What mods do I have?", "which Minecraft version am I playing?", "what does the mod Jade do?": he reads the `mods`
+folder of the profile you played last, each mod's own words about itself out of its archive (`mc_mods.rs`). "Are my
+mods up to date?" asks Modrinth with the files' checksums, as its own app does, and "update my mods" brings the newer
+ones in; a finished version is only ever replaced by a finished one. "Install the mod JEI in Minecraft" finds it for
+your version and loader, together with what it needs; "is there a mod for a minimap?" tells the best known ones and
+offers the first you haven't got. Before anything goes in or out he names it, its maker and its size
+and asks; a file goes in only when its checksum is the one Modrinth published. "Turn off the mod Jade" renames its file,
+as the launchers do. What was replaced or taken out is kept for the last three times, and "undo that" or "put my old
+mods back" brings it back. A running game loads the change at its next start.
+
 The microphone wakes the listener as each block of sound arrives. He still checks every
 32 ms frame for speech. He loads the three stages of his voice one at a time. What he says
 more than once is kept in `models/jai_phrases.cache` as finished sound (up to 64 MB, the
@@ -852,7 +862,8 @@ something waits for one; the protocol window's I HEAR line shows the last two he
 "Give me an overview of the most important news from Germany" (or "what's happening in France?",
 "die wichtigsten Nachrichten aus Deutschland", "what's the news?" for your own country, by the
 country code of the WhatsApp settings) opens a card with that country's headlines, word for word,
-and reads the first three. In English: DW for Germany, the BBC for the UK, NPR for the US, the
+and reads them out ("continue reading" or "read the rest" goes on with any list he showed and did
+not say to its end). In English: DW for Germany, the BBC for the UK, NPR for the US, the
 Guardian's country page for the others; in German: the tagesschau's front page for Germany (its
 own news first) and ORF for Austria, English headlines elsewhere. Nothing older than three days is
 told; a country without a newsroom goes to the web search.

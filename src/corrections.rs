@@ -62,6 +62,10 @@ pub enum Meant {
 pub fn taken_up(text: &str) -> Option<Meant> {
     let kept = slot().take().filter(|(_, at)| at.elapsed() < STILL);
     let (last, since) = kept.map_or_else(Default::default, |(last, at)| (last, at.elapsed()));
+    // ("Pause the music if it's not Queen": a whole order with its condition.)
+    if crate::toggles::choice(text).is_some() || crate::conditions::command(text).is_some() {
+        return None;
+    }
     let mut meant = meant(&last, text)?;
     if let Meant::Order(_, Some(("undo_last_action", args))) | Meant::Ask(_, Some(("undo_last_action", args))) = &mut meant {
         // (Nothing older than that order is taken back.)
@@ -572,6 +576,11 @@ mod tests {
 
     #[test]
     fn what_has_nothing_to_do_with_it_stays_as_it_is() {
+        // (2026-12-29: "Open Discord if it's not open" was "Open Discord if it's", and what followed "not" was the wrong one.)
+        for said in ["Open Discord if it's not open", "Tell Max I'm not coming", "Tell Max that the game is not working", "Schreib Max, dass ich nicht komme", "The song is not loud enough"] {
+            assert_eq!(meant(&after("Open Chrome"), said), None, "{said}");
+        }
+        assert_eq!(crate::kit::say("", "Five stacks, Sir."), "Five stacks, Sir.\nSpoken: Five stacks, Sir.");
         for (order, said) in [
             ("Open Chrome", "no"), ("Open Chrome", "no, thanks"), ("Open Chrome", "No, I don't think so"), ("Open Chrome", "Never mind"), ("Open Chrome", "Actually, never mind"), ("Open Chrome", "Wait, what?"),
             ("Open Chrome", "no, you idiot"), ("Open Chrome", "Firefox"), ("Open Chrome", "No, open Firefox"), ("Open Chrome", "and open Discord"), ("Open Chrome", "What time is it?"), ("Open Chrome", "no, that's fine"),

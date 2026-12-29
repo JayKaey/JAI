@@ -179,7 +179,30 @@ pub(super) fn script(text: &str) -> String {
             number(&m[0])
         }
     });
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ").replace(" ,", ",");
+    // (A figure in a name, a sign or an accent that is left: one "é" gave a whole sentence to the other voice.)
+    static GLUED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new("[0-9]+").unwrap());
+    let text = GLUED.replace_all(&text, |m: &regex::Captures| format!(" {} ", number(&m[0])));
+    let mut plain = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => plain.push_str(" and "),
+            '%' => plain.push_str(" percent"),
+            '+' => plain.push_str(" plus "),
+            '(' | ')' | '[' | ']' | '|' | '•' | '·' | '→' => plain.push_str(", "),
+            _ if c.is_alphabetic() => {
+                let small = c.to_lowercase().next().unwrap_or(c);
+                let at = "áàâãåāäéèêëēěíìîïīıóòôõøōöúùûūůüýÿñńçčćšśžźżłřđğ".chars().position(|a| a == small);
+                let letter = at.and_then(|at| "aaaaaaaeeeeeeiiiiiiooooooouuuuuuyynncccsszzzlrdg".chars().nth(at)).unwrap_or(small);
+                plain.push(if at.is_none() { c } else if c.is_uppercase() { letter.to_ascii_uppercase() } else { letter });
+            }
+            _ if " .!?,:;-'\"".contains(c) => plain.push(c),
+            _ => plain.push(' '),
+        }
+    }
+    let mut line = plain.split_whitespace().collect::<Vec<_>>().join(" ").replace(" ,", ",").trim_start_matches([',', ' ']).to_string();
+    for end in [',', '.', '!', '?', ':', ';'] {
+        line = line.replace(&format!(",{end}"), &end.to_string());
+    }
     // On these short replies a vocative pause can swallow the last word or blur a consonant.
     match line.to_ascii_lowercase().as_str() {
         "yes, sir?" => "Yes Sir?".into(),
@@ -189,6 +212,22 @@ pub(super) fn script(text: &str) -> String {
         s if s.ends_with(", and") || s.ends_with(", but") => format!("{line},"),
         _ => line,
     }
+}
+
+/// Where a line is cut in two: at a natural pause near the middle rather than at the word limit.
+fn middle(line: &str) -> Option<usize> {
+    line.match_indices(' ').map(|(i, _)| i)
+        .filter(|&i| i.min(line.len() - i) >= line.len() / 3)
+        .max_by_key(|&i| {
+            let pause = line[..i].ends_with(['.', '?', '!', ',', ':', ';']);
+            let conjunction = line[i..].starts_with(" and ") || line[i..].starts_with(" but ");
+            (pause, conjunction, std::cmp::Reverse(i.abs_diff(line.len() / 2)))
+        })
+}
+
+/// A continuation needs a pause instead of a full stop.
+fn goes_on(part: &str) -> String {
+    if part.ends_with(char::is_alphabetic) { format!("{part},") } else { part.into() }
 }
 
 /// Plan the entire clause before synthesis. A long reply can take several
@@ -210,14 +249,7 @@ pub(super) fn parts(text: &str) -> Option<Vec<&str>> {
         if parts.len() + pending.len() >= 3 {
             return None;
         }
-        // Prefer a natural pause near the middle to cutting at the word limit.
-        let cut = line.match_indices(' ').map(|(i, _)| i)
-            .filter(|&i| i.min(line.len() - i) >= line.len() / 3)
-            .max_by_key(|&i| {
-                let pause = line[..i].ends_with(['.', '?', '!', ',', ':', ';']);
-                let conjunction = line[i..].starts_with(" and ") || line[i..].starts_with(" but ");
-                (pause, conjunction, std::cmp::Reverse(i.abs_diff(line.len() / 2)))
-            })?;
+        let cut = middle(line)?;
         pending.push(&line[cut + 1..]);
         pending.push(&line[..cut]);
     }
@@ -332,9 +364,19 @@ impl Engine {
         Err("speech did not finish".into())
     }
 
+    /// One breath. What does not come out whole is said in two, before the other voice has to say it.
+    fn breath(&mut self, text: &str, cancelled: &dyn Fn() -> bool) -> Result<Vec<i64>> {
+        let whole = self.emit(text, cancelled);
+        let Some(at) = middle(text).filter(|_| whole.is_err() && !cancelled() && text.split(' ').count() > 3) else { return whole };
+        let mut tokens = self.emit(&goes_on(&text[..at]), cancelled)?;
+        tokens.push(SILENCE);
+        tokens.extend(self.emit(&text[at + 1..], cancelled)?);
+        Ok(tokens)
+    }
+
     pub(super) fn speak(&mut self, p: &Prompt, parts: &[&str], cancelled: &dyn Fn() -> bool) -> Result<Vec<f32>> {
         // Generate each breath with a fresh attention cache, then decode them together
-        // against the same prompt. A continuation needs a pause instead of a full stop.
+        // against the same prompt.
         let mut all = p.tokens.clone();
         for (i, &part) in parts.iter().enumerate() {
             if cancelled() {
@@ -343,14 +385,8 @@ impl Engine {
             if i > 0 {
                 all.extend([SILENCE; 2]);
             }
-            let continuation;
-            let text = if i + 1 < parts.len() && part.ends_with(char::is_alphabetic) {
-                continuation = format!("{part},");
-                &continuation
-            } else {
-                part
-            };
-            all.extend(self.emit(text, cancelled)?);
+            let text = if i + 1 < parts.len() { goes_on(part) } else { part.into() };
+            all.extend(self.breath(&text, cancelled)?);
         }
         if cancelled() {
             return Err("interrupted".into());

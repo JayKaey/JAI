@@ -16,7 +16,7 @@ pub const TOOL: &str = "country_news";
 const FRESH_HOURS: i64 = 72;
 /// Headlines on the card, and said aloud.
 const SHOWN: usize = 8;
-const SAID: usize = 3;
+
 
 #[derive(Clone, Copy)]
 enum Feed {
@@ -167,7 +167,7 @@ pub fn command(s: &str) -> Option<Value> {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Story {
     title: String,
     /// tagesschau's line over the title ("Krieg gegen die Ukraine").
@@ -247,7 +247,7 @@ fn report(country: &Country, source: &Source, german: bool, stories: &[Story], n
         })
         .collect();
     card.push(format!("Source: {outlet} · read at {}", now.format("%H:%M")));
-    let said: Vec<String> = stories.iter().take(SAID).map(|s| if s.title.ends_with(['.', '!', '?']) { s.title.clone() } else { format!("{}.", s.title) }).collect();
+    let said: Vec<String> = stories.iter().map(|s| if s.title.ends_with(['.', '!', '?']) { s.title.clone() } else { format!("{}.", s.title) }).collect();
     let said = said.join(" ");
     let spoken = match (german, stories.is_empty()) {
         (true, true) => format!("{} hat nichts aus den letzten drei Tagen, Sir.", outlet.trim_start_matches("the ")),
@@ -277,7 +277,8 @@ async fn fetch(source: &Source) -> Result<Vec<Story>, String> {
     }
 }
 
-/// Fetches the country's headlines, opens them on a card and says the first three.
+/// Fetches the country's headlines, opens them on a card and says them, every one: after the first three it
+/// sounded as if he had stopped midway (Sir, 2026-12-29).
 pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     let country = match args["country"].as_str() {
         Some(name) => by_name(name).ok_or_else(|| format!("I have no newsroom for {name}, Sir."))?,
@@ -415,6 +416,10 @@ mod tests {
         assert!(card.starts_with(&format!("01  {}  Berlin: Bundestag beschließt Haushalt", clock("2026-11-21T12:19:36+01:00"))), "{card}");
         assert_eq!(spoken, "Die Schlagzeilen aus Deutschland, laut tagesschau, Sir: Bundestag beschließt Haushalt. Wird die Bahn pünktlicher? Erdbeben in Musterland.");
         assert!(tagesschau("not json").is_err());
+
+        let five: Vec<Story> = stories.iter().chain(&stories[..2]).cloned().collect();
+        let (_, _, spoken) = report(&COUNTRIES[0], &TAGESSCHAU, true, &five, now);
+        assert_eq!(spoken.matches("Bundestag beschließt Haushalt").count(), 2, "every headline of the card is said");
 
         // Asked in German about a country with only an English newsroom; nothing fresh.
         let (_, _, spoken) = report(by_name("France").unwrap(), &guardian("world/france"), true, &stories[..1], now);

@@ -257,6 +257,7 @@ mod pdf_kit;
 mod kit_games;
 mod mc_craft;
 mod mc_items;
+mod mc_mods;
 mod mc_sums;
 mod kit_insight;
 mod kit_notes;

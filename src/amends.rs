@@ -132,6 +132,14 @@ pub fn goes_on(text: &str, widgets: &[DynamicWidgetSpec], reminders: &[Reminder]
     amended(&set, unit, text, widgets, reminders)
 }
 
+/// What a sentence would change right after an alarm, an appointment or an order put off (the route probe).
+#[cfg(test)]
+pub(crate) fn claims(text: &str) -> Vec<String> {
+    let late = Local::now().date_naive().and_hms_opt(23, 50, 0).expect("a time");
+    let all = [Set::Alarm(late, false), Set::Entry("1".into(), "Dentist".into()), Set::Order];
+    all.iter().filter_map(|set| Some(format!("{} {:?}", format!("{set:?}").split('(').next()?, amended(set, Some(60), text, &[], &[])?))).collect()
+}
+
 fn amended(set: &Set, unit: Option<i64>, text: &str, widgets: &[DynamicWidgetSpec], reminders: &[Reminder]) -> Option<Intent> {
     static BEFORE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:and|please|und|bitte)[,\s]+)*(?P<remind>remind\s+me\s+.+?\s+before)(?:\s+(?:it|that))?$"));
     let said = text.trim().trim_end_matches(['.', '!', '?']);
@@ -245,8 +253,16 @@ pub(crate) fn righted(said: &str) -> (String, bool, Option<String>) {
         said.truncate(tail);
         rights |= instead;
     }
+    // ("Open Discord if it's not open", "tell Max I'm not coming": that tells how things are and puts nothing right.)
+    static IS: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"(?i)(?:^|\s)(?:\S+['’](?:s|m|re|ve|ll|d)|its|im|youre|theyre|were|is|are|am|was|be|been|do|does|did|has|have|had|can|could|will|would|should|may|might|must|shall|why|if|or|whether|better|",
+            r"ist|bin|bist|sind|seid|war|waren|hat|habe|haben|hast|kann|kannst|will|willst|soll|sollte|muss|darf|wird|werde|wenn|falls|ob|oder|warum|es|ich|du|er|sie|wir)$"
+        ))
+    });
     let not = NOT.iter().find_map(|not| not.captures(&said)).map(|c| (c["right"].trim().to_string(), c["wrong"].trim().to_string()));
     match not {
+        Some((right, _)) if IS.is_match(&right) => (said, false, None),
         Some((right, wrong)) => (right, true, Some(wrong)),
         None => (said, rights, None),
     }

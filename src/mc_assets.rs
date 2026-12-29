@@ -693,7 +693,7 @@ pub fn load_pack(dir: &Path, skins: &[(&str, &Skin)]) -> Result<Pack, String> {
 // ---------------------------------------------------------------------------------- tests ----
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn scratch(tag: &str) -> PathBuf {
@@ -712,7 +712,7 @@ mod tests {
     }
 
     /// A zip file's bytes: (name, stored or deflated, content) for each entry.
-    fn make_zip(items: &[(&str, bool, &[u8])]) -> Vec<u8> {
+    pub(crate) fn make_zip(items: &[(&str, bool, &[u8])]) -> Vec<u8> {
         let (mut out, mut dir) = (Vec::new(), Vec::new());
         for (name, deflate, data) in items {
             let packed = if *deflate { miniz_oxide::deflate::compress_to_vec(data, 6) } else { data.to_vec() };

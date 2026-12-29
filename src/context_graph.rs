@@ -684,10 +684,14 @@ static SEND_LIST: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLo
     crate::pattern::Regex::new(concat!(
         r"(?i)^(?:jai[,\s]+)?(?:(?:please|can you|could you|bitte)\s+)?(?:send|text|whats\s?app|schicke?|sende)\s+",
         r"(?:(?P<list>(?:the|my|our|die|meine|unsere)\s+(?:[\w-]+\s+){0,2}?[\p{L}-]*list(?:e)?)\s+(?:to|an)\s+(?P<who>[^,]{2,40}?)|(?P<who2>\S+(?:\s\S+)?)\s+(?P<list2>(?:the|my|our|die|meine|unsere)\s+(?:[\w-]+\s+){0,2}?[\p{L}-]*list(?:e)?))",
-        r"(?:\s+(?:on|via|over|per|über)\s+whats\s?app)?[.!?]?$"
+        r"(?:\s+(?:on|via|over|per|über)\s+whats\s?app)?(?:,?\s+(?:please|for\s+me|(?:right\s+)?now|bitte|jetzt))*[.!?]?$"
     ))
     .expect("valid send-list regex")
 });
+/// Whether this sends a list of his, and nothing else.
+pub(crate) fn sends_a_list(text: &str) -> bool {
+    SEND_LIST.is_match(text.trim())
+}
 static REPLY_THAT: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
     crate::pattern::Regex::new(r"(?i)^(?:jai[,\s]+)?(?:please\s+)?(?:reply|respond|answer|write back|text back)\s+(?:to\s+)?(?:him|her|them|the sender)(?:\s+on\s+whats\s?app)?\s*(?:that|saying|with|:)\s+(.+?)[.!]?$")
         .expect("valid reply regex")

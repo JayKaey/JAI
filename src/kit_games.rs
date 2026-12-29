@@ -388,6 +388,9 @@ pub fn command(s: &str) -> Option<Value> {
     if let Some(asked) = crate::mc_craft::command(s, crate::vram_guard::game_now().is_some_and(|(name, _)| name.eq_ignore_ascii_case("Minecraft"))) {
         return Some(asked);
     }
+    if let Some(asked) = crate::mc_mods::command(s) {
+        return Some(asked);
+    }
     if let Some(c) = PLAYTIME.captures(s) {
         let week = c.name("week").or(c.name("week2")).or(c.name("week3")).is_some();
         return Some(json!({"action": "playtime", "span": if week { "week" } else if c.name("most").is_some() { "this year" } else { "today" }}));
@@ -490,6 +493,7 @@ pub async fn run(args: &Value) -> Result<String, String> {
             Ok(say(format!("{} games: {}", names.len(), names.join(", ")), format!("You have {} games installed, Sir; they're on the board.", names.len())))
         }
         "craft" => crate::mc_craft::run(args.clone()).await,
+        "mods" => crate::mc_mods::run(args).await,
         "playtime" if args["span"] == "session" => Ok(session_answer(crate::vram_guard::game_now())),
         "playtime" | "last_played" if !game.is_empty() => {
             let since = lock(&SESSION).clone().filter(|(title, _)| title == game).map(|(_, since)| since);

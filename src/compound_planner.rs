@@ -518,7 +518,7 @@ pub fn before_the_power(text: &str, ctx: &ReflexContext) -> Option<(Vec<Call>, S
 
 /// "Play rain sounds and write mom that I'll be home late": the orders to carry out first, and the one that
 /// asks before it acts. None when there are two of those, or an order beside it is none he knows. (What is
-/// sent ends the sentence: "tell Max to open Discord and play Minecraft" is all Max's.)
+/// sent ends the sentence: "tell Max to open Discord and play Minecraft" is all Max's. A list of his ends itself.)
 pub fn before_the_question(text: &str, ctx: &ReflexContext) -> Option<(Vec<Call>, Call)> {
     let text = crate::typos::normalize_user_input_typos(text.trim());
     let mut parts = clauses(&text);
@@ -534,7 +534,33 @@ pub fn before_the_question(text: &str, ctx: &ReflexContext) -> Option<(Vec<Call>
     let last = at + 1 == parts.len();
     let (clause, _) = parts.remove(at);
     let plan = resolved(parts, ctx).filter(|plan| plan.privacy.is_none())?;
-    (last || !tool.contains("send") && !plan.calls.iter().any(|call| call.tool.contains("calendar"))).then_some((plan.calls, Call { clause, tool, args, stage: 0 }))
+    let ends = !tool.contains("send") || crate::context_graph::sends_a_list(&clause);
+    (last || ends && !plan.calls.iter().any(|call| call.tool.contains("calendar"))).then_some((plan.calls, Call { clause, tool, args, stage: 0 }))
+}
+
+/// "Open Discord and summarise this page": the orders said before and after the one thing he has to look at and
+/// put into words. None when there is no such thing or more than one, or an order beside it is none he knows, and
+/// for a question that needs both its parts ("what shall I wear on Saturday, if it rains?") or that he can work out.
+pub fn around_the_words(text: &str, ctx: &ReflexContext) -> Option<(Vec<Call>, String, Vec<Call>)> {
+    let text = crate::typos::normalize_user_input_typos(text.trim());
+    let parts = clauses(&text);
+    // (How a part begins that says nothing without the one before it.)
+    static HANGS: std::sync::LazyLock<crate::pattern::Regex> =
+        std::sync::LazyLock::new(|| crate::pattern::re(r"(?i)^(?:if|when|while|unless|because|since|although|though|so that|wenn|falls|weil|während|obwohl|damit|sodass|ob)\b"));
+    if !(2..=MAX_CLAUSES).contains(&parts.len()) || crate::later::clause(&text).is_some_and(|found| found.leads) {
+        return None;
+    }
+    if parts.iter().any(|(clause, _)| HANGS.is_match(clause)) || matches!(intents::parse(&text), Some(Intent::Answer(_))) {
+        return None;
+    }
+    let told = |clause: &str| resolve(clause, ctx).is_none() && (intents::upfront_tool(clause).is_some() || crate::location_engine::upfront(clause).is_some());
+    let mut telling = parts.iter().enumerate().filter(|(_, (clause, _))| told(clause));
+    let (at, (words, _)) = telling.next().filter(|_| telling.next().is_none())?;
+    let orders = |parts: &[(String, bool)]| match parts {
+        [] => Some(Vec::new()),
+        parts => resolved(parts.to_vec(), ctx).filter(|plan| plan.privacy.is_none()).map(|plan| plan.calls),
+    };
+    Some((orders(&parts[..at])?, words.clone(), orders(&parts[at + 1..])?))
 }
 
 /// The orders beside the one for the PC's power ("pause the music" of "pause the music and shut
@@ -715,6 +741,15 @@ mod tests {
         let asks = |said: &str| before_the_question(said, &ctx).map(|(calls, last)| (calls.iter().map(|call| call.tool).collect::<Vec<_>>(), last.tool));
         assert_eq!(asks("Open Discord, then write mom that I'll be home late"), Some((vec!["open_application"], "send_whatsapp_message")));
         assert_eq!(asks("Push my dentist appointment back by an hour, then open Discord"), Some((vec!["open_application"], "modify_or_delete_calendar_event")));
+        assert_eq!(asks("Text Max the shopping list and open Discord"), Some((vec!["open_application"], "send_whatsapp_message")));
+        assert_eq!(tools("Mute me in the game and open Discord"), Some(vec!["call_mute", "open_application"]));
+        // What he looks at first and puts into words, with the orders around it.
+        let around = |said: &str| around_the_words(said, &ctx).map(|(before, words, after)| (before.iter().map(|call| call.tool).collect::<Vec<_>>(), words, after.iter().map(|call| call.tool).collect::<Vec<_>>()));
+        assert_eq!(around("Summarise this page and open Discord"), Some((vec![], "Summarise this page".to_string(), vec!["open_application"])));
+        assert_eq!(around("Open Discord, then read the text on my screen"), Some((vec!["open_application"], "read the text on my screen".to_string(), vec![])));
+        for one in ["Summarise this page", "Read the text on my screen and tell me if it's right", "Open Discord and play music", "Was soll ich am Samstag in Berlin anziehen, wenn es regnet?", "What should I wear on Saturday in Berlin, if it rains?", "I get up at half past six and need 40 minutes. When do I leave?"] {
+            assert_eq!(around(one), None, "{one}");
+        }
         for one in ["Tell Max to open Discord and play Minecraft", "Open Discord and play music", "Write mom that I'll be home late"] {
             assert_eq!(asks(one), None, "{one}");
         }

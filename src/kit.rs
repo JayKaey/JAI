@@ -364,6 +364,7 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || matches!(name, "evening_recap" | "internet_doctor" | "show_changes" | "hearing_log" | "next_lesson" | "spell_word" | "equation" | "what_to_wear" | crate::news::TOOL)
             || (matches!(name, "put_away" | "birthdays") && matches!(action, "where" | "when" | "coming"))
             || (name == "games" && matches!(action, "playtime" | "last_played" | "craft" | "news" | "free" | "vram" | "download" | "routines" | "unplayed" | "wishlist" | "linux"))
+            || (name == "games" && action == "mods" && crate::mc_mods::only_looks(args))
             || (name == "grades" && action == "need")
             || (name == "notification_history" && matches!(action, "read" | "last"))
             || (name == "school_day" && crate::kit_school::school_only_looks(args))
@@ -446,8 +447,10 @@ pub fn acts_for_whoever_speaks(name: &str) -> bool {
 }
 
 /// A tool's answer: what stands in the chat, and the one line he says.
+/// (Without a text of its own the chat shows what is said.)
 pub fn say(display: impl AsRef<str>, spoken: impl AsRef<str>) -> String {
-    crate::features::spoken(display, spoken)
+    let (display, spoken) = (display.as_ref(), spoken.as_ref());
+    crate::features::spoken(if display.is_empty() { spoken } else { display }, spoken)
 }
 
 // ------------------------------------------------------------------------- the store ----

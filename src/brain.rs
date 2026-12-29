@@ -648,6 +648,7 @@ impl TurnState<'_> {
     /// its natural summary aloud.
     fn say_display(&mut self, display: &str, spoken: &str) {
         self.flush();
+        crate::kit_voice::shown(display, spoken);
         if self.voice.speaks() && !spoken.trim().is_empty() {
             self.tts.speak(spoken, self.req.generation);
         }
@@ -1715,7 +1716,7 @@ impl Brain {
         }
 
         let model_used;
-        let interrupted;
+        let mut interrupted;
         if let Some(mode) = modality::parse_command(&text).filter(|_| sir) {
             model_used = "instant".to_string();
             interrupted = self.modality_command(mode, &text, &mut st).await;
@@ -1731,6 +1732,17 @@ impl Brain {
                 None => stopped,
             };
         } else {
+            // ("Summarise this page and open Discord": the orders beside it, each at its turn, and the rest is
+            // what he looks at and puts into words.)
+            let said = |calls: &[crate::compound_planner::Call]| calls.iter().map(|call| call.clause.as_str()).collect::<Vec<_>>().join(" and ");
+            let (before, text, after) = Some(())
+                .filter(|_| routed.is_none() && !story)
+                .and_then(|_| crate::compound_planner::around_the_words(&text, &ctx))
+                .unwrap_or_else(|| (Vec::new(), text.clone(), Vec::new()));
+            if !before.is_empty() {
+                let words = said(&before);
+                self.fast_path_compound(before, &words, &mut st).await;
+            }
             // An order he does not know (it begins like one, and no rule of his reads it): the
             // closest ones he does know are offered at once, on the board and beside the
             // emblem (`did_you_mean`). The language model's turn is not held up by it; if the
@@ -1909,6 +1921,10 @@ impl Brain {
             // it is no longer wanted. (A guess he asked about first has done nothing yet.)
             if offered && st.acted {
                 crate::did_you_mean::dismiss();
+            }
+            if !after.is_empty() && !interrupted {
+                let words = said(&after);
+                interrupted = self.fast_path_compound(after, &words, &mut st).await;
             }
         }
 
@@ -6348,6 +6364,11 @@ mod tests {
         assert_eq!(call("Throw it in all monitors."), Some(("configure_interface", json!({"background_all_monitors": true}))));
         assert_eq!(call("Jay, put it on every monitor."), Some(("configure_interface", json!({"background_all_monitors": true}))));
         assert!(another_way("Throw it in all monitors.").is_none(), "understood as it stands");
+        // An invitation is an order said as a question.
+        for said in ["Do you want to play chess?", "Want to play chess?", "Do you wanna play chess with me?"] {
+            let phrase = intents::normalize_phrase(said);
+            assert!(matches!(call(said), Some(("chess", _))), "{said}: {phrase:?}, {:?}, {:?}, {:?}, {:?}", crate::ways::candidates(&phrase, said), crate::plain_english::plainly(&phrase, said), crate::later::order(said).is_some(), crate::kit_notes::tied(said).is_some());
+        }
         crate::just_did::note("configure_interface", &json!({"background_all_monitors": true}));
         assert_eq!(call("Only on one monitor."), Some(("configure_interface", json!({"background_all_monitors": false}))));
         assert_eq!(call("Turn it off again."), Some(("configure_interface", json!({"desktop_background": false}))));

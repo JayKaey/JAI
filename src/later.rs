@@ -1517,6 +1517,8 @@ const NAMES: &[(&str, &[&str])] = &[
     ("manage_stark_protocol", &["protocol_name"]),
     ("manage_voice_macro", &["name"]),
     ("configure_interface", &["theme", "load_theme", "hud_palette", "accent_color"]),
+    // (Only a list of his that is sent: `swallowed`.)
+    ("send_whatsapp_message", &[]),
 ];
 
 /// Whether a name among `args` holds the clause's words ("music in one minute").
@@ -1528,6 +1530,11 @@ fn swallowed(tool: &str, args: &Value, clause: &[String]) -> bool {
     let clause = kept(clause);
     if clause.is_empty() {
         return false;
+    }
+    // ("Text Max the shopping list in ten minutes": a list's name holds no time, as a message may.)
+    if tool == "send_whatsapp_message" {
+        let words = args["message_text"].as_str().map(|what| kept(&crate::ear::words(what))).unwrap_or_default();
+        return words.strip_suffix(clause.as_slice()).is_some_and(|name| name.len() <= 4 && name.last().is_some_and(|last| last.ends_with("list") || last.ends_with("liste")));
     }
     let holds = |value: &str| {
         // (A package is written with dashes: "firefox-in-ten-minutes".)

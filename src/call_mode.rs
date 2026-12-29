@@ -307,6 +307,10 @@ pub fn command(s: &str) -> Option<Value> {
     let mute = matches!(group(&["verb", "way", "wie", "mute"])?, "mute" | "off" | "stumm" | "aus");
     let at = ["a", "b", "c", "d"].iter().find_map(|n| c.name(n));
     let place = at.map_or("", |m| m.as_str());
+    // ("Mute me in the game and open Discord": two orders.)
+    if [" and ", " und ", " then "].iter().any(|joint| place.contains(joint)) {
+        return None;
+    }
     let place = [" voice chat", " voice call", " call", " chat", " anruf"].iter().find_map(|tail| place.strip_suffix(tail)).unwrap_or(place);
     // ("In" says where. "For", "on" and "from" may lead to anything: "mute my mic for a sec", "… on
     // my headset", "… for the night". There only a call's program or the game is a place.)

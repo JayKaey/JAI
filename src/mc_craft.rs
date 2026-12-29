@@ -491,7 +491,7 @@ fn a(name: &str) -> String {
     crate::pim::capitalise(&format!("{article}{name}"))
 }
 
-fn version(client: &Zip) -> Option<String> {
+pub(crate) fn version(client: &Zip) -> Option<String> {
     let about: Value = serde_json::from_slice(&client.read_limited("version.json", 64 << 10)?).ok()?;
     about["id"].as_str().filter(|id| id.len() <= 40).map(String::from)
 }
@@ -510,7 +510,7 @@ fn german(jar: &Path) -> Option<Value> {
 }
 
 /// The folder of the profile played last, and the client it runs: its log names the version.
-fn played() -> Option<(PathBuf, PathBuf)> {
+pub(crate) fn played() -> Option<(PathBuf, PathBuf)> {
     let jars = jars();
     let logs = crate::minecraft_doctor::instance_roots_from("").into_iter().map(|root| root.join("logs/latest.log"));
     let Some((_, log)) = logs.filter_map(|log| Some((log.metadata().ok()?.modified().ok()?, log))).max() else {
