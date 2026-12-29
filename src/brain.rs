@@ -1271,7 +1271,11 @@ impl Brain {
                 crate::corrections::note(crate::corrections::TRANSLATED, &json!({ "words": words, "into": into }), true);
             }
             // "Translate good morning into Japanese": one bare request, nothing else in it.
-            let known = crate::translate::known(&words, into).map(str::to_string);
+            // (A single word comes out of a dictionary: the small model guessed the rare ones.)
+            let known = match crate::translate::known(&words, into) {
+                Some(known) => Some(known.to_string()),
+                None => crate::word_lookup::translated(&words, into, looks_german(&text)).await,
+            };
             let translation = match known {
                 Some(known) => Some(known),
                 None => one_shot(&self.inner.llm, &crate::translate::instruction(into), &words, 200).await,

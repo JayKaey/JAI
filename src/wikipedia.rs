@@ -76,8 +76,73 @@ pub struct Found {
     pub line: Option<String>,
 }
 
+/// A league's or a cup's year a question asks the winner of, and the title of that season's article: "2019–20
+/// Bundesliga". (The league's own article told of another year, and a small model named that one's champion, 2026-12-29.)
+fn season(question: &str, today: chrono::NaiveDate) -> Option<(String, String)> {
+    use chrono::Datelike;
+    static WON: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:who|which (?:team|club)) won\b|^(?:wer|welche mannschaft|welcher verein) (?:hat\b.*\bgewonnen|gewann)\b"));
+    static OTHER: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:wom[ae]n'?s?|frauen|handball|basketball|(?:ice |eis)?hockey|volleyball|cricket|rugby|u-?\d\d|club|e-?sports?)\b|\b2\. ?bundesliga"));
+    static SPAN: LazyLock<Regex> = LazyLock::new(|| re(r"\b((?:19|20)\d\d)(?: ?[/–-] ?(?:19|20)?\d\d)?\b"));
+    static NAMED: LazyLock<Vec<(Regex, &str, &str)>> = LazyLock::new(|| {
+        [
+            ("dfb.?pokal", "the DFB-Pokal", "DFB-Pokal"),
+            ("bundesliga", "the Bundesliga", "Bundesliga"),
+            ("premier league", "the Premier League", "Premier League"),
+            ("la liga", "La Liga", "La Liga"),
+            ("serie a", "Serie A", "Serie A"),
+            ("ligue 1", "Ligue 1", "Ligue 1"),
+            ("fa cup", "the FA Cup", "FA Cup"),
+            ("europa league", "the Europa League", "UEFA Europa League"),
+            ("european championship|euros?|europameisterschaft|em", "the European Championship", ""),
+        ]
+        .map(|(said, named, title)| (re(&format!(r"(?i)\b(?:{said})\b")), named, title))
+        .into()
+    });
+    if !WON.is_match(question) || OTHER.is_match(question) {
+        return None;
+    }
+    let (_, named, title) = NAMED.iter().find(|(said, ..)| said.is_match(question))?;
+    let low = question.to_lowercase();
+    let year: i32 = match SPAN.captures(question) {
+        // ("In 2020" is the season that ended then, "2020/21" the one that began.)
+        Some(c) => c[1].parse::<i32>().ok()? + i32::from(c[0].len() > 4),
+        None if low.contains("last season") || low.contains("letzte saison") => today.year() - i32::from(today.month() < 7),
+        None if low.contains("last year") || low.contains("letztes jahr") => today.year() - 1,
+        None if low.contains("this year") || low.contains("dieses jahr") => today.year(),
+        None => return None,
+    };
+    let title = match *title {
+        "" => format!("UEFA Euro {year}"),
+        title if year % 100 == 0 => format!("{}–{year} {title}", year - 1),
+        title => format!("{}–{:02} {title}", year - 1, year % 100),
+    };
+    Some((format!("{named} in {year}"), title))
+}
+
+/// The champion in the box of a season's article: "| champions = [[RB Leipzig]] (1st title)".
+fn champion(page: &str) -> Option<String> {
+    static BOX: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^\|\s*(?:champions?|winners?)\s*=\s*(\S.*)$"));
+    static LINK: LazyLock<Regex> = LazyLock::new(|| re(r"\[\[(?:[^\[\]|]*\|)?([^\[\]|]*)\]\]"));
+    let told = LINK.replace_all(&BOX.captures(page)?[1], "$1").into_owned();
+    let who = told.trim_start_matches("{{nowrap|").split(['<', '(', '{', '}', '|']).next()?.trim().to_string();
+    (who.chars().count() > 2).then_some(who)
+}
+
+/// Who won that season.
+async fn season_winner(question: &str) -> Option<Found> {
+    let (named, title) = season(question, chrono::Local::now().date_naive())?;
+    let asked = [("action", "query"), ("prop", "revisions"), ("rvprop", "content"), ("rvslots", "main"), ("rvsection", "0"), ("redirects", "1"), ("format", "json"), ("formatversion", "2"), ("titles", title.as_str())];
+    let url = reqwest::Url::parse_with_params("https://en.wikipedia.org/w/api.php", &asked).ok()?;
+    let found = crate::live_layers::get_json_within(url.as_str(), std::time::Duration::from_secs(4)).await.ok()?;
+    let who = champion(found["query"]["pages"][0]["revisions"][0]["slots"]["main"]["content"].as_str()?)?;
+    Some(Found { text: format!("{title}: won by {who}."), sure: true, line: Some(format!("{who} won {named}, Sir.")) })
+}
+
 /// What it says to a question.
 pub async fn answers(query: &str) -> Option<Found> {
+    if let Some(told) = season_winner(query.trim_end_matches(['?', '.', '!'])).await {
+        return Some(told);
+    }
     let query = &spelled_out(query);
     let (topic, names) = (topic(query)?, names(query));
     // (Where somebody was born and died stands behind the name in every German article.)
@@ -667,6 +732,29 @@ mod tests {
             let told = by_name.filter(|told| told.sure).or(all);
             println!("{n}\t{}\t{}\t{:?}\t{}\t{}", topic(&question).unwrap_or_default(), names(&question), told.as_ref().map(|told| (&told.text, told.sure)), u8::from(alone), told.as_ref().and_then(|told| told.line.as_deref()).unwrap_or("-"));
         }
+    }
+
+    #[test]
+    fn a_seasons_article_names_its_champion() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 29).unwrap();
+        for (said, title) in [
+            ("Who won the Bundesliga in 2020", "2019–20 Bundesliga"),
+            ("Who won the 2022 DFB Pokal", "2021–22 DFB-Pokal"),
+            ("Who won the Bundesliga in 2000", "1999–2000 Bundesliga"),
+            ("Who won the Premier League 2020/21", "2020–21 Premier League"),
+            ("Wer hat 2020 die Bundesliga gewonnen", "2019–20 Bundesliga"),
+            ("Who won the Bundesliga last season", "2025–26 Bundesliga"),
+            ("Who won the European championship in 2024", "UEFA Euro 2024"),
+        ] {
+            assert_eq!(season(said, today).map(|(_, title)| title).as_deref(), Some(title), "{said}");
+        }
+        for other in ["Who won the women's Bundesliga in 2020", "Who won the handball Bundesliga in 2020", "Who won the Bundesliga", "Who won the World Cup in 2014", "How many teams played in the Bundesliga in 2020"] {
+            assert_eq!(season(other, today), None, "{other}");
+        }
+        assert_eq!(champion("{{Infobox\n|season = 2020\n|champions                  = [[FC Bayern Munich|Bayern Munich]]<br>29th title\n}}").as_deref(), Some("Bayern Munich"));
+        assert_eq!(champion("| champions = [[RB Leipzig]] (1st title)\n").as_deref(), Some("RB Leipzig"));
+        assert_eq!(champion("| champions    = Spain\n").as_deref(), Some("Spain"));
+        assert_eq!(champion("| champions = \n| relegated = [[Musterstadt]]\n"), None, "not over yet");
     }
 
     /// `JAI_ASK="who won the last world cup|…"`: what it says to each, asked for real.

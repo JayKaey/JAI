@@ -167,6 +167,11 @@ fn unit_secs(unit: &str) -> i64 {
 
 /// The time a clause's words say, when they are a clause and nothing else.
 fn when_of(words: &str) -> Option<(When, Tongue)> {
+    when_at(words, Local::now().naive_local())
+}
+
+/// `when_of`, said at `now`.
+fn when_at(words: &str, now: chrono::NaiveDateTime) -> Option<(When, Tongue)> {
     let mut s = words.replace("a.m", "am").replace("p.m", "pm");
     // ("After ten minutes" is in ten minutes.)
     if let Some(span) = s.strip_prefix("after ").or_else(|| s.strip_prefix("nach ")) {
@@ -280,7 +285,6 @@ fn when_of(words: &str) -> Option<(When, Tongue)> {
         hour += 12;
     }
     if let Some(named) = named {
-        let now = Local::now().naive_local();
         // ("Montagabend" is Monday, "Sonnabend" is a day.)
         let named = ["morgen", "früh", "nachmittag", "mittag", "abend"].iter().filter(|_| !named.ends_with("sonnabend")).find_map(|part| named.strip_suffix(part)).unwrap_or(named).trim();
         let (hour, minute) = (hour.clamp(0, 23) as u32, minute as u32);
@@ -292,7 +296,7 @@ fn when_of(words: &str) -> Option<(When, Tongue)> {
     }
     // ("Tomorrow night at one" is the night after tomorrow's evening.)
     if days.contains(&"tomorrow night") && matches!(hour, 12..=16) && face {
-        let day = Local::now().date_naive() + Span::days(2);
+        let day = now.date() + Span::days(2);
         return Some((When::On { day, hour: hour as u32 - 12, minute: minute as u32 }, tongue));
     }
     let when = When::At { hour: hour.clamp(0, 23) as u32, minute: minute as u32, either, tomorrow };
@@ -654,7 +658,7 @@ pub fn until(words: &str, now: DateTime<Local>) -> Option<DateTime<Local>> {
     };
     // ("18:30" reaches the fast path's phrase as "18 30".)
     static SPACED: LazyLock<Regex> = LazyLock::new(|| re(r"\b(\d{1,2}) (\d{2})\b"));
-    let when = |words: &str| when_of(&SPACED.replace(words, "$1:$2"));
+    let when = |words: &str| when_at(&SPACED.replace(words, "$1:$2"), now.naive_local());
     when(&format!("{at} {rest}")).or_else(|| when(rest))?.0.due(now)
 }
 
@@ -1882,8 +1886,9 @@ fn until_clause(text: &str) -> Option<Clause> {
     static FROM: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:from|von|vom|ab)(?:\s+\S+){1,3}$"));
     let c = UNTIL.captures(text.trim()).filter(|c| !FROM.is_match(&c["order"]))?;
     let now = Local::now();
-    // ("Until tomorrow": till seven in the morning.)
-    let ends = until(&c["words"], now).or_else(|| day_ahead(&c["end"], 7, now))?;
+    // ("Until ten", said in the last minute before: the next ten. "Until tomorrow": till seven in the morning.)
+    let soon = now + Span::minutes(1);
+    let ends = until(&c["words"], now).filter(|end| *end > soon).or_else(|| until(&c["words"], soon)).or_else(|| day_ahead(&c["end"], 7, now))?;
     // (Rounded up: at 18:00, not at 17:59.)
     let secs = ((ends - now).num_milliseconds() + 999) / 1000;
     let rest = format!("{}{}", &c["order"], c.name("last").map_or("", |last| last.as_str()));
@@ -2791,8 +2796,10 @@ mod tests {
     /// This time of the named day that comes next.
     fn on(day: &str, hour: u32, minute: u32) -> When {
         let now = Local::now();
+        let dated = day.contains(|c: char| c.is_ascii_digit());
         let day = crate::pim::parse_day(day, now.date_naive()).expect("a day");
-        let over = day == now.date_naive() && NaiveTime::from_hms_opt(hour, minute, 0).expect("a time") <= now.time();
+        // (A date that is over stays over.)
+        let over = !dated && day == now.date_naive() && NaiveTime::from_hms_opt(hour, minute, 0).expect("a time") <= now.time();
         When::On { day: if over { day + Span::days(7) } else { day }, hour, minute }
     }
 

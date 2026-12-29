@@ -181,6 +181,8 @@ pub fn small(said: &str) -> Option<String> {
             line(r"(?:(?:great|perfect|nice|good|super|prima)\s+)?(?:(?:thanks|thank\s+you|danke)\s+)?(?:jai\s+)?(?:that(?:\s?s|\s+is|\s?ll\s+be|\s+will\s+be|\s+was|\s+would\s+be)\s+(?:all|it|everything)|nothing\s+else|das\s+(?:war\s?s|war\s+es|war\s+alles|ist\s+alles|wäre\s+alles|reicht))(?:\s+(?:for\s+(?:now|today|tonight)|für\s+heute|fürs\s+erste|danke|thanks|thank\s+you))*", &["Very good, Sir."]),
             line(r"(?:(?:very\s+)?(?:good|great|nice|excellent|fantastic|amazing)\s+(?:job|work|boy|one)|well\s+done|you(?:\s?re|\s+are)\s+(?:the\s+best|(?:so\s+|really\s+|very\s+)?(?:great|awesome|amazing|brilliant|smart|clever|good|funny|helpful|cool)|a\s+genius|a\s+legend)|i\s+(?:love|like)\s+you|(?:sehr\s+)?gut\s+gemacht|gute\s+arbeit|du\s+bist\s+(?:der\s+beste|(?:echt\s+|so\s+|sehr\s+)?(?:super|toll|klasse|genial|gut|cool|lustig|schlau))|ich\s+(?:liebe|mag)\s+dich)", &["Thank you, Sir.", "Most kind, Sir.", "I do my best, Sir."]),
             line(r"(?:(?:that(?:\s?s|\s+is|\s+was)\s+)?(?:very\s+|really\s+|so\s+|pretty\s+)?(?:funny|hilarious)|ha\s?ha(?:\s?ha)*|lol|das\s+(?:ist|war)\s+(?:sehr\s+|echt\s+|richtig\s+)?(?:lustig|witzig))", &["I do my best, Sir.", "I'm glad it pleased you, Sir."]),
+
+            line(r"(?:have\s+an?\s+(?:nice|good|great|lovely)\s+(?:day|evening|weekend|afternoon|one)|(?:ich\s+wünsche?\s+dir\s+)?(?:noch\s+)?(?:einen?\s+)?schöne[ns]\s+(?:abend|tag|wochenende|nachmittag|feierabend)(?:\s+noch)?)", &["Thank you, Sir. You too."]),
             line(r"(?:you(?:\s?re|\s+are)\s+(?:so\s+|really\s+)?(?:stupid|dumb|useless|an\s+idiot|annoying|bad)|you\s+suck|du\s+bist\s+(?:so\s+|echt\s+)?(?:dumm|doof|blöd|nutzlos|nervig))", &["My apologies, Sir."]),
             line(
                 r"(?:(?:greet|welcome|introduce\s+yourself\s+to|say\s+(?:hello|hi)\s+to)\s+(?:my\s+|the\s+|our\s+)?(?:guests?|visitors?|friends?|parents|family|class|everyone|everybody|viewers|audience)(?:\s+here)?|(?:begrüß|grüß)e?\s+(?:meine\s+|die\s+|unsere\s+)?(?:gäste|freunde|eltern|familie|klasse|alle)|stell(?:e)?\s+dich\s+(?:meinen|den)\s+(?:gästen|freunden|eltern)\s+vor)",
@@ -451,7 +453,7 @@ mod tests {
         for (text, line) in [
             ("Thank you, that's all.", "Very good, Sir."), ("Thanks, that will be all for now", "Very good, Sir."), ("Danke, das war's", "Very good, Sir."), ("My bad", "No harm done, Sir."),
             ("See you tomorrow!", "Until tomorrow, Sir."), ("Tschüss", "Until later, Sir."), ("Merry Christmas to you too", "Merry Christmas, Sir."), ("Merry Christmas, Jai!", "Merry Christmas, Sir."), ("See you", "Until later, Sir."),
-            ("Frohes neues Jahr", "A happy new year to you, Sir."), ("What's your name?", "I'm J.A.I., Sir, your assistant on this PC."), ("You're stupid", "My apologies, Sir."), ("I'm fine", "I'm glad to hear it, Sir."),
+            ("Frohes neues Jahr", "A happy new year to you, Sir."), ("What's your name?", "I'm J.A.I., Sir, your assistant on this PC."), ("You're stupid", "My apologies, Sir."), ("Schönen Abend noch", "Thank you, Sir. You too."), ("Have a nice day!", "Thank you, Sir. You too."), ("I'm fine", "I'm glad to hear it, Sir."),
         ] {
             assert_eq!(said(text), line, "{text}");
         }

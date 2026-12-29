@@ -26,6 +26,8 @@ struct Session {
     source: String,
     total: usize,
     current: String,
+    /// What is right for an answer, where a word is asked for.
+    right: Vec<String>,
     done: Vec<Graded>,
 }
 
@@ -108,8 +110,8 @@ impl ExamCoach {
                 (topic.clone(), String::new())
             }
         };
-        let question = self.ask(tools, &subject, &source, &[]).await?;
-        let session = Session { subject: subject.clone(), source, total, current: question.clone(), done: Vec::new() };
+        let (question, right) = self.ask(tools, &subject, &source, &[]).await?;
+        let session = Session { subject: subject.clone(), source, total, current: question.clone(), right, done: Vec::new() };
         self.card(tools, &session, false);
         *self.session.lock().unwrap_or_else(|e| e.into_inner()) = Some(session);
         info!("[EXAM] Oral exam on {subject} ({total} questions)");
@@ -120,12 +122,18 @@ impl ExamCoach {
     }
 
     /// The next question (never one already asked).
-    async fn ask(&self, tools: &ToolContext, subject: &str, source: &str, asked: &[String]) -> Result<String, String> {
+    async fn ask(&self, tools: &ToolContext, subject: &str, source: &str, asked: &[String]) -> Result<(String, Vec<String>), String> {
+        static VOCABULARY: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"(?i)\b(?:vocab\w*|vokabel\w*|wortschatz)\b"));
+        let words = VOCABULARY.is_match(subject);
+        if words && source.is_empty() {
+            let tongue = subject.split(' ').find_map(crate::translate::language).unwrap_or("English");
+            let (word, right) = word_to_ask(tools, subject, tongue, asked).await.ok_or("The language model is not available for the exam, Sir.")?;
+            return Ok((format!("What does \"{word}\" mean{}?", if tongue == "English" { " in German" } else { "" }), right));
+        }
         let material = if source.is_empty() { format!("Topic: {subject}") } else { format!("Topic: {subject}\nSource material:\n{source}") };
         let previous = if asked.is_empty() { String::new() } else { format!("\nAlready asked (ask something different):\n- {}", asked.join("\n- ")) };
-        static VOCABULARY: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"(?i)\b(?:vocab\w*|vokabel\w*|wortschatz)\b"));
-        let instruction = if VOCABULARY.is_match(subject) {
-            "You test someone's school vocabulary. Ask for the translation of exactly ONE common word, once into the other language, once back, for example: What is the French word for \"bread\"? or: What does \"maison\" mean? Take another word each time. Output only the question itself."
+        let instruction = if words {
+            "You test someone's vocabulary. Ask for the translation of exactly ONE word of the material. Output only the question itself."
         } else {
             "You are a strict but fair oral examiner for a German Gymnasium student. Ask exactly ONE clear exam question about the material that can be answered aloud in two or three sentences. Vary between facts, explanations and transfer questions. Reply with the question only, in English."
         };
@@ -134,7 +142,7 @@ impl ExamCoach {
         if q.is_empty() {
             Err("I could not come up with a question.".into())
         } else {
-            Ok(q)
+            Ok((q, Vec::new()))
         }
     }
 
@@ -148,13 +156,16 @@ impl ExamCoach {
             return Ok(self.finish(tools, &s));
         }
         let (score, feedback) = if is_skip(&answer) || answer.trim().is_empty() {
-            (0, "Skipped.".to_string())
+            (0, if s.right.is_empty() { "Skipped.".to_string() } else { format!("Skipped. It means {}.", s.right.iter().take(2).cloned().collect::<Vec<_>>().join(" or ")) })
+        } else if holds(&answer, &s.right) {
+            (10, "Right.".to_string())
         } else {
             let instruction = "You grade a spoken exam answer and speak to the person who gave it: say \"you\", never \"the student\". Be fair; spoken answers are short. Reply exactly in this format:\nSCORE: <0-10>\nFEEDBACK: <one or two sentences: what was right, what was missing, the correct key point>";
             let material = if s.source.is_empty() { String::new() } else { format!("\nSource material:\n{}", s.source.chars().take(6000).collect::<String>()) };
+            let right = if s.right.is_empty() { String::new() } else { format!("\nRight answers: {}", s.right.iter().take(6).cloned().collect::<Vec<_>>().join(", ")) };
             let reply = tools
                 .pim
-                .complete(instruction, &format!("Topic: {}\nQuestion: {}\nThe answer: {answer}{material}", s.subject, s.current), 160)
+                .complete(instruction, &format!("Topic: {}\nQuestion: {}{right}\nThe answer: {answer}{material}", s.subject, s.current), 160)
                 .await
                 .ok_or("The language model is not available to grade that, Sir.")?;
             let score = field(&reply, "SCORE").and_then(|v| parse_score(&v)).unwrap_or(5);
@@ -166,8 +177,9 @@ impl ExamCoach {
             return Ok(spoken(format!("{score}/10 — {feedback}\n\n{}", summary.split("\nSpoken: ").next().unwrap_or("")), format!("{score} out of 10. {feedback} {}", summary.rsplit("\nSpoken: ").next().unwrap_or(""))));
         }
         let asked: Vec<String> = s.done.iter().map(|g| g.question.clone()).collect();
-        let next = self.ask(tools, &s.subject, &s.source, &asked).await?;
+        let (next, right) = self.ask(tools, &s.subject, &s.source, &asked).await?;
         s.current = next.clone();
+        s.right = right;
         let n = s.done.len() + 1;
         self.card(tools, &s, false);
         *self.session.lock().unwrap_or_else(|e| e.into_inner()) = Some(s);
@@ -189,6 +201,52 @@ impl ExamCoach {
             format!("That's the end of the exam, Sir: {points} of {max} points, a grade {}. Worth revisiting: {weakest}", grade(fraction)),
         )
     }
+}
+
+/// A word to ask for, and all that is right for an answer. (The small model turned its own questions round, "the German
+/// word for 'brot'", and makes meanings up: it names a word, the dictionary says what it means.)
+async fn word_to_ask(tools: &ToolContext, subject: &str, tongue: &str, asked: &[String]) -> Option<(String, Vec<String>)> {
+    let (home, like) = match tongue {
+        "English" => ("German", "borrow = leihen"),
+        "French" => ("English", "recevoir = to receive"),
+        "Latin" => ("English", "domus = house"),
+        "Spanish" => ("English", "llevar = to carry"),
+        _ => ("English", "word = meaning"),
+    };
+    let instruction = format!("You write a school vocabulary list. Give one common {tongue} word that begins with the letter in question, and what it means in {home}, like this: {like}. Output only that one line.");
+    let mut own = None;
+    for _ in 0..4 {
+        const LETTERS: &[u8] = b"abcdefghilmnoprstv";
+        let mut pick = [0u8];
+        let _ = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut pick);
+        let letter = LETTERS[pick[0] as usize % LETTERS.len()] as char;
+        let reply = tools.pim.complete(&instruction, &format!("Topic: {subject}\nLetter: {letter}"), 40).await?;
+        let Some((word, meaning)) = pair(&reply).filter(|(word, _)| !asked.iter().any(|question| question.contains(&format!("\"{word}\"")))) else { continue };
+        let right = crate::word_lookup::means(&word, tongue).await;
+        if !right.is_empty() {
+            return Some((word, right));
+        }
+        own = Some((word, vec![meaning]));
+    }
+    own
+}
+
+/// "borrow = leihen", "l'élève = the student": the word without its article, and its meaning.
+fn pair(reply: &str) -> Option<(String, String)> {
+    let (word, meaning) = reply.lines().find_map(|line| line.split_once('='))?;
+    let word = word.trim_matches([' ', '"', '*', '-', '.']).rsplit([' ', '\'', '’']).next()?.to_lowercase();
+    let meaning = meaning.trim_matches([' ', '"', '*', '.']).to_string();
+    (word.chars().count() > 1 && !meaning.is_empty()).then_some((word, meaning))
+}
+
+/// Whether an answer holds one of the right ones: "it's to break, I think".
+fn holds(answer: &str, right: &[String]) -> bool {
+    let words = |text: &str| -> Vec<String> {
+        let small = |word: &&str| !word.is_empty() && !matches!(*word, "to" | "a" | "an" | "the" | "der" | "die" | "das" | "ein" | "eine" | "sich" | "zu");
+        text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(small).map(String::from).collect()
+    };
+    let said = words(answer);
+    right.iter().map(|one| words(one)).any(|one| !one.is_empty() && said.windows(one.len()).any(|some| some == one))
 }
 
 /// German school grade (1 = sehr gut … 6 = ungenügend) for a share of the points.
@@ -239,9 +297,15 @@ mod tests {
         assert_eq!(grade(0.55), "4 (ausreichend)");
         let coach = ExamCoach::default();
         assert!(route_answer(&coach, "photosynthesis makes sugar").is_none());
-        *coach.session.lock().unwrap_or_else(|e| e.into_inner()) = Some(Session { subject: "Biology".into(), source: String::new(), total: 3, current: "What is ATP?".into(), done: vec![] });
+        *coach.session.lock().unwrap_or_else(|e| e.into_inner()) = Some(Session { subject: "Biology".into(), source: String::new(), total: 3, current: "What is ATP?".into(), right: Vec::new(), done: vec![] });
         let r = route_answer(&coach, "stop the quiz").unwrap();
         assert_eq!((r.tool, r.args["stop"].as_bool()), ("answer_oral_exam", Some(true)));
         assert!(is_skip("I don't know"));
+        assert_eq!(pair("borrow = leihen\n"), Some(("borrow".into(), "leihen".into())));
+        assert_eq!(pair("l'élève = the student"), Some(("élève".into(), "the student".into())));
+        assert_eq!(pair("What is the German word for \"brot\"?"), None);
+        let right = ["to break".to_string(), "zerbrechen".to_string()];
+        assert!(holds("It's to break, I think", &right) && holds("Zerbrechen!", &right) && holds("break", &right));
+        assert!(!holds("to", &right) && !holds("breakfast", &right) && !holds("", &right) && !holds("anything", &[]));
     }
 }

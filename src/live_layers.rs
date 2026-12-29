@@ -54,7 +54,7 @@ impl Default for LiveLayerSettings {
 
 /// Nothing is fetched: the tests and the verifier's dry runs.
 pub fn offline() -> bool {
-    cfg!(test) || crate::live_self_tester::running() || crate::live_self_tester::dry()
+    (cfg!(test) && std::env::var_os("JAI_LIVE_WORDS").is_none()) || crate::live_self_tester::running() || crate::live_self_tester::dry()
 }
 
 // ------------------------------------------------------------------------------- HTTP ----

@@ -434,7 +434,7 @@ fn no_question_on_the_changes_page_is_left_undone() {
         .chain(shown)
         // (Asked so, the orb is told of and not switched: what the guard is for.)
         .filter(|text| text.ends_with('?') && text != "Are you in orb mode?")
-        .filter(|text| (crate::brain::another_way(text).is_some() || crate::brain::fast_as_said(text).is_some()) && crate::phrasings::route(text).is_none())
+        .filter(|text| (crate::brain::another_way(text).is_some() || crate::brain::fast_as_said(text).is_some()) && crate::phrasings::route(text).is_none() && crate::intents::live_info_query(text).is_none())
         .collect();
     assert!(undone.is_empty(), "{}", undone.join("\n"));
 }

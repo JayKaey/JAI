@@ -520,11 +520,23 @@ pub fn known(text: &str) -> Option<String> {
     if QUIET.is_match(text.trim()) {
         return Some(if crate::vram_guard::game_now().is_some() { "turn on do not disturb while I'm playing" } else { "whenever I start a game turn on do not disturb" }.to_string());
     }
+    // (Scores and dates of matches stand on Google's own page, right and up to date.)
+    if let Some(question) = crate::intents::match_asked(text) {
+        return Some(format!("google {question}"));
+    }
+    // (Looked up on the web, unless it is something of his own that he looks for.)
+    static SEARCH: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:suche?|google|googel[en]?|googl?e?) (?:(?:mal|bitte|kurz|eben|schnell) )*nach (.+)$"));
+    static OWN: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:meine[mnrs]?|datei(?:en)?|ordner|bild(?:er|ern)?|fotos?|screenshots?|dokument(?:en?)?|pdfs?|updates?|geräten?|nachrichten?|nähe|nächste[nrms]?)\b"));
+    if let Some(c) = SEARCH.captures(&s).filter(|c| !OWN.is_match(&c[1])) {
+        return Some(crate::german::as_said(&format!("google {}", &c[1]), text));
+    }
     in_other_words(&s).filter(|wording| *wording != s).map(|wording| crate::german::as_said(&wording, text))
 }
 
 fn in_other_words(s: &str) -> Option<String> {
     const GAME: &str = r"(?:the |my |this )?game";
+    // (What German strews in: "mach das mal eben kurz".)
+    const MAL: &str = r"(?:(?:mal|bitte|kurz|eben|schnell|jetzt|gleich|doch|einfach|noch|gerade|grad|denn|eigentlich|hier|da) )*";
     const POWER: &str = r"(?:shut down|turn off|switch off|power off|lock|restart) (?:my |the )?(?:pc|computer)";
     const TIME: &str = r"(in \S+ (?:seconds|minutes?|hours?)|at \S+(?: (?:am|pm|oclock))?)";
     const STROM: &str = r"(?:fahre?|schalte?|sperre?|starte) (?:den |meinen )?(?:pc|rechner|computer)(?: \S+)?";
@@ -581,6 +593,55 @@ fn in_other_words(s: &str) -> Option<String> {
             (r"^(?:show|list)(?: me)? (?:all )?(?:the |my )?minimi[sz]ed windows$|^(?:which|what) windows (?:are|did i) minimi[sz]ed?$".into(), "what windows are open"),
             (r"^(?:open|go back to|back to|show me|take me back to) the (?:last |previous )?(?:website|web page|webpage|page|site)(?: (?:that )?i (?:was|had been) (?:on|at|looking at)(?: before| earlier| last| just now)?)?$".into(), "go back a page"),
             (r"^what have you (?:learned|learnt) about me(?: so far| until now)?$".into(), "what do you know about me"),
+            (format!(r"^{MAL}(?:mache? |machen wir )?{MAL}(?:eine? |ne )?pause(?: machen)?$|^{MAL}halte? {MAL}an$"), "pause"),
+            (format!(r"^was (?:läuft|spielt|ist) (?:das )?{MAL}(?:für (?:(?:ein|n) )?)(?:lied|song|musik|track)$"), "what song is this"),
+            (format!(r"^wann muss ich morgen {MAL}(?:raus|hoch|aufstehen|aus dem bett)$"), "what alarms do I have tomorrow"),
+            (format!(r"^wann muss ich morgen {MAL}(?:los|zur schule|in (?:die|der) schule)(?: sein)?$"), "when does school start tomorrow"),
+            (r"^wann (?:schreiben wir|schreibe? ich) (?:(?:die|eine|den|einen|ne) )?(?:nächste )?(mathe|deutsch|englisch|bio|physik|chemie|geschichts?|latein|französisch|spanisch|erdkunde|informatik|religions?|musik|politik)$".into(), "wann schreiben wir die ${1}arbeit"),
+            (r"^wann habe? ich morgen (?:schluss|schulschluss|(?:die )?schule aus|aus|frei)$|^wann haben wir morgen (?:schluss|(?:die )?schule aus|aus|frei)$|^wann ist (?:die )?schule morgen (?:aus|vorbei|zu ende)$".into(), "when does school end tomorrow"),
+            (r"^wann (?:habe? ich|haben wir) (?:heute )?(?:schluss|schulschluss|(?:die )?schule aus|aus|frei)$".into(), "when does school end"),
+            (r"^wen (?:habe? ich|haben wir) in (.+)$".into(), "who do I have in $1"),
+            (r"^wo (?:habe? ich|haben wir) (?:jetzt|gleich|als nächstes|nachher) (?:unterricht|schule|stunde)$".into(), "where is my next lesson"),
+            (r"^was (?:habe? ich|haben wir) in (.+) auf$".into(), "what homework do we have in $1"),
+            (format!(r"^lasse? (?:(?:den|meinen) )?(?:pc|rechner|computer) {MAL}(?:an|wach|laufen)$"), "keep my pc awake"),
+            (format!(r"^(?:nimm|speichere?|sichere?) {MAL}die letzten (\S+) (sekunden|minuten) (?:auf|ab)$"), "speichere die letzten $1 $2"),
+            (r"^(?:hören (?:die|sie|alle|meine freunde) mich|hören mich (?:die|alle|meine freunde)|können (?:die|sie|alle|meine freunde) mich hören|hört man mich|hört mich (?:jemand|einer|wer|man))(?: (?:im|in dem) (?:call|anruf|discord))?$".into(), "am I muted in Discord"),
+            (r"^(?:(?:ach|nee|nein|ne|ja|ok|okay|na) )*(?:passt schon|egal|ist (?:doch )?egal|lass (?:gut sein|stecken|es)|vergiss es|macht nichts|nicht so wichtig)$|^(?:(?:ach|nee|nein|ne|ok|na) )*lass(?: mal)?$".into(), "never mind"),
+            (r"^(?:(?:ah|oh|nah|no|ok|okay|yeah|well) )*(?:its fine|its okay|it doesnt matter|doesnt matter|no worries|(?:its )?not (?:that )?important|dont bother)$".into(), "never mind"),
+            (r"^is my (mouse|keyboard|headset|headphones|controller) (?:still |really )?(?:on|connected|charged|turned on|switched on|paired|empty|dead|off)$".into(), "how much battery does my $1 have"),
+            (r"^ist meine? (maus|tastatur|headset|kopfhörer|controller) (?:noch |überhaupt )?(?:an|aus|verbunden|geladen|aufgeladen|leer|eingeschaltet)$".into(), "wie viel akku hat mein $1 noch"),
+            (format!(r"^frage? mich {MAL}(?:(?:meine|die|ein paar) )?(?:vokabeln|vokabel) ab$|^(?:(?:meine|die) )?vokabeln? abfragen$|^(?:quiz|test) my (?:vocabulary|vocab)$"), "quiz me on vocabulary"),
+            (format!(r"^frage? mich {MAL}(?:(?:meine|die|ein paar) )?englische?(?: |-)?vokabeln ab$"), "quiz me on English vocabulary"),
+            (format!(r"^frage? mich {MAL}(?:(?:meine|die|ein paar) )?französische?(?: |-)?vokabeln ab$"), "quiz me on French vocabulary"),
+            (format!(r"^frage? mich {MAL}(?:(?:meine|die|ein paar) )?latein(?:ische)?(?: |-)?vokabeln ab$"), "quiz me on Latin vocabulary"),
+            (format!(r"^frage? mich {MAL}(?:(?:meine|die|ein paar) )?spanische?(?: |-)?vokabeln ab$"), "quiz me on Spanish vocabulary"),
+            (format!(r"^mache? (?:das|es) {MAL}(?:nochmal|noch mal|noch einmal|wieder)$|^wiederhole? (?:das|es)$"), "do that again"),
+            (format!(r"^(?:mache?|schließe?) {MAL}(?:den |die |das |all(?:e|es) |all (?:den|die|das) )?(?:(?:ganzen?|gesamten?) )?(?:kram|zeug|mist|programme|ganzen programme) {MAL}(?:zu|weg)$|^(?:close|shut) (?:down )?(?:the whole lot|all of (?:it|this|that|them)|the whole thing)$"), "close everything"),
+            (r"^wie komme? ich (?:am (?:besten|schnellsten) )?(?:nach hause|heim)$".into(), "directions to home"),
+            (r"^wie komme? ich (?:am (?:besten|schnellsten) )?(?:zum|zur|nach) (\S+)$".into(), "directions to $1"),
+            (r"^how (?:do|can|would) (?:i|we) (?:best )?get to ((?:the )?(?:(?:nearest|closest|next) )?(?:(?:train|bus|railway|central|main|petrol|gas|police|subway) station|airport|hospital|city centre|city center|old town|swimming pool|supermarket|library|cinema|town hall|bus stop)(?: (?:in|of) \S+)?)$".into(), "directions to $1"),
+            (r"^wie ?(?:viel|lange) habe? ich (heute|gestern|diese woche|letzte woche) (?:gezockt|gespielt|gedaddelt)$".into(), "wie lange habe ich $1 gespielt"),
+            (format!(r"^(?:(?:zeige?|sage?) mir )?{MAL}was heute {MAL}(?:so |alles )?(?:ansteht|anliegt|los ist|auf dem plan steht)$"), "what's on my calendar today"),
+            (format!(r"^(?:(?:zeige?|sage?) mir )?{MAL}was morgen {MAL}(?:so |alles )?(?:ansteht|anliegt|los ist|auf dem plan steht)$"), "what's on my calendar tomorrow"),
+            (r"^habe? ich (?:irgend)?(?:et)?was verpasst$".into(), "what did I miss"),
+            (format!(r"^was (?:frisst|braucht|verbraucht|nutzt|belegt) {MAL}(?:so viel|am meisten|den ganzen|meinen ganzen|meinen) (?:ram|arbeitsspeicher|speicher)$"), "what is using so much memory"),
+            (format!(r"^was (?:frisst|braucht|verbraucht|nutzt|belegt) {MAL}(?:so viel|am meisten|die ganze|meine ganze) (?:cpu|prozessor|leistung|rechenleistung)$"), "what is using so much cpu"),
+            (r"^(?:mache? )?alles (?:wieder )?rückgängig(?: machen)?$".into(), "undo everything"),
+            (format!(r"^packe? {MAL}(?:das|dieses|den) (?:lied|song) {MAL}in (?:meine|die) playlist$"), "add this song to my playlist"),
+            (format!(r"^packe? {MAL}(?:das|dieses|den) (?:lied|song) {MAL}in (?:meine|die) (.+?)[ -]playlist$"), "add this song to my $1 playlist"),
+            (r"^merke? dir (?:mal |bitte )?(?:dass )?(\S+) am (.+) geburtstag hat$".into(), "$1 hat am $2 geburtstag"),
+            (format!(r"^mache? {MAL}(?:den|meinen) timer {MAL}(?:weg|aus|zu)$"), "cancel the timer"),
+            (format!(r"^(?:mache?|packe?|tu|gib) {MAL}(\S+ (?:minuten?|sekunden?|stunden?)) (?:mehr |extra |noch )?(?:drauf|dazu|obendrauf|länger)$"), "verlängere den timer um $1"),
+            (format!(r"^schicke? (?:mir )?(?:das|es) {MAL}(?:an|auf|aufs) (?:(?:mein|das) )?handy$"), "send this to my phone"),
+            (format!(r"^schicke? mir {MAL}(?:den|diesen) link(?: (?:an|auf|aufs) (?:(?:mein|das) )?handy)?$|^send me (?:the|this) link$"), "send this page to my phone"),
+            (r"^schicke? (\S+) (?:den|diesen) link$".into(), "text $1 the link to this page"),
+            (r"^(?:send|give) (him|her|them|\S{3,}) (?:the|this) link$".into(), "text $1 the link to this page"),
+            (format!(r"^mache? {MAL}alle fenster {MAL}(?:klein|weg|runter)$"), "minimize all windows"),
+            (format!(r"^mache? {MAL}(?:das|dieses) fenster {MAL}(?:weg|klein|runter)$"), "minimize this window"),
+            (format!(r"^mache? dich {MAL}(?:unsichtbar|weg)$|^verstecke? dich$|^make yourself invisible$"), "hide yourself"),
+            (format!(r"^höre? {MAL}weg$"), "don't listen for a moment"),
+            (r"^(?:(?:its|thats|this is) )?(?:(?:much|way|far|still|really|a bit|a little|a little bit) )?too bright$".into(), "make the screen darker"),
+            (r"^(?:(?:its|thats|this is) )?(?:(?:much|way|far|still|really|a bit|a little|a little bit) )?too dark$".into(), "make the screen brighter"),
             (r"^(?:check|look up|find out|tell me) when (?:my|the) next (test|exam|lesson|class) is$".into(), "when is my next $1"),
             (r"^(?:im |i am |ich bin )(?:so |really |getting )*(?:tired|sick|bored) of this (?:song|track|music)$|^ich kann (?:das|dieses) lied nicht mehr hören$".into(), "next song"),
             (r"^(?:(?:ugh|oh no|no|argh) )?not this (?:song|one) again$".into(), "next song"),
@@ -938,6 +999,7 @@ mod tests {
     /// (Such a wording made the program fall over: "open the browser on the left monitor and Discord on the right one".)
     #[test]
     fn a_wording_is_not_put_in_other_words_again_and_again() {
+        let mut wrong: Vec<String> = Vec::new();
         for said in ["Open the browser on the left monitor and Discord on the right one", "Get rid of this window", "Pause hand control for an hour", "No games after ten", "Find my English essay", "The internet is not working"] {
             let wording = known(said).unwrap_or_default();
             assert!(!wording.is_empty() && known(&wording).is_none(), "{said}: {wording}, {:?}", known(&wording));
@@ -967,12 +1029,28 @@ mod tests {
             ("Get Discord out of the way", "minimize discord"), ("Move yourself out of the way", "move the orb out of the way"), ("What did I have open yesterday?", "what did i do yesterday"), ("Give me something to laugh about", "tell me a joke"),
             ("Is my phone charged?", "what's my phone's battery"), ("Check when my next test is", "when is my next test"), ("Did anyone come into my room today?", "did anyone come into my room"), ("Read me the article", "read this page to me"), ("Help me study for my history test", "make a study plan for my history test"),
             ("No notifications while I'm playing", "whenever i start a game turn on do not disturb"),
+            ("Kannst du mal kurz Pause machen?", "pause"), ("Halt mal kurz an", "pause"), ("Was läuft da gerade für ein Lied?", "what song is this"), ("Wann muss ich morgen raus?", "what alarms do i have tomorrow"),
+            ("Wann schreiben wir Mathe?", "wann schreiben wir die mathearbeit"), ("Wann hab ich Schluss?", "when does school end"), ("Wann haben wir morgen Schluss?", "when does school end tomorrow"),
+            ("Wen hab ich in Mathe?", "who do i have in mathe"), ("Was haben wir in Deutsch auf?", "what homework do we have in deutsch"), ("Lass den PC an", "keep my pc awake"),
+            ("Nimm die letzten dreißig Sekunden auf", "speichere die letzten dreißig sekunden"), ("Hören die mich?", "am i muted in discord"), ("Passt schon", "never mind"), ("Nee, lass mal", "never mind"), ("Ach egal", "never mind"),
+            ("Is my headset on?", "how much battery does my headset have"), ("Ist mein Headset an?", "wie viel akku hat mein headset noch"), ("Frag mich Vokabeln ab", "quiz me on vocabulary"), ("Frag mich mal englische Vokabeln ab", "quiz me on english vocabulary"),
+            ("Mach das nochmal", "do that again"), ("Mach den ganzen Kram zu", "close everything"), ("Close the whole lot", "close everything"), ("Wie komm ich zum Bahnhof?", "directions to bahnhof"),
+            ("How do I get to the train station?", "directions to the train station"), ("Wie viel hab ich heute gezockt?", "wie lange habe ich heute gespielt"), ("Zeig mir, was heute ansteht", "what's on my calendar today"), ("Sag mir mal, was morgen so ansteht", "what's on my calendar tomorrow"),
+            ("Was frisst so viel Arbeitsspeicher?", "what is using so much memory"), ("Pack das Lied in meine Playlist", "add this song to my playlist"), ("Merk dir, dass Max am 5. Mai Geburtstag hat", "max hat am 5. mai geburtstag"),
+            ("Mach den Timer weg", "cancel the timer"), ("Mach mal fünf Minuten mehr drauf", "verlängere den timer um fünf minuten"), ("Schick das an mein Handy", "send this to my phone"), ("Schick Max den Link", "text max the link to this page"),
+            ("Send Max the link", "text max the link to this page"), ("Mach alle Fenster klein", "minimize all windows"), ("Mach das Fenster weg", "minimize this window"), ("Such mal nach guten Horrorspielen", "google guten horrorspielen"), ("Wie komme ich nach Hause?", "directions to home"),
+            ("Mach dich unsichtbar", "hide yourself"), ("Hör mal kurz weg", "don't listen for a moment"), ("Much too bright", "make the screen darker"),
             ("Add this to my metal playlist", "add this song to my metal playlist"), ("Am I still in the picture?", "can you see me"), ("Is anybody behind me?", "is someone behind me"),
         ] {
-            assert_eq!(known(said).map(|found| found.to_lowercase()).as_deref(), Some(wording), "{said}");
-            let again = crate::intents::normalize_phrase(wording);
-            assert!(known(wording).is_none_or(|more| crate::intents::normalize_phrase(&more) == again), "{wording} is read again");
+            let (found, again) = (known(said).map(|found| found.to_lowercase()), crate::intents::normalize_phrase(wording));
+            if found.as_deref() != Some(wording) {
+                wrong.push(format!("{said}: {found:?}, not {wording}"));
+            }
+            if known(wording).is_some_and(|more| crate::intents::normalize_phrase(&more) != again) {
+                wrong.push(format!("{wording} is read again"));
+            }
         }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
         for said in ["Set a timer for five minutes", "Set a timer for ten minutes thirty seconds", "Shut everything", "What the hell", "Play it at 30 percent"] {
             assert_eq!(known(said), None, "{said}");
         }

@@ -6846,6 +6846,44 @@ pub fn only_tells(text: &str) -> bool {
     REFUSES.is_match(&words) || makes_up(text) || !text.trim_end().ends_with('?') && TELLS.is_match(&words) && !WANTS.is_match(&words) && !only_asks(text)
 }
 
+/// A well-known competition's table, its next games and the last ones: not what it is, nor who won it in some year
+/// (`wikipedia::season` knows that).
+fn competition_asked(s: &str) -> bool {
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:bundesliga|(?:champions|europa|conference|premier|nations) league|la liga|serie a|ligue 1|dfb ?-?pokal|world cup|weltmeisterschaft|european championship|europameisterschaft|super bowl|nba|nfl|nhl|formula (?:1|one)|formel (?:1|eins)|motogp|grand prix|wimbledon)\b"));
+    static ASKED: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:tell me|do you know|show me|sag mir|weißt du|zeige? mir) )?(?:who|which|what|whats|when|whens|where|how|is|are|did|wer|welche[rs]?|was|wann|wo|wie|the|die|der) (?:.* )?(?:winning|leads|leading|is first|on top|top scorers?|scores?|standings|table|results?|fixtures|next|games?|match(?:es)?|races?|starts?|begins?|führt|erster|tabelle|torschützen(?:könig|liste)|ergebnisse?|spielplan|nächstes?|nächsten?|rennen|beginnt|los)(?: |$)|^(?:who|wer) .*\b(?:yesterday|today|tonight|last night|on \w+day|gestern|heute|am \w+tag|am wochenende)\b"));
+    NAMED.is_match(s) && ASKED.is_match(NAMED.replace_all(s, "it").as_ref())
+}
+
+/// A question about a match, as it is looked up: "when does Bayern play next". Never the language model's to answer,
+/// which made up scores and dates out of whatever a search found (2026-12-29).
+pub fn match_asked(text: &str) -> Option<String> {
+    static SPORT: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+        const NEXT: &str = r"(?: next| again| against| today| tomorrow| tonight| this week(?:end)?| on \w+day)+";
+        const PAST: &str = r"(?: yesterday| today| last night| the (?:game|match|race)| (?:on |last )?\w+day)*";
+        [
+            format!(r"^(?:(?:look up|find out|check|google) )?(?:when|where|who|against whom|what time) (?:the )?(.+?) (?:plays|is playing){NEXT}$"),
+            format!(r"^(?:when|where|who|against whom|what time) (?:does|do) (?:the )?(.+?) play{NEXT}$"),
+            format!(r"^(?:how did (?:the )?(.+?) play|did (?:the )?(.+?) (?:win|lose)){PAST}$"),
+            r"^wann spielt (.+?)(?: wieder| als nächstes| das nächste mal| heute| morgen)*$".into(),
+            r"^hat (.+?) (?:gestern |heute |am \w+tag )?(?:gewonnen|verloren)$|^wie hat (.+?) (?:gestern |heute |am \w+tag )?gespielt$".into(),
+        ]
+        .into_iter()
+        .map(|said: String| re(&said))
+        .collect()
+    });
+    let s = normalize(text);
+    if competition_asked(&s) {
+        return Some(text.trim().trim_end_matches(['?', '.', '!']).trim().to_string());
+    }
+    let who = SPORT.iter().find_map(|said| Some(said.captures(&s)?.iter().skip(1).flatten().next()?.as_str().to_string()))?;
+    if HIS_OWN.is_match(&who) || who.split(' ').any(|word| matches!(word, "chess" | "schach" | "i" | "we" | "you" | "they" | "he" | "she" | "it" | "ich" | "wir" | "du" | "er" | "sie" | "es")) {
+        return None;
+    }
+    // ("Look up when Bayern plays next": put as the question it is.)
+    static ASIDE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:please|can you|could you|jai,?|jay,?)\s+)*(?:look up|find out|check|google)\s+(when|where|who|against whom|what time)\s+(.+?)\s+(?:plays|is playing)\b"));
+    Some(ASIDE.replace(text.trim().trim_end_matches(['?', '.', '!']).trim(), "$1 does $2 play").to_string())
+}
+
 /// Questions whose answer depends on live data (weather, news, prices, scores). These always
 /// get a web search first so a small LLM can't answer from stale or invented knowledge.
 pub fn live_info_query(text: &str) -> Option<String> {
@@ -6875,15 +6913,8 @@ pub fn live_info_query(text: &str) -> Option<String> {
         return Some(format!("{band} tour dates"));
     }
     // ("When does Bayern play next?", "did Dortmund win yesterday?": only the web knows.)
-    static SPORT: LazyLock<Regex> = LazyLock::new(|| re(concat!(
-        r"^(?:(?:look up|find out|check|google) )?(?:when|where|who|against whom|what time) (?:the )?(.+?) (?:plays|is playing)(?: next| again| against| today| tomorrow| tonight| this week(?:end)?| on \w+day)+$|",
-        r"^(?:when|where|who|against whom|what time) (?:does|do) (?:the )?(.+?) play(?: next| again| against| today| tomorrow| tonight| this week(?:end)?| on \w+day)+$|^(?:when|where) is the next (.+?) (?:game|match|race)$|",
-        r"^did (?:the )?(.+?) (?:win|lose)(?: yesterday| today| last night| the (?:game|match|race)| (?:on |last )?\w+day)*$|^wann spielt (.+?)(?: wieder| als nächstes| das nächste mal| heute| morgen)*$|^hat (.+?) (?:gestern |heute |am \w+tag )?(?:gewonnen|verloren)$"
-    )));
-    if asked(&SPORT).is_some_and(|who| !HIS_OWN.is_match(&who) && !who.split(' ').any(|word| word == "chess" || word == "schach")) {
-        // ("Look up when Bayern plays next" found the state of Bavaria: put as the question it is.)
-        static ASIDE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:please|can you|could you)\s+)?(?:look up|find out|check|google)\s+(when|where|who|against whom|what time)\s+(.+?)\s+(?:plays|is playing)\b"));
-        return Some(ASIDE.replace(text.trim().trim_end_matches(['?', '.', '!']).trim(), "$1 does $2 play").to_string());
+    if let Some(question) = match_asked(text) {
+        return Some(question);
     }
     // (His own messages are no news of the world.)
     static HIS_NEWS: LazyLock<Regex> = LazyLock::new(|| re(concat!(
@@ -7672,9 +7703,18 @@ mod tests {
         assert!(live_info_query("Tell me a joke").is_none());
         assert!(live_info_query("Weather").is_none(), "too vague on its own");
         assert!(live_info_query("What's the temperature in Berlin?").is_some());
-        assert_eq!(live_info_query("Look up when Bayern plays next").as_deref(), Some("when does Bayern play next"));
-        for said in ["When does Bayern play next?", "Did Dortmund win yesterday?", "When is the next Formula 1 race?", "Wann spielt Bayern wieder?"] {
-            assert_eq!(live_info_query(said).as_deref(), Some(said.trim_end_matches('?')), "{said}");
+        for (said, query) in [
+            ("Look up when Bayern plays next", "when does Bayern play next"), ("When does Bayern play next?", "When does Bayern play next"), ("How did Bayern play?", "How did Bayern play"),
+            ("Did Dortmund win yesterday?", "Did Dortmund win yesterday"), ("Wann spielt Bayern wieder?", "Wann spielt Bayern wieder"), ("Hat Dortmund gestern gewonnen?", "Hat Dortmund gestern gewonnen"),
+        ] {
+            assert_eq!(live_info_query(said).as_deref(), Some(query), "{said}");
+            assert_eq!(crate::plain_english::known(said), Some(format!("google {query}")), "{said}");
+        }
+        for said in ["Wer hat gestern in der Bundesliga gewonnen?", "Who is winning the Premier League?", "When is the next Formula 1 race?", "What's the Bundesliga table?", "Wann beginnt die Weltmeisterschaft?"] {
+            assert_eq!(match_asked(said).as_deref(), Some(said.trim_end_matches('?')), "{said}");
+        }
+        for said in ["What is the Champions League?", "Who won the Bundesliga in 2020?", "Who won the last World Cup?", "How does the Bundesliga work?", "Play the World Cup song", "Remind me when the Bundesliga starts", "How old is the Premier League?"] {
+            assert_eq!(match_asked(said), None, "{said}");
         }
         for said in ["When do we play next?", "Did I win?", "When is the next chess game?", "Did you lose?"] {
             assert_eq!(live_info_query(said), None, "{said}");

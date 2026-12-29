@@ -48,8 +48,9 @@ static STEP_OUT: LazyLock<Regex> = LazyLock::new(|| {
     re(concat!(
         r"^(?:(?:im|i am) (?:just |quickly )?(?:going|gonna go|heading|off) to (?:the )?(?:toilet|bathroom|restroom|loo|kitchen)|",
         r"i (?:just |really )?(?:need|have|gotta|must)(?: to)? (?:go to )?(?:the (?:toilet|bathroom|restroom|loo)|pee)|",
-        r"(?:im|i am) (?:just |quickly )?(?:going to|gonna)(?: go)? (?:eat(?: something| lunch| dinner| breakfast)?|(?:get|grab|have|make)(?: me| myself)? (?:something to (?:eat|drink)|some (?:food|water)|a (?:snack|drink)|lunch|dinner|breakfast))|",
-        r"ich (?:gehe?|muss)(?: mal| kurz| schnell| jetzt| eben)* (?:aufs klo|auf (?:die )?toilette|ins bad|in die küche|(?:(?:etwas|was) )?essen))",
+        r"(?:im|i am) (?:just |quickly )?(?:taking|having) a (?:quick )?(?:shower|bath)|",
+        r"(?:im|i am) (?:just |quickly )?(?:going to|gonna)(?: go)? (?:(?:take|have) a (?:quick )?(?:shower|bath)|eat(?: something| lunch| dinner| breakfast)?|(?:get|grab|have|make)(?: me| myself)? (?:something to (?:eat|drink)|some (?:food|water)|a (?:snack|drink)|lunch|dinner|breakfast))|",
+        r"ich (?:gehe?|muss)(?: mal| kurz| schnell| jetzt| eben)* (?:aufs klo|auf (?:die )?toilette|ins bad|in die küche|(?:(?:etwas|was) )?essen|(?:duschen|baden|unter die dusche)))",
         r"(?: quickly| real quick| now| for a (?:sec|second|minute|moment))?$"
     ))
 });
@@ -591,6 +592,8 @@ mod tests {
             ("I'm gonna go eat something", TOOL, "step_out"),
             ("I need to go to the bathroom real quick", TOOL, "step_out"),
             ("Ich geh kurz aufs Klo", TOOL, "step_out"),
+            ("Ich geh jetzt mal duschen", TOOL, "step_out"),
+            ("I'm going to take a shower", TOOL, "step_out"),
             ("I need some quiet", TOOL, "quiet"),
             ("Meine Eltern schlafen schon", TOOL, "quiet"),
             ("What should I tackle first today?", crate::day_plan::TOOL, "plan"),

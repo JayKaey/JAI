@@ -90,6 +90,7 @@ static HOURS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
         (asks(r"(?:when|what time|at what time) (?:does (?:my )?school (?:start|begin)|do i (?:start|have) school|do i (?:have to )?go back to school|is school|do i (?:have|need) to be (?:at|in) school)(?: again)?|(?:whats|what is|when is|whens) my first (?:lesson|class|subject|period)|(?:what|which lesson|which class) do (?:i|we) have first|wann (?:beginnt|fängt|startet|geht)(?: heute| morgen)? (?:die )?schule(?: wieder)?(?: an| los)?|wann (?:habe|muss) ich(?: heute| morgen)?(?: in der)? schule(?: sein)?|(?:was|welche stunde|welches fach) habe? ich(?: heute| morgen| am (?:\w+tag|mittwoch))? (?:als erstes|in der ersten(?: stunde)?)"), "start"),
         (asks(r"(?:when|what time|at what time) (?:does (?:my )?school (?:end|finish)|is (?:my )?school (?:over|out)|do i (?:finish|get out of) school)|(?:whats|what is|when is|whens) my last (?:lesson|class|subject|period)|wann (?:ist|habe ich)(?: heute| morgen)? (?:die )?(?:schule aus|schulschluss|schule zu ende)|wann habe ich(?: heute| morgen| am (?:\w+tag|mittwoch))? schluss"), "end"),
         (asks(r"how (?:long|much longer)(?: is it)? (?:until|till|before) (?:school (?:ends|is over|is out|finishes)|the end of school)|how (?:long|much longer) (?:do i|do we|will i) (?:still )?have (?:to be (?:at|in) )?school|how much longer (?:is|does) school(?: last| take| go on)?|wie lange (?:habe? ich|haben wir)(?: heute)?(?: noch)? (?:schule|unterricht)|wie lange(?: ist es)?(?: noch)? bis (?:zum )?schulschluss"), "until"),
+        (asks(r"how (?:long|much longer)(?: is it)? (?:until|till|to) (?:the |my )?(?:next )?(?:break|recess|lunch break)|(?:when is|whens) (?:the |my )?(?:next )?(?:break|recess|lunch break)|wie lange(?: ist es| dauert es)?(?: noch)? bis zur (?:nächsten |großen )?pause|wann (?:ist|haben wir|habe? ich)(?: die)?(?: nächste| große)? pause"), "break"),
         (asks(r"who (?:do i|do we) have next|who (?:teaches|gives|is teaching) my next (?:lesson|class)|(?:wen|bei wem) habe? ich als nächstes"), "who_next"),
         (asks(r"(?:what|which) (?:lesson|class|subject) (?:do i have next|is next|comes next)|(?:whats|what is|when is|whens|where is|wheres) my next (?:lesson|class|subject)|what do i have next|(?:what|which) room (?:do i have|am i in|is it) next|where do i (?:have to |need to )?(?:go|be) next|was habe ich als nächstes|welche stunde (?:kommt|habe ich) als nächstes|(?:wo|in welchen raum|in welchem raum) (?:muss|habe?|bin) ich als nächstes(?: hin| unterricht| sein)?"), "next"),
         (asks(r"(?:what|which) (?:lesson|class|subject) (?:do i have|am i in|is it|is on)|(?:welche stunde|welches fach) habe ich"), "now"),
@@ -265,7 +266,21 @@ fn hours_line(ask: &str, lessons: &[Lesson], day: NaiveDate, now: chrono::NaiveD
 
     let to_come = held.iter().find(|l| l.start > now.time());
     Some(match (ask, to_come) {
-        ("until", _) if day != now.date() || now.time() >= last.end => "School is over for today, Sir.".to_string(),
+        ("until" | "break", _) if day != now.date() || now.time() >= last.end => "School is over for today, Sir.".to_string(),
+        ("break", _) => {
+            // (Ten minutes or more between two lessons: changing rooms is none.)
+            let mut end = first.end;
+            let gap = held.iter().find_map(|l| {
+                let free = (l.start - end >= chrono::Duration::minutes(10) && l.start > now.time()).then_some((end, l.start));
+                end = end.max(l.end);
+                free
+            });
+            match gap {
+                Some((from, to)) if from <= now.time() => format!("It is break now, Sir, until {}.", at(to)),
+                Some((from, to)) => format!("In {}, Sir, from {} to {}.", crate::reminders::spoken_duration((from - now.time()).num_seconds()), at(from), at(to)),
+                None => format!("No more breaks today, Sir. School ends at {}.", at(last.end)),
+            }
+        }
         ("until", _) if now.time() < first.start => format!("Today from {} to {}, Sir.", at(first.start), at(last.end)),
         ("until", _) => {
             let left = crate::reminders::spoken_duration((last.end - now.time()).num_seconds());
@@ -538,7 +553,7 @@ pub fn school_command(s: &str) -> Option<Value> {
     if let Some((_, ask)) = HOURS.iter().find(|(asked, _)| asked.is_match(s)) {
         let day = crate::integration_router::day_phrase(s);
         // ("What lesson do I have tomorrow?" asks for that day's timetable.)
-        if matches!(*ask, "now" | "next" | "who_next" | "until") && day.as_deref().is_some_and(|day| day != "today") {
+        if matches!(*ask, "now" | "next" | "who_next" | "until" | "break") && day.as_deref().is_some_and(|day| day != "today") {
             return None;
         }
         return Some(json!({"action": "hours", "ask": ask, "day": day}));
@@ -1306,6 +1321,9 @@ mod tests {
             ("What's my last lesson today?", json!({"action": "hours", "ask": "end", "day": "today"})),
             ("How long do I still have school?", json!({"action": "hours", "ask": "until", "day": null})),
             ("Wie lange habe ich noch Schule?", json!({"action": "hours", "ask": "until", "day": null})),
+            ("How long until the break?", json!({"action": "hours", "ask": "break", "day": null})),
+            ("When's the next break?", json!({"action": "hours", "ask": "break", "day": null})),
+            ("Wie lange noch bis zur Pause?", json!({"action": "hours", "ask": "break", "day": null})),
             ("Where is my next lesson?", json!({"action": "hours", "ask": "next", "day": null})),
             ("Which room do I have next?", json!({"action": "hours", "ask": "next", "day": null})),
             ("Who do I have next?", json!({"action": "hours", "ask": "who_next", "day": null})),
@@ -1480,6 +1498,9 @@ mod tests {
         assert_eq!(told("until", 17, 10, 45).as_deref(), Some("2 hours and 15 minutes more, Sir, until 13:00."));
         assert_eq!(told("until", 17, 7, 0).as_deref(), Some("Today from 9:50 to 13:00, Sir."));
         assert_eq!(told("until", 17, 13, 5).as_deref(), Some("School is over for today, Sir."));
+        assert_eq!(told("break", 17, 10, 0).as_deref(), Some("In 1 hour and 20 minutes, Sir, from 11:20 to 11:30."));
+        assert_eq!(told("break", 17, 11, 25).as_deref(), Some("It is break now, Sir, until 11:30."));
+        assert_eq!(told("break", 17, 12, 0).as_deref(), Some("No more breaks today, Sir. School ends at 13:00."));
         assert_eq!(told("count", 17, 7, 0).as_deref(), Some("2 lessons, Sir, today from 9:50 to 13:00."));
         assert_eq!(told("gap", 17, 7, 0).as_deref(), Some("No free period today, Sir."), "ten minutes are a break");
         let holes = [lesson(18, t(8, 0), t(9, 30), "Physik", Regular), lesson(18, t(9, 50), t(11, 20), "Mathematik", Cancelled), lesson(18, t(11, 30), t(13, 0), "Deutsch", Regular), lesson(18, t(14, 0), t(15, 30), "Sport", Regular)];
