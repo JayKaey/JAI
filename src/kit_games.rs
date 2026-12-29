@@ -32,7 +32,13 @@ pub fn due_orders() -> Vec<String> {
     std::mem::take(&mut *lock(&ORDERS))
 }
 
-fn alert(line: String) {
+pub(crate) fn alert(line: String) {
+    // (A reminder for after the game was asked for.)
+    if line.contains("You asked me") {
+        crate::announcements::asked_for();
+    } else if !crate::announcements::wanted(&line) {
+        return;
+    }
     lock(&OWN).push(line.clone());
     lock(&ALERTS).push(line);
 }
@@ -216,6 +222,16 @@ fn last_game() -> Option<String> {
 
 // ---------------------------------------------------------------------------- his words ----
 
+/// "Tell me when I've played for an hour" (this game), "limit me to two hours of gaming today", "… a day".
+static PLAY_LIMIT: LazyLock<Regex> = LazyLock::new(|| {
+    re(concat!(
+        r"^(?:(?:(?:remind|warn|notify)\s+me|tell\s+me|let\s+me\s+know)\s+(?:when|once|after|if)\s+(?:ive|i\s+have|i)\s+(?:been\s+)?(?:played|playing|gamed|gaming)(?:\s+games)?\s+(?:for\s+)?(?:more\s+than\s+|over\s+)?(?P<a>.+?)(?P<d1>\s+today)?",
+        r"|(?:limit|restrict)\s+(?:me|my\s+(?:gaming|games|play\s?time|gaming\s+time|time\s+in\s+games))\s+to\s+(?P<b>.+?)(?:\s+(?:of|for)\s+(?:gaming|games|playing|play\s?time))?(?P<d2>\s+(?:a|per|every)\s+day|\s+today)?",
+        r"|(?:erinnere?|warne?)\s+mich,?\s+wenn\s+ich\s+(?P<d3>heute\s+)?(?P<c>.+?)\s+gespielt\s+habe|sag\s+(?:mir\s+)?(?:bescheid,?\s+)?wenn\s+ich\s+(?P<d4>heute\s+)?(?P<e>.+?)\s+gespielt\s+habe)$"
+    ))
+});
+static PLAY_LIMIT_OFF: LazyLock<Regex> =
+    LazyLock::new(|| re(r"^(?:remove|forget|delete|cancel|lift|drop|turn\s+off)\s+(?:my\s+|the\s+)?(?:gaming|game|playing|play\s?time|play)\s+(?:time\s+)?limit$|^(?:lösche?|vergiss|entferne?)\s+(?:das\s+|mein\s+)?spiel(?:zeit)?limit$"));
 static START: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:please\s+)?(?:start|launch|boot up|fire up)\s+(?:the\s+game\s+|my\s+)?(.+?)(?:\s+for me)?(?:\s+please)?$"));
 static LIST: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:what|which)\s+games\s+(?:do i have|have i got|are installed|did i install)|^(?:list|show)\s+(?:me\s+)?(?:all\s+)?my\s+games$"));
 static PLAYTIME: LazyLock<Regex> = LazyLock::new(|| re(r"^how (?:long|much) (?:have|did) i (?:been )?(?:play(?:ed|ing)?|gam(?:ed|ing))(?: (?P<week>this week)| today)?$|^(?:what(?: games?)?|which games?) (?:have|did) i (?:been )?play(?:ed|ing)?(?: (?P<week3>this week)| today)$|^(?:my )?play ?time(?: today| (?P<week2>this week))?$"));
@@ -349,6 +365,16 @@ static NAMELESS: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// An order of the games kit in Sir's words.
+pub fn play_limit(s: &str) -> Option<Value> {
+    if PLAY_LIMIT_OFF.is_match(s) {
+        return Some(json!({"action": "play_limit", "minutes": 0}));
+    }
+    let c = PLAY_LIMIT.captures(s)?;
+    let minutes = crate::later::span_secs(["a", "b", "c", "e"].iter().find_map(|name| c.name(name))?.as_str())? / 60;
+    let day = ["d1", "d2", "d3", "d4"].iter().find_map(|name| c.name(name)).map_or("", |day| day.as_str().trim());
+    (5..=1440).contains(&minutes).then(|| json!({"action": "play_limit", "minutes": minutes, "today": c.name("b").is_some() || !day.is_empty(), "daily": day.ends_with("day") && day != "today"}))
+}
+
 pub fn command(s: &str) -> Option<Value> {
     let s = s.trim().to_lowercase();
     let s = s.trim_end_matches(['?', '.', '!']);
@@ -375,6 +401,9 @@ pub fn command(s: &str) -> Option<Value> {
     }
     if let Some(asks) = played_of(s) {
         return Some(asks);
+    }
+    if let Some(limit) = play_limit(s) {
+        return Some(limit);
     }
     if let Some(c) = AFTER.captures(s) {
         // ("Tell me when the game has loaded" is about the game itself.)
@@ -499,6 +528,31 @@ pub async fn run(args: &Value) -> Result<String, String> {
             let when = if lock(&SESSION).is_some() { "when this game is over" } else { "after your next game" };
             Ok(say(format!("After the game: {text}"), format!("Very good, Sir; I'll remind you {when}.")))
         }
+        "play_limit" => {
+            let minutes = args["minutes"].as_u64().unwrap_or(0) as f64;
+            if minutes == 0.0 {
+                let line = if crate::kit::remove("games", "play_limit") { "The limit is gone, Sir." } else { "There is no limit, Sir." };
+                return Ok(say(line, line));
+            }
+            let (today, now) = (args["today"] == true, chrono::Local::now());
+            let so_far = played(today, now);
+            let past = so_far >= minutes;
+            let mut limit = json!({ "minutes": minutes, "today": today, "daily": args["daily"] });
+            if past {
+                limit["told"] = json!(crate::music_memory::his_day(now).to_string());
+            }
+            if !past || args["daily"] == true {
+                crate::kit::put("games", "play_limit", &limit)?;
+            }
+            let (span, now) = (spoken_minutes(minutes), spoken_minutes(so_far));
+            let line = match (past, today) {
+                (true, true) => format!("You're past that already, Sir: {now} today."),
+                (true, false) => format!("You're past that already, Sir: {now} in this game."),
+                (false, true) if so_far >= 1.0 => format!("I'll tell you at {span}, Sir. It's {now} so far."),
+                _ => format!("I'll tell you at {span}, Sir."),
+            };
+            Ok(say(&line, &line))
+        }
         "routine" => {
             let order = args["order"].as_str().unwrap_or("").trim();
             crate::kit::put("game_routine", game, &json!(order))?;
@@ -579,7 +633,7 @@ pub fn on_change(was: Option<String>, now: Option<String>) {
         }
         if !crate::platform::hands_off() {
             tokio::spawn(news_at_start(game));
-            // (A pending restart could cut the game short: told once, as it starts.)
+            // (Windows could cut the game short with a restart of its own: told once, as it starts.)
             if let Some(line) = crate::kit_pc::restart_note_for_game() {
                 crate::announcements::say(line);
             }
@@ -643,10 +697,39 @@ fn finish_left(now: chrono::DateTime<chrono::Local>) {
 pub fn poll() {
     let now = chrono::Local::now();
     finish_left(now);
+    if let Some(line) = crate::kit::get("games", "play_limit").and_then(|limit| over_the_limit(limit, now)) {
+        alert(line);
+    }
     let free_tomorrow = crate::webuntis_client::known_holiday(now.date_naive() + chrono::Duration::days(1)).is_some();
     if let Some(line) = nudge_due(now, crate::vram_guard::game_now().is_some() && !free_tomorrow, crate::kit::get("games", "bedtime").and_then(|v| v.as_str().map(str::to_string)), &mut lock(&NUDGED)) {
         alert(line);
     }
+}
+
+/// The minutes he has played: in the game running now, or `today` in all.
+fn played(today: bool, now: chrono::DateTime<chrono::Local>) -> f64 {
+    let running = lock(&SESSION).as_ref().map_or(0.0, |(_, since)| (now - *since).num_seconds().max(0) as f64 / 60.0);
+    if !today {
+        return running;
+    }
+    let day = format!("{}|", crate::music_memory::his_day(now));
+    running + crate::kit::list("playtime").iter().filter(|(key, ..)| key.starts_with(&day)).filter_map(|(_, minutes, _)| minutes.as_f64()).sum::<f64>()
+}
+
+/// His own limit reached: said once, or once a day where it holds for every day.
+fn over_the_limit(mut limit: Value, now: chrono::DateTime<chrono::Local>) -> Option<String> {
+    let (minutes, today, day) = (limit["minutes"].as_f64()?, limit["today"] == true, crate::music_memory::his_day(now).to_string());
+    if lock(&SESSION).is_none() || limit["told"] == day.as_str() || played(today, now) < minutes {
+        return None;
+    }
+    if limit["daily"] == true {
+        limit["told"] = json!(day);
+        let _ = crate::kit::put("games", "play_limit", &limit);
+    } else {
+        crate::kit::remove("games", "play_limit");
+    }
+    let span = spoken_minutes(minutes);
+    Some(if today { format!("That's {span} of games today, Sir.") } else { format!("You've played for {span}, Sir.") })
 }
 
 /// The game he is in, until 30 s after it closed (`finish_left`).
@@ -1336,6 +1419,17 @@ not a row
         assert_eq!(command("how long have I played this week"), Some(json!({"action": "playtime", "span": "week"})));
         assert_eq!(command("how long have i been playing"), Some(json!({"action": "playtime", "span": "today"})));
         assert_eq!(command("remind me after the game to do my homework"), Some(json!({"action": "after", "text": "do my homework"})));
+        for (said, minutes, today, daily) in [
+            ("Remind me when I have played for an hour", 60, false, false),
+            ("Tell me when I've been playing for two hours today", 120, true, false),
+            ("Limit me to one hour of gaming today", 60, true, false),
+            ("Limit my gaming to 2 hours a day", 120, true, true),
+            ("Sag mir Bescheid, wenn ich eine Stunde gespielt habe", 60, false, false),
+        ] {
+            assert_eq!(command(&crate::intents::normalize_phrase(said)), Some(json!({"action": "play_limit", "minutes": minutes, "today": today, "daily": daily})), "{said}");
+        }
+        assert_eq!(command("remove the gaming limit"), Some(json!({"action": "play_limit", "minutes": 0})));
+        assert_eq!(command("tell me when i have played my last card"), None);
         assert_eq!(command("when GTA starts, set the volume to 40 and open discord"), Some(json!({"action": "routine", "game": "Grand Theft Auto V", "order": "set the volume to 40 and open discord"})));
         assert_eq!(command("whenever i start batman open discord"), Some(json!({"action": "routine", "game": "Batman™: Arkham Knight", "order": "open discord"})));
         assert_eq!(command("whenever it rains open the weather"), None, "not a game: the rules' own words");

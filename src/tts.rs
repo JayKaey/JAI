@@ -1857,9 +1857,11 @@ where
             // (The metronome, Morse and a workout's beeps share the bed's buffer: `tones`.)
             let beeps = if own { crate::tones::mix(&mut under[..needed], rate, !with_bed) } else { None };
             with_bed |= beeps.is_some();
+            let fireworks = own && crate::fireworks::mix(&mut under[..needed], rate, !with_bed);
+            with_bed |= fireworks;
             with_bed |= own && crate::game_sounds::mix(&mut under[..needed], rate, !with_bed);
             let with_memo = own && crate::voice_memos::play_into(&mut memo[..needed], rate);
-            if with_memo || beeps == Some(true) {
+            if with_memo || beeps == Some(true) || fireworks {
                 // (His recorded voice and his beeps from the speaker are no order to the microphone.)
                 if let Some((_, controls)) = EARCONS.get() {
                     controls.guard_echo(needed as u64 * 1000 / rate.max(1) as u64);

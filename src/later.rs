@@ -1855,7 +1855,8 @@ fn until_clause(text: &str) -> Option<Clause> {
     // (Rounded up: at 18:00, not at 17:59.)
     let secs = ((ends - now).num_milliseconds() + 999) / 1000;
     let rest = format!("{}{}", &c["order"], c.name("last").map_or("", |last| last.as_str()));
-    (60 < secs && secs <= 36 * 3600).then(|| Clause { when: When::In(secs), rest, words: crate::ear::words(&c["words"]), leads: false })
+    // ("Until the day after tomorrow", said just after midnight, is more than two days.)
+    (60 < secs && secs <= FARTHEST).then(|| Clause { when: When::In(secs), rest, words: crate::ear::words(&c["words"]), leads: false })
 }
 
 /// What a sentence asks of the orders that wait, as the arguments of `scheduled_order`: one
@@ -3313,6 +3314,7 @@ mod tests {
         assert_eq!((until("until 6 pm", now), until("bis 18:30", now), until("till half past six", now), until("whenever", now)), (Some(at(18, 0)), Some(at(18, 30)), Some(at(18, 30)), None));
         assert_eq!((until("until tomorrow at six", now), until("bis morgen um 8", now), until("until it sleeps", now)), (Some(at(6, 0) + Span::days(1)), Some(at(8, 0) + Span::days(1)), None));
         assert_eq!((lasting(3600, at(15, 0), now), lasting(14_399, at(18, 0), now)), ("For one hour, Sir.".to_string(), "Until 18:00, Sir.".to_string()));
+        assert!(lasting(230_000, at(6, 0) + Span::days(3), now).contains("day"), "an end days ahead names its day");
     }
 
     #[test]

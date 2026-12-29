@@ -1294,7 +1294,7 @@ fn answer((ask, tense): (&str, Option<&str>), now: NaiveDateTime, day: NaiveDate
     };
     let degrees = |t: f64| if t.round() < 0. { format!("minus {:.0}", -t.round()) } else { format!("{:.0}", t.round() + 0.) };
     let clock = |h: &HourWeather| match crate::briefing::spoken_clock(h.time.time()) {
-        at if at.contains(':') => at,
+        at if at.contains(':') || at == "midnight" => at,
         at => format!("{at} o'clock"),
     };
     // (Of one hour he knows no beginning.)

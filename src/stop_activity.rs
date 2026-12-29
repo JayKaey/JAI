@@ -177,6 +177,7 @@ pub fn his_doings() -> Vec<&'static str> {
         (crate::party_lyrics::is_on(), "the party lyrics"),
         (crate::focus_sounds::playing().is_some(), "the focus sounds"),
         (crate::tones::sounding(), "the beeps"),
+        (crate::fireworks::sounding(), "the fireworks"),
         (crate::voice_memos::playing(), "the memo"),
         (crate::smart_alarm::ringing(), "the alarm"),
         (crate::workshop::working(), "the Workshop's job"),
@@ -223,7 +224,7 @@ pub async fn stop(scope: Scope) -> String {
             crate::gui::refresh();
             stopped.push("the party lyrics".into());
         }
-        for (done, what) in [(crate::focus_sounds::stop(), "the focus sounds"), (crate::tones::stop(), "the beeps"), (crate::voice_memos::stop_playback(), "the memo"), (crate::smart_alarm::hush(), "the alarm")] {
+        for (done, what) in [(crate::focus_sounds::stop(), "the focus sounds"), (crate::tones::stop(), "the beeps"), (crate::fireworks::stop(), "the fireworks"), (crate::voice_memos::stop_playback(), "the memo"), (crate::smart_alarm::hush(), "the alarm")] {
             if done {
                 stopped.push(what.into());
             }

@@ -29,6 +29,10 @@ fn key_of(name: &str) -> String {
 
 /// A countdown order: the tool's arguments (None: not one, or no day he can count to).
 pub fn command(s: &str) -> Option<Value> {
+    // (The turn of the year has a clock and fireworks of its own.)
+    if let Some(args) = crate::fireworks::command(s) {
+        return Some(args);
+    }
     let s = s.trim().trim_end_matches(['?', '.', '!']).trim();
     if SHOW.is_match(s) {
         return Some(json!({"action": "show"}));
@@ -116,6 +120,7 @@ pub fn briefing_line(today: NaiveDate) -> Option<String> {
 pub fn run(args: &Value) -> Result<String, String> {
     let today = chrono::Local::now().date_naive();
     match args["action"].as_str().unwrap_or("show") {
+        "new_year" | "fireworks" | "end_show" => crate::fireworks::run(args),
         "set" => {
             let name = args["name"].as_str().filter(|n| !n.is_empty()).ok_or("What shall I count down to, Sir?")?;
             let date = args["date"].as_str().and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()).ok_or("Which day is it, Sir?")?;

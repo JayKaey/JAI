@@ -24,8 +24,8 @@ static LOOK: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:make|turn)\s+{PIC}\s+(?:a\s+(?:bit|little)\s+|much\s+)?(?P<how>black\s+and\s+white|gr[ae]y|gr[ae]yscale|monochrome|brighter|darker|sharper|square|more\s+colou?rful)$|^(?P<verb>brighten|darken|sharpen)\s+{PIC}(?:\s+up)?$|^(?:mach|mache)\s+{BILD}\s+(?:etwas\s+|ein\s+bisschen\s+|viel\s+)?(?P<wie>schwarz\s*-?\s*wei(?:ß|ss)|heller|dunkler|schärfer|quadratisch|bunter)$|^(?P<crop>crop|cut|trim)\s+{PIC}\s+(?:to|into|as)\s+(?:a\s+)?square$|^(?P<schnitt>schneid|schneide)\s+{BILD}\s+(?:quadratisch|zu\s+einem\s+quadrat)(?:\s+zu)?$")
 });
 static TOGETHER: LazyLock<Regex> = LazyLock::new(|| {
-    const THEM: &str = r"(?:these|those|the|the\s+selected|my)\s+(?:(?:\d+|two|three|four|five|six|selected)\s+)?(?:pictures|images|photos|screenshots|pics)";
-    const SIE: &str = r"(?:die|diese|den|diesen|meine)\s+(?:(?:\d+|zwei|drei|vier|fünf|sechs)\s+)?(?:bilder|bildern|fotos|screenshots)";
+    const THEM: &str = r"(?:these|those|the|the\s+selected|my)\s+(?:(?:last|newest|latest)\s+)?(?:(?:\d+|two|three|four|five|six|selected)\s+)?(?:pictures|images|photos|screenshots|pics)";
+    const SIE: &str = r"(?:die|diese|den|diesen|meine)\s+(?:(?:letzten|neuesten)\s+)?(?:(?:\d+|zwei|drei|vier|fünf|sechs)\s+)?(?:bilder|bildern|fotos|screenshots)";
     re(&format!(r"^(?:put|place|join|stitch|combine|merge|lay)\s+{THEM}\s+(?:(?P<beside>side\s+by\s+side|next\s+to\s+each\s+other|beside\s+each\s+other)|(?P<below>on\s+top\s+of\s+each\s+other|below\s+each\s+other|under\s+each\s+other|one\s+below\s+the\s+other)|together|(?:in)?to\s+one(?:\s+(?:picture|image|photo))?)$|^(?:make|create)\s+(?:me\s+)?a\s+collage\s+(?:of|from|out\s+of|with)\s+{THEM}$|^(?:leg|lege|stell|stelle|setz|setze|füg|füge|pack|packe)\s+{SIE}\s+(?:nebeneinander|zusammen|(?P<unter>untereinander|übereinander))$|^(?:mach|mache|erstell|erstelle)\s+(?:mir\s+)?eine\s+collage\s+(?:aus|von|mit)\s+{SIE}$"))
 });
 
@@ -79,10 +79,54 @@ pub fn command(s: &str) -> Option<Value> {
     } else if let Some(c) = TOGETHER.captures(s) {
         if c.name("below").or(c.name("unter")).is_some() { "stacked" } else { "together" }
     } else {
-        return None;
+        return twice(s);
     };
     let args = json!({"action": "edit_picture", "how": how});
-    if matches!(how, "together" | "stacked") { Some(args) } else { of_shot(args) }
+    if !matches!(how, "together" | "stacked") {
+        return of_shot(args);
+    }
+    // ("Put my last two screenshots side by side.")
+    static LAST: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:last|newest|latest|letzten|neuesten)\s+(?:(?P<n>\d+|\p{L}+)\s+)?(?:pictures|images|photos|(?P<shots>screenshots)|pics|bilder|fotos)\b"));
+    let mut args = args;
+    if let Some(c) = LAST.captures(s) {
+        c.name("shots")?;
+        args["last"] = json!(c.name("n").map_or(Some(2), |n| crate::kit_quick::num(n.as_str()))?);
+    }
+    Some(args)
+}
+
+/// "Make this picture black and white and brighter", "mirror it and make it darker": one after the other.
+fn twice(s: &str) -> Option<Value> {
+    static AND: LazyLock<Regex> = LazyLock::new(|| re(r"\s+(?:and(?:\s+then)?|und(?:\s+dann)?)\s+"));
+    static IT: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:it|them|es|sie)\b"));
+    static VERB: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:make|turn|rotate|spin|mirror|flip|brighten|darken|sharpen|crop|cut|trim|mache?|drehe?|rotiere|spieg[a-z]+|schneide?)\b"));
+    // (One change alone; "smaller" is an order of its own.)
+    let one = |text: &str| {
+        let how = if crate::kit_files::asks_smaller(text) { "smaller".to_string() } else { command(text)?["how"].as_str()?.to_string() };
+        (!["together", "stacked"].iter().any(|word| how.contains(word))).then_some(how)
+    };
+    AND.find_iter(s).find_map(|and| {
+        let (first, then) = (&s[..and.start()], &s[and.end()..]);
+        let first = one(first)?;
+        let german = ["mach", "dreh", "roti", "spieg", "schneid"].iter().any(|verb| s.starts_with(verb));
+        let then = if VERB.is_match(then) {
+            IT.replace(then, if german { "das bild" } else { "this picture" }).into_owned()
+        } else if german {
+            format!("mach das bild {then}")
+        } else {
+            format!("make this picture {then}")
+        };
+        let mut args = json!({"action": "edit_picture", "how": format!("{first} {}", one(&then)?)});
+        if let Some(shot) = shot_named(s) {
+            args["shot"] = json!(shot);
+        }
+        Some(args)
+    })
+}
+
+/// Whether `then` is one more change to the picture `last` is about ("… black and white" and "brighter").
+pub fn goes_on(last: &str, then: &str) -> bool {
+    command(&crate::intents::normalize_phrase(&format!("{last} and {then}"))).is_some_and(|args| args["how"].as_str().is_some_and(|how| how.contains(' ')))
 }
 
 /// "What does this picture say?", "describe this photo".
@@ -112,7 +156,11 @@ pub async fn look(ctx: &ToolContext, args: &Value) -> Result<String, String> {
 
 pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     let how = args["how"].as_str().unwrap_or("").to_string();
-    let pictures = these_pictures(ctx, args["shot"].as_str()).await?;
+    let pictures = match args["last"].as_u64() {
+        // (The older one first.)
+        Some(n) => tokio::task::spawn_blocking(move || crate::image_viewer::latest_screenshots(n.min(30) as usize)).await.map_err(|e| e.to_string())?.into_iter().rev().collect(),
+        None => these_pictures(ctx, args["shot"].as_str()).await?,
+    };
     let joined = matches!(how.as_str(), "together" | "stacked");
     if joined && !(2..=30).contains(&pictures.len()) {
         return Err(if pictures.len() < 2 { "One picture alone can't be put together with anything, Sir." } else { "That is more than thirty pictures, Sir." }.into());
@@ -127,7 +175,10 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
                 Err(e) => (Vec::new(), vec![e]),
             };
         }
-        let done = pictures.iter().map(|src| open_picture(src).and_then(|img| save_picture(src, edited(img, &how), tail(&how), None)));
+        let done = pictures.iter().map(|src| {
+            let tail = if how.contains(' ') { " (edited)" } else { tail(&how) };
+            open_picture(src).and_then(|img| save_picture(src, how.split(' ').fold(img, edited), tail, None))
+        });
         let (made, failed): (Vec<_>, Vec<_>) = done.partition(|out| out.is_ok());
         (made.into_iter().flatten().collect(), failed.into_iter().filter_map(Result::err).collect())
     })
@@ -162,6 +213,7 @@ fn edited(img: DynamicImage, how: &str) -> DynamicImage {
         "flip" => img.flipv(),
         "grey" => img.grayscale(),
         "sharper" => img.unsharpen(1.2, 2),
+        "smaller" => crate::kit_files::smaller(&img),
         "square" => {
             let side = img.width().min(img.height());
             img.crop_imm((img.width() - side) / 2, (img.height() - side) / 2, side, side)
@@ -221,7 +273,7 @@ fn joined(parts: &[RgbaImage], down: bool) -> RgbaImage {
 pub fn is_made(path: &Path) -> bool {
     path.file_stem().is_some_and(|stem| {
         let stem = stem.to_string_lossy();
-        [" (cut out)", " background)", " (small)", " (turned)", " (mirrored)", " (black and white)", " (brighter)", " (darker)", " (sharper)", " (square)", " (more colour)", " (together)"].iter().any(|end| stem.contains(end))
+        [" (cut out)", " background)", " (small)", " (turned)", " (mirrored)", " (black and white)", " (brighter)", " (darker)", " (sharper)", " (square)", " (more colour)", " (together)", " (edited)"].iter().any(|end| stem.contains(end))
     })
 }
 
@@ -254,6 +306,13 @@ mod tests {
             ("Mach das Bild schwarz-weiß", "grey"),
             ("Mach die Bilder etwas heller", "brighter"),
             ("Leg die Bilder nebeneinander", "together"),
+            ("Put my last two screenshots side by side", "together"),
+            ("Make this picture black and white and brighter", "grey brighter"),
+            ("Mirror this picture and make it darker", "mirror darker"),
+            ("Turn this photo to the left and crop it to a square", "left square"),
+            ("Make this picture smaller and black and white", "smaller grey"),
+            ("Make this picture black and white and smaller", "grey smaller"),
+            ("Mach das Bild schwarz-weiß und heller", "grey brighter"),
         ] {
             assert_eq!(how(said).as_deref(), Some(meant), "{said}");
         }
@@ -268,7 +327,11 @@ mod tests {
         for said in ["Describe this picture", "What's in this picture?", "What does this photo show?", "What can you see in this picture?", "Was ist auf dem Bild zu sehen?", "Beschreib das Foto"] {
             assert_eq!(does(said), Some(("describe_picture".into(), false)), "{said}");
         }
-        for said in ["Turn this picture", "Turn the page to the left", "Make this picture smaller", "Make the screen brighter", "Merge these pictures into one PDF", "Make this picture my wallpaper", "Flip a coin", "Mirror my screen"] {
+        assert_eq!(command("put my last two photos side by side"), None, "only screenshots have an order he knows");
+        assert_eq!(command("put my last two screenshots side by side"), Some(json!({"action": "edit_picture", "how": "together", "last": 2})));
+        let clauses = |said: &str| crate::compound_planner::clauses(said).len();
+        assert_eq!((clauses("Make this picture black and white and brighter"), clauses("Make this picture brighter and open Firefox")), (1, 2));
+        for said in ["Turn this picture", "Make this picture brighter and the screen darker", "Turn the page to the left", "Make this picture smaller", "Make the screen brighter", "Merge these pictures into one PDF", "Make this picture my wallpaper", "Flip a coin", "Mirror my screen"] {
             assert_eq!(how(said), None, "{said}");
         }
     }

@@ -405,7 +405,9 @@ pub fn imperative_after_name(command: &str) -> String {
     };
     let bare = first.trim_end_matches([',', '.', '!', '?', ';', ':']);
     let lower = bare.to_lowercase();
-    match VERBS.iter().find(|(said, _)| *said == lower) {
+    // ("Played Dr. Stein" got no answer on 2026-12-27: before a song he knows it is an order too.)
+    let song = (lower == "played" && crate::music_memory::known_song(rest, None).is_some()).then_some(&("played", "play"));
+    match song.or_else(|| VERBS.iter().find(|(said, _)| *said == lower)) {
         Some((_, verb)) if !rest.trim().is_empty() => {
             let mut letters = verb.chars();
             let verb: String = if bare.chars().next().is_some_and(char::is_uppercase) {
@@ -584,6 +586,7 @@ mod tests {
         assert_eq!(imperative_after_name("Öffnet den Mixer"), "Öffne den Mixer");
         // (Turned away three times: 2026-12-14 and 2026-12-23.)
         assert_eq!(imperative_after_name("fixed my connections."), "fix my connections.");
+        assert_eq!(imperative_after_name("played Dr. Stein"), "play Dr. Stein");
         // Nothing after the verb, or not one of his verbs: as heard.
         for heard in ["muted?", "played football today", "was playing", "is anything muted", "open the mixer"] {
             assert_eq!(imperative_after_name(heard), heard, "{heard}");

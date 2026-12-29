@@ -579,6 +579,10 @@ pub fn route_text(text: &str) -> Option<Route> {
     if LIMITS_LIST.is_match(&s) {
         return verbatim("screen_time_report", json!({ "action": "limits" }));
     }
+    // ("Limit my gaming to two hours a day": all games together, no program of that name.)
+    if crate::kit_games::play_limit(&s).is_some() {
+        return None;
+    }
     if let Some(c) = LIMIT_REMOVE.captures(&s) {
         return verbatim("screen_time_report", json!({ "action": "unlimit", "app": as_written(text, &group(&c, 1)?) }));
     }

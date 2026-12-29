@@ -50,6 +50,19 @@ fn title(list: &str) -> Option<String> {
     (!name.is_empty() && !matches!(name, "wunsch" | "freundes" | "spiel" | "titel" | "abspiel" | "warte" | "kontakt" | "preis") && !name.split_whitespace().any(|w| NO_NAME.contains(&w) || w.ends_with("-list"))).then(|| crate::pim::capitalise(list))
 }
 
+/// A list named in a message ("send Max my shopping list") as its text: what is still open on it.
+pub fn as_message(widgets: &[DynamicWidgetSpec], said: &str) -> Option<String> {
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:the|my|our|die|meine|unsere)\s+((?:[\w-]+\s+){0,2}?[\p{L}-]*list(?:e)?)$"));
+    let asked = title(&by_one_name(&NAMED.captures(said.trim())?[1].to_lowercase()))?;
+    widgets.iter().rev().find_map(|widget| match &widget.kind {
+        crate::widgets::WidgetKind::Checklist { items } if asked == ANY || widget.title.eq_ignore_ascii_case(&asked) => {
+            let open: Vec<String> = items.iter().filter(|item| !item.done).map(|item| format!("- {}", item.text)).collect();
+            (!open.is_empty()).then(|| format!("{}:\n{}", widget.title, open.join("\n")))
+        }
+        _ => None,
+    })
+}
+
 /// "The list", when he does not say which.
 const ANY: &str = "Checklist";
 

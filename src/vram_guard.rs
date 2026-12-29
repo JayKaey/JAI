@@ -5,7 +5,7 @@
 //! him to sleep or signs off, or he has been idle for 30 minutes, the Whisper and Kokoro
 //! workers drop their engines (`Option::take` → `Drop` frees every whisper.cpp / ONNX Runtime
 //! buffer, CPU or GPU) on their next idle tick. In a standby he falls into by himself his small
-//! ear and his voice stay in the PC's memory while there is plenty and no game runs (`STAYS`).
+//! ear and his voice stay in the PC's memory while there is plenty, beside a game too (`STAYS`).
 //!
 //! While dormant only the light Silero VAD and a global hotkey (`Alt+J`; a KDE shortcut on
 //! Linux) are alive. A hotkey, the standby button (HUD, orb, tray) or Sir talking to JAI wakes
@@ -30,8 +30,19 @@ use tracing::info;
 /// before dropping it again, so a conversation does not reload Whisper on every sentence.
 const DORMANT_LINGER: Duration = Duration::from_secs(30);
 /// The PC must have this much memory free for his small ear and his voice to be loaded in a
-/// standby of his own, and half of it for them to stay.
+/// standby of his own.
 const AMPLE: u64 = 8 << 30;
+
+/// Whether they are loaded, or stay: down to half of `AMPLE`, beside a game to five eighths. (Until 3.92 a
+/// game sent them away. On 2026-12-28 he was called thirty times beside one, and each time his answer
+/// waited two to five seconds for the voice to load, which takes a game more than its memory does.)
+fn room(stays: bool, game: bool, free: u64) -> bool {
+    free >= match (stays, game) {
+        (false, _) => AMPLE,
+        (true, false) => AMPLE / 2,
+        (true, true) => AMPLE / 8 * 5,
+    }
+}
 /// After a failed re-load a worker waits this long before trying again on its own.
 pub const RELOAD_BACKOFF: Duration = Duration::from_secs(30);
 /// While JAI is awake his ears and his voice stay loaded this long after the last word:
@@ -588,7 +599,7 @@ async fn watchdog(controls: Arc<AudioControls>, config: VramGuardConfig, may_sta
             (decision, changed)
         };
         if decision.is_some() || (is_dormant() && guard().by_himself) {
-            STAYS.store(may_stay && found.is_none() && free_memory() >= if STAYS.load(Ordering::Acquire) { AMPLE / 2 } else { AMPLE }, Ordering::Release);
+            STAYS.store(may_stay && room(STAYS.load(Ordering::Acquire), found.is_some(), free_memory()), Ordering::Release);
         }
         // What he has freed goes back to the PC: once his models have come or gone (a gigabyte lay
         // about in standby, 2026-12-28), every ten minutes besides, and as a game begins.
@@ -785,8 +796,11 @@ mod tests {
         assert_eq!(worker_action(false, &mut tts_epoch, recent, later), WorkerAction::Keep);
         assert!(badge().0.starts_with("VRAM: ACTIVE"));
 
-        // A standby of his own with memory to spare: what is loaded stays, and what a game had
-        // sent away comes back. One that Sir asks for frees all of it, also after the other.
+        // Beside a game he leaves its memory sooner than without one.
+        let gb = |n: u64| n << 30;
+        assert_eq!([(false, true, gb(9)), (false, true, gb(7)), (true, true, gb(6)), (true, true, gb(4)), (true, false, gb(4)), (true, false, gb(3))].map(|(stays, game, free)| room(stays, game, free)), [true, false, true, false, true, false]);
+        // A standby of his own with memory to spare: what is loaded stays, and what was sent away
+        // comes back. One that Sir asks for frees all of it, also after the other.
         STAYS.store(true, Ordering::Release);
         stand_by("test", true);
         assert!(is_dormant());

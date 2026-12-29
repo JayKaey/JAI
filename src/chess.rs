@@ -1281,7 +1281,7 @@ fn looks(words: &[&str], open: bool) -> Option<Value> {
 /// at the board "knight to f3", "take my move back", "give me a hint". `s`: the fast path's
 /// normalised phrase.
 pub fn command(s: &str) -> Option<Value> {
-    if let Some(asked) = record_asked(s).or_else(|| chess_openings::command(s, is_open() && view(|g| g.lesson.is_some()) == Some(true))) {
+    if let Some(asked) = record_asked(s).or_else(|| crate::chess_ideas::command(s)).or_else(|| chess_openings::command(s, is_open() && view(|g| g.lesson.is_some()) == Some(true))) {
         return Some(asked);
     }
     // ("Make the board flat again": the only board that has a depth.)
@@ -1517,6 +1517,7 @@ fn order(args: &Value) -> Result<String, String> {
         },
         "stands" => line(&stands().ok_or("We have no game running, Sir.")?),
         "record" => line(&record(args["who"].as_str())),
+        "idea" => line(&crate::chess_ideas::told(args)?),
         "opening" => {
             chess_review::open_book();
             line(&view(|g| chess_review::opening(&g.line)).flatten().map_or("None I know by name, Sir.".into(), |name| format!("{name}, Sir.")))

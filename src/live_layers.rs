@@ -397,6 +397,10 @@ async fn weather_tool(args: &Value) -> Result<(String, String), String> {
     wh::check_span(from, to, today)?;
     let spot = spot(args).await?;
     let name = if spot.is_here { area_name(spot.lat, spot.lon).await.unwrap_or_else(|| "your area".into()) } else { spot.name.clone() };
+    if args["night"] == true && !offline() {
+        let v = get_json(&wh::night_url(spot.lat, spot.lon, today)).await?;
+        return wh::night_answer(&v, wh::local_now(&v, Utc::now()), &name, args["focus"].as_str()).ok_or_else(|| "The weather archive had nothing for that, Sir.".into());
+    }
     let days = if offline() { wh::demo_days(from, to) } else { wh::parse_daily(&get_json(&wh::daily_url(spot.lat, spot.lon, from, to, today)).await?) };
     if days.is_empty() {
         return Err("The weather archive had nothing for that, Sir.".into());
@@ -786,6 +790,10 @@ fn weather_for_date(s: &str) -> Option<(&'static str, Value)> {
         return None;
     }
     let today = Local::now().date_naive();
+    // ("How cold was it last night?": the night before this morning.)
+    static NIGHT: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:last night|letzte nacht|(?:overnight|during the night|heute nacht|in der nacht)$)"));
+    let night = NIGHT.is_match(s) && (s.contains("last night") || s.contains("letzte nacht") || has(&["was ", "did ", "war ", "hat ", "gab "]) && !has(&["was ist", "what will", "wird "]));
+    let s = &*if night { NIGHT.replace(s, "yesterday") } else { s.into() };
     let when = wh::parse_when(s, today)?;
     let (from, to) = when.span();
     // The place: what is left once the date words are gone ("… in Berlin on" → "Berlin").
@@ -812,6 +820,9 @@ fn weather_for_date(s: &str) -> Option<(&'static str, Value)> {
     };
     if let Some(place) = place {
         args["place"] = json!(place);
+    }
+    if night {
+        args["night"] = json!(true);
     }
     if let Some(focus) = wh::focus_of(s).filter(|_| !has(&["weather", "wetter"]) || wh::says_rain(s) || has(&["how cold", "how warm", "wie kalt", "wie warm", "regen"])) {
         args["focus"] = json!(focus);
@@ -1104,6 +1115,10 @@ mod tests {
         assert_eq!(said("What was the weather in Berlin on 3 May 2020?"), Some(("get_weather_for_date", json!({"date": "2020-05-03", "place": "Berlin"}))));
         for ideas in ["What should I do on a rainy Sunday?", "What can we do on Saturday if it rains?", "Was kann man an einem verregneten Sonntag machen?"] {
             assert_eq!(said(ideas), None, "{ideas}");
+        }
+        for (asked, place, focus) in [("How cold was it last night?", None, Some("cold")), ("Did it rain last night in Berlin?", Some("Berlin"), Some("rain")), ("Wie kalt war es letzte Nacht?", None, Some("cold"))] {
+            let (name, args) = said(asked).expect(asked);
+            assert_eq!((name, args["night"].as_bool(), args["place"].as_str(), args["focus"].as_str()), ("get_weather_for_date", Some(true), place, focus), "{asked}");
         }
         assert_eq!(said("Wie war das Wetter am 3. Mai 2020 in Berlin?"), Some(("get_weather_for_date", json!({"date": "2020-05-03", "place": "Berlin"}))));
         let (name, args) = said("How cold was it last January here?").unwrap();

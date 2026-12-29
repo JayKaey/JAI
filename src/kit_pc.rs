@@ -1009,12 +1009,12 @@ pub fn restart_pending() -> bool {
 }
 
 /// Once per Windows session, as a game starts: a restart Windows waits for (a game is a long
-/// stretch it would otherwise interrupt). Returns the line to say, if one is due.
+/// stretch it would otherwise interrupt). Returns the line to say, if one is due. (Linux restarts
+/// nothing by itself: told of it there on 2026-12-28, Sir wanted to hear no more of it.)
 pub fn restart_note_for_game() -> Option<String> {
     use std::sync::atomic::{AtomicBool, Ordering};
     static TOLD: AtomicBool = AtomicBool::new(false);
-    let why = if cfg!(windows) { "an update could restart the PC on its own later" } else { "an update needs one" };
-    (restart_pending() && !TOLD.swap(true, Ordering::AcqRel)).then(|| format!("{OS} is waiting for a restart, Sir: {why}."))
+    (cfg!(windows) && restart_pending() && !TOLD.swap(true, Ordering::AcqRel)).then(|| format!("{OS} is waiting for a restart, Sir: an update could restart the PC on its own later."))
 }
 
 // ------------------------------------------------------------------------------ Linux ----

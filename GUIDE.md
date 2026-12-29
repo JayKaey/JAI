@@ -338,8 +338,8 @@ desktop of three screens (180, 75 and 60 Hz) that is 14 % of one processor core 
 and 20 watts on the graphics card instead of 40, and 4 % of a core and an idle card behind
 windows. Memory that a busy minute had taken goes back to the system after a minute's rest. After
 half an hour without a word to him he gives the graphics card back. His small ear and his voice stay
-in memory while there is plenty (8 GB free as he goes to rest, never less than 4) and no game
-runs, so that his first answer waits for nothing.
+in memory while there is plenty (8 GB free as he goes to rest, never less than 4, and never less than 5
+beside a game), so that his first answer waits for nothing.
 
 On GeForce RTX 30 cards Whisper uses flash attention automatically for spoken requests.
 It keeps the same model, languages and audio window. If initialization fails, it retries
@@ -356,6 +356,9 @@ this week?", "how long have I played GTA?" and "when did I last play GTA?" ask f
 Both answer for days that are over as well ("yesterday", "on Monday", "last month"), and so does the
 screen time: "how long was I on the PC yesterday?", "which program did I use most this week?", "how
 long did I use Discord last week?". He keeps all of it by the day, on this PC.
+"Tell me when I've played for an hour" ("sag mir Bescheid, wenn ich eine Stunde gespielt habe") counts the
+game you're in, "limit me to two hours of gaming today" ("… a day") all games together. He says it once when
+the time is reached and closes nothing; "remove the gaming limit" ends it.
 
 "Play Minecraft", "let's play GTA 5", "I want to play Roblox", "lass uns Minecraft spielen":
 he starts one of your games by a name that can mean nothing else (all of it, two words of it or
@@ -941,6 +944,8 @@ order may stand beside a song: "play Bohemian Rhapsody and turn it up". And how 
 behind it: "… on repeat" ("in Dauerschleife"), "… quietly", "… louder", "… at half volume", "… at 30
 percent", and for a playlist "… on shuffle". One song on repeat is over when you ask for the next one.
 "Play the album A Night at the Opera by Queen" plays the album, "play the live version of …" that one.
+A title he hears wrongly finds the song you have heard before by its sound: "Hellband for ladder" is
+"Hell Bent for Leather".
 A playlist may be named loosely: "play my rock playlist" takes the one with that word in its name,
 his own before others', then the one he played last. A mood or a genre will do as well: "play
 something calm", "some jazz", "Christmas songs", "spiel was Ruhiges" take the playlist of yours
@@ -1007,7 +1012,8 @@ Only music players are watched, never what a browser plays.
   words the Party Lyrics show and the place the player tells. What they mean is told by the language model from
   these words alone.
 - "When did this song come out?" ("how old is this song?", "wann kam das Lied raus?") asks MusicBrainz, a free
-  music database, by title and artist, and Apple's catalogue where that is too busy to answer. "When did I first (last) hear this song?" is his own record.
+  music database, by title and artist, and Apple's catalogue where that is too busy to answer. "What genre is this song?"
+  ("welches Genre ist das?") asks that catalogue too. "When did I first (last) hear this song?" is his own record.
 - "How many BPM does this song have?", "what key is this song in?" ("welche Tonart hat das Lied?"): he
   listens to what the PC plays for eleven seconds and measures it himself (`song_sound.rs`); nothing is
   looked up, and a song without a clear beat or key gets that answer.
@@ -1456,6 +1462,10 @@ Notes, lists, clocks and charts go up without the language model: "add a note sa
 mean the latest one of that kind. "… in a new window" gives a note a window of its own, and "close
 the note" closes that too. "What's on the board?" names his board, blocks, windows and widgets.
 
+"Count down to New Year" opens a clock with the time that is left: seconds on the outer ring, minutes
+and hours on the two inside it. The last ten seconds stand large and tick; at midnight fireworks go up
+for a minute and a half over the year's figures, with their sound, and he wishes a happy new year.
+"Show me fireworks" has them at once, "stop the fireworks" ends them.
 After a timer rings, “Thank you, can you close that window?” dismisses that timer. “Close all
 windows” clears finished timers along with his other cards. Running and paused timers and your
 lists stay open. Start on a finished timer runs it again for the original duration.
@@ -2091,8 +2101,9 @@ Whisper decodes at normal priority and his windows draw at 30 frames a second. T
 "Above 4G Decoding" and "Resizable BAR" in the board's firmware widens that window for good.
 
 The file orders ("rename this", "zip these", "print it twice", "copy the path of this") read
-Dolphin's selection by copying it, so "make a new folder here" needs something selected in that
-folder. "Unzip my last download", "how big is my downloads folder" (he counts for eight seconds at
+Dolphin's selection by copying it; with nothing selected he takes the folder itself, which the window's
+title names and Dolphin confirms over D-Bus. "What's in this folder?", "how big is this folder?", "which file here is
+the biggest?" and "what's the newest file in my downloads?" are answered aloud, and "open it" is the file just named. "Unzip my last download", "how big is my downloads folder" (he counts for eight seconds at
 most) and "delete the last screenshot" (he asks first; it goes to the Trash) need nothing selected.
 "Eject my USB stick" asks UDisks2 to unmount it and to switch off its port, as Dolphin does.
 "Give my browser more processing power" ("divert processing power to Firefox") raises the weight of
@@ -2867,7 +2878,9 @@ nearly full drive are warned of from the start. That the PC is busy is no fault:
 graphics memory, a processor at its limit and failed Gradle builds are told only after "warn me
 about memory", "tell me when a build fails" and the like. "Stop warning me about memory" ends one
 alone, "turn off your notifications" ends everything he brings up by himself ("turn on your
-notifications" brings back what was on), and "which warnings are on?" lists them. The rain heads-up, the weather
+notifications" brings back what was on), and "which warnings are on?" lists them. "Don't notify me about
+that anymore", right after he brought something up, ends that kind of remark, whatever it was; "which
+warnings are on?" names it too, and "turn on your notifications" brings it back. The rain heads-up, the weather
 warnings and the knock alert stand in the same group. What you asked for yourself (a timer, a
 reminder, a rule of yours) is still said. "Turn off my notifications", without "your", means
 those of the PC: that is its do not disturb.
@@ -3054,7 +3067,9 @@ other sentence is an order as always. Ten questions unless you name a number (fi
 table up to 99, and two quiet minutes end it. "Quiz me on my flashcards" is still the deck.
 "Quiz me on capitals" ("ask me twenty capitals", "frag mich Hauptstädte ab") does the same with
 countries and their capitals, from his own table (`countries.rs`); "the capitals of Europe" and "ten
-African capitals" keep to one continent.
+African capitals" keep to one continent. "Quiz me on the periodic table" (the elements by their
+symbols), "… the capitals of the US states", "… the German states" and "… irregular verbs" (both past
+forms: "went, gone") are asked the same way, from `school_facts.rs`.
 
 "Song quiz" ("guess the song", "Liederraten") asks for your own songs (`song_quiz.rs`): he plays
 twelve seconds of one through Sonora, begun at a line where its title is not sung, and you say
@@ -3094,7 +3109,8 @@ old one. It needs no other program and nothing leaves the PC.
 "mirror this photo", "flip it" upside down, "make this picture black and white" ("… brighter", "… darker", "… sharper",
 "… more colourful"), "crop this picture to a square", "put these pictures side by side" ("… below each other", "make a
 collage of these pictures"; "dreh das Bild nach links", "mach das Foto heller", "leg die Bilder nebeneinander"). Each
-makes a new file beside the old one (`picture_edit.rs`). "What does this picture say?" and "copy the text from this
+makes a new file beside the old one (`picture_edit.rs`), and so do two at once: "make this picture black and white and
+brighter", "mirror it and make it darker". "Put my last two screenshots side by side" takes the newest ones. "What does this picture say?" and "copy the text from this
 picture" read its words on this PC; "describe this picture" asks the small picture model the room camera uses.
 
 **A picture's background by word**, for the picture open in front, those selected in the file manager or "my last
@@ -3204,7 +3220,11 @@ front of it, for ten minutes after the last one. One game is kept, across a rest
   (`chess_openings.rs`, from the same book that names your games). First an arrow shows each of your moves,
   then you play the line from memory; a wrong move goes back and the arrow comes for it. ANOTHER LINE
   ("another line") is the next variation, AGAIN the same once more. A defence you play with Black, the rest
-  with White, unless you say "as white". It touches neither your own game nor your record.
+  with White, unless you say "as white". It touches neither your own game nor your record. "What's the idea of the
+  Italian game?" ("explain the Sicilian Defence", "why do people play the London system?") tells you what both sides
+  of eighteen well-known openings are after (`chess_ideas.rs`) and asks whether to teach it to you; "what should I play
+  against e4?" (d4, c4, or one of those openings) and "which opening suits an attacking player?" ("a solid one", "a
+  beginner") name some.
 - **Clocks.** Under NEW GAME you choose one: 1, 3, 5, 10 or 30 minutes a side, 3 with 2 seconds a move or
   15 with 10. By voice: "play chess with five minutes", "a blitz game of chess". They run once both sides
   have moved and stand still while the board is closed. Whose time is up has lost; against a bare king it
@@ -3268,7 +3288,8 @@ Small helpers with no model and no network, in English and German:
 
 | Say | He does |
 |---|---|
-| "Flip a coin", "roll a d20", "roll two dice", "würfle" | a coin or dice |
+| "Flip a coin", "flip a coin three times", "roll a d20", "roll two dice", "würfle" | a coin or dice |
+| "Choose between pizza and pasta", "choose for me: pizza or pasta", "who should start, Max or Tim?" | one of them, by chance |
 | "Pick a number between 1 and 50", "choose between pizza and pasta" | a random pick |
 | "What day is 100 days from now", "add six weeks to 2 February", "welcher Tag ist in 100 Tagen" | date sums |
 | "What date is next Friday", "what day is the 3rd of March", "welcher Tag ist der 1.1.2027" | the weekday and the date of a day |
@@ -3306,6 +3327,11 @@ Small helpers with no model and no network, in English and German:
 | "Which is bigger, 9.9 or 9.11", "how many letters are in banana", "how many r's are in strawberry", "spell lemon backwards", "what comes after Q" | figures and letters, counted instead of guessed |
 | "I have 50 euros and buy two games for 12.50 each, what's left", "a bus holds 52 people, how many buses do 180 people need" | the language model writes the sum, with the numbers of the story and no others; the calculator works it out and he tells both. A sum that leaves a number out, or that comes to something else than the model expected, is worked out a second time; where the doubt stays he says that he isn't certain, and answers as in any talk |
 | "What are the factors of 12", "is 84 divisible by 7", "what is the remainder of 17 divided by 5", "prime factors of 84" | worked out |
+| "Solve x squared minus 5x plus 6 equals 0", "what are the roots of x² - 4", "is x = 2 right for …" | equations of the first and second degree, with every step in a window |
+| "The area of a circle with radius 5", "the hypotenuse of a triangle with sides 3 and 4", "the volume of a cylinder with radius 2 and height 5" | circles, triangles, rectangles, cubes, boxes, balls, cylinders and cones, with the sum behind it |
+| "The greatest common divisor of 12 and 18", "simplify 12 over 18", "3/4 plus 1/6", "0.75 as a fraction", "the derivative of 3x² + 2x" | worked out exactly; fractions stay fractions |
+| "What's my best subject", "what do I need in the next test to get 12 points in maths" | from the points he has been told ("I got 13 points in physics") |
+| "Send Max my shopping list" | what is still open on it, as a WhatsApp message; he asks before it goes |
 | "How do I get better at chess", "what should I cook tonight", "what do I do on a rainy Sunday" | advice from the language model, never an order to one of his tools |
 | "When is Easter", "when does winter start", "when do the clocks change", "how many days does February have", "wann ist Muttertag" | the calendar's own days; moving feasts as they are kept in Germany |
 | "Use the larger language model", "which language model are you using", "switch back to the small model" | the larger model on the graphics card, on or off, and who answers now (see "How he understands you") |

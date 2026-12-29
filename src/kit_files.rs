@@ -72,6 +72,24 @@ static TOLD_DOWNLOAD: LazyLock<Regex> = LazyLock::new(|| {
 static UNZIP_LAST: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:unzip|extract|unpack|decompress)\s+(?:(?:my\s+|the\s+)?(?:last|latest|newest)\s+(?:download(?:ed)?(?:\s+(?:file|archive|zip))?|zip(?:\s+file)?|archive)|what\s+i\s+(?:just\s+|last\s+)?downloaded)$|^entpacke?\s+(?:meinen?\s+|den\s+|das\s+|die\s+)?letzten?s?\s+(?:download|archiv|zip(?:[\s-]*datei)?)$")
 });
+/// "What's in this folder?", "how big is this folder?", "what's the biggest file here?": the file manager in front.
+static HERE: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
+    const FOLDER: &str = r"(?:this|the\s+open|the\s+current|dieser|diesem|der|dem)\s+(?:folder|directory|ordner)";
+    let of = |superlative: &str, german: &str| {
+        let at = format!(r"(?:(?:in|of|from|von)\s+{FOLDER}|(?:in\s+)?here|hier(?:\s+drin)?|(?:in|from|of)\s+(?:my\s+|the\s+)?(?P<at>downloads|documents|pictures|videos|desktop)(?:\s+folder)?)");
+        re(&format!(
+            r"^(?:whats|what\s+is|which\s+is|which\s+file\s+is|show\s+me|show)\s+(?:the\s+)?(?:{superlative})\s+(?:file|thing|one)\s+{at}$|^which\s+(?:file|one)\s+{}\s+is\s+(?:the\s+)?(?:{superlative})$|^(?:was|welche|welches)\s+ist\s+(?:die|das)\s+(?:{german})\s+(?:datei|ding)\s+{}$",
+            at.replace("?P<at>", "?P<at2>"),
+            at.replace("?P<at>", "?P<at3>")
+        ))
+    };
+    vec![
+        (re(&format!(r"^(?:whats|what\s+is|was\s+ist)\s+in\s+{FOLDER}$|^(?:how\s+many|which|what)\s+(?:files|things|items)\s+are\s+(?:there\s+)?(?:in\s+{FOLDER}|here)$|^wie\s+viele\s+dateien\s+sind\s+(?:in\s+{FOLDER}|hier)$")), "inside"),
+        (re(&format!(r"^how\s+(?:big|large|full)\s+is\s+{FOLDER}$|^how\s+much\s+space\s+does\s+{FOLDER}\s+(?:take|use|need)(?:\s+up)?$|^wie\s+(?:groß|gross|voll)\s+ist\s+{FOLDER}$")), "size"),
+        (of("biggest|largest", "größte"), "biggest"),
+        (of("newest|latest|most\\s+recent", "neueste|neuste"), "newest"),
+    ]
+});
 /// "How big is my downloads folder?", "how much space do my videos take?"
 static FOLDER_SIZE: LazyLock<Regex> = LazyLock::new(|| {
     const AT: &str = "downloads?|documents|pictures|photos|videos|movies|music|desktop|screenshots|dokumente|bilder|fotos|musik|filme";
@@ -207,6 +225,9 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
     if UNZIP_LAST.is_match(s) {
         return Some(json!({"action": "unzip", "last": true}));
     }
+    if let Some((c, ask)) = HERE.iter().find_map(|(said, ask)| Some((said.captures(s)?, *ask))) {
+        return Some(json!({"action": "folder_here", "ask": ask, "folder": pick(&c, &["at", "at2", "at3"])}));
+    }
     if let Some(c) = FOLDER_SIZE.captures(s) {
         return Some(json!({"action": "folder_size", "folder": pick(&c, &["a", "b", "c", "d"])?}));
     }
@@ -240,7 +261,7 @@ pub fn only_looks(args: &Value) -> bool {
         "last_download" => args["tell"] == true,
         "free_space" => !args["confirmed"].as_bool().unwrap_or(false),
         // (Nothing goes without his click in the window.)
-        "duplicates" | "folder_size" => true,
+        "duplicates" | "folder_size" | "folder_here" => true,
         "pdf" => args["do"] == "count",
         "describe_picture" => true,
         "read_picture" => args["copy"] != true,
@@ -279,6 +300,7 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         "zip" => zip(ctx).await,
         "unzip" => unzip(ctx, args["last"] == true).await,
         "folder_size" => folder_size(args["folder"].as_str().unwrap_or("")).await,
+        "folder_here" => folder_here(ctx, args).await,
         "screenshots" => {
             let last = tokio::task::spawn_blocking(crate::image_viewer::latest_screenshot).await.map_err(|e| e.to_string())?.ok_or("I found no screenshot of yours, Sir.")?;
             let folder = last.parent().map(Path::to_path_buf).ok_or("I found no screenshot of yours, Sir.")?;
@@ -334,7 +356,7 @@ pub(crate) fn name_of(path: &Path) -> String {
 
 // ---------------------------------------------------------------------- the selection ----
 
-const NOTHING_IN_FRONT: &str = if cfg!(windows) { "I see no Explorer window, Sir: open the folder first." } else { "Nothing is selected in Dolphin, Sir: select it first." };
+const NOTHING_IN_FRONT: &str = if cfg!(windows) { "I see no Explorer window, Sir: open the folder first." } else { "I can't tell which folder you mean, Sir: select something in it first." };
 
 /// The folder of the file manager in front and what is selected there.
 pub(crate) async fn selection(ctx: &ToolContext) -> Result<(PathBuf, Vec<PathBuf>), String> {
@@ -344,7 +366,14 @@ pub(crate) async fn selection(ctx: &ToolContext) -> Result<(PathBuf, Vec<PathBuf
         tokio::task::spawn_blocking(explorer_selection).await.map_err(|e| e.to_string())?
     };
     #[cfg(not(windows))]
-    let found = manager_selection(ctx).await?;
+    let found = match manager_selection(ctx).await? {
+        // (With nothing selected it is the folder itself: "what's in this folder?", "make a new folder here".)
+        None => {
+            let title = ctx.focus.foreground().map(|window| window.title).unwrap_or_default();
+            tokio::task::spawn_blocking(move || dolphins_folder(&title)).await.ok().flatten().map(|folder| (folder, Vec::new()))
+        }
+        found => found,
+    };
     found.ok_or_else(|| NOTHING_IN_FRONT.to_string())
 }
 
@@ -438,6 +467,39 @@ async fn manager_selection(ctx: &ToolContext) -> Result<Option<(PathBuf, Vec<Pat
     let out = out?;
     let items: Vec<PathBuf> = String::from_utf8_lossy(&out.stdout).lines().filter(|l| !l.starts_with('#')).filter_map(path_of_url).collect();
     Ok(items.first().and_then(|p| p.parent()).map(|folder| (folder.to_path_buf(), items.clone())))
+}
+
+/// The folder a Dolphin window's title names: a whole path, or the name alone.
+#[cfg(not(windows))]
+fn folder_in_title(title: &str) -> Option<&str> {
+    Some(title.trim().strip_suffix("Dolphin")?.trim_end().trim_end_matches(['—', '–', '-']).trim()).filter(|name| !name.is_empty())
+}
+
+/// The folder Dolphin shows in front. Its title names it; which of the folders of that name it is, Dolphin says.
+#[cfg(not(windows))]
+fn dolphins_folder(title: &str) -> Option<PathBuf> {
+    let name = folder_in_title(title)?;
+    if name.starts_with('/') {
+        return Some(PathBuf::from(name)).filter(|path| path.is_dir());
+    }
+    const BUS: &str = "org.freedesktop.DBus";
+    let names: Vec<String> = crate::kde::call(BUS, "/org/freedesktop/DBus", BUS, "ListNames", &()).ok()?;
+    let dolphins: Vec<String> = names.into_iter().filter(|name| name.starts_with("org.kde.dolphin-")).collect();
+    let open = |path: &PathBuf| {
+        let Ok(url) = reqwest::Url::from_directory_path(path) else { return false };
+        let url = url.as_str().trim_end_matches('/');
+        // (Each window of a Dolphin has its number.)
+        dolphins.iter().any(|dolphin| (1..=8).any(|n| crate::kde::call::<_, bool>(dolphin, &format!("/dolphin/Dolphin_{n}"), "org.kde.dolphin.MainWindow", "isUrlOpen", &(url,)) == Ok(true)))
+    };
+    let home = crate::apps::home_dir()?;
+    let until = std::time::Instant::now() + Duration::from_secs(3);
+    let hidden = |entry: &walkdir::DirEntry| entry.depth() > 0 && entry.file_name().to_string_lossy().starts_with('.');
+    let folders = [(home.clone(), 6), (PathBuf::from("/run/media"), 7)].into_iter().flat_map(|(root, deep)| {
+        walkdir::WalkDir::new(root).min_depth(1).max_depth(deep).into_iter().filter_entry(move |entry| entry.file_type().is_dir() && !hidden(entry)).flatten()
+    });
+    let named = folders.take_while(|_| std::time::Instant::now() < until).filter(|entry| entry.file_name() == name).map(walkdir::DirEntry::into_path);
+    // (His own folder is called "Home" there.)
+    named.chain([home.clone()]).find(open)
 }
 
 /// A `file://` address as the path it names (Explorer's folders, Dolphin's selection, KDE's
@@ -642,6 +704,76 @@ fn weigh(root: &Path, until: std::time::Instant) -> (u64, u64, Option<(u64, Path
     (bytes, files, largest, true)
 }
 
+/// A folder itself: how many files and folders lie in it, its biggest and its newest file.
+fn seen_in(folder: &Path) -> (usize, usize, Option<(u64, PathBuf)>, Option<(SystemTime, PathBuf)>) {
+    let (mut files, mut folders, mut biggest, mut newest) = (0, 0, None, None);
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten().filter(|entry| !entry.file_name().to_string_lossy().starts_with('.')) {
+        let Ok(meta) = std::fs::metadata(entry.path()) else { continue };
+        if meta.is_dir() {
+            folders += 1;
+            continue;
+        }
+        files += 1;
+        biggest = biggest.max(Some((meta.len(), entry.path())));
+        newest = newest.max(meta.modified().ok().map(|at| (at, entry.path())));
+    }
+    (files, folders, biggest, newest)
+}
+
+/// "What's in this folder?", "how big is this folder?", "what's the newest file in my downloads?"
+async fn folder_here(ctx: &ToolContext, args: &Value) -> Result<String, String> {
+    use crate::disk_map::{group, spoken_size};
+    if tied() {
+        return Ok(not_in_a_test("Would look into the folder in front"));
+    }
+    let ask = args["ask"].as_str().unwrap_or("inside").to_string();
+    let folder = match args["folder"].as_str() {
+        Some(named) => crate::disk_map::resolve(Some(named))?,
+        // (One folder selected in it is the one he means by its size and by what is in it.)
+        None => match selection(ctx).await? {
+            (_, items) if items.len() == 1 && items[0].is_dir() && matches!(ask.as_str(), "inside" | "size") => items.into_iter().next().unwrap_or_default(),
+            (folder, _) => folder,
+        },
+    };
+    let name = name_of(&folder);
+    let (files, folders, biggest, newest, (bytes, inside, _, all)) = tokio::task::spawn_blocking(move || {
+        let (files, folders, biggest, newest) = seen_in(&folder);
+        let weight = if matches!(ask.as_str(), "inside" | "size") { weigh(&folder, std::time::Instant::now() + Duration::from_secs(8)) } else { (0, 0, None, true) };
+        (files, folders, biggest, newest, weight)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let many = |n: usize, what: &str| format!("{} {what}{}", group(n as u64), if n == 1 { "" } else { "s" });
+    let newest = newest.map(|(_, path)| path);
+    let line = match args["ask"].as_str().unwrap_or("inside") {
+        _ if files + folders == 0 => format!("{name} is empty, Sir."),
+        "biggest" => match &biggest {
+            Some((size, path)) => format!("The biggest is {}, {}, Sir.", name_of(path), spoken_size(*size)),
+            None => format!("{name} holds folders only, Sir."),
+        },
+        "newest" => match &newest {
+            Some(path) => format!("The newest is {}, Sir.", name_of(path)),
+            None => format!("{name} holds folders only, Sir."),
+        },
+        ask => {
+            let size = format!("{}{}", if all { "" } else { "more than " }, spoken_size(bytes));
+            if ask == "size" {
+                format!("{name} takes {size}, Sir, with {}.", many(inside as usize, "file"))
+            } else {
+                let held = [(files, "file"), (folders, "folder")].into_iter().filter(|(n, _)| *n > 0).map(|(n, what)| many(n, what)).collect::<Vec<_>>().join(" and ");
+                format!("{name} holds {held}, {size}, Sir.{}", newest.as_ref().filter(|_| files > 1).map(|path| format!(" The newest is {}.", name_of(path))).unwrap_or_default())
+            }
+        }
+    };
+    // ("Open it" is the file just named.)
+    match args["ask"].as_str() {
+        Some("biggest") => biggest.iter().for_each(|(_, path)| ctx.focus.note_file(path)),
+        Some("newest") => newest.iter().for_each(|path| ctx.focus.note_file(path)),
+        _ => {}
+    }
+    Ok(say(&line, &line))
+}
+
 async fn folder_size(named: &str) -> Result<String, String> {
     use crate::disk_map::{group, spoken_size};
     let known = match named {
@@ -708,15 +840,23 @@ fn picture_copy(src: &Path, to: Option<&str>) -> Result<PathBuf, String> {
     match to {
         Some(ext) => save_picture(src, img, "", Some(ext)),
         None => {
-            let long = img.width().max(img.height());
-            let target = (long / 2).min(1920);
-            if target < 16 {
+            if img.width().max(img.height()) < 32 {
                 return Err(format!("{} is tiny already, Sir.", name_of(src)));
             }
             let ext = if img.color().has_alpha() { "png" } else { "jpg" };
-            save_picture(src, img.resize(target, target, image::imageops::FilterType::Lanczos3), " (small)", Some(ext))
+            save_picture(src, smaller(&img), " (small)", Some(ext))
         }
     }
+}
+
+/// "Make this picture smaller": half as wide, at most 1920 across.
+pub(crate) fn smaller(img: &image::DynamicImage) -> image::DynamicImage {
+    let side = (img.width().max(img.height()) / 2).clamp(1, 1920);
+    img.resize(side, side, image::imageops::FilterType::Lanczos3)
+}
+
+pub(crate) fn asks_smaller(s: &str) -> bool {
+    SHRINK.is_match(s)
 }
 
 /// A picture the way up its camera meant. (A phone's photo made smaller lay on its side.)
@@ -1185,6 +1325,26 @@ mod tests {
         for (said, folder) in [("How big is my downloads folder?", "downloads"), ("How much space do my videos take up?", "videos"), ("How large are my pictures", "pictures"), ("Wie groß ist mein Download-Ordner?", "download")] {
             assert_eq!(order(said), json!({"action": "folder_size", "folder": folder}), "{said}");
         }
+        for (said, ask, folder) in [
+            ("What's in this folder?", "inside", Value::Null), ("How many files are here?", "inside", Value::Null), ("How big is this folder?", "size", Value::Null),
+            ("What's the biggest file in this folder?", "biggest", Value::Null), ("Which file here is the biggest?", "biggest", Value::Null), ("Show me the newest file in Downloads", "newest", json!("downloads")),
+            ("What's the newest file here?", "newest", Value::Null), ("Was ist in diesem Ordner?", "inside", Value::Null), ("Was ist die größte Datei hier?", "biggest", Value::Null),
+        ] {
+            assert_eq!(order(said), json!({"action": "folder_here", "ask": ask, "folder": folder}), "{said}");
+        }
+        let dir = std::env::temp_dir().join(format!("jai-seen-in-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("big.bin"), [0u8; 900]).unwrap();
+        std::fs::write(dir.join("small.txt"), "a").unwrap();
+        std::fs::write(dir.join(".hidden"), [0u8; 5000]).unwrap();
+        std::fs::File::options().write(true).open(dir.join("big.bin")).unwrap().set_modified(SystemTime::now() - Duration::from_secs(900)).unwrap();
+        #[cfg(not(windows))]
+        for (title, name) in [("Example Folder — Dolphin", Some("Example Folder")), ("/srv/data — Dolphin", Some("/srv/data")), ("Example - Dolphin", Some("Example")), ("Example Page — Firefox", None), ("Dolphin", None)] {
+            assert_eq!(folder_in_title(title), name, "{title}");
+        }
+        let (files, folders, biggest, newest) = seen_in(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!((files, folders, name_of(&biggest.unwrap().1), name_of(&newest.unwrap().1)), (2, 1, "big.bin".into(), "small.txt".into()));
         assert_eq!(order("Show me my screenshots"), json!({"action": "screenshots"}));
         assert_eq!(order("Open my screenshots folder"), json!({"action": "screenshots"}));
         assert_eq!(order("Delete the last screenshot"), json!({"action": "trash_screenshot"}));

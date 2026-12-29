@@ -147,7 +147,10 @@ static LIGHT: LazyLock<Regex> = LazyLock::new(|| {
 
 /// "Turn off the screens", "monitors off", "schalte die Bildschirme wieder an".
 fn light_command(s: &str) -> Option<Value> {
-    let c = LIGHT.captures(s)?;
+    // ("Turn on mass screens" was heard on 2026-12-28, with all of them dark.)
+    static MY: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:mass|mess|miss|mice|mine|mai|may|most|must|mash|moss|nice)\s+(screens?|monitors?|displays?)\b"));
+    let s = MY.replace(s, "my $1");
+    let c = LIGHT.captures(&s)?;
     let on = (1..=5).any(|i| c.name(&format!("on{i}")).is_some());
     let which = Which::of((0..12).find_map(|i| c.name(&format!("which{i}")))?.as_str());
     Some(json!({"action": if on { "on" } else { "off" }, "monitors": which.name()}))

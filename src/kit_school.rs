@@ -43,6 +43,15 @@ static SHOW: LazyLock<Regex> = LazyLock::new(|| {
         r"^(?:(?:what|which) (?:grades?|points|marks?) (?:did i get|do i have|have i got)|(?:whats|what is|what are) my (?:grades?|marks?)|welche (?:noten?|punkte) habe ich|what(?:'s|s| s| is) my (?:average|grade average|points average)|how am i doing at school|show (?:me )?my (?:grades|points|marks)|wie ist mein (?:schnitt|durchschnitt|notenschnitt|punkteschnitt)|was ist mein (?:schnitt|durchschnitt)|zeig(?:e)? (?:mir )?meine (?:noten|punkte))(?:\s+(?:in|im|bei)\s+(?:der |dem )?{SUBJECT})?$"
     ))
 });
+/// "What's my best subject?", "what do I need in the next test to get 12 points in maths?"
+static OF_ALL: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:(?:what(?:'s|s| s| is)|which (?:subject )?is|which one is) my (?P<a>best|worst|strongest|weakest)(?: subject)?|(?:in )?(?:which|what) subject (?:is my (?P<b>best|worst|strongest|weakest)|am i (?:the )?(?P<c>best|worst|strongest|weakest)(?: (?:in|at))?)|(?:was|welches) ist mein (?P<d>beste|schlechteste|stärkste|schwächste)s fach|(?:what(?:'s|s| s| is) )?(?:the |my )?average (?:of|in) (?P<all>(?:all )?my (?:grades|points|marks)))$")
+});
+static NEED: LazyLock<Regex> = LazyLock::new(|| {
+    re(&format!(
+        r"^(?:what|how many points|how much|which (?:grade|mark)) do i need (?:(?:in|on|for) (?:my |the )?next (?:test|exam|one) )?(?:in {SUBJECT} )?(?:to (?:get|reach|have|be at|get to|average)|for)(?: an?)?(?: average of)? (?P<n>\d{{1,2}})(?: points?)?(?: average)?(?: in (?P<s2>[\p{{L}}][\p{{L}} ]{{1,30}}?))?$|^(?:wie viele punkte|was) brauche ich (?:in (?:der nächsten |dem nächsten )?(?P<s3>[\p{{L}}][\p{{L}} ]{{1,30}}?) )?für (?:einen schnitt von )?(?P<n2>\d{{1,2}})(?: punkte)?(?: in (?P<s4>[\p{{L}}][\p{{L}} ]{{1,30}}?))?$"
+    ))
+});
 static FORGET_LAST: LazyLock<Regex> =
     LazyLock::new(|| re(r"^(?:delete|remove|forget) (?:my |the )?last (?:grade|points|mark)|^(?:lösch|vergiss) (?:meine |die )?letzte (?:note|punktzahl)"));
 static PACK: LazyLock<Regex> = LazyLock::new(|| {
@@ -55,7 +64,7 @@ static HOMEWORK: LazyLock<Regex> = LazyLock::new(|| {
     const WHEN: &str = r"(?: (?:left|open|due|to do|(?:for |by )?(?:today|tomorrow|this week|next week|monday|tuesday|wednesday|thursday|friday)))*";
     const WANN: &str = r"(?: (?:noch|auf|offen|zu machen|(?:für |bis )?(?:heute|morgen|diese woche|nächste woche|montag|dienstag|mittwoch|donnerstag|freitag)))*";
     re(&format!(
-        r"^(?:what|which) homework (?:is left|is due|do (?:i|we) have|have (?:i|we) got|is open|is there)|^(?:(?:whats|what is) due|what do (?:i|we) have to (?:do|hand in|turn in) for school|what (?:is|do (?:i|we) have) due){WHEN}(?: (?:at|for|in) school)?$|^was habe? (?:ich|wir){WANN} auf$|^(?:do (?:i|we) have|have (?:i|we) got|did (?:i|we) get|is there|are there|got) (?:any |some |more )?homework{WHEN}$|^(?:any |my )?homework{WHEN}$|^(?:whats|what is|what are) (?:my|the) homework{WHEN}$|^(?:show|list|read|tell|check)(?: me)? (?:my|the) homework{WHEN}$|^did i (?:finish|do) (?:all (?:of )?)?my homework{WHEN}$|^(?:is|have i got) (?:all (?:of )?)?my homework done$|^welche hausaufgaben (?:habe ich|haben wir|hab ich|sind offen|muss ich machen)|^(?:habe|hab|haben) (?:ich|wir) (?:noch |irgendwelche )?hausaufgaben{WANN}$|^(?:gibt es|sind) (?:noch )?hausaufgaben{WANN}$|^was (?:habe|hab|haben) (?:ich|wir) (?:für hausaufgaben )?(?:für morgen |bis morgen )?auf$|^(?:zeig(?:e)? (?:mir )?)?(?:meine )?hausaufgaben{WANN}$"
+        r"^(?:what|which) homework (?:is (?:still |yet )?(?:left|due|open|missing|there|to do)|do (?:i|we) (?:still )?have|have (?:i|we) (?:still )?got)|^(?:(?:whats|what is) due|what do (?:i|we) have to (?:do|hand in|turn in) for school|what (?:is|do (?:i|we) have) due){WHEN}(?: (?:at|for|in) school)?$|^was habe? (?:ich|wir){WANN} auf$|^(?:do (?:i|we) have|have (?:i|we) got|did (?:i|we) get|is there|are there|got) (?:any |some |more )?homework{WHEN}$|^(?:any |my )?homework{WHEN}$|^(?:whats|what is|what are) (?:my|the) homework{WHEN}$|^(?:show|list|read|tell|check)(?: me)? (?:my|the) homework{WHEN}$|^did i (?:finish|do) (?:all (?:of )?)?my homework{WHEN}$|^(?:is|have i got) (?:all (?:of )?)?my homework done$|^welche hausaufgaben (?:habe ich|haben wir|hab ich|sind offen|muss ich machen)|^(?:habe|hab|haben) (?:ich|wir) (?:noch |irgendwelche )?hausaufgaben{WANN}$|^(?:gibt es|sind) (?:noch )?hausaufgaben{WANN}$|^was (?:habe|hab|haben) (?:ich|wir) (?:für hausaufgaben )?(?:für morgen |bis morgen )?auf$|^(?:zeig(?:e)? (?:mir )?)?(?:meine )?hausaufgaben{WANN}$"
     ))
 });
 static HOMEWORK_TICK: LazyLock<Regex> = LazyLock::new(|| {
@@ -471,6 +480,15 @@ pub fn grades_command(s: &str) -> Option<Value> {
         let subject = subject(c.name("s")?.as_str())?;
         return (points <= 15).then(|| json!({"action": "add", "subject": subject, "points": points}));
     }
+    if let Some(c) = OF_ALL.captures(s) {
+        let which = ["a", "b", "c", "d"].iter().find_map(|name| c.name(name)).map(|which| if ["be", "strong", "stärk"].iter().any(|good| which.as_str().starts_with(good)) { "best" } else { "worst" });
+        return Some(which.map_or(json!({"action": "show"}), |which| json!({"action": "show", "which": which})));
+    }
+    if let Some(c) = NEED.captures(s) {
+        let subject = subject(["s", "s2", "s3", "s4"].iter().find_map(|name| c.name(name))?.as_str())?;
+        let points: u8 = c.name("n").or(c.name("n2"))?.as_str().parse().ok()?;
+        return (1..=15).contains(&points).then(|| json!({"action": "need", "subject": subject, "points": points}));
+    }
     if let Some(c) = SHOW.captures(s) {
         return Some(match c.name("s").and_then(|m| subject(m.as_str())) {
             Some(subject) => json!({"action": "show", "subject": subject}),
@@ -566,6 +584,21 @@ pub fn grades(args: &Value) -> Result<String, String> {
             let line = format!("Noted, Sir: {points} points in {subject}. {} now averages {:.1}.{next}", title_case(subject), average(&mine));
             Ok(say(&line, &line))
         }
+        "need" => {
+            let (subject, target) = (args["subject"].as_str().unwrap_or(""), args["points"].as_u64().unwrap_or(0) as f32);
+            let mine: Vec<u8> = all_grades().iter().filter(|(s, _)| s == subject).map(|(_, p)| *p).collect();
+            let need = (target * (mine.len() as f32 + 1.0) - mine.iter().map(|&p| p as f32).sum::<f32>()).ceil();
+            let line = match need {
+                _ if mine.is_empty() => format!("{target} points, Sir: it would be the first test in {subject} I know of."),
+                need if need > 15.0 => {
+                    let with: Vec<u8> = mine.iter().copied().chain([15]).collect();
+                    format!("One test can't do that, Sir: 15 points would make it {:.1}.", average(&with))
+                }
+                need if need <= 0.0 => format!("Any result will do, Sir: you stay above {target} in {subject}."),
+                need => format!("{need} point{} in the next test, Sir, if it counts like the others. You're at {:.1} now.", if need == 1.0 { "" } else { "s" }, average(&mine)),
+            };
+            Ok(say(&line, &line))
+        }
         "delete_last" => {
             let mut rows = crate::kit::list(GRADES);
             rows.sort_by(|a, b| a.0.cmp(&b.0));
@@ -588,6 +621,13 @@ pub fn grades(args: &Value) -> Result<String, String> {
                     } else {
                         format!("{} averages {:.1}, Sir, over {} {}.", title_case(subject), average(&mine), mine.len(), if mine.len() == 1 { "test" } else { "tests" })
                     }
+                }
+                None if args["which"].is_string() => {
+                    let mut subjects: Vec<(f32, String)> = by_subject(&all).into_iter().map(|(subject, points)| (average(&points), subject)).collect();
+                    subjects.sort_by(|a, b| b.0.total_cmp(&a.0));
+                    let best = args["which"] == "best";
+                    let (points, subject) = if best { &subjects[0] } else { &subjects[subjects.len() - 1] };
+                    format!("{}, Sir, with {points:.1} points on average.", title_case(subject))
                 }
                 None => {
                     let subjects = by_subject(&all);

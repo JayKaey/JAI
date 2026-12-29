@@ -79,6 +79,12 @@ static DICE_DE: LazyLock<Regex> = LazyLock::new(|| {
 static PICK: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(r"^(?:(?:pick|choose|give\s+me|gimme|name|gib\s+mir|nenn\s+mir|nimm)\s+(?:me\s+)?(?:a\s+|eine\s+)?)?(?:random\s+|zufällige\s+|zufalls)?(?:number|zahl)\s+(?:between|from|zwischen|von)\s+(?P<a>{N})\s+(?:and|to|und|bis)\s+(?P<b>{N})$|^(?:zufallszahl|random\s+number)\s+(?:between|from|zwischen|von)\s+(?P<c>{N})\s+(?:and|to|und|bis)\s+(?P<d>{N})$"))
 });
+/// "Flip a coin three times", "toss five coins".
+static COINS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:flip|toss|throw)\s+(?:me\s+)?(?:a\s+coin\s+(?:(?P<n>\w+)\s+times|(?P<twice>twice))|(?P<m>\w+)\s+coins)$|^(?:wirf|werf)\s+(?:mir\s+)?(?:eine\s+münze\s+(?P<g>\w+)\s?mal|(?P<h>\w+)\s+münzen)$"));
+/// "Choose for me: pizza or pasta", "who should start, Max or Tim?".
+static FOR_ME: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(?i)^(?:please\s+)?(?:(?:choose|pick|decide|wähle|entscheide)\s+(?:for\s+me|für\s+mich)|who\s+(?:should|shall|has\s+to|gets\s+to)\s+(?:start|begin|go(?:\s+first)?|pay|cook|drive|play(?:\s+first)?|do\s+it|clean\s+up|wash\s+up)|wer\s+(?:soll|muss|darf)\s+(?:anfangen|beginnen|zahlen|kochen|fahren|aufräumen))\s*[:,]?\s+(.+?\s(?:or|oder)\s.+?)[.!?]*$")
+});
 static CHOOSE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:choose|pick|decide|select|wähle|waehle|entscheide(?:\s+dich)?)\s+(?:one\s+|eins\s+)?(?:between|from|of|zwischen|aus)\s+"));
 static OPTIONS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:between|from|of|zwischen|aus)\s+(.+?)[.!?]*$"));
 static SPLIT_OPTIONS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\s*,\s*(?:(?:and|or|und|oder)\s+)?|\s+(?:and|or|und|oder)\s+"));
@@ -111,16 +117,21 @@ fn pick_command(s: &str) -> Option<Value> {
 }
 
 fn choose_command(s: &str, original: &str) -> Option<Value> {
-    if !CHOOSE.is_match(s) {
-        return None;
-    }
-    let list = OPTIONS.captures(original.trim())?.get(1)?.as_str().to_string();
+    let list = match FOR_ME.captures(original.trim()) {
+        Some(c) => c[1].to_string(),
+        None if CHOOSE.is_match(s) => OPTIONS.captures(original.trim())?.get(1)?.as_str().to_string(),
+        None => return None,
+    };
     let options: Vec<&str> = SPLIT_OPTIONS.split(&list).map(str::trim).filter(|o| !o.is_empty()).collect();
     ((2..=20).contains(&options.len())).then(|| json!({ "action": "choose", "options": options }))
 }
 
-fn coin() -> Result<String, String> {
-    reply(if below(2)? == 0 { "Heads, Sir." } else { "Tails, Sir." }.to_string())
+fn coin(args: &Value) -> Result<String, String> {
+    let count = args["count"].as_u64().unwrap_or(1).clamp(1, 20);
+    let sides = (0..count).map(|_| below(2).map(|side| if side == 0 { "heads" } else { "tails" })).collect::<Result<Vec<_>, _>>()?;
+    let heads = sides.iter().filter(|side| **side == "heads").count();
+    let line = crate::kit_notes::capitalised(&sides.join(", "));
+    reply(if count == 1 { format!("{line}, Sir.") } else { format!("{line}: heads {heads} of {count}, Sir.") })
 }
 
 fn dice(args: &Value) -> Result<String, String> {
@@ -827,6 +838,11 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
     let today = Local::now().date_naive();
     COIN.is_match(s)
         .then(|| json!({ "action": "coin" }))
+        .or_else(|| {
+            let c = COINS.captures(s)?;
+            let count = if c.name("twice").is_some() { 2 } else { num(["n", "m", "g", "h"].iter().find_map(|k| c.name(k))?.as_str())? };
+            (2..=20).contains(&count).then(|| json!({ "action": "coin", "count": count }))
+        })
         .or_else(|| dice_command(s))
         .or_else(|| pick_command(s))
         .or_else(|| choose_command(s, original))
@@ -844,7 +860,7 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
 
 pub async fn run(args: &Value) -> Result<String, String> {
     match args["action"].as_str().unwrap_or("") {
-        "coin" => coin(),
+        "coin" => coin(args),
         "dice" => dice(args),
         "pick" => pick(args),
         "choose" => choose(args),
@@ -939,7 +955,7 @@ mod tests {
             assert!((1..=20).contains(&n), "{n}");
         }
         assert!(dice(&json!({ "count": 3, "sides": 6 })).unwrap().contains(" in all, Sir."));
-        assert!(matches!(first(coin()).as_str(), "Heads, Sir." | "Tails, Sir."));
+        assert!(matches!(first(coin(&json!({}))).as_str(), "Heads, Sir." | "Tails, Sir."));
         assert!(choose(&json!({ "options": ["a"] })).is_err());
         assert_eq!(first(choose(&json!({ "options": ["x", "x"] }))), "X, Sir.");
         assert!(pick(&json!({ "lo": 9, "hi": 1 })).is_err());
@@ -1283,6 +1299,11 @@ mod tests {
         let road = |t: &str| crate::phrasings::route(&crate::wake::canon(t)).map(|(tool, args)| (tool, args["action"].as_str().unwrap_or("").to_string()));
         for (t, want) in [
             ("Flip a coin", "coin"),
+            ("Flip a coin three times", "coin"),
+            ("Toss five coins", "coin"),
+            ("Choose for me: pizza or pasta", "choose"),
+            ("Who should start, Max or Tim?", "choose"),
+            ("Who should go first Max, Tim or Mia?", "choose"),
             ("Jay, roll a d20", "dice"),
             ("Roll two dice", "dice"),
             ("Würfle", "dice"),

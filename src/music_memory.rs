@@ -215,6 +215,23 @@ pub fn end() {
     });
 }
 
+/// The title and the artist of a song J.A.I. knows by its sound, however Whisper wrote it: one heard
+/// here before, the newest first, or one with a show of its own in the party lyrics. (On 2026-12-27
+/// "Hell Bent for Leather" was written "Hellband for ladder", and "Hellbound" by somebody played.)
+pub(crate) fn known_song(said: &str, artist: Option<&str>) -> Option<(String, String)> {
+    let heard = with(|state| {
+        let rows = |conn: rusqlite::Connection| -> rusqlite::Result<Vec<(String, String)>> {
+            let mut asked = conn.prepare("SELECT title, artist FROM songs_heard GROUP BY title, artist ORDER BY MAX(at) DESC")?;
+            let rows = asked.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            rows.collect()
+        };
+        state.db.as_deref().and_then(|db| open(db).and_then(rows).ok()).unwrap_or_default()
+    });
+    let shows = crate::party_shows::BY_NAME.iter().map(|(title, by)| (title.to_string(), by.to_string()));
+    let by_him = |by: &str| artist.is_none_or(|a| a.is_empty() || crate::music::name_score(a, by) >= 0.78 || crate::music::compact(by).contains(&crate::music::compact(a)));
+    heard.into_iter().map(|(title, by)| (crate::music_lyrics::clean_title(&title), by)).chain(shows).find(|(title, by)| crate::music::sounds_same(said, title) && by_him(by))
+}
+
 /// What was heard between `from` and `to`, the oldest first, with what plays now.
 fn heard(from: DateTime<Local>, to: DateTime<Local>) -> Vec<Heard> {
     with(|state| {
@@ -886,6 +903,18 @@ fn mixed(mut songs: Vec<IndexedTrack>) -> Vec<IndexedTrack> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_song_he_knows_is_found_however_it_was_written_down() {
+        let known = |said: &str, artist: Option<&str>| known_song(said, artist).map(|(title, _)| title);
+        assert_eq!(known("hellband for ladder", None).as_deref(), Some("Hell Bent for Leather"));
+        assert_eq!(known("night rider", Some("avenatar")).as_deref(), Some("Nightrider"));
+        assert_eq!(known("knight rider", None).as_deref(), Some("Nightrider"));
+        assert_eq!(known("madhouse", Some("antrax")).as_deref(), Some("Madhouse"));
+        for (said, artist) in [("hellbound", None), ("madhouse", Some("somebody else")), ("play", None), ("football today", None)] {
+            assert_eq!(known(said, artist), None, "{said}");
+        }
+    }
 
     fn at(day: u32, h: u32, m: u32) -> DateTime<Local> {
         Local.with_ymd_and_hms(2026, 12, day, h, m, 0).unwrap()

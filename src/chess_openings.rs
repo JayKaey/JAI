@@ -78,7 +78,7 @@ fn plain(name: &str) -> String {
 }
 
 /// The words of a name that tell it from the others, German ones as the book has them.
-fn telling(asked: &str) -> Vec<String> {
+pub(crate) fn telling(asked: &str) -> Vec<String> {
     const LITTLE: &[&str] = &[
         "the", "a", "an", "of", "in", "my", "some", "called", "chess", "opening", "openings", "defense", "defence", "game", "variation", "line", "system", "die", "der", "das", "den", "eine", "einen", "eroffnung", "verteidigung", "variante",
         "partie", "schach", "schacheroffnung",
@@ -165,7 +165,7 @@ pub fn command(s: &str, at_the_board: bool) -> Option<Value> {
     static TEACH: LazyLock<Regex> = LazyLock::new(|| {
         re(concat!(
             r"^(?:(?:can|could|will|would) you |(?:lets|let us|i want to|id like to|help me(?: to)?|lass uns|ich will|ich möchte) )?",
-            r"(?:(?P<show>show me|zeig mir|zeige mir)|teach me|learn|practi[cs]e|train|drill|go through|bring mir|übe|üben|lern|lerne|trainiere?) ",
+            r"(?:(?P<show>show me|zeig mir|zeige mir)|teach (?:me|you)|learn|practi[cs]e|train|drill|go through|bring mir|übe|üben|lern|lerne|trainiere?) ",
             r"(?P<name>.+?)(?: (?:with me|mit mir|bei|beibringen|üben|lernen))*(?: (?:as|with|als|mit) (?P<side>white|black|weiß|schwarz))?(?: (?:with me|mit mir|bei))?$"
         ))
     });

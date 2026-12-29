@@ -857,8 +857,9 @@ pub fn parse_day(text: &str, today: NaiveDate) -> Option<NaiveDate> {
     let next = words.first().is_some_and(|w| matches!(*w, "next" | "nächsten" | "naechsten" | "nächster"));
     if let Some(wd) = words.iter().rev().find_map(|w| weekday_named(w.trim_end_matches(['s', ','])).or_else(|| weekday_named(w))) {
         let mut ahead = (wd.num_days_from_monday() as i64 - today.weekday().num_days_from_monday() as i64).rem_euclid(7);
-        if next && ahead == 0 {
-            ahead = 7;
+        // ("Next Wednesday", said on a Tuesday, is not tomorrow.)
+        if next && ahead <= 1 {
+            ahead += 7;
         }
         return Some(today + ChronoDuration::days(ahead));
     }

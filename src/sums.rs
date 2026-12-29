@@ -13,7 +13,7 @@ pub fn answer(text: &str, today: NaiveDate) -> Option<String> {
     let lower = text.trim().trim_end_matches(['?', '.', '!', ' ']).to_lowercase().replace('’', "'");
     when(&lower, today).or_else(|| until_the_clock(&lower)).or_else(|| clock_sum(&lower, Local::now().time())).or_else(|| letters(&lower)).or_else(|| {
         let figures = as_digits(&fix_commas(&lower, in_german(&lower)));
-        compared(&figures).or_else(|| sum(&figures, today))
+        compared(&figures).or_else(|| sum(&figures, today)).or_else(|| crate::school_sums::answer(&figures))
     })
 }
 
@@ -292,7 +292,7 @@ fn sum(said: &str, today: NaiveDate) -> Option<String> {
             r"^(?:(?:factorial of|fakultät von) (\d{1,2})|(\d{1,2}) (?:factorial|fakultät))$".to_string(),
             format!(r"^{N}{OF} (?:split|divided|shared|geteilt|aufgeteilt) (?:between|among|by|durch|zwischen|auf|unter) (\d+)(?: (?:people|persons|friends|of us|personen|leuten?|freunden?))$"),
             format!(r"^(?:an? |ein )?{N}(?: ?%| percent| prozent) (tip|trinkgeld|tax|sales tax|vat|mehrwertsteuer|steuern?|discount|rabatt) (?:on|for|of|auf|bei|für|von) {N}{OF}$"),
-            r"^(?:how (?:much|tall|long|high|big) is )?(\d+) ?(?:feet|foot|ft|fuß|') ?(?:and )?(\d{1,2})(?: ?(?:inches|inch|in|zoll|''|\x22))? (?:in|to) (centimet\w+|cm|zentimeter\w*|met\w+|m)$".to_string(),
+            r"^(?:how (?:much|tall|long|high|big) is |convert |change |turn |rechne )?(\d+) ?(?:feet|foot|ft|fuß|') ?(?:and )?(\d{1,2})(?: ?(?:inches|inch|in|zoll|''|\x22))? (?:in|to) (centimet\w+|cm|zentimeter\w*|met\w+|m)$".to_string(),
             format!(r"^(?:how tall is )?{N} ?(centimet\w+|cm|zentimeter\w*|met\w+|m)(?: tall)? (?:in|to) (?:feet|foot|ft)( and inches)?$"),
             r"^how old (?:is|are|am|was|would|will|were) (.+?)(?: in (\d{4}))?(?:,? (?:if|when) (?:i|he|she|they|you)(?:'m| am| was| is| were)?)? born in (\d{4})(?: be)?(?: in (\d{4}))?$".to_string(),
             format!(r"^(?:(?:how much (?:does|do|would|has|have) )?(?:each|everyone|everybody)(?: one| person| of us| of them)?(?: (?:pay|get|have to pay|owe))?,? (?:if|when) )?(\d+) (?:people|persons|friends|of us|personen|leute|freunde) (?:share|split|pay|teilen(?: sich)?) (?:a bill of |the bill of )?{N}{OF}(?:,? (?:how much|what|wie ?viel) [^\d%]{{1,40}})?$"),

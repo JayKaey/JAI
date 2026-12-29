@@ -2287,8 +2287,10 @@ mod tests {
                 if crate::ears::classify_addressee(line, &ctx).accepted() { "his" } else { "-" }
             });
             // (What a real turn does with one order on its own, where that differs: it is said another way first.)
-            let really = crate::phrasings::route(line).filter(|(tool, _)| one && !tool.starts_with('(')).map(|(tool, args)| format!("{tool} {args}")).filter(|really| *really != went);
-            println!("{:<4}{:<4}{as_said:<52} {went}{}", meant[0], meant[1], really.map(|r| format!("   REALLY {r}")).unwrap_or_default());
+            let found = crate::phrasings::route(line).filter(|(tool, _)| one && !tool.starts_with('('));
+            let undone = if found.as_ref().is_some_and(|(tool, args)| crate::intents::beyond_the_question(line, tool, args)) { "   LEFT UNDONE, a question" } else { "" };
+            let really = found.map(|(tool, args)| format!("{tool} {args}")).filter(|really| *really != went);
+            println!("{:<4}{:<4}{as_said:<52} {went}{}{undone}", meant[0], meant[1], really.map(|r| format!("   REALLY {r}")).unwrap_or_default());
         }
     }
 

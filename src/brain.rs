@@ -2861,6 +2861,12 @@ impl Brain {
     /// "him" / "that" in a message become the person and the thing the conversation is about.
     async fn prepare_args(&self, tool: &str, args: Value) -> Value {
         let mut args = self.inner.tools.stark.graph.resolve_args(tool, args);
+        // ("Send Max my shopping list": what stands on it.)
+        if tool == "send_whatsapp_message" {
+            if let Some(list) = args["message_text"].as_str().and_then(|text| crate::lists::as_message(&self.inner.tools.widgets.widgets(), text)) {
+                args["message_text"] = json!(list);
+            }
+        }
         // (The entry he means as it stands in the calendar, before he is asked about it.)
         if tool == "modify_or_delete_calendar_event" && !crate::platform::hands_off() && !crate::live_self_tester::dry() {
             args = self.inner.tools.pim.naming_the_entry(args).await;

@@ -1154,10 +1154,10 @@ static TIMER: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 static FOCUS_START: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:(?:start|engage|enter|activate|begin|turn on|switch to|starte|aktiviere)\s+)?(?:a\s+|the\s+|den\s+)?(?:focus|deep work|fokus|konzentration)(?:\s*(?:mode|session|time|modus|zeit))?(?:\s+(?:for|für)\s+(\d+)\s*(?:minutes?|mins?|minuten?))?$|^(?:i need to|let me|ich muss mich)\s+(?:focus|konzentrieren)(?:\s+for\s+(\d+)\s*minutes)?$|^(?:i cant|i cannot|i can not)\s+(?:focus|concentrate)(?:\s+(?:at all|anymore|right now))?$|^(?:(?:its |it is )?time to |let me |lets |i need to |i have to |gotta )?lock in(?:\s+(?:mode|now|time))?$|^i need to concentrate$|^ich kann mich nicht konzentrieren$")
+    re(r"^(?:start|begin|starte|beginne)\s+(?:a\s+|my\s+|the\s+|eine\s+)?(?:(?:study|studying|work|homework|learning)\s+session|lernphase|lernsitzung|lernsession|arbeitsphase)$|^(?:(?:start|engage|enter|activate|begin|turn on|switch to|starte|aktiviere)\s+)?(?:a\s+|the\s+|den\s+)?(?:focus|deep work|fokus|konzentration)(?:\s*(?:mode|session|time|modus|zeit))?(?:\s+(?:for|für)\s+(\d+)\s*(?:minutes?|mins?|minuten?))?$|^(?:i need to|let me|ich muss mich)\s+(?:focus|konzentrieren)(?:\s+for\s+(\d+)\s*minutes)?$|^(?:i cant|i cannot|i can not)\s+(?:focus|concentrate)(?:\s+(?:at all|anymore|right now))?$|^(?:(?:its |it is )?time to |let me |lets |i need to |i have to |gotta )?lock in(?:\s+(?:mode|now|time))?$|^i need to concentrate$|^ich kann mich nicht konzentrieren$")
 });
 static FOCUS_STOP: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:stop|end|exit|cancel|leave|finish|turn off|disengage)\s+(?:the\s+)?(?:focus|fokus)(?:\s*(?:mode|session|modus))?$|^(?:fokusmodus|fokus)\s+(?:beenden|aus|stoppen)$")
+    re(r"^(?:stop|end|exit|cancel|leave|finish|turn off|disengage)\s+(?:the\s+|my\s+)?(?:(?:focus|fokus)(?:\s*(?:mode|session|modus))?|(?:study|work|homework|learning)\s+session)$|^(?:fokusmodus|fokus)\s+(?:beenden|aus|stoppen)$")
 });
 static COPY_THAT: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:copy (?:that|this|it)(?: (?:to|into) (?:the |my )?clipboard)?|copy (?:your|the) (?:answer|reply|last answer)(?: (?:to|into) (?:the |my )?clipboard)?|put (?:that|it) (?:in|into|on) (?:the |my )?clipboard|kopier das|kopiere das|kopier es|in die zwischenablage)$")
@@ -1462,7 +1462,7 @@ fn assistant_command(s: &str, original: &str) -> Option<Intent> {
     }
     // "Start a 50 minute focus session", "let me focus for half an hour".
     static FOCUS_FOR: LazyLock<Regex> = LazyLock::new(|| {
-        const FOCUS: &str = r"(?:focus|deep work|concentration|pomodoro|fokus|konzentrations?)[ -]?(?:mode|session|time|block|sprint|timer|zeit|phase|sitzung)?";
+        const FOCUS: &str = r"(?:(?:focus|deep work|concentration|pomodoro|fokus|konzentrations?)[ -]?(?:mode|session|time|block|sprint|timer|zeit|phase|sitzung)?|(?:study|studying|learning|homework|work|lern|arbeits)[ -]?(?:session|sprint|phase|sitzung))";
         re(&format!(
             r"^(?:(?:start|begin|set|do|give me|i need|i want|let me have|turn on|switch on|enable|activate|starte?|beginne?|mach|gib mir|aktiviere?) )?(?:a |an |eine |ein |den |the |my )?(?:(?P<a>.+?)(?: of| lang)? {FOCUS}|{FOCUS} (?:for|of|für|von) (?P<b>.+))$|^(?:let me|i (?:want|need|have) to|help me(?: to)?) (?:focus|concentrate) (?:for )?(?P<c>.+)$|^ich (?:will|muss|möchte) mich (?P<d>.+?)(?: lang)? konzentrieren$"
         ))
@@ -4448,7 +4448,7 @@ static FOCUS_REMOVE: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:remove|dismiss|hide|get rid of|take away)\s+(?:it|that|this|that one|this one)$|^take\s+(?:it|that|this)\s+away$|^(?:entferne|entfern|nimm)\s+(?:es|das)(?:\s+weg)?$|^(?:mach|mache)\s+(?:es|das)\s+weg$|^weg\s+damit$")
 });
 static FOCUS_CLOSE_TAB: LazyLock<Regex> =
-    LazyLock::new(|| re(r"^(?:close|shut)\s+(?:(?:the|that|this|my|current|active|open|opened)\s+)+(?P<app>(?:web\s+)?browser|chrome|firefox|edge|brave|opera)?\s*tab(?:\s+(?:in|of|on)\s+(?:my|the)\s+(?P<in>browser|chrome|firefox|edge|brave|opera))?$|^(?:schließ|schließe|schliess|schliesse)\s+(?:(?:den|diesen|meinen|aktuellen|offenen)\s+)+(?P<de>browser)?[\s-]?tab(?:\s+im\s+(?P<im>browser))?$|^tab\s+(?:schließen|schliessen|zu)$"));
+    LazyLock::new(|| re(r"^(?:close|shut)\s+(?:(?:the|that|this|my|current|active|open|opened)\s+)+(?P<app>(?:web\s+)?browser|chrome|firefox|edge|brave|opera)?\s*tab(?:\s+i\s+(?:just\s+|last\s+)?opened(?:\s+last)?)?(?:\s+(?:in|of|on)\s+(?:my|the)\s+(?P<in>browser|chrome|firefox|edge|brave|opera))?$|^(?:schließ|schließe|schliess|schliesse)\s+(?:(?:den|diesen|meinen|aktuellen|offenen)\s+)+(?P<de>browser)?[\s-]?tab(?:\s+im\s+(?P<im>browser))?$|^tab\s+(?:schließen|schliessen|zu)$"));
 
 /// Sir explicitly means JAI's own window ("maximize JAI", "fullscreen yourself", "make the
 /// HUD full screen"). Checked on the raw sentence: normalisation drops a trailing "JAI".
@@ -5406,9 +5406,9 @@ fn music_command(s: &str) -> Option<Intent> {
         [
             (re(r"^(?:what|which) album (?:is|was) (?:this|that|it)(?: (?:song|track))?(?: (?:from|on|off))?$|^(?:what|which) album is (?:this|that|the) (?:song|track) (?:from|on|off)$|^whats (?:this|the) album(?: called)?$|^(?:von|aus|auf) welchem album ist (?:das|dieses lied|der song)$|^welches album ist das$"), "album"),
             (re(r"^who (?:is|was) (?:this|that) by$|^who (?:sings|sang|performs) (?:this|that|the) (?:song|track)$|^(?:who is|whos) (?:the|this) (?:artist|band|singer)(?: of (?:this|that) (?:song|track))?$|^(?:what|which) (?:band|artist|singer) is (?:this|that|it)$|^who (?:wrote|made|recorded) (?:this|that|the) (?:song|track)$|^is (?:this|that)(?: song| track)? by .+$|^von wem ist (?:das|dieses|das lied|dieses lied|der song)$|^wer singt (?:das|dieses|das lied|dieses lied|hier|da)$"), "artist"),
-            (re(r"^how much (?:of (?:this|the|that) (?:song|track) is (?:still )?left|time is (?:still )?left (?:in|of|on) (?:this|the|that) (?:song|track)|longer (?:is|does) (?:this|the|that) (?:song|track)(?: (?:go(?: on)?|last|run))?)$|^how long (?:until|till|before) (?:this|the|that) (?:song|track) (?:ends|is over|finishes|is done)$|^wie lange? (?:geht|läuft|dauert) (?:das|dieses|der) (?:lied|song) noch$"), "left"),
+            (re(r"^how much (?:of (?:this|the|that) (?:song|track|video|film|movie|episode|clip) is (?:still )?left|time is (?:still )?left (?:in|of|on) (?:this|the|that) (?:song|track|video|film|movie|episode|clip)|longer (?:is|does) (?:this|the|that) (?:song|track|video|film|movie|episode|clip)(?: (?:go(?: on)?|last|run))?)$|^how long (?:until|till|before) (?:this|the|that) (?:song|track|video|film|movie|episode|clip) (?:ends|is over|finishes|is done)$|^wie lange? (?:geht|läuft|dauert) (?:das|dieses|der) (?:lied|song|video|film) noch$"), "left"),
             (re(r"^when did (?:this|that|the) (?:song|track) come out$|^when was (?:this|that|the) (?:song|track) (?:released|made|recorded|written)$|^(?:what|which) year (?:is|was) (?:this|that|the) (?:song|track)(?: from| released| made)?$|^how old is (?:this|that|the) (?:song|track)$|^wie alt ist (?:das|dieses|der|dieser) (?:lied|song)$|^wann kam (?:das|dieses|der|dieser) (?:lied|song) (?:raus|heraus)$|^(?:von wann|aus welchem jahr) ist (?:das|dieses|der|dieser) (?:lied|song)$"), "year"),
-            (re(r"^how long (?:is|does) (?:this|the|that|the current) (?:song|track)(?: (?:go|last|run))?(?: for)?$|^wie lange? (?:ist|geht|dauert) (?:das|dieses|der) (?:lied|song)$"), "long"),
+            (re(r"^how long (?:is|does) (?:this|the|that|the current) (?:song|track|video|film|movie|episode|clip)(?: (?:go|last|run))?(?: for)?$|^wie lange? (?:ist|geht|dauert) (?:das|dieses|der) (?:lied|song|video|film)$"), "long"),
         ]
     });
     if let Some((_, ask)) = ONE_THING.iter().find(|(asked, _)| asked.is_match(s)) {
@@ -5545,7 +5545,10 @@ fn music_command(s: &str) -> Option<Intent> {
     if let Some(place) = seek_place(s) {
         return music(json!({ "action": "seek", "position": place }));
     }
-    if RESTART_SONG.is_match(s) {
+    static FROM_THE_START: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:play|watch|start|restart|begin) (?:the|this|that|my) (?:video|film|movie|clip|episode|song|track|stream) (?:again )?(?:from|at) (?:the (?:very )?(?:start|beginning|top)|scratch)(?: again)?$|^(?:spiel|spiele|starte?) (?:das|dieses|den|diesen|die) (?:video|film|lied|song|folge) (?:noch ?mal )?(?:von (?:vorne?|anfang an)|von beginn an)(?: ab)?$")
+    });
+    if RESTART_SONG.is_match(s) || FROM_THE_START.is_match(s) {
         return music(json!({ "action": "seek", "position": "start" }));
     }
     if let Some(step) = seek_step(s) {
@@ -8053,6 +8056,9 @@ mod tests {
             ("Let me focus for half an hour", 30.0),
             ("I need to concentrate for an hour", 60.0),
             ("Set a 25 minute pomodoro timer", 25.0),
+            ("Start a 25 minute study session", 25.0),
+            ("Start a study session", 25.0),
+            ("Start a study session for 40 minutes", 40.0),
             ("Focus mode for two hours", 120.0),
             ("Ich muss mich eine Stunde lang konzentrieren", 60.0),
         ] {
@@ -8739,7 +8745,7 @@ mod tests {
         for text in ["JAI, bring back the screen", "bring the screen back", "restore the screen", "back to the board"] {
             assert_eq!(parse(text), board(json!({"action": "restore"})), "{text}");
         }
-        for text in ["screen back on", "turn the screen back on"] {
+        for text in ["screen back on", "turn the screen back on", "turn on mass screens"] {
             assert_eq!(parse(text), Some(Intent::Tool { name: "monitor_brightness", args: json!({"action": "on", "monitors": "all"}) }), "{text}");
         }
         assert_eq!(parse("go to the sim lab"), iface(json!({"hud_view": "sim_lab"})));

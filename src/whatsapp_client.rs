@@ -519,6 +519,7 @@ impl WhatsApp {
     /// New incoming messages for the auto-responder and the HUD.
     pub fn announce(&self, fresh: Vec<WhatsAppMessage>) {
         info!("[WHATSAPP] {} new message(s)", fresh.len());
+        crate::announcements::asked_for();
         let _ = self.inner.incoming.send(fresh);
     }
 

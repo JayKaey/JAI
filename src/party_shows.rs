@@ -62,6 +62,24 @@ macro_rules! concert {
     };
 }
 
+/// Those of them that Sir asked for, as one writes them: known by their sound when they are
+/// misheard (`music_memory::known_song`).
+pub const BY_NAME: [(&str, &str); 13] = [
+    ("Painkiller", "Judas Priest"),
+    ("Hell Bent for Leather", "Judas Priest"),
+    ("Madhouse", "Anthrax"),
+    ("Nightrider", "Venator"),
+    ("Black Dog", "Led Zeppelin"),
+    ("Dr. Stein", "Helloween"),
+    ("Samouraï de l'univers", "Animalize"),
+    ("Tarot Woman", "Rainbow"),
+    ("Stonehenge", "Spinal Tap"),
+    ("Emerald Sword", "Rhapsody of Fire"),
+    ("Drink", "Alestorm"),
+    ("Dead Skin Mask", "Slayer"),
+    ("Rook B1", "PIEchess"),
+];
+
 /// Songs with their own staging.
 pub const SHOWS: [Show; 51] = [
     Show {
@@ -637,6 +655,13 @@ pub fn stage(score: &mut Score, lyrics: &Lyrics, show: &Show) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_song_known_by_name_has_its_show() {
+        for (title, artist) in BY_NAME {
+            assert!(of(title, artist).is_some(), "{title} by {artist}");
+        }
+    }
     use crate::party_styles::score;
 
     /// A song of these lines, one every four seconds, its own words made up.

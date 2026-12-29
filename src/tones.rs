@@ -441,7 +441,7 @@ fn parse(s: &str, original: &str, now: Option<What>) -> Option<Value> {
             r"^(?:(?:start|give\s+me|play|put\s+on|(?:turn|switch)(?:\s+on)?|set|i\s+need|i\s+want|starte|gib\s+mir|spiel|spiele|mach|mache|stell|stelle|schalt|schalte)\s+)?(?:(?:a|the|my|your|ein|das|dein)\s+)?{NOUN}(?:\s+(?:to|at|on|with|auf|mit|bei|an|ein))?(?:\s+(?P<bpm>\d{{2,3}})(?:\s*(?:bpm|beats?(?:\s+(?:per|a)\s+minute)?|schl(?:ä|ae)gen?(?:\s+pro\s+minute)?))?)?(?:\s+(?:in|im)\s+(?P<beats>{NUMBER})\s+(?:4|four|vier|viertel|8|eight|acht|achtel)(?:\s*(?:time|takt))?)?(?:\s+(?:an|ein|on))?$"
         ))
     });
-    static BPM: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:give\s+me|play|start|set|gib\s+mir)\s+)?(?P<bpm>\d{2,3})\s*(?:bpm|beats\s+(?:per|a)\s+minute|schl(?:ä|ae)ge\s+pro\s+minute)$"));
+    static BPM: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:give\s+me|play|start|set|gib\s+mir|spiele?)\s+)?(?:(?:(?:a|an|the|einen?)\s+)?(?:drum\s*|click\s*)?(?:beat|track|click)\s+(?:at|with|of|in|mit)\s+)?(?P<bpm>\d{2,3})\s*(?:bpm|beats\s+(?:per|a)\s+minute|schl(?:ä|ae)ge\s+pro\s+minute)$"));
     // "The metronome at ninety", "at one twenty" (120 is said so).
     static ONE_TWENTY: LazyLock<Regex> = LazyLock::new(|| re(r"\b([12]) (\d{2})\b"));
     let spelled = s.split_once("metronom").map(|(before, after)| ONE_TWENTY.replace_all(&format!("{before}metronom{}", crate::drill::measurements(after)), "$1$2").into_owned());

@@ -229,7 +229,9 @@ pub fn parse_when(s: &str, today: NaiveDate) -> Option<When> {
             today - Duration::days(if d == 0 { 7 } else { d })
         } else {
             let d = (day_n - today_n).rem_euclid(7);
-            today + Duration::days(if d == 0 && lead != "this" && lead != "diesen" { 7 } else { d })
+            // ("Next Wednesday", said on a Tuesday, is not tomorrow.)
+            let a_week_on = d == 0 && lead != "this" && lead != "diesen" || d <= 1 && matches!(lead, "next" | "nächsten" | "naechsten");
+            today + Duration::days(if a_week_on { d + 7 } else { d })
         };
         return Some(When::Day(date));
     }
@@ -268,6 +270,33 @@ pub fn daily_url(lat: f64, lon: f64, from: NaiveDate, to: NaiveDate, today: Naiv
     format!(
         "{host}?latitude={lat:.3}&longitude={lon:.3}&start_date={from}&end_date={to}&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,weather_code,wind_speed_10m_max&timezone=auto"
     )
+}
+
+/// The hours of the night before the morning of `today`: from eight in the evening to eight, as far as they are over.
+pub fn night_url(lat: f64, lon: f64, today: NaiveDate) -> String {
+    format!("{FORECAST_URL}?latitude={lat:.3}&longitude={lon:.3}&start_date={}&end_date={today}&hourly=temperature_2m,precipitation,snowfall&timezone=auto", today - Duration::days(1))
+}
+
+/// (the block, the line JAI says) for the night `night_url` fetched.
+pub fn night_answer(v: &Value, now: NaiveDateTime, place: &str, focus: Option<&str>) -> Option<(String, String)> {
+    let h = &v["hourly"];
+    let hours: Vec<(NaiveDateTime, f64, f64, f64)> = h["time"].as_array()?.iter().enumerate().filter_map(|(i, at)| {
+        let at = NaiveDateTime::parse_from_str(at.as_str()?, "%Y-%m-%dT%H:%M").ok()?;
+        let of = |what: &str| h[what].get(i).and_then(Value::as_f64);
+        let evening = (now.date() - Duration::days(1)).and_hms_opt(20, 0, 0)?;
+        (at >= evening && at <= evening + Duration::hours(12) && at <= now).then_some((at, of("temperature_2m")?, of("precipitation").unwrap_or(0.0), of("snowfall").unwrap_or(0.0)))
+    }).collect();
+    let (at, low, ..) = *hours.iter().min_by(|a, b| a.1.total_cmp(&b.1))?;
+    let high = hours.iter().map(|hour| hour.1).fold(f64::MIN, f64::max);
+    let (wet, snow) = hours.iter().fold((0.0, 0.0), |(wet, snow), hour| (wet + hour.2, snow + hour.3));
+    let fell = if snow >= 0.1 { format!("{} centimetres of snow fell", mm(snow)) } else if wet >= 0.1 { format!("{} millimetres of rain fell", mm(wet)) } else { "it stayed dry".to_string() };
+    let cold = format!("it went down to {} degrees around {}", deg(low), crate::briefing::spoken_clock(at.time()));
+    let told = match focus {
+        Some("rain") => format!("{} last night, Sir.", if wet < 0.1 && snow < 0.1 { "It stayed dry".to_string() } else { fell.clone() }),
+        Some("warm") => format!("Between {} and {} degrees last night, Sir.", deg(low), deg(high)),
+        _ => format!("Last night {cold}, Sir, and {fell}."),
+    };
+    Some((format!("LAST NIGHT · {}\nLow   {} °C\nHigh  {} °C\n{}", place.to_uppercase(), deg(low), deg(high), crate::pim::capitalise(&fell)), told))
 }
 
 /// Whether a stretch can be asked for at all: not before 1940, not past the forecast, and at
@@ -689,6 +718,8 @@ mod tests {
         assert_eq!(parse_when("what will the weather be in berlin on 2 january", eve), Some(When::Day(day(2027, 1, 2))));
         assert_eq!(parse_when("what was the weather on 2 january", eve), Some(When::Day(day(2026, 1, 2))));
         assert_eq!(parse_when("weather on 20 january", eve), Some(When::Day(day(2026, 1, 20))), "too far ahead to be known");
+        assert_eq!(parse_when("what is the weather next friday", eve), Some(When::Day(day(2027, 1, 1))), "said on a Thursday");
+        assert_eq!(parse_when("what is the weather on friday", eve), Some(When::Day(day(2026, 12, 25))));
         assert_eq!(parse_when("will it rain tomorrow. or not?", eve), Some(When::Day(day(2026, 12, 25))));
         // No date at all, or "may" as a verb.
         assert_eq!(parse_when("what is the weather like", t), None);
@@ -714,6 +745,18 @@ mod tests {
         assert_eq!(spoken, "On Sunday the 3rd of May 2020 Berlin had drizzle, Sir: 6 to 15 degrees, with 0.4 millimetres of rain.");
         let (_, cold) = answer(&days, &When::Day(day(2020, 5, 3)), "Berlin", today(), Some("cold"));
         assert!(cold.contains("the low was 6 degrees"), "{cold}");
+    }
+
+    #[test]
+    fn the_night_is_the_one_before_this_morning() {
+        let hours: Vec<String> = (0..48).map(|h| format!("2026-11-{:02}T{:02}:00", 8 + h / 24, h % 24)).collect();
+        let warmth: Vec<f64> = (0..48).map(|h| if h == 29 { -3.4 } else if h == 10 { -9.0 } else { 2.0 }).collect();
+        let v = serde_json::json!({"hourly": {"time": hours, "temperature_2m": warmth, "precipitation": vec![0.0; 48], "snowfall": vec![0.0; 48]}});
+        let now = today().and_hms_opt(9, 0, 0).unwrap();
+        let (block, told) = night_answer(&v, now, "Musterstadt", Some("cold")).unwrap();
+        assert_eq!(told, "Last night it went down to -3 degrees around 5, Sir, and it stayed dry.");
+        assert!(block.starts_with("LAST NIGHT · MUSTERSTADT\nLow   -3 °C"), "{block}");
+        assert_eq!(night_answer(&v, now, "Musterstadt", Some("rain")).unwrap().1, "It stayed dry last night, Sir.");
     }
 
     #[test]

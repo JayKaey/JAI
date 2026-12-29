@@ -58,6 +58,7 @@ pub fn told_today(kind: &Kind) -> bool {
 
 /// This drive was said now: not again today.
 pub fn note_told(kind: &Kind) {
+    crate::announcements::brings_up(kind.warning(), "");
     if let Kind::DiskLow(drive) = kind {
         let _ = crate::kit::put(TOLD, drive, &json!(today()));
     }
@@ -139,7 +140,8 @@ fn warning_of(what: &str) -> Option<&'static str> {
 
 /// "Stop warning me about memory", "turn off the RAM notifications", "warn me about memory
 /// again", "tell me when a build fails"; none named is all of them ("turn off your
-/// notifications"); "which warnings are on".
+/// notifications"); "which warnings are on". "Don't notify me about that any more" is what he last
+/// brought up himself, whatever it was.
 pub fn command(s: &str) -> Option<Value> {
     use std::sync::LazyLock;
     const NOTICES: &str = r"(?:warnings?|notifications?|alerts?|notices?|warnungen|benachrichtigungen|meldungen)";
@@ -159,9 +161,27 @@ pub fn command(s: &str) -> Option<Value> {
     });
     static STATUS: LazyLock<crate::pattern::Regex> =
         LazyLock::new(|| crate::pattern::Regex::new(r"^(?:which|what)\s+(?:warnings|notifications|alerts)\s+(?:are|do you have)\s+(?:on|off|switched on|switched off|active|muted)$|^what\s+do\s+you\s+warn\s+me\s+about$").expect("warnings status"));
+    static THAT: LazyLock<crate::pattern::Regex> = LazyLock::new(|| {
+        const IT: &str = r"(?:that|this|it|these|those|(?:such|those|these)\s+things|(?:things|stuff|something)\s+like\s+(?:that|this))";
+        const NO_MORE: &str = r"(?:\s+(?:anymore|any more|again|ever again|ever|in (?:the )?future|please))";
+        crate::pattern::Regex::new(&format!(
+            r"^(?:please\s+)?(?:(?:stop|quit)\s+(?:warning|notifying|alerting|bothering|informing|telling)\s+me(?:\s+(?:about|of|with))?\s+{IT}{NO_MORE}*|(?:don t|dont|don't|do not|never)\s+(?:warn|notify|alert|bother|inform)\s+me\s+(?:about|of|with)\s+{IT}{NO_MORE}*|(?:don t|dont|don't|do not|never)\s+tell\s+me(?:\s+(?:about|of))?\s+{IT}{NO_MORE}+|i\s+(?:don t|dont|don't|do not)\s+(?:want|need)\s+to\s+(?:hear|know|be\s+(?:told|notified|warned|informed))(?:\s+(?:about|of))?\s+{IT}{NO_MORE}+|(?:sag|sage|erzähl|erzähle|melde)\s+mir\s+(?:das|so ?was|so\s+etwas|davon)\s+(?:bitte\s+)?(?:nicht mehr|nie wieder|nie mehr)|(?:benachrichtige|informiere|warne)\s+mich\s+(?:bitte\s+)?(?:darüber|davon|davor|über\s+so ?was|über\s+das)\s+(?:bitte\s+)?(?:nicht mehr|nie wieder|nie mehr)|(?:das|so ?was|davon)\s+will\s+ich\s+(?:nicht mehr|nie wieder|nie mehr)\s+(?:hören|wissen))$"
+        ))
+        .expect("no more of that")
+    });
+    static THAT_AGAIN: LazyLock<crate::pattern::Regex> =
+        LazyLock::new(|| crate::pattern::Regex::new(r"^(?:please\s+)?(?:(?:warn|notify|alert|tell)\s+me\s+(?:about|of)\s+(?:that|this|it)\s+again|(?:sag|sage|melde)\s+mir\s+das\s+wieder|(?:benachrichtige|informiere|warne)\s+mich\s+(?:darüber|davon|davor)\s+wieder)$").expect("that again"));
     let s = s.trim().trim_end_matches(['?', '.', '!']);
     if STATUS.is_match(s) {
         return Some(json!({"action": "status"}));
+    }
+    if THAT.is_match(s) {
+        // (Nothing of his own just now: "that" is something else, a reminder perhaps.)
+        let (kind, _) = crate::announcements::last()?;
+        return Some(json!({"action": "off", "what": WARNINGS.iter().find(|(word, _)| *word == kind).map_or("that", |(word, _)| *word)}));
+    }
+    if THAT_AGAIN.is_match(s) && !crate::kit::list(crate::announcements::UNWANTED).is_empty() {
+        return Some(json!({"action": "on", "what": "that"}));
     }
     let (c, on) = OFF.captures(s).map(|c| (c, false)).or_else(|| ON.captures(s).map(|c| (c, true)))?;
     let what = ["a", "b", "c", "d", "e"].iter().find_map(|name| c.name(name)).map_or("", |m| m.as_str());
@@ -177,14 +197,32 @@ pub fn run(ctx: &crate::tools::ToolContext, args: &Value) -> Result<String, Stri
     match args["action"].as_str().unwrap_or("status") {
         "status" => {
             let on: Vec<String> = ctx.config.read(|c| WARNINGS.iter().filter(|(word, _)| c.proactive_alerts && warns(c, word)).map(|(word, _)| word.to_string()).collect());
+            let quiet: String = crate::kit::list(crate::announcements::UNWANTED).iter().filter_map(|(_, line, _)| Some(format!("\nNot said any more: {}", line.as_str()?))).collect();
             Ok(if on.is_empty() {
-                say("PC warnings: all off.", "I bring nothing up on my own at the moment, Sir.")
+                say(format!("PC warnings: all off.{quiet}"), "I bring nothing up on my own at the moment, Sir.")
             } else {
-                say(format!("PC warnings on: {}.", on.join(", ")), format!("I warn you about {}, Sir.", crate::briefing::join_and(&on)))
+                say(format!("PC warnings on: {}.{quiet}", on.join(", ")), format!("I warn you about {}, Sir.", crate::briefing::join_and(&on)))
             })
         }
+        "off" if what == "that" => Ok(match crate::announcements::last() {
+            Some((kind, line)) => {
+                crate::kit::put(crate::announcements::UNWANTED, &kind, &json!(line))?;
+                say(format!("Not said any more: {line}"), "Very good, Sir. I won't bring that up again.")
+            }
+            None => say("Nothing brought up.", "I haven't brought anything up just now, Sir."),
+        }),
+        "on" if what == "that" => Ok(match crate::kit::list(crate::announcements::UNWANTED).pop() {
+            Some((kind, line, _)) => {
+                crate::kit::remove(crate::announcements::UNWANTED, &kind);
+                say(format!("Said again: {}", line.as_str().unwrap_or_default()), "I'll tell you about that again, Sir.")
+            }
+            None => say("Nothing was switched off.", "I still tell you about that, Sir."),
+        }),
         action @ ("on" | "off") if what == "all" => {
             let on = action == "on";
+            for (kind, ..) in crate::kit::list(crate::announcements::UNWANTED).iter().filter(|_| on) {
+                crate::kit::remove(crate::announcements::UNWANTED, kind);
+            }
             ctx.config.update(|c| {
                 // (On again as they were; with nothing switched off, he means every one.)
                 if on && c.proactive_alerts {
@@ -482,6 +520,14 @@ mod tests {
         assert_eq!(command("stop telling me about failed builds"), order("off", "failed builds"));
         assert_eq!(command("which warnings are on?"), Some(json!({"action": "status"})));
         for said in ["stop telling me", "turn off the weather warnings", "mute discord notifications", "stop the music", "warn me before it rains", "turn off the lights", "stop notifying me when mom messages me", "warn me about the weather", "tell me when the build is done"] {
+            assert_eq!(command(said), None, "{said}");
+        }
+        // "That" is what he brought up last, a PC warning by its name.
+        crate::announcements::brings_up("a guardian's test", "The kettle boils, Sir.");
+        for said in ["don t notify me about that anymore", "don't tell me that again", "stop telling me that", "I don't want to hear about that anymore".to_lowercase().as_str(), "stop bothering me with that", "sag mir das nicht mehr", "benachrichtige mich darüber nicht mehr"] {
+            assert_eq!(command(said).map(|a| a["action"].clone()), Some(json!("off")), "{said}");
+        }
+        for said in ["don't tell me that", "tell me about that", "i don't want to hear that song", "don't tell me about the end of the film"] {
             assert_eq!(command(said), None, "{said}");
         }
         // As he says them, they reach the tool.

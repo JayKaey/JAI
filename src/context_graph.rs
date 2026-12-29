@@ -679,6 +679,15 @@ static SEND_HIM_THAT: std::sync::LazyLock<crate::pattern::Regex> = std::sync::La
     crate::pattern::Regex::new(r"(?i)^(?:jai[,\s]+)?(?:please\s+)?(?:send|text|schick|schicke)\s+(him|her|them|ihm|ihr)\s+(that|this|it|das|es)\s+(?:on|via|over|per|über)\s+whats\s?app[.!]?$")
         .expect("valid send-him-that regex")
 });
+/// "Send Max my shopping list", "send the packing list to mom": the list as it stands (`lists::as_message`).
+static SEND_LIST: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+    crate::pattern::Regex::new(concat!(
+        r"(?i)^(?:jai[,\s]+)?(?:(?:please|can you|could you|bitte)\s+)?(?:send|text|whats\s?app|schicke?|sende)\s+",
+        r"(?:(?P<list>(?:the|my|our|die|meine|unsere)\s+(?:[\w-]+\s+){0,2}?[\p{L}-]*list(?:e)?)\s+(?:to|an)\s+(?P<who>[^,]{2,40}?)|(?P<who2>\S+(?:\s\S+)?)\s+(?P<list2>(?:the|my|our|die|meine|unsere)\s+(?:[\w-]+\s+){0,2}?[\p{L}-]*list(?:e)?))",
+        r"(?:\s+(?:on|via|over|per|über)\s+whats\s?app)?[.!?]?$"
+    ))
+    .expect("valid send-list regex")
+});
 static REPLY_THAT: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
     crate::pattern::Regex::new(r"(?i)^(?:jai[,\s]+)?(?:please\s+)?(?:reply|respond|answer|write back|text back)\s+(?:to\s+)?(?:him|her|them|the sender)(?:\s+on\s+whats\s?app)?\s*(?:that|saying|with|:)\s+(.+?)[.!]?$")
         .expect("valid reply regex")
@@ -705,6 +714,11 @@ pub fn messaging_command(text: &str, graph: &ContextGraph) -> Option<crate::inte
             },
             None => Intent::Tool { name: "reply_to_last_whatsapp", args: json!({ "reply_text": reply }) },
         });
+    }
+    if let Some(c) = SEND_LIST.captures(text) {
+        let (list, who) = (c.name("list").or(c.name("list2"))?.as_str(), c.name("who").or(c.name("who2"))?.as_str().trim());
+        let recipient = if is_person_pronoun(who) { person? } else { who.to_string() };
+        return Some(Intent::Tool { name: "send_whatsapp_message", args: json!({ "recipient_name_or_phone": recipient, "message_text": list }) });
     }
     let (what, who) = if let Some(c) = SEND_THAT.captures(text) {
         (c[1].to_lowercase(), c[2].trim().to_string())

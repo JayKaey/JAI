@@ -933,7 +933,7 @@ fn sentence(spoken: &str, value: &str) -> String {
     format!("{head} is {value}, Sir.")
 }
 
-// ------------------------------------------------------------------- linear equations ----
+// -------------------------------------------------------------------------- equations ----
 
 static EQUATION: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:jai\s*,?\s*)?(?:(?:is|ist)\s+x\s*=\s*(?P<v>-?[\d.]+)\s+(?:right|correct|a\s+solution|the\s+solution|richtig|korrekt|eine\s+lösung|die\s+lösung)\s+(?:for|of|to|in|für|von|bei)\s+|(?:check|prüfe?|teste?)\s+x\s*=\s*(?P<w>-?[\d.]+)\s+(?:for|in|against|für|bei)\s+|(?:solve|löse|loese|(?:what\s+is|whats)\s+x\s+(?:if|when|in|for)|was\s+ist\s+x\s+(?:wenn|bei|in|für))\s+(?:the\s+equation\s+|die\s+gleichung\s+)?)(?P<eq>[^=]+=[^=]+?)[?.!]*$")
@@ -945,7 +945,7 @@ fn equation_signs(text: &str) -> String {
     let mut s = format!(" {} ", fix_commas(&text.to_lowercase(), in_german(text)));
     for (from, to) in [
         (" is equal to ", " = "), (" equal to ", " = "), (" equals ", " = "), (" ist gleich ", " = "), (" gleich ", " = "), (" plus ", " + "), (" minus ", " - "),
-        (" times ", " * "), (" mal ", " * "), (" divided by ", " / "), (" geteilt durch ", " / "), (" durch ", " / "), ("×", "*"), ("·", "*"), ("−", "-"), ("÷", "/"),
+        (" zero ", " 0 "), (" null ", " 0 "), (" squared ", "^2 "), (" to the power of ", "^"), (" to the power ", "^"), (" quadrat ", "^2 "), (" zum quadrat ", "^2 "), (" hoch ", "^"), ("²", "^2"), (" times ", " * "), (" mal ", " * "), (" divided by ", " / "), (" geteilt durch ", " / "), (" durch ", " / "), ("×", "*"), ("·", "*"), ("−", "-"), ("÷", "/"),
     ] {
         s = s.replace(from, to);
     }
@@ -956,10 +956,22 @@ fn equation_signs(text: &str) -> String {
 /// the equation, and the value to check. Only equations in x, of numbers and + - * / ^ ( ).
 pub fn equation_command(original: &str) -> Option<serde_json::Value> {
     let lower = original.to_lowercase();
+    let mut signs = String::new();
     if !lower.contains('=') && !lower.contains("equal") && !lower.contains("gleich") {
-        return None;
+        // ("Solve x squared minus 5x plus 6", "what are the roots of x² - 4?": equal to nothing.)
+        static ROOTS: LazyLock<Regex> = LazyLock::new(|| {
+            re(r"^(?:jai\s*,?\s*)?(?:(?P<solve>solve|löse|loese)|(?:(?:what\s+are|whats|what\s+is|find|give\s+me|calculate|berechne|was\s+sind|bestimme)\s+)?(?:the\s+|die\s+)?(?:roots?|zeros|solutions|nullstellen|lösungen)\s+(?:of|to|von))\s+(?P<side>\S.*?)[?.!]*$")
+        });
+        let c = ROOTS.captures(&lower)?;
+        let side = equation_signs(&c["side"]);
+        if !side.contains('x') || c.name("solve").is_some() && !side.contains('^') {
+            return None;
+        }
+        signs = format!("{} {side} = 0", if ["lös", "loes", "nullst", "berech", "bestimm", "was s"].iter().any(|w| lower.contains(w)) { "löse" } else { "solve" });
     }
-    let signs = equation_signs(original.trim());
+    if signs.is_empty() {
+        signs = equation_signs(original.trim());
+    }
     let c = EQUATION.captures(&signs)?;
     let eq = c.name("eq")?.as_str().trim().to_string();
     let fits = eq.contains('x') && eq.chars().all(|ch| ch.is_ascii_digit() || " .+-*/^()x=".contains(ch));
@@ -977,6 +989,56 @@ fn linear(side: &str) -> Option<(f64, f64)> {
     (near(at(2.0)?, 2.0 * a + b) && near(at(-3.0)?, b - 3.0 * a)).then_some((a, b))
 }
 
+/// The two sides brought together, a·x² + b·x + c = 0: (a, b, c), or None where it is of a higher degree.
+fn second_degree(left: &str, right: &str) -> Option<(f64, f64, f64)> {
+    let side = |side: &str, x: f64| evaluate(&side.replace('x', &format!("({x})"))).ok();
+    let at = |x: f64| Some(side(left, x)? - side(right, x)?);
+    let (c, one, minus) = (at(0.0)?, at(1.0)?, at(-1.0)?);
+    let (a, b) = ((one + minus) / 2.0 - c, (one - minus) / 2.0);
+    let fits = |x: f64| at(x).is_some_and(|v| (v - (a * x * x + b * x + c)).abs() <= 1e-9 * (1.0 + v.abs()));
+    [2.0, -3.0, 5.0].into_iter().all(fits).then_some((a, b, c))
+}
+
+/// An equation of the second degree by the p-q formula: (the steps, one line to say).
+fn solve_square(eq: &str, left: &str, right: &str, check: Option<f64>, german: bool) -> Result<(String, String), String> {
+    let (a, b, c) = second_degree(left, right).ok_or("I solve equations of the first and second degree, Sir: nothing may be divided by x or stand to a higher power.")?;
+    if a == 0.0 {
+        return solve_equation(&format!("({b})*x + ({c}) = 0"), check, german);
+    }
+    let short = |v: f64| format_number((v * 1e4).round() / 1e4);
+    let signed = |v: f64, what: String| if v == 0.0 { String::new() } else { format!(" {} {what}", if v < 0.0 { '-' } else { '+' }) };
+    let (p, q) = (b / a, c / a);
+    let under = p * p / 4.0 - q;
+    let normal = format!("x²{}{} = 0{}", signed(p, times_x(p.abs())), signed(q, short(q.abs())), if a == 1.0 { String::new() } else { format!("   (÷ {})", short(a)) });
+    let mut steps = vec![eq.replace("*x", "x").replace("*(", "(").replace("^2", "²").replace('*', "·")];
+    if steps[0] != normal {
+        steps.push(normal);
+    }
+    let middle = if p == 0.0 { "x = ±".to_string() } else { format!("x = {} ±", short(-p / 2.0)) };
+    steps.push(format!("{middle} √{}", if under < 0.0 { format!("({})", short(under)) } else { short(under) }));
+    let or = if german { "oder" } else { "or" };
+    let (found, told) = if under < -1e-12 {
+        ("no real x".to_string(), if german { "Kein x löst sie, Sir: unter der Wurzel steht etwas Negatives.".to_string() } else { "No x solves it, Sir: the number under the root is negative.".to_string() })
+    } else {
+        let root = under.max(0.0).sqrt();
+        let (one, two) = (short(-p / 2.0 - root), short(-p / 2.0 + root));
+        let whole = (root * 1e4).fract().abs() < 1e-6;
+        let is = match (german, whole) { (false, true) => "x is", (false, false) => "x is about", (true, true) => "x ist", (true, false) => "x ist etwa" };
+        if one == two { (format!("x = {one}"), format!("{is} {one}, Sir.")) } else { (format!("x = {one}   {or}   x = {two}"), format!("{is} {one} {or} {two}, Sir.")) }
+    };
+    steps.push(found);
+    let Some(v) = check else { return Ok((steps.join("\n"), told)) };
+    let at = |side: &str| evaluate(&side.replace('x', &format!("({v})"))).unwrap_or(f64::NAN);
+    let (l, r) = (at(left), at(right));
+    let (lv, rv, vv) = (short(l), short(r), short(v));
+    Ok((steps.join("\n"), match ((l - r).abs() <= 1e-4 * (1.0 + l.abs().max(r.abs())), german) {
+        (true, false) => format!("Yes, Sir: {vv} is right. Both sides come to {lv}."),
+        (true, true) => format!("Ja, Sir: {vv} stimmt. Beide Seiten ergeben {lv}."),
+        (false, false) => format!("No, Sir: with {vv} the left side is {lv} and the right {rv}. {}", told.trim_end_matches(", Sir.").to_string() + "."),
+        (false, true) => format!("Nein, Sir: mit {vv} ist links {lv} und rechts {rv}. {}", told.trim_end_matches(", Sir.").to_string() + "."),
+    }))
+}
+
 /// "3x", "-x", "x", "0.5x".
 fn times_x(a: f64) -> String {
     match format_number(a).as_str() {
@@ -986,10 +1048,10 @@ fn times_x(a: f64) -> String {
     }
 }
 
-/// Solves or checks a linear equation in x: (the steps, one line to say).
+/// Solves or checks an equation in x: (the steps, one line to say).
 pub fn solve_equation(eq: &str, check: Option<f64>, german: bool) -> Result<(String, String), String> {
     let (left, right) = eq.split_once('=').ok_or("That is no equation, Sir.")?;
-    let ((al, bl), (ar, br)) = linear(left).zip(linear(right)).ok_or("I solve equations of the first degree only, Sir: x may not be squared or divided by.")?;
+    let Some(((al, bl), (ar, br))) = linear(left).zip(linear(right)) else { return solve_square(eq, left, right, check, german) };
     let (a, rest) = (al - ar, br - bl);
     let mut steps = vec![eq.replace("*x", "x").replace("*(", "(").replace('*', "·")];
     if bl != 0.0 || ar != 0.0 {
@@ -1029,7 +1091,7 @@ pub fn solve_equation(eq: &str, check: Option<f64>, german: bool) -> Result<(Str
 pub fn equation(args: &serde_json::Value) -> Result<String, String> {
     let eq = args["equation"].as_str().unwrap_or("");
     let (steps, line) = solve_equation(eq, args["check"].as_f64(), args["german"] == true)?;
-    crate::kit::show_text("equation", "EQUATION // STEPS", &steps, [380.0, 150.0]);
+    crate::kit::show_text("equation", "EQUATION // STEPS", &steps, [380.0, 180.0]);
     Ok(crate::kit::say(format!("{steps}\n{line}"), line))
 }
 
@@ -1072,9 +1134,22 @@ mod tests {
         assert_eq!(solve_equation("3*x + 5 = 20", Some(5.0), true).unwrap().1, "Ja, Sir: 5 stimmt. Beide Seiten ergeben 20.");
         assert!(solved("x + 1 = x + 1", None).1.starts_with("Every x"));
         assert!(solved("x + 1 = x + 2", None).1.starts_with("No x"));
-        for not_linear in ["x^2 = 4", "1/x = 2", "x*x + 1 = 5"] {
-            assert!(solve_equation(not_linear, None, false).is_err(), "{not_linear}");
+        for too_high in ["1/x = 2", "x^3 = 8"] {
+            assert!(solve_equation(too_high, None, false).is_err(), "{too_high}");
         }
+        assert_eq!(eq("Solve x squared minus 5x plus 6 equals zero"), "x^2 - 5*x + 6 = 0");
+        assert_eq!(eq("Solve x squared minus 5x plus 6"), "x^2 - 5*x + 6 = 0");
+        assert_eq!(asked("Löse x Quadrat minus 5x plus 6 gleich 0"), Some(serde_json::json!({"equation": "x^2 - 5*x + 6 = 0", "check": null, "german": true})));
+        assert_eq!(eq("What are the roots of x² - 4?"), "x^2 - 4 = 0");
+        assert_eq!(solved("x^2 - 5*x + 6 = 0", None), ("x² - 5x + 6 = 0\nx = 2.5 ± √0.25\nx = 2   or   x = 3".to_string(), "x is 2 or 3, Sir.".to_string()));
+        assert_eq!(solved("2*x^2 = 8", None).0, "2x² = 8\nx² - 4 = 0   (÷ 2)\nx = ± √4\nx = -2   or   x = 2");
+        assert_eq!(solved("x^2 = 2", None).1, "x is about -1.4142 or 1.4142, Sir.");
+        assert_eq!(solved("x^2 - 6*x + 9 = 0", None).1, "x is 3, Sir.");
+        assert!(solved("x^2 + 1 = 0", None).1.starts_with("No x"));
+        assert_eq!(solved("x^2 + x = x^2 + 3", None).1, "x is 3, Sir.");
+        assert_eq!(solved("x^2 - 5*x + 6 = 0", Some(2.0)).1, "Yes, Sir: 2 is right. Both sides come to 0.");
+        assert_eq!(solved("x^2 - 5*x + 6 = 0", Some(4.0)).1, "No, Sir: with 4 the left side is 2 and the right 0. x is 2 or 3.");
+        assert_eq!(solve_equation("x^2 = 9", None, true).unwrap().1, "x ist -3 oder 3, Sir.");
     }
 
     /// "5 million divided by 2" was 25,500,000 and "two hundred plus fifty" 2,150: the two
@@ -1148,6 +1223,7 @@ mod tests {
             ("what is 2.125 times 2", "2.125 times 2 is 4.25, Sir."),
             ("how many cm in an inch", "1 inch is 2.54 centimetres, Sir."),
             ("how many cm in a foot", "1 foot is 30.48 centimetres, Sir."),
+
             ("Wie viel sind 1.000 Meter in Kilometer?", "1000 metres is 1 kilometre, Sir."),
         ] {
             assert_eq!(try_answer(said).as_deref(), Some(want), "{said}");

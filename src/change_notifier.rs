@@ -116,6 +116,7 @@ impl Watchers {
                         pim.pulse(&[node, "briefing", "brain", "voice"], true);
                         let shown: Vec<String> = changes.iter().take(3).cloned().collect();
                         let more = if changes.len() > 3 { format!(" And {} more.", changes.len() - 3) } else { String::new() };
+                        crate::announcements::asked_for();
                         pim.alert(format!("Sir, {}{more}", shown.join(" ")));
                     }
                     Ok(_) => {}

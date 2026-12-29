@@ -19,6 +19,15 @@ pub fn asked(s: &str) -> Option<&'static str> {
     });
     static KEY: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:in )?(?:what|which)|whats the|what is the|tell me the|(?:in )?welche[rs]?|was ist die) (?:musical )?(?:key|tonart)\b"));
     static BOTH: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:tempo|bpm) (?:and|und) (?:the |die )?(?:key|tonart)\b|\b(?:key|tonart) (?:and|und) (?:the |das )?(?:tempo|bpm)\b"));
+    static GENRE: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?:whats|what is|what|which) (?:the )?(?:genre|(?:kind|type|style|sort) of (?:music|song)|music(?:al)? (?:genre|style)) (?:is|of|does)(?: (?:this|that|the|it))?(?: (?:song|track|music|band))?(?: (?:in|belong to|called|of))?|",
+            r"(?:welches|was für ein) genre (?:ist|hat) (?:das|dieses|der|dieser|es)(?: (?:lied|song|stück|musik))?|(?:was|welche) (?:für eine )?musikrichtung ist (?:das|dieses)(?: (?:lied|stück))?|was für musik ist das)$"
+        ))
+    });
+    if GENRE.is_match(s) {
+        return Some("genre");
+    }
     // (Of a song, not of the metronome, and no key of the keyboard: "which key opens the settings?")
     static SONG: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:song|track|music|tune|piece|lied|stück|musik)\b| (?:is|ist) (?:this|that|it|das)(?: in)?$"));
     let of_a_song = SONG.is_match(s) && s.split(' ').count() <= 11;

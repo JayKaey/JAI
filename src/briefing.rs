@@ -230,7 +230,7 @@ fn period(time_of_day: Option<&str>, hour: u32) -> Period {
 /// "08:00" → "8", "09:50" → "9:50" (as said aloud).
 pub(crate) fn spoken_clock(t: chrono::NaiveTime) -> String {
     if t.minute() == 0 {
-        format!("{}", t.hour())
+        if t.hour() == 0 { "midnight".into() } else { t.hour().to_string() }
     } else {
         format!("{}:{:02}", t.hour(), t.minute())
     }

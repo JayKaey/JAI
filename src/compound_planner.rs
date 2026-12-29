@@ -151,6 +151,11 @@ pub fn clauses(text: &str) -> Vec<(String, bool)> {
             *last = format!("{last}, {clause}");
             continue;
         }
+        // ("Make this picture black and white and brighter": one new picture.)
+        if let Some((last, _)) = out.last_mut().filter(|(last, _)| crate::picture_edit::goes_on(last, &clause)) {
+            *last = format!("{last} and {clause}");
+            continue;
+        }
         // ("Close everything except Discord and Spotify": both are to stay.)
         let name = clause.to_lowercase();
         if let Some((last, _)) = out.last_mut().filter(|(last, _)| EXCEPT.iter().any(|word| last.to_lowercase().contains(word)) && intents::known_app(name.trim_start_matches("the ").trim_start_matches("my "))) {

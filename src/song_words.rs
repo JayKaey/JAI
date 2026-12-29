@@ -63,12 +63,37 @@ fn earliest(found: &serde_json::Value, title: &str) -> Option<String> {
     dates.filter_map(|one| one["first-release-date"].as_str()).filter(|day| day.len() >= 4).min_by_key(|day| format!("{day:~<10}")).map(String::from)
 }
 
-/// The first year of the same song by the same artist in Apple's catalogue.
-fn first_year(found: &serde_json::Value, title: &str, artist: &str) -> Option<String> {
+/// Songs of these names in Apple's catalogue.
+async fn catalogue(title: &str, artist: &str) -> Result<serde_json::Value, String> {
+    let what = [("term", format!("{artist} {title}")), ("entity", "song".into()), ("limit", "50".into())];
+    let url = reqwest::Url::parse_with_params("https://itunes.apple.com/search", what).map_err(|e| e.to_string())?;
+    crate::image_viewer::get_json(url.as_str(), std::time::Duration::from_secs(8)).await
+}
+
+/// The same song by the same artist among them.
+fn same<'a>(found: &'a serde_json::Value, title: &str, artist: &str) -> Vec<&'a serde_json::Value> {
     let (title, artist) = (crate::music::compact(title), crate::music::compact(artist));
     let is = |one: &serde_json::Value, key: &str| one[key].as_str().map(crate::music::compact).unwrap_or_default();
-    let same = found["results"].as_array()?.iter().filter(|one| is(one, "trackName") == title && is(one, "artistName").contains(&artist));
-    same.filter_map(|one| one["releaseDate"].as_str()?.get(..4)).min().map(String::from)
+    found["results"].as_array().into_iter().flatten().filter(|one| is(one, "trackName") == title && is(one, "artistName").contains(&artist)).collect()
+}
+
+fn first_year(found: &serde_json::Value, title: &str, artist: &str) -> Option<String> {
+    same(found, title, artist).into_iter().filter_map(|one| one["releaseDate"].as_str()?.get(..4)).min().map(String::from)
+}
+
+/// "What genre is this song?"
+pub async fn genre(title: &str, artist: &str) -> String {
+    let (title, artist) = (crate::music_lyrics::clean_title(title), crate::lyric_source::lead(artist));
+    match catalogue(&title, &artist).await {
+        Ok(songs) => match same(&songs, &title, &artist).into_iter().find_map(|one| one["primaryGenreName"].as_str()) {
+            Some(genre) => format!("{title} is filed under {}, Sir.", genre.replace('/', " and ")),
+            None => format!("I can't find the genre of {title}, Sir."),
+        },
+        Err(e) => {
+            tracing::info!("[MUSIC] Nobody says a song's genre: {e}");
+            "I can't look that up just now, Sir.".into()
+        }
+    }
 }
 
 /// "When did this song come out?"
@@ -76,15 +101,14 @@ pub async fn came_out(title: &str, artist: &str) -> String {
     use chrono::Datelike;
     let (title, artist) = (crate::music_lyrics::clean_title(title), crate::lyric_source::lead(artist));
     let query = format!("recording:\"{}\" AND artist:\"{}\"", title.replace('"', ""), artist.replace('"', ""));
-    let ask = |site: &str, what: [(&str, &str); 3]| {
-        let url = reqwest::Url::parse_with_params(site, what).map_err(|e| e.to_string());
-        async move { crate::image_viewer::get_json(url?.as_str(), std::time::Duration::from_secs(8)).await }
+    let found = match reqwest::Url::parse_with_params("https://musicbrainz.org/ws/2/recording", [("query", query.as_str()), ("limit", "100"), ("fmt", "json")]) {
+        Ok(url) => crate::image_viewer::get_json(url.as_str(), std::time::Duration::from_secs(8)).await,
+        Err(e) => Err(e.to_string()),
     };
-    let found = ask("https://musicbrainz.org/ws/2/recording", [("query", &query), ("limit", "100"), ("fmt", "json")]).await;
     let mut day = found.as_ref().ok().and_then(|found| earliest(found, &title));
     if day.is_none() {
         // (MusicBrainz is often too busy to answer.)
-        match ask("https://itunes.apple.com/search", [("term", &format!("{artist} {title}")), ("entity", "song"), ("limit", "50")]).await {
+        match catalogue(&title, &artist).await {
             Ok(songs) => day = first_year(&songs, &title, &artist),
             Err(e) if found.is_err() => {
                 tracing::info!("[MUSIC] Nobody says when a song came out: {e}");
@@ -227,7 +251,7 @@ mod tests {
         assert_eq!(earliest(&found, "Second Song"), None);
         let found = serde_json::json!({"results": [
             {"trackName": "First Song", "artistName": "The Band & Friends", "releaseDate": "1975-01-01T08:00:00Z"},
-            {"trackName": "First Song", "artistName": "The Band", "releaseDate": "1972-01-01T12:00:00Z"},
+            {"trackName": "First Song", "artistName": "The Band", "releaseDate": "1972-01-01T12:00:00Z", "primaryGenreName": "Hard Rock"},
             {"trackName": "First Song (Live)", "artistName": "The Band", "releaseDate": "1970-01-01T12:00:00Z"},
             {"trackName": "First Song", "artistName": "Someone Else", "releaseDate": "1960-01-01T12:00:00Z"},
         ]});

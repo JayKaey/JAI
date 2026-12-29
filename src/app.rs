@@ -826,6 +826,7 @@ impl Jai {
                         info!("[WIDGET] Alert from '{}': {}", alert.widget_id, alert.message);
                         // The timer that just rang is what "close that window" refers to now.
                         app.tools().focus.note_own_thing(crate::focus::OwnThing::Widget(alert.widget_id));
+                        crate::announcements::asked_for();
                         app.raise_alert(alert.message);
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => {}
@@ -840,7 +841,10 @@ impl Jai {
         tokio::spawn(async move {
             loop {
                 match due.recv().await {
-                    Ok(message) => app.raise_alert(message),
+                    Ok(message) => {
+                        crate::announcements::asked_for();
+                        app.raise_alert(message);
+                    }
                     Err(broadcast::error::RecvError::Lagged(_)) => {}
                     Err(broadcast::error::RecvError::Closed) => break,
                 }

@@ -140,6 +140,25 @@ fn phonetic(s: &str) -> String {
     out
 }
 
+/// Whether two titles are one by their sound: "Hellband for ladder" is "Hell Bent for Leather" and
+/// "Knight Rider" "Nightrider". Long ones only: short ones sound alike by accident.
+pub(crate) fn sounds_same(said: &str, title: &str) -> bool {
+    let hard = |s: &str| {
+        let s = compact(s).replace("igh", "i").replace("th", "t");
+        let s = s.strip_prefix("kn").map_or(s.clone(), |rest| format!("n{rest}"));
+        let mut out = String::new();
+        for c in phonetic(&s).chars() {
+            let c = match c { 'd' => 't', 'b' => 'p', 'g' => 'k', 'v' => 'f', c => c };
+            if !out.ends_with(c) {
+                out.push(c);
+            }
+        }
+        out
+    };
+    let (a, b) = (hard(said), hard(title));
+    compact(said) == compact(title) || (a.len() >= 5 && a == b)
+}
+
 /// How well a spoken name matches a library name (0-1).
 pub fn name_score(query: &str, name: &str) -> f64 {
     let (q, n) = (compact(query), compact(name));
@@ -1389,6 +1408,7 @@ impl MusicEngine {
             // ("How long is this song?", "which album is this?")
             "what_is_playing" if matches!(args["ask"].as_str(), Some("tempo" | "key" | "both")) => crate::song_sound::told(args["ask"].as_str().unwrap_or("")).await.map(|line| format!("{line}\nSpoken: {line}")),
             "what_is_playing" if args["ask"].is_string() => Ok(match now_playing().await {
+                Some(np) if args["ask"] == "genre" => format!("Now playing: {}.\nSpoken: {}", np.describe(), crate::song_words::genre(&np.title, &np.artist).await),
                 Some(np) if args["ask"] == "year" => format!("Now playing: {}.\nSpoken: {}", np.describe(), crate::song_words::came_out(&np.title, &np.artist).await),
                 Some(np) => format!("Now playing: {}.\nSpoken: {}", np.describe(), np.told(args["ask"].as_str().unwrap_or(""))),
                 None => "Nothing is playing right now (no active media session).".into(),
@@ -1467,6 +1487,19 @@ impl MusicEngine {
             best_match(&items, a, &[ItemKind::Album], artist).map(|(i, _)| i.clone())
         } else {
             artist.and_then(|a| best_match(&items, a, &[ItemKind::Artist], None)).map(|(i, _)| i.clone())
+        };
+        // Not one of that very title: a song he knows by its sound comes before what only looks
+        // like it, and before whatever a search for the misheard words finds.
+        let near = song.filter(|s| playlist.is_none() && !local_only && wanted.as_ref().is_none_or(|i| compact(&i.name) != compact(s)));
+        let wanted = match near.and_then(|s| crate::music_memory::known_song(s, artist)) {
+            Some((title, by)) => match best_match(&items, &title, &[ItemKind::Track], Some(&by)).filter(|(i, _)| compact(&i.name) == compact(&title)) {
+                Some((own, _)) => Some(own.clone()),
+                None => {
+                    *ASKED.lock().unwrap_or_else(|e| e.into_inner()) = Some((title.clone(), std::time::Instant::now()));
+                    return search_and_play(&format!("{title} {}", crate::lyric_source::lead(&by)), &title, "song", player).await;
+                }
+            },
+            None => wanted,
         };
         if song.is_some() && !members.is_empty() && wanted.is_none() {
             return Err(format!("I couldn't find '{}' inside playlist '{}'.", song.unwrap_or_default(), playlist.unwrap_or_default()));
@@ -1564,8 +1597,9 @@ impl MusicEngine {
                 return Ok((handed, format!("the {} '{}'", item.kind.label(), item.name)));
             }
         }
+        let known = song.and_then(|s| crate::music_memory::known_song(s, artist)).map(|(title, by)| format!("{title} {}", crate::lyric_source::lead(&by)));
         let (text, kind) = match (song, playlist, album, artist) {
-            (Some(s), ..) => ([Some(s), artist].into_iter().flatten().collect::<Vec<_>>().join(" "), "song"),
+            (Some(s), ..) => (known.unwrap_or_else(|| [Some(s), artist].into_iter().flatten().collect::<Vec<_>>().join(" ")), "song"),
             (None, Some(p), ..) => (p.to_string(), "playlist"),
             (None, None, Some(a), _) => ([Some(a), artist].into_iter().flatten().collect::<Vec<_>>().join(" "), "album"),
             (None, None, None, a) => (a.unwrap_or_default().to_string(), "artist"),
@@ -2803,6 +2837,7 @@ pub async fn stop_all_active_media() -> MediaStop {
     // His own rain and noise, his beeps and a memo he plays end with everything else.
     crate::focus_sounds::stop();
     crate::tones::stop();
+    crate::fireworks::stop();
     crate::voice_memos::stop_playback();
     let mut last = LAST_STOP.lock().await;
     if let Some((_, report)) = last.as_ref().filter(|(at, _)| at.elapsed() < STOP_BURST) {
@@ -3586,6 +3621,16 @@ mod tests {
 
     fn item(kind: ItemKind, name: &str, artist: &str) -> LibraryItem {
         LibraryItem { kind, name: name.into(), uri: format!("spotify:x:{}", compact(name)), artist: artist.into(), source: "test" }
+    }
+
+    #[test]
+    fn a_title_written_down_wrongly_is_known_by_its_sound() {
+        for (said, title) in [("hellband for ladder", "Hell Bent for Leather"), ("Knight Rider", "Nightrider"), ("night rider", "Nightrider"), ("dr stein", "Dr. Stein"), ("Emeralds Word", "Emerald Sword")] {
+            assert!(sounds_same(said, title), "{said} / {title}");
+        }
+        for (said, title) in [("hellbound", "Hell Bent for Leather"), ("bad", "Pat"), ("one", "On"), ("Thunder", "Thunderstruck"), ("Black Cat", "Black Dog")] {
+            assert!(!sounds_same(said, title), "{said} / {title}");
+        }
     }
 
     #[test]

@@ -363,6 +363,7 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || matches!(name, "evening_recap" | "internet_doctor" | "show_changes" | "hearing_log" | "next_lesson" | "spell_word" | "equation" | "what_to_wear" | crate::news::TOOL)
             || (matches!(name, "put_away" | "birthdays") && matches!(action, "where" | "when" | "coming"))
             || (name == "games" && matches!(action, "playtime" | "last_played" | "craft" | "news" | "free" | "vram" | "download" | "routines" | "unplayed" | "wishlist" | "linux"))
+            || (name == "grades" && action == "need")
             || (name == "notification_history" && matches!(action, "read" | "last"))
             || (name == "school_day" && crate::kit_school::school_only_looks(args))
             || (name == "pc_helper" && crate::kit_pc::only_looks(args))
@@ -392,7 +393,7 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || matches!(name, crate::unit_price::TOOL | crate::docs::TOOL | crate::frames::TOOL | crate::missing::TOOL | crate::light_talk::TOOL | crate::batteries::TOOL | crate::qr_read::TOOL)
             // (An order that looks first how things stand is one all the same: `toggles`.)
             || (name == crate::states::TOOL && args["choose"].is_null())
-            || (name == crate::chess::TOOL && matches!(action, "hint" | "turn" | "elo" | "review" | "stands" | "opening" | "puzzle" | "solution" | "puzzle_rating"))
+            || (name == crate::chess::TOOL && matches!(action, "hint" | "idea" | "turn" | "elo" | "review" | "stands" | "opening" | "puzzle" | "solution" | "puzzle_rating"))
             || (name == crate::kit_quick::TOOL && crate::kit_quick::only_looks(args))
             || (name == crate::whatsapp_media::TOOL && matches!(action, "show" | "read"))
             || (name == "code_helper" && crate::kit_code::only_looks(args))
@@ -400,6 +401,24 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == crate::feeds::TOOL && crate::feeds::only_looks(args))
             || (name == crate::pc_settings::TOOL && crate::pc_settings::only_looks(args))
             || (name == crate::workshop::TOOL && crate::workshop::only_looks(args)))
+}
+
+/// "What do I need in the next test to get 12 points in maths?" was read right and then left undone, a
+/// question that seemed to want something done (2026-12-29): what the changes page offers as a question is
+/// answered as one.
+#[cfg(test)]
+#[test]
+fn no_question_on_the_changes_page_is_left_undone() {
+    let quoted = |text: &str| text.split(['“', '"']).skip(1).map(|part| part.split(['”', '"']).next().unwrap_or("").to_string()).collect::<Vec<_>>();
+    let said = crate::changes::EXPLANATIONS.iter().flat_map(|e| e.say.iter().map(|say| say.trim_start_matches("Jay, ").to_string()));
+    let shown = crate::changes::RELEASES.iter().flat_map(|day| day.entries.iter()).flat_map(|entry| quoted(entry.what));
+    let undone: Vec<String> = said
+        .chain(shown)
+        // (Asked so, the orb is told of and not switched: what the guard is for.)
+        .filter(|text| text.ends_with('?') && text != "Are you in orb mode?")
+        .filter_map(|text| crate::phrasings::route(&text).filter(|(tool, args)| !tool.starts_with('(') && crate::intents::beyond_the_question(&text, tool, args)).map(|(tool, args)| format!("{text}: {tool} {args}")))
+        .collect();
+    assert!(undone.is_empty(), "{}", undone.join("\n"));
 }
 
 pub fn stays_inside(name: &str, args: &Value) -> bool {
@@ -410,7 +429,7 @@ pub fn stays_inside(name: &str, args: &Value) -> bool {
         || name == crate::loans::TOOL
         || (name == crate::printing::TOOL && matches!(action, "set_spool" | "used"))
         || (name == crate::esp32::TOOL && matches!(action, "select" | "port" | "add" | "omit" | "pin" | "disconnect"))
-        || (name == "games" && matches!(action, "after" | "routine" | "forget_routine" | "bedtime" | "watch_download"))
+        || (name == "games" && matches!(action, "after" | "routine" | "forget_routine" | "bedtime" | "play_limit" | "watch_download"))
         || matches!(name, "countdowns" | "notebook" | "privacy_board" | "pronunciation_coach" | "say_like" | "known_guest" | "subtitle_place" | "block_places" | "notification_history" | "scheduled_order" | "grades" | "put_away" | "birthdays" | crate::focus_sounds::TOOL | crate::tones::TOOL | crate::drill::TOOL | crate::song_quiz::TOOL | crate::voice_memos::TOOL | crate::journal::TOOL | crate::habits::TOOL | crate::desktop_notes::TOOL | crate::chess::TOOL | crate::target_practice::TOOL | crate::light_pen::TOOL)
         || (name == crate::day_plan::TOOL && action == "accept")
         || (name == crate::read_later::TOOL && matches!(action, "save" | "remove" | "clear"))

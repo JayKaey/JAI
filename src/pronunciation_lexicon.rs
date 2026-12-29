@@ -171,9 +171,12 @@ fn taught(s: &str) -> String {
 static GPU_MODEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(RTX|GTX|RX)\s?(\d{4})(\s?(?:Ti|XT|Super))?\b").unwrap());
 static RESOLUTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(360|480|540|720|900|1080|1200|1440|1600|2160|4320)p\b").unwrap());
 
-/// "RTX 3060 Ti" → "R T X thirty sixty T I", "1440p" → "fourteen forty P".
+static ELEMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(symbol )([A-Z])([a-z])\b").unwrap());
+
+/// "RTX 3060 Ti" → "R T X thirty sixty T I", "1440p" → "fourteen forty P", "the symbol Fe" → "the symbol F E".
 fn hardware(s: &str) -> String {
-    let s = GPU_MODEL.replace_all(s, |c: &Captures| {
+    let s = ELEMENT.replace_all(s, |c: &Captures| format!("{}{} {}", &c[1], &c[2], c[3].to_uppercase()));
+    let s = GPU_MODEL.replace_all(&s, |c: &Captures| {
         let n: u32 = c[2].parse().unwrap_or(0);
         let suffix = match c.get(3).map(|m| m.as_str().trim().to_lowercase()) {
             Some(x) if x == "ti" => " T I".to_string(),
@@ -744,6 +747,7 @@ mod tests {
         assert_eq!(say("itslearning and JaysRock over Wi-Fi"), "its learning and Jays Rock over Why-Fy");
         assert_eq!(say("the egui GUI shows CPU, GPU and RAM"), "the ee-gooey Gooey shows C P U, G P U and Ram");
         assert_eq!(say("the UI calls the API"), "the U I calls the A P I");
+        assert_eq!(say("The element with the symbol Fe?"), "The element with the symbol F E?");
         assert_eq!(say("your RTX 3060 Ti runs 1440p at 144 FPS and 1080p at 240 Hz"), "your R T X thirty sixty T I runs fourteen forty P at 144 F P S and ten eighty P at 240 Hertz");
         assert_eq!(say("48 kHz with 12 ms latency, 2,000 LOC"), "48 kilohertz with 12 milliseconds latency, 2,000 lines of code");
         assert_eq!(say("1 GB free of 512 GB, 4 KB pages"), "1 gigabyte free of 512 gigabytes, 4 kilobytes pages");
