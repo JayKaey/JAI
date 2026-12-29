@@ -163,6 +163,10 @@ pub fn clauses(text: &str) -> Vec<(String, bool)> {
             *last = format!("{last} and {clause}");
             continue;
         }
+        if let Some((last, _)) = out.last_mut().filter(|(last, _)| crate::webcams::goes_on(last, &clause)) {
+            *last = format!("{last} and {clause}");
+            continue;
+        }
         // ("Close everything except Discord and Spotify": both are to stay.)
         let name = clause.to_lowercase();
         if let Some((last, _)) = out.last_mut().filter(|(last, _)| EXCEPT.iter().any(|word| last.to_lowercase().contains(word)) && intents::known_app(name.trim_start_matches("the ").trim_start_matches("my "))) {
@@ -458,7 +462,7 @@ pub fn plan(text: &str, ctx: &ReflexContext) -> Option<Plan> {
     // play music" is one rule: the music played at once, 2026-12-25. All of "type salt and pepper" is typed.
     // Of "mute me if I'm unmuted and unmute me if I'm muted" only one half is carried out: `toggles`.)
     let played = one_after_another(text).or_else(|| as_played(text));
-    if clauses(text).len() < 2 && played.is_none() || crate::fleet::of_all(text) || crate::intents::restarts(text) || crate::toggles::choice(text).is_some() || crate::conditions::command(text).is_some() || crate::call_mode::command(text).is_some() || crate::light_talk::would_answer(text) || crate::kit_typing::words_to_type(text).is_some() || one_rule(text) {
+    if clauses(text).len() < 2 && played.is_none() || crate::github_install::with_what_follows(text).is_some() || crate::fleet::of_all(text) || crate::intents::restarts(text) || crate::toggles::choice(text).is_some() || crate::conditions::command(text).is_some() || crate::call_mode::command(text).is_some() || crate::light_talk::would_answer(text) || crate::kit_typing::words_to_type(text).is_some() || one_rule(text) {
         return None;
     }
     // ("Play Shut Up and Dance": a song he has.)
@@ -511,7 +515,7 @@ pub fn before_the_power(text: &str, ctx: &ReflexContext) -> Option<(Vec<Call>, S
     let mut parts = clauses(&text);
     // ("In ten minutes pause the music and lock the PC": the time is said of both.)
     // (Nor is "remind me to save my work and lock the PC" one for now.)
-    if !(2..=MAX_CLAUSES).contains(&parts.len()) || crate::later::clause(&text).is_some_and(|found| found.leads) || crate::system_power::only_spoken_of(&text) {
+    if !(2..=MAX_CLAUSES).contains(&parts.len()) || crate::github_install::with_what_follows(&text).is_some() || crate::later::clause(&text).is_some_and(|found| found.leads) || crate::system_power::only_spoken_of(&text) {
         return None;
     }
     let (at, action) = parts.iter().enumerate().find_map(|(at, (clause, _))| Some((at, crate::system_power::request(clause)?.0)))?;

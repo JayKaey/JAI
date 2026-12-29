@@ -578,6 +578,13 @@ pub fn take_settings_panel() -> bool {
     SETTINGS_PANEL.swap(false, Ordering::AcqRel)
 }
 
+/// What the panel's search shows when it opens ("voice settings": voice).
+static SETTINGS_ABOUT: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub fn settings_about() -> String {
+    std::mem::take(&mut SETTINGS_ABOUT.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 pub fn open_settings_panel() {
     SETTINGS_PANEL.store(true, Ordering::Release);
 }
@@ -623,6 +630,7 @@ pub fn apply(args: &Value) {
         VOICE_SETUP.store(true, Ordering::Release);
     }
     if flag(args, "settings_panel") == Some(true) {
+        *SETTINGS_ABOUT.lock().unwrap_or_else(|e| e.into_inner()) = args["find"].as_str().unwrap_or_default().to_string();
         open_settings_panel();
     }
     if flag(args, "windows_on_call") == Some(true) {

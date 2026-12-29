@@ -950,6 +950,11 @@ fn correction(t: &str) -> Option<Value> {
 /// The fast path: a ready intent for the brain. (Unit tests of other modules never see a studio
 /// that a test of this one opened.)
 pub fn intent(text: &str) -> Option<Intent> {
+    // ("Show me the 3D printer": the machine.)
+    let said = text.to_lowercase().replace('-', " ");
+    if (said.contains("3d printer") || said.contains("3d drucker")) && !said.contains("model") {
+        return None;
+    }
     // A formula in 3D ("show me z = x² + y² in 3D") is the Simulation Lab's surface.
     if text.contains('=') {
         return None;

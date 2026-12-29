@@ -816,8 +816,53 @@ async fn random_place() -> Result<(f64, f64, String), String> {
     Ok((cam.lat, cam.lon, cam.area.clone()))
 }
 
+/// "Live cameras for Helsinki and Tokyo": this and what follows it are one wall.
+pub fn goes_on(last: &str, next: &str) -> bool {
+    let next = next.split_whitespace().collect::<Vec<_>>();
+    next.len() <= 3 && next.iter().all(|w| w.starts_with(char::is_uppercase)) && phrase(&crate::intents::normalize_phrase(last)).is_some_and(|args| args["place"].is_string() && args["place"] != "anywhere")
+}
+
+/// The nearest cameras of each of some places, on one wall.
+async fn several(tools: &ToolContext, places: &[&str]) -> Result<String, String> {
+    let label = crate::briefing::join_and(&places.iter().map(|place| capital(place)).collect::<Vec<_>>());
+    open_with(|v| *v = View { label: label.clone(), cams: Vec::new(), wall: 4, index: 0, version: 0, note: format!("Looking for live cameras in {label}…"), busy: true });
+    let (mut cams, mut without) = (Vec::new(), Vec::new());
+    for place in places {
+        let near = match locate(tools, place).await {
+            Ok((lat, lon, _)) => {
+                ensure_sources(Some((lat, lon, NEAR_SOURCES_KM))).await;
+                nearest(lat, lon, (4 / places.len()).max(1)).into_iter().filter(|(_, km)| *km <= NEAR_SOURCES_KM).collect()
+            }
+            Err(_) => Vec::new(),
+        };
+        if near.is_empty() {
+            without.push(capital(place));
+        }
+        cams.extend(near);
+    }
+    for (cam, _) in &cams {
+        pixels::want(&cam.key(), &cam.origin(), FRAME_SIDE, false);
+        ensure_name(cam);
+    }
+    let n = cams.len();
+    update(|v| {
+        (v.cams, v.index, v.busy) = (cams.clone(), 0, false);
+        v.note = if n == 0 { "No public camera there.".into() } else { String::new() };
+    });
+    let missing = if without.is_empty() { String::new() } else { format!(" I found none near {}.", crate::briefing::join_and(&without)) };
+    let line = if n == 0 { format!("I found no public camera near {label}, Sir.") } else { format!("{n} live cameras from {label}, Sir.{missing}") };
+    Ok(format!("{line}\nSpoken: {line}"))
+}
+
+fn capital(place: &str) -> String {
+    place.split(' ').map(|w| w.chars().next().map(|c| c.to_uppercase().to_string() + &w[c.len_utf8()..]).unwrap_or_default()).collect::<Vec<_>>().join(" ")
+}
+
 async fn show(tools: &ToolContext, args: &Value, wall_asked: bool) -> Result<String, String> {
     let place = str_arg(args, &["place", "city", "location", "query"]).map(str::trim).filter(|p| !p.is_empty()).map(str::to_string);
+    if let Some(places) = place.as_deref().map(|p| p.split(" and ").flat_map(|p| p.split(" und ")).flat_map(|p| p.split(", ")).map(str::trim).filter(|p| !p.is_empty()).collect::<Vec<_>>()).filter(|p| (2..=4).contains(&p.len())) {
+        return several(tools, &places).await;
+    }
     let near_me = bool_arg(args, "near_me") == Some(true) || place.as_deref().is_some_and(|p| matches!(p.to_lowercase().as_str(), "me" | "here" | "my location" | "where i am" | "mir" | "hier"));
     let size = match int_arg(args, "size") {
         Some(n) if n >= 9 => 9,
@@ -917,7 +962,7 @@ static NEXT_DE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:zeig|zeige)(?: mir)?
 static NEXT: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:show (?:me )?)?(?:the )?(?:next|another|other) (?:live )?(?:camera|webcam|cam)$|^n(?:ä|ae)chste (?:kamera|webcam)$"));
 static PLACE: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
-        r"^(?:(?:show|open|display|find|give|get|bring up|pull up|put up)(?: me| us)? )?(?:a |an |some |the |all |any )?(?:(?:live|public|traffic|street|weather|city|real time|real-time) )*(?P<noun>{CAM}) (?:in|from|of|at|near|around|over|for|covering) (?P<place>.+)$|^(?:zeig|zeige|öffne|oeffne|such|suche|finde)(?: mir| uns)? (?:eine |einen |die |ein paar |einige )?(?:live[- ]?)?(?P<noun2>webcams?|kameras?|livecams?|verkehrskameras?) (?:in|aus|von|bei|am|vom) (?P<place2>.+)$"
+        r"^(?:(?:show|open|display|find|give|get|bring up|pull up|put up)(?: me| us)? )?(?:a |an |some |the |all |any )?(?:(?:live|public|traffic|street|weather|city|random|real time|real-time) )*(?P<noun>{CAM}) (?:in|from|of|at|near|around|over|for|covering) (?P<place>.+)$|^(?:zeig|zeige|öffne|oeffne|such|suche|finde)(?: mir| uns)? (?:eine |einen |die |ein paar |einige )?(?:live[- ]?)?(?P<noun2>webcams?|kameras?|livecams?|verkehrskameras?) (?:in|aus|von|bei|am|vom) (?P<place2>.+)$"
     ))
 });
 
@@ -989,6 +1034,9 @@ mod tests {
         assert_eq!(said("Show me a live camera from New York"), Some(json!({"place": "new york"})));
         assert_eq!(said("Zeig mir eine Webcam in Stuttgart"), Some(json!({"place": "stuttgart"})));
         assert_eq!(said("show me the camera nearest to me"), Some(json!({"near_me": true})));
+        assert_eq!(said("show me a random camera in Istanbul"), Some(json!({"place": "istanbul"})));
+        assert_eq!(said("open live cameras for Helsinki and Tokyo"), Some(json!({"action": "wall", "place": "helsinki and tokyo", "size": 4})));
+        assert!(goes_on("open live cameras for Helsinki", "Tokyo") && !goes_on("open live cameras for Helsinki", "close it") && !goes_on("open Discord", "Steam"));
         assert_eq!(said("show me a camera wall of London"), Some(json!({"action": "wall", "place": "london", "size": 4})));
         assert_eq!(said("show me a 3 by 3 camera wall of Hong Kong"), Some(json!({"action": "wall", "place": "hong kong", "size": 9})));
         assert_eq!(said("Zeig mir eine Kamerawand von Berlin"), Some(json!({"action": "wall", "place": "berlin", "size": 4})));

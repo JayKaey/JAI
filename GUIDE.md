@@ -515,7 +515,9 @@ live, selected or measured. The canvas is always black; the colour is the theme.
   window, as "minimize everything" does), or about the Earth's layers while the Earth is open.
 - **Settings.** "Open settings" is one panel with a search field. Every setting has a row there
   with a line that says what it does: the theme, the core and its size, text size, zoom,
-  opacity, the window's size, and every switch.
+  opacity, the window's size, and every switch. "Your voice settings" or "music settings" opens
+  it searched for that word; "WiFi settings", "keyboard settings", "notification settings" and
+  the like open that page of Plasma's or Windows' own settings.
 
 ## Screens
 
@@ -867,6 +869,11 @@ not say to its end). In English: DW for Germany, the BBC for the UK, NPR for the
 Guardian's country page for the others; in German: the tagesschau's front page for Germany (its
 own news first) and ORF for Austria, English headlines elsewhere. Nothing older than three days is
 told; a country without a newsroom goes to the web search.
+
+"What's going on in Berlin?", "news about VR headsets", "was gibt's Neues in Musterstadt?" ask for one
+place or one thing: up to six headlines of the last days with the paper each stands in, found by Google
+News (the words of what you ask about go there), on a card and read to the end. Where the English papers
+have little on a town, the German ones' headlines stand on the card and he says so.
 
 "Activate goon mode" opens a private window of your default browser (Edge InPrivate, Chrome,
 Brave, Vivaldi or Chromium incognito, a Firefox private window). "Open youtube.com in a private
@@ -1669,6 +1676,10 @@ the project, works out how it gets onto this PC, installs it and checks that the
   before comes back. When it is in, OPEN starts it and REMOVE takes it off again.
 - **What cannot be installed he says, and why**: made for macOS only, a library and no program, a
   web app for a server, something the PC lacks, or the line the build ended with.
+
+"Install Blender and call me when it's done", "install Blender, then shut down the PC", "installiere
+Blender und fahr danach den PC runter": what follows waits until the program is in, and is called off
+when it could not be installed. "… and open it" starts it.
 
 "How far is the installation?", "stop the installation", "what have you installed?", "update
 LocalSend" and "uninstall LocalSend" (he asks first, and leaves alone what he did not install) work by
@@ -2514,6 +2525,9 @@ learnt from them, no picture.
 | Say | What happens |
 |---|---|
 | “How many fingers am I holding up?” | He counts them, on both hands if you hold up two. |
+| “Take a look at my desk”, “What's on my desk?” | What lies there, the most striking first. |
+| “What's the most expensive thing here?”, then “Which one would you make a headset out of?” | He looks and says which and why; what you ask right after is answered from a new look. |
+| “How many calories does this have?” | Of food you hold up, its usual figures ([What's in your food](#whats-in-your-food)). |
 | “What do I have in my hand?”, “What am I holding up?” | He names it. While you hold something up, “What's this?” will do. |
 | “What does this say?”, “Read this” | He reads what is written on the thing you hold up, if the letters are large enough. |
 | “Scan this QR code”, “Scan the QR code on my phone” | He reads the one on your screens, else one you hold up (at least three centimetres wide). He says which site it leads to and opens it after a yes. A Wi-Fi's key or a text goes on a card. |
@@ -3128,6 +3142,29 @@ that follows, and the probes that were late in it are named in the log and in th
 (`first_pass_late`).
 
 `JAI.exe --help` lists all options.
+
+## How he works, live
+
+"Bring up your flow diagram of how you work" opens a window with his seven stages: ears, writing down,
+fixed rules, the small model that picks a tool by examples, conversation, the tools, his voice. The way
+your last sentence took is lit and a pulse runs along it; under it a strip shows what each part took, to
+scale. The next sentence is drawn as it happens. "Why was that so slow?" and "how long did that take?" get
+the same as a sentence. He keeps the last two sentences only (`how_i_work.rs`), and never what a friend
+says in a call.
+
+## What's in your food
+
+"How many calories does a banana have?", "how much protein is in 200 grams of rice?", "wie viele Kalorien
+hat ein Apfel?": the usual figures of 88 foods and drinks, kept in the program (`foods.rs`), for a piece of
+ordinary size, for several, or by weight. "What are the nutrients in this?" looks what you hold up first.
+
+## Files to your phone
+
+"Send this to my phone" sends the clipboard, "send my last screenshot to my phone" or "send my newest
+download to my phone" that file, "send these files to my phone" what is selected in the file manager, and
+"send the folder Projects from my desktop to my phone" the folder as one zip (up to 2 GB). Without a place
+he looks on the desktop, in Downloads, Documents, Pictures, Videos and Music. The phone page or the app
+shows a card to fetch it.
 
 ## Workbench
 

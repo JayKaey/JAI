@@ -2336,7 +2336,7 @@ async fn hold(ctx: &crate::tools::ToolContext, args: &Value) -> Result<String, S
 /// "Shut down the PC when the download is done": the order is kept, and `watch_and_tell` looks
 /// for what it waits for. Nothing is asked first, not for the PC's power either: that is
 /// announced a minute before, with its way out (`Jai::announce_power`).
-async fn wait_for(args: &Value, now: DateTime<Local>) -> Result<String, String> {
+pub(crate) async fn wait_for(args: &Value, now: DateTime<Local>) -> Result<String, String> {
     use crate::watch_and_tell::{self as watch, Nothing};
     let order = args["order"].as_str().unwrap_or("").trim();
     if order.is_empty() {

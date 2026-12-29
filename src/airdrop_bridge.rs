@@ -4,11 +4,12 @@
 //! Downloads\JAI_AirDrop, and a photo can be read (OCR) straight into the clipboard.
 
 use crate::features::{show_window, spoken, str_arg, user_folder};
+use crate::pattern::{re, Regex};
 use crate::tools::ToolContext;
 use base64::Engine;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use tracing::info;
 
 /// A file offered to the phone.
@@ -88,6 +89,83 @@ async fn screenshot() -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// "Send the folder Projects from my desktop to my phone", "send my last screenshot to my phone", "schick die
+/// Datei Rechnung.pdf aufs Handy": the file or folder he names, as `beam_to_device` takes it.
+pub fn command(text: &str) -> Option<Value> {
+    static SEND: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:send|beam|push|transfer|copy|move|put|share|get|schicke?|sende|übertrage?|kopiere?) (?:me |mir )?(?P<what>.+?) (?:over )?(?:to|on|onto|auf|aufs|an) (?:(?:my|the|mein|meine|das) )?(?:phone|iphone|handy|smartphone|tablet|ipad|mobile)$")
+    });
+    static NEWEST: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:my |the |meinen? |den |das )?(?:last|latest|newest|most recent|letzte[ns]?|neueste[ns]?) (?:(?P<shot>screenshot|bildschirmfoto)|download(?:ed file)?)$"));
+    static HIS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:this|that|these|the|diese[ns]?|die) (?:selected |marked |markierten? )?(?:files?|folders?|datei|dateien|ordner)$"));
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| {
+        const AT: &str = "(?: (?:from|on|in|von|vom|aus|auf) (?:(?:my|the|meinem|meinen|dem|den) )?(?P<at>desktop|downloads?|documents|pictures|videos|music|schreibtisch|dokumenten?|bildern?|musik)(?: folder|ordner)?)?";
+        re(&format!(r"^(?:(?:my|the|meinen?|den|die|das) )?(?:(?:folder|directory|ordner|file|document|picture|photo|image|video|song|pdf|datei|bild|foto|dokument) (?:(?:called|named|namens) )?(?P<a>.+?)|(?P<b>.+?) (?:folder|ordner)){AT}$"))
+    });
+    let s = crate::intents::normalize_phrase(text);
+    let what = SEND.captures(&s)?["what"].to_string();
+    let content = if let Some(c) = NEWEST.captures(&what) {
+        if c.name("shot").is_some() { "the last screenshot" } else { "the last download" }.to_string()
+    } else if HIS.is_match(&what) {
+        "the selected files".to_string()
+    } else {
+        let c = NAMED.captures(&what)?;
+        let name = crate::ways::as_said(text, c.name("a").or(c.name("b"))?.as_str());
+        c.name("at").and_then(|at| place(at.as_str())).map_or(name.clone(), |at| format!("{at}/{name}"))
+    };
+    Some(json!({"content": content, "file": true, "target": "phone"}))
+}
+
+const PLACES: [&str; 6] = ["Desktop", "Downloads", "Documents", "Pictures", "Videos", "Music"];
+
+/// One of his folders by the name he gives it.
+fn place(said: &str) -> Option<&'static str> {
+    Some(match said {
+        "schreibtisch" => "Desktop",
+        "download" => "Downloads",
+        "dokumente" | "dokumenten" => "Documents",
+        "bilder" | "bildern" => "Pictures",
+        "musik" => "Music",
+        other => PLACES.iter().find(|place| place.eq_ignore_ascii_case(other))?,
+    })
+}
+
+/// What lies in `folders` under that name, however it is written there; else what has it with an ending.
+fn lies_in(folders: &[PathBuf], name: &str) -> Option<PathBuf> {
+    let plain = |name: &str| name.to_lowercase().replace([' ', '_', '-'], "");
+    let wanted = plain(name);
+    [false, true].iter().find_map(|stem| {
+        folders.iter().find_map(|folder| {
+            let named = |path: &PathBuf| if *stem { path.file_stem() } else { path.file_name() }.is_some_and(|name| plain(&name.to_string_lossy()) == wanted);
+            std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()).find(named)
+        })
+    })
+}
+
+/// The file or folder `command` names: several, or a folder, go as one zip.
+async fn named_file(tools: &ToolContext, content: &str) -> Result<PathBuf, String> {
+    let path = match content {
+        "the last screenshot" => tokio::task::spawn_blocking(crate::image_viewer::latest_screenshot).await.map_err(|e| e.to_string())?.ok_or("I found no screenshot of yours, Sir.")?,
+        "the last download" => crate::kit_files::newest_download(None, "")?.1,
+        "the selected files" => match crate::kit_files::selected(tools, "what to send").await?.1 {
+            one if one.len() == 1 => one.into_iter().next().unwrap_or_default(),
+            several => return crate::kit_files::packed(several).await,
+        },
+        named => {
+            let (at, name) = named.split_once('/').and_then(|(at, name)| Some((place(&at.to_lowercase())?, name))).map_or((None, named), |(at, name)| (Some(at), name));
+            let folders: Vec<PathBuf> = match at {
+                Some(at) => vec![user_folder(at)],
+                None => PLACES.iter().map(|place| user_folder(place)).chain(crate::apps::home_dir()).collect(),
+            };
+            match place(&name.to_lowercase()).filter(|_| at.is_none()).map(user_folder).or_else(|| lies_in(&folders, name)) {
+                Some(path) => path,
+                None if at.is_some() => return Err(format!("I find no {name} there, Sir.")),
+                None => crate::file_ops::resolve_existing(name, None).await.map_err(|_| format!("I find no file or folder called {name}, Sir."))?,
+            }
+        }
+    };
+    if path.is_dir() { crate::kit_files::packed(vec![path]).await } else { Ok(path) }
+}
+
 /// `beam_to_device`.
 pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, String> {
     let target = str_arg(args, &["target", "device"]).unwrap_or("phone").to_lowercase();
@@ -100,6 +178,7 @@ pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, Strin
     let content = str_arg(args, &["content", "text", "file"]).unwrap_or("clipboard").to_string();
     let stark = &tools.stark;
     let drop = &stark.features.airdrop;
+    let content = if args["file"] == true { named_file(tools, &content).await?.to_string_lossy().into_owned() } else { content };
     let lower = content.to_lowercase();
     let (shown, said) = if matches!(lower.as_str(), "screenshot" | "screen" | "my screen") {
         let shot = screenshot().await?;
@@ -205,6 +284,7 @@ pub fn tool_definition() -> Value {
         "description": "Stark Air-Drop: send content to Sir's phone (mobile satellite) — content \"clipboard\", \"selection\", \"screenshot\", a file path, or literal text/link. target \"pc\" explains how to send from the phone to the PC (photos can be read into the clipboard).",
         "parameters": {"type": "object", "properties": {
             "content": {"type": "string"},
+            "file": {"type": "boolean", "description": "content names a file or a folder of his, \"the last screenshot\", \"the last download\" or \"the selected files\""},
             "target": {"type": "string", "enum": ["phone", "pc"]}
         }, "required": ["content"]}
     }})
@@ -213,6 +293,33 @@ pub fn tool_definition() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_named_file_or_folder_goes_to_the_phone() {
+        let content = |said: &str| command(said).map(|args| args["content"].as_str().unwrap_or("").to_string());
+        for (said, what) in [
+            ("Send the folder Projects from my desktop to my phone", "Desktop/Projects"),
+            ("Send my Holiday Plans folder to my phone", "Holiday Plans"),
+            ("Send the file report.pdf to my phone", "report.pdf"),
+            ("Send my last screenshot to my phone", "the last screenshot"),
+            ("Send my newest download to my iPhone", "the last download"),
+            ("Send these files to my phone", "the selected files"),
+            ("Schick den Ordner Projekte vom Schreibtisch auf mein Handy", "Desktop/Projekte"),
+            ("Schick den Ordner Projekte auf mein Handy", "Projekte"),
+        ] {
+            assert_eq!(content(said).as_deref(), Some(what), "{said}");
+        }
+        for said in ["Send this to my phone", "Send Max a message", "Send a message to my phone", "Put the timer on my phone", "Send the link to my phone"] {
+            assert_eq!(content(said), None, "{said}");
+        }
+        let root = std::env::temp_dir().join(format!("jai_named_{}", std::process::id()));
+        std::fs::create_dir_all(root.join("Holiday_Plans")).unwrap();
+        std::fs::write(root.join("Report 2026.pdf"), "x").unwrap();
+        let found = |name: &str| lies_in(std::slice::from_ref(&root), name).map(|path| path.file_name().unwrap().to_string_lossy().into_owned());
+        let seen = (found("holiday plans"), found("report 2026"), found("report 2026.pdf"), found("nothing"));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(seen, (Some("Holiday_Plans".into()), Some("Report 2026.pdf".into()), Some("Report 2026.pdf".into()), None));
+    }
 
     #[test]
     fn shares_and_cards() {

@@ -24,6 +24,11 @@ pub struct AppSpec {
     pub processes: &'static [&'static str],
 }
 
+/// A page of the system's settings.
+const fn page(id: &'static str, display: &'static str, aliases: &'static [&'static str], windows: &'static [&'static str], linux: &'static [&'static str]) -> AppSpec {
+    AppSpec { id, display, aliases, windows, linux, processes: &["systemsettings"] }
+}
+
 pub static APPS: &[AppSpec] = &[
     AppSpec {
         id: "spotify",
@@ -209,6 +214,21 @@ pub static APPS: &[AppSpec] = &[
         linux: &["bin:systemsettings|kcm_networkmanagement"],
         processes: &["systemsettings"],
     },
+    page("notification_settings", "the notification settings", &["notification settings", "notifications settings", "benachrichtigungseinstellungen", "mitteilungseinstellungen"], &["uri:ms-settings:notifications"], &["bin:systemsettings|kcm_notifications"]),
+    page("keyboard_settings", "the keyboard settings", &["keyboard settings", "tastatureinstellungen"], &["uri:ms-settings:typing"], &["bin:systemsettings|kcm_keyboard"]),
+    page("mouse_settings", "the mouse settings", &["mouse settings", "mauseinstellungen"], &["uri:ms-settings:mousetouchpad"], &["bin:systemsettings|kcm_mouse"]),
+    page("touchpad_settings", "the touchpad settings", &["touchpad settings", "touchpadeinstellungen"], &["uri:ms-settings:devices-touchpad"], &["bin:systemsettings|kcm_touchpad"]),
+    page("power_settings", "the power settings", &["power settings", "energy settings", "battery settings", "sleep settings", "energieeinstellungen", "stromeinstellungen"], &["uri:ms-settings:powersleep"], &["bin:systemsettings|kcm_powerdevilprofilesconfig"]),
+    page("language_settings", "the language settings", &["language settings", "region settings", "spracheinstellungen"], &["uri:ms-settings:regionlanguage"], &["bin:systemsettings|kcm_regionandlang"]),
+    page("date_settings", "the date and time settings", &["date settings", "time settings", "date and time settings", "zeiteinstellungen", "datumseinstellungen"], &["uri:ms-settings:dateandtime"], &["bin:systemsettings|kcm_clock"]),
+    page("user_settings", "the user settings", &["user settings", "account settings", "benutzereinstellungen", "kontoeinstellungen"], &["uri:ms-settings:yourinfo"], &["bin:systemsettings|kcm_users"]),
+    page("default_apps", "the default apps", &["default apps", "default programs", "default app settings", "standardprogramme", "standard apps"], &["uri:ms-settings:defaultapps"], &["bin:systemsettings|kcm_componentchooser"]),
+    page("night_light_settings", "the night light settings", &["night light settings", "nachtlichteinstellungen"], &["uri:ms-settings:nightlight"], &["bin:systemsettings|kcm_nightlight"]),
+    page("shortcut_settings", "the keyboard shortcuts", &["shortcut settings", "keyboard shortcut settings", "tastenkürzel"], &["uri:ms-settings:easeofaccess-keyboard"], &["bin:systemsettings|kcm_keys"]),
+    page("lock_screen_settings", "the lock screen settings", &["lock screen settings", "sperrbildschirmeinstellungen"], &["uri:ms-settings:lockscreen"], &["bin:systemsettings|kcm_screenlocker"]),
+    page("wallpaper_settings", "the wallpaper settings", &["wallpaper settings", "hintergrundbildeinstellungen"], &["uri:ms-settings:personalization-background"], &["bin:systemsettings|kcm_wallpaper"]),
+    page("firewall_settings", "the firewall settings", &["firewall settings", "firewalleinstellungen"], &["uri:ms-settings:windowsdefender"], &["bin:systemsettings|kcm_firewall"]),
+    page("privacy_settings", "the privacy settings", &["privacy settings", "datenschutzeinstellungen"], &["uri:ms-settings:privacy"], &["bin:systemsettings|kcm_recentFiles"]),
     // The system's own places, by the words Sir uses for them (Sir, 2026-11-26: "when i say
     // \"JAI open the trash bin\" than he should open my windows trash bin").
     AppSpec {
@@ -362,7 +382,8 @@ pub fn find_spec(name: &str) -> Option<&'static AppSpec> {
     let q = q.as_str();
     APPS.iter()
         .flat_map(|s| s.aliases.iter().map(move |a| (s, jaro_winkler(q, a))))
-        .filter(|(_, score)| *score >= 0.92)
+        // (A page of the settings by its whole name only: "mute notifications" named the notification settings.)
+        .filter(|(s, score)| *score >= 0.92 && s.processes != ["systemsettings"])
         .max_by(|a, b| a.1.total_cmp(&b.1))
         .filter(|_| !crate::appindex::is_called(q))
         .map(|(s, _)| s)

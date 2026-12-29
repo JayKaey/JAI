@@ -97,6 +97,15 @@ static FOLDER_SIZE: LazyLock<Regex> = LazyLock::new(|| {
         r"^how\s+(?:big|large|full)\s+(?:is|are)\s+(?:my\s+|the\s+)?(?P<a>{AT})(?:\s+folder)?$|^how\s+much\s+(?:disk\s+)?(?:space|room|storage)\s+(?:do|does|are|is)\s+(?:my\s+|the\s+)?(?P<b>{AT})(?:\s+folder)?\s+(?:take|taking|use|using|need)(?:\s+up)?$|^wie\s+(?:groß|voll)\s+(?:ist|sind)\s+(?:mein|meine|der|die)\s+(?P<c>{AT})(?:[\s-]*ordner)?$|^wie\s+viel\s+(?:platz|speicher)\s+(?:brauchen|braucht|belegen|belegt)\s+(?:mein|meine|der|die)\s+(?P<d>{AT})(?:[\s-]*ordner)?$"
     ))
 });
+/// "What's the largest folder in my downloads?", "which folder in my documents is the biggest?"
+static LARGEST: LazyLock<Regex> = LazyLock::new(|| {
+    const IN: &str = r"(?:in|on|of|inside|auf|unter) (?:my |the |meinen |meinem |den |dem )?(?P<at>downloads?|documents|pictures|photos|videos|movies|music|desktop|home|dokumenten?|bildern?|fotos|musik|filmen?|schreibtisch)(?: folder|ordner)?";
+    re(&format!(concat!(
+        r"^(?:whats|what is|which is|show me|find|was ist|welcher ist|welches ist) (?:the |my |der |mein )?(?:largest|biggest|größte) (?:sub ?)?(?:folder|ordner) {IN}$",
+        r"|^(?:which|what|welcher) (?:folder|ordner) {TWO} (?:is|takes(?: up)?|ist) (?:the |der |am )?(?:largest|biggest|most (?:space|room)|größten?)$",
+        r"|^(?:which|what) folder (?:is|takes(?: up)?) the (?:largest|biggest|most (?:space|room)) {THREE}$",
+    ), IN = IN, TWO = IN.replace("<at>", "<b>"), THREE = IN.replace("<at>", "<c>")))
+});
 static SCREENSHOTS: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:open|show|show\s+me|zeig|zeige|zeig\s+mir|zeige\s+mir|öffne)\s+(?:all\s+(?:of\s+)?)?(?:my\s+|the\s+|meine\s+|die\s+|alle\s+)*screenshots?(?:\s+folder|[\s-]*ordner)?$")
 });
@@ -228,6 +237,9 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
     if let Some((c, ask)) = HERE.iter().find_map(|(said, ask)| Some((said.captures(s)?, *ask))) {
         return Some(json!({"action": "folder_here", "ask": ask, "folder": pick(&c, &["at", "at2", "at3"])}));
     }
+    if let Some(c) = LARGEST.captures(s) {
+        return Some(json!({"action": "largest_folder", "folder": pick(&c, &["at", "b", "c"])?}));
+    }
     if let Some(c) = FOLDER_SIZE.captures(s) {
         return Some(json!({"action": "folder_size", "folder": pick(&c, &["a", "b", "c", "d"])?}));
     }
@@ -261,7 +273,7 @@ pub fn only_looks(args: &Value) -> bool {
         "last_download" => args["tell"] == true,
         "free_space" => !args["confirmed"].as_bool().unwrap_or(false),
         // (Nothing goes without his click in the window.)
-        "duplicates" | "folder_size" | "folder_here" => true,
+        "duplicates" | "folder_size" | "largest_folder" | "folder_here" => true,
         "pdf" => args["do"] == "count",
         "describe_picture" => true,
         "read_picture" => args["copy"] != true,
@@ -300,6 +312,7 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         "zip" => zip(ctx).await,
         "unzip" => unzip(ctx, args["last"] == true).await,
         "folder_size" => folder_size(args["folder"].as_str().unwrap_or("")).await,
+        "largest_folder" => largest_folder(args["folder"].as_str().unwrap_or("")).await,
         "folder_here" => folder_here(ctx, args).await,
         "screenshots" => {
             let last = tokio::task::spawn_blocking(crate::image_viewer::latest_screenshot).await.map_err(|e| e.to_string())?.ok_or("I found no screenshot of yours, Sir.")?;
@@ -377,7 +390,7 @@ pub(crate) async fn selection(ctx: &ToolContext) -> Result<(PathBuf, Vec<PathBuf
     found.ok_or_else(|| NOTHING_IN_FRONT.to_string())
 }
 
-async fn selected(ctx: &ToolContext, what: &str) -> Result<(PathBuf, Vec<PathBuf>), String> {
+pub(crate) async fn selected(ctx: &ToolContext, what: &str) -> Result<(PathBuf, Vec<PathBuf>), String> {
     // (With no window of his in front there is none to ask.)
     let (folder, items) = selection(ctx).await.map_err(|e| if e.contains("to press that in") { "Nothing is selected, Sir.".to_string() } else { e })?;
     if items.is_empty() {
@@ -774,16 +787,78 @@ async fn folder_here(ctx: &ToolContext, args: &Value) -> Result<String, String> 
     Ok(say(&line, &line))
 }
 
+/// Sir's own folders by the name he gives them.
+fn his_folder(named: &str) -> &str {
+    match named {
+        "download" => "downloads",
+        "photos" | "bilder" | "bildern" | "fotos" | "screenshots" => "pictures",
+        "movies" | "filme" | "filmen" => "videos",
+        "dokumente" | "dokumenten" => "documents",
+        "musik" => "music",
+        "schreibtisch" => "desktop",
+        other => other,
+    }
+}
+
+/// The folders in `root` by what lies in them, the heaviest first, and whether there was time for all.
+fn by_weight(root: &Path, until: std::time::Instant) -> (Vec<(u64, String)>, bool) {
+    let mut all = true;
+    let mut found: Vec<(u64, String)> = std::fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.metadata().is_ok_and(|meta| meta.is_dir()))
+        .map(|entry| {
+            let (bytes, _, _, whole) = weigh(&entry.path(), until);
+            all &= whole;
+            (bytes, name_of(&entry.path()))
+        })
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    (found, all)
+}
+
+async fn largest_folder(named: &str) -> Result<String, String> {
+    use crate::disk_map::spoken_size;
+    let known = his_folder(named);
+    if tied() {
+        return Ok(not_in_a_test(&format!("Would weigh the folders in {known}")));
+    }
+    let root = if known == "home" { crate::apps::home_dir().ok_or("I can't find your home folder, Sir.")? } else { crate::disk_map::resolve(Some(known))? };
+    let (found, all) = tokio::task::spawn_blocking(move || by_weight(&root, std::time::Instant::now() + Duration::from_secs(12))).await.map_err(|e| e.to_string())?;
+    let Some((most, first)) = found.first() else {
+        let line = format!("There is no folder in your {known}, Sir.");
+        return Ok(say(&line, &line));
+    };
+    let then: Vec<String> = found.iter().skip(1).take(2).filter(|(bytes, _)| *bytes > 0).map(|(bytes, name)| format!("{name} with {}", spoken_size(*bytes))).collect();
+    let then = if then.is_empty() { String::new() } else { format!(" Then {} {}.", if then.len() == 1 { "comes" } else { "come" }, crate::briefing::join_and(&then)) };
+    let line = format!("The largest folder in your {known} is {first}, Sir, with {}{}.{then}", if all { "" } else { "at least " }, spoken_size(*most));
+    let list: Vec<String> = found.iter().take(8).map(|(bytes, name)| format!("{:>10}  {name}", spoken_size(*bytes))).collect();
+    Ok(say(format!("{line}\n{}", list.join("\n")), line))
+}
+
+/// Files or a folder in one zip that lies aside until it is fetched (the phone takes single files).
+pub(crate) async fn packed(items: Vec<PathBuf>) -> Result<PathBuf, String> {
+    const MOST: u64 = 2 << 30;
+    let heavy = items.clone();
+    let bytes = tokio::task::spawn_blocking(move || heavy.iter().map(|item| if item.is_dir() { weigh(item, std::time::Instant::now() + Duration::from_secs(8)).0 } else { std::fs::metadata(item).map_or(0, |meta| meta.len()) }).sum::<u64>()).await.map_err(|e| e.to_string())?;
+    if bytes > MOST {
+        return Err(format!("That is {}, Sir, too much for one transfer.", crate::disk_map::spoken_size(bytes)));
+    }
+    let name = match items.as_slice() {
+        [one] => name_of(one),
+        _ => "Files".to_string(),
+    };
+    let folder = std::env::temp_dir().join(format!("jai_send_{}", crate::features::stamp()));
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let out = folder.join(format!("{name}.zip"));
+    tar(zip_args(&out, &items)).await?;
+    Ok(out)
+}
+
 async fn folder_size(named: &str) -> Result<String, String> {
     use crate::disk_map::{group, spoken_size};
-    let known = match named {
-        "download" => "downloads",
-        "photos" | "bilder" | "fotos" | "screenshots" => "pictures",
-        "movies" | "filme" => "videos",
-        "dokumente" => "documents",
-        "musik" => "music",
-        other => other,
-    };
+    let known = his_folder(named);
     if tied() {
         return Ok(not_in_a_test(&format!("Would measure {known}")));
     }
@@ -985,7 +1060,7 @@ fn finished_download(name: &str) -> bool {
 }
 
 /// The newest finished file of his Downloads folder (from that day, of that kind), and when it came.
-fn newest_download(when: Option<&str>, kind: &str) -> Result<(std::time::SystemTime, PathBuf), String> {
+pub(crate) fn newest_download(when: Option<&str>, kind: &str) -> Result<(std::time::SystemTime, PathBuf), String> {
     let today = Local::now().date_naive();
     let day = when.and_then(|when| match when {
         "today" => Some(today),
@@ -1325,6 +1400,22 @@ mod tests {
         for (said, folder) in [("How big is my downloads folder?", "downloads"), ("How much space do my videos take up?", "videos"), ("How large are my pictures", "pictures"), ("Wie groß ist mein Download-Ordner?", "download")] {
             assert_eq!(order(said), json!({"action": "folder_size", "folder": folder}), "{said}");
         }
+        for (said, folder) in [
+            ("What's the largest folder in my downloads folder?", "downloads"),
+            ("Which folder in my documents is the biggest?", "documents"),
+            ("Which folder takes the most space in my videos?", "videos"),
+            ("Welcher Ordner in meinen Downloads ist der größte?", "downloads"),
+        ] {
+            assert_eq!(order(said), json!({"action": "largest_folder", "folder": folder}), "{said}");
+        }
+        let root = std::env::temp_dir().join(format!("jai_weigh_{}", std::process::id()));
+        for (name, bytes) in [("Small", 10), ("Large", 5000), ("Middle", 700)] {
+            std::fs::create_dir_all(root.join(name).join("deep")).unwrap();
+            std::fs::write(root.join(name).join("deep/file"), vec![0u8; bytes]).unwrap();
+        }
+        let (found, all) = by_weight(&root, std::time::Instant::now() + Duration::from_secs(5));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!((found.iter().map(|(_, name)| name.as_str()).collect::<Vec<_>>(), all), (vec!["Large", "Middle", "Small"], true));
         for (said, ask, folder) in [
             ("What's in this folder?", "inside", Value::Null), ("How many files are here?", "inside", Value::Null), ("How big is this folder?", "size", Value::Null),
             ("What's the biggest file in this folder?", "biggest", Value::Null), ("Which file here is the biggest?", "biggest", Value::Null), ("Show me the newest file in Downloads", "newest", json!("downloads")),

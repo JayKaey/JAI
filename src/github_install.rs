@@ -262,6 +262,50 @@ pub fn by_name_alone(s: &str, original: &str) -> Option<Value> {
     a_name(said).then(|| json!({"action": "install", "target": said}))
 }
 
+/// "Install Blender and call me when it's done", "install Blender, then shut down the PC": the installation, and
+/// the order that waits for its end. (Read before the rest: "shut down when it's done" is not to be done now.)
+pub fn with_what_follows(text: &str) -> Option<Value> {
+    static END: LazyLock<Regex> = LazyLock::new(|| {
+        re(r" (?:(?:when|once|as soon as|after) (?:it is|its|it has|that is|thats|the installation is) (?:done|finished|installed|ready|over|through|in)|afterwards|after that|when done|danach|anschließend|hinterher|(?:wenn|sobald) (?:es|er|sie|das) (?:fertig|installiert|drin|durch) ist)$")
+    });
+    // ("… und fahr danach den PC runter")
+    static THEN: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:then|dann|danach|anschließend|hinterher) ?"));
+    let s = crate::intents::normalize_phrase(text);
+    if crate::os_system::is_jaios() || !["install ", "download and install ", "installiere ", "installier "].iter().any(|verb| s.starts_with(verb)) {
+        return None;
+    }
+    let words: Vec<&str> = s.split(' ').collect();
+    (2..words.len()).find_map(|at| {
+        let (name, rest) = (words[..at].join(" ").replacen("download and ", "", 1), words[at..].join(" "));
+        let joined = ["and ", "und "].iter().find_map(|word| rest.strip_prefix(word));
+        let order = joined.unwrap_or(&rest);
+        if joined.is_none() && !["then ", "dann ", "danach "].iter().any(|word| order.starts_with(word)) {
+            return None;
+        }
+        let after = END.is_match(order) || THEN.is_match(order);
+        let order = THEN.replace(&END.replace(order, ""), "").trim().to_string();
+        // ("Install it, then …": what is on the screen.)
+        let found = if ["install it", "install that", "install this", "installiere es", "installiere das"].contains(&name.as_str()) { Some(json!({"action": "install", "from": "screen"})) } else { command(&name, &name) };
+        if let Some(mut install) = found.clone().filter(|args| args["target"].is_null() && args["action"] == "install") {
+            let order = crate::ways::as_said(text, &order);
+            install["then"] = json!(order);
+            return (after && crate::later::carries_out(&order)).then_some(install);
+        }
+        let install = found.filter(|args| args["target"].is_string()).or_else(|| by_name_alone(&name, &name))?;
+        let program = crate::ways::as_said(text, install["target"].as_str()?);
+        // (He tells its end anyway.)
+        if ["tell me", "let me know", "say so", "sag mir bescheid", "sag bescheid", "gib mir bescheid", "notify me"].contains(&order.as_str()) {
+            return Some(json!({"action": "install", "target": program}));
+        }
+        if ["open it", "start it", "launch it", "run it", "öffne es", "starte es"].contains(&order.as_str()) {
+            return Some(json!({"action": "install", "target": program, "then": format!("open {program}")}));
+        }
+        let order = crate::ways::as_said(text, &order);
+        (after && crate::later::carries_out(&order)).then(|| json!({"action": "install", "target": program, "then": order}))
+    })
+
+}
+
 fn a_name(said: &str) -> bool {
     let words: Vec<&str> = said.split_whitespace().collect();
     words.len() <= 4 && plain(said).len() > 1 && !words.iter().any(|w| NOT_NAMES.contains(w)) && !matches!(words[0], "a" | "an" | "my" | "new" | "ein" | "eine" | "einen" | "mein" | "meine" | "some" | "more" | "all")
@@ -330,7 +374,7 @@ fn outside_is_left_alone() -> bool {
     crate::platform::hands_off() || crate::live_self_tester::dry() || crate::tools::silent_session()
 }
 
-fn running() -> bool {
+pub fn running() -> bool {
     lock(&JOB).as_ref().is_some_and(|j| !j.is_finished())
 }
 
@@ -471,11 +515,20 @@ async fn order(args: &Value) -> Result<String, String> {
             end_step(v, State::Done);
             (v.state, v.outcome) = (State::Asking, shown.clone());
         });
-        crate::ask_first::hold("install", TOOL, &json!({"action": "install", "target": project.repo, "said": project.said, "confirmed": true}), &spoken);
+        crate::ask_first::hold("install", TOOL, &json!({"action": "install", "target": project.repo, "said": project.said, "then": args["then"], "confirmed": true}), &spoken);
         return Ok(say(shown, spoken));
     }
-    let line = format!("I am installing {}, Sir.", project.title());
+    let mut line = format!("I am installing {}, Sir.", project.title());
     begin(project, at_work);
+    if let Some(then) = args["then"].as_str() {
+        let kept = crate::later::wait_for(&json!({"action": "set", "order": then, "once": {"watch": "install"}}), chrono::Local::now()).await;
+        line += &match (kept, crate::system_power::power_request(then)) {
+            (Err(why), _) => format!(" {why}"),
+            (Ok(_), Some(power)) => format!(" When it's in, your PC {}.", power.deed()),
+            (Ok(_), None) if crate::telephone::with_reason(then, "when it is in").is_some() => " I'll call you when it's in.".to_string(),
+            (Ok(_), None) => " When it's in, I'll see to the rest.".to_string(),
+        };
+    }
     Ok(say(&line, &line))
 }
 
@@ -1288,6 +1341,27 @@ mod tests {
 
     fn read(said: &str) -> Option<Value> {
         command(&crate::intents::normalize_phrase(said), said)
+    }
+
+    /// "Install Blender, then shut down the PC when it's done" installs first, and nothing goes off at once.
+    #[test]
+    fn an_order_waits_for_the_installation() {
+        let read = |said: &str| with_what_follows(said).map(|args| (args["target"].as_str().unwrap_or("").to_string(), args["then"].as_str().unwrap_or("").to_string()));
+        for (said, name, then) in [
+            ("Install Blender, then shut down the computer when it's done.", "Blender", "shut down the computer"),
+            ("Install Blender and then shut down the PC", "Blender", "shut down the PC"),
+            ("Install OBS Studio and call me when it's done", "OBS Studio", "call me"),
+            ("Install Blender and open it", "Blender", "open Blender"),
+            ("Install Blender and tell me when it's done", "Blender", ""),
+            ("Installiere Blender und fahr danach den PC runter", "Blender", "fahr den pc runter"),
+            ("Install it, then shut down the PC when it's done", "", "shut down the PC"),
+        ] {
+            assert_eq!(read(said), Some((name.to_string(), then.to_string())), "{said}");
+        }
+        assert_eq!(with_what_follows("Install it, then shut down the PC").map(|args| args["from"].clone()), Some(json!("screen")));
+        for said in ["Install Blender", "Install GIMP and Inkscape", "Install Blender and open Discord", "Install the updates and shut down", "Open Blender and shut down the PC", "How do I install Blender and then uninstall it?"] {
+            assert_eq!(read(said), None, "{said}");
+        }
     }
 
     #[test]

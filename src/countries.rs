@@ -94,6 +94,11 @@ fn is_capital(city: &str, land: &Land) -> bool {
     city == capital || capital.strip_prefix(&city).is_some_and(|rest| rest == " d c" || rest == " dc")
 }
 
+/// Whether `city` is the capital of some country or state.
+pub fn has_capital(city: &str) -> bool {
+    LANDS.iter().any(|land| is_capital(city, land))
+}
+
 fn capital(land: &Land) -> String {
     land.line.map_or_else(|| format!("The capital of {} is {}, Sir.", land.told, land.capital), String::from)
 }

@@ -785,6 +785,9 @@ pub fn route_text(text: &str) -> Option<Route> {
 
     // ---- Stark Air-Drop ----
     let device = has(&lower, &["phone", "iphone", "ipad", "handy", "tablet", "mobile"]);
+    if let Some(args) = Some(text).filter(|_| device).and_then(crate::airdrop_bridge::command) {
+        return verbatim("beam_to_device", args);
+    }
     if (device && has(&lower, &["send this", "send that", "send it", "beam", "push this", "push that", "put this on", "put that on", "share this", "share that", "throw this", "throw that"])) || has(&lower, &["airdrop", "air-drop", "air drop"]) {
         let content = after(text, &lower, &[": "]).map(String::from).or(url).unwrap_or_else(|| if has(&lower, &["selected", "selection", "highlighted"]) { "selection".into() } else { "clipboard".into() });
         return verbatim("beam_to_device", json!({ "content": content, "target": "phone" }));

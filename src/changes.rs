@@ -95,6 +95,18 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-29",
         name: "What a song says",
         entries: &[
+            new("How he works, live", "His stages from ear to voice, lit as they work on what you say, with the time each took.", "how_i_work"),
+            new("What's in your food", "Calories, protein, carbohydrates and fat of 88 foods, by piece, weight or held up to the camera.", "food_facts"),
+            added("News of a place or a thing", "“What's going on in Berlin?”, “news about VR headsets”: the headlines, read and on a card."),
+            added("Install, and then …", "“Install Blender and call me when it's done”, “… then shut down the PC”: he waits for the end."),
+            added("Files to your phone by name", "“Send the folder Projects from my desktop to my phone”, “… my last screenshot”."),
+            added("Two cities on one wall", "“Open live cameras for Helsinki and Tokyo” shows both, side by side."),
+            better("Your desk by camera", "“Take a look at my desk”, “what's the most expensive thing here?”, and what you ask next."),
+            better("Reports, maps and folders", "“Do a report on …”, “open up a map of London”, “which folder in my downloads is the biggest?”."),
+            better("Asked in passing", "“Do you know when the sun sets?”, “can you tell me how big my downloads folder is?”."),
+            better("Settings by name", "“WiFi settings”, “your voice settings”, “set up your phone line”: the right page opens."),
+            fixed("Install, then shut down", "It asked to shut down at once. Now the PC goes off when the program is in."),
+            fixed("Deeds he never did", "The language model could say a calendar was cleared or somebody called. That is held back now."),
             new("J.A.I. on the phone", "He rings you, wakes you, takes your calls behind a code and calls others for you.", "telephone"),
             added("Wake-up calls", "Your alarm rings your phone too, again and again until you're up or put it off."),
             added("Calls to others", "He asks you first, says at once that he is an AI and whose, and brings the answer back."),
@@ -2099,6 +2111,20 @@ pub const RELEASES: &[Release] = &[
 
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
+    Explanation {
+        id: "how_i_work",
+        title: "How he works, live",
+        what: "A window with his seven stages: he hears you, writes it down, looks for a fixed rule, asks a small model which tool fits, talks if none does, uses the tools and speaks. The way your last sentence took is lit, a pulse runs along it, and below stands what each part took, to scale. So you see why one answer came at once and another needed a while. Put the pointer on a stage and it says what it does.",
+        say: &["Jay, bring up your flow diagram of how you work.", "Jay, why was that so slow?", "Jay, how long did that take?"],
+        know: "It keeps the last two sentences only, and nothing a friend says in a call. While the window is open the next sentence is drawn as it happens.",
+    },
+    Explanation {
+        id: "food_facts",
+        title: "What's in your food",
+        what: "Calories, protein, carbohydrates and fat of everyday food and drink, for one piece, for several or for an amount in grams. Hold something up to the camera and ask about \"this\": he looks what it is and tells its figures.",
+        say: &["Jay, how many calories does a banana have?", "Jay, how much protein is in 200 grams of rice?", "Jay, what are the nutrients in this?"],
+        know: "The figures are the usual ones for 100 grams, kept on this PC; a real portion differs by a few percent, a brand by more.",
+    },
     Explanation {
         id: "telephone",
         title: "J.A.I. on the phone",

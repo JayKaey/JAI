@@ -33,7 +33,7 @@ mod features_view;
 mod theme_studio;
 /// Every switch in one searchable panel.
 #[path = "gui_settings.rs"]
-mod settings_panel;
+pub(crate) mod settings_panel;
 
 #[path = "gui_mixer.rs"]
 mod mixer_view;
@@ -93,6 +93,8 @@ mod fireworks_view;
 /// The look back at a year, a month or a week.
 #[path = "gui_look_back.rs"]
 mod look_back_view;
+#[path = "gui_how_i_work.rs"]
+mod how_i_work_view;
 #[path = "gui_mc_craft.rs"]
 mod mc_craft_view;
 /// His clips as pictures.
@@ -7041,6 +7043,7 @@ impl HudApp {
         fireworks_view::show(ctx);
         look_back_view::show(ctx);
         mc_craft_view::show(ctx);
+        how_i_work_view::show(ctx);
         workshop_view::show(ctx);
         maker::show(ctx, &self.rt);
         github_view::show(ctx);

@@ -80,6 +80,8 @@ enum Kind {
     Call,
     /// What his 3D printer prints.
     Print,
+    /// The program his installer puts in.
+    Installs,
     /// A reading of this PC's that crosses a bound.
     Level(Level),
 }
@@ -418,6 +420,7 @@ fn describe(w: &Watch) -> String {
         Kind::Played => "your game to end".into(),
         Kind::Call => "your call to end".into(),
         Kind::Print => "your print to finish".into(),
+        Kind::Installs => format!("{} to be installed", w.label),
         Kind::Level(level) => format!("the moment {}", level.words()),
     }
 }
@@ -490,6 +493,12 @@ async fn check() -> Vec<String> {
             }
             Kind::Played => when(kit_games::playing().is_none(), "Your game is over, Sir.".into()),
             Kind::Call => when(!crate::call_mode::in_call(), "Your call is over, Sir.".into()),
+            // (How it went the installer tells itself.)
+            Kind::Installs => match crate::github_install::view(|v| v.state) {
+                crate::github_install::State::Working => Seen::NotYet,
+                crate::github_install::State::Done => Seen::Done(String::new()),
+                _ => Seen::Gone(format!("{} isn't installed, Sir.", w.label)),
+            },
             Kind::Level(level) => match level.now().filter(|now| level.crossed(*now)) {
                 // (A load leaps about: it is to stand there for two looks.)
                 Some(_) if !level.heat && w.last_try.is_none() => {
@@ -522,7 +531,7 @@ async fn check() -> Vec<String> {
                 info!("[WATCH] Done: {}", describe(&w));
                 let Some(w) = take(w.id) else { continue };
                 crate::later::happened(&w.orders, matches!(w.kind, Kind::Over { .. }), chrono::Local::now());
-                said.extend(w.tell.then_some(line));
+                said.extend(w.tell.then_some(line).filter(|line| !line.is_empty()));
             }
             // (Told once; an order goes on waiting: it may go on.)
             Seen::Stuck(line) => {
@@ -632,6 +641,9 @@ pub fn happening(words: &str) -> Option<Value> {
     if PRINT_DONE.is_match(words) {
         return Some(json!({"watch": "print"}));
     }
+    if ["when its installed", "when it is installed", "once its installed", "once it is installed", "wenn es installiert ist", "sobald es installiert ist"].contains(&words) {
+        return Some(json!({"watch": "work", "target": "installed"}));
+    }
     if WORK_DONE.is_match(words) {
         return Some(json!({"watch": "work", "target": WORK_DONE.captures(words)?["what"].to_string()}));
     }
@@ -714,6 +726,7 @@ pub async fn look(watch: &str, target: &str) -> Result<Wait, Nothing> {
     let no = |line: String| Err(Nothing::No(line));
     // ("When everything is done": the downloads that run, else the build or the installation.)
     let (watch, target) = match (watch, target) {
+        ("unknown", "it" | "that" | "everything" | "es" | "das") | ("work", "installation" | "install" | "installed") if crate::github_install::running() => ("install", ""),
         ("unknown", "everything" | "all" | "it" | "that" | "this" | "alles" | "es" | "das") => (if downloads_running() > 0 { "download" } else { "work" }, ""),
         named => named,
     };
@@ -741,6 +754,10 @@ pub async fn look(watch: &str, target: &str) -> Result<Wait, Nothing> {
                 _ => None,
             };
             wait(Kind::Download { dir, waiting, since: SystemTime::now() - Duration::from_secs(5), games }, label, format!("when {label} {are} done"), it)
+        }
+        "install" => {
+            let name = crate::github_install::view(|v| v.title.clone());
+            wait(Kind::Installs, &name, format!("when {name} is installed"), Some(name.clone()))
         }
         "work" => {
             let programs = crate::platform::programs();

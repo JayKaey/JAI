@@ -3177,6 +3177,10 @@ impl Jai {
         let link = Arc::new(TurnLink::default());
         let heard = self.inner.heard_turn.lock().unwrap_or_else(|e| e.into_inner()).take();
         link.set_heard(heard.filter(|_| source == InputSource::Voice));
+        // (What a friend in the call says is nobody's to read there.)
+        if brain.is_none() {
+            crate::how_i_work::begins(&text, source == InputSource::Voice, started);
+        }
         {
             let mut turn = self.turn_lock();
             if let Some(prev) = turn.take() {
@@ -3357,6 +3361,7 @@ impl Jai {
                     }
                 };
                 if let Some((first_audio_ms, stt_ms, first_token_ms)) = metrics {
+                    crate::how_i_work::first_sound();
                     let (clause_ms, missed) = crate::tts::first_sound().unwrap_or_default();
                     info!(
                         "[TTS] First audio {first_audio_ms} ms after end of speech (STT {stt_ms} ms, first token {} , synth {synth_ms} ms; first clause to sound: median {clause_ms} ms, {missed} over 250 ms)",
@@ -3408,6 +3413,7 @@ impl Jai {
             BrainEvent::Done { message_id, text, latency_ms, model, interrupted } => {
                 info!("[TURN] Done in {latency_ms} ms via {model}{}", if interrupted { " (interrupted)" } else { "" });
                 crate::hud_lines::took(latency_ms as u64, interrupted);
+                crate::how_i_work::over();
                 // An answer about Sir's screen: the lines it is about are marked there.
                 crate::screen_sense::answered(&text);
                 // JAI asked something (even in writing): Sir may answer without the wake word.

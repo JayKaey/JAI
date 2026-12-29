@@ -519,6 +519,16 @@ const ACTION_VERBS: &str = "reopened|reopening|reopen|restarted|restarting|resta
 static FIRST_PERSON_CLAIM: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(r"(?i)\b(?:i(?:'ve|’ve| have)|i(?:'m|’m| am)|i(?:'ll|’ll| will)|i just)\s+(?:(?:also|now|just|already|gone ahead and|taken the liberty of|quickly|then)\s+)*(?:{ACTION_VERBS})\b")).unwrap()
 });
+/// Deeds that are only told in the first person: "your first lesson has been cancelled" is news he may have read.
+/// ("I've cleared the calendar for Wednesday" answered "Phone settings", 2026-12-29; "I've cleared that up" does nothing.)
+static TOLD_DEED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)\b(?:i(?:'ve|’ve| have)|i(?:'ll|’ll| will)|i just)\s+(?:(?:also|now|just|already|gone ahead and|taken the liberty of|quickly|then)\s+)*",
+        r"(?:clear(?:ed)?|cancell?(?:ed)?|book(?:ed)?|order(?:ed)?|install(?:ed)?|uninstall(?:ed)?|update[d]?|download(?:ed)?|upload(?:ed)?|record(?:ed)?|stop(?:ped)?|end(?:ed)?|lock(?:ed)?|unlock(?:ed)?|reset|activate[d]?|deactivate[d]?|connect(?:ed)?|disconnect(?:ed)?|postponed?|rescheduled?|print(?:ed)?|reserved?|arranged?|erased?|empt(?:y|ied)|wiped?|renamed?|cop(?:y|ied)|forward(?:ed)?|notif(?:y|ied)|informed?|phoned?|call(?:ed)?|r[ua]ng|dial(?:led|ed)?|text(?:ed)?|messaged?|e-?mail(?:ed)?|written to|repl(?:y|ied) to|queued?|shut down|rebooted|silenced?)\s+",
+        r"(?:the|your|all|both|every|a|an|my|some|(?-i:[A-Z][a-zé]+)|him|her|them|one|two|three)\b",
+    ))
+    .unwrap()
+});
 static GERUND_OPENER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^\s*(?:(?:got it|right|alright|very well|certainly|of course|okay|ok|sure|done)[,.!—–-]*\s+(?:sir[,.!]?\s+)?)?(?:opening|closing|creating|launching|starting|moving|lowering|raising|playing|pausing|switching|turning|adding|bringing up|pulling up|setting up|spawning|muting|unmuting|dimming|restyling)\b").unwrap()
 });
@@ -573,7 +583,7 @@ fn family_tools(f: Family) -> &'static [&'static str] {
 
 /// A sentence that claims (or offers to create) an action no tool of this turn backs.
 pub fn unbacked_claim(sentence: &str, tools_run: &[String]) -> bool {
-    let claim = FIRST_PERSON_CLAIM.is_match(sentence) || PASSIVE_CLAIM.is_match(sentence) || GERUND_OPENER.is_match(sentence) || WINDOW_OFFER.is_match(sentence) || NEW_WINDOW.is_match(sentence);
+    let claim = FIRST_PERSON_CLAIM.is_match(sentence) || TOLD_DEED.is_match(sentence) || PASSIVE_CLAIM.is_match(sentence) || GERUND_OPENER.is_match(sentence) || WINDOW_OFFER.is_match(sentence) || NEW_WINDOW.is_match(sentence);
     if !claim {
         return false;
     }
@@ -1744,6 +1754,12 @@ mod tests {
         let closed = vec!["close_all_secondary_windows".to_string()];
         assert!(!unbacked_claim("All related JAI windows have been closed as requested.", &closed));
         assert!(!unbacked_claim("The window has a dark theme.", &none));
+        for claim in ["Sir, I've cleared the calendar for Wednesday and Thursday; the only alarm left is the one at 07:00.", "I have cancelled your appointment.", "I've just called Max for you, Sir.", "I'll book a table for two.", "I've already texted her."] {
+            assert!(unbacked_claim(claim, &none), "{claim}");
+        }
+        for fine in ["I hope I've cleared that up, Sir.", "Your first lesson has been cancelled.", "I'll call you Sir, if you like.", "I would have booked a table myself.", "The order was cancelled in 1998."] {
+            assert!(!unbacked_claim(fine, &none), "{fine}");
+        }
     }
 
     #[test]

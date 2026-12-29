@@ -167,6 +167,45 @@ pub fn command(s: &str) -> Option<Value> {
     }
 }
 
+/// "News about VR headsets", "what's going on in Nuremberg?", "was gibt's Neues in Berlin?": the headlines
+/// about one thing, or from one place that is no country.
+pub fn topic(s: &str, original: &str) -> Option<Value> {
+    static ABOUT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"^(?:(?:give me|get me|tell me|read me|read|show me|find|find me|any|is there any|are there any|what(?:'s| s|s| is|re| are)|gib mir|zeig mir|lies mir|gibt es|was sind) )?(?:the |some |die )?(?:latest |newest |new |recent |neuesten |aktuellen )?(?:news|headlines|nachrichten|neuigkeiten|schlagzeilen) (?:about|on|regarding|über|zum|zur|zu) (?P<a>.+?)",
+            r"$|^what(?:'s| s|s| is) (?:the latest|new) (?:on|about|with) (?P<b>.+?)$|^was gibt(?: es|'s|s| s) neues (?:über|zum|zur|zu|von der|vom|von) (?P<c>.+?)$",
+        ))
+        .expect("topic pattern")
+    });
+    let s = s.trim().trim_end_matches(['?', '.', '!']).trim().to_lowercase();
+    let trimmed = [" right now", " today", " at the moment", " please", " gerade", " heute", " bitte"].iter().fold(s.as_str(), |s, tail| s.strip_suffix(tail).unwrap_or(s));
+    // "News from Berlin", "Nachrichten aus Musterstadt", "what's in the news about Tesla?"
+    static FROM: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:(?:give me|get me|tell me|read me|read|show me|find me|what(?:'s| s|s| is| are)|gib mir|zeig mir|lies mir|was sind) )?(?:the |die )?(?:latest |newest |recent |neuesten |aktuellen )?(?:news|headlines|nachrichten|schlagzeilen) (?:from|out of|aus) (?P<d>.+?)$|^what(?:'s| s|s| is) in the (?:news|papers|headlines) (?:about|on) (?P<e>.+?)$").expect("from pattern")
+    });
+    let from = FROM.captures(trimmed);
+    let (found, place) = match ABOUT.captures(trimmed) {
+        _ if from.is_some() => from.and_then(|c| c.name("d").map(|d| (d.as_str().to_string(), true)).or_else(|| Some((c.name("e")?.as_str().to_string(), false))))?,
+        Some(c) => (["a", "b", "c"].iter().find_map(|g| c.name(g))?.as_str().to_string(), false),
+        None => {
+            let c = ASKED.captures(trimmed)?;
+            (["there", "dort", "drueben"].iter().find_map(|g| c.name(g))?.as_str().to_string(), true)
+        }
+    };
+    // ("What's going on in my calendar?", "news about you": none of the papers' business. A place is
+    // written with a capital, or known.)
+    static HIS_OWN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:my|your|our|his|her|this|that|these|the (?:chat|game|call|school|house)|it|me|you|him|us|them|mein\w*|dein\w*|unser\w*|dir|mir|dich|jai|jay|school|here|there|der schule)\b").expect("own pattern"));
+    let named = crate::ways::as_said(original, &found);
+    let a_place = named.starts_with(char::is_uppercase) || crate::earth::gazetteer(&found).is_some();
+    // ("What's new on Discord?" asks for his messages, "news from Max" for Max's.)
+    static CHATS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:discord|whatsapp|telegram|signal|steam|teams|slack|instagram|snapchat|e?-?mail|gmail|outlook)$").expect("chats pattern"));
+    let from_whom = trimmed.contains(" from ") && place && crate::earth::gazetteer(&found).is_none() && !crate::countries::has_capital(&found);
+    if from_whom || CHATS.is_match(&found) && !trimmed.contains(" about ") || HIS_OWN.is_match(&found) || country(&found).is_some() || found.split_whitespace().count() > 6 || place && (!a_place || crate::intents::known_app(&found)) {
+        return None;
+    }
+    Some(json!({"topic": named, "place": place, "language": if GERMAN.is_match(&s) { "de" } else { "en" }}))
+}
+
 #[derive(Clone, Default)]
 struct Story {
     title: String,
@@ -277,9 +316,129 @@ async fn fetch(source: &Source) -> Result<Vec<Story>, String> {
     }
 }
 
+/// How many headlines about one thing are shown, and every one of them is said.
+const ABOUT_ONE: usize = 6;
+
+/// The headlines a search found, newest days only, each with the paper it stands in.
+fn found(xml: &str, now: DateTime<Local>, days: i64) -> Vec<Story> {
+    // (An airport's timetable and a bookmaker's page name the town too.)
+    static NO_NEWS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:arrivals|departures|flight schedule|passenger reviews|betting|odds|live ?stream|horoskop|horoscope|stau auf der)\b").expect("no news pattern"));
+    let mut seen: Vec<String> = Vec::new();
+    rss(xml)
+        .into_iter()
+        .filter_map(|mut story| {
+            let (title, paper) = story.title.rsplit_once(" - ").map(|(title, paper)| (title.trim().to_string(), paper.trim().to_string()))?;
+            let head: String = title.to_lowercase().chars().filter(|c| c.is_alphanumeric()).take(28).collect();
+            let fresh = story.at.is_none_or(|at| (now - at.with_timezone(&Local)).num_hours() < days * 24);
+            if !fresh || title.chars().count() > 170 || NO_NEWS.is_match(&title) || seen.contains(&head) {
+                return None;
+            }
+            seen.push(head);
+            (story.title, story.topline) = (title, paper);
+            Some(story)
+        })
+        .collect()
+}
+
+async fn search(topic: &str, place: bool, german: bool) -> Result<Vec<Story>, String> {
+    // (English papers write of a town in passing: there it has to stand in the headline.)
+    let words = if place && !german { format!("intitle:\"{topic}\"") } else { topic.to_string() };
+    let (days, edition) = (if place { 3 } else { 7 }, if german { ("de", "DE", "DE:de") } else { ("en-GB", "GB", "GB:en") });
+    let asked = [("q", format!("{words} when:{days}d")), ("hl", edition.0.into()), ("gl", edition.1.into()), ("ceid", edition.2.into())];
+    let xml = crate::websearch::HTTP.get("https://news.google.com/rss/search").query(&asked).send().await.and_then(|r| r.error_for_status()).map_err(|e| e.to_string())?.text().await.map_err(|e| e.to_string())?;
+    Ok(found(&xml, Local::now(), days))
+}
+
+/// The card's title and text, and what is said. `papers`: whether the headlines are German.
+fn about_report(topic: &str, place: bool, german: bool, papers: bool, stories: &[Story], now: DateTime<Local>) -> (String, String, String) {
+    let mut card: Vec<String> = stories
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let when = s.at.map(|at| at.with_timezone(&Local)).map(|at| if at.date_naive() == now.date_naive() { at.format("%H:%M  ").to_string() } else { at.format("%-d %b  ").to_string() });
+            format!("{:02}  {}{} ({})", i + 1, when.unwrap_or_default(), s.title, s.topline)
+        })
+        .collect();
+    card.push(format!("Found by Google News · read at {}", now.format("%H:%M")));
+    let said: Vec<String> = stories.iter().map(|s| if s.title.ends_with(['.', '!', '?', '…']) { s.title.clone() } else { format!("{}.", s.title) }).collect();
+    let said = said.join(" ");
+    let spoken = match (german, stories.is_empty()) {
+        (true, true) => format!("Über {topic} finde ich keine frischen Schlagzeilen, Sir."),
+        (false, true) => format!("I find no fresh headlines about {topic}, Sir."),
+        (true, false) if place => format!("Das wird aus {topic} berichtet, Sir: {said}"),
+        (true, false) => format!("Das Neueste zu {topic}, Sir: {said}"),
+        // (Read out in German they would be in his other voice.)
+        (false, false) if papers => format!("The English papers have little on {topic}, Sir. What the German ones write is on the card."),
+        (false, false) if place => format!("Here's what is being reported from {topic}, Sir: {said}"),
+        (false, false) => format!("Here's the latest on {topic}, Sir: {said}"),
+    };
+    (format!("NEWS // {}", topic.to_uppercase()), card.join("\n\n"), spoken)
+}
+
+/// The headlines about one thing or from one place.
+async fn about(topic: &str, place: bool, german: bool) -> Result<String, String> {
+    let failed = |e: String| {
+        tracing::warn!("[NEWS] search: {e}");
+        if german { "Ich erreiche die Nachrichtensuche gerade nicht, Sir.".to_string() } else { "I can't reach the news search just now, Sir.".to_string() }
+    };
+    let (mut stories, mut papers) = (search(topic, place, german).await.map_err(failed)?, german);
+    if place && !german && stories.len() < 5 {
+        let more = search(topic, place, true).await.unwrap_or_default();
+        if more.len() > stories.len() {
+            (stories, papers) = (more, true);
+        }
+    }
+    stories.truncate(ABOUT_ONE);
+    let (title, card, spoken) = about_report(topic, place, german, papers, &stories, Local::now());
+    if !stories.is_empty() {
+        crate::kit::show_text("news", &title, &card, [620.0, 440.0]);
+    }
+    Ok(crate::kit::say(card, spoken))
+}
+
+#[cfg(test)]
+#[test]
+fn news_of_one_thing_or_one_place() {
+    let asked = |said: &str| topic(&crate::intents::normalize_phrase(said), said).map(|a| (a["topic"].as_str().unwrap().to_string(), a["place"] == true, a["language"] == "de"));
+    for (said, about, place, german) in [
+        ("News about VR headsets", "VR headsets", false, false),
+        ("What's the latest on the Artemis mission?", "the Artemis mission", false, false),
+        ("What's going on in Nuremberg?", "Nuremberg", true, false),
+        ("News from Berlin", "Berlin", true, false),
+        ("News about Discord", "Discord", false, false),
+        ("Nachrichten aus Hamburg", "Hamburg", true, true),
+        ("What's in the news about Tesla?", "Tesla", false, false),
+        ("What's new in Berlin?", "Berlin", true, false),
+        ("Was ist in Nürnberg los?", "Nürnberg", true, true),
+        ("Was gibt's Neues in Berlin?", "Berlin", true, true),
+        ("Gibt es Neuigkeiten über Tesla?", "Tesla", false, true),
+    ] {
+        assert_eq!(asked(said), Some((about.to_string(), place, german)), "{said}");
+    }
+    for said in ["What's going on in my calendar?", "What's happening in Germany?", "What's going on here?", "Any news from Max?", "News from Max", "What is new on Discord?", "What's new?", "What's going on in school?"] {
+        assert_eq!(asked(said), None, "{said}");
+    }
+    let item = |title: &str, at: &str| format!("<item><title>{title}</title><pubDate>{at}</pubDate><source>x</source></item>");
+    let now = DateTime::parse_from_rfc2822("Tue, 29 Dec 2026 09:00:00 GMT").unwrap().with_timezone(&Local);
+    let xml = [
+        item("Fire at the old mill - Muster Post", "Tue, 29 Dec 2026 05:00:00 GMT"),
+        item("Fire at the old mill - Another Paper", "Tue, 29 Dec 2026 06:00:00 GMT"),
+        item("Musterstadt (MUS) live arrivals - Flights", "Tue, 29 Dec 2026 05:00:00 GMT"),
+        item("Long ago - Muster Post", "Tue, 15 Dec 2026 05:00:00 GMT"),
+    ]
+    .concat();
+    let stories = found(&xml, now, 3);
+    assert_eq!(stories.iter().map(|s| (s.title.as_str(), s.topline.as_str())).collect::<Vec<_>>(), [("Fire at the old mill", "Muster Post")]);
+    assert_eq!(about_report("Musterstadt", true, false, false, &stories, now).2, "Here's what is being reported from Musterstadt, Sir: Fire at the old mill.");
+    assert!(about_report("Musterstadt", true, false, true, &stories, now).2.ends_with("is on the card."));
+}
+
 /// Fetches the country's headlines, opens them on a card and says them, every one: after the first three it
 /// sounded as if he had stopped midway (Sir, 2026-12-29).
 pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
+    if let Some(topic) = args["topic"].as_str().map(str::trim).filter(|topic| !topic.is_empty()) {
+        return about(topic, args["place"] == true, args["language"] == "de").await;
+    }
     let country = match args["country"].as_str() {
         Some(name) => by_name(name).ok_or_else(|| format!("I have no newsroom for {name}, Sir."))?,
         None => home(&ctx.config.read(|c| c.whatsapp.default_country_code.clone())),

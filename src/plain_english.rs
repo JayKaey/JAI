@@ -523,6 +523,13 @@ fn in_other_words(s: &str) -> Option<String> {
     static SAID: LazyLock<(regex::RegexSet, Vec<(String, OnceLock<Regex>, &str)>)> = LazyLock::new(|| {
         let rows = [
             (r"^(?:show|list|open)(?: me)? (?:the |my )?(?:gesture list|list of gestures)$".to_string(), "which gestures do I have"),
+            (r"^(?:open|pull|bring|put|throw)(?: up)? (?:me )?(?:the |a )?(?:weather|forecast)(?: report| forecast)? (?:in|for) (.+)$".into(), "show me the weather in $1"),
+            (r"^(?:open|pull|bring|put|throw)(?: up)? (?:me )?(?:the |a )?(?:weather|forecast)(?: report| forecast)?$".into(), "show me the weather"),
+            (r"^get rid of the (weather|news|notebook|calendar|settings)(?: card| window| panel| view)?$".into(), "hide the $1"),
+            (r"^how many (?:kilometers|kilometres|km|miles) (?:is it|are there|is there|are|lie) (?:from|between) (.+?) (?:to|and) (.+)$".into(), "how far is it from $1 to $2"),
+            (r"^wie viele (?:kilometer|km) (?:sind es |ist es |liegen )?(?:von|zwischen) (.+?) (?:nach|bis|und) (.+)$".into(), "wie weit ist es von $1 nach $2"),
+            (r"^is (?:my |the )?(?:pc|computer|system|everything) (?:secure|safe)$".into(), "is my network secure"),
+            (r"^(?:open|show|bring|pull)(?: up| me)? (?:a|the) (?:world )?map(?: of the world)?$".into(), "open the earth"),
             (r"^(?:the )?lyrics are (?:a bit |a little |too )*ahead$".into(), "the lyrics are too early"),
             (r"^(?:make |move |shift |put )?(?:the )?lyrics (?:are )?half a second (?:too )?(late|early|earlier|later|behind|ahead)$".into(), "the lyrics are 500 milliseconds $1"),
             (r"^(?:make |move |shift |put )?(?:the )?lyrics (?:are )?(?:a|one) second (?:too )?(late|early|earlier|later|behind|ahead)$".into(), "the lyrics are 1000 milliseconds $1"),
@@ -723,6 +730,7 @@ mod tests {
     fn an_order_in_other_words_is_the_order_he_knows() {
         for (said, meant) in [
             ("Show me the gesture list", "which gestures do i have"),
+
             ("The lyrics are half a second late", "the lyrics are 500 milliseconds late"),
             ("Change the party style", "next lyrics style"),
             ("Party lyrics on the second monitor", "put the party lyrics on the second monitor"),
@@ -785,6 +793,10 @@ mod tests {
             if meant != "start the last game" {
                 assert!(crate::brain::fast_as_said(meant).is_some(), "{meant}");
             }
+        }
+        // (The weather elsewhere and what is hidden have routes of their own beside the fast one.)
+        for (said, meant) in [("Open up the weather in Singapore", "show me the weather in singapore"), ("Get rid of the weather", "hide the weather"), ("How many kilometers is it from Berlin to Tokyo?", "how far is it from berlin to tokyo")] {
+            assert_eq!(read(said).map(|wording| wording.to_lowercase()), Some(meant.to_string()), "{said}");
         }
         // (These two end at the PC's power, whose route is asked beside the fast one.)
         for (said, meant) in [

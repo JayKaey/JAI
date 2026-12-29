@@ -109,6 +109,28 @@ fn question(s: &str) -> Option<Value> {
     let look = |question: &str| Some(json!({ "action": "look", "question": question }));
     let recall = |what: &str| Some(json!({ "action": "history", "target": what }));
 
+    // "Take a look at my desk", "what do you think the most expensive thing here is?", and what is asked on.
+    static DESK: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:(?:take|have) (?:a |another )?(?:quick |good )?look at|look at|check out|what (?:can|do) you see on|whats (?:lying |standing )?on|what is (?:lying |standing )?on|describe|was (?:siehst du|liegt|steht|ist) auf|schau(?: dir)?|sieh dir) (?:my|the|meinem?n?|dem|den) (?:desk|schreibtisch)(?: an| now| right now| for me| gerade)*$")
+    });
+    static DEAREST: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:what do you think (?:is )?|whats |what is |which is )(?:the )?(?P<what>most \w+|biggest|smallest|oldest|strangest|cheapest|coolest) thing (?:here|in here|in my room|on my desk|you (?:can )?see|you see here)(?: is)?$")
+    });
+    if DESK.is_match(s) {
+        return look("What is on the desk? Name the things you see, the most striking one first, in one or two short sentences.");
+    }
+    // (With no program of that name it is his.)
+    if matches!(s, "open the camera" | "open camera" | "open up the camera") && !crate::intents::known_app("camera") {
+        return Some(json!({ "action": "preview" }));
+    }
+    if let Some(c) = DEAREST.captures(s) {
+        return look(&format!("Which single thing in this picture is probably the {}? Name it and say why in one short sentence.", &c["what"]));
+    }
+    // ("Which one would you make a VR headset out of?", right after he looked.)
+    let looked = super::asked_just_now().is_some_and(|last| last["action"] == "look");
+    if looked && said.begins(&["which one", "which of", "what else", "what colour is", "what color is", "where is the", "is there a", "are there any", "welches davon", "welcher davon", "was noch", "was siehst du noch"]) {
+        return look(&format!("{s}? Answer from this picture, in one or two short sentences."));
+    }
     // "How many fingers am I holding up?" (not how many fingers people have)
     if said.any(&["finger", "fingers", "fingern", "figures"]) {
         let counts = said.begins(&["how many", "how much", "wie viele", "wieviele", "wie viel", "wieviel", "count my fingers", "zähl meine finger", "zähle meine finger", "tell me how many", "guess how many", "can you see how many", "sag mir wie viele", "rate wie viele"]);
@@ -509,9 +531,9 @@ fn order(s: &str) -> Option<Value> {
         | "öffne die raumkamera" | "öffne die kameraeinstellungen" | "kamera einrichten" => "setup",
         "start watching" | "i want you to watch" | "start watching again" | "keep watching" | "keep watching while im gone" | "keep watching while im away" | "always watch" | "you can watch" | "you can watch again" | "you can start watching" | "you can look again" | "start observing" | "open your eyes"
         | "schau wieder" | "augen auf" | "öffne deine augen" | "mach die augen auf" | "fang an zu beobachten" => "watch",
-        "stop watching" | "stop watching the room" | "stop watching my desk" | "dont watch" | "dont look" | "you can stop watching" | "stop observing" | "stop observing the room" | "stop spying" | "look away" | "close your eyes" | "shut your eyes" | "give me some privacy" | "give me privacy" | "i want privacy" | "i need privacy" | "i need some privacy"
+        "stop watching" | "stop watching the room" | "stop watching my desk" | "stop looking at my desk" | "stop looking at me" | "stop looking at my room" | "stop looking at the desk" | "dont watch" | "dont look" | "you can stop watching" | "stop observing" | "stop observing the room" | "stop spying" | "look away" | "close your eyes" | "shut your eyes" | "give me some privacy" | "give me privacy" | "i want privacy" | "i need privacy" | "i need some privacy"
         | "hör auf zu beobachten" | "hoer auf zu beobachten" | "schau mir nicht zu" | "schau mir nicht mehr zu" | "schau mich nicht an" | "schau mich nicht mehr an" | "schau weg" | "guck weg" | "augen zu" | "mach die augen zu" | "schließ die augen" | "schließe deine augen" => "stop",
-        "show the camera preview" | "show my camera feed" | "show me my camera feed" | "show the camera feed" | "show the room camera" | "show me the room camera" | "show my room camera" | "show me my room camera" | "show me your room camera" | "open your camera" | "show your camera" | "show me your camera" | "öffne deine kamera" | "zeig mir deine kamera" | "show the tapo camera" | "show tapo" | "show me what you see" | "show me what you can see" | "show what you see"
+        "show the desk view" | "show me the desk view" | "show my desk" | "show me my desk" | "open the desk view" | "zeig mir meinen schreibtisch" | "show the camera preview" | "show my camera feed" | "show me my camera feed" | "show the camera feed" | "show the room camera" | "show me the room camera" | "show my room camera" | "show me my room camera" | "show me your room camera" | "open your camera" | "show your camera" | "show me your camera" | "öffne deine kamera" | "zeig mir deine kamera" | "show the tapo camera" | "show tapo" | "show me what you see" | "show me what you can see" | "show what you see"
         | "zeig mir die kamera" | "zeig die raumkamera" | "zeig mir was du siehst" => "preview",
         "hide the camera preview" | "hide camera preview" | "close your camera" | "hide your camera" | "schließ deine kamera" | "hide the room camera" | "minimize the camera" | "close the room camera" | "close room camera" | "kamera ausblenden" | "schließ die raumkamera" => "hide",
         "forget object locations" | "clear object locations" | "forget where you saw things" | "vergiss die objektpositionen" => "clear_locations",

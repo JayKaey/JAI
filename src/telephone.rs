@@ -228,10 +228,16 @@ static HANG_UP: LazyLock<Regex> = LazyLock::new(|| order(r"(?:hang up|put (?:the
 static STATUS: LazyLock<Regex> = LazyLock::new(|| {
     order(concat!(
         r"(?:is your (?:tele)?phone(?: line)? (?:connected|working|online|set up|ready)|do you have (?:a |your own )(?:tele)?phone(?: line| number)?|are you connected to my (?:router|fritz ?box)",
-        r"|(?:what'?s|what is) your (?:tele)?phone number|(?:what|which) number (?:do|are) you (?:call(?:ing)?|ring(?:ing)?)(?: me)? (?:from|with)|(?:can you )?(?:make phone calls|call people|use the (?:tele)?phone)|bist du mit (?:meiner fritz ?box|meinem router) verbunden|(?:kannst du )?telefonieren|ist dein telefon verbunden)",
+        r"|(?:what'?s|what is) your (?:tele)?phone number|(?:what|which) number (?:do|are) you (?:call(?:ing)?|ring(?:ing)?)(?: me)? (?:from|with)|(?:(?:can you|are you able to|do you know how to) )?(?:make (?:phone )?calls|call people|use the (?:tele)?phone)|bist du mit (?:meiner fritz ?box|meinem router) verbunden|(?:kannst du )?telefonieren|ist dein telefon verbunden)",
     ))
 });
-static SETUP: LazyLock<Regex> = LazyLock::new(|| order(r"(?:(?:set up|configure|connect) your (?:tele)?phone(?: line)?|open (?:your|the) (?:tele)?phone(?: line)?(?:'s)? settings|richte dein telefon ein)"));
+static SETUP: LazyLock<Regex> = LazyLock::new(|| {
+    order(concat!(
+        r"(?:(?:(?:i(?:'d| would) like to|i want to|(?:can|could) (?:we|i)|let'?s|let us|help me(?: to)?|how (?:do|can) (?:i|we)) )?(?:(?:set up|configure|connect) (?:your (?:tele)?phone(?: line)?|the (?:tele)?phone line|the telephone)|give you a (?:tele)?phone(?: line| number)?)",
+        r"|(?:(?:open|show(?: me)?|bring up|pull up) )?(?:(?:your|the) )?(?:tele)?phone(?: line)?(?:'s)? settings|how (?:can|do|would) you (?:call|phone|ring) me",
+        r"|(?:richte|wie richte ich) (?:dein telefon|deine telefonleitung|das telefon) ein|(?:dein |das )?telefon einrichten|(?:(?:öffne|zeige?(?: mir)?) (?:die|deine) )?telefoneinstellungen)",
+    ))
+});
 
 static QUIET: LazyLock<Regex> = LazyLock::new(|| order(r"(?:(?:stop|quit) (?:calling|ringing|phoning) (?:me|my PHONE)|(?:don'?t|do not|never) (?:call|ring|phone) (?:me|my PHONE)|rufe? mich nicht (?:mehr )?an)(?: anymore| any more| again| ever again| please| bitte)*"));
 
@@ -1071,7 +1077,7 @@ fn show(shown: &mut String, who: &str, line: &str) {
 // -------------------------------------------------------------------------------- tool ----
 
 pub fn only_looks(args: &Value) -> bool {
-    args["action"] == "status"
+    matches!(args["action"].as_str(), Some("status" | "setup"))
 }
 
 pub fn definition() -> Value {
@@ -1370,13 +1376,15 @@ mod tests {
         assert_eq!(command("call the pizzeria at 0711 12345 and order two pizzas"), Some(json!({"action": "call", "who": "the pizzeria", "number": "0711 12345", "what": "order two pizzas"})));
         assert_eq!(command("call 0711 12345 and ask when they open"), Some(json!({"action": "call", "who": "0711 12345", "number": "0711 12345", "what": "ask when they open"})));
         assert_eq!(command("is your phone connected?"), Some(json!({"action": "status"})));
-        assert_eq!(command("set up your phone"), Some(json!({"action": "setup"})));
+        for setup in ["set up your phone", "Phone settings", "I'd like to set up your phone line", "How do I set up your phone line?", "Help me set up your phone", "Telefoneinstellungen", "Wie richte ich dein Telefon ein?", "How can you call me?"] {
+            assert_eq!(command(setup), Some(json!({"action": "setup"})), "{setup}");
+        }
         assert_eq!(command("When my alarm goes off, call me"), Some(json!({"action": "alarms", "on": true})));
         assert_eq!(command("Stop calling me!"), Some(json!({"action": "alarms", "on": false, "alerts": false})));
         assert_eq!(command("Ruf mich nicht mehr an"), command("don't call me any more"));
         assert_eq!((command("Call me and tell me"), command("Give Max a call"), command("call Max back")), (command("call me"), command("call Max"), command("call Max")));
-        assert_eq!(command("What's your phone number?"), Some(json!({"action": "status"})));
-        assert_eq!((command("Phone Max"), command("Phone settings"), command("phone or tablet")), (command("call Max"), None, None));
+        assert_eq!((command("What's your phone number?"), command("Are you able to call people?")), (Some(json!({"action": "status"})), Some(json!({"action": "status"}))));
+        assert_eq!((command("Phone Max"), command("phone or tablet")), (command("call Max"), None));
         assert!(command("Phone my mom").is_some() && command("phone the dentist").is_some());
         assert_eq!(command("call Max, tell him I'm late").map(|args| args["what"].clone()), Some(json!("tell him I'm late")));
         assert!(goes_on("Call Max", "tell him I'm late") && goes_on("call me", "read me the news") && !goes_on("Call Max", "open Discord") && !goes_on("open Discord", "tell him I'm late"));

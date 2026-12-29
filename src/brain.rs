@@ -1718,6 +1718,9 @@ impl Brain {
             return;
         }
 
+        if fast_intent.is_some() || compound.is_some() || routed.is_some() || modality::parse_command(&text).is_some() {
+            crate::how_i_work::decided(crate::how_i_work::Mind::Rules);
+        }
         let model_used;
         let mut interrupted;
         if let Some(mode) = modality::parse_command(&text).filter(|_| sir) {
@@ -3595,6 +3598,7 @@ impl Brain {
         if st.req.cancel.is_cancelled() {
             return (model, true);
         }
+        crate::how_i_work::decided(if routed.is_some() { crate::how_i_work::Mind::Orders } else { crate::how_i_work::Mind::Talk });
         // An order nothing carried out: the conversation is told so, in that round's copy of
         // Sir's message only (a model given no tools says it is done).
         const NOTHING_DONE: &str = "(Nothing was done for this: tell Sir in one sentence that you cannot do it.)";
@@ -4185,6 +4189,7 @@ impl Brain {
         }
         if !st.first_token {
             st.first_token = true;
+            crate::how_i_work::first_word();
             let latency_ms = sent.elapsed().as_millis() as u64;
             let since_speech_ms = st.req.started.elapsed().as_millis() as u64;
             info!("[LLM] First token in {latency_ms} ms ({since_speech_ms} ms after end of speech) from '{model}'");
@@ -5097,6 +5102,7 @@ fn sound_intent(text: &str) -> Option<Intent> {
 pub(crate) fn before_the_sound(text: &str) -> Option<(&'static str, Value)> {
     crate::telephone::command(text)
         .map(|a| (crate::telephone::TOOL, a))
+        .or_else(|| crate::github_install::with_what_follows(text).map(|a| (crate::github_install::TOOL, a)))
         .or_else(|| crate::call_mode::command(text).map(|a| (crate::call_mode::TOOL, a)))
         // ("Turn the music down to 20 percent when I talk": no level for now.)
         .or_else(|| crate::voice_duck::command(&intents::normalize_phrase(text)).map(|a| ("control_audio_mixer", a)))

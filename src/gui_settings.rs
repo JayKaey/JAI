@@ -261,6 +261,11 @@ fn answers(row: &Row, needle: &str) -> bool {
     needle.to_lowercase().split_whitespace().all(|word| hay.contains(word))
 }
 
+/// Whether the panel has something about `what` ("voice", "music").
+pub fn has(what: &str) -> bool {
+    what.len() > 2 && rows().any(|row| answers(row, what))
+}
+
 /// A size one step on (`up`) or back, kept between `least` and `most`: steps of five percent.
 fn stepped(value: f32, up: bool, least: f32, most: f32) -> f32 {
     let step = ((value * 20.0).round() + if up { 1.0 } else { -1.0 }) / 20.0;
@@ -574,6 +579,8 @@ fn media_fields(ui: &mut Ui, iface: &InterfaceSettings) -> Option<Out> {
 /// The settings panel while it is open: a block on the board. Returns what it asks of the HUD.
 pub(super) fn show(ctx: &egui::Context, iface: &InterfaceSettings, flags: Vec<bool>) -> Option<Out> {
     if crate::hud_feel::take_settings_panel() {
+        let about = crate::hud_feel::settings_about();
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("jai_settings_search"), about));
         open(true);
     }
     if !is_open() {

@@ -325,6 +325,10 @@ pub fn parse_misheard(text: &str) -> Option<Intent> {
 /// Bildschirm": a look at the screen, never the calendar.
 pub fn is_screen_question(text: &str) -> bool {
     let s = raw_words(text);
+    // ("What can you see on my desk?" is the camera's.)
+    if s.split_whitespace().any(|w| matches!(w, "desk" | "schreibtisch")) {
+        return false;
+    }
     let screen = ["screen", "monitor", "bildschirm"].iter().any(|w| s.split_whitespace().any(|x| x == *w)) || s.contains("my display") || s.contains("the display");
     let seeing = ["what do you see", "can you see", "what can you see", "looking at", "what s shown", "whats shown", "what is shown", "what is it showing", "whats it showing", "what s it showing", "what s showing", "what is showing", "was siehst du", "was wird angezeigt"]
         .iter()
@@ -1146,7 +1150,7 @@ static CANCEL_REMINDERS: LazyLock<Regex> = LazyLock::new(|| {
 /// "Set a timer for ten minutes", "an hour and a half timer", "Pizzatimer auf eine Viertelstunde",
 /// "timer 5 minutes for the pasta": how long is read by `span_in`, which has to take all of it.
 static TIMER: LazyLock<Regex> = LazyLock::new(|| {
-    const SET: &str = r"(?:(?:set|start|create|make|give|stell|stelle|starte|mach|mache)\s+(?:me\s+|mir\s+)?)?(?:(?:a|an|the|my|another|ein|einen|den|meinen|noch einen)\s+)?";
+    const SET: &str = r"(?:(?:set|start|create|make|give|throw up|pop up|put up|pull up|bring up|open up|stell|stelle|starte|mach|mache)\s+(?:me\s+|mir\s+)?)?(?:(?:a|an|the|my|another|ein|einen|den|meinen|noch einen)\s+)?";
     const FOR: &str = r"(?:\s+(?:for|für|fuer)\s+(?:the\s+|my\s+|some\s+|die\s+|den\s+|das\s+|meine\s+|meinen\s+|mein\s+)?(?P<n4>[a-zäöüß]+))?";
     re(&format!(
         r"^{SET}(?:(?P<n1>[a-zäöüß]+?)[\s-]?)?(?:timer|countdown)(?:\s+(?:for|of|with|auf|für|fuer|von|mit))?\s+(?P<s1>.+?){FOR}$|^{SET}(?P<s2>.+?)\s+(?:(?P<n2>[a-zäöüß]+?)[\s-]?)?(?:timer|countdown){FOR2}$",
@@ -2275,7 +2279,7 @@ fn core_style_request(s: &str) -> Option<&'static str> {
 /// "Open the integrations hub", "show my productivity settings", "öffne den Integrations-Hub",
 /// and as Whisper hears it: "the integration sub".
 static INTEGRATIONS_HUB: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:open|show|bring up|pull up|display|launch|öffne|oeffne|zeig|zeige)\s+(?:me\s+|mir\s+)?(?:the\s+|my\s+|your\s+|den\s+|die\s+|das\s+|meine\s+|deine\s+)?(?:integrations?|productivity)(?:\s+(?:and|und)\s+productivity)?(?:\s*(?:hub|sub|hab|tab|settings|window|center|centre|panel|page|einstellungen))?$")
+    re(r"^(?:open|show|bring up|pull up|display|launch|öffne|oeffne|zeig|zeige)\s+(?:me\s+|mir\s+)?(?:the\s+|my\s+|your\s+|den\s+|die\s+|das\s+|meine\s+|deine\s+)?(?:integrations?|productivity|(?:quick\s+)?connections|verbindungen)(?:\s+(?:and|und)\s+productivity)?(?:\s*(?:hub|sub|hab|tab|settings|window|center|centre|panel|page|einstellungen))?$")
 });
 
 /// "Log into Google", "sign me in to example.com", "connect my calendar", "melde mich bei
@@ -2912,7 +2916,7 @@ fn panel_args(text: &str, s: &str, up: PanelsUp) -> Option<Value> {
 
     // ---- The network radar.
     static SECURE: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^(?:is|are)\s+(?:my|the|our)\s+(?:home\s+)?(?:network|wifi|wi-fi|wlan|lan)\s+(?:secure|safe)$|^(?:is|are)\s+there\s+(?:any\s+)?(?:unknown|strange|suspicious|unrecogni[sz]ed|foreign)\s+devices\s+(?:on|in)\s+(?:my|the|our)\s+(?:network|wifi|wi-fi|wlan|lan)$|^ist\s+(?:mein|das|unser)\s+(?:netzwerk|wlan|heimnetz)\s+sicher$")
+        re(r"^(?:is|are)\s+there\s+(?:any\s+|a\s+)?(?:problems?|issues?)\s+with\s+(?:the|my|our)\s+(?:network\s+)?security$|^(?:is|are)\s+(?:my|the|our)\s+(?:home\s+)?(?:network|wifi|wi-fi|wlan|lan)\s+(?:secure|safe)$|^(?:is|are)\s+there\s+(?:any\s+)?(?:unknown|strange|suspicious|unrecogni[sz]ed|foreign)\s+devices\s+(?:on|in)\s+(?:my|the|our)\s+(?:network|wifi|wi-fi|wlan|lan)$|^ist\s+(?:mein|das|unser)\s+(?:netzwerk|wlan|heimnetz)\s+sicher$")
     });
     // ("Is there any security problem?" right after a sweep: the radar on screen is meant.)
     static SECURE_AFTER: LazyLock<Regex> = LazyLock::new(|| {
@@ -2979,6 +2983,14 @@ fn panel_args(text: &str, s: &str, up: PanelsUp) -> Option<Value> {
             args["path"] = json!(path);
         }
         return Some(args);
+    }
+    // ("Which folder on my PC is the biggest?" The map has it on top.)
+    static BIGGEST: LazyLock<Regex> = LazyLock::new(|| {
+        const PC: &str = r"(?: (?:on|in|auf) (?:my |the |this |meinem |dem )?(?:whole |entire |ganzen )?(?:pc|computer|drive|disk|system|rechner|festplatte))?";
+        re(&format!(r"^(?:whats|what is|which is) (?:the |my )?(?:largest|biggest) folder{PC}$|^(?:which|what) folder{PC} (?:is (?:the )?(?:largest|biggest)|takes(?: up)? the most (?:space|room)){PC}$|^(?:was|welcher) ist (?:der|mein) größte ordner{PC}$|^welcher ordner{PC} ist (?:der|am) größten?{PC}$"))
+    });
+    if BIGGEST.is_match(s) {
+        return Some(view("disk_map", "show"));
     }
     static SPACE_HOG: LazyLock<Regex> = LazyLock::new(|| {
         re(concat!(
@@ -4282,6 +4294,40 @@ fn look_args(name: &str, prefer_layout: bool) -> Option<Value> {
         layout().or_else(colour).or_else(theme)
     } else {
         colour().or_else(theme).or_else(layout)
+    }
+}
+
+/// "WiFi settings", "open your voice settings", "Tastatureinstellungen": the settings by what they are about. Of the PC
+/// where it has such a page, unless Sir says "your"; else in his own panel, searched for that word.
+fn settings_of(s: &str) -> Option<Intent> {
+    static OF: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?:open|show(?: me)?|bring|pull|go to|take me to|zeige?(?: mir)?|öffne)(?: up)?(?: me)? )?(?:(?P<whose>the|your|my|die|deine|meine) )?(?:(?P<what>\S+(?: \S+){0,2}?)[ -]?(?:settings|preferences|einstellungen)",
+            r"|(?:settings|preferences|einstellungen) (?:for|of|about|für|von) (?:(?:the|your|my|die|deine|meine|den|deinen|das) )?(?P<of>\S+(?: \S+){0,2}?))(?P<pc> (?:on|of|auf) (?:my|the|this|dem|meinem|diesem) (?:pc|computer))?$",
+        ))
+    });
+    let c = OF.captures(s)?;
+    let what = c.name("what").or(c.name("of"))?.as_str();
+    // ("Close the settings", "reset your settings", "turn off the settings": something is to be done with them.)
+    static DOES: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:close|hide|shut|exit|leave|turn|switch|on|off|reset|restore|save|keep|store|change|undo|delete|clear|forget|export|import|copy|send|load|use|lock|the|a|your|my|these|those|this|that|which|what|where|how|is|are|and|or|schließe?|mach|zu|setze?|zurück)\b"));
+    if DOES.is_match(what) {
+        return None;
+    }
+    let his = c.name("whose").is_some_and(|whose| matches!(whose.as_str(), "your" | "deine"));
+    let page = [format!("{what} settings"), format!("{what}einstellungen")].into_iter().find(|page| crate::apps::APPS.iter().any(|app| app.aliases.contains(&page.as_str())));
+    let tool = |name: &'static str, args: Value| Some(Intent::Tool { name, args });
+    match what {
+        // ("Display settings": to show them.)
+        "display" if c.name("whose").is_none() => None,
+        "open" | "show" => None,
+        "alarm" | "alarms" | "wecker" => tool("set_smart_morning_alarm", json!({ "action": "list" })),
+        "all" | "all the" | "your" | "my" | "the" | "these" | "those" | "this" | "any" | "other" | "more" | "hotkey" | "hotkeys" | "interface" | "hud" | "gui" | "design" | "look" | "appearance" | "windows" | "system" | "pc" | "computer" => None,
+        "camera" | "webcam" | "kamera" => tool("room_camera", json!({ "action": "setup" })),
+        "gesture" | "gestures" | "hand gesture" | "gesten" => tool("room_camera", json!({ "action": "gesture_list" })),
+        "connection" | "connections" | "service" | "services" | "verbindungs" => tool("configure_productivity_service", json!({ "service_name": "all", "action": "open" })),
+        _ if page.is_some() && (!his || c.name("pc").is_some()) => tool("open_application", json!({ "app_name": page })),
+        _ if crate::gui::settings_panel::has(what) => tool("configure_interface", json!({ "settings_panel": true, "find": what })),
+        _ => tool("open_application", json!({ "app_name": page? })),
     }
 }
 
@@ -6296,6 +6342,9 @@ pub fn parse_as_said(text: &str) -> Option<Intent> {
     if LLM_REBOOT.is_match(&s) {
         return tool("reboot_language_model", json!({}));
     }
+    if let Some(intent) = settings_of(&s) {
+        return Some(intent);
+    }
     // Before the window/app rules, which would read "minimize yourself" or "close the chat" as apps.
     if let Some(args) = interface_command(&s) {
         return tool("configure_interface", args);
@@ -6509,6 +6558,11 @@ pub fn board_command(text: &str, active: bool, spotlight: bool) -> Option<Intent
     if BOARD_PRESENT.is_match(&s) {
         return tool(json!({ "action": "present" }));
     }
+    // ("Open up a map of London.")
+    static MAP_OF: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:show|open|give|pull|bring|put|throw)(?: me| up)*|zeig|zeige|öffne|zeig mir|zeige mir) (?:a |the |eine |die )?(?:map|karte) (?:of|von) (.+?)(?: for me| please| bitte)?$"));
+    if let Some(c) = MAP_OF.captures(&s) {
+        return tool(json!({ "action": "show_map", "place": original_case(text, c[1].trim()) }));
+    }
     if let Some(c) = BOARD_MAP.captures(&s) {
         // ("The storms on the map": a layer of the Earth.)
         if let Some(args) = earth_layer_switch(&s, false) {
@@ -6518,6 +6572,26 @@ pub fn board_command(text: &str, active: bool, spotlight: bool) -> Option<Intent
     }
     if let Some(c) = BOARD_RECALL.captures(&s) {
         return tool(json!({ "action": "recall", "topic": c[1].trim() }));
+    }
+    // "Do a report about VR headsets", "research VR headsets and make a report", "can you research something for me?"
+    static REPORT: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:(?:do|make|write|prepare|give|put together|create|build)(?: me| up)? (?:a|an|me a) (?:\w+ )?report (?:about|on|of|over) (?P<a>.+?)|(?:research|look into) (?P<b>.+?) and (?:then )?(?:make|write|do|give|put together|create)(?: me)? (?:a|the) (?:\w+ )?report(?: (?:about|on|of) (?:it|that|them))?|(?:schreib|schreibe|mach|mache|erstell|erstelle)(?: mir)? einen (?:\w+ )?bericht (?:über|zu|zum|zur) (?P<c>.+?))(?: for me| please| für mich| bitte)?$")
+    });
+    static SOMETHING: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:do some|do|run) research|(?:research|look into) (?:something|a topic|a thing)|recherchier(?:e)? (?:etwas|was|mal was))(?: for me| für mich| please| bitte)?$"));
+    if SOMETHING.is_match(&s) {
+        return Some(Intent::Tool { name: crate::missing::TOOL, args: json!({ "orders": ["research {}"], "question": "What about, Sir?", "tool": "hud_board" }) });
+    }
+    // ("Make a report about my week": what he did, and nothing of the web's.)
+    static HIS_TIME: LazyLock<Regex> = LazyLock::new(|| re(r"\breport (?:about|on|of|over) (?:(?:my|our|the|this|last) )+(week|month|year)$|\bbericht über (?:mein|meine|meinen|unsere?) (woche|monat|jahr)$"));
+    if let Some(args) = HIS_TIME.captures(&s).and_then(|c| crate::look_back::command(&format!("how was my {}", match c.get(1).or(c.get(2))?.as_str() { "woche" => "week", "monat" => "month", "jahr" => "year", other => other }))) {
+        return Some(Intent::Tool { name: "evening_recap", args });
+    }
+    static HIS_OWN: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:report|bericht) (?:about|on|of|over|über) (?:my|our|your|mein\w*|unser\w*|today|yesterday|heute|gestern|it|this|that)\b"));
+    if HIS_OWN.is_match(&s) {
+        return None;
+    }
+    if let Some(topic) = REPORT.captures(&s).and_then(|c| Some(["a", "b", "c"].iter().find_map(|g| c.name(g))?.as_str().trim().to_string())).filter(|topic| !RESEARCH_DURATION.is_match(&s) && topic.split_whitespace().count() <= 8) {
+        return tool(json!({ "action": "research", "topic": original_case(text, &topic) }));
     }
     if let Some(c) = BOARD_RESEARCH.captures(&s) {
         let topic = c.get(1).or(c.get(2)).or(c.get(3)).or(c.get(4))?.as_str().trim();
@@ -7293,6 +7367,31 @@ mod tests {
             Some(Intent::Tool { name, args }) => Some((name, args)),
             _ => None,
         }
+    }
+
+    #[test]
+    fn settings_are_found_by_what_they_are_about() {
+        for (said, name, about) in [
+            ("WiFi settings", "open_application", "wifi settings"),
+            ("Open the keyboard settings", "open_application", "keyboard settings"),
+            ("Tastatureinstellungen", "open_application", "tastatureinstellungen"),
+            ("Notification settings on my PC", "open_application", "notification settings"),
+            ("Open the display settings", "open_application", "display settings"),
+            ("Voice settings", "configure_interface", "voice"),
+            ("Open your notification settings", "configure_interface", "notification"),
+            ("Open the settings for your voice", "configure_interface", "voice"),
+            ("Show me the theme settings", "configure_interface", "theme"),
+        ] {
+            let got = parse(said);
+            let Some(Intent::Tool { name: tool, args }) = &got else { panic!("{said}: {got:?}") };
+            assert!(*tool == name && (args["app_name"] == about || args["find"] == about), "{said}: {got:?}");
+        }
+        assert_eq!((settings_of("open the interface settings"), settings_of("open settings"), settings_of("open your settings")), (None, None, None));
+        for other in ["spaghetti settings", "close the settings", "close settings", "turn on the settings", "reset your settings", "save my settings", "schließ die einstellungen"] {
+            assert_eq!(settings_of(other), None, "{other}");
+        }
+        assert!(crate::apps::find_spec("notifications").is_none() && crate::apps::find_spec("notification settings").is_some());
+        assert_eq!(tool("Show me your connections").map(|t| t.0), Some("configure_productivity_service"));
     }
 
     #[test]

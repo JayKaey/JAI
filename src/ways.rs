@@ -34,6 +34,7 @@ static FRAMES: LazyLock<Vec<(&'static str, &'static str)>> = LazyLock::new(|| {
         "i was wondering if you could ", "is it possible to ", "is there a way to ", "any chance you could ", "do you think you could ", "would you be able to ", "are you able to ", "we need to ",
         "you need to ", "we should ", "if you could ", "wait ", "oh ", "and ", "also ", "from now on ", "can i ", "could i ", "may i ",
         // (What is asked in passing: "could you tell me where the subtitles are".)
+        "do you remember where ", "do you still know where ", "do you still remember where ", "weißt du noch wo ",
         "tell me ", "i want to know ", "i need to know ", "id like to know ", "i would like to know ", "do you know ", "let me know ", "i wonder ",
         "kannst du mir ", "kannst du ", "könntest du mir ", "könntest du ", "würdest du mir ", "würdest du ", "magst du ", "ich möchte dass du ", "ich will dass du ", "ich möchte dass ",
         "ich will dass ", "ich muss ", "lass uns ", "lass mal ", "sei so gut und ", "ey ", "okay also ", "dann ", "jetzt ", "bitte ", "mal ", "eben ", "kurz ", "können wir ", "könnten wir ",
@@ -45,7 +46,8 @@ static FRAMES: LazyLock<Vec<(&'static str, &'static str)>> = LazyLock::new(|| {
         "i would like to see ", "i would like to have ", "id like to see ", "id like to have ", "i need to see ", "i wanna see ", "let me see ", "let me have ", "i want ", "i need ",
         "i would like ", "id like ", "ich will ", "ich möchte ", "ich brauche ", "ich hätte ", "ich würde gerne ", "ich würde gern ",
     ];
-    let mut frames: Vec<(&str, &str)> = NOTHING.iter().map(|f| (*f, "")).chain(WISHES.iter().map(|f| (*f, "give me "))).collect();
+    // (Of "do you remember where …" its "where" stays.)
+    let mut frames: Vec<(&str, &str)> = NOTHING.iter().map(|f| (*f, if f.ends_with(" where ") { "where " } else if f.ends_with(" wo ") { "wo " } else { "" })).chain(WISHES.iter().map(|f| (*f, "give me "))).collect();
     frames.sort_by_key(|(frame, _)| std::cmp::Reverse(frame.len()));
     frames
 });
@@ -2490,12 +2492,46 @@ fn in_plain_words(s: &str) -> Vec<String> {
 /// The same, each with whether it comes from a way that takes any name for an app or a window
 /// ("fire up X" is "open X"): such a wording adds nothing to a sentence the fast path already
 /// reads that way as it stands ("open 7-Zip" stays "open 7-Zip", hyphen and all).
+/// "Do you know when the sun sets?", "can you tell me how big my downloads folder is?", "sag mir, wann die Sonne
+/// untergeht": the question itself, its verb in its place again.
+fn asked_straight(s: &str) -> Option<String> {
+    static ASKED: LazyLock<Regex> = LazyLock::new(|| {
+        crate::pattern::re(r"^(?:do you (?:still )?(?:know|remember)|(?:can|could) you (?:tell me|remember)|tell me|i (?:want|need|would like) to know|id like to know|i wonder|any idea|weißt du(?: noch)?|(?:(?:kannst|könntest) du )?(?:mir )?sagen|sag mir|sag mal) (?P<w>(?:how|wie) (?:many|much|big|long|old|far|tall|high|hot|cold|warm|loud|full|fast|late|heavy|large|deep|viele?|groß|lange?|alt|weit|hoch|heiß|kalt|laut|voll|schnell|spät|schwer|tief)|what|which|how|when|where|who|why|wo|wann|wie|was|wer|warum) (?P<rest>.+)$")
+    });
+    // (A verb at the end: what stands beside the question's word, and what goes to the end instead.)
+    const VERBS: &[(&str, &str, &str)] = &[
+        ("sets", "does", "set"), ("rises", "does", "rise"), ("starts", "does", "start"), ("begins", "does", "begin"), ("ends", "does", "end"), ("opens", "does", "open"),
+        ("closes", "does", "close"), ("costs", "does", "cost"), ("weighs", "does", "weigh"), ("takes", "does", "take"), ("works", "does", "work"), ("means", "does", "mean"), ("lives", "does", "live"),
+        ("untergeht", "geht", "unter"), ("aufgeht", "geht", "auf"), ("anfängt", "fängt", "an"), ("beginnt", "beginnt", ""), ("endet", "endet", ""), ("kostet", "kostet", ""), ("dauert", "dauert", ""),
+    ];
+    const WHEN: &[&str] = &["now", "right now", "today", "tonight", "tomorrow", "jetzt", "gerade", "heute", "morgen"];
+    let c = ASKED.captures(s)?;
+    // ("… when I have to get up", "… where I parked my car", "… how I can …")
+    if let Some((first, more)) = c["rest"].strip_prefix("i ").and_then(|rest| rest.split_once(' ')) {
+        let straight = match first {
+            "have" | "need" => format!("do i {first} {more}"),
+            "can" | "could" | "should" | "must" | "may" | "am" | "was" | "will" => format!("{first} i {more}"),
+            "put" | "parked" | "placed" | "stored" | "saved" | "hid" | "left" => format!("did i {} {more}", match first { "put" => "put", "hid" => "hide", "left" => "leave", "parked" => "park", other => other.trim_end_matches('d') }),
+            _ => return None,
+        };
+        return Some(format!("{} {straight}", &c["w"]));
+    }
+    let (rest, when) = WHEN.iter().find_map(|when| Some((c["rest"].strip_suffix(when)?.strip_suffix(' ')?.to_string(), format!(" {when}")))).unwrap_or((c["rest"].to_string(), String::new()));
+    let (subject, last) = rest.rsplit_once(' ')?;
+    let (beside, end) = match last {
+        "is" | "are" | "was" | "were" | "am" | "ist" | "sind" | "war" | "waren" | "bin" | "bist" => (last, String::new()),
+        _ => VERBS.iter().find(|(verb, ..)| *verb == last).map(|(_, beside, end)| (*beside, if end.is_empty() { String::new() } else { format!(" {end}") }))?,
+    };
+    Some(format!("{} {beside} {subject}{end}{when}", &c["w"]))
+}
+
 pub fn candidates(s: &str, original: &str) -> Vec<(String, bool)> {
     #[cfg(test)]
     if SILENT.with(|silent| silent.get()) {
         return Vec::new();
     }
     let mut whole = of_sentence(s, original, true);
+    whole.extend(asked_straight(s).map(|straight| (straight, false)));
     whole.extend(in_plain_words(s).into_iter().map(|other| (other, false)));
     if !whole.is_empty() {
         return whole;

@@ -95,6 +95,8 @@ pub const TOOLS: &[&str] = &[
     crate::docs::TOOL,
     crate::kit_quick::TOOL,
     crate::loans::TOOL,
+    crate::how_i_work::TOOL,
+    crate::foods::TOOL,
     crate::unit_price::TOOL,
     crate::finish_together::TOOL,
     crate::printing::TOOL,
@@ -155,6 +157,9 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::kit_notes::kept_where(s).map(|a| ("put_away", a)))
         .or_else(|| crate::room_camera::command(s).map(|a| (crate::room_camera::TOOL, a)))
         .or_else(|| crate::loans::command(s).map(|a| (crate::loans::TOOL, a)))
+        .or_else(|| crate::how_i_work::command(s).map(|a| (crate::how_i_work::TOOL, a)))
+        .or_else(|| crate::foods::command(s).map(|a| (crate::foods::TOOL, a)))
+        .or_else(|| crate::news::topic(s, original).map(|a| (crate::news::TOOL, a)))
         .or_else(|| crate::unit_price::command(original).map(|a| (crate::unit_price::TOOL, a)))
         .or_else(|| crate::finish_together::command(s, original).map(|a| (crate::finish_together::TOOL, a)))
         .or_else(|| crate::drill::command(s).map(|a| (crate::drill::TOOL, a)))
@@ -327,6 +332,8 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::telephone::TOOL => crate::telephone::run(ctx, args).await,
         crate::kit_quick::TOOL => crate::kit_quick::run(args).await,
         crate::loans::TOOL => crate::loans::run(args),
+        crate::how_i_work::TOOL => crate::how_i_work::run(ctx, args),
+        crate::foods::TOOL => crate::foods::run(ctx, args).await,
         crate::unit_price::TOOL => crate::unit_price::run(args),
         crate::finish_together::TOOL => crate::finish_together::run(&ctx.reminders, args),
         crate::printing::TOOL => crate::printing::run(args).await,
@@ -395,7 +402,7 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == crate::loans::TOOL && action == "history")
             || (name == crate::call_mode::TOOL && args["who"] == true)
             || (name == crate::target_practice::TOOL && action == "best")
-            || matches!(name, crate::unit_price::TOOL | crate::docs::TOOL | crate::frames::TOOL | crate::missing::TOOL | crate::light_talk::TOOL | crate::batteries::TOOL | crate::qr_read::TOOL)
+            || matches!(name, crate::how_i_work::TOOL | crate::foods::TOOL | crate::unit_price::TOOL | crate::docs::TOOL | crate::frames::TOOL | crate::missing::TOOL | crate::light_talk::TOOL | crate::batteries::TOOL | crate::qr_read::TOOL)
             // (An order that looks first how things stand is one all the same: `toggles`.)
             || (name == crate::states::TOOL && args["choose"].is_null())
             || (name == crate::chess::TOOL && matches!(action, "hint" | "idea" | "turn" | "elo" | "review" | "stands" | "opening" | "puzzle" | "solution" | "puzzle_rating"))

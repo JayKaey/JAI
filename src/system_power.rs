@@ -301,7 +301,8 @@ pub fn power_request(text: &str) -> Option<PowerAction> {
     // nor a moment he cannot tell.)
     // ("If I say good night, lock the PC" makes a protocol.)
     let ruled = || crate::kit_notes::parse_rule(&crate::intents::normalize_phrase(text)).is_some() || crate::kit_notes::tied(text).is_some() || crate::conditions::command(text).is_some() || crate::reminders::every_in(&text.to_lowercase(), chrono::Local::now()).is_some();
-    (crate::later::once(text).is_none() && !ruled() && crate::later::hourless(text).is_none() && crate::later::unheard_moment(text).is_none()).then_some(action)
+    // (Nor "install Blender, then shut down the PC".)
+    (crate::later::once(text).is_none() && crate::github_install::with_what_follows(text).is_none() && !ruled() && crate::later::hourless(text).is_none() && crate::later::unheard_moment(text).is_none()).then_some(action)
 }
 
 /// The PC's power as it stands in `text`: what is said before it in its own clause, and what behind.

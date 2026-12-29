@@ -1427,10 +1427,11 @@ fn answer((ask, tense): (&str, Option<&str>), now: NaiveDateTime, day: NaiveDate
 
 /// Location questions answered from Sir's live position up front (before the generic web search).
 pub fn upfront(text: &str) -> Option<(&'static str, Value)> {
-    if crate::intents::only_tells(text) {
+    let lower = text.to_lowercase();
+    // ("Weather settings": his panel's.)
+    if crate::intents::only_tells(text) || lower.trim_end_matches(['.', '!', '?', ' ']).ends_with("settings") {
         return None;
     }
-    let lower = text.to_lowercase();
     let day = day_asked(&lower);
     if RIDE.is_match(text) {
         let mode = if ["motorcycle", "motorbike", "motorrad", "ride", "riding"].iter().any(|w| lower.contains(w)) {
