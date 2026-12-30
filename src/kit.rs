@@ -577,6 +577,8 @@ pub fn test_lock() -> std::sync::MutexGuard<'static, ()> {
     let guard = lock(&ONE);
     *lock(&DB) = None;
     lock(&MEMORY).clear();
+    // (A board left open by the test before: "undo that" was a move.)
+    crate::chess::close();
     guard
 }
 

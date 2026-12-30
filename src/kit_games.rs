@@ -346,6 +346,21 @@ static THIS_GAME: LazyLock<Regex> = LazyLock::new(|| re(concat!(
     r"|welches spiel (?:spiele ich|läuft)(?: gerade)?|wie lange (?:läuft (?:das|dieses|mein) spiel|spiele ich (?:das|dieses) spiel)(?: schon)?)$"
 )));
 
+/// "Open that game I played yesterday", "start my last game", "starte mein letztes Spiel".
+static AGAIN: LazyLock<Regex> = LazyLock::new(|| re(concat!(
+    r"^(?:open|start|launch|play|run) (?:(?:that|the) game (?:again )?(?:that |which )?(?:i|we) (?:last )?(?:played|was playing|were playing)(?: (?:last|last time|before|earlier|(?P<day>yesterday|last night|today)))?",
+    r"|(?:my|the) last (?:played )?game(?: (?:that )?i played)?)(?: again)?$",
+    r"|^(?:starte?|öffne|spiele?) (?:mein|das) (?:letztes? spiel|spiel(?: von (?P<tag>gestern)|,? das ich (?:(?P<tag2>gestern|zuletzt) )?gespielt habe?))(?: nochmal| wieder)?$"
+)));
+
+/// The game he played on a day, or last: the one that ended last.
+fn latest(span: &str, now: chrono::DateTime<chrono::Local>) -> Option<String> {
+    // (Without a day: of all he ever played. The music's history begins with its first song.)
+    let days = if span.is_empty() { None } else { days_of(span, now) };
+    let played = crate::kit::list("playtime").into_iter().filter_map(|(key, _, at)| key.split_once('|').map(|(day, title)| (day.to_string(), at, title.to_string())));
+    played.filter(|(day, ..)| days.as_ref().is_none_or(|(first, last, _)| day.parse().is_ok_and(|day| (*first..=*last).contains(&day)))).max().map(|(.., title)| title)
+}
+
 /// "Does Elden Ring run on Linux?", "can I play Valorant on Linux", "läuft Fortnite unter Linux?"
 static LINUX: LazyLock<Regex> = LazyLock::new(|| {
     const ON: &str = r"(?:(?:on|under|auf|unter)\s+(?:the\s+|dem\s+)?(?:linux|proton|steam ?deck)|(?:with|through|mit)\s+proton)";
@@ -384,6 +399,10 @@ pub fn command(s: &str) -> Option<Value> {
     }
     if THIS_GAME.is_match(s) {
         return Some(json!({"action": "playtime", "span": "session"}));
+    }
+    if let Some(c) = AGAIN.captures(s) {
+        let day = cap(&c, &["day", "tag", "tag2"]).map_or("", |day| if day == "zuletzt" { "" } else if day == "today" { "today" } else { "yesterday" });
+        return Some(json!({"action": "start", "game": "", "span": day}));
     }
     if let Some(asked) = crate::mc_craft::command(s, crate::vram_guard::game_now().is_some_and(|(name, _)| name.eq_ignore_ascii_case("Minecraft"))) {
         return Some(asked);
@@ -471,8 +490,15 @@ fn http() -> reqwest::Client {
 }
 
 pub async fn run(args: &Value) -> Result<String, String> {
-    let game = args["game"].as_str().unwrap_or("");
-    match args["action"].as_str().unwrap_or("") {
+    let action = args["action"].as_str().unwrap_or("");
+    let last = if action == "start" && args["game"] == "" {
+        let last = latest(args["span"].as_str().unwrap_or(""), chrono::Local::now());
+        Some(last.ok_or("I haven't seen you play anything then, Sir.")?)
+    } else {
+        None
+    };
+    let game = last.as_deref().or(args["game"].as_str()).unwrap_or("");
+    match action {
         "start" => {
             let Some(g) = find(game) else {
                 // (One that neither Steam nor Epic starts: Minecraft, Roblox.)
@@ -698,7 +724,7 @@ pub fn poll() {
     if let Some(line) = crate::kit::get("games", "play_limit").and_then(|limit| over_the_limit(limit, now)) {
         alert(line);
     }
-    let free_tomorrow = crate::webuntis_client::known_holiday(now.date_naive() + chrono::Duration::days(1)).is_some();
+    let free_tomorrow = crate::pim::parse_day("tomorrow", now.date_naive()).and_then(crate::webuntis_client::known_holiday).is_some();
     if let Some(line) = nudge_due(now, crate::vram_guard::game_now().is_some() && !free_tomorrow, crate::kit::get("games", "bedtime").and_then(|v| v.as_str().map(str::to_string)), &mut lock(&NUDGED)) {
         alert(line);
     }
@@ -1635,6 +1661,7 @@ not a row
         // One game by its name, and when it was.
         let yesterday = now.date_naive().pred_opt().unwrap();
         crate::kit::put("playtime", &format!("{yesterday}|Test Quest"), &json!(120.0)).unwrap();
+        assert_eq!((latest("yesterday", now).as_deref(), latest("", now).as_deref()), (Some("Test Quest"), Some("Grand Theft Auto V")));
         assert!(playtime_answer("yesterday", now).contains("2 hours yesterday, Sir: Test Quest 2 hours."), "{}", playtime_answer("yesterday", now));
         assert!(game_answer("Test Quest", Some("yesterday"), None, now).contains("2 hours of Test Quest yesterday, Sir."));
         assert!(playtime_answer("yesterday evening", now).contains("by the day"));
@@ -1650,6 +1677,9 @@ not a row
             ("How much time have I spent playing Test Quest?", json!({"action": "playtime", "span": "", "game": "Test Quest"})),
             ("Wie lange habe ich heute Minecraft gespielt?", json!({"action": "playtime", "span": "today", "game": "Minecraft"})),
             ("When did I last play Test Quest?", json!({"action": "last_played", "game": "Test Quest"})),
+            ("Open that game I played yesterday", json!({"action": "start", "game": "", "span": "yesterday"})),
+            ("Start my last game", json!({"action": "start", "game": "", "span": ""})),
+            ("Starte das Spiel, das ich zuletzt gespielt habe", json!({"action": "start", "game": "", "span": ""})),
             ("What games did I play today?", json!({"action": "playtime", "span": "today"})),
             ("How much did I play this week?", json!({"action": "playtime", "span": "week"})),
             ("How long did I play yesterday?", json!({"action": "playtime", "span": "yesterday"})),

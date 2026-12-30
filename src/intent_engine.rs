@@ -1911,7 +1911,7 @@ mod tests {
         assert_eq!(classify(&text), IntentClass::Schedule);
         let route = crate::integration_router::route_text(&text).expect("calendar route");
         assert_eq!(route.tool, "create_calendar_event");
-        let tomorrow = (chrono::Local::now().date_naive() + chrono::Duration::days(1)).format("%Y-%m-%d").to_string();
+        let tomorrow = crate::pim::parse_day("tomorrow", chrono::Local::now().date_naive()).unwrap().to_string();
         assert_eq!(route.args["title"], "Test");
         assert_eq!(route.args["start_time"].as_str(), Some(format!("{tomorrow} 15:00").as_str()));
         assert!(fulfilled(&classify(&text), &[route.tool.to_string()]));

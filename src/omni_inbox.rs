@@ -337,9 +337,12 @@ async fn check_all(tools: &ToolContext) -> Result<String, String> {
     };
     let (wa, mail, courses) = tokio::join!(wa, mail, courses);
     // (Nothing came: said in so many words. The model made up a line of its own.)
-    if wa.is_empty() && matches!(mail, None | Some(Ok((0, _)))) && courses.is_none() {
-        let read = if mail.is_some() { "WhatsApp and your e-mail" } else { "WhatsApp" };
-        return Ok(crate::kit::say(format!("{read}: no unread messages."), "No new messages, Sir."));
+    let updates = matches!(&courses, Some(Ok(updates)) if !updates.is_empty());
+    if wa.is_empty() && !updates && !matches!(mail, Some(Ok((1.., _)))) {
+        let read = if matches!(mail, Some(Ok(_))) { "WhatsApp and your e-mail" } else { "WhatsApp" };
+        let missed: Vec<String> = [("your e-mail", mail.and_then(Result::err)), ("itslearning", courses.and_then(Result::err))].into_iter().filter(|(_, why)| why.is_some()).map(|(what, _)| what.to_string()).collect();
+        let missed = if missed.is_empty() { String::new() } else { format!(" I couldn't look into {}.", crate::briefing::join_and(&missed)) };
+        return Ok(crate::kit::say(format!("{read}: no unread messages.{missed}"), &format!("No new messages, Sir.{missed}")));
     }
     let mut sections = Vec::new();
     if wa.is_empty() {

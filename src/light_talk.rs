@@ -202,6 +202,8 @@ pub fn small(said: &str) -> Option<String> {
             line(r"(?:i\s?m\s+(?:fine|good|great|doing\s+(?:fine|well|great))|mir\s+geht(?:\s?s|\s+es)\s+(?:sehr\s+)?(?:gut|super|prima))", &["I'm glad to hear it, Sir."]),
             // (How he is and how it went: "I'm so tired" muted the music by the model's guess, "I failed my test" looked for a note.)
             line(&format!(r"(?:{SO}(?:tired|exhausted|sleepy|worn\s+out)|ich\s+bin\s+(?:(?:so|echt|total|sehr|richtig|ganz\s+schön)\s+)*(?:müde|erschöpft|kaputt|platt))"), &["An early night wouldn't hurt, Sir."]),
+            line(&format!(r"(?:{SO}(?:hungry|starving)|i\s+could\s+eat(?:\s+a\s+horse)?|ich\s+habe?\s+(?:(?:so|echt|total|voll|richtig|einen|langsam)\s+)*(?:hunger|bärenhunger)|ich\s+bin\s+(?:(?:so|echt|total)\s+)*hungrig)"), &["Something to eat is in order, then. Shall I google quick recipes, Sir?"]),
+            line(&format!(r"(?:{SO}(?:thirsty)|ich\s+habe?\s+(?:(?:so|echt|total|voll|richtig|langsam)\s+)*durst|ich\s+bin\s+(?:(?:so|echt|total)\s+)*durstig)"), &["A glass of water, Sir. The screen can wait that long."]),
             line(r"(?:i\s+have\s+(?:a|such\s+a)\s+(?:(?:bad|terrible|slight|really\s+bad)\s+)?headache|(?:i\s?ve\s+got|ive\s+got|i\s+got)\s+a\s+(?:(?:bad|terrible|slight)\s+)?headache|my\s+head\s+hurts|ich\s+habe?\s+(?:(?:so|echt|starke)\s+)*kopfschmerzen|mir\s+tut\s+der\s+kopf\s+weh|mein\s+kopf\s+tut\s+weh)", &["I'm sorry to hear that, Sir. Shall I turn on night light?"]),
             line(&format!(r"(?:{SO}(?:sick|ill|unwell)|i\s+feel\s+(?:sick|ill|unwell|terrible|awful)|i\s+don\s?t\s+feel\s+(?:so\s+|very\s+)?(?:good|well|great)|mir\s+ist\s+(?:schlecht|übel)|mir\s+geht(?:\s?s|\s+es)\s+(?:gar\s+)?(?:nicht\s+(?:so\s+)?gut|schlecht)|ich\s+bin\s+krank)"), &["I'm sorry to hear that, Sir. Rest first, everything else can wait."]),
             line(&format!(r"(?:{SO}(?:stressed(?:\s+out)?|nervous|worried|anxious|scared|afraid)|ich\s+bin\s+(?:(?:so|echt|total|sehr|ein\s+bisschen)\s+)*(?:gestresst|nervös|aufgeregt)|ich\s+habe?\s+(?:(?:so|echt|etwas)\s+)*angst)(?:\s+(?:about|because\s+of|for|of|before|vor|wegen|um)\s+.{{2,40}})?"), &["One thing at a time, Sir. You'll manage."]),
@@ -441,6 +443,8 @@ mod tests {
         ] {
             assert!(said(remark).contains(part), "{remark}: {}", said(remark));
         }
+        assert!(said("Ich hab Hunger").contains("recipes") && said("I'm thirsty").contains("water"));
+        assert_eq!(crate::intents::offered_action(&said("I'm so hungry")).map(|(tool, _)| tool), Some("open_website"));
         for order in ["I'm so tired of this song", "I won't be home tonight", "I lost my phone", "I failed to open Discord", "That's perfect for tomorrow, set an alarm"] {
             assert_eq!(small(order), None, "{order}");
         }

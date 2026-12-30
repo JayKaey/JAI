@@ -185,11 +185,11 @@ pub fn parse_when(s: &str, today: NaiveDate) -> Option<When> {
         return Some(When::Day(today - Duration::days(1)));
     }
     if has(&["day after tomorrow", "übermorgen", "uebermorgen"]) {
-        return Some(When::Day(today + Duration::days(2)));
+        return crate::pim::parse_day("day after tomorrow", today).map(When::Day);
     }
     let padded = format!(" {s} ");
     if padded.contains(" tomorrow ") || (padded.contains(" morgen ") && !has(&["heute morgen", "morgen früh", "this morning"]) || padded.contains(" morgen früh ")) {
-        return Some(When::Day(today + Duration::days(1)));
+        return crate::pim::parse_day("tomorrow", today).map(When::Day);
     }
     if has(&["last week", "past week", "letzte woche", "letzten woche", "vergangene woche", "vergangenen woche"]) {
         let monday = today - Duration::days(today.weekday().num_days_from_monday() as i64 + 7);
@@ -370,7 +370,7 @@ pub fn spoken_day(date: NaiveDate, today: NaiveDate) -> String {
     match (date - today).num_days() {
         -1 => "yesterday".into(),
         0 => "today".into(),
-        1 => "tomorrow".into(),
+        1 if crate::pim::is_tomorrow(date, crate::pim::clock_on(today)) => "tomorrow".into(),
         _ if date.year() == today.year() => format!("on {} the {} of {}", date.format("%A"), ordinal(date.day()), month_name(date.month())),
         _ => format!("on {} the {} of {} {}", date.format("%A"), ordinal(date.day()), month_name(date.month()), date.year()),
     }

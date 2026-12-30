@@ -110,8 +110,8 @@ fn names_a_day(phrase: &str) -> bool {
 fn when_said(at: NaiveDateTime, timed: bool, now: NaiveDateTime) -> String {
     let day = match (at.date() - now.date()).num_days() {
         0 => "today".to_string(),
-        1 => "tomorrow".to_string(),
-        2..=6 => format!("on {}", at.format("%A")),
+        1 if crate::pim::is_tomorrow(at.date(), now) => "tomorrow".to_string(),
+        1..=6 => format!("on {}", at.format("%A")),
         _ => format!("on {}", at.format("%B %-d")),
     };
     if timed {

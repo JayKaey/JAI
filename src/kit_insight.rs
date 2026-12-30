@@ -85,10 +85,10 @@ pub async fn recap(ctx: &ToolContext) -> Result<String, String> {
     })
     .await
     .map_err(|e| e.to_string())?;
-    let tomorrow_day = (chrono::Local::now() + chrono::Duration::days(1)).date_naive();
+    let tomorrow_day = crate::pim::parse_day("tomorrow", chrono::Local::now().date_naive());
     let mut reminders = ctx.reminders.list();
     reminders.sort_by_key(|r| r.due_ms);
-    let tomorrow: Vec<String> = reminders.iter().filter(|r| r.due().date_naive() == tomorrow_day).map(|r| format!("{}  {}", r.due().format("%H:%M"), r.text)).collect();
+    let tomorrow: Vec<String> = reminders.iter().filter(|r| Some(r.due().date_naive()) == tomorrow_day).map(|r| format!("{}  {}", r.due().format("%H:%M"), r.text)).collect();
     let (text, spoken) = recap_text(&apps, total, orders, &notes, &tomorrow);
     crate::kit::show_text("kit_recap", &format!("Recap // {today}"), &text, [520.0, 420.0]);
     Ok(say(text, spoken))

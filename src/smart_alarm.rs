@@ -116,7 +116,7 @@ pub fn next_date(wake: NaiveTime, repeat: &str, now: NaiveDateTime) -> NaiveDate
 /// the next time the clock shows it).
 fn first_date(wake: NaiveTime, day: &str, repeat: &str, now: NaiveDateTime) -> NaiveDate {
     // (From the last minute before that day; for today, from now.)
-    let from = crate::pim::parse_day(day, now.date()).filter(|day| *day > now.date()).map_or(now, |day| day.and_time(NaiveTime::MIN) - ChronoDuration::minutes(1));
+    let from = crate::pim::day_meant(day, now).filter(|day| *day > now.date()).map_or(now, |day| day.and_time(NaiveTime::MIN) - ChronoDuration::minutes(1));
     next_date(wake, if repeat == "once" { day } else { repeat }, from)
 }
 
@@ -146,12 +146,18 @@ pub fn shifted_wake(wake: NaiveTime, lessons: &[Lesson]) -> Option<(NaiveTime, S
     }
 }
 
+/// ", in 6 hours and 15 minutes", where that is within a day.
+fn ahead(rings: NaiveDateTime, now: NaiveDateTime) -> String {
+    let minutes = ((rings - now).num_seconds() + 30) / 60;
+    if (1..1440).contains(&minutes) { format!(", in {}", crate::reminders::spoken_duration(minutes * 60)) } else { String::new() }
+}
+
 /// "today", "tomorrow", "on Friday", "on 3 January".
 fn day_word(date: NaiveDate, today: NaiveDate) -> String {
     match (date - today).num_days() {
         0 => "today".into(),
-        1 => "tomorrow".into(),
-        2..=6 => date.format("on %A").to_string(),
+        1 if crate::pim::is_tomorrow(date, crate::pim::clock_on(today)) => "tomorrow".into(),
+        1..=6 => date.format("on %A").to_string(),
         _ => date.format("on %-d %B").to_string(),
     }
 }
@@ -299,6 +305,14 @@ impl AlarmClock {
     }
 
     /// The alarms that ring on `date` (at `at`, if he said a time).
+    /// The day he names for an alarm that is set. (At one at night "tomorrow" is this morning, unless none rings then.)
+    fn day_of(&self, day: &str, now: NaiveDateTime) -> Option<NaiveDate> {
+        let date = crate::pim::day_meant(day, now)?;
+        let next = date + ChronoDuration::days(1);
+        let by_night = now.hour() < 5 && date == now.date() && ["tomorrow", "morgen"].iter().any(|word| day.to_lowercase().contains(word));
+        Some(if by_night && self.on(date, None).is_empty() && !self.on(next, None).is_empty() { next } else { date })
+    }
+
     fn on(&self, date: NaiveDate, at: Option<NaiveTime>) -> Vec<Alarm> {
         let day = date.weekday().num_days_from_monday();
         let mine = |a: &Alarm| at.is_none_or(|at| a.wake == at) && (a.date == date || a.repeat != "once" && a.date < date && crate::reminders::days_mask(&a.repeat).unwrap_or(127) >> day & 1 == 1);
@@ -428,7 +442,7 @@ impl AlarmClock {
                 let at = str_arg(args, &["wake_time", "time"]).and_then(parse_time);
                 let today = Local::now().date_naive();
                 let one = str_arg(args, &["which"]).and_then(|which| self.the_one(which));
-                let day = || str_arg(args, &["day", "date"]).and_then(|day| crate::pim::parse_day(day, today));
+                let day = || str_arg(args, &["day", "date"]).and_then(|day| self.day_of(day, Local::now().naive_local()));
                 if let Some((date, at)) = one.map(|a| (a.date, Some(a.wake))).or_else(|| Some((day()?, at))) {
                     let skipped = self.skip(date, at);
                     let day = day_word(date, today);
@@ -447,8 +461,10 @@ impl AlarmClock {
             "move" | "change" => {
                 let from = str_arg(args, &["from"]).and_then(parse_time);
                 let today = Local::now().date_naive();
-                let on = str_arg(args, &["day", "date"]).and_then(|day| crate::pim::parse_day(day, today));
-                let mut to_day = str_arg(args, &["to_day"]).and_then(|day| crate::pim::parse_day(day, today));
+                // (`once`: "let me sleep ten more minutes" is no new time for every day.)
+                let next = || self.list().into_iter().next().filter(|a| args["once"] == true && a.repeat != "once").map(|a| a.date);
+                let on = str_arg(args, &["day", "date"]).and_then(|day| self.day_of(day, Local::now().naive_local())).or_else(next);
+                let mut to_day = str_arg(args, &["to_day"]).and_then(|day| crate::pim::day_meant(day, Local::now().naive_local()));
                 let to = match (str_arg(args, &["wake_time", "time"]).and_then(parse_time), args["by_minutes"].as_i64()) {
                     (Some(to), _) => to,
                     // (So much later than the next one, or than that day's first.)
@@ -506,7 +522,10 @@ impl AlarmClock {
                 let called = if playlist.is_some_and(crate::telephone::means_a_call) { crate::telephone::alarms_too(tools) } else { "" };
                 let playlist = playlist.filter(|_| called.is_empty());
                 let a = self.add(wake, &str_arg(args, &["day", "date"]).unwrap_or("").to_lowercase(), &repeat, adjust, playlist, label)?;
-                let when = day_word(a.date, Local::now().date_naive());
+                let now = Local::now().naive_local();
+                let when = day_word(a.date, now.date());
+                // (After midnight he hears how long he can sleep: "today" and "tomorrow" are easily mixed up then.)
+                let sleeps = if now.hour() < 5 { ahead(a.date.and_time(wake), now) } else { String::new() };
                 tools.stark.pulse(&["brain", "alarm", "webuntis"], false);
                 Ok(spoken(
                     format!(
@@ -521,7 +540,7 @@ impl AlarmClock {
                     format!(
                         "Alarm set for {} {}, Sir{}{}{}.{called}",
                         wake.format("%H:%M"),
-                        days.map_or_else(|| when.clone(), crate::reminders::repeat_label),
+                        days.map_or_else(|| format!("{when}{sleeps}"), crate::reminders::repeat_label),
                         if label.is_empty() { String::new() } else { format!(": {label}") },
                         playlist.map(|p| format!(", with {p}")).unwrap_or_default(),
                         if adjust { ". If your first lessons are cancelled, I'll let you sleep in" } else { "" }
@@ -541,7 +560,8 @@ impl AlarmClock {
                     })
                     .collect();
                 let first = &all[0];
-                Ok(spoken(lines.join("\n"), format!("Your next alarm is {} at {}, Sir.", first.date.format("%A"), first.shifted.unwrap_or(first.wake).format("%H:%M"))))
+                let rings = first.shifted.unwrap_or(first.wake);
+                Ok(spoken(lines.join("\n"), format!("Your next alarm is {} at {}, Sir{}.", first.date.format("%A"), rings.format("%H:%M"), ahead(first.date.and_time(rings), Local::now().naive_local()))))
             }
         }
     }
@@ -723,6 +743,15 @@ mod tests {
         let first = |wake, day, repeat| first_date(wake, day, repeat, now).day();
         assert_eq!([first(at(7, 0), "", "once"), first(at(9, 0), "", "once")], [23, 22]);
         assert_eq!([first(at(9, 0), "tomorrow", "once"), first(at(7, 0), "saturday", "once"), first(at(7, 0), "samstag", "once")], [23, 24, 24]);
+        // (Said at one at night: this morning's, and tomorrow's where that hour is over.)
+        let night = NaiveDate::from_ymd_opt(2026, 10, 22).unwrap().and_time(at(1, 0));
+        assert_eq!([(at(7, 0), "tomorrow"), (at(0, 30), "tomorrow"), (at(7, 0), "friday"), (at(7, 0), "")].map(|(wake, day)| first_date(wake, day, "once", night).day()), [22, 23, 23, 22]);
+        assert_eq!([ahead(night.date().and_time(at(7, 0)), night), ahead(night + ChronoDuration::days(2), night)], [", in 6 hours".to_string(), String::new()]);
+        let clock = AlarmClock::in_memory();
+        let night = (Local::now().date_naive() + ChronoDuration::days(2)).and_time(at(1, 0));
+        assert_eq!(clock.day_of("tomorrow", night), Some(night.date()));
+        clock.add(at(7, 0), &(night.date() + ChronoDuration::days(1)).to_string(), "once", false, None, "").unwrap();
+        assert_eq!([clock.day_of("tomorrow", night), clock.day_of("today", night)], [Some(night.date() + ChronoDuration::days(1)), Some(night.date())], "none this morning");
         // ("On Thursday at 7", said on a Thursday after seven: in a week. At 9: today.)
         assert_eq!([first(at(7, 0), "thursday", "once"), first(at(9, 0), "thursday", "once"), first(at(7, 0), "2026-10-30", "once")], [29, 22, 30]);
         assert_eq!([first(at(7, 0), "", "every Saturday"), first(at(7, 0), "", "on weekends"), first(at(7, 0), "", "daily")], [24, 24, 23]);
@@ -761,7 +790,8 @@ mod tests {
         assert_eq!(clock.list().iter().map(|a| (a.wake, a.repeat.as_str())).collect::<Vec<_>>(), [(at(23, 59), "daily"), (at(8, 0), "once")]);
         // "Delete my next alarm" is that one alone.
         assert_eq!(["next", "last", "all"].map(|which| clock.the_one(which).map(|a| a.wake)), [Some(at(23, 59)), Some(at(8, 0)), None]);
-        assert_eq!([day_word(day(0), day(0)), day_word(day(1), day(0))], ["today", "tomorrow"]);
+        let october = |day| NaiveDate::from_ymd_opt(2026, 10, day).unwrap();
+        assert_eq!([22, 23, 24].map(|day| day_word(october(day), october(22))), ["today", "tomorrow", "on Saturday"]);
     }
 
     /// "Make it Friday", "cancel it" right after one was set mean that one, whatever else rings at

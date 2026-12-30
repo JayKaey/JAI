@@ -544,14 +544,31 @@ pub fn route_text(text: &str) -> Option<Route> {
     let waking = (WAKING.is_match(&lower) || ANOTHER_NAME.is_match(&lower)) && !sleeps_on && !has(&lower, &[" nicht "]);
     let moves = MOVES.is_match(&lower);
     // ("Push my alarm back by half an hour", "make my alarm ten minutes earlier".)
-    static SHIFTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:move|push|shift|put|bring|make|set|delay) (?:my |the |that )?(?P<day>tomorrow'?s |\w+day'?s? )?alarm (?:clock )?(?P<way>back|forward|up|later|earlier)?(?: ?by)? ?(?P<span>(?:an?|half an|\w+|\d+) (?:hours?|minutes?|mins?))(?: (?P<way2>back|forward|up|later|earlier))?(?: (?P<on>tomorrow|today|(?:on )?\w+day))?(?: please)?[.!?]*$").unwrap());
+    static SHIFTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:move|push|shift|put|bring|make|set|delay) (?:my |the |that )?(?P<day>tomorrow'?s |\w+day'?s? )?alarm (?:clock )?(?P<way>back|forward|up|later|earlier)?(?: ?by)? ?(?P<span>(?:an?|half an|\w+|\d+) (?:hours?|minutes?|mins?))(?: (?P<way2>back|forward|up|later|earlier))?(?: (?:(?P<on>tomorrow|today|(?:on )?\w+day)|(?P<once>next time)))?(?: please)?[.!?]*$").unwrap());
     let shifted = SHIFTS.captures(&lower).and_then(|c| Some((c.name("way").or(c.name("way2"))?.as_str().to_string(), crate::later::span_secs(&c["span"])? / 60, c)));
     if let Some((way, minutes, c)) = shifted {
         let mut args = json!({ "action": "move", "by_minutes": if matches!(way.as_str(), "forward" | "up" | "earlier") { -minutes } else { minutes } });
         if let Some(day) = c.name("day").or(c.name("on")) {
             args["day"] = json!(day.as_str().trim().trim_end_matches("'s").trim_start_matches("on ").replace("tomorrows", "tomorrow"));
+        } else if c.name("once").is_some() {
+            args["once"] = json!(true);
         }
         return verbatim("set_smart_morning_alarm", args);
+    }
+    // ("Let me sleep ten more minutes", with none ringing: the one that comes rings later.)
+    let plain = crate::intents::normalize_phrase(text);
+    if plain.starts_with("let me sleep ") || plain.starts_with("lass mich ") && plain.ends_with(" schlafen") {
+        if let Some(Some(span)) = crate::reminders::more(&plain) {
+            return verbatim("set_smart_morning_alarm", json!({ "action": "move", "by_minutes": (span.as_secs() / 60).max(1), "once": true }));
+        }
+    }
+    // ("Wake me earlier tomorrow": by how much, he asks. The model had set a second alarm for a time of its own.)
+    static HOW_MUCH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:wake me(?: up)?|weck(?:e)? mich)( tomorrow| morgen)? (later|earlier|später|früher)( tomorrow| than usual| than that| auf)?$").unwrap());
+    if let Some(c) = HOW_MUCH.captures(&plain) {
+        let way = if matches!(&c[2], "later" | "später") { "later" } else { "earlier" };
+        // (That day alone: one that rings every day was moved for good.)
+        let orders = if c.get(1).is_some() || c.get(3).is_some_and(|tail| tail.as_str() == " tomorrow") { [format!("set the alarm {{}} {way} tomorrow"), "move tomorrow's alarm to {}".to_string()] } else { [format!("set the alarm {{}} {way} next time"), "move my alarm to {}".to_string()] };
+        return Some(Route { tool: crate::missing::TOOL, args: json!({ "question": format!("How much {way}, Sir?"), "orders": orders, "tool": "set_smart_morning_alarm" }), mode: Mode::Act });
     }
     // ("What time is my alarm?", "do I have an alarm set for tomorrow?", "are there any alarms?")
     static LOOKS: LazyLock<Regex> = LazyLock::new(|| {
@@ -1130,6 +1147,12 @@ mod tests {
         assert_eq!(args("change my saturday alarm to 9").1, json!({"action": "move", "wake_time": "09:00", "day": "saturday"}));
         assert_eq!(args("Push my alarm back by half an hour").1, json!({"action": "move", "by_minutes": 30}));
         assert_eq!(args("make my alarm ten minutes earlier").1, json!({"action": "move", "by_minutes": -10}));
+        assert_eq!(args("Let me sleep ten more minutes").1, json!({"action": "move", "by_minutes": 10, "once": true}));
+        assert_eq!(args("Lass mich noch eine halbe Stunde schlafen").1, json!({"action": "move", "by_minutes": 30, "once": true}));
+        assert_eq!(args("set the alarm 15 minutes later next time").1, json!({"action": "move", "by_minutes": 15, "once": true}));
+        assert_eq!(args("Wake me earlier tomorrow").1["question"], "How much earlier, Sir?");
+        assert_eq!([&args("Wake me earlier tomorrow").1["orders"][0], &args("Weck mich morgen später").1["orders"][1], &args("Wake me earlier").1["orders"][0]], ["set the alarm {} earlier tomorrow", "move tomorrow's alarm to {}", "set the alarm {} earlier next time"]);
+        assert_eq!(args("Weck mich morgen später").1["question"], "How much later, Sir?");
         assert_eq!(args("Move tomorrow's alarm an hour later.").1, json!({"action": "move", "by_minutes": 60, "day": "tomorrow"}));
         assert_eq!(args("set my alarm 15 minutes earlier tomorrow").1, json!({"action": "move", "by_minutes": -15, "day": "tomorrow"}));
         for (said, minutes) in [("set my alarm for 15 minutes from now", 15.0), ("wake me up half an hour from now", 30.0), ("set an alarm in twenty minutes", 20.0)] {

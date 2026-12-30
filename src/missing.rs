@@ -72,8 +72,8 @@ static LACKS: LazyLock<Vec<(Regex, &str, &[&str], &str)>> = LazyLock::new(|| {
         // "Remind me every hour."
         (
             re(concat!(
-                r"^(?P<a>(?:remind\s+me|erinnere?\s+mich)\s+(?:hourly|daily|weekly|monthly|stündlich|täglich|wöchentlich|monatlich|(?:every|each|alle|jede[nrs]?)\s+(?:\S+\s+){0,2}",
-                r"(?:minutes?|hours?|days?|weeks?|months?|years?|morning|evening|night|\w+day|minuten?|stunden?|tage?|wochen?|monate?|jahre?|morgen|abend|\w+(?:tag|woch)))",
+                r"^(?P<a>(?:remind\s+me|erinnere?\s+mich)\s+(?:(?:tomorrow|morgen|heute)\s+)?(?:hourly|daily|weekly|monthly|stündlich|täglich|wöchentlich|monatlich|(?:every|each|alle|jede[nrs]?)\s+(?:\S+\s+){0,2}",
+                r"(?:minutes?|hours?|days?|weeks?|months?|years?|morning|evening|night|tomorrow|\w+day|minuten?|stunden?|tage?|wochen?|monate?|jahre?|morgen|abend|\w+(?:tag|woch)))",
                 r"(?:\s+(?:at|um)\s+\S+(?:\s+(?:am|pm|uhr|o'?clock))?)?)$"
             )),
             OF_WHAT,

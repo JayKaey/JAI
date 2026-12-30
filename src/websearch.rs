@@ -7,7 +7,7 @@
 //! * the deep reader (`read_webpage`): the top relevant result is fetched, stripped of scripts,
 //!   styles, navigation and footers, and up to 4,500 characters of article text are appended.
 
-use crate::pattern::Regex;
+use crate::pattern::{re, Regex};
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, ACCEPT_LANGUAGE};
 use reqwest::Client;
 use scraper::{ElementRef, Html, Selector};
@@ -195,7 +195,9 @@ pub async fn search(query: &str) -> Result<String, String> {
         },
         engines = &mut engines => (wiki_lookup.await.map(|found| found.text), engines),
     };
-    let results = interleave(
+    let of_that = |text: &str| won_in(query).is_none_or(|year| of_year(text, year));
+    let wiki = wiki.filter(|told| of_that(told));
+    let mut results = interleave(
         on_topic(
             &asked,
             ddg.unwrap_or_else(|e| {
@@ -212,6 +214,7 @@ pub async fn search(query: &str) -> Result<String, String> {
         ),
     );
 
+    results.retain(|r| of_that(&format!("{} {}", r.title, r.snippet)));
     let mut out = String::new();
     if let Some(w) = &weather {
         out.push_str(&format!("{w}\n\n"));
@@ -241,11 +244,32 @@ pub async fn search(query: &str) -> Result<String, String> {
     }
 }
 
+/// The year of "who won … in 2020". (Lines on other years don't tell that, and a small model names one of theirs.)
+pub fn won_in(question: &str) -> Option<i32> {
+    static WON: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:who|which \w+) (?:won|(?:was|became) .*\b(?:winner|champions?))\b|^(?:wer|welche[rs]? \w+) .*\b(?:gewonnen|gewann|(?:welt|europa|vize|herbst)?meister|\w*sieger)\b"));
+    YEAR.find(question).filter(|_| WON.is_match(question))?.as_str().parse().ok()
+}
+
+static YEAR: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:19|20)\d\d\b"));
+
+/// Whether a text is about that year: "2020", "2019–20", "2019/20".
+pub fn of_year(text: &str, year: i32) -> bool {
+    text.contains(&year.to_string()) || ['–', '-', '/'].iter().any(|by| text.contains(&format!("{}{by}{:02}", year - 1, year % 100)))
+}
+
+/// Whether it is on that year, and not on many ("the Cadbury Golden Boot from 2017 to 2020, the Castrol Golden Boot
+/// from 2022 to 2024": he named the scorer of another year as that one's, 2026-12-30).
+pub fn on_year(text: &str, year: i32) -> bool {
+    of_year(text, year) && YEAR.find_iter(text).map(|year| year.as_str()).collect::<std::collections::HashSet<_>>().len() <= 4
+}
+
 /// What of one engine's results has to do with the question. Where most of them share no word with
 /// it, the page is a decoy as Bing hands to programs ("who won the second world war" found a
 /// marketplace's boats, 2026-12-24): nothing of it is used.
 fn on_topic(query: &str, results: Vec<SearchResult>) -> Vec<SearchResult> {
     let asked = crate::deep_research_engine::terms(query);
+    // ("Who won the last World Cup" found the South Korean won.)
+    let currency = |text: &str| !query.to_lowercase().contains("korea") && asked.iter().any(|word| word == "won") && ["krw", "korean won", "südkoreanische"].iter().any(|word| text.contains(word));
     if asked.is_empty() {
         return results;
     }
@@ -255,7 +279,7 @@ fn on_topic(query: &str, results: Vec<SearchResult>) -> Vec<SearchResult> {
         .filter(|r| {
             let text = format!("{} {} {}", r.title, r.snippet, r.url).to_lowercase();
             let words = crate::deep_research_engine::terms(&text);
-            asked.iter().any(|w| if w.chars().count() < 4 { words.contains(w) } else { text.contains(w.as_str()) })
+            !currency(&text) && asked.iter().any(|w| if w.chars().count() < 4 { words.contains(w) } else { text.contains(w.as_str()) })
         })
         .collect();
     if kept.len() * 2 < all {
@@ -930,8 +954,14 @@ mod tests {
         let page = |titles: &[&str]| titles.iter().map(|t| SearchResult { title: t.to_string(), url: "https://example.org/x".into(), snippet: String::new() }).collect::<Vec<_>>();
         assert!(on_topic("who won the second world war", page(&["Boats for sale", "A frog's song", "World of Warcraft quests"])).is_empty());
         assert_eq!(on_topic("who won the second world war", page(&["World War II", "Who won WW2", "Boats for sale"])).len(), 2);
+        assert_eq!(on_topic("who won the last world cup", page(&["World Cup winners", "Südkoreanischer Won"])).len(), 1);
         assert_eq!(on_topic("wer hat gestern in der Bundesliga gewonnen", page(&["Bundesligaspiele von gestern"])).len(), 1);
         assert_eq!(on_topic("what is it", page(&["Anything"])).len(), 1);
+        assert_eq!([won_in("Who won the golden boot in 2020"), won_in("Wer wurde 2014 Weltmeister"), won_in("Who won the lottery"), won_in("Who lived there in 2020"), won_in("Wer war 2005 Bürgermeister von Musterstadt")], [Some(2020), Some(2014), None, None, None]);
+        assert_eq!(on_topic("who won best picture in 2020", page(&["A South Korean film won Best Picture", "South Korean won to euro"])).len(), 1);
+        assert!(of_year("the 2019–20 season", 2020) && of_year("in 2020/21", 2020) && !of_year("26 goals in the 2012–13 season", 2020));
+        assert!(on_year("Super Bowl LIV was played on February 2, 2020, for the 2019 season, their first since 1970.", 2020));
+        assert!(!on_year("The Carling Golden Boot from 1994 to 2001, the Barclaycard from 2002 to 2004, the Cadbury from 2017 to 2020", 2020));
 
         let result = "Wikipedia: Frankfurt Airport is …\n\nWeb results:\n1. Frankfurt Airport — Germany's largest (and busiest) airport. (https://www.frankfurt-airport.com/en.html)\n2. Two — x (https://example.org/two)\n\nPage extract from https://example.org/two:\ntext";
         assert_eq!(sources_of(result), [("Wikipedia".to_string(), String::new()), ("Frankfurt Airport".into(), "https://www.frankfurt-airport.com/en.html".into()), ("Two".into(), "https://example.org/two".into())]);

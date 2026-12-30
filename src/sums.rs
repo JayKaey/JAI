@@ -67,7 +67,7 @@ fn new_year_round(said: &str, now: DateTime<FixedOffset>) -> Option<String> {
     let midnight = NaiveDate::from_ymd_opt(year, 1, 1)?.and_time(NaiveTime::MIN).and_utc();
     let by_our_clock = |ahead: i64| {
         let at = (midnight - Duration::minutes(ahead)).with_timezone(now.offset());
-        format!("{} at {}", on(at.date_naive(), now.date_naive()), at.format("%-H:%M"))
+        format!("{} at {}", on_by(at.date_naive(), now.naive_local()), at.format("%-H:%M"))
     };
     let there = CLOCKS.partition_point(|(ahead, _)| midnight - Duration::minutes(*ahead) <= now);
     let (first, name) = CLOCKS[0];
@@ -716,9 +716,15 @@ fn leap(year: i32) -> bool {
 
 /// "On Sunday, the 28th of March 2027".
 fn on(date: NaiveDate, today: NaiveDate) -> String {
+    on_by(date, crate::pim::clock_on(today))
+}
+
+fn on_by(date: NaiveDate, now: chrono::NaiveDateTime) -> String {
+    let today = now.date();
     match (date - today).num_days() {
         0 => "today".to_string(),
-        1 => "tomorrow".to_string(),
+        // (By night tomorrow is the day that comes: "No, Sir. The next one is New Year's Day, tomorrow".)
+        1 if crate::pim::is_tomorrow(date, now) => "tomorrow".to_string(),
         -1 => "yesterday".to_string(),
         _ => format!("on {}, {}", date.format("%A"), spoken_date(date, today)),
     }
@@ -739,7 +745,7 @@ fn day_off(said: &str, today: NaiveDate) -> Option<String> {
         return Some(format!("The next public holiday in all of Germany is {name}, {}, Sir.", on(date, today)));
     }
     let c = ONE.captures(said)?;
-    let day = if matches!(&c[1], "today" | "heute") { today } else { today.succ_opt()? };
+    let day = crate::pim::parse_day(&c[1], today)?;
     if let Some((name, _)) = on_day(&EVERYWHERE, day) {
         return Some(format!("Yes, Sir. It is {name}."));
     }
@@ -926,8 +932,9 @@ fn when(said: &str, today: NaiveDate) -> Option<String> {
     let mut letters = name.chars();
     let name: String = letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default();
     // ("On what weekday is Christmas?", asked the day after.)
-    let weekday = if (date - today).num_days().abs() < 2 && ["day", "tag"].iter().any(|day| said.split(' ').any(|word| word.ends_with(day))) { format!(", a {}", date.format("%A")) } else { String::new() };
-    Some(format!("{name} {} {}{weekday}, Sir.", if date < today { "was" } else { "is" }, on(date, today)))
+    let when = on(date, today);
+    let weekday = if !when.starts_with("on ") && ["day", "tag"].iter().any(|day| said.split(' ').any(|word| word.ends_with(day))) { format!(", a {}", date.format("%A")) } else { String::new() };
+    Some(format!("{name} {} {when}{weekday}, Sir.", if date < today { "was" } else { "is" }))
 }
 
 #[cfg(test)]
@@ -1142,6 +1149,8 @@ mod tests {
             assert_eq!(on(day(2026, 12, 27), said), "The next public holiday in all of Germany is New Year's Day, on Friday, the 1st of January 2027, Sir.", "{said}");
         }
         assert_eq!(on(day(2026, 12, 25), "Is tomorrow a public holiday?"), "Yes, Sir. It is Boxing Day.");
+        let (today, now) = (chrono::Local::now().date_naive(), chrono::Local::now().naive_local());
+        assert_eq!(super::on(today.succ_opt().unwrap(), today) == "tomorrow", crate::pim::is_tomorrow(today.succ_opt().unwrap(), now));
         assert_eq!(on(day(2027, 1, 5), "Ist morgen ein Feiertag?"), "In some states, Sir. It is Epiphany.");
         assert_eq!(on(day(2027, 2, 3), "is today a holiday"), "No, Sir. The next one in all of Germany is Good Friday, on Friday, the 26th of March.");
         // (His own time off is no public one.)

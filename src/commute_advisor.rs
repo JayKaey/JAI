@@ -271,7 +271,7 @@ pub async fn wear(tools: &ToolContext, args: &Value) -> Result<String, String> {
     let now = Local::now().naive_local();
     let tomorrow = args["tomorrow"] == true;
     let (from, to) = if tomorrow {
-        let day = now.date() + ChronoDuration::days(1);
+        let day = crate::pim::day_meant("tomorrow", now).unwrap_or(now.date());
         (day.and_hms_opt(7, 0, 0).unwrap_or(now), day.and_hms_opt(16, 0, 0).unwrap_or(now))
     } else {
         (now, now + ChronoDuration::hours(8))

@@ -18,8 +18,8 @@ const STILL: Duration = Duration::from_secs(120);
 /// What an order set.
 #[derive(Debug, Clone, PartialEq)]
 enum Set {
-    /// An entry of the calendar, by its own id, and its name.
-    Entry(String, String),
+    /// An entry of the calendar, by its own id, its name, and when it is ("on Friday at 17:00").
+    Entry(String, String, String),
     /// An alarm, by when it rings next, and whether it does again after that.
     Alarm(NaiveDateTime, bool),
     /// A reminder, by its number.
@@ -48,7 +48,8 @@ fn keep(set: Set, unit: Option<i64>) {
 
 /// The appointment an order was about. `asked`: he was only told of it.
 pub fn entry(e: &crate::calendar_client::CalEvent, asked: bool) {
-    let entry = Set::Entry(e.uid.clone(), e.title.clone());
+    let day = crate::pim::on_day(e.start.date(), Local::now().date_naive());
+    let entry = Set::Entry(e.uid.clone(), e.title.clone(), if e.all_day { day } else { format!("{day} at {}", e.start.format("%H:%M")) });
     keep(if asked { Set::Asked(Box::new(entry)) } else { entry }, None);
 }
 
@@ -129,14 +130,55 @@ pub fn goes_on(text: &str, widgets: &[DynamicWidgetSpec], reminders: &[Reminder]
     let last = LAST.lock().unwrap_or_else(|e| e.into_inner()).take().filter(|(.., at)| at.elapsed() < STILL);
     BEFORE.lock().unwrap_or_else(|e| e.into_inner()).0.clone_from(&last);
     let (set, unit, _) = last?;
+    let told = when_of(&set, text, reminders);
+    if told.is_some() {
+        keep(set, unit);
+        return told;
+    }
     amended(&set, unit, text, widgets, reminders)
+}
+
+/// "When's that due?", "wann war das nochmal?" about what he has just set: told, and it stays what he talks about.
+fn when_of(set: &Set, text: &str, reminders: &[Reminder]) -> Option<Intent> {
+    if !asks_when(text) {
+        return None;
+    }
+    let due = match set {
+        Set::Asked(set) => return when_of(set, text, reminders),
+        Set::Entry(_, title, when) => return Some(Intent::Answer(format!("{title}, {when}, Sir."))),
+        Set::Timer(id) => return Some(Intent::Tool { name: "timer_left", args: if id.is_empty() { json!({}) } else { json!({ "name": id }) } }),
+        Set::Order => match crate::later::last_set() {
+            Some((.., due)) => due,
+            None => return Some(Intent::Tool { name: crate::later::TOOL, args: json!({ "action": "list" }) }),
+        },
+        Set::Alarm(at, _) => chrono::TimeZone::from_local_datetime(&Local, at).earliest()?,
+        Set::Reminder(id) => reminders.iter().find(|r| r.id == *id)?.due(),
+    };
+    let now = Local::now();
+    let minutes = ((due - now).num_seconds() + 30) / 60;
+    // (An alarm that rang: the next one.)
+    if minutes < 1 && matches!(set, Set::Alarm(..)) {
+        return Some(Intent::Tool { name: "set_smart_morning_alarm", args: json!({ "action": "list" }) });
+    }
+    let ahead = if minutes < 1440 { format!(", in {}", crate::reminders::spoken_duration(minutes.max(1) * 60)) } else { String::new() };
+    Some(Intent::Answer(format!("{}, Sir{ahead}.", crate::pim::capitalise(&crate::reminders::spoken_when(due, now)))))
+}
+
+fn asks_when(text: &str) -> bool {
+    static WHEN: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"(?i)^(?:(?:and|so|wait|ok|okay|und)[,\s]+)*(?:when(?:['’]?s|\s+is|\s+was|\s+will)\s+(?:that|it|this)(?:\s+be)?(?:\s+(?:due|again|for|set\s+for|going\s+off|planned(?:\s+for)?))*|",
+            r"(?:for\s+)?(?:what\s+time|when)\s+(?:is|was|did\s+(?:i|you)\s+set)\s+(?:that|it|this)\s+(?:due|for|at|set\s+(?:for|to)|again)|wann\s+(?:ist|war|kommt|klingelt)\s+(?:das|der|die|er|sie|es)(?:\s+(?:fällig|noch\s?mal|gleich|dran))*)[.?!\s]*$"
+        ))
+    });
+    WHEN.is_match(text.trim())
 }
 
 /// What a sentence would change right after an alarm, an appointment or an order put off (the route probe).
 #[cfg(test)]
 pub(crate) fn claims(text: &str) -> Vec<String> {
     let late = Local::now().date_naive().and_hms_opt(23, 50, 0).expect("a time");
-    let all = [Set::Alarm(late, false), Set::Entry("1".into(), "Dentist".into()), Set::Order];
+    let all = [Set::Alarm(late, false), Set::Entry("1".into(), "Dentist".into(), String::new()), Set::Order];
     all.iter().filter_map(|set| Some(format!("{} {:?}", format!("{set:?}").split('(').next()?, amended(set, Some(60), text, &[], &[])?))).collect()
 }
 
@@ -160,7 +202,7 @@ fn amended(set: &Set, unit: Option<i64>, text: &str, widgets: &[DynamicWidgetSpe
     };
     let its = named.filter(|c| kind > 0 && c.get(kind).is_some()).map(|c| said.replacen(&c[0], "it", 1));
     let said = its.as_deref().unwrap_or(said);
-    if let (Set::Entry(_, title), Some(c)) = (set, BEFORE.captures(said)) {
+    if let (Set::Entry(_, title, _), Some(c)) = (set, BEFORE.captures(said)) {
         return crate::intents::parse(&format!("{} the {title}", &c["remind"]));
     }
     // ("No, every two hours", "make it every half an hour".)
@@ -282,7 +324,7 @@ fn change(said: &str) -> Option<Change> {
         ), verb = VERB, it = IT))
     });
     static TO: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)^{VERB}\s+{IT}(?:\s+(?:back|forward|up))?\s+(?:(?:to|at|for|on|until|till|auf|um|zu|am|in)\s+)?(.+)$")));
-    static AT: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:at|um|on|am|for|für|to|auf)\s+(.+)$"));
+    static AT: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:at|um|on|am|for|für|to|auf|in)\s+(.+)$"));
 
     let (said, rights, _) = righted(said);
     if OFF.is_match(&said) {
@@ -454,6 +496,7 @@ mod tests {
 
     #[test]
     fn right_after_a_reminder_it_is_that_reminder() {
+        assert!(asks_when("When's that due?") && !asks_when("What time is it?"));
         let nine = (Local::now().date_naive() + Span::days(1)).and_hms_opt(9, 0, 0).unwrap();
         let reminders = [Reminder { id: 7, text: "water the plants".into(), due_ms: Local.from_local_datetime(&nine).earliest().unwrap().timestamp_millis(), repeat: 0 }];
         for (said, hour, days) in [("At ten", 10, 0), ("make it noon", 12, 0), ("No, at five", 17, 0), ("make it eight in the evening", 20, 0), ("a day later", 9, 1), ("two hours later", 11, 0), ("um zehn", 10, 0)] {
@@ -464,6 +507,19 @@ mod tests {
         // (Set for "in ten minutes": twenty are minutes from now.)
         let (_, args) = of(&Set::Reminder(7), Some(60), "make it twenty", &[], &reminders).unwrap();
         assert!((args["due_ms"].as_i64().unwrap() - (Local::now() + Span::minutes(20)).timestamp_millis()).abs() < 5_000);
+        // ("Not now, in two hours", and when it comes.)
+        for said in ["Not now, in two hours", "no, in two hours", "In two hours", "Nicht jetzt, in zwei Stunden"] {
+            let (name, args) = of(&Set::Reminder(7), None, said, &[], &reminders).unwrap_or_else(|| panic!("{said}"));
+            assert!(name == "reminders" && (args["due_ms"].as_i64().unwrap() - (Local::now() + Span::hours(2)).timestamp_millis()).abs() < 5_000, "{said}: {args}");
+        }
+        let when = crate::pim::capitalise(&crate::reminders::spoken_when(Local.from_local_datetime(&nine).earliest().unwrap(), Local::now()));
+        for said in ["When's that due?", "When is that?", "and when was that again", "What time is that for?", "Wann war das nochmal?", "Wann ist das?"] {
+            let told = when_of(&Set::Asked(Box::new(Set::Reminder(7))), said, &reminders);
+            assert!(matches!(&told, Some(Intent::Answer(line)) if line.starts_with(&format!("{when}, Sir"))), "{said}: {told:?}");
+        }
+        for said in ["What time is it?", "When is it going to rain?", "When is that film on?", "Wann ist das Spiel?", "When is it dark?"] {
+            assert_eq!(when_of(&Set::Reminder(7), said, &reminders), None, "{said}");
+        }
         let (_, args) = of(&Set::Reminder(7), Some(60), "No, at five", &[], &reminders).unwrap();
         assert_eq!(args["due_ms"], json!(Local.from_local_datetime(&nine.date().and_hms_opt(17, 0, 0).unwrap()).earliest().unwrap().timestamp_millis()), "five o'clock");
         assert_eq!(of(&Set::Reminder(7), Some(60), "Sorry, one second", &[], &reminders), None);
@@ -510,7 +566,7 @@ mod tests {
 
     #[test]
     fn right_after_an_appointment_it_is_that_one() {
-        let dentist = Set::Entry("uid-1".into(), "Dentist appointment".into());
+        let dentist = Set::Entry("uid-1".into(), "Dentist appointment".into(), "on Friday at 17:00".into());
         let asked = Set::Asked(Box::new(dentist.clone()));
         assert_eq!((of(&asked, None, "Never mind", &[], &[]), of(&asked, None, "cancel it", &[], &[]).is_some()), (None, true));
         for (said, key, want) in [
@@ -555,6 +611,15 @@ mod tests {
 
     #[test]
     fn what_an_order_set_is_kept_until_he_says_something_else() {
+        // (When that is: of the very one, not of the next.)
+        keep(Set::Entry("1".into(), "Meeting".into(), "on Friday at 17:00".into()), None);
+        assert_eq!(goes_on("When is that?", &[], &[]), Some(Intent::Answer("Meeting, on Friday at 17:00, Sir.".into())));
+        let later = (Local::now() + Span::days(3)).naive_local();
+        keep(Set::Alarm(later, false), None);
+        let Some(Intent::Answer(told)) = goes_on("When is that?", &[], &[]) else { panic!("no answer") };
+        assert!(told.contains(&later.format("%H:%M").to_string()) && !told.contains(", in "), "{told}");
+        assert!(matches!(goes_on("When is that?", &[], &[]), Some(Intent::Answer(_))), "it stays what he talks about");
+        assert_eq!(goes_on("What time is it?", &[], &[]), None);
         let set = |tool: &str, args: Value, output: &str, said: &str| {
             *LAST.lock().unwrap() = None;
             note(tool, &args, output, said);

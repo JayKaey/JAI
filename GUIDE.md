@@ -123,7 +123,7 @@ questions: from memory alone he told 126 rightly, this way 137.
 What can be read out he reads out himself, in a fifth of a second and without the model, which garbles
 figures now and then: when somebody was born or died, where, and how old they are; when a war began and
 ended; how high, long or deep a thing is; how many people live in a place; who won a World Cup, a
-championship or a song contest in the year you name. A figure is told only as the thing's own: never
+championship or a song contest in the year you name, or the last one. A figure is told only as the thing's own: never
 its north face's, its navigable stretch's, that of the region around a city or one of long ago. Checked
 on 2026-12-25 on 750 heights, lengths, numbers of people and winners; what is not clear he leaves to
 the model, together with the lines.
@@ -351,7 +351,7 @@ In games the covered board also steps back while J.A.I. speaks. A visible deskto
 second monitor keeps its normal speaking animation. "What game am I playing?" and
 "How long has this game been running?" give the name and the time since J.A.I. detected
 it, even if he started after the game. "How long have I played today?" and "How long
-have I played this week?" still give totals across games. "How long did I play Minecraft
+have I played this week?" still give totals across games. "Open that game I played yesterday" and "start my last game" start it again. "How long did I play Minecraft
 this week?", "how long have I played GTA?" and "when did I last play GTA?" ask for one of them.
 Both answer for days that are over as well ("yesterday", "on Monday", "last month"), and so does the
 screen time: "how long was I on the PC yesterday?", "which program did I use most this week?", "how
@@ -3629,9 +3629,9 @@ take the language model a few seconds.
   tickets for next week". Timers take any length and a
   name: "an hour and a half", "one minute thirty", "ten minutes for the pasta". "Add two minutes to
   the timer" makes one longer, also when it has rung. What rang in the last ten minutes comes back
-  with "snooze", "five more minutes" or "remind me again in an hour": without a time a timer gets
-  five minutes, a reminder ten, and "later" is half an hour.
-  Without a day it rings the next time the clock shows that time. With a playlist the music fades
+  with "snooze", "five more minutes", "not now, in two hours" or "remind me again in an hour": without a time a timer gets
+  five minutes, a reminder ten, and "later" is half an hour. Right after one is set, "when's that due?" tells its time.
+  Without a day it rings the next time the clock shows that time; said between midnight and five, "tomorrow" is the day that comes. With a playlist the music fades
   in and the morning briefing follows. "Snooze" brings it back in nine minutes with its music and
   what it was for. "Turn off the alarm" ends the one that rings; said at any other time it cancels
   them all.
@@ -3678,7 +3678,7 @@ take the language model a few seconds.
 - **Homework by word.** "I have maths homework for Monday, page 45", "add physics homework by
   Friday", "wir haben in Mathe Seite 45 auf" keep it on this PC, beside what WebUntis and
   itslearning announce: "what homework is left?" ("what's due tomorrow?") and the week ahead show both, "maths homework done"
-  ticks it off. Without a day it is due by the subject's next lesson. "Undo that" takes it back.
+  ticks it off, and at "I finished my homework" he offers to tick off all of it. Without a day it is due by the subject's next lesson. "Undo that" takes it back.
 - **What today holds.** "What do I have to do today?" tells what still stands there: your calendar,
   school, reminders and the open items of your to-do list. With nothing there he offers to plan the day.
 - **Plan my day.** Today's events, WebUntis lessons, due reminders and flashcards, with the free

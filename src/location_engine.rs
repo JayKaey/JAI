@@ -650,6 +650,8 @@ fn sun_said(now: NaiveDateTime, rise: bool, tomorrow: bool, sun: impl Fn(NaiveDa
     let (verb, past) = if rise { ("rises", "rose") } else { ("sets", "set") };
     let at = |day: NaiveDate| sun(day).map(|(r, s)| if rise { r } else { s });
     let clock = crate::briefing::spoken_clock;
+    // (By night tomorrow is the day that comes.)
+    let tomorrow = tomorrow && now.hour() >= 5;
     match (at(now.date()), at(now.date() + ChronoDuration::days(1))) {
         (Some(t), _) if !tomorrow && now.time() < t => {
             format!("The sun {verb} at {}, Sir: in {}.", clock(t), crate::reminders::spoken_duration((t - now.time()).num_seconds()))
@@ -689,6 +691,7 @@ pub fn dusk_line(now: NaiveDateTime, light: bool, tomorrow: Option<bool>) -> Str
 fn dusk_said(now: NaiveDateTime, light: bool, tomorrow: Option<bool>, sun: impl Fn(NaiveDate, f64) -> Option<(chrono::NaiveTime, chrono::NaiveTime)>) -> String {
     const DUSK: f64 = 96.;
     let (day, next, time) = (now.date(), now.date() + ChronoDuration::days(1), now.time());
+    let tomorrow = tomorrow.map(|tomorrow| tomorrow && now.hour() >= 5);
     let clock = crate::briefing::spoken_clock;
     let of = |light: bool| move |(rise, set): (chrono::NaiveTime, chrono::NaiveTime)| if light { rise } else { set };
     let gets = |light: bool| {
@@ -999,7 +1002,7 @@ fn day_asked(lower: &str) -> Option<String> {
     let today = Local::now().date_naive();
     match crate::weather_history::parse_when(lower, today) {
         Some(crate::weather_history::When::Day(d)) if d == today => Some("today".into()),
-        Some(crate::weather_history::When::Day(d)) if d > today => Some(if d == today + ChronoDuration::days(1) { "tomorrow".into() } else { d.to_string() }),
+        Some(crate::weather_history::When::Day(d)) if d > today => Some(if crate::pim::is_tomorrow(d, Local::now().naive_local()) { "tomorrow".into() } else { d.to_string() }),
         _ => ["tonight", "later", "heute", "today"].iter().any(|w| lower.contains(w)).then(|| "today".to_string()),
     }
 }
@@ -1065,7 +1068,7 @@ fn at_an_hour(text: &str) -> Option<Value> {
     if args["day"].is_null() {
         args["day"] = json!(match (due.date_naive() - now.date_naive()).num_days() {
             days if today || days == 0 => "today".to_string(),
-            1 => "tomorrow".into(),
+            1 if crate::pim::is_tomorrow(due.date_naive(), now.naive_local()) => "tomorrow".into(),
             _ => due.date_naive().to_string(),
         });
     }
@@ -1202,7 +1205,7 @@ fn over_days(ask: &str, week: &str, place: Option<&str>, now: NaiveDateTime, day
             let (lo, hi) = hours.iter().fold((f64::MAX, f64::MIN), |(lo, hi), h| (lo.min(h.temperature), hi.max(h.temperature)));
             let name = match (*day - now.date()).num_days() {
                 0 => "today".to_string(),
-                1 => "tomorrow".into(),
+                1 if crate::pim::is_tomorrow(*day, now) => "tomorrow".into(),
                 _ => day.format("%A").to_string(),
             };
             // (The sky by day.)
@@ -1286,7 +1289,7 @@ fn answer((ask, tense): (&str, Option<&str>), now: NaiveDateTime, day: NaiveDate
         window = left().take(6).collect();
     }
     let which = day.format("%A").to_string();
-    let when = match (day == today, day == today + ChronoDuration::days(1), part) {
+    let when = match (day == today, crate::pim::is_tomorrow(day, now), part) {
         (true, ..) if hour.is_some() => format!("at {}:00", hour?),
         (_, true, _) if hour.is_some() => format!("tomorrow at {}:00", hour?),
         _ if hour.is_some() => format!("on {which} at {}:00", hour?),
@@ -1870,6 +1873,9 @@ mod tests {
         let plain = |said: &str| plain_question(said).map(|a| ["ask", "day", "part"].map(|key| a[key].as_str().unwrap_or("").to_string()));
         // ("Will it snow on New Year's Eve?" and "… for New Year's?", within reach of the forecast.)
         let (today, eve) = (Local::now().date_naive(), crate::sums::feast("new years eve", Local::now().year()).unwrap().1);
+        // (By night tomorrow is the day that comes.)
+        let tomorrow = if crate::pim::is_tomorrow(today + ChronoDuration::days(1), Local::now().naive_local()) { "tomorrow" } else { "today" };
+        let named = |asked: [&str; 3]| Some(asked.map(|word| if word == "tomorrow" { tomorrow } else { word }.to_string()));
         if (0..=14).contains(&(eve - today).num_days()) {
             for said in ["Will it snow on New Year's Eve?", "Will there be snow for New Year's Eve?", "Will it be cold on Silvester?"] {
                 assert_eq!(plain(said).map(|told| told[1].clone()), Some(eve.to_string()), "{said}: {:?}", plain_question(said));
@@ -1923,7 +1929,7 @@ mod tests {
             ("What's today's weather?", ["weather", "today", ""]),
             ("What's the forecast for the next three days?", ["weather", "week", ""]),
         ] {
-            assert_eq!(plain(said), Some(asked.map(str::to_string)), "{said}");
+            assert_eq!(plain(said), named(asked), "{said}");
         }
         let tuesday = plain_question("Will it rain on Tuesday next week?").and_then(|args| args["day"].as_str()?.parse::<NaiveDate>().ok()).expect("a day");
         let today = Local::now().date_naive();
@@ -1955,7 +1961,7 @@ mod tests {
             ("What's the weather in the Netherlands?", ["weather", "Netherlands", ""]),
             ("What's today's weather for Berlin?", ["weather", "Berlin", "today"]),
         ] {
-            assert_eq!(there(said), Some(asked.map(str::to_string)), "{said}");
+            assert_eq!(there(said), named(asked), "{said}");
         }
         for (today, left) in [((2026, 12, 24), 2), ((2026, 12, 26), 2), ((2026, 12, 27), 1), ((2026, 12, 28), 2)] {
             let days = weekend(NaiveDate::from_ymd_opt(today.0, today.1, today.2).unwrap());
@@ -1965,15 +1971,15 @@ mod tests {
             "Wie wird das Wetter in Berlin übermorgen?", "Weather in Berlin yesterday", "What's the weather at work?", "Wie warm ist es in der Küche?", "What was the weather yesterday?", "It rained all day yesterday."] {
             assert_eq!(plain(other), None, "{other}");
         }
-        assert_eq!(upfront("When do I need to leave for school tomorrow?").unwrap().1["day"], "tomorrow");
+        assert_eq!(upfront("When do I need to leave for school tomorrow?").unwrap().1["day"], tomorrow);
         assert_eq!(upfront("Will it rain later?").map(|t| t.0), Some("get_precise_location_weather"));
         // The day he names, not "tomorrow" out of "the day after tomorrow".
         let today = Local::now().date_naive();
         let on = |said: &str| upfront(said).unwrap().1["day"].as_str().map(str::to_string);
-        let in_two = Some((today + ChronoDuration::days(2)).to_string());
+        let in_two = Some(crate::pim::parse_day("day after tomorrow", today).unwrap().to_string());
         assert_eq!(on("Will it rain the day after tomorrow?"), in_two);
         assert_eq!(on("Wie wird das Wetter übermorgen?"), in_two);
-        assert_eq!(on("Will it rain tomorrow? I want to go out."), Some("tomorrow".into()));
+        assert_eq!(on("Will it rain tomorrow? I want to go out."), Some(tomorrow.into()));
         assert_eq!(on("Wie wird das Wetter heute Morgen?"), Some("today".into()));
         assert_eq!(on("What's the weather like?"), None);
         let saturday = on("Will it rain on Saturday?").unwrap();

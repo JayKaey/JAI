@@ -1323,7 +1323,7 @@ mod tests {
     #[test]
     fn calendar_mail_messages_and_phone() {
         assert_eq!(tool("what's in my calendar on Friday?"), Some("get_calendar_schedule"));
-        let tomorrow = (Local::now().date_naive() + chrono::Duration::days(1)).format("%Y-%m-%d").to_string();
+        let tomorrow = crate::pim::parse_day("tomorrow", Local::now().date_naive()).unwrap().to_string();
         let add = route_text("add dentist to my calendar tomorrow at 3 pm").unwrap();
         assert_eq!((add.tool, add.args["title"].as_str(), add.args["start_time"].as_str()), ("create_calendar_event", Some("Dentist"), Some(format!("{tomorrow} 15:00").as_str())));
         let add = route_text("Schedule a meeting with Max next Friday at 10 AM").unwrap();
@@ -1430,7 +1430,7 @@ mod tests {
     #[test]
     fn calendar_creation_reads_every_phrasing() {
         let today = Local::now().date_naive();
-        let day = |d: i64| (today + chrono::Duration::days(d)).format("%Y-%m-%d").to_string();
+        let day = |d: i64| match d { 1 => crate::pim::parse_day("tomorrow", today).unwrap(), 2 => crate::pim::parse_day("day after tomorrow", today).unwrap(), _ => today + chrono::Duration::days(d) }.to_string();
         let add = |text: &str| route_text(text).unwrap_or_else(|| panic!("no route for '{text}'")).args;
         let a = add("Add Dentist to my calendar on Friday at 4 PM");
         assert_eq!(a["title"], "Dentist");
@@ -1467,7 +1467,7 @@ mod tests {
         assert_eq!((a["title"].as_str(), a["start_time"].as_str()), (Some("Zahnarzt"), Some(format!("{} 16:00", day(1)).as_str())));
         let a = add("Trag Mathe Klausur übermorgen in meinen Kalender ein");
         assert_eq!((a["title"].as_str(), a["all_day"].as_bool()), (Some("Mathe Klausur"), Some(true)));
-        assert!(a["start_time"].as_str().unwrap().starts_with(&day(2)));
+        assert!(a["start_time"].as_str().unwrap().starts_with(&crate::pim::parse_day("day after tomorrow", today).unwrap().to_string()));
         let a = add("Füge Elternabend am Freitag um 19 Uhr zu meinem Kalender hinzu");
         assert_eq!(a["title"], "Elternabend");
         assert!(a["start_time"].as_str().unwrap().ends_with("19:00"));
@@ -1516,7 +1516,7 @@ mod tests {
 
     #[test]
     fn typos_missing_noun_and_european_time() {
-        let tomorrow = (Local::now().date_naive() + chrono::Duration::days(1)).format("%Y-%m-%d").to_string();
+        let tomorrow = crate::pim::parse_day("tomorrow", Local::now().date_naive()).unwrap().to_string();
         // The screenshot: no "event", "calender", "tommorw" and "15h".
         let a = route_text("add a new in my calender called test for 15h tommorw").unwrap();
         assert_eq!(a.tool, "create_calendar_event");

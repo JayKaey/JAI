@@ -91,7 +91,7 @@ pub fn next_line(title: &str, start: NaiveDateTime, place: &str, now: NaiveDateT
         format!("in {minutes} min")
     } else if start.date() == now.date() {
         format!("at {}", start.format("%H:%M"))
-    } else if start.date() == now.date() + chrono::Duration::days(1) {
+    } else if crate::pim::is_tomorrow(start.date(), now) {
         format!("tomorrow at {}", start.format("%H:%M"))
     } else {
         format!("{} at {}", start.format("%A"), start.format("%H:%M"))

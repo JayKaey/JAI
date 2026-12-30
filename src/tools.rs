@@ -1475,7 +1475,7 @@ impl ToolContext {
     fn timer_left(&self, name: &str) -> String {
         let now = crate::widgets::now_ms();
         let widgets = self.widgets.widgets();
-        let named = |w: &&crate::widgets::DynamicWidgetSpec| w.title.to_lowercase().contains(name);
+        let named = |w: &&crate::widgets::DynamicWidgetSpec| w.id == name || w.title.to_lowercase().contains(name);
         let clocks_of = |all: bool| -> Vec<(i64, Option<i64>)> { widgets.iter().filter(|w| all || named(w)).filter_map(|w| crate::widgets::timer_state(&w.kind, now)).collect() };
         let clocks = Some(clocks_of(false)).filter(|c| !c.is_empty()).unwrap_or_else(|| clocks_of(true));
         let running: Vec<String> = widgets

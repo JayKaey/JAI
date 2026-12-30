@@ -562,8 +562,23 @@ fn tidy(args: Value) -> Value {
 /// which value was meant, and the call is not carried out; nor is one Sir took back for this
 /// very sentence. `defs`: every tool's schema (a tool without one, the fast path's own, is
 /// taken as written).
+#[cfg(test)]
 pub fn fitted(text: &str, call: (String, Value), defs: &[Value]) -> Option<(String, Value)> {
-    fit(text, call, defs).filter(|(tool, args)| {
+    fitted_after("", text, call, defs)
+}
+
+/// The same for a sentence that goes on with the one `before` ("and what about tomorrow?"): its names are his too.
+pub fn fitted_after(before: &str, text: &str, call: (String, Value), defs: &[Value]) -> Option<(String, Value)> {
+    let (tool, mut args) = fit(text, call, defs)?;
+    let foreign = copied(&format!("{before} {text}"), &tool, &args, defs);
+    if !foreign.is_empty() {
+        tracing::info!("[EXAMPLES] {tool} {args}: {} stands in an example, not in his sentence", foreign.join(", "));
+        if !crate::tools::only_looks(&tool, &args) {
+            return None;
+        }
+        args.as_object_mut()?.retain(|slot, _| !foreign.contains(slot));
+    }
+    Some((tool, args)).filter(|(tool, args)| {
         // A model guess must never become a search query or an unverified shortcut.
         // Situations have their own bounded, scene-aware interpretation.
         if matches!(tool.as_str(), crate::situations::TOOL | crate::youtube::TOOL) || unsupported_guess(text, tool, args) {
@@ -578,6 +593,24 @@ pub fn fitted(text: &str, call: (String, Value), defs: &[Value]) -> Option<(Stri
         }
         !taken_back
     })
+}
+
+/// The arguments that hold a name out of an example ("Not now, in two hours" set a limit for Fortnite,
+/// 2026-12-29): it stands with a capital in an order he knows, and nothing Sir said sounds like it.
+fn copied(text: &str, tool: &str, args: &Value, defs: &[Value]) -> Vec<String> {
+    let slots = defs.iter().find(|d| d["function"]["name"] == tool).map(|d| &d["function"]["parameters"]["properties"]);
+    let sound = |words: &[String]| crate::intent_engine::sound_key(&words.concat());
+    let said = crate::ear::words(text);
+    let heard = |name: &str| {
+        let words = crate::ear::words(name);
+        let key = sound(&words);
+        (1..=words.len() + 1).any(|many| said.windows(many).any(|part| crate::intent_engine::sound_similarity(&sound(part), &key) >= 0.7))
+    };
+    let named = |wording: &str, name: &str| wording.to_lowercase().find(&name.to_lowercase()).filter(|at| *at > 0).and_then(|at| wording.get(at..)).is_some_and(|rest| rest.starts_with(char::is_uppercase));
+    let index = index();
+    let known = |slot: &str, name: &str| index.entries.iter().map(|entry| &entry.known).any(|known| known.tool == tool && known.args[slot].as_str().is_some_and(|value| value.eq_ignore_ascii_case(name)) && named(&known.wording, name));
+    let free = |slot: &str| slots.is_none_or(|slots| slots[slot]["enum"].is_null());
+    args.as_object().into_iter().flatten().filter(|(slot, value)| free(slot) && value.as_str().is_some_and(|name| known(slot, name) && !heard(name))).map(|(slot, _)| slot.clone()).collect()
 }
 
 fn fit(text: &str, (tool, args): (String, Value), defs: &[Value]) -> Option<(String, Value)> {
@@ -985,6 +1018,21 @@ mod tests {
         assert!(fitted("I might take a nap", (crate::situations::TOOL.into(), json!({"action":"bedtime"})), &[]).is_none());
         assert!(!replayable(crate::youtube::TOOL, &json!({"action":"list"})));
         assert!(!replayable(crate::situations::TOOL, &json!({"action":"break"})));
+    }
+
+    #[test]
+    fn a_name_out_of_an_example_is_not_his() {
+        index().add(Known { wording: "limit Fortnite to two hours a day".into(), tool: "screen_time_report".into(), args: json!({"action":"limit","app":"Fortnite","secs":7200}), learnt: true }, "");
+        index().add(Known { wording: "how is the weather in Musterstadt".into(), tool: "get_precise_location_weather".into(), args: json!({"ask":"weather","place":"Musterstadt"}), learnt: true }, "");
+        let limit = |said: &str, app: &str| fitted(said, ("screen_time_report".into(), json!({"action":"limit","app":app,"secs":7200})), &[]);
+        assert!(limit("Not now, in two hours", "Fortnite").is_none());
+        // (Said, misheard, or no name he knows from an example.)
+        assert!(limit("not more than two hours of fortnite", "Fortnite").is_some() && limit("two hours of fort night a day at most", "Fortnite").is_some());
+        assert!(limit("two hours of my game", "Minesweeper").is_some());
+        let weather = |before: &str| fitted_after(before, "and what about the wind", ("get_precise_location_weather".into(), json!({"ask":"weather","place":"Musterstadt"})), &[]).map(|(_, args)| args["place"].is_string());
+        assert_eq!([weather("how is the weather in Musterstadt"), weather("how is the weather")], [Some(true), Some(false)], "named the sentence before");
+        // (What only looks goes on without it.)
+        assert_eq!(fitted("is it warm where she lives", ("get_precise_location_weather".into(), json!({"ask":"weather","place":"Musterstadt"})), &[]).map(|(_, args)| args), Some(json!({"ask":"weather"})));
     }
 
     #[test]

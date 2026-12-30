@@ -145,7 +145,7 @@ pub fn command(s: &str, text: &str) -> Option<Intent> {
     }
     // "Is milk on my shopping list?", "did I put eggs on the list?"
     static HAS: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^(?:is|are|do i have|have i got|did i (?:put|add|write)|have i (?:put|added|written)|ist|sind|steht|stehen|habe ich)(?: there)? (?P<item>.+?)(?: already| still| schon| noch)* (?:on|to|down on|onto|auf) {LIST}(?: already| gesetzt| geschrieben)?$")));
-    if let Some(c) = HAS.captures(s) {
+    if let Some(c) = HAS.captures(s).filter(|c| !["it", "that", "them", "this", "this one"].contains(&&c["item"])) {
         return notebook(json!({ "action": "list", "list": list_of(&c)?, "item": bare(&written(&c["item"])) }));
     }
     // "Make a list called party", "new list named weekend".

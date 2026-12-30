@@ -38,8 +38,8 @@ pub fn spoken_when(due: DateTime<Local>, now: DateTime<Local>) -> String {
     let days = (due.date_naive() - now.date_naive()).num_days();
     match days {
         0 => format!("at {time}"),
-        1 => format!("tomorrow at {time}"),
-        2..=6 => format!("on {} at {time}", due.format("%A")),
+        1 if crate::pim::is_tomorrow(due.date_naive(), now.naive_local()) => format!("tomorrow at {time}"),
+        1..=6 => format!("on {} at {time}", due.format("%A")),
         _ => format!("on {} at {time}", due.format("%-d %B")),
     }
 }
@@ -499,8 +499,8 @@ fn day_beside(rest: &str, now: DateTime<Local>) -> Option<(Day, String)> {
     let day = match &c["day"] {
         "this" if c.name("part").is_none() => return None,
         "this" | "today" | "tonight" | "heute" => 0,
-        "tomorrow" | "morgen" => 1,
-        "day after tomorrow" | "übermorgen" => 2,
+        "tomorrow" | "morgen" => i64::from(now.hour() >= 5),
+        "day after tomorrow" | "übermorgen" => 1 + i64::from(now.hour() >= 5),
         // ("On Sunday", said on a Sunday, is the next one.)
         day => (crate::pim::weekday_named(day)?.num_days_from_monday() as i64 - today.weekday().num_days_from_monday() as i64 + 6).rem_euclid(7) + 1,
     };
@@ -510,7 +510,8 @@ fn day_beside(rest: &str, now: DateTime<Local>) -> Option<(Day, String)> {
         "morning" | "morgen" | "früh" | "vormittag" => (6, 9, 12),
         "mittag" => (11, 12, 14),
         "afternoon" | "nachmittag" => (12, 13, 18),
-        "" if day == 0 => (0, 0, if now.hour() < 21 { 22 } else { 24 }),
+        // (Not "every hour tomorrow", said at one: he wants to sleep first.)
+        "" if day == 0 && !matches!(&c["day"], "tomorrow" | "morgen") => (0, 0, if now.hour() < 21 { 22 } else { 24 }),
         "" => (6, 9, 22),
         _ => (17, 18, 24),
     };
@@ -1142,7 +1143,7 @@ pub fn parse_when(text: &str, now: DateTime<Local>) -> Option<(DateTime<Local>, 
         let since_monday = now.weekday().num_days_from_monday() as i64;
         let weekend = c.name("end").is_some();
         let on = c.name("on").or(c.name("on2")).and_then(|day| crate::pim::weekday_named(day.as_str())).map_or(0, |day| day.num_days_from_monday() as i64);
-        let days = if c.name("two").is_some() { 2 } else if weekend { (5 - since_monday).max(0) } else { 7 - since_monday + on };
+        let days = if c.name("two").is_some() { 1 + i64::from(now.hour() >= 5) } else if weekend { (5 - since_monday).max(0) } else { 7 - since_monday + on };
         // ("This weekend", said on a Sunday: its evening.)
         other = Some((now.date_naive() + ChronoDuration::days(days), weekend, if weekend && since_monday == 6 { 19 } else { 9 }));
         let span = with_for(&lower, span);
@@ -1267,7 +1268,9 @@ pub fn parse_when(text: &str, now: DateTime<Local>) -> Option<(DateTime<Local>, 
         let range = with_for(&rest, range.clone());
         rest.replace_range(range, " ");
     } else if tomorrow {
-        date += ChronoDuration::days(1);
+        // (Said at one at night: the day that comes, he has not slept yet.)
+        let rings = if either && time.hour() < 6 { time + noon } else { time };
+        date += ChronoDuration::days(i64::from(now.hour() >= 5 || rings <= now.time()));
     }
     // "At 3" is the next time the clock shows it, and in the afternoon: nobody means the night,
     // unless it is night.
@@ -1583,8 +1586,9 @@ pub fn more(s: &str) -> Option<Option<Duration>> {
         const ME: &str = "(?:(?:remind|tell|warn|nudge) me|erinner[en]? mich)(?: (?:(?:of|about) )?(?:it|that|this|daran))?";
         const AGAIN: &str = "(?:again|once more|one more time|nochmal|noch mal|noch einmal|wieder)(?: daran)?";
         const LATER: &str = "(?:a (?:bit|little) )?(?:later|später|nachher)";
+        const NOT_NOW: &str = "(?:not (?:right )?now|nicht jetzt|jetzt nicht)";
         re(&format!(
-            r"^(?:(?:snooze|schlummern?)(?: (?:it|that|this|(?:the|my) \w+))?(?: (?:for|um|für))?(?: (?P<a>.+))?|{ME} {AGAIN} (?:in|after) (?P<b>.+)|{ME} in (?P<c>.+?) {AGAIN}|{ME} {AGAIN}|(?P<later>{ME} (?:{AGAIN} )?{LATER}(?: {AGAIN})?)|(?:(?:give|allow) me |gib mir |i need |just )?(?:another (?P<d>.+)|noch (?P<e>.+)|(?P<f>.+?) more (?P<g>minutes?|hours?)|(?P<h>.+?) longer))$"
+            r"^(?:(?:snooze|schlummern?)(?: (?:it|that|this|(?:the|my) \w+))?(?: (?:for|um|für))?(?: (?P<a>.+))?|{ME} {AGAIN} (?:in|after) (?P<b>.+)|{ME} in (?P<c>.+?) {AGAIN}|{ME} {AGAIN}|(?P<later>(?:{ME}|{NOT_NOW}) (?:{AGAIN} )?{LATER}(?: {AGAIN})?)|{NOT_NOW} (?:in|after) (?P<i>.+)|(?:(?:give|allow) me |gib mir |i need |just |let me sleep (?:for )?|lass mich )?(?:another (?P<d>.+)|noch (?P<e>.+?)(?: schlafen)?|(?P<f>.+?) more (?P<g>minutes?|hours?)|(?P<h>.+?) longer))$"
         ))
     });
     let c = MORE.captures(s)?;
@@ -1592,7 +1596,7 @@ pub fn more(s: &str) -> Option<Option<Duration>> {
     if part("later").is_some() {
         return Some(Some(Duration::from_secs(1800)));
     }
-    let Some(said) = ["a", "b", "c", "d", "e", "f", "h"].into_iter().find_map(part) else { return Some(None) };
+    let Some(said) = ["a", "b", "c", "d", "e", "f", "h", "i"].into_iter().find_map(part) else { return Some(None) };
     let said = format!("{said} {}", part("g").unwrap_or("")).replace("a few", "5").replace("ein paar", "5");
     let mut words: Vec<&str> = said.split_whitespace().collect();
     // ("Snooze it for ten." But "another one" is of something else.)
@@ -2172,6 +2176,13 @@ mod tests {
             ("noch fünf minuten", min(5)),
             ("erinnere mich in zehn minuten nochmal daran", min(10)),
             ("erinnere mich später nochmal", min(30)),
+            ("not now in two hours", min(120)),
+            ("not now later", min(30)),
+            ("nicht jetzt in einer stunde", min(60)),
+            ("let me sleep ten more minutes", min(10)),
+            ("let me sleep another half an hour", min(30)),
+            ("lass mich noch zehn minuten schlafen", min(10)),
+            ("let me sleep", None),
             ("remind me in ten minutes to call max", None),
             ("remind me again in ten minutes to call max", None),
             ("another beer", None),
@@ -2759,7 +2770,8 @@ mod tests {
         let call = store.add("call Max", Local.from_local_datetime(&nine).earliest().unwrap());
         let due = |id: i64| store.list().into_iter().find(|r| r.id == id).map(|r| r.due().naive_local());
         let told = store.tool(&json!({"action": "move", "id": "call max", "at": "at 10:00"})).unwrap();
-        assert!(told.starts_with(&format!("Reminder #{} moved to tomorrow at 10:00: call Max", call.id)) && told.ends_with("Spoken: Very good, Sir. I'll remind you tomorrow at 10:00 instead."), "{told}");
+        let when = spoken_when(Local.from_local_datetime(&at(10, 0)).earliest().unwrap(), Local::now());
+        assert!(told.starts_with(&format!("Reminder #{} moved to {when}: call Max", call.id)) && told.ends_with(&format!("Spoken: Very good, Sir. I'll remind you {when} instead.")), "{told}");
         store.tool(&json!({"action": "move", "id": "next", "by_minutes": 120})).unwrap();
         assert_eq!(due(call.id), Some(at(12, 0)));
         store.tool(&json!({"action": "bring_back"})).unwrap();
@@ -2858,7 +2870,7 @@ mod tests {
             store.cancel("all");
         }
         store.tool(&json!({"action": "set", "text": "the dentist", "at": "tomorrow 9:00"})).unwrap();
-        assert_eq!(store.list()[0].due().naive_local(), (Local::now().date_naive() + ChronoDuration::days(1)).and_hms_opt(9, 0, 0).unwrap());
+        assert_eq!(store.list()[0].due().naive_local(), crate::pim::day_meant("tomorrow", Local::now().naive_local()).unwrap().and_hms_opt(9, 0, 0).unwrap());
         store.cancel("all");
         assert_eq!(spoken_in(at(10, 0) + ChronoDuration::seconds(5430), at(10, 0)), "1 hour and 30 minutes");
         assert_eq!(spoken_in(at(10, 1), at(10, 0) + ChronoDuration::milliseconds(1100)), "1 minute");

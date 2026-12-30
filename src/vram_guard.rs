@@ -43,6 +43,19 @@ fn room(stays: bool, game: bool, free: u64) -> bool {
         (true, true) => AMPLE / 8 * 5,
     }
 }
+
+/// Whether they stay or come back, asked every `secs` seconds. Once they had to go beside a game, they wait until
+/// there has been room for ten minutes: what took it comes and goes (builds beside a game had his voice loaded
+/// nineteen times in six hours, four seconds of the processor each, 2026-12-29).
+fn stays_on(stays: bool, fits: bool, game: bool, secs: u32, waited: &mut Option<u32>) -> bool {
+    match waited {
+        _ if !fits => *waited = Some(0),
+        Some(calm) if game && !stays && *calm < 600 => *calm += secs,
+        _ => *waited = None,
+    }
+    waited.is_none()
+}
+
 /// After a failed re-load a worker waits this long before trying again on its own.
 pub const RELOAD_BACKOFF: Duration = Duration::from_secs(30);
 /// While JAI is awake his ears and his voice stay loaded this long after the last word:
@@ -560,7 +573,7 @@ async fn watchdog(controls: Arc<AudioControls>, config: VramGuardConfig, may_sta
     let poll = config.poll_secs.max(1);
     // The first tick looks at once.
     let mut n: u64 = poll - 1;
-    let (mut away, mut last_idle, mut give_at) = (false, 0u64, 0);
+    let (mut away, mut last_idle, mut give_at, mut waited) = (false, 0u64, 0, None);
     loop {
         tick.tick().await;
         n += 1;
@@ -599,7 +612,10 @@ async fn watchdog(controls: Arc<AudioControls>, config: VramGuardConfig, may_sta
             (decision, changed)
         };
         if decision.is_some() || (is_dormant() && guard().by_himself) {
-            STAYS.store(may_stay && room(STAYS.load(Ordering::Acquire), found.is_some(), free_memory()), Ordering::Release);
+            let stays = STAYS.load(Ordering::Acquire);
+            STAYS.store(stays_on(stays, may_stay && room(stays, found.is_some(), free_memory()), found.is_some(), poll as u32, &mut waited), Ordering::Release);
+        } else {
+            waited = None;
         }
         // What he has freed goes back to the PC: once his models have come or gone (a gigabyte lay
         // about in standby, 2026-12-28), every ten minutes besides, and as a game begins.
@@ -799,6 +815,12 @@ mod tests {
         // Beside a game he leaves its memory sooner than without one.
         let gb = |n: u64| n << 30;
         assert_eq!([(false, true, gb(9)), (false, true, gb(7)), (true, true, gb(6)), (true, true, gb(4)), (true, false, gb(4)), (true, false, gb(3))].map(|(stays, game, free)| room(stays, game, free)), [true, false, true, false, true, false]);
+        // They stay at once, go at once, and come back after ten calm minutes.
+        let mut waited = None;
+        assert!(stays_on(false, true, true, 5, &mut waited) && stays_on(true, true, true, 5, &mut waited) && !stays_on(true, false, true, 5, &mut waited));
+        assert!(!(0..60).any(|_| stays_on(false, true, true, 5, &mut waited)) && !stays_on(false, false, true, 5, &mut waited), "short again: from the start");
+        assert!(!(0..120).any(|_| stays_on(false, true, true, 5, &mut waited)) && stays_on(false, true, true, 5, &mut waited));
+        assert!(!stays_on(true, false, true, 5, &mut waited) && stays_on(false, true, false, 5, &mut waited), "without a game nothing waits");
         // A standby of his own with memory to spare: what is loaded stays, and what was sent away
         // comes back. One that Sir asks for frees all of it, also after the other.
         STAYS.store(true, Ordering::Release);

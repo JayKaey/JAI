@@ -3571,7 +3571,8 @@ fn date_of(s: &str, today: chrono::NaiveDate) -> Option<String> {
     if !words.iter().all(|w| of_a_day(w)) || (more && words.iter().any(|w| crate::pim::weekday_named(w).is_some())) {
         return None;
     }
-    let mut day = crate::pim::parse_day(named, today)?;
+    // (Which date is tomorrow is asked of the calendar, by night too.)
+    let mut day = crate::pim::day_meant(named, today.and_hms_opt(12, 0, 0)?)?;
     // ("What day was the 3rd of March?": the last one.)
     if day > today && s.split_whitespace().skip(1).any(|w| matches!(w, "was" | "war")) {
         // (A weekday was within these seven days, the 31st in the last month that had one.)

@@ -518,6 +518,7 @@ pub fn birthday_when(today: chrono::NaiveDate, name: &str, month: u32, day: u32,
     let next = next_birthday(today, month, day);
     let when = match (next - today).num_days() {
         0 => "That's today".to_string(),
+        1 if !crate::pim::is_tomorrow(next, crate::pim::clock_on(today)) => format!("That's on {}", next.format("%A")),
         1 => "That's tomorrow".to_string(),
         n => format!("That's in {n} days"),
     };
@@ -535,7 +536,8 @@ fn days_asked(lower: &str, today: chrono::NaiveDate) -> Option<(i64, i64)> {
     if says(&["today", "heute"]) {
         Some((0, 0))
     } else if says(&["tomorrow", "morgen"]) {
-        Some((1, 1))
+        let ahead = (crate::pim::parse_day("tomorrow", today)? - today).num_days();
+        Some((ahead, ahead))
     } else if says(&["week", "woche"]) {
         let sunday = 6 - i64::from(today.weekday().num_days_from_monday());
         Some(if next { (sunday + 1, sunday + 7) } else { (0, sunday) })
@@ -559,7 +561,7 @@ fn birthdays_coming(today: chrono::NaiveDate, span: Option<(i64, i64)>, mut peop
     let told = |p: &(String, u32, u32, Option<i32>)| {
         let when = match (on(p) - today).num_days() {
             0 => "today".to_string(),
-            1 => "tomorrow".to_string(),
+            1 if crate::pim::is_tomorrow(on(p), crate::pim::clock_on(today)) => "tomorrow".to_string(),
             _ => format!("on the {} of {}", crate::briefing::ordinal(on(p).day()), on(p).format("%B")),
         };
         format!("{} {when}{}", p.0, p.3.filter(|y| *y < on(p).year()).map(|y| format!(", turning {}", on(p).year() - y)).unwrap_or_default())
@@ -2092,6 +2094,9 @@ mod tests {
             assert_eq!(birthday_command(said), Some(json!({"action": "when", "name": name})), "{said}");
         }
         for (said, day) in [("Whose birthday is it today?", Some(0)), ("who has a birthday tomorrow", Some(1)), ("Who has their birthday next?", None), ("Whose birthdays are coming up?", None), ("whose birthday is coming up", None), ("whose birthday comes next", None), ("when is the next birthday", None), ("Wer hat heute Geburtstag?", Some(0)), ("Wer hat als nächstes Geburtstag?", None), ("Hat morgen jemand Geburtstag?", Some(1)), ("are there any birthdays coming up", None)] {
+            // (By night tomorrow is the day that comes.)
+            let today = chrono::Local::now().date_naive();
+            let day = day.map(|day| if day == 1 { (crate::pim::parse_day("tomorrow", today).unwrap() - today).num_days() } else { day });
             assert_eq!(birthday_command(said), Some(day.map_or(json!({"action": "coming"}), |day| json!({"action": "coming", "from": day, "to": day}))), "{said}");
         }
         // Sir's own.

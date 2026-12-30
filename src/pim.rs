@@ -571,9 +571,9 @@ pub fn node_of(service: &str) -> &'static str {
 pub fn spoken_day(day: NaiveDate, today: NaiveDate) -> String {
     match (day - today).num_days() {
         0 => "today".into(),
-        1 => "tomorrow".into(),
+        1 if is_tomorrow(day, clock_on(today)) => "tomorrow".into(),
         -1 => "yesterday".into(),
-        2..=6 => day.format("%A").to_string(),
+        1..=6 => day.format("%A").to_string(),
         _ => format!("{} {} {}", day.format("%A"), day.day(), day.format("%B")),
     }
 }
@@ -820,15 +820,38 @@ fn year_of(today: NaiveDate, month: u32, day: u32) -> Option<i32> {
     Some(if this_year < today - ChronoDuration::days(60) { today.year() + 1 } else { today.year() })
 }
 
-/// One day: relative words, weekdays (EN/DE), ISO, "22.10.(2026)", "22 October", "Oct 22".
+/// "Tomorrow", said `now`. Until five at night he has not slept yet, and it is the day that comes: "wake me at
+/// seven tomorrow", said at one, rang a day late.
+fn tomorrow(now: NaiveDateTime) -> NaiveDate {
+    now.date() + ChronoDuration::days(i64::from(now.hour() >= 5))
+}
+
+/// Whether "tomorrow" says that day `now`. (By night the date after this one has its own name: "on Thursday".)
+pub(crate) fn is_tomorrow(day: NaiveDate, now: NaiveDateTime) -> bool {
+    day != now.date() && day == tomorrow(now)
+}
+
+/// The time it is on `today`: the clock's, or noon where that is not the day that runs.
+pub(crate) fn clock_on(today: NaiveDate) -> NaiveDateTime {
+    let now = Local::now().naive_local();
+    if now.date() == today { now } else { today.and_time(chrono::NaiveTime::MIN) + ChronoDuration::hours(12) }
+}
+
+/// The day he names on `today`.
 pub fn parse_day(text: &str, today: NaiveDate) -> Option<NaiveDate> {
+    day_meant(text, clock_on(today))
+}
+
+/// One day: relative words, weekdays (EN/DE), ISO, "22.10.(2026)", "22 October", "Oct 22".
+pub fn day_meant(text: &str, now: NaiveDateTime) -> Option<NaiveDate> {
+    let today = now.date();
     let t = text.trim().to_lowercase();
     let t = t.trim_matches(|c: char| c == ',' || c == '.' || c.is_whitespace());
     match t {
         "" => return None,
         "today" | "heute" | "now" | "jetzt" | "tonight" | "heute abend" | "this evening" | "this morning" | "this afternoon" => return Some(today),
-        "tomorrow" | "morgen" | "tomorrow morning" | "morgen früh" => return Some(today + ChronoDuration::days(1)),
-        "day after tomorrow" | "the day after tomorrow" | "übermorgen" | "uebermorgen" => return Some(today + ChronoDuration::days(2)),
+        "tomorrow" | "morgen" | "tomorrow morning" | "morgen früh" => return Some(tomorrow(now)),
+        "day after tomorrow" | "the day after tomorrow" | "übermorgen" | "uebermorgen" => return Some(tomorrow(now) + ChronoDuration::days(1)),
         "yesterday" | "gestern" => return Some(today - ChronoDuration::days(1)),
         // A new entry "next week": the same weekday, seven days on.
         "next week" | "in a week" | "in one week" | "nächste woche" | "naechste woche" | "kommende woche" | "in einer woche" => return Some(today + ChronoDuration::days(7)),
@@ -964,6 +987,14 @@ pub fn moved(was: NaiveDateTime, raw: &str, now: NaiveDateTime, nights: bool) ->
         crate::pattern::re(r"(?i)(?:^|[^:\d])(?:0\d|1[3-9]|2\d)(?:[:.]\d|\s*(?:uhr|h|o.?clock)\b|\s*$)|\d\s*[ap]\.?m\b|\b(?:morning|noon|midday|afternoon|evening|night|tonight|midnight|früh|morgens|vormittags?|mittags?|nachmittags?|abends?|nachts?|mitternacht)\b")
     });
     let lower = raw.trim().to_lowercase();
+    // ("Move that to next week": it stays on its day of the week.)
+    static WEEK: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"^(?:to |in |auf |in die |auf die )?(?:next week|(?:nächste|kommende) woche)(?:,? (?P<at>.+))?$"));
+    if let Some(c) = WEEK.captures(&lower).filter(|c| c.name("at").is_none_or(|at| !has_date(at.as_str(), now.date()))) {
+        let of_week = |day: NaiveDate| i64::from(day.weekday().num_days_from_monday());
+        let on = now.date() + ChronoDuration::days(7 - of_week(now.date()) + of_week(was.date()));
+        let on = (if on == was.date() { on + ChronoDuration::days(7) } else { on }).and_time(was.time());
+        return c.name("at").map_or(Some(on), |at| moved(on, at.as_str(), now, nights));
+    }
     // ("8 in the evening": a bare figure in front is the hour.)
     let hour = lower.split_whitespace().next().is_some_and(|first| first.len() <= 2 && first.chars().all(|c| c.is_ascii_digit())) && !NAMED_DATE.is_match(&lower);
     let raw = &if hour { format!("at {lower}") } else { raw.to_string() };
@@ -974,6 +1005,8 @@ pub fn moved(was: NaiveDateTime, raw: &str, now: NaiveDateTime, nights: bool) ->
         // ("Friday", said on one whose old hour is over: the next.)
         let weekday = dated && !NAMED_DATE.is_match(&lower) && lower.split(|c: char| !c.is_alphabetic()).any(|word| weekday_named(word).is_some());
         return Some(match (dated || relative, timed) {
+            // (On the day that comes already, "tomorrow" is the one after.)
+            (_, false) if now.hour() < 5 && at.date() == was.date() && matches!(lower.trim_start_matches("to "), "tomorrow" | "morgen") => was + ChronoDuration::days(1),
             (_, false) => at.date().and_time(was.time()) + ChronoDuration::days(if weekday && at.date().and_time(was.time()) <= now { 7 } else { 0 }),
             (true, _) => at,
             (false, _) => was.date().and_time(at.time()),
@@ -1016,7 +1049,7 @@ pub fn parse_datetime(text: &str, now: NaiveDateTime) -> Option<(NaiveDateTime, 
     // The date first, so "22.10." is not read as a time.
     let (date, rest) = {
         let found = [&*ISO_DATE, &*NAMED_DATE, &*DOT_DATE].iter().find_map(|re| {
-            re.find_iter(&lower).find(|m| parse_day(m.as_str(), now.date()).is_some()).map(|m| (parse_day(m.as_str(), now.date()), m.range()))
+            re.find_iter(&lower).find(|m| day_meant(m.as_str(), now).is_some()).map(|m| (day_meant(m.as_str(), now), m.range()))
         });
         match found {
             Some((d, range)) => (d, format!("{} {}", &lower[..range.start], &lower[range.end..])),
@@ -1067,9 +1100,9 @@ pub fn parse_datetime(text: &str, now: NaiveDateTime) -> Option<(NaiveDateTime, 
     };
     let time = time.or(named);
     let day_words: String = rest_words.split_whitespace().filter(|w| !matches!(*w, "at" | "um" | "gegen" | "ab" | "from")).collect::<Vec<_>>().join(" ");
-    let date = date.or_else(|| parse_day(&day_words, now.date())).or_else(|| {
+    let date = date.or_else(|| day_meant(&day_words, now)).or_else(|| {
         // "tomorrow at 3": the day word among other words.
-        day_words.split_whitespace().find_map(|w| parse_day(w, now.date()))
+        day_words.split_whitespace().find_map(|w| day_meant(w, now))
     });
     // ("Tonight at 1", "at midnight": the coming night's.)
     let of_night = |d: NaiveDate, t: NaiveTime| d + ChronoDuration::days((t.hour() < 5 && now.hour() >= 5 && d == now.date() && has(&["night", "nacht"])) as i64);
@@ -1077,6 +1110,8 @@ pub fn parse_datetime(text: &str, now: NaiveDateTime) -> Option<(NaiveDateTime, 
     let over = |d: NaiveDate, t: NaiveTime| d == now.date() && d.and_time(t) <= now && lower.split(|c: char| !c.is_alphanumeric()).any(|w| w.len() >= 6 && weekday_named(w).is_some());
     match (date, time) {
         (Some(d), Some(t)) if over(d, t) => Some(((d + ChronoDuration::days(7)).and_time(t), true)),
+        // ("Tomorrow at midnight", said at one: that hour is over today.)
+        (Some(d), Some(t)) if now.hour() < 5 && d.and_time(t) <= now && lower.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "tomorrow" | "morgen")) && !has(&["today", "heute"]) => Some(((d + ChronoDuration::days(1)).and_time(t), true)),
         (Some(d), Some(t)) => Some((of_night(d, t).and_time(t), true)),
         (Some(d), None) => Some((d.and_time(NaiveTime::MIN), false)),
         (None, Some(t)) => Some((of_night(now.date(), t).and_time(t), true)),
@@ -1431,7 +1466,7 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
             }
             let Some(ev) = matches.first().cloned() else {
                 let query = str_arg(args, &["title_or_uid", "title", "uid", "event"]).unwrap_or("next");
-                let line = if query.eq_ignore_ascii_case("next") { format!("There is nothing in your calendar{}, Sir.", if args["at"].is_string() && on.is_empty() { " at that hour" } else { &on }) } else { format!("I find no {query} in your calendar{on}, Sir.") };
+                let line = if query.eq_ignore_ascii_case("next") || means_all(args) { format!("There is nothing in your calendar{}, Sir.", if args["at"].is_string() && on.is_empty() { " at that hour" } else { &on }) } else { format!("I find no {query} in your calendar{on}, Sir.") };
                 return Ok(crate::kit::say(&line, &line));
             };
             let cfg = pim.config().read(|s| s.calendar.clone());
@@ -1484,8 +1519,9 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
                 }
                 None => (ev.start, ev.end),
             };
-            crate::amends::entry(&ev, false);
+            let moved = calendar_client::CalEvent { start, end, title: new_title.unwrap_or(&ev.title).to_string(), ..ev.clone() };
             let told = timed(pim.calendar().reschedule(&cfg, token.as_deref(), &ev, start, end, new_title)).await?;
+            crate::amends::entry(&moved, false);
             if !told.contains(" already stands there") {
                 stood(vec![(ev.uid.clone(), Some(ev))]);
             }
@@ -1724,12 +1760,26 @@ mod tests {
             ("2026-12-28 09:15", "the 5th of January", false, "2027-01-05 09:15"),
             ("2026-12-28 09:15", "2026-12-30 07:45", false, "2026-12-30 07:45"),
             ("2026-12-28 09:15", "in 2 hours", false, "2026-12-25 16:00"),
+            // (Next week: its own day of the week, and the week after when it is there already.)
+            ("2026-12-26 19:00", "next week", false, "2027-01-02 19:00"),
+            ("2026-12-25 15:00", "nächste Woche", false, "2027-01-01 15:00"),
+            ("2026-12-30 19:00", "next week", false, "2027-01-06 19:00"),
+            ("2026-12-26 19:00", "next week at 8:00", false, "2027-01-02 20:00"),
             // (Today at eight, said at two: the evening's.)
             ("2026-12-25 15:00", "at 8:00", false, "2026-12-25 20:00"),
         ] {
             assert_eq!(moved(at(was), said, now, nights), Some(at(want)), "{was}, {said}");
         }
         assert_eq!(moved(at("2026-12-28 09:15"), "louder", now, false), None);
+        // (At one at night "tomorrow" is the day that comes; Friday is Friday.)
+        let day = |said: &str, now: &str| day_meant(said, at(now)).unwrap().to_string();
+        assert_eq!(["2026-12-30 01:00", "2026-12-30 05:00"].map(|now| [30, 31].map(|day| is_tomorrow(NaiveDate::from_ymd_opt(2026, 12, day).unwrap(), at(now)))), [[false, false], [false, true]]);
+        let to = |was: &str, words: &str| moved(at(was), words, at("2026-12-30 01:00"), true).unwrap().format("%d. %H:%M").to_string();
+        assert_eq!([to("2026-12-30 07:00", "tomorrow at 8"), to("2026-12-30 07:00", "tomorrow"), to("2026-12-31 07:00", "tomorrow")], ["30. 08:00", "31. 07:00", "30. 07:00"]);
+        let read = |words: &str| parse_datetime(words, at("2026-12-30 01:00")).unwrap().0.format("%d. %H:%M").to_string();
+        assert_eq!([read("the day after tomorrow at 3 pm"), read("today at 3 pm")], ["31. 15:00", "30. 15:00"]);
+        assert_eq!([read("tomorrow at 3 pm"), read("tomorrow at 00:30"), read("tomorrow"), read("übermorgen um 10 Uhr")], ["30. 15:00", "31. 00:30", "30. 00:00", "31. 10:00"]);
+        assert_eq!([day("tomorrow", "2026-12-30 01:00"), day("Morgen", "2026-12-30 05:00"), day("friday", "2026-12-30 01:00"), day("today", "2026-12-30 01:00")], ["2026-12-30", "2026-12-31", "2027-01-01", "2026-12-30"]);
     }
 
     #[tokio::test]

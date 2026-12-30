@@ -296,7 +296,7 @@ fn when_at(words: &str, now: chrono::NaiveDateTime) -> Option<(When, Tongue)> {
     }
     // ("Tomorrow night at one" is the night after tomorrow's evening.)
     if days.contains(&"tomorrow night") && matches!(hour, 12..=16) && face {
-        let day = now.date() + Span::days(2);
+        let day = crate::pim::day_meant("day after tomorrow", now)?;
         return Some((When::On { day, hour: hour as u32 - 12, minute: minute as u32 }, tongue));
     }
     let when = When::At { hour: hour.clamp(0, 23) as u32, minute: minute as u32, either, tomorrow };
@@ -310,7 +310,9 @@ impl When {
             When::In(secs) => Some(now + Span::seconds(secs.clamp(1, FARTHEST))),
             When::At { hour, minute, either, tomorrow } => {
                 let hours = if either { vec![hour % 12, hour % 12 + 12] } else { vec![hour] };
-                let first = now.date_naive() + Span::days(i64::from(tomorrow));
+                // (Said at one at night, "tomorrow" is the day that comes.)
+                let comes = crate::pim::day_meant("tomorrow", now.naive_local()) == Some(now.date_naive()) && NaiveTime::from_hms_opt(hour, minute, 0).is_some_and(|at| at > now.time());
+                let first = now.date_naive() + Span::days(i64::from(tomorrow && !comes));
                 hours
                     .into_iter()
                     .filter_map(|h| {
@@ -1242,7 +1244,9 @@ pub(crate) fn by_its_date(text: &str) -> Option<String> {
         return None;
     }
     let has = |name: &str| c.name(name).is_some();
-    let ahead = c.name("n").map_or(Some(2), |n| number(&n.as_str().to_lowercase()))? * if has("weeks") || has("wochen") { 7 } else { 1 };
+    // (The day after tomorrow, by night: `pim::day_meant`.)
+    let after = crate::pim::parse_day("day after tomorrow", Local::now().date_naive()).map_or(2, |day| (day - Local::now().date_naive()).num_days());
+    let ahead = c.name("n").map_or(Some(after), |n| number(&n.as_str().to_lowercase()))? * if has("weeks") || has("wochen") { 7 } else { 1 };
     let day = Local::now().date_naive() + Span::days(Some(ahead).filter(|days| (1..=300).contains(days))?);
     let german = has("zwei") || has("tage") || has("wochen");
     let named = match (german, ahead < 7) {
@@ -2249,8 +2253,8 @@ fn span_words(secs: i64) -> String {
 pub(crate) fn clock(due: DateTime<Local>, now: DateTime<Local>) -> String {
     match (due.date_naive() - now.date_naive()).num_days() {
         0 => due.format("%H:%M").to_string(),
-        1 => format!("{} tomorrow", due.format("%H:%M")),
-        2..=6 => format!("{} on {}", due.format("%H:%M"), due.format("%A")),
+        1 if crate::pim::is_tomorrow(due.date_naive(), now.naive_local()) => format!("{} tomorrow", due.format("%H:%M")),
+        1..=6 => format!("{} on {}", due.format("%H:%M"), due.format("%A")),
         _ => format!("{} on {}", due.format("%H:%M"), crate::calc::spoken_date(due.date_naive(), now.date_naive())),
     }
 }
@@ -3507,7 +3511,7 @@ mod tests {
         let set = |text: &str| order(text).map(|args| (args["at"].as_str().unwrap_or_default().to_string(), args["day"].as_str().map(str::to_string), args["tomorrow"] == true));
         let day = |days: i64| Some((Local::now().date_naive() + Span::days(days)).format("%Y-%m-%d").to_string());
         assert_eq!(set("Tomorrow night at eight, turn the music off"), Some(("20:00".to_string(), None, true)));
-        assert_eq!(set("Turn the music off at one tomorrow night"), Some(("01:00".to_string(), day(2), false)));
+        assert_eq!(set("Turn the music off at one tomorrow night"), Some(("01:00".to_string(), crate::pim::parse_day("day after tomorrow", Local::now().date_naive()).map(|day| day.to_string()), false)));
         assert_eq!(set("Turn the lights on in two days at eight"), Some(("08:00".to_string(), day(2), false)));
         for said in ["In an hour and a half", "At 8 p.m.", "On January 3rd at eight in the morning", "in about ten minutes", "Am 3. Januar um acht"] {
             assert!(only_a_time(said), "{said}");
@@ -3551,12 +3555,13 @@ mod tests {
         }
         // The day after tomorrow is no tomorrow.
         let day = |days: i64| (Local::now().date_naive() + Span::days(days)).to_string();
+        let after = (crate::pim::parse_day("day after tomorrow", Local::now().date_naive()).unwrap() - Local::now().date_naive()).num_days();
         for (said, days) in [
-            ("Open Discord the day after tomorrow at eight", 2),
-            ("The day after tomorrow at eight, open Discord", 2),
-            ("Öffne Discord übermorgen um acht", 2),
-            ("Übermorgen um acht, öffne Discord", 2),
-            ("Turn the music on the day after tomorrow at eight", 2),
+            ("Open Discord the day after tomorrow at eight", after),
+            ("The day after tomorrow at eight, open Discord", after),
+            ("Öffne Discord übermorgen um acht", after),
+            ("Übermorgen um acht, öffne Discord", after),
+            ("Turn the music on the day after tomorrow at eight", after),
             ("Open Discord in three days at eight", 3),
             ("In einer Woche um acht, öffne Discord", 7),
             ("In two weeks at eight, open Discord", 14),
@@ -3566,7 +3571,7 @@ mod tests {
         }
         let alarm = |said: &str| crate::phrasings::route(said).filter(|(name, _)| name == "set_smart_morning_alarm").and_then(|(_, args)| crate::pim::parse_day(args["day"].as_str()?, Local::now().date_naive())).map(|day| day.to_string());
         for said in ["Wake me the day after tomorrow at seven", "Weck mich übermorgen um sieben", "Set an alarm for the day after tomorrow at six", "Wake me in two days at seven"] {
-            assert_eq!(alarm(said), Some(day(2)), "{said}");
+            assert_eq!(alarm(said), Some(day(if said.contains("two") { 2 } else { after })), "{said}");
         }
         // Without its hour he asks, and never does it at once.
         for said in [

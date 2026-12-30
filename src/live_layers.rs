@@ -286,6 +286,7 @@ fn day_words(at: chrono::DateTime<Local>, now: chrono::DateTime<Local>) -> Strin
     match days {
         0 if evening => "tonight".into(),
         0 => "today".into(),
+        1 if !crate::pim::is_tomorrow(at.date_naive(), now.naive_local()) => format!("on {}", at.format("%A")),
         1 if evening => "tomorrow evening".into(),
         1 if at.format("%H").to_string().parse::<u32>().unwrap_or(12) < 7 => "early tomorrow".into(),
         1 => "tomorrow".into(),
@@ -857,12 +858,12 @@ fn untold_warnings(v: &Value, now: chrono::DateTime<Local>) -> Vec<String> {
         }
         let clock = |t: chrono::DateTime<Local>| {
             let days = (t.date_naive() - now.date_naive()).num_days();
-            format!("{}{}", t.format("%H:%M"), if days == 0 { String::new() } else if days == 1 { " tomorrow".into() } else { t.format(" on %A").to_string() })
+            format!("{}{}", t.format("%H:%M"), if days == 0 { String::new() } else if crate::pim::is_tomorrow(t.date_naive(), now.naive_local()) { " tomorrow".into() } else { t.format(" on %A").to_string() })
         };
         // (00:00 ends the day before: "until the end of Thursday", not "00:00 on Friday".)
         let day_end = |e: chrono::DateTime<Local>| match (e.date_naive() - now.date_naive()).num_days() {
             1 => "midnight".to_string(),
-            2 => "the end of tomorrow".to_string(),
+            2 if crate::pim::is_tomorrow(e.date_naive() - chrono::Duration::days(1), now.naive_local()) => "the end of tomorrow".to_string(),
             _ => format!("the end of {}", (e - chrono::Duration::days(1)).format("%A")),
         };
         let from = if onset > now { format!(" from {}", clock(onset)) } else { String::new() };

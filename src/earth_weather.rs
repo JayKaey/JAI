@@ -899,11 +899,13 @@ mod tests {
         assert!(out.ends_with("Spoken: Which place, Sir?"), "{out}");
         rt.block_on(earth::run(&json!({"view": "earth", "action": "show_place", "place": "Tokyo"}))).unwrap();
         let out = rt.block_on(earth::run(&json!({"view": "earth", "action": "show_forecast", "place": "here", "day": "tomorrow"}))).unwrap();
-        assert!(out.contains("\nSpoken: Tomorrow in Tokyo it'll be "), "{out}");
+        // (By night the day that comes: "Today in Tokyo …".)
+        let tomorrow = crate::pim::parse_day("tomorrow", Local::now().date_naive()).unwrap();
+        assert!(out.contains(if tomorrow == Local::now().date_naive() { "\nSpoken: Today in Tokyo it'll be " } else { "\nSpoken: Tomorrow in Tokyo it'll be " }), "{out}");
         {
             let st = earth::state();
             let card = st.readings.forecast.as_ref().expect("the card");
-            assert_eq!((card.place.as_str(), card.days.len(), card.days[0].date), ("Tokyo", 3, Local::now().date_naive() + Days::days(1)));
+            assert_eq!((card.place.as_str(), card.days.len(), card.days[0].date), ("Tokyo", 3, tomorrow));
         }
         let out = rt.block_on(earth::run(&json!({"view": "earth", "action": "show_forecast", "place": "Rome", "day": "the next few days"}))).unwrap();
         assert!(out.contains("\nSpoken: The next three days in Rome, Sir: "), "{out}");

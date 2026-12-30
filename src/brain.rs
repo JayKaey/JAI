@@ -1850,7 +1850,7 @@ impl Brain {
                 };
                 // A sum that hung on the last one ("and of 50?"), a date or a measure that stands
                 // there word for word: told by himself, no model can misread it.
-                let told = match &known {
+                let mut told = match &known {
                     _ if sum.is_some() => sum,
                     crate::websearch::Known::Told(line) => Some(line.clone()),
                     _ => whole.as_deref().filter(|_| upfront.is_none()).and_then(crate::calc::try_answer),
@@ -1898,6 +1898,14 @@ impl Brain {
                             }
                         };
                         match outcome {
+                            // (Who won in some year: from memory he names anybody.)
+                            Some(outcome) if kind == "web_search" && !outcome.success && args["query"].as_str().is_some_and(|query| crate::websearch::won_in(query).is_some()) => {
+                                report(&outcome, st.events);
+                                let query = args["query"].as_str().unwrap_or_default().trim_end_matches(['?', '.', '!']);
+                                // (Kept as it is: "the 2. Bundesliga" was cut off at its dot.)
+                                self.inner.tools.focus.note_offer(crate::focus::PendingOffer { tool: "open_website".into(), args: json!({ "platform_or_url": "google", "action_type": "site_search", "target_or_query": query }), terminate: None });
+                                told = Some("I found nothing sure on that, Sir. Shall I google it?".to_string());
+                            }
                             // Not to be looked up: he answers from what he knows, and says so.
                             Some(outcome) if kind == "web_search" && !outcome.success => {
                                 report(&outcome, st.events);
@@ -1915,7 +1923,7 @@ impl Brain {
                     self.inner.history.lock().await.push(json!({ "role": "assistant", "content": line }));
                     model_used = "instant".to_string();
                     interrupted = req.cancel.is_cancelled();
-                } else if st.last_tool.as_ref().is_some_and(|(tool, out)| verbatim || tool == "check_whatsapp_messages" && out.contains("\nSpoken: ")) {
+                } else if st.last_tool.as_ref().is_some_and(|(tool, out)| verbatim || matches!(tool.as_str(), "check_whatsapp_messages" | "check_all_communications") && out.contains("\nSpoken: ")) {
                     // JAI reads the result himself: no model can drop or invent a lesson.
                     let (tool, output) = st.last_tool.clone().unwrap_or_default();
                     let line = self.read_verbatim(&tool, &output);
@@ -3508,7 +3516,7 @@ impl Brain {
         let mut known: Vec<String> = tools.iter().filter_map(|t| t["function"]["name"].as_str().map(String::from)).collect();
         known.extend(brief.tools);
         let calls: Vec<(String, Value)> = crate::examples::calls(&said, &known).into_iter()
-            .filter_map(|call| crate::examples::fitted(request, call, tools))
+            .filter_map(|call| crate::examples::fitted_after(previous.as_ref().map_or("", |(before, ..)| before), request, call, tools))
             .filter(|(name, args)| subject.is_none_or(|prior| name == prior && crate::hyper_cortex::is_read_only(name, args)))
             .collect();
         let written = said.replace('\n', " | ");

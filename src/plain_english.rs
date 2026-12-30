@@ -534,6 +534,18 @@ pub fn known(text: &str) -> Option<String> {
 }
 
 fn in_other_words(s: &str) -> Option<String> {
+    // ("To buy it": he doesn't say which.)
+    static BUY: LazyLock<Regex> = LazyLock::new(|| re(r"^do (?:i|we) still need to buy (?:any |some |the |more )?(\S+(?: \S+)??)(?: today| tomorrow| tonight| this week)?$"));
+    const WHICH: [&str; 11] = ["it", "that", "them", "this", "these", "those", "this one", "that one", "anything", "something", "everything"];
+    if let Some(item) = BUY.captures(s).map(|c| c[1].to_string()).filter(|item| !WHICH.contains(&item.as_str())) {
+        return Some(format!("is {item} on my shopping list"));
+    }
+    // ("In maths", "in a week", "in total": no game.)
+    static HOURS: LazyLock<Regex> = LazyLock::new(|| re(r"^how many hours do i have in (.+)$"));
+    const NONE: [&str; 9] = ["a ", "an ", "the ", "one ", "my ", "total", "this week", "this month", "this year"];
+    if let Some(game) = HOURS.captures(s).map(|c| c[1].to_string()).filter(|game| crate::pim::subject_aliases(game).is_empty() && !NONE.iter().any(|no| game.starts_with(no))) {
+        return Some(format!("how many hours did i play {game}"));
+    }
     const GAME: &str = r"(?:the |my |this )?game";
     // (What German strews in: "mach das mal eben kurz".)
     const MAL: &str = r"(?:(?:mal|bitte|kurz|eben|schnell|jetzt|gleich|doch|einfach|noch|gerade|grad|denn|eigentlich|hier|da) )*";
@@ -615,6 +627,39 @@ fn in_other_words(s: &str) -> Option<String> {
             (format!(r"^frage? mich {MAL}(?:(?:meine|die|ein paar) )?französische?(?: |-)?vokabeln ab$"), "quiz me on French vocabulary"),
             (format!(r"^frage? mich {MAL}(?:(?:meine|die|ein paar) )?latein(?:ische)?(?: |-)?vokabeln ab$"), "quiz me on Latin vocabulary"),
             (format!(r"^frage? mich {MAL}(?:(?:meine|die|ein paar) )?spanische?(?: |-)?vokabeln ab$"), "quiz me on Spanish vocabulary"),
+            (r"^(?:(?:can|could) you )?(?:like )?(?:make|turn) (?:it|this|that|the music) (?:a (?:bit|little|tad)(?: bit)? )?(?:less loud|not (?:so|as|that) loud)$".into(), "turn the volume down a bit"),
+            (r"^wake me(?: up)? (?:a (?:little |tiny )?(?:bit|little)|slightly|somewhat) (later|earlier)$".into(), "set the alarm 15 minutes $1 next time"),
+            (r"^wake me(?: up)?(?: tomorrow (?:a (?:little |tiny )?(?:bit|little)|slightly|somewhat) (later|earlier)| (?:a (?:little |tiny )?(?:bit|little)|slightly|somewhat) (later|earlier) tomorrow)$".into(), "set the alarm 15 minutes $1$2 tomorrow"),
+            (r"^wecke? mich (?:etwas|(?:ein )?bisschen|ein wenig) später(?: auf)?$".into(), "set the alarm 15 minutes later next time"),
+            (r"^wecke? mich morgen (?:etwas|(?:ein )?bisschen|ein wenig) später(?: auf)?$".into(), "set the alarm 15 minutes later tomorrow"),
+            (r"^wecke? mich (?:etwas|(?:ein )?bisschen|ein wenig) früher(?: auf)?$".into(), "set the alarm 15 minutes earlier next time"),
+            (r"^wecke? mich morgen (?:etwas|(?:ein )?bisschen|ein wenig) früher(?: auf)?$".into(), "set the alarm 15 minutes earlier tomorrow"),
+            (r"^(?:cancel|delete|drop|call off|clear) (?:everything|all my plans) (?:on |for |from )?(today|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day|this week|next week)$".into(), "clear my calendar for $1"),
+            (r"^sage? alles (?:am|für) (montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag) ab$".into(), "clear my calendar for $1"),
+            (r"^did (?:the|my|your) (?:last )?backup (?:run|work|go through|finish)$".into(), "when was the last backup"),
+            (r"^send me (?:that|the last|this) clip$".into(), "send the last clip to my phone"),
+            (r"^(?:go|switch|change) back to the old (?:one|wallpaper|background)$|^i (?:liked|prefer) the old (?:one|wallpaper|background)(?: better| more)?$".into(), "undo that"),
+            (r"^i dont want to (?:talk to|be disturbed by|hear from) any(?:one|body)(?: right now| now| today| tonight)?$".into(), "turn on do not disturb"),
+            (r"^(?:yo |hey |so )?what time is it over in (.+?)(?: right)?$".into(), "what time is it in $1"),
+            (r"^put (?:me )?(something(?: \S+){1,3}|some (?:\S+ )?(?:music|tunes|songs|beats|jazz|rock|metal|pop|lofi|techno)) on$".into(), "play $1"),
+            (r"^(?:the|my)(?: pcs?)? fans? (?:is|are|s) (?:going (?:crazy|wild|nuts|mad)|(?:so |really |very )?(?:loud|noisy)|spinning (?:like crazy|so fast|up))$".into(), "why is my PC so loud"),
+            (r"^when (?:did|was) (?:i|the pc|my pc|the computer|my computer) last (?:restart(?:ed)?|reboot(?:ed)?|turned? on|start(?:ed)?|boot(?:ed)?)(?: (?:it|the pc|my pc|the computer))?$|^when was the last (?:restart|reboot)$".into(), "how long has the PC been on"),
+            (r"^what(?:s| has| is) (?:changed|new|different) (?:in|with|since) (?:the|your) (?:last|latest|new|newest) (?:update|version)$|^what changed (?:in|with|since) (?:the|your) (?:last|latest|new|newest) (?:update|version)$".into(), "what's new with you"),
+            (r"^show me the (?:last|latest) (?:picture|photo) (?:you|i) took$".into(), "show me my pictures"),
+            (r"^did you see my (phone|keys?|wallet|glasses|headset|mouse|charger|bag|book|pen|cup|mug|bottle|remote|controller|jacket|watch)(?: anywhere| somewhere)?$".into(), "have you seen my $1"),
+            (r"^what did i just copy$|^was habe? ich (?:gerade|eben) kopiert$".into(), "what's in my clipboard"),
+            (r"^who (?:texted|messaged|wrote(?: to)?) me(?: last)?$|^wer hat mir (?:zuletzt )?geschrieben$".into(), "read my last message"),
+            // (Not a jacket, the alarm, help or to get up.)
+            (r"^do (?:i|we) still need to buy (?:any|some)thing(?: today| tomorrow| tonight| this week)?$".into(), "what's on my shopping list"),
+            (r"^do (?:i|we) still need (?:to get )?(?:any |some |more )?(milk|eggs|bread|butter|cheese|water|flour|sugar|salt|rice|pasta|noodles|coffee|tea|juice|cola|crisps|chips|pizza|cereal|yogh?urt|ham|meat|chicken|fish|salad|lettuce|tomatoes|potatoes|onions|carrots|cucumbers?|apples|bananas|toilet paper|batteries|shampoo|toothpaste|detergent)$".into(), "is $1 on my shopping list"),
+            (r"^how (?:long|much longer) can i still sleep$|^how much (?:longer|more) can i sleep$|^how much sleep (?:do i (?:have|get)|will i get)(?: left)?$|^wie lange kann ich noch schlafen$".into(), "when is my alarm"),
+            (r"^this (?:song|track) (?:really |just )?(?:sucks|is (?:so |really )?(?:bad|terrible|trash|garbage|awful|annoying|boring))$|^i (?:really )?hate this (?:song|track)$".into(), "I don't like this song"),
+            (r"^who (?:even|actually|the hell) (?:sings|plays|made) (?:this|that|it)(?: song)?$".into(), "who sings this"),
+            (r"^loop (?:it|that|this(?: one| song| track)?)$|^put (?:it|this(?: song| one)?) on (?:loop|repeat)$".into(), "repeat this song"),
+            (r"^what was i playing (yesterday|last week|last month|on \S+day)$".into(), "what did I play $1"),
+            (r"^move (?:yourself |yourselves )?over(?: there| a bit)?$|^rutsch(?:e)? (?:mal )?(?:rüber|zur seite)$".into(), "you're in the way"),
+            (r"^play (?:me )?(?:the|that|my) (?:song|track|one) (?:(?:that )?i (?:always|usually|mostly|keep) (?:listen(?:ing)? to|play(?:ing)?|hear(?:ing)?)|i like (?:the )?most)$".into(), "play my most played song"),
+            (r"^record (?:for )?the next (.+)$".into(), "record the screen for $1"),
             (format!(r"^mache? (?:das|es) {MAL}(?:nochmal|noch mal|noch einmal|wieder)$|^wiederhole? (?:das|es)$"), "do that again"),
             (format!(r"^(?:mache?|schließe?) {MAL}(?:den |die |das |all(?:e|es) |all (?:den|die|das) )?(?:(?:ganzen?|gesamten?) )?(?:kram|zeug|mist|programme|ganzen programme) {MAL}(?:zu|weg)$|^(?:close|shut) (?:down )?(?:the whole lot|all of (?:it|this|that|them)|the whole thing)$"), "close everything"),
             (r"^wie komme? ich (?:am (?:besten|schnellsten) )?(?:nach hause|heim)$".into(), "directions to home"),
@@ -722,7 +767,9 @@ fn in_other_words(s: &str) -> Option<String> {
             (r"^(?:(?:was|were) (?:a|any|some|one)|is (?:a|one))(?: of my)? (?:lessons?|class(?:es)?|periods?) cancell?ed(?: (today|tomorrow|this week))?$".into(), "is anything cancelled ${1:today}"),
             (r"^how (?:long|much longer) (?:is|does|will) (?:the |my )?timer (?:still )?(?:going|run|running|take|last|go)(?: for| on)?$".into(), "how long is left on the timer"),
             (r"^how (?:long|much longer) (?:is|does|will) (?:the |my )?(.+?) timer (?:still )?(?:going|run|running|take|last|go)(?: for| on)?$".into(), "how long is left on the $1 timer"),
-            (r"^wake me(?: up)? ((?:\S+ ){1,3}?(?:minutes?|hours?)) (later|earlier)(?: tomorrow)?$".into(), "set my alarm $1 $2"),
+            (r"^wake me(?: up)? ((?:\S+ ){1,3}?(?:minutes?|hours?)) (later|earlier)$".into(), "set my alarm $1 $2 next time"),
+            (r"^wake me(?: up)? ((?:\S+ ){1,3}?(?:minutes?|hours?)) (later|earlier) tomorrow$".into(), "set my alarm $1 $2 tomorrow"),
+
             (r"^what (?:happened|is happening|is going on|happens) in ([a-z ]{3,24}?)(?: today| right now| at the moment)?$".into(), "news from $1"),
             (r"^(?:how is|hows|how does) (?:my |the )?(?:3d )?print(?:er)? (?:doing|going|getting on|look|looking)$".into(), "printer status"),
             (r"^(?:what did|did) ([a-z]+) (?:text(?: me| us)?|(?:write|message) (?:me|us))(?: back)?$".into(), "read me the messages from $1"),
@@ -782,7 +829,8 @@ fn in_other_words(s: &str) -> Option<String> {
             (r"^übersetze? (?:mir )?(?:das )?was ich kopiert habe$".into(), "translate what I copied"),
             (r"^wann (?:fängt|beginnt|geht) (?:die |meine )?schule morgen (?:an|los)$|^wann (?:fängt|beginnt|geht) morgen (?:die |meine )?schule(?: an| los)?$|^wann muss ich morgen (?:in der|in die|zur) schule(?: sein)?$".into(), "when does school start tomorrow"),
             (r"^wie lange (?:läuft|geht|dauert|braucht) der (.+?)[ -]?timer noch$".into(), "how long is left on the $1 timer"),
-            (r"^wecke? mich (?:morgen )?(\S+) minuten (später|früher)(?: als sonst)?$".into(), "set my alarm $1 minutes $2"),
+            (r"^wecke? mich (\S+) minuten (später|früher)(?: als sonst)?$".into(), "set my alarm $1 minutes $2 next time"),
+            (r"^wecke? mich morgen (\S+) minuten (später|früher)(?: als sonst)?$".into(), "set my alarm $1 minutes $2 tomorrow"),
             (r"^ich (?:gehe?|bin|muss) (?:mal )?(?:kurz|schnell|eben) (?:mal )?(?:weg|afk|raus|aufs klo|was essen)$|^bin (?:gleich|kurz|sofort) (?:wieder da|weg|afk)$".into(), "I'll be right back"),
             (r"^was ist (?:heute |gerade |gestern )?in ([a-zäöü]{4,20}) (?:heute |gerade |gestern )?(?:passiert|los|geschehen)$".into(), "Nachrichten aus $1"),
             (r"^(?:rede?|sprich|sprech) (?:bitte )?(?:etwas |ein bisschen |mal )?(langsamer|schneller)$".into(), "talk $1"),
@@ -926,7 +974,7 @@ mod tests {
             ("Which lessons were cancelled?", "is anything cancelled today"),
             ("Which lessons are cancelled tomorrow?", "is anything cancelled tomorrow"),
             ("How long is the pizza timer still going?", "how long is left on the pizza timer"),
-            ("Wake me ten minutes later tomorrow", "set my alarm ten minutes later"),
+            ("Wake me ten minutes later tomorrow", "set my alarm ten minutes later tomorrow"),
             ("What happened in Germany today?", "news from germany"),
             ("How is my printer doing?", "printer status"),
             ("Start the game I played last", "start the last game"),
@@ -949,7 +997,7 @@ mod tests {
             ("Was habe ich gestern heruntergeladen?", "what did i download yesterday"),
             ("Wann fängt die Schule morgen an?", "when does school start tomorrow"),
             ("Wie lange läuft der Pizza Timer noch?", "how long is left on the pizza timer"),
-            ("Weck mich morgen zehn Minuten später", "set my alarm 10 minutes later"),
+            ("Weck mich morgen zehn Minuten später", "set my alarm 10 minutes later tomorrow"),
             ("Red langsamer", "talk slower"),
             ("Was ist heute in Deutschland passiert?", "nachrichten aus deutschland"),
             ("Party Lyrics auf dem zweiten Monitor", "put the party lyrics on the second monitor"),
@@ -999,6 +1047,7 @@ mod tests {
     /// (Such a wording made the program fall over: "open the browser on the left monitor and Discord on the right one".)
     #[test]
     fn a_wording_is_not_put_in_other_words_again_and_again() {
+        let _one = crate::kit::test_lock();
         let mut wrong: Vec<String> = Vec::new();
         for said in ["Open the browser on the left monitor and Discord on the right one", "Get rid of this window", "Pause hand control for an hour", "No games after ten", "Find my English essay", "The internet is not working"] {
             let wording = known(said).unwrap_or_default();
@@ -1033,6 +1082,14 @@ mod tests {
             ("Wann schreiben wir Mathe?", "wann schreiben wir die mathearbeit"), ("Wann hab ich Schluss?", "when does school end"), ("Wann haben wir morgen Schluss?", "when does school end tomorrow"),
             ("Wen hab ich in Mathe?", "who do i have in mathe"), ("Was haben wir in Deutsch auf?", "what homework do we have in deutsch"), ("Lass den PC an", "keep my pc awake"),
             ("Nimm die letzten dreißig Sekunden auf", "speichere die letzten dreißig sekunden"), ("Hören die mich?", "am i muted in discord"), ("Passt schon", "never mind"), ("Nee, lass mal", "never mind"), ("Ach egal", "never mind"),
+            ("Wake me a bit later", "set the alarm 15 minutes later next time"), ("Wake me up a little earlier tomorrow", "set the alarm 15 minutes earlier tomorrow"), ("Weck mich morgen etwas früher", "set the alarm 15 minutes earlier tomorrow"),
+            ("Cancel everything on Friday", "clear my calendar for friday"), ("Sag alles am Freitag ab", "clear my calendar for freitag"), ("Did the backup run?", "when was the last backup"), ("Send me that clip", "send the last clip to my phone"),
+            ("Go back to the old one", "undo that"), ("I don't want to talk to anyone right now", "turn on do not disturb"),
+            ("Can you like make it a bit less loud?", "turn the volume down a bit"), ("Yo, what time is it over in Tokyo right now?", "what time is it in tokyo"), ("Put me something chill on", "play something chill"),
+            ("The fan is going crazy", "why is my pc so loud"), ("When did I last restart?", "how long has the pc been on"), ("Move over there", "you're in the way"), ("Play the song I always listen to", "play my most played song"), ("What changed in the last update?", "what's new with you"), ("Did you see my phone?", "have you seen my phone"),
+            ("Show me the last picture you took", "show me my pictures"), ("What did I just copy?", "what's in my clipboard"), ("Who texted me last?", "read my last message"), ("Do I still need tomatoes?", "is tomatoes on my shopping list"), ("Do I still need to buy milk today?", "is milk on my shopping list"),
+            ("How long can I still sleep?", "when is my alarm"), ("This song sucks", "i don't like this song"), ("Who even sings this?", "who sings this"), ("Loop it", "repeat this song"), ("What was I playing last week?", "what did i play last week"),
+            ("How many hours do I have in Minecraft?", "how many hours did i play minecraft"), ("Record the next five minutes", "record the screen for five minutes"),
             ("Is my headset on?", "how much battery does my headset have"), ("Ist mein Headset an?", "wie viel akku hat mein headset noch"), ("Frag mich Vokabeln ab", "quiz me on vocabulary"), ("Frag mich mal englische Vokabeln ab", "quiz me on english vocabulary"),
             ("Mach das nochmal", "do that again"), ("Mach den ganzen Kram zu", "close everything"), ("Close the whole lot", "close everything"), ("Wie komm ich zum Bahnhof?", "directions to bahnhof"),
             ("How do I get to the train station?", "directions to the train station"), ("Wie viel hab ich heute gezockt?", "wie lange habe ich heute gespielt"), ("Zeig mir, was heute ansteht", "what's on my calendar today"), ("Sag mir mal, was morgen so ansteht", "what's on my calendar tomorrow"),
@@ -1051,7 +1108,7 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-        for said in ["Set a timer for five minutes", "Set a timer for ten minutes thirty seconds", "Shut everything", "What the hell", "Play it at 30 percent"] {
+        for said in ["Do I still need to buy it?", "Do I still need to buy that today?", "Do I still need a jacket?", "Do I still need the alarm?", "Do I still need to get up?", "Do I still need help?", "How many hours do I have on Monday?", "How many hours do I have in maths?", "How many hours do I have in a week?", "Set a timer for five minutes", "Set a timer for ten minutes thirty seconds", "Shut everything", "What the hell", "Play it at 30 percent"] {
             assert_eq!(known(said), None, "{said}");
         }
         assert_eq!(known("Kill this window"), None, "that ends its program");

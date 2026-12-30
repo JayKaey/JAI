@@ -92,6 +92,22 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 /// Every change, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        date: "2026-12-30",
+        name: "Calm beside your games",
+        entries: &[
+            better("Quicker answers beside a game", "His voice stays loaded while you play. It was loaded again and again, seconds each time."),
+            added("Back into your last game", "“Open that game I played yesterday”, “start my last game”, “starte mein letztes Spiel”."),
+            added("Homework all done", "“I finished my homework”: he offers to tick off everything that was still open."),
+            added("When was that again?", "Right after a reminder or an alarm: “when's that due?”, “not now, in two hours”."),
+            better("Wake me a bit later", "“Wake me earlier tomorrow” moves your alarm instead of setting a second one."),
+            better("Loosely spoken English", "“Put me something chill on”, “who texted me last?”, “did the backup run?” and thirty more."),
+            fixed("Names he made up", "“Not now, in two hours” set a play limit for Fortnite. He only uses names you said."),
+            fixed("Who won the last World Cup?", "He named the wrong country. Now he reads the winner in the article on that very year."),
+            fixed("Tomorrow, said after midnight", "“Wake me at seven tomorrow”, said at one at night, rang a day late. Now it's that morning."),
+            fixed("Move that to next week", "Friday's appointment went to Tuesday. It stays on its day of the week now."),
+        ],
+    },
+    Release {
         date: "2026-12-29",
         name: "He calls you",
         entries: &[

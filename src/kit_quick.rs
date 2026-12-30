@@ -652,7 +652,7 @@ fn golden(args: &Value) -> Result<String, String> {
     let tomorrow = now.date() + Duration::days(1);
     let clock = |t: NaiveTime| t.format("%H:%M").to_string();
     if args["day"] == "tomorrow" {
-        return reply(match day_hours(tomorrow) {
+        return reply(match day_hours(crate::pim::parse_day("tomorrow", now.date()).unwrap_or(tomorrow)) {
             Some([(m, _), (e, _)]) => format!("Tomorrow's golden hours, Sir: {} to {} in the morning, {} to {} in the evening.", clock(m.0), clock(m.1), clock(e.0), clock(e.1)),
             None => "There is no golden hour at your home tomorrow, Sir.".into(),
         });

@@ -67,6 +67,13 @@ static HOMEWORK: LazyLock<Regex> = LazyLock::new(|| {
         r"^(?:what|which) homework (?:is (?:still |yet )?(?:left|due|open|missing|there|to do)|do (?:i|we) (?:still )?have|have (?:i|we) (?:still )?got)|^(?:(?:whats|what is) due|what do (?:i|we) have to (?:do|hand in|turn in) for school|what (?:is|do (?:i|we) have) due){WHEN}(?: (?:at|for|in) school)?$|^was habe? (?:ich|wir){WANN} auf$|^(?:do (?:i|we) have|have (?:i|we) got|did (?:i|we) get|is there|are there|got) (?:any |some |more )?homework{WHEN}$|^(?:any |my )?homework{WHEN}$|^(?:whats|what is|what are) (?:my|the) homework{WHEN}$|^(?:show|list|read|tell|check)(?: me)? (?:my|the) homework{WHEN}$|^did i (?:finish|do) (?:all (?:of )?)?my homework{WHEN}$|^(?:is|have i got) (?:all (?:of )?)?my homework done$|^welche hausaufgaben (?:habe ich|haben wir|hab ich|sind offen|muss ich machen)|^(?:habe|hab|haben) (?:ich|wir) (?:noch |irgendwelche )?hausaufgaben{WANN}$|^(?:gibt es|sind) (?:noch )?hausaufgaben{WANN}$|^was (?:habe|hab|haben) (?:ich|wir) (?:für hausaufgaben )?(?:für morgen |bis morgen )?auf$|^(?:zeig(?:e)? (?:mir )?)?(?:meine )?hausaufgaben{WANN}$"
     ))
 });
+/// "I finished my homework": all of it, no subject.
+static HOMEWORK_ALL: LazyLock<Regex> = LazyLock::new(|| {
+    re(concat!(
+        r"^(?:(?:i|im|i am|ive|i have) (?:just |finally )?(?:(?:done|finished|through) with|finished|did|done|completed) (?:all )?(?:of )?(?:my |the )?homework|(?:all )?(?:my |the )?homework(?:s| is)? (?:all )?(?:done|finished|complete))(?: now| for today)?$|",
+        r"^(?:(?:alle |meine |die )*hausaufgaben (?:sind )?(?:alle )?(?:fertig|erledigt|gemacht)|ich bin mit (?:(?:allen |meinen |den )*hausaufgaben) (?:fertig|durch)|ich habe? (?:(?:alle |meine |die )*hausaufgaben) (?:fertig|gemacht|erledigt))$"
+    ))
+});
 static HOMEWORK_TICK: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
         r"^(?:my |the )?{SUBJECT} homework (?:is )?(?:done|finished)$|^i (?:did|finished|have done|'ve done) (?:my |the )?(?P<s2>[\p{{L}}][\p{{L}} ]{{1,30}}?) homework$|^(?P<s3>[\p{{L}}][\p{{L}}]{{1,30}})[- ]?hausaufgaben (?:sind )?(?:erledigt|fertig|gemacht)$|^ich habe (?:die |meine )?(?P<s4>[\p{{L}}][\p{{L}}]{{1,30}})[- ]?hausaufgaben (?:gemacht|erledigt)$"
@@ -369,7 +376,8 @@ fn holidays_line(all: &[Holiday], ask: &str, which: Option<&str>, today: NaiveDa
     let day = |d: NaiveDate| d.format("%A %-d %B").to_string();
     let away = |d: NaiveDate| match (d - today).num_days() {
         ..=0 => "today".to_string(),
-        1 => "tomorrow".to_string(),
+        1 if crate::pim::is_tomorrow(d, crate::pim::clock_on(today)) => "tomorrow".to_string(),
+        1 => "in one day".to_string(),
         n @ 2..=20 => format!("in {n} days"),
         n => format!("in {} weeks", (n + 3) / 7),
     };
@@ -540,6 +548,9 @@ pub fn school_command(s: &str) -> Option<Value> {
     }
     if HOMEWORK.is_match(s) {
         return Some(json!({"action": "homework"}));
+    }
+    if HOMEWORK_ALL.is_match(s) {
+        return Some(json!({"action": "homework_done", "subject": "all"}));
     }
     if let Some(c) = HOMEWORK_TICK.captures(s) {
         return Some(json!({"action": "homework_done", "subject": subject(&pick(&c, &["s", "s2", "s3", "s4"])?)?}));
@@ -970,7 +981,7 @@ pub async fn school(ctx: &crate::tools::ToolContext, args: &Value) -> Result<Str
             Ok(say(&line, &line))
         }
         "tomorrow" => {
-            let mut day = today + Days::days(1);
+            let mut day = crate::pim::parse_day("tomorrow", today).unwrap_or(today);
             // (Friday evening: "tomorrow" at school is Monday.)
             while matches!(day.weekday(), chrono::Weekday::Sat | chrono::Weekday::Sun) {
                 day += Days::days(1);
@@ -1002,7 +1013,7 @@ pub async fn school(ctx: &crate::tools::ToolContext, args: &Value) -> Result<Str
             let said = args["day"].as_str().unwrap_or("");
             let next_week = matches!(said, "next week" | "nächste woche");
             let day = match crate::pim::parse_day(said, today).filter(|_| !next_week) {
-                Some(day) if matches!(said, "today" | "heute") => day,
+                Some(day) if matches!(said, "today" | "heute" | "tomorrow" | "morgen") => day,
                 // ("For Monday", on a Monday.)
                 Some(day) if day <= today => today + Days::days(7),
                 Some(day) => day,
@@ -1164,13 +1175,32 @@ pub async fn school(ctx: &crate::tools::ToolContext, args: &Value) -> Result<Str
         "homework" | "homework_done" => {
             // (WebUntis switched off or out of reach: what itslearning holds is still homework.)
             let (all, why) = tasks_there(&ctx.pim, today, today + Days::days(14)).await;
-            if let (true, Some(why)) = (all.is_empty(), why) {
+            let every = args["subject"] == "all";
+            if let (true, Some(why)) = (all.is_empty() && !every, why) {
                 return Err(why);
             }
             let done: Vec<String> = crate::kit::list(HOMEWORK_DONE).into_iter().map(|(k, _, _)| k).collect();
             let mut open = open_homework(&all, &done);
             let mut spoken = String::new();
-            if args["action"] == "homework_done" {
+            if every && args["sure"] != true {
+                let mut subjects: Vec<String> = Vec::new();
+                for task in &open {
+                    if !subjects.contains(&task.subject) {
+                        subjects.push(task.subject.clone());
+                    }
+                }
+                if subjects.is_empty() {
+                    return Ok(say("Well done, Sir.", "Well done, Sir."));
+                }
+                let question = format!("Well done, Sir. Shall I tick off {}?", crate::briefing::join_and(&subjects));
+                return crate::missing::run(&json!({ "question": question, "offer": { "tool": "school_day", "args": { "action": "homework_done", "subject": "all", "sure": true } } }));
+            }
+            if every {
+                for task in open.drain(..) {
+                    crate::kit::put(HOMEWORK_DONE, &task.id, &json!(true))?;
+                }
+                spoken = "All ticked off, Sir. ".to_string();
+            } else if args["action"] == "homework_done" {
                 let subject = args["subject"].as_str().ok_or("Which subject, Sir?")?;
                 let task = homework_of(&open, subject).ok_or_else(|| format!("I see no open {subject} homework, Sir."))?;
                 crate::kit::put(HOMEWORK_DONE, &task.id, &json!(true))?;
@@ -1182,7 +1212,7 @@ pub async fn school(ctx: &crate::tools::ToolContext, args: &Value) -> Result<Str
             let what = open.first().map(|task| task.text.trim()).filter(|what| !what.is_empty() && what.split_whitespace().count() <= 8);
             let what = what.map_or(String::new(), |what| format!(", {}", what.trim_end_matches('.')));
             spoken.push_str(&match open.len() {
-                0 => "No homework left, Sir.".to_string(),
+                0 => format!("No homework left{}.", if every { "" } else { ", Sir" }),
                 1 => format!("One left: {} by {}{what}.", open[0].subject, open[0].date.format("%A")),
                 n => format!("{n} left; the next is {} by {}{what}.", open[0].subject, open[0].date.format("%A")),
             });
@@ -1282,6 +1312,10 @@ mod tests {
             ("habe ich noch Hausaufgaben auf?", json!({"action": "homework"})),
             ("was hab ich für morgen auf", json!({"action": "homework"})),
             ("Hausaufgaben", json!({"action": "homework"})),
+            ("I finished my homework", json!({"action": "homework_done", "subject": "all"})),
+            ("I'm done with my homework", json!({"action": "homework_done", "subject": "all"})),
+            ("Homework's done", json!({"action": "homework_done", "subject": "all"})),
+            ("Ich bin mit den Hausaufgaben fertig", json!({"action": "homework_done", "subject": "all"})),
             ("maths homework done", json!({"action": "homework_done", "subject": "mathematics"})),
             ("mathe hausaufgaben erledigt", json!({"action": "homework_done", "subject": "mathematics"})),
             ("ich habe die physik hausaufgaben gemacht", json!({"action": "homework_done", "subject": "physics"})),
