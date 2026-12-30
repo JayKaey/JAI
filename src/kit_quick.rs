@@ -48,7 +48,7 @@ pub(crate) fn num(word: &str) -> Option<u32> {
 }
 
 /// A uniform number below `n` (n > 0) from the operating system's randomness.
-fn below(n: u64) -> Result<u64, String> {
+pub(crate) fn below(n: u64) -> Result<u64, String> {
     use ring::rand::{SecureRandom, SystemRandom};
     let limit = u64::MAX - u64::MAX % n;
     loop {

@@ -355,6 +355,19 @@ fn whole_frame(got: &mut Vec<u8>) -> Result<Option<(bool, u8, Vec<u8>)>, String>
     Ok(Some((first & 0x80 != 0, first & 0x0F, payload)))
 }
 
+/// The server's side of it: `stream`, whose request is read already and asked for this line with `key`.
+pub async fn answered(stream: impl Io + 'static, key: &str) -> Result<(Reader, Writer), String> {
+    let io: Box<dyn Io> = Box::new(stream);
+    agreed(BufReader::new(io), key).await
+}
+
+async fn agreed(mut stream: Stream, key: &str) -> Result<(Reader, Writer), String> {
+    let response = format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n", accept_key(key));
+    stream.write_all(response.as_bytes()).await.map_err(|e| e.to_string())?;
+    stream.flush().await.map_err(|e| e.to_string())?;
+    Ok(split(stream, false))
+}
+
 /// The server side of the handshake, for the tests' local mock gateways: the request head
 /// (to check the path and query) and the connection.
 #[cfg(test)]
@@ -363,9 +376,7 @@ pub async fn accept(tcp: TcpStream) -> Result<(String, Reader, Writer), String> 
     let mut stream = BufReader::new(io);
     let head = read_head(&mut stream).await?;
     let key = header(&head, "sec-websocket-key").ok_or("no Sec-WebSocket-Key")?;
-    let response = format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n", accept_key(&key));
-    stream.get_mut().write_all(response.as_bytes()).await.map_err(|e| e.to_string())?;
-    let (reader, writer) = split(stream, false);
+    let (reader, writer) = agreed(stream, &key).await?;
     Ok((head, reader, writer))
 }
 

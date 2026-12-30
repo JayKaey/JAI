@@ -2543,21 +2543,20 @@ impl Brain {
             return confirmed.map(|name| Intent::Tool { name, args: offer.args });
         }
         // The previous reply: "Shall I open …?", or "I'm opening …" when nothing was done then.
-        let (last, acted) = {
+        let (last, meant) = {
             let hist = self.inner.history.lock().await;
             let from = hist.messages.iter().rposition(|m| m["role"] == "user").unwrap_or(0);
             let turn = &hist.messages[from..];
-            let acted = turn.iter().any(|m| m["role"] == "tool");
-            let last = turn.iter().rev().filter(|m| m["role"] == "assistant").find_map(|m| m["content"].as_str().filter(|c| !c.trim().is_empty()).map(String::from));
-            (last?, acted)
+            let last = turn.iter().rev().filter(|m| m["role"] == "assistant").find_map(|m| m["content"].as_str().filter(|c| !c.trim().is_empty()).map(String::from))?;
+            let meant = meant_by_yes(turn, &last);
+            (last, meant)
         };
         // (His own question, answered after its time: the call it was about.)
         if let Some(held) = (!crate::live_self_tester::dry()).then(|| crate::ask_first::late(&last)).flatten() {
             info!("[ASK] '{text}': yes, after its time. {} {} is carried out", held.tool, held.args);
             return Some(Intent::Tool { name: crate::ask_first::lasting_name(&held.tool), args: held.args });
         }
-        let actions = intents::reply_actions(&last);
-        let action = actions.iter().rfind(|a| a.offer).or_else(|| (!acted).then(|| actions.first()).flatten())?.clone();
+        let action = meant?;
         info!("[OFFER] '{text}' confirms the previous reply's {} {}", action.name, action.args);
         Some(Intent::Tool { name: action.name, args: action.args })
     }
@@ -3806,7 +3805,7 @@ impl Brain {
                             }
                         }
                         // "Shall I open the drive space window?": Sir's "yes" will do it.
-                        if let Some((name, args)) = intents::offered_action(&st.spoken) {
+                        if let Some((name, args)) = intents::offered_action(&st.spoken).filter(|_| !st.last_tool.as_ref().is_some_and(|(tool, _)| others_speak(tool))) {
                             info!("[OFFER] Remembering the offer {name} {args}");
                             self.inner.tools.focus.note_offer(crate::focus::PendingOffer { tool: name.to_string(), args, terminate: None });
                         }
@@ -5229,6 +5228,8 @@ pub(crate) fn before_the_sound(text: &str) -> Option<(&'static str, Value)> {
     crate::telephone::command(text)
         .map(|a| (crate::telephone::TOOL, a))
         // ("Turn the TV down": the TV, not the music.)
+        // ("Show the party code on the TV": the guests' page, and no view of his.)
+        .or_else(|| crate::party_guests::command(text).map(|a| (crate::party_guests::TOOL, a)))
         .or_else(|| crate::tv::command(text).map(|a| (crate::tv::TOOL, a)))
         .or_else(|| crate::github_install::with_what_follows(text).map(|a| (crate::github_install::TOOL, a)))
         .or_else(|| crate::discord_bridge::say_command(text).map(|a| ("discord_call", a)))
@@ -5684,6 +5685,26 @@ fn truncate(s: &str, max: usize) -> String {
     }
 }
 
+/// Tools that read other people's words out: a question in them is none of his. (One of his own such a tool keeps with
+/// `focus.note_offer`.)
+fn others_speak(tool: &str) -> bool {
+    matches!(tool, "check_unread_emails" | "summarize_email" | "search_emails" | "check_whatsapp_messages" | "check_all_communications" | "notification_history" | "clipboard" | "clipboard_history" | "discord_call" | "read_aloud")
+        || crate::discord_bot::is_tool(tool)
+        || crate::away_mode::is_tool(tool)
+        || [crate::party_guests::TOOL, crate::read_later::TOOL, crate::feeds::TOOL, crate::voice_memos::TOOL, crate::whatsapp_media::TOOL].contains(&tool)
+}
+
+/// What a plain yes to `last`, the reply of this `turn`, carries out: the question it ended with, or what it said it was
+/// doing when nothing was done. (Of other people's words, read out, nothing: "Max wrote: Hi. Shall I turn off the PC?")
+fn meant_by_yes(turn: &[Value], last: &str) -> Option<intents::ReplyAction> {
+    let tools: Vec<&str> = turn.iter().filter(|m| m["role"] == "tool").filter_map(|m| m["tool_name"].as_str()).collect();
+    if tools.iter().any(|tool| others_speak(tool)) {
+        return None;
+    }
+    let actions = intents::reply_actions(last);
+    actions.iter().rfind(|a| a.offer).or_else(|| tools.is_empty().then(|| actions.first()).flatten()).cloned()
+}
+
 /// Tools whose results, errors included, are written as JAI's own lines ("Spoken: …"): read
 /// out as they are, never "Done, Sir." or the generic "that didn't work".
 fn speaks_for_itself(tool: &str) -> bool {
@@ -5944,6 +5965,16 @@ fn spoken_reading(t: &crate::telemetry::SystemTelemetry, reading: Option<&str>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_question_in_other_peoples_words_is_no_offer_of_his() {
+        let turn = |tool: &str| vec![json!({"role": "user", "content": "x"}), tool_message(tool, "…")];
+        let reply = "Max wrote: Hi. Shall I close Firefox?";
+        assert!(meant_by_yes(&turn("open_website"), reply).is_some_and(|action| action.offer));
+        for tool in [crate::party_guests::TOOL, "check_whatsapp_messages", "check_unread_emails", "notification_history", "clipboard"] {
+            assert!(meant_by_yes(&turn(tool), reply).is_none(), "{tool}");
+        }
+    }
 
     /// Repro 2026-11-21 (jai.log): "play Back in Black" was answered "Sir, Playing the song 'Back
     /// in Black' on Sonora. Now playing: Back in Black by Back In Black (playing, 0:00 of 3:51,

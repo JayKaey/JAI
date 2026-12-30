@@ -21,6 +21,8 @@ Speech recognition, answers, and the voice all run locally. Setup downloads the 
 - “Jay, when the download is done, shut down the PC” or “Jay, stop the music after this song.” [He waits for it](GUIDE.md#when-this-is-done-do-that).
 - “Jay, call me when my alarm goes off” or “Jay, call Max and tell him I'm late.” [He has a telephone line of his own](GUIDE.md#telephone).
 - “Jay, talk from the TV”, “Jay, show my screen on the TV” or “Jay, count down to New Year on the TV.” [He speaks from your Samsung TV](GUIDE.md#samsung-tv), shows there what you want and works it like its remote.
+- “Jay, play my music on the TV”, “Jay, let my guests in” or “Jay, let's do a quiz.” [Your guests have a page of their own](GUIDE.md#samsung-tv) for songs, pictures and answers.
+- On your phone, log in once on [his page](GUIDE.md#phone-page): talk to him, turn the Earth with your fingers and use the phone as the PC's touchpad.
 - “Jay, turn off the screens.” They all go dark while the PC goes on, [now or at a time](GUIDE.md#pc-power).
 - While Firefox is playing audio, say “Jay, turn down the volume in Firefox.”
 - “Jay, start party lyrics.” [Fairy and Back in Black](GUIDE.md#party-lyrics) each have a continuous 3D show.

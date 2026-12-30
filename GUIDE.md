@@ -1926,17 +1926,31 @@ putting back and says so once.
 ## Phone page
 
 "Pair my phone" shows the code; the page then opens in the phone's browser, in your PC's colours, and
-can stand on the home screen like an app. Five screens, by a tap below or a swipe:
+can stand on the home screen like an app.
+
+**It is yours alone.** The page asks for the name and the password of your account, the one you made
+on the PC (Accounts), once per phone and browser; after that the phone stays logged in. A link by
+itself opens nothing. What the phone keeps is a key in a cookie that no script can read and no other
+page can use, and J.A.I. keeps only its fingerprint. Wrong passwords are counted: a handful for one
+name within ten minutes, and thirty a day from outside your home, whoever they come from; then the
+door is shut for a while, out there alone: at home you get in all the same. The PC notes quietly when a phone logs in. More, Logged-in phones lists them
+and logs one out, or all but this one; so do the Accounts window and "log out all my phones". Friends
+with an account of their own get their own page, without your PC's keys.
+
+Four screens, by a tap below or a swipe:
 
 - **Talk:** his core as it stands on your PC (the same drawing code, compiled for the browser:
-  `web/`, `assets/core.wasm`). Hold it, or the key below, to speak; a touch silences him. He answers
-  in his own voice, made on the PC sentence by sentence; the phone's own voice only steps in when
-  that one doesn't come. "Listen all the time" makes the phone his ear in another room.
+  `web/`, `assets/core.wasm`). Tap the round key and speak: he answers when you stop. Held, it listens
+  until you let go. He answers in his own voice, made on the PC sentence by sentence; the phone's own
+  voice only steps in when that one doesn't come. "Hands-free" makes the phone his ear in another room.
+- **Touch:** your fingers steer what stands on the PC's screen or on your TV. On a view of his (the
+  Earth, a picture, a 3D model, his mind) one finger drags, two zoom, twist and tilt, and two taps go
+  closer. With "PC" chosen the phone is a touchpad with a keyboard. While you steer, the TV shows
+  single pictures that come at once instead of the film, which is two or three seconds behind.
 - **Control:** what plays, with its cover, its place in the song and the keys for it; the keys for
-  your TV; how busy the PC is; lock, sleep, wake and your protocols.
-- **Board:** what he put there, and your lists.
-- **Tools:** files to and from the phone, a note, and what the page may use of the phone.
-- **Look:** another theme for the phone alone.
+  your TV; lock, sleep, wake and your protocols.
+- **More:** files to and from the phone, the board, your lists, a note, the scanner, colours for the
+  phone alone, the phones that are logged in, and a new password (every other phone then logs in again).
 
 A phone whose browser draws no WebGL gets a plain ring in the core's place; all else works there.
 
@@ -1979,11 +1993,11 @@ the PC; the phone only listens, shows and acts.
   out, and the PC's phone status says so two days ahead. AltStore and Sideloadly work too (they
   re-sign from a PC); a paid Apple developer account signs for a year.
 - **Pairing:** on the PC say "pair my phone" ("Handy koppeln"), then tap SCAN CODE in the app and
-  point the camera at any code in the pairing window: it pairs and connects by itself. Scanning the
-  IPHONE APP code with the Camera app works too (`jai://pair?u=…&k=…&fp=…`; the app shows the PC's
+  point the camera at the IPHONE APP code in the pairing window: it pairs and connects by itself (the
+  codes for the phone page hold no key any more). Scanning it with the Camera app works too (`jai://pair?u=…&k=…&fp=…`; the app shows the PC's
   address and asks before it pairs, so a stranger's link cannot take it over), and PASTE LINK takes
   that link from the clipboard. On the home network the app accepts exactly the PC's certificate
-  (pinned by its fingerprint, which both codes carry); through the tunnel it verifies normally.
+  (pinned by its fingerprint, which the code carries); through the tunnel it verifies normally.
   SETUP > UNPAIR forgets the PC.
 - **Use:** hold the key and speak (let go to send), tap once for hands-free (the phone's own voice
   detector ends the sentence and he listens again after each answer), or type; the conversation
@@ -3270,11 +3284,46 @@ warns of that page first, because its certificate is this PC's own.
 **What stands on the PC, on the TV** (`tv_show.rs`). "Show my screen on the TV" (or "my second monitor",
 "this window", "Discord"): a live film of it with the PC's sound, as large as the TV takes (1920 × 1080)
 and a second or two behind. "Show the news on the TV", "show the party lyrics on the TV": a view of his
-own he opens here for it. What he only says, such as the weather, stands there in large letters. "Play my
-music on the TV" sends the sound alone, with the song's title and cover. "Show my holiday pictures on the
+own he opens here for it. What he only says, such as the weather, stands there in large letters. "Show my holiday pictures on the
 TV", "show the pictures from yesterday on the TV": they take turns, and "next picture on the TV" turns to the next. "Put the timer on the TV", "show the time on the
 TV", "put happy birthday on the TV". "Count down to New Year on the TV" shows the last minute in large
 figures, then the year and fireworks. "Take that off the TV" ends it. While he speaks, a film is quieter.
+
+**Your music on the TV** (`tv_player.rs`). "Play my music on the TV" needs no page of his there: he turns
+the TV on if it sleeps and gives its own player for the home network (DLNA) an address of this PC's, from
+which it fetches what your programs play, as from a radio station (`/tv/sound…`, for the key of this one
+time alone). Songs change by themselves; you choose and pause them as always, and the TV follows a few
+seconds later. No two makes take the same form of sound: he offers MP3, WAV, raw sound and a film without
+pictures one after another, those the TV names first, and remembers which one played. Where his page stands
+on the TV, the music sounds from there, with the song's title and cover; if he comes to the TV later, it
+moves there with him. "Take the music off the TV" ends it, and so does leaving it with the TV's remote.
+
+**Your guests** (`party_guests.rs`). "Let my guests in" puts a code on the TV (while he isn't there, on
+this PC's screen; "show the party code on the TV" brings him there with it): large for forty seconds,
+then small in the corner. Whoever scans it with a phone gets a page (`assets/party.html`, in English or
+German) and can do three things: wish for a song, which goes to the end of Sonora's queue; write a line,
+which stands on the TV for eight seconds; send a picture, which stands there for nine and is kept in your
+Pictures, in "Party" and the day. "Who wished for this song?", "what did my guests write?" and "close the
+party page" are yours alone. The code holds a key for this evening: it ends with the page, after fourteen
+hours or when he restarts, and opens nothing else of his. What a guest writes is shown, never carried
+out. A phone sends one thing every four seconds; a picture arrives without the place it was taken at.
+"Show the pictures my guests sent" puts the evening's folder on the TV, or on this PC's screen.
+
+**A quiz for them** (`party_quiz.rs`). "Let's do a quiz" opens the page if it isn't open and a quiz with
+it: whoever has the page taps "Join in". Twenty seconds after the last one joined (a minute for one alone)
+he begins: ten questions, read out and shown on the TV with four answers and the time that is left; the
+phones show the same four as keys, and the first tap counts. A right answer brings 100 points and up to
+100 more for being quick; when everybody has answered nobody waits for the clock. After each question he
+names who had it, in the end the winner. "Next question", "who's winning?" and "stop the quiz" are yours.
+The questions are a list of his own in English and German ("let's do a quiz in German"); a test keeps every
+one at four different answers. Guests' lines and pictures wait until it is over.
+
+**Games without a screen** (`party_games.rs`). "Truth or dare", "never have I ever", "would you rather",
+"who's most likely to?" and "pick one of us: Max, Anna or Tom", with "another one" for the next. Whose turn
+it is he picks from the names you say, else from those the guests gave on their page: everybody once
+before anybody twice, and nobody twice running.
+With an address for the whole world (Worldwide phone), a guest needs none of your Wi-Fi; else the page
+works in your home network alone, without encryption.
 
 **Videos.** "Play Thunderstruck on the TV" looks the video up at YouTube and starts it in the TV's own
 YouTube app, as a phone casts one. "Put this video on the TV" takes the one that plays in your browser

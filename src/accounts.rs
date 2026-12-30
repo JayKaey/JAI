@@ -243,6 +243,7 @@ fn open(db: &str) -> rusqlite::Result<rusqlite::Connection> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS accounts (name TEXT PRIMARY KEY COLLATE NOCASE, data TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS account_keys (key TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE, made INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS sir_phones (id TEXT PRIMARY KEY, label TEXT NOT NULL, made INTEGER NOT NULL, seen INTEGER NOT NULL);
          CREATE TABLE IF NOT EXISTS account_log (at INTEGER NOT NULL, name TEXT NOT NULL COLLATE NOCASE, via TEXT NOT NULL, asked TEXT NOT NULL, answered TEXT NOT NULL, tools TEXT NOT NULL);",
     )?;
     Ok(conn)
@@ -400,34 +401,139 @@ pub fn logout(db: &str, key: &str) {
     }
 }
 
-/// A login: the key its phone or PC sends from now on. `from`: where it came from (its address).
-/// Sir's admin account logs in nowhere: it signs in at an admin window (`admin`), for as long
-/// as that window is open.
-pub fn login(db: &str, vault: &Vault, name: &str, given: &str, from: &str) -> Result<String, String> {
-    let account = verify(db, vault, name, given, from)?;
+/// A login of another PC's J.A.I.: the key it sends from now on. `from`: where it came from (its
+/// address). Sir's admin account logs in on no PC: it signs in at an admin window (`admin`), for as
+/// long as that window is open. (His phone: `log_in_page`.)
+pub fn login(db: &str, vault: &Vault, name: &str, given: &str, from: &str, outside: bool) -> Result<String, String> {
+    let account = verify(db, vault, name, given, from, outside)?;
     if account.admin {
         return Err("Sir's admin account opens his admin windows only; log in with an account of this PC's user.".into());
     }
     issue_key(db, &account.name)
 }
 
-/// The account whose name and password these are, within the limits on tries. `from`: where
-/// they came from (its address).
-pub fn verify(db: &str, vault: &Vault, name: &str, given: &str, from: &str) -> Result<Account, String> {
+/// The account whose name and password these are, within the limits on tries. `from`: where they came from (its address);
+/// `outside`: from beyond his home. (Out there everything is counted apart: whatever strangers try, he gets in at home.)
+pub fn verify(db: &str, vault: &Vault, name: &str, given: &str, from: &str, outside: bool) -> Result<Account, String> {
+    if outside && strikes("outside", Duration::from_secs(86_400)) >= OUTSIDE {
+        return Err("Too many wrong passwords came from outside today. Log in at home, on your own Wi-Fi.".into());
+    }
     let name = name.trim();
-    if !knock("login", from, 20, Duration::from_secs(600)) || !knock("login", "", 120, Duration::from_secs(60)) {
+    let door = if outside { " outside" } else { "" };
+    let (as_named, as_from, login) = (format!("name{door}:{}", name.to_lowercase()), format!("from{door}:{from}"), format!("login{door}"));
+    if !knock(&login, from, 20, Duration::from_secs(600)) || !knock(&login, "", 120, Duration::from_secs(60)) {
         return Err("Too many tries. Wait a few minutes.".into());
     }
-    if strikes(&format!("name:{}", name.to_lowercase())) >= 5 || strikes(&format!("from:{from}")) >= 10 {
+    if strikes(&as_named, WHILE) >= 5 || strikes(&as_from, WHILE) >= 10 {
         return Err("Too many wrong passwords. Wait ten minutes.".into());
     }
     let account = get(db, name);
     let right = account.as_ref().and_then(|a| password(vault, &a.name)).is_some_and(|p| same(&p, given));
     account.filter(|_| right).ok_or_else(|| {
-        strike(&format!("name:{}", name.to_lowercase()));
-        strike(&format!("from:{from}"));
+        strike(&as_named);
+        strike(&as_from);
+        if outside {
+            strike("outside");
+        }
         "That name and password do not match.".to_string()
     })
+}
+
+/// A phone or browser Sir logged in on. Its key lies there alone; kept here is what `mark` makes of it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Phone {
+    pub id: String,
+    pub label: String,
+    pub made: i64,
+    pub seen: i64,
+}
+
+static PHONES: Mutex<Option<(String, Vec<Phone>)>> = Mutex::new(None);
+/// So many wrong passwords from outside his home in a day, everybody's together, and nobody logs in from there that day.
+const OUTSIDE: usize = 30;
+
+/// A key as it is kept: from this nobody finds the key (its SHA-256).
+fn mark(key: &str) -> String {
+    ring::digest::digest(&ring::digest::SHA256, key.as_bytes()).as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A login on the phone page: the key its browser keeps from now on, and whose account it is: Sir's own lets him in as
+/// himself. `outside`: as for `verify`. `label`: what logs in ("iPhone").
+pub fn log_in_page(db: &str, vault: &Vault, name: &str, given: &str, from: &str, outside: bool, label: &str) -> Result<(String, Account), String> {
+    let account = verify(db, vault, name, given, from, outside)?;
+    if !account.admin {
+        return Ok((issue_key(db, &account.name)?, account));
+    }
+    let key = fresh_key();
+    open(db).and_then(|conn| conn.execute("INSERT INTO sir_phones (id, label, made, seen) VALUES (?1, ?2, ?3, ?3)", rusqlite::params![mark(&key), label, now()])).map_err(|e| e.to_string())?;
+    *lock(&PHONES) = None;
+    Ok((key, account))
+}
+
+/// The phones Sir is logged in on, the one heard from last first.
+pub fn phones(db: &str) -> Vec<Phone> {
+    let mut kept = lock(&PHONES);
+    if kept.as_ref().is_none_or(|(path, _)| path != db) {
+        let read = open(db).and_then(|conn| {
+            let mut rows = conn.prepare("SELECT id, label, made, seen FROM sir_phones ORDER BY seen DESC")?;
+            let read = rows.query_map([], |r| Ok(Phone { id: r.get(0)?, label: r.get(1)?, made: r.get(2)?, seen: r.get(3)? }))?.collect::<Result<Vec<_>, _>>();
+            read
+        });
+        match read {
+            Ok(read) => *kept = Some((db.to_string(), read)),
+            Err(e) => {
+                tracing::warn!("[ACCOUNTS] Sir's phones could not be read: {e}");
+                return Vec::new();
+            }
+        }
+    }
+    kept.as_ref().map(|(_, phones)| phones.clone()).unwrap_or_default()
+}
+
+/// Whether this key is a phone's he is logged in on: that phone's id.
+pub fn sirs(db: &str, key: &str) -> Option<String> {
+    if key.len() != 64 {
+        return None;
+    }
+    let id = mark(key);
+    let phone = phones(db).into_iter().find(|p| p.id == id)?;
+    if now() - phone.seen > 600 {
+        // (Only what still stands there: one logged out meanwhile stays out.)
+        let _ = open(db).and_then(|conn| conn.execute("UPDATE sir_phones SET seen = ?2 WHERE id = ?1", rusqlite::params![id, now()]));
+        *lock(&PHONES) = None;
+    }
+    Some(id)
+}
+
+/// Logs those phones of his out: how many.
+pub fn phones_out(db: &str, gone: impl Fn(&Phone) -> bool) -> Result<usize, String> {
+    let gone: Vec<Phone> = phones(db).into_iter().filter(gone).collect();
+    let conn = open(db).map_err(|e| e.to_string())?;
+    let done = gone.iter().try_for_each(|phone| conn.execute("DELETE FROM sir_phones WHERE id = ?1", [&phone.id]).map(drop));
+    *lock(&PHONES) = None;
+    done.map(|_| gone.len()).map_err(|e| e.to_string())
+}
+
+/// From so many characters on, a password of his is a long one.
+const LONG: usize = 8;
+
+/// Whether his password is a short one.
+pub fn short_password(db: &str, vault: &Vault) -> bool {
+    admin(db).and_then(|a| password(vault, &a.name)).is_some_and(|p| p.chars().count() < LONG)
+}
+
+/// Sir changes his password on the phone `here`, by the one he has now (`from`, `outside`: as for `verify`). All else that
+/// is logged in as him is out.
+pub fn change_password(db: &str, vault: &Vault, old: &str, new: &str, from: &str, outside: bool, here: &str) -> Result<(), String> {
+    let me = admin(db).ok_or("There is no admin account yet.")?;
+    verify(db, vault, &me.name, old, from, outside).map_err(|e| if e.starts_with("That name") { "That is not your password now.".into() } else { e })?;
+    if new.chars().count() < LONG {
+        return Err("The new password has 8 to 20 characters.".into());
+    }
+    shape(new, false)?;
+    vault.set_secret(PASSWORDS, &me.name.to_lowercase(), new)?;
+    crate::admin::sign_all_out();
+    phones_out(db, |phone| phone.id != here).map(drop)
 }
 
 /// Sir's admin account, once he made it.
@@ -585,7 +691,9 @@ static KNOCKS: LazyLock<Mutex<HashMap<String, VecDeque<Instant>>>> = LazyLock::n
 fn knock(kind: &str, who: &str, n: usize, window: Duration) -> bool {
     let mut knocks = lock(&KNOCKS);
     if knocks.len() > 4096 {
-        knocks.retain(|_, at| at.back().is_some_and(|t| t.elapsed() < Duration::from_secs(3600)));
+        // (What came from outside is counted over a whole day.)
+        let kept = |who: &str| Duration::from_secs(if who == "strike|outside" { 86_400 } else { 3600 });
+        knocks.retain(|who, at| at.back().is_some_and(|t| t.elapsed() < kept(who)));
     }
     let at = knocks.entry(format!("{kind}|{who}")).or_default();
     while at.front().is_some_and(|t| t.elapsed() >= window) {
@@ -598,11 +706,14 @@ fn knock(kind: &str, who: &str, n: usize, window: Duration) -> bool {
     true
 }
 
-/// Wrong passwords for `what` in the last ten minutes.
-fn strikes(what: &str) -> usize {
+/// How long a wrong password counts.
+const WHILE: Duration = Duration::from_secs(600);
+
+/// Wrong passwords for `what` within that time.
+fn strikes(what: &str, within: Duration) -> usize {
     let mut knocks = lock(&KNOCKS);
     let at = knocks.entry(format!("strike|{what}")).or_default();
-    while at.front().is_some_and(|t| t.elapsed() >= Duration::from_secs(600)) {
+    while at.front().is_some_and(|t| t.elapsed() >= within) {
         at.pop_front();
     }
     at.len()
@@ -625,6 +736,9 @@ static REMOVE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:remove|delete|lösche
 /// sentence twice as slow.)
 static SAYS_ACCOUNT: LazyLock<Regex> = LazyLock::new(|| re(r"\baccount\b|\bkonto\b|\btime\s*out\b"));
 static CLOSES: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:close|hide|schlie)"));
+static PHONES_OUT: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:log\s*out\s+(?:of\s+)?(?:all|every)(?:\s+of)?(?:\s+(?:my|the))?\s+(?:phones?|devices?|browsers?)|log\s+(?:all|every)(?:\s+of)?(?:\s+(?:my|the))?\s+(?:phones?|devices?|browsers?)\s+out|log\s+me\s+out\s+(?:everywhere|on\s+(?:all|every)(?:\s+(?:my|the))?\s+(?:phones?|devices?))|melde?\s+(?:alle(?:\s+meine)?\s+(?:handys|geräte|telefone)|mich\s+überall)\s+ab)$")
+});
 
 /// Every account name read or made since J.A.I. started (lower case).
 static NAMES: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
@@ -678,6 +792,9 @@ pub fn command(s: &str) -> Option<Value> {
     }
     if let Some(name) = RESUME.captures(s).and_then(|c| c.get(1).or(c.get(2))).map(|m| m.as_str()).filter(|n| says_account || known(n)) {
         return Some(serde_json::json!({ "action": "pause", "name": name, "minutes": 0 }));
+    }
+    if PHONES_OUT.is_match(s) {
+        return Some(serde_json::json!({ "action": "log_out_phones" }));
     }
     REMOVE.captures(s).map(|c| serde_json::json!({ "action": "remove", "name": &c[1] }))
 }
@@ -742,6 +859,11 @@ pub fn act(db: &str, args: &Value) -> Result<(String, Option<(String, String)>),
             remove(db, &vault, &a.name);
             crate::kit::say(format!("{}'s account is removed; their phones and PCs are logged out.", a.name), format!("{}'s account is gone, Sir.", a.name))
         }
+        "log_out_phones" => match phones_out(db, |_| true)? {
+            0 => "No phone is logged in to your account, Sir.".into(),
+            1 => "Your phone is logged out, Sir.".into(),
+            n => format!("All {n} phones are logged out, Sir."),
+        },
         other => return Err(format!("The accounts know no action '{other}'.")),
     };
     Ok((said, None))
@@ -937,11 +1059,11 @@ mod tests {
         assert!(max.own == Switches::default() && max.here == Switches::default(), "a new account asks the model only");
         assert_eq!(password(&vault, "Max").as_deref(), Some("secret1"), "Sir can read it in his list");
         // Logging in again; a wrong password five times locks the name.
-        assert!(login(&db, &vault, "MAX", "secret1", "10.0.0.9").is_ok());
+        assert!(login(&db, &vault, "MAX", "secret1", "10.0.0.9", false).is_ok());
         for _ in 0..5 {
-            assert!(login(&db, &vault, "max", "nope", "10.0.0.10").is_err());
+            assert!(login(&db, &vault, "max", "nope", "10.0.0.10", false).is_err());
         }
-        assert!(login(&db, &vault, "max", "secret1", "10.0.0.11").unwrap_err().contains("Too many"));
+        assert!(login(&db, &vault, "max", "secret1", "10.0.0.11", false).unwrap_err().contains("Too many"));
         // Removed: its keys are dead.
         assert!(remove(&db, &vault, "Max"));
         assert!(session(&db, &key).is_none() && password(&vault, "Max").is_none());
@@ -1011,8 +1133,71 @@ mod tests {
         }
     }
 
-    /// Sir's admin account: made once, under any name; it logs in nowhere (no PC or phone holds
-    /// it), no voice is taken for it, and his orders neither pause nor remove it.
+    /// Sir's phone page: his own account lets him in once and the phone is known from then on; what is kept of it is no
+    /// key; somebody else's account is somebody else; and who tries from outside is shut out there, not at home.
+    /// `JAI_TRIAL_DB=<the memory of a hidden trial>`: a password for the account in it, never for one of Sir's own.
+    #[test]
+    #[ignore = "writes into the memory of a trial"]
+    fn a_trials_account_gets_a_password() {
+        let db = std::env::var("JAI_TRIAL_DB").unwrap_or_default();
+        assert!(db.contains("/f/") && !db.contains(".local/share"), "a trial's memory alone");
+        let name = admin(&db).expect("its account").name.to_lowercase();
+        Vault::open(&db).unwrap().set_secret(PASSWORDS, &name, "max-mustermann-1").unwrap();
+    }
+
+    #[test]
+    fn his_phone_logs_in_once_and_strangers_do_not() {
+        let (db, vault) = (db(), Vault::in_memory());
+        make_admin(&db, &vault, "Mustermann", "geheim123").unwrap();
+        save(&db, &Account::new("Erika")).unwrap();
+        vault.set_secret(PASSWORDS, "erika", "passwort1").unwrap();
+        let (key, account) = log_in_page(&db, &vault, "mustermann", "geheim123", "192.168.7.7", false, "iPhone").unwrap();
+        assert!(account.admin && sirs(&db, &key).is_some() && session(&db, &key).is_none(), "he himself, and no guest");
+        let kept = phones(&db);
+        assert!(kept.len() == 1 && kept[0].label == "iPhone" && kept[0].id != key && sirs(&db, &kept[0].id).is_none(), "what is kept opens nothing");
+        assert!(sirs(&db, "").is_none() && sirs(&db, &"0".repeat(64)).is_none());
+        let (guest, account) = log_in_page(&db, &vault, "Erika", "passwort1", "192.168.7.8", false, "Android").unwrap();
+        assert!(!account.admin && sirs(&db, &guest).is_none() && session(&db, &guest).as_deref() == Some("Erika"));
+        // (A stranger who names an address of his home as their own shuts nobody out there.)
+        for n in 0..10 {
+            assert!(log_in_page(&db, &vault, &format!("Fremd{n}"), "falsch", "192.168.7.7", true, "Browser").is_err());
+        }
+        assert!(log_in_page(&db, &vault, "Mustermann", "geheim123", "192.168.7.7", true, "Browser").is_err());
+        assert!(verify(&db, &vault, "Mustermann", "geheim123", "192.168.7.7", false).is_ok());
+        // (Five wrong ones from outside shut his name there, whichever way they come; thirty in a day shut everybody's; at
+        // home he still gets in.)
+        for n in 0..3 {
+            assert!(log_in_page(&db, &vault, "Mustermann", "falsch", &format!("203.0.113.{n}"), true, "Browser").is_err());
+        }
+        assert!(login(&db, &vault, "Mustermann", "falsch", "203.0.113.4", true).is_err());
+        assert!(crate::admin::grant_key(&db, &vault, "Mustermann", "falsch", "203.0.113.5", true).is_err());
+        assert!(crate::admin::grant_key(&db, &vault, "Mustermann", "geheim123", "203.0.113.6", true).unwrap_err().contains("wrong passwords"));
+        assert!(log_in_page(&db, &vault, "Mustermann", "geheim123", "203.0.113.99", true, "Browser").unwrap_err().contains("wrong passwords"));
+        for n in 0..30 {
+            assert!(log_in_page(&db, &vault, &format!("Name{n}"), "falsch", &format!("203.0.113.{}", 100 + n), true, "Browser").is_err());
+        }
+        assert!(log_in_page(&db, &vault, "Erika", "passwort1", "203.0.113.200", true, "Browser").unwrap_err().contains("at home"));
+        assert!(login(&db, &vault, "Erika", "passwort1", "203.0.113.201", true).unwrap_err().contains("at home"));
+        let (second, _) = log_in_page(&db, &vault, "Mustermann", "geheim123", "192.168.7.9", false, "Android").unwrap();
+        let id = sirs(&db, &second).unwrap();
+        assert_eq!(phones_out(&db, |p| p.id != id), Ok(1));
+        assert!(sirs(&db, &key).is_none() && sirs(&db, &second).is_some(), "logged out is out");
+        // A new password: by the old one alone, and a long one; every other phone is out.
+        let (other, _) = log_in_page(&db, &vault, "Mustermann", "geheim123", "192.168.7.10", false, "iPad").unwrap();
+        for (old, new) in [("falsch", "ein-neues-wort"), ("geheim123", "kurz")] {
+            assert!(change_password(&db, &vault, old, new, "192.168.7.9", false, &id).is_err() && sirs(&db, &other).is_some(), "{new}");
+        }
+        change_password(&db, &vault, "geheim123", "ein-neues-wort", "192.168.7.9", false, &id).unwrap();
+        assert!(sirs(&db, &other).is_none() && sirs(&db, &second).is_some() && !short_password(&db, &vault));
+        assert!(verify(&db, &vault, "Mustermann", "geheim123", "192.168.7.11", false).is_err() && verify(&db, &vault, "Mustermann", "ein-neues-wort", "192.168.7.11", false).is_ok());
+        for said in ["log out all my phones", "log out all phones", "log all my phones out", "log me out everywhere", "log out every device", "melde alle Handys ab"] {
+            assert_eq!(command(said).map(|a| a["action"].clone()), Some(json!("log_out_phones")), "{said}");
+        }
+        assert!(act(&db, &json!({"action": "log_out_phones"})).is_ok_and(|(said, _)| said.contains("logged out")) && sirs(&db, &second).is_none());
+    }
+
+    /// Sir's admin account: made once, under any name; it logs in on no PC, no voice is taken for
+    /// it, and his orders neither pause nor remove it.
     #[test]
     fn his_admin_account_signs_in_at_admin_windows_only() {
         let (db, vault) = (db(), Vault::in_memory());
@@ -1020,8 +1205,8 @@ mod tests {
         make_admin(&db, &vault, "admin", "geheim123").unwrap();
         assert!(admin(&db).is_some_and(|a| a.admin && a.name == "admin"));
         assert!(make_admin(&db, &vault, "Max", "geheim123").is_err(), "once");
-        assert!(login(&db, &vault, "admin", "geheim123", "10.0.1.1").unwrap_err().contains("admin windows"));
-        assert!(verify(&db, &vault, "ADMIN", "geheim123", "10.0.1.1").is_ok_and(|a| a.admin));
+        assert!(login(&db, &vault, "admin", "geheim123", "10.0.1.1", false).unwrap_err().contains("admin windows"));
+        assert!(verify(&db, &vault, "ADMIN", "geheim123", "10.0.1.1", false).is_ok_and(|a| a.admin));
         assert!(for_voice(&db, "Admin", "everything").is_none(), "a voice of his account's name is not his");
         for args in [json!({"action": "pause", "name": "admin", "minutes": 60}), json!({"action": "remove", "name": "admin"})] {
             assert!(act(&db, &args).is_err(), "{args}");

@@ -552,7 +552,7 @@ fn own_pc(db: &str, vault: &crate::vault::Vault, name: &str, password: &str) -> 
     if accounts::admin(db).is_none() {
         return accounts::make_admin(db, vault, name, password);
     }
-    match accounts::verify(db, vault, name, password, "setup")? {
+    match accounts::verify(db, vault, name, password, "setup", false)? {
         account if account.admin => Ok(()),
         _ => Err("That is not the admin account of this PC.".into()),
     }
@@ -565,9 +565,15 @@ static KEYS: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::
 /// A sign-in its PC no longer calls about is void (it calls every few seconds while it holds).
 const KEY_LASTS: Duration = Duration::from_secs(120);
 
-/// Sir signs in on another PC (`/api/admin/login`): a key for that PC until it gives it back.
-pub fn grant_key(db: &str, vault: &crate::vault::Vault, name: &str, password: &str, from: &str) -> Result<String, String> {
-    let account = accounts::verify(db, vault, name, password, from)?;
+/// No other PC is signed in any longer: his password has changed.
+pub fn sign_all_out() {
+    lock(&KEYS).clear();
+}
+
+/// Sir signs in on another PC (`/api/admin/login`): a key for that PC until it gives it back. (`from`, `outside`: as for
+/// `accounts::verify`.)
+pub fn grant_key(db: &str, vault: &crate::vault::Vault, name: &str, password: &str, from: &str, outside: bool) -> Result<String, String> {
+    let account = accounts::verify(db, vault, name, password, from, outside)?;
     if !account.admin {
         return Err("That is not Sir's admin account.".into());
     }
@@ -878,9 +884,9 @@ mod tests {
         assert!(accounts::make_admin(&db, &vault, "Other", "geheim123").is_err(), "made once");
         let max = accounts::for_voice(&db, "Max", "").unwrap();
         vault.set_secret("jai-account", "max", "maxpass").unwrap();
-        assert!(grant_key(&db, &vault, "Mustermann", "wrong", "10.0.0.9").is_err());
-        assert!(grant_key(&db, &vault, "Max", "maxpass", "10.0.0.9").is_err(), "an account that is not his");
-        let key = grant_key(&db, &vault, "mustermann", "geheim123", "10.0.0.9").unwrap();
+        assert!(grant_key(&db, &vault, "Mustermann", "wrong", "10.0.0.9", false).is_err());
+        assert!(grant_key(&db, &vault, "Max", "maxpass", "10.0.0.9", false).is_err(), "an account that is not his");
+        let key = grant_key(&db, &vault, "mustermann", "geheim123", "10.0.0.9", false).unwrap();
         assert!(holds(&key) && !holds(&"0".repeat(64)));
         // The list, a change, his own account left alone.
         let list = answer(&db, &key, &json!({"action": "accounts", "name": "Max"})).unwrap();

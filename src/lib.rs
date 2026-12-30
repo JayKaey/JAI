@@ -145,10 +145,13 @@ mod game_sounds;
 mod party_colours;
 #[cfg(any(windows, target_os = "linux"))]
 mod party_export;
+mod party_games;
 mod party_genres;
 #[cfg(any(windows, target_os = "linux"))]
 mod party_gl;
+mod party_guests;
 mod party_lyrics;
+mod party_quiz;
 mod party_scenes;
 mod party_shows;
 mod party_styles;
@@ -392,8 +395,10 @@ mod thinking_guard;
 mod tool_forge;
 mod tools;
 mod tray;
+mod touch;
 mod tts;
 mod tv;
+mod tv_player;
 mod tv_show;
 mod ui_snapshot;
 mod live_shots;

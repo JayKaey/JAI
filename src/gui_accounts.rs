@@ -223,7 +223,7 @@ fn detail(ui: &mut Ui, view: &mut View, a: &Account, remote: Option<&Remote>) {
     };
     ui.label(label(&a.name, 12.0));
     if a.admin {
-        ui.label(muted("Your admin account: it signs you in at the admin window of another PC, and nowhere else. Nobody logs in with it, and it changes on your main PC alone."));
+        ui.label(muted("Your own account: it logs you in on the phone page and at the admin window of another PC. It changes on your main PC alone."));
     }
     // (His own admin password is shown on his main PC only.)
     if !(a.admin && remote.is_some()) {
@@ -242,6 +242,15 @@ fn detail(ui: &mut Ui, view: &mut View, a: &Account, remote: Option<&Remote>) {
         });
     }
     if a.admin {
+        // (The phones he is logged in on stand at his main PC.)
+        let phones = if remote.is_none() { accounts::phones(&db) } else { Vec::new() };
+        for phone in &phones {
+            let day = |at: i64| chrono::DateTime::from_timestamp(at, 0).map(|t| t.with_timezone(&chrono::Local).format("%d.%m. %H:%M").to_string()).unwrap_or_default();
+            ui.label(muted(&format!("{} is logged in since {}, last here {}.", phone.label, day(phone.made), day(phone.seen))));
+        }
+        if !phones.is_empty() && holo_ui::key_alert(ui, "LOG OUT EVERY PHONE").clicked() {
+            let _ = accounts::phones_out(&db, |_| true);
+        }
         return;
     }
     ui.horizontal_wrapped(|ui| {

@@ -1281,7 +1281,7 @@ static PLACES: std::sync::LazyLock<Mutex<std::collections::HashMap<String, (Rect
 /// the window system tells, and X11 tells nothing: on KDE every look-up of one of his windows by
 /// it found none, so none was raised, owned, pinned, remembered or spared KWin's close. Seen
 /// 2026-12-15.)
-fn own_title(ctx: &egui::Context, viewport: ViewportId) -> Option<String> {
+pub(crate) fn own_title(ctx: &egui::Context, viewport: ViewportId) -> Option<String> {
     ctx.viewport_for(viewport, |v| v.builder.title.clone())
 }
 
@@ -10526,7 +10526,7 @@ impl eframe::App for HudApp {
     }
 
     /// `--window-drill`: its clicks arrive as the window's own pointer input.
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         crate::window_drill::feed(raw_input);
         // (The board waits for its refresh here and hears the pointer after that: what lay under
         // Sir's hand was as old as the wait.)
@@ -10535,10 +10535,12 @@ impl eframe::App for HudApp {
         }
         // As the desktop's background: the pointer over the bare desktop is his pointer.
         crate::wallpaper::feed(raw_input);
+        // Sir's fingers on his phone, over this window.
+        crate::touch::feed(ctx, raw_input);
         // The phone: Android's own bars lie over his window's top and bottom; he draws between them.
         #[cfg(target_os = "android")]
         if let Some([left, top, right, bottom]) = crate::android::free_area() {
-            let scale = _ctx.pixels_per_point();
+            let scale = ctx.pixels_per_point();
             raw_input.screen_rect = Some(Rect::from_min_max(pos2(left, top) / scale, pos2(right, bottom) / scale));
         }
         // Android's Back is a phone's Esc, for his menus and fields as for his views (`handle_keys`).

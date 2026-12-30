@@ -20,6 +20,9 @@ const ENDS_AT: u64 = 3 << 29;
 pub(crate) const LIVE: &str = "-movflags +frag_keyframe+empty_moov+default_base_moof -frag_duration 200000 -flush_packets 1 -f mp4 pipe:1";
 /// The largest picture the browser of a TV takes.
 pub(crate) const TV: [i32; 2] = [1920, 1080];
+/// Picture after picture, each in the place of the one before (`quick`), and how a browser is told of them.
+const PICTURES: &str = "-an -c:v mjpeg -q:v 6 -threads 1 -f mpjpeg -boundary_tag jai -flush_packets 1 pipe:1";
+pub(crate) const IN_PLACE: &str = "multipart/x-mixed-replace; boundary=jai";
 
 /// What is recorded.
 #[derive(Clone)]
@@ -41,6 +44,8 @@ struct Job {
     /// The microphone that is on it, as `ears::heard_by` names it.
     microphone: Option<String>,
     file: PathBuf,
+    /// How ffmpeg writes what goes to a TV.
+    form: &'static str,
     /// Where its programs write what went wrong.
     log: PathBuf,
     /// Since when there are pictures.
@@ -302,6 +307,7 @@ async fn start(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         aloud: ctx.modality.aloud(),
         microphone: microphone.map(Option::unwrap_or_default),
         file: file.clone(),
+        form: LIVE,
         log: Path::new(&ctx.config.read(|c| c.log_file.clone())).with_file_name("jai-recorder.log"),
         began: began.clone(),
         stop: stop.clone(),
@@ -380,11 +386,11 @@ pub fn end() {
     }
 }
 
-/// `target` as a film without an end, to the TV at the other end of `to`, until `stop`, until it is over (why) or
-/// until nobody takes it any more.
-pub(crate) fn live(target: Target, to: &std::net::TcpStream, stop: &Arc<AtomicBool>) -> Result<Option<String>, String> {
+/// `target` as a film without an end, or as a sound without one (`form`: how ffmpeg writes it), to the TV at the other
+/// end of `to`, until `stop`, until it is over (why) or until nobody takes it any more.
+pub(crate) fn live(target: Target, form: &'static str, to: &std::net::TcpStream, stop: &Arc<AtomicBool>) -> Result<Option<String>, String> {
 
-    let job = Job { target, pc: true, aloud: false, microphone: None, file: PathBuf::new(), log: std::env::temp_dir().join("jai-live.log"), began: Arc::default(), stop: Arc::clone(stop), most: Some(TV) };
+    let job = Job { target, pc: true, aloud: false, microphone: None, file: PathBuf::new(), form, log: std::env::temp_dir().join("jai-live.log"), began: Arc::default(), stop: Arc::clone(stop), most: Some(TV) };
     record(&job, &mpsc::channel().0, Some(to))
 }
 
@@ -565,7 +571,7 @@ pub(crate) fn roll(ring: &Mutex<crate::screen_ring::Ring>, keep: Duration, stop:
     /// (Three minutes at the most it is allowed to need, and more of a quiet picture.)
     const MOST: usize = 256 << 20;
     let Some((line, _)) = encoder().filter(|_| PARTS.iter().all(|(name, _)| has_part(name))) else { return Ok(false) };
-    let job = Job { target: target("")?.0, pc: true, aloud: false, microphone: None, file: PathBuf::new(), log: std::env::temp_dir().join("jai-replay.log"), began: Arc::default(), stop: Arc::clone(stop), most: None };
+    let job = Job { target: target("")?.0, pc: true, aloud: false, microphone: None, file: PathBuf::new(), form: LIVE, log: std::env::temp_dir().join("jai-replay.log"), began: Arc::default(), stop: Arc::clone(stop), most: None };
     if !stays_on_the_card(&job, line) {
         return Ok(false);
     }
@@ -596,6 +602,77 @@ pub(crate) fn roll(ring: &Mutex<crate::screen_ring::Ring>, keep: Duration, stop:
     })
 }
 
+/// `target` as single pictures, `to` a TV on which Sir's fingers steer it, for as long as `goes_on`. A film is seconds
+/// behind there; these come at once, smaller and without sound. `pointer`: with Sir's mouse pointer, where he moves that.
+#[cfg(target_os = "linux")]
+pub(crate) fn quick(target: &Target, pointer: bool, to: &std::net::TcpStream, goes_on: impl Fn() -> bool) -> Result<(), String> {
+    let (size, whole) = match target {
+        Target::Window(_, size) => (*size, false),
+        Target::Screen(m) => ([m.width(), m.height()], true),
+        Target::Sound => return Err("nothing to see".to_string()),
+    };
+    let [w, h] = fitted(size, [1280, 720]);
+    let ffmpeg = crate::features::find_tool("ffmpeg").ok_or("ffmpeg is missing")?;
+    let mut cast = cast::open(target, pointer)?;
+    // (A whole screen is made small on the graphics card, where that can: to copy it large costs the PC's own smoothness.)
+    let small = if whole && !COPIED.load(Ordering::Relaxed) && has_part("nvh264enc") && has_part("glupload") {
+        format!("! video/x-raw(memory:DMABuf),max-framerate=30/1 ! glupload ! glcolorconvert ! glcolorscale ! video/x-raw(memory:GLMemory),width={w},height={h} ! gldownload")
+    } else {
+        format!("always-copy=true ! video/x-raw,max-framerate=30/1 ! videoscale add-borders=true ! video/x-raw,width={w},height={h},pixel-aspect-ratio=1/1")
+    };
+    let line = format!("pipewiresrc path={} do-timestamp=true {small} ! videoconvert ! video/x-raw,format=I420 ! queue max-size-buffers=1 leaky=downstream ! fdsink", cast.node);
+    let mut gst = child(Command::new("gst-launch-1.0").arg("-q").args(line.split_whitespace()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()))?;
+    let from = gst.stdout.take().ok_or("no pipe")?;
+    let mut command = Command::new(ffmpeg);
+    command.args(format!("-hide_banner -loglevel error -f rawvideo -pix_fmt yuv420p -video_size {w}x{h} -framerate 30 -i pipe:0 {PICTURES}").split(' ')).stdin(from).stderr(Stdio::null());
+    let end = sent(&mut command, Some(to)).and_then(|(writer, gone)| {
+        until(writer, &gone, || {
+            cast.wait(100);
+            goes_on() && !cast.over()
+        })
+    });
+    finish(&mut gst, Duration::ZERO);
+    end
+}
+
+#[cfg(windows)]
+pub(crate) fn quick(target: &Target, pointer: bool, to: &std::net::TcpStream, goes_on: impl Fn() -> bool) -> Result<(), String> {
+    let mut command = Command::new(crate::features::find_tool("ffmpeg").ok_or("ffmpeg is missing")?);
+    command.args(seen_by_gdi(target, pointer)).args(["-vf", "scale='min(1280,iw)':'min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuvj420p"]).args(PICTURES.split(' ')).stdin(Stdio::null()).stderr(Stdio::null());
+    let (writer, gone) = sent(&mut command, Some(to))?;
+    until(writer, &gone, || {
+        std::thread::sleep(Duration::from_millis(100));
+        goes_on()
+    })
+}
+
+/// Lets `writer` work until it is no longer wanted or nobody takes it any more; an error if it broke off before.
+#[cfg(any(windows, target_os = "linux"))]
+fn until(mut writer: Child, gone: &AtomicBool, mut goes_on: impl FnMut() -> bool) -> Result<(), String> {
+    let end = loop {
+        if !goes_on() || gone.load(Ordering::Acquire) {
+            break Ok(());
+        }
+        if !matches!(writer.try_wait(), Ok(None)) {
+            break Err("its programs ended".to_string());
+        }
+    };
+    finish(&mut writer, Duration::ZERO);
+    end
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub(crate) fn quick(_: &Target, _: bool, _: &std::net::TcpStream, _: impl Fn() -> bool) -> Result<(), String> {
+    Err("no screen here".to_string())
+}
+
+/// The largest size of these proportions that `most` has room for. (H.264 wants even ones.)
+#[cfg(target_os = "linux")]
+fn fitted([w, h]: [i32; 2], [most_w, most_h]: [i32; 2]) -> [i32; 2] {
+    let by = (most_w as f32 / w.max(1) as f32).min(most_h as f32 / h.max(1) as f32).min(1.0);
+    [w, h].map(|side| (side as f32 * by).round() as i32 & !1)
+}
+
 /// Films the cast into the job's file, or `to` whoever watches, until it is stopped or ends by itself (why).
 #[cfg(target_os = "linux")]
 fn film(cast: &mut Option<cast::Cast>, job: &Job, encoder: &str, fast: bool, card: bool, to: Option<&std::net::TcpStream>) -> Result<Option<String>, String> {
@@ -614,7 +691,7 @@ fn film(cast: &mut Option<cast::Cast>, job: &Job, encoder: &str, fast: bool, car
     // programme in the stream; ffmpeg's own setting does, always for the whole ten seconds.)
     command.args(["-hide_banner", "-loglevel", "error", "-y", "-scan_all_pmts", "0", "-analyzeduration", "10000000", "-probesize", "50000000", "-f", "mpegts", "-i", "pipe:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k"]).stdin(Stdio::from(from)).stderr(errors());
     // (Written in pieces that are whole each, so the file plays even where he was cut off.)
-    if to.is_some() { command.args(LIVE.split(' ')) } else { command.args(["-movflags", "+hybrid_fragmented"]).arg(&job.file).stdout(Stdio::null()) };
+    if to.is_some() { command.args(job.form.split(' ')) } else { command.args(["-movflags", "+hybrid_fragmented"]).arg(&job.file).stdout(Stdio::null()) };
     let (mut writer, gone) = sent(&mut command, to).inspect_err(|_| { let _ = gst.kill(); })?;
     let mut looked = Instant::now();
     let mut listened: Option<Instant> = None;
@@ -665,19 +742,16 @@ fn sounds_with(target: &Target) -> Option<u32> {
 #[cfg(target_os = "linux")]
 fn pipeline(node: u32, job: &Job, encoder: &str, fast: bool, card: bool) -> String {
     let rate = if fast { 60 } else { 30 };
-    // (H.264 wants even sizes, and a film keeps its size when the window changes its own.)
-    let fitted = |w: i32, h: i32| {
-        let by = job.most.map_or(1.0, |[most_w, most_h]| (most_w as f32 / w.max(1) as f32).min(most_h as f32 / h.max(1) as f32).min(1.0));
-        ((w as f32 * by).round() as i32 & !1, (h as f32 * by).round() as i32 & !1)
-    };
+    // (A film keeps its size when the window changes its own.)
+    let fitted = |w: i32, h: i32| fitted([w, h], job.most.unwrap_or([i32::MAX; 2]));
     let (size, scaled) = match &job.target {
         Target::Window(_, [w, h]) => {
-            let (w, h) = fitted(*w, *h);
+            let [w, h] = fitted(*w, *h);
             (format!("videoscale add-borders=true ! video/x-raw,width={w},height={h},pixel-aspect-ratio=1/1 ! "), String::new())
         }
         Target::Screen(m) if job.most.is_some_and(|[w, h]| m.width() > w || m.height() > h) => match fitted(m.width(), m.height()) {
-            (w, h) if card => (String::new(), format!("glcolorscale ! video/x-raw(memory:GLMemory),width={w},height={h} ! glcolorconvert ! ")),
-            (w, h) => (format!("videoscale ! video/x-raw,width={w},height={h} ! "), String::new()),
+            [w, h] if card => (String::new(), format!("glcolorscale ! video/x-raw(memory:GLMemory),width={w},height={h} ! glcolorconvert ! ")),
+            [w, h] => (format!("videoscale ! video/x-raw,width={w},height={h} ! "), String::new()),
         },
         Target::Screen(_) => Default::default(),
         Target::Sound => Default::default(),
@@ -718,6 +792,23 @@ fn silence(written: usize, since: Duration, rate: usize) -> usize {
     (due as usize).saturating_sub(written)
 }
 
+#[cfg(windows)]
+fn words(line: &str) -> Vec<String> {
+    line.split_whitespace().map(str::to_string).collect()
+}
+
+/// What ffmpeg is told to see `target` on Windows.
+#[cfg(windows)]
+fn seen_by_gdi(target: &Target, pointer: bool) -> Vec<String> {
+    let mut inputs = words(&format!("-hide_banner -loglevel error -y -f gdigrab -draw_mouse {} -framerate 30", u8::from(pointer)));
+    match target {
+        Target::Screen(m) => inputs.extend(words(&format!("-offset_x {} -offset_y {} -video_size {}x{} -i desktop", m.rect[0], m.rect[1], (m.rect[2] - m.rect[0]) & !1, (m.rect[3] - m.rect[1]) & !1))),
+        Target::Window(title, _) => inputs.extend(["-i".to_string(), format!("title={title}")]),
+        Target::Sound => inputs = words("-hide_banner -loglevel error -y"),
+    }
+    inputs
+}
+
 /// Windows: ffmpeg takes the picture from the desktop, and the PC's sound comes down its pipe.
 // shortcut: GDI's picture, 30 a second and black where a game owns the whole screen; ddagrab once
 // it can be tried on a real Windows PC.
@@ -734,13 +825,7 @@ fn record(job: &Job, ready: &mpsc::Sender<Result<(), String>>, to: Option<&std::
     let ffmpeg = crate::features::find_tool("ffmpeg").ok_or("ffmpeg is missing")?;
     let heard = if job.pc { crate::pc_audio::open(&crate::pc_audio::Source::Default) } else { None };
     let rate = heard.as_ref().map_or(48_000, |(_, _, rate, _)| *rate);
-    let words = |line: &str| line.split_whitespace().map(str::to_string).collect::<Vec<_>>();
-    let mut inputs = words("-hide_banner -loglevel error -y -f gdigrab -framerate 30");
-    match &job.target {
-        Target::Screen(m) => inputs.extend(words(&format!("-offset_x {} -offset_y {} -video_size {}x{} -i desktop", m.rect[0], m.rect[1], (m.rect[2] - m.rect[0]) & !1, (m.rect[3] - m.rect[1]) & !1))),
-        Target::Window(title, _) => inputs.extend(["-i".to_string(), format!("title={title}")]),
-        Target::Sound => inputs = words("-hide_banner -loglevel error -y"),
-    }
+    let mut inputs = seen_by_gdi(&job.target, to.is_none());
     if job.pc {
         inputs.extend(words(&format!("-f f32le -ar {rate} -ac 1 -i pipe:0")));
     }
@@ -764,7 +849,7 @@ fn record(job: &Job, ready: &mpsc::Sender<Result<(), String>>, to: Option<&std::
             command.args(["-vf", size.as_str(), "-pix_fmt", "yuv420p", "-c:v"]).args(words(encoder)).args(["-g", "120"]);
         }
         command.args(words("-c:a aac -b:a 192k -shortest"));
-        if to.is_some() { command.args(words(LIVE)) } else { command.args(words("-movflags +frag_keyframe+empty_moov")).arg(&job.file).stdout(Stdio::null()) };
+        if to.is_some() { command.args(words(job.form)) } else { command.args(words("-movflags +frag_keyframe+empty_moov")).arg(&job.file).stdout(Stdio::null()) };
         let (mut writer, gone) = sent(&mut command, to)?;
         let mut pipe = writer.stdin.take().ok_or("no pipe")?;
         let (since, mut looked, mut written) = (Instant::now(), Instant::now(), 0);
@@ -1079,7 +1164,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn the_way_of_picture_and_sound_fits_what_is_recorded() {
-        let job = |target, pc, microphone: Option<&str>| Job { target, pc, aloud: false, microphone: microphone.map(str::to_string), file: PathBuf::new(), log: PathBuf::new(), began: Arc::default(), most: None, stop: Arc::default() };
+        let job = |target, pc, microphone: Option<&str>| Job { target, pc, aloud: false, microphone: microphone.map(str::to_string), file: PathBuf::new(), form: LIVE, log: PathBuf::new(), began: Arc::default(), most: None, stop: Arc::default() };
         let window = |pc, microphone| pipeline(7, &job(Target::Window("{id}".into(), [801, 601]), pc, microphone), "nvh264enc", true, false);
         let line = window(true, None);
         assert!(line.starts_with("pipewiresrc path=7 ") && line.contains("max-framerate=60/1 ! videoscale") && line.contains("width=800,height=600,"), "even sizes: {line}");

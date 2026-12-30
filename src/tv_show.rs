@@ -11,7 +11,7 @@ use chrono::{Datelike, Local, TimeZone, Timelike, Utc};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
@@ -37,6 +37,16 @@ static SHOW: Mutex<Show> = Mutex::new(Show { what: Value::Null, turn: 0, film: N
 
 fn lock() -> MutexGuard<'static, Show> {
     SHOW.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The show whose single pictures broke off (`quick`): its film goes on alone.
+static NOT_QUICK: AtomicU64 = AtomicU64::new(0);
+
+/// What Sir steers from his phone while something of this PC stands there live (`touch::steers`).
+pub fn steered() -> Option<&'static str> {
+    let show = lock();
+    let live = matches!(&show.film, Some((Film::Live(target), _)) if !matches!(target, recorder::Target::Sound));
+    if live && NOT_QUICK.load(Ordering::Acquire) != show.turn { crate::touch::steers() } else { None }
 }
 
 /// Whether something of his stands on the TV.
@@ -273,6 +283,9 @@ async fn show(ctx: &ToolContext, args: &Value) -> Result<String, String> {
             return Ok(say("Done.", "Done, Sir."));
         }
         "nothing" => {
+            if crate::tv_player::stop().await {
+                return Ok(say("Taken off the TV.", "Done, Sir."));
+            }
             if stands() {
                 clear();
                 return Ok(say("Taken off the TV.", "Done, Sir."));
@@ -298,6 +311,10 @@ async fn show(ctx: &ToolContext, args: &Value) -> Result<String, String> {
                 // (With the party lyrics on it, they stay: the song sounds from there already.)
                 if lock().what["his"] == true && crate::tv::is_open() {
                     return Ok(say("The music sounds from the TV.", "It comes from the TV, Sir."));
+                }
+                // (Without his page there: the TV's own player.)
+                if !crate::tv::page_there() && crate::tv_player::start(ctx).await? {
+                    return Ok(say("Your music is on the TV.", "Your music is on the TV, Sir."));
                 }
                 (json!({ "kind": "music" }), Some(Film::Live(recorder::Target::Sound)), Vec::new(), "Your music is on the TV, Sir.".to_string())
             } else {
@@ -516,6 +533,11 @@ async fn watch(ctx: &ToolContext, args: &Value) -> Result<String, String> {
                 return Box::pin(show(ctx, &json!({ "action": "show", "what": "file", "of": path.to_string_lossy() }))).await;
             }
             topic = name.unwrap_or(topic);
+            // (A song he has heard here: it plays here, and sounds from there.)
+            let (song, by) = topic.split_once(" by ").or_else(|| topic.split_once(" von ")).unwrap_or((&topic, ""));
+            if let Some((title, artist)) = crate::music_memory::known_song(song, Some(by)) {
+                return Box::pin(show(ctx, &json!({ "action": "show", "what": "music", "first": format!("play {title} by {artist}") }))).await;
+            }
         }
         let found = crate::board_research::youtube_videos(&topic).await.into_iter().next();
         found.map(|(id, title)| (id, title, 0)).ok_or_else(|| format!("I find no video of {topic}, Sir."))?
@@ -568,7 +590,7 @@ pub async fn film(mut page: tokio::net::TcpStream, n: &str, from: f32) {
         Film::Live(target) => {
             // (A TV that sleeps with the line open takes nothing any more.)
             let _ = to.set_write_timeout(Some(Duration::from_secs(30)));
-            recorder::live(target, &to, &stop)
+            recorder::live(target, recorder::LIVE, &to, &stop)
         }
         Film::File(path) => of_a_file(&path, from, &to, &stop),
     })
@@ -586,6 +608,48 @@ pub async fn film(mut page: tokio::net::TcpStream, n: &str, from: f32) {
             over(turn);
         }
     }
+}
+
+/// What stands there live, as single pictures that come at once: while Sir's phone steers it. (The film goes on beneath,
+/// with its sound.)
+pub async fn quick(mut page: tokio::net::TcpStream, n: &str) {
+    let by = steered();
+    let found = {
+        let show = lock();
+        match &show.film {
+            Some((Film::Live(target), stop)) if show.turn.to_string() == n => by.map(|by| (target.clone(), Arc::clone(stop), show.turn, by)),
+            _ => None,
+        }
+    };
+    let Some((target, stop, turn, by)) = found else {
+        let _ = page.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+        return;
+    };
+    let head = format!("HTTP/1.1 200 OK\r\nContent-Type: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", recorder::IN_PLACE);
+    if page.write_all(head.as_bytes()).await.is_err() {
+        return;
+    }
+    let Ok(to) = page.into_std().and_then(|page| page.set_nonblocking(false).map(|()| page)) else { return };
+    let _ = tokio::task::spawn_blocking(move || {
+        let _ = to.set_write_timeout(Some(Duration::from_secs(5)));
+        // (What waits on the way is seen late: there is room for two or three pictures.)
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            let room: libc::c_int = 128 << 10;
+            // SAFETY: one valid descriptor, held open by `to`, and a number of the size that is named.
+            unsafe { libc::setsockopt(to.as_raw_fd(), libc::SOL_SOCKET, libc::SO_SNDBUF, std::ptr::from_ref(&room).cast(), size_of::<libc::c_int>() as libc::socklen_t) };
+        }
+        let since = std::time::Instant::now();
+        match recorder::quick(&target, by == "pc", &to, || !stop.load(Ordering::Acquire) && crate::touch::steers() == Some(by)) {
+            Ok(()) => info!("[TV] Quick pictures for his fingers, {} s", since.elapsed().as_secs()),
+            Err(e) => {
+                warn!("[TV] No quick pictures: {e}");
+                NOT_QUICK.store(turn, Ordering::Release);
+            }
+        }
+    })
+    .await;
 }
 
 /// A video of Sir's: as it is where a TV's browser can read it, else made so on the way.

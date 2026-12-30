@@ -167,6 +167,7 @@ fn body(ui: &mut egui::Ui, p: &Palette, s: &Shown) {
         for (n, step) in [
             "Scan the Worldwide HTTPS QR code with your phone's camera (or open the link on the phone).",
             anywhere,
+            "Log in with your account. The phone stays logged in; the accounts list shows it and logs it out.",
             "In Safari or Chrome tap Share → \"Add to Home Screen\", open it from there and allow Microphone and Location (GPS).",
         ]
         .iter()
@@ -187,11 +188,11 @@ fn body(ui: &mut egui::Ui, p: &Palette, s: &Shown) {
                 link(ui, &s.local, p.muted, "Copy local link");
             });
         }
-        // The app has a QR code of its own (a `jai://` link the iPhone's camera opens in it); its
-        // own SCAN CODE key reads every code here.
+        // The app has a QR code of its own (a `jai://` link the iPhone's camera opens in it), the only one here that
+        // lets anything in: the page's codes hold its address alone.
         ui.add_space(4.0);
         crate::holo_ui::fold(ui, "pairing_iphone_app", "IPHONE APP: its own QR code", true, |ui| {
-            muted(ui, "In the J.A.I. app tap SCAN CODE and point it at any code here, or scan this one with the iPhone's camera: either pairs it.");
+            muted(ui, "In the J.A.I. app tap SCAN CODE and point it at this code, or scan it with the iPhone's camera: either pairs it. Whoever scans it controls this PC: show it to nobody.");
             ui.vertical_centered(|ui| paint_qr(ui, &s.iphone, ui.available_width().min(240.0)));
             link(ui, &s.iphone, p.muted, "Copy app link");
         });
@@ -219,7 +220,7 @@ fn frame(ctx: &egui::Context, class: Option<ViewportClass>, host: &WidgetHost) {
     let shown = Shown {
         local: crate::satellite::pairing_url(host.app.config()),
         iphone: crate::satellite::iphone_pairing_url(host.app.config()),
-        worldwide: crate::worldwide_tunnel::pairing_url(host.app.config()),
+        worldwide: crate::worldwide_tunnel::page_url(),
         tunnel: crate::worldwide_tunnel::snapshot(),
         ip: crate::satellite::lan_ip().to_string(),
         gps: host.app.tools().stark.location.phone_fix().map(|f| format!("GPS LOCK ACTIVE · ±{:.0} m{}", f.accuracy_m, f.address.as_deref().map(|a| format!(" · {a}")).unwrap_or_default())),

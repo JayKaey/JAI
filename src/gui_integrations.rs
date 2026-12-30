@@ -829,7 +829,7 @@ impl Hub {
             }
         });
         muted(ui, format!(
-            "{} unread on record. Bridges can also push messages to the satellite: POST {}/api/whatsapp/incoming?k=<key>.",
+            "{} unread on record. A bridge can also push messages to the satellite: POST {}/api/whatsapp/incoming, with the satellite's token in the header X-JAI-Key.",
             tools.stark.whatsapp.unread_count(),
             crate::satellite::pairing_url(app.config()).split("/satellite").next().unwrap_or("")
         ));
@@ -958,7 +958,7 @@ impl Hub {
                 if !crate::satellite::has_certificate() && q.satellite.https {
                     muted(ui, "(The certificate is created when the satellite starts.)");
                 }
-                if crate::holo_ui::key(ui, "New pairing key").on_hover_text("Unpairs every device that used the old QR code").clicked() {
+                if crate::holo_ui::key(ui, "New pairing key").on_hover_text("Unpairs the J.A.I. iPhone app; a phone's browser is logged out in the accounts list").clicked() {
                     q.satellite.token.clear();
                 }
                 let fix = tools.stark.location.phone_fix();

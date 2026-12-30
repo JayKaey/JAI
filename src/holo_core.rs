@@ -520,7 +520,7 @@ fn paint_simple(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook, gon
     let size = (11.5 * u).max(7.0);
     holo::text(p, pos2(c.x, c.y - 1.5 * u), Align2::CENTER_CENTER, Face::Label, "J.A.I.", size, a(ink, (0.55 + 0.45 * look.wake) * (1.0 - 0.8 * stand) * (1.0 - gone) * look.alpha));
     // (In a smaller core the word is wider than the ring it stands in.)
-    if r >= 106.0 && !look.word.is_empty() {
+    if r >= 130.0 && !look.word.is_empty() {
         holo::text(p, pos2(c.x, c.y + 13.0 * u), Align2::CENTER_CENTER, Face::Label, look.word, (4.6 * u).max(6.5), a(accent, 0.9 * alpha));
     }
     if r >= 150.0 {

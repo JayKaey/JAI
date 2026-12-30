@@ -1,6 +1,7 @@
 //! "Tell me a joke", "a riddle", "a fun fact": told at once from a hand-picked list, none twice
 //! before all were told. (The small language model invents jokes without a point and facts that
-//! are none.) One about something of Sir's ("a joke about cats") is still the model's.
+//! are none.) One about something of Sir's ("a joke about cats") is still the model's. The games
+//! of an evening with friends (`party_games`) are told here as well.
 
 use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
@@ -123,6 +124,9 @@ pub fn command(s: &str) -> Option<Value> {
     if let Some(kind) = again(s) {
         return Some(json!({ "kind": kind }));
     }
+    if let Some(game) = crate::party_games::command(s) {
+        return Some(game);
+    }
     if let Some(c) = ASKS.captures(s) {
         let what = ["what", "what2", "what3", "what4", "what5", "what6", "what7", "what8", "what9", "what10"].iter().find_map(|n| c.name(n)).map_or(if c.name("fact").is_some() { "fact" } else { "joke" }, |m| m.as_str());
         let kind = if what.contains("fact") || what == "fakt" { "fact" } else if what.starts_with('r') { "riddle" } else { "joke" };
@@ -154,7 +158,9 @@ pub fn again(said: &str) -> Option<&'static str> {
             r"(?:another(?:\s+one)?|one\s+more|(?:a\s+)?(?:new|better|different)\s+one|noch\s+(?:einen|einer|eins|eine|ein))$"
         ))
     });
-    let told = (*TOLD.lock().unwrap_or_else(|e| e.into_inner())).filter(|(_, at)| at.elapsed() < Duration::from_secs(120));
+    // (A dare is carried out before the next one is asked for.)
+    let long = |kind: &str| if crate::party_games::KINDS.contains(&kind) { 600 } else { 120 };
+    let told = (*TOLD.lock().unwrap_or_else(|e| e.into_inner())).filter(|(kind, at)| at.elapsed() < Duration::from_secs(long(kind)));
     told.filter(|_| ANOTHER.is_match(&crate::intents::normalize_phrase(said).replace(',', ""))).map(|(kind, _)| kind)
 }
 
@@ -295,19 +301,20 @@ fn guess(s: &str) -> Option<String> {
     (right || said_as_one && guess.contains(' ')).then_some(guess)
 }
 
-/// Whether these words answer the riddle he has just asked.
+/// Whether these words answer the riddle he has just asked, or his "truth or dare?".
 pub fn would_answer(text: &str) -> bool {
-    asked().is_some() && guess(&crate::intents::normalize_phrase(text)).is_some()
+    let said = crate::intents::normalize_phrase(text);
+    asked().is_some() && guess(&said).is_some() || crate::party_games::would_answer(&said)
 }
 
-/// Whether his riddle waits for its answer.
+/// Whether his riddle, or his "truth or dare?", waits for its answer.
 pub fn waits() -> bool {
-    asked().is_some()
+    asked().is_some() || crate::party_games::waits()
 }
 
 pub fn run(args: &Value) -> Result<String, String> {
     let kind = args["kind"].as_str().unwrap_or("joke");
-    if let Some(told) = ["joke", "fact", "riddle"].into_iter().find(|told| *told == kind) {
+    if let Some(told) = ["joke", "fact", "riddle"].into_iter().chain(crate::party_games::KINDS).find(|told| *told == kind) {
         *TOLD.lock().unwrap_or_else(|e| e.into_inner()) = Some((told, Instant::now()));
     }
     let line = match kind {
@@ -337,6 +344,7 @@ pub fn run(args: &Value) -> Result<String, String> {
             // (Nobody listens to a hundred of them.)
             if (to - from).abs() < 30 { format!("{}.", all((to - from).abs() + 1)) } else { format!("{}, and so on to {to}, Sir.", all(5)) }
         }
+        kind if crate::party_games::KINDS.contains(&kind) => crate::party_games::play(args, next),
         _ => JOKES[next("joke", JOKES.len())].to_string(),
     };
     Ok(crate::kit::say(&line, &line))
@@ -344,7 +352,7 @@ pub fn run(args: &Value) -> Result<String, String> {
 
 /// The next one of its kind: they go round in an order that jumps about, begun anywhere, and
 /// how far he is stays in his store.
-fn next(kind: &str, of: usize) -> usize {
+pub(crate) fn next(kind: &str, of: usize) -> usize {
     let told = crate::kit::get(TOOL, kind).and_then(|v| v.as_u64()).unwrap_or_else(|| crate::widgets::now_ms() as u64 % of as u64);
     let _ = crate::kit::put(TOOL, kind, &json!(told + 1));
     place(told as usize, of)

@@ -1,0 +1,125 @@
+<!doctype html>
+<!-- J.A.I.'s page for Sir's guests (src/party_guests.rs): a song, a line for the TV, a picture. Served by satellite.rs. -->
+<html lang="en"><head><meta charset="utf-8"><title>J.A.I.</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#000000"><meta name="referrer" content="no-referrer">
+<style>
+@font-face{font-family:"Labels";src:url(/party/labels);font-display:swap}@font-face{font-family:"Barlow";src:url(/party/body);font-display:swap}
+:root{--accent:#ffd400;--ink:#eef3f7;--alert:#ff3b30}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;min-height:100%;background:#000;color:var(--ink);font:17px/1.4 "Barlow",system-ui,sans-serif}
+body{max-width:520px;margin:auto;padding:calc(18px + env(safe-area-inset-top)) 18px calc(28px + env(safe-area-inset-bottom));background-image:radial-gradient(rgba(255,255,255,.07) 1px,transparent 1.2px);background-size:26px 26px}
+h1,label,.tab,button,small{font-family:"Labels",sans-serif;font-weight:400;letter-spacing:.13em;text-transform:uppercase}
+h1{margin:0;font-size:22px;letter-spacing:.24em}small{font-size:9.5px;opacity:.6}
+.plate{position:relative;margin-top:18px;padding:40px 14px 16px;border:1px solid rgba(255,255,255,.2);background:linear-gradient(rgba(255,255,255,.055),rgba(255,255,255,.015))}
+.tab{position:absolute;left:0;top:0;padding:4px 10px;background:var(--accent);color:#000;font-size:10px}
+.head{position:absolute;left:54px;top:5px;font-size:10.5px}
+input{width:100%;padding:11px 0;border:0;border-bottom:1px solid rgba(255,255,255,.4);border-radius:0;background:none;color:inherit;font:19px "Barlow",sans-serif;outline:0}
+input:focus{border-color:var(--accent)}input::placeholder{color:rgba(255,255,255,.42)}
+button{display:block;width:100%;margin-top:14px;padding:15px 8px;border:0;background:var(--accent);color:#000;font-size:12px;clip-path:polygon(10px 0,100% 0,calc(100% - 10px) 100%,0 100%)}
+button:disabled{opacity:.45}button:active{filter:brightness(1.25)}
+#song{display:flex;align-items:center;gap:12px}#song b{font-weight:400;font-size:19px;display:block;line-height:1.25}#song span{opacity:.65}
+#wishes{margin:14px 0 0;padding:0;list-style:none}#wishes li{padding:7px 0;border-top:1px solid rgba(255,255,255,.12)}#wishes i{font-style:normal;color:var(--accent);margin-right:8px}
+#told{position:fixed;left:18px;right:18px;bottom:calc(20px + env(safe-area-inset-bottom));max-width:484px;margin:auto;padding:14px 16px;background:#0b0b0b;border:1px solid var(--accent);opacity:0;transform:translateY(12px);transition:opacity .2s,transform .2s;pointer-events:none}#told.in{opacity:1;transform:none}#told.bad{border-color:var(--alert)}
+#over{display:none;margin-top:40vh;text-align:center;font-size:21px}.over #all{display:none}.over #over{display:block}
+#quiz p{margin:0;font-size:20px;line-height:1.3}#quiz small{display:block;margin-top:12px;font-size:11px;opacity:.8}
+.opt{display:flex;gap:14px;padding:14px;background:none;border:1px solid rgba(255,255,255,.34);clip-path:none;color:var(--ink);font:18px/1.2 "Barlow",sans-serif;letter-spacing:0;text-transform:none;text-align:left}.opt:disabled{opacity:1}
+.opt b{font-weight:400;color:var(--accent)}.opt.mine{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}.opt.right{background:var(--accent);border-color:var(--accent);color:#000}.opt.right b{color:#000}.opt.off{opacity:.38}
+@media (prefers-reduced-motion:reduce){#told{transition:none}}
+</style></head><body>
+<div id="all">
+  <h1>J.A.I.</h1><small data-t="hello"></small>
+  <div class="plate" id="quiz" hidden><span class="tab">Quiz</span><p id="qText" aria-live="polite"></p><div id="qKeys"></div><small id="qMe"></small></div>
+  <div class="plate"><span class="tab">01</span><label class="head" for="name" data-t="who"></label><input id="name" maxlength="24" autocomplete="given-name" data-p="name"></div>
+  <form class="plate" id="fSong"><span class="tab">02</span><label class="head" for="wish" data-t="song"></label>
+    <div id="song" hidden><div><small data-t="plays"></small><b id="title"></b><span id="artist"></span></div></div>
+    <input id="wish" maxlength="80" autocomplete="off" enterkeyhint="send" data-p="wish"><button data-t="send1"></button><ul id="wishes"></ul></form>
+  <form class="plate" id="fLine"><span class="tab">03</span><label class="head" for="line" data-t="line"></label><input id="line" maxlength="140" autocomplete="off" enterkeyhint="send" data-p="write"><button data-t="send2"></button></form>
+  <div class="plate"><span class="tab">04</span><span class="tab head" style="background:none;color:inherit;left:44px;top:0" data-t="picture"></span><input id="file" type="file" accept="image/*" hidden><button id="pick" data-t="send3"></button></div>
+</div>
+<div id="over" data-t="over"></div><div id="told" role="status"></div>
+<script>
+"use strict";
+const OPEN = "__JAI_OPEN__", THEME = "__JAI_THEME__", KEY = (/[?&]k=([0-9a-f]+)/.exec(location.search) || [])[1] || "", $ = id => document.getElementById(id);
+const EN = { hello: "Songs, words and pictures for tonight", who: "Who are you?", name: "Your name", guest: "A guest", song: "Wish for a song", plays: "Playing now", wish: "Song and band", send1: "Into the queue", line: "A line for the TV", write: "What everyone should read", send2: "Onto the TV", picture: "A picture for the TV", send3: "Take or choose a picture", over: "The party's page is closed.",
+  lineKept: "A line for the evening", pictureKept: "A picture of the evening", send2Kept: "Send it", shownKept: "It is written down.", seenKept: "Your picture is kept.",
+  queued: "In the queue: ", shown: "Everyone can read it now.", seen: "Your picture is on its way.", slow: "One moment, then the next.", full: "Enough for tonight.", empty: "There is nothing written yet.", music: "He can't queue that one right now.", bad: "That didn't arrive. Try it again.", by: "wished for by ",
+  quiz: "A quiz is about to begin.", join: "Join in", first: "Your name first, please.", inIt: "You're in. It begins in a moment.", wrong: "Not this time", points: "points", place: "place", result: "That was the quiz." };
+const DE = { hello: "Lieder, Worte und Bilder für heute Abend", who: "Wer bist du?", name: "Dein Name", guest: "Ein Gast", song: "Wünsch dir ein Lied", plays: "Gerade läuft", wish: "Lied und Band", send1: "Ab in die Warteschlange", line: "Eine Zeile für den Fernseher", write: "Was alle lesen sollen", send2: "Auf den Fernseher", picture: "Ein Bild für den Fernseher", send3: "Bild machen oder wählen", over: "Die Partyseite ist geschlossen.",
+  lineKept: "Eine Zeile für den Abend", pictureKept: "Ein Bild vom Abend", send2Kept: "Abschicken", shownKept: "Ist notiert.", seenKept: "Dein Bild ist aufgehoben.",
+  queued: "In der Warteschlange: ", shown: "Jetzt können es alle lesen.", seen: "Dein Bild ist unterwegs.", slow: "Einen Moment, dann das nächste.", full: "Genug für heute.", empty: "Da steht noch nichts.", music: "Das kann er gerade nicht einreihen.", bad: "Das kam nicht an. Versuch es noch einmal.", by: "gewünscht von ",
+  quiz: "Gleich beginnt ein Quiz.", join: "Mitspielen", first: "Zuerst dein Name, bitte.", inIt: "Du bist dabei. Gleich geht es los.", wrong: "Diesmal nicht", points: "Punkte", place: "Platz", result: "Das war das Quiz." };
+const T = /^de/i.test(navigator.language) ? DE : EN; if (T === DE) document.documentElement.lang = "de";
+for (const e of document.querySelectorAll("[data-t]")) e.textContent = T[e.dataset.t];
+for (const e of document.querySelectorAll("[data-p]")) e.placeholder = T[e.dataset.p];
+if (THEME && THEME.accent) for (const k of ["accent", "ink", "alert"]) if (THEME[k]) document.documentElement.style.setProperty("--" + k, THEME[k]);
+const over = () => document.body.classList.add("over"); if (OPEN !== true) over();
+try { $("name").value = localStorage.getItem("name") || ""; } catch (e) {}
+$("name").onchange = () => { try { localStorage.setItem("name", $("name").value); } catch (e) {} };
+// (Without J.A.I. on the TV nobody can read or see it there: then the page promises nothing of the kind.)
+let quiet = 0, tv = "";
+const there = (on) => { tv = on ? "" : "Kept"; for (const k of ["line", "picture", "send2"]) document.querySelector(`[data-t=${k}]`).textContent = T[k + tv]; };
+function told(text, bad) { $("told").textContent = text; $("told").className = bad ? "in bad" : "in"; clearTimeout(quiet); quiet = setTimeout(() => $("told").className = "", 4200); }
+async function send(path, options, key) {
+  key.disabled = true;
+  try {
+    const r = await fetch(path + (path.includes("?") ? "&" : "?") + "k=" + KEY, options), j = await r.json();
+    if (j.error === "closed") over(); else if (j.error) told(T[j.error] || T.bad, true); else return j;
+  } catch (e) { told(T.bad, true); } finally { key.disabled = false; }
+}
+const me = () => $("name").value.trim() || T.guest;
+const words = (field) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: me(), text: field.value }) });
+$("fSong").onsubmit = async (e) => { e.preventDefault(); const j = await send("/party/song", words($("wish")), e.target.querySelector("button")); if (j) { told(T.queued + j.song); $("wish").value = ""; look(); } };
+$("fLine").onsubmit = async (e) => { e.preventDefault(); const j = await send("/party/line", words($("line")), e.target.querySelector("button")); if (j) { told(T["shown" + tv]); $("line").value = ""; } };
+$("pick").onclick = () => $("file").click();
+$("file").onchange = async () => {
+  const file = $("file").files[0]; $("file").value = ""; if (!file) return;
+  const url = URL.createObjectURL(file), img = new Image(); img.src = url;
+  try { await img.decode(); } catch (e) { told(T.bad, true); return; }
+  // (Made smaller here: quicker on its way, and where it was taken stays on the phone.)
+  const by = Math.min(1, 2048 / Math.max(img.width, img.height)), c = document.createElement("canvas"); c.width = Math.round(img.width * by); c.height = Math.round(img.height * by);
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+  const small = await new Promise(done => c.toBlob(done, "image/jpeg", .86));
+  if (await send("/party/picture?name=" + encodeURIComponent(me()), { method: "POST", headers: { "Content-Type": "image/jpeg" }, body: small }, $("pick"))) told(T["seen" + tv]);
+};
+async function look() {
+  if (document.hidden || document.body.classList.contains("over")) return;
+  try {
+    const r = await fetch("/party/now?k=" + KEY), j = await r.json(); if (j.error) return over();
+    there(j.tv); if (j.quiz && !next) quiz(); const p = j.playing; $("song").hidden = !p; if (p) { $("title").textContent = p.title; $("artist").textContent = p.artist + (p.by ? " · " + T.by + p.by : ""); }
+    $("wishes").replaceChildren(...j.wishes.map(w => { const li = document.createElement("li"), by = document.createElement("i"); by.textContent = w.by; li.append(by, w.song); return li; }));
+  } catch (e) {}
+}
+// ---- a quiz: the question stands on the TV as well; the first answer counts
+let ID = "", next = 0, drawn = "", noted = -1;
+try { ID = localStorage.getItem("id") || ""; } catch (e) {}
+if (!ID) { ID = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, "0")).join(""); try { localStorage.setItem("id", ID); } catch (e) {} }
+async function quiz(more) {
+  clearTimeout(next); next = 0; let q;
+  try { const r = await fetch("/party/quiz?k=" + KEY, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: ID, name: me(), ...more }) }); q = await r.json(); } catch (e) {}
+  // (An answer that never arrived can be given again.)
+  if (more && (!q || q.error)) drawn = "";
+  if (q && q.error) { if (q.error === "closed") return over(); told(T[q.error] || T.bad, true); } else if (q) play(q);
+  if (!next && (!q || q.stage !== "none")) next = setTimeout(quiz, document.hidden ? 4000 : 800);
+}
+function key(text, letter, press) {
+  const k = document.createElement("button"); k.type = "button"; k.onclick = press;
+  if (letter) { const b = document.createElement("b"), t = document.createElement("span"); b.textContent = letter; t.textContent = text; k.className = "opt"; k.append(b, t); } else k.textContent = text;
+  return k;
+}
+function play(q) {
+  const box = $("quiz"), m = q.me, Q = q.german ? DE : EN; box.hidden = q.stage === "none"; if (box.hidden) { drawn = ""; return; }
+  const state = [q.run, q.stage, q.at, m && m.pick, !!m].join(); if (state === drawn) return; const fresh = q.stage === "ask" && noted !== q.at; drawn = state;
+  $("qText").textContent = q.question || (q.stage === "over" ? Q.result : m ? Q.inIt : Q.quiz);
+  const keys = [];
+  if (!m && q.stage !== "over") keys.push(key(T.join, "", () => { if (!$("name").value.trim()) { told(T.first, true); $("name").focus(); return; } quiz({ join: true }); }));
+  else if (q.answers) q.answers.forEach((a, i) => {
+    const k = key(a, "ABCD"[i], () => { for (const o of $("qKeys").children) o.disabled = true; k.classList.add("mine"); quiz({ at: q.at, pick: i }); });
+    k.disabled = q.stage !== "ask" || m.pick !== null; if (m.pick === i) k.classList.add("mine"); if (q.right === i) k.classList.add("right"); else if (q.stage === "told") k.classList.add("off"); keys.push(k);
+  });
+  $("qKeys").replaceChildren(...keys);
+  $("qMe").textContent = !m || q.stage === "join" || q.stage === "ask" && !q.at ? "" : (q.stage === "told" ? (m.gained ? "+" + m.gained + " \u00b7 " : Q.wrong + " \u00b7 ") : "") + m.points + " " + Q.points + " \u00b7 " + Q.place + "\u00a0" + m.place + "\u00a0/\u00a0" + q.count;
+  if (m && fresh) { noted = q.at; box.scrollIntoView({ block: "start", behavior: "smooth" }); }
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { look(); if (drawn) quiz(); } });
+look(); setInterval(look, 6000);
+</script></body></html>

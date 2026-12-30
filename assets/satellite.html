@@ -8,171 +8,135 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="J.A.I.">
-<link rel="manifest" id="manifest">
+<link rel="manifest" href="/satellite/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/satellite/static/icon-192.png">
 <link rel="icon" type="image/png" href="/satellite/static/icon-192.png">
 <title>J.A.I.</title>
 <style>
-  /* The HUD in a hand: his core is the origin of the drafting table, as on the PC and drawn by the same code (`core.js`),
-     and what is read is tied to it by leaders. White structure on black, the accent for what is live, chosen or measured,
-     the alert colour for faults alone. */
+  /* Clear before all else (the owner, 2026-12-30): one thing on a screen, plain words in a size that is read, his core and
+     nothing drawn about it. White on black, the accent for what is live, chosen or measured, the alert colour for faults. */
   @font-face { font-family:"JAI Label"; src:url("/satellite/static/label.ttf") format("truetype"); font-display:swap; }
   @font-face { font-family:"JAI Figure"; src:url("/satellite/static/figure.ttf") format("truetype"); font-display:swap; }
   @font-face { font-family:"JAI Head"; src:url("/satellite/static/head.ttf") format("truetype"); font-display:swap; }
   @font-face { font-family:"JAI Body"; src:url("/satellite/static/body.ttf") format("truetype"); font-display:swap; }
   @font-face { font-family:"JAI Mono"; src:url("/satellite/static/mono.ttf") format("truetype"); font-display:swap; }
-  /* (The theme's colours: the PC's own, or the one picked under LOOK; `wear` sets them.) */
+  /* (The theme's colours: the PC's own, or the one picked under Colours; `wear` sets them.) */
   :root { --bg:#000; --bg-rgb:0,0,0; --ink:238,243,247; --accent:#ffd400; --accent-rgb:255,212,0; --deep:255,138,0; --hot:#fff0a3; --text:#eef3f7; --red:#ff3b30;
-          --muted:rgba(var(--ink),.6); --rule:rgba(var(--ink),.16); --edge:rgba(var(--ink),.3); --face:#0b0c0e; --cut:16px; --fast:cubic-bezier(.16,1,.3,1);
+          --muted:rgba(var(--ink),.62); --rule:rgba(var(--ink),.13); --edge:rgba(var(--ink),.34); --side:22px; --fast:cubic-bezier(.16,1,.3,1);
           --mono:"JAI Mono",ui-monospace,Menlo,Consolas,monospace; --head:"JAI Head","Segoe UI",sans-serif; --label:"JAI Label","Segoe UI",sans-serif; --figure:"JAI Figure","Segoe UI",sans-serif; --body:"JAI Body",-apple-system,"Segoe UI",Roboto,sans-serif; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html { height:100%; background:var(--bg); }
-  body { position:fixed; inset:0; height:var(--h,100%); max-width:760px; margin:0 auto; display:flex; flex-direction:column; overflow:hidden; overscroll-behavior:none; color:var(--text); font:400 15px/1.4 var(--body);
-         background:radial-gradient(rgba(var(--ink),.08) 1px, transparent 1.3px) 0 0 / 26px 26px var(--bg); }
-  svg.i { width:20px; height:20px; flex:none; fill:none; stroke:currentColor; stroke-width:1.5; }
+  body { position:fixed; inset:0; height:var(--h,100%); max-width:620px; margin:0 auto; display:flex; flex-direction:column; overflow:hidden; overscroll-behavior:none; color:var(--text); background:var(--bg); font:400 17px/1.4 var(--body); }
+  h2,p { margin:0; font-weight:400; } svg.i { width:24px; height:24px; flex:none; fill:none; stroke:currentColor; stroke-width:1.4; }
   .hidden { display:none !important; }
+  button { display:flex; align-items:center; justify-content:center; gap:12px; margin:0; padding:0; border:0; background:none; color:inherit; font:inherit; cursor:pointer; }
+  button:active { opacity:.55; } button:disabled { opacity:.4; } button:focus-visible,input:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
 
-  /* ---- him, and the table he stands on ---- */
-  #him,#table { position:absolute; left:0; top:0; width:100%; height:100%; pointer-events:none; }
-  #table { transition:opacity .3s; } #table path,#table circle { fill:none; stroke:rgb(var(--ink)); stroke-opacity:.17; vector-effect:non-scaling-stroke; }
-  #table path.lit { stroke:var(--accent); stroke-opacity:.8; }
-  body:not([data-on=talk]) #table,body.out #table { opacity:0; }
+  /* ---- his core, in the middle or small in the corner ---- */
+  #him { position:absolute; left:0; top:0; width:100%; height:100%; pointer-events:none; }
   /* (A browser without WebAssembly gets a ring in his place.) */
-  #orb { display:none; position:absolute; border-radius:50%; border:2px solid var(--accent); box-shadow:0 0 22px rgba(var(--accent-rgb),.5), inset 0 0 18px rgba(var(--deep),.35); animation:breathe 3s ease-in-out infinite; pointer-events:none; }
+  #orb { display:none; position:absolute; border-radius:50%; border:2px solid var(--accent); box-shadow:0 0 22px rgba(var(--accent-rgb),.5); animation:breathe 3s ease-in-out infinite; pointer-events:none; }
   body.flat #orb { display:block; } @keyframes breathe { 50% { opacity:.7; } }
 
-  header { position:relative; z-index:3; display:flex; align-items:center; padding:max(14px, env(safe-area-inset-top)) 18px 12px; }
-  #emblem { width:0; height:36px; flex:none; transition:width .45s var(--fast); } body:not([data-on=talk]):not(.out) #emblem { width:50px; }
-  h1 { font:400 18px/1 var(--label); letter-spacing:.34em; margin:0; }
-  .sub { font:400 7.5px/1 var(--label); letter-spacing:.2em; color:var(--muted); margin-top:7px; text-transform:uppercase; }
-  .right { margin-left:auto; text-align:right; }
-  #clock { display:block; font:300 27px/1 var(--figure); letter-spacing:.04em; font-variant-numeric:tabular-nums; }
-  .lamps { display:flex; gap:12px; justify-content:flex-end; margin-top:6px; }
-  .lamp { display:flex; align-items:center; gap:5px; font:400 7px/1 var(--label); letter-spacing:.16em; color:var(--muted); text-transform:uppercase; }
-  .lamp::before { content:""; width:5px; height:5px; background:rgba(var(--ink),.3); }
-  .lamp.on::before { background:var(--accent); box-shadow:0 0 8px var(--accent); } .lamp.bad { color:var(--red); } .lamp.bad::before { background:var(--red); }
+  header { position:relative; z-index:3; flex:none; display:flex; align-items:center; gap:14px; min-height:68px; padding:env(safe-area-inset-top) var(--side) 0; }
+  h1 { font:400 27px/1 var(--head); margin:0; } body[data-on=talk] h1,body.out h1 { font:400 15px/1 var(--label); letter-spacing:.34em; }
+  #back { display:none; width:44px; height:44px; margin:0 -8px 0 -14px; } body.sub #back { display:flex; }
+  #who { margin-left:auto; font-size:15px; color:var(--muted); } #who.bad { color:var(--red); }
+  #emblem { width:44px; height:44px; margin-right:-4px; } body[data-on=talk] #emblem,body.out #emblem { display:none; }
 
   main { position:relative; z-index:2; flex:1; min-height:0; }
-  .screen { position:absolute; inset:0; overflow-y:auto; overscroll-behavior:contain; padding:8px 14px 22px; opacity:0; visibility:hidden; transition:opacity .22s, visibility 0s .22s; scrollbar-width:none; counter-reset:plate; }
-  .screen.on { opacity:1; visibility:visible; transition:opacity .3s; } .screen::-webkit-scrollbar { display:none; }
+  .screen { position:absolute; inset:0; overflow-y:auto; overscroll-behavior:contain; padding:6px var(--side) 34px; opacity:0; visibility:hidden; transition:opacity .16s, visibility 0s .16s; scrollbar-width:none; }
+  .screen.on { opacity:1; visibility:visible; transition:opacity .24s; } .screen::-webkit-scrollbar { display:none; }
 
   /* ---- talking to him ---- */
   #s-talk { display:flex; flex-direction:column; overflow:hidden; padding:0; }
-  #stage { position:relative; flex:1 1 0; min-height:150px; display:flex; flex-direction:column; }
-  #spot { flex:1; min-height:0; }
-  #coreKey { position:absolute; padding:0; min-height:0; border-radius:50%; background:none; clip-path:none; touch-action:none; -webkit-user-select:none; user-select:none; } #coreKey::before { display:none; } #coreKey:active { background:none; }
-  .mood { text-align:center; padding:0 18px 12px; min-height:62px; }
-  #state { font:400 12px/1 var(--label); letter-spacing:.42em; text-indent:.42em; text-transform:uppercase; }
-  #detail { font-size:13px; color:var(--muted); margin-top:9px; min-height:18px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .corner { position:absolute; font:400 7.5px/1 var(--label); letter-spacing:.18em; color:var(--muted); text-transform:uppercase; }
-  .corner b { display:block; margin-top:7px; font:300 22px/1 var(--figure); letter-spacing:.02em; color:var(--text); text-transform:none; } .corner b small { font-size:11px; margin-left:3px; color:var(--muted); }
-  .corner.a { left:18px; top:10px; } .corner.b { right:18px; top:10px; text-align:right; } .corner.c { left:18px; bottom:14px; } .corner.d { right:18px; bottom:14px; }
-  /* (Two switches of the table: a hairline ring, lit while it is on.) */
-  .round { display:flex; flex-direction:column; align-items:center; gap:7px; cursor:pointer; } .round input { position:absolute; opacity:0; width:44px; height:44px; margin:0; }
-  .round span { width:44px; height:44px; border-radius:50%; border:1px solid var(--edge); display:grid; place-items:center; color:var(--muted); transition:.2s; background:var(--bg); }
-  .round input:checked + span { color:#000; background:var(--accent); border-color:var(--accent); } .round input:focus-visible + span { outline:1px solid var(--text); outline-offset:3px; }
-
-  #log { flex:0 1 auto; max-height:46%; overflow-y:auto; overscroll-behavior:contain; display:flex; flex-direction:column; gap:14px; padding:30px 18px 12px; scrollbar-width:none; -webkit-mask:linear-gradient(transparent, #000 34px); mask:linear-gradient(transparent, #000 34px); }
+  #stage { position:relative; flex:1 1 0; min-height:150px; display:flex; flex-direction:column; } #spot { flex:1; min-height:0; }
+  #coreKey { position:absolute; border-radius:50%; touch-action:none; -webkit-user-select:none; user-select:none; } #coreKey:active { opacity:1; }
+  #state { min-height:24px; margin:0 var(--side) 20px; text-align:center; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #log { flex:0 1 auto; max-height:54%; overflow-y:auto; overscroll-behavior:contain; padding:22px var(--side) 14px; scrollbar-width:none; -webkit-mask:linear-gradient(transparent, #000 24px); mask:linear-gradient(transparent, #000 24px); }
   #log:empty { display:none; } #log::-webkit-scrollbar { display:none; }
-  .msg { white-space:pre-wrap; overflow-wrap:anywhere; opacity:.45; transition:opacity .4s; animation:rise .3s var(--fast) both; } .msg:nth-last-child(-n+2) { opacity:1; }
-  @keyframes rise { from { opacity:0; transform:translateY(10px); } }
-  .sir { align-self:flex-end; max-width:86%; text-align:right; color:var(--muted); font-size:15px; }
-  .jai { padding-left:14px; font-size:18px; line-height:1.42; border-left:2px solid var(--accent); }
-  .push { padding:10px 14px; font-size:14px; border:1px solid var(--edge); }
-  .wait { color:transparent; min-height:24px; } .wait::after { content:""; display:block; width:46px; height:2px; margin-top:-13px; background:linear-gradient(90deg, transparent, var(--accent), transparent) 0 0 / 200% 100%; animation:scan 1s linear infinite; }
+  .msg { white-space:pre-wrap; overflow-wrap:anywhere; opacity:.36; transition:opacity .4s; } .msg:nth-last-child(-n+2) { opacity:1; }
+  .sir { margin-top:22px; color:var(--muted); font-size:16px; } .sir:first-child { margin-top:0; }
+  .jai { margin-top:5px; font-size:21px; line-height:1.38; }
+  .push { margin-top:16px; font-size:17px; } .wait { min-height:29px; color:transparent; } .wait::after { content:""; display:block; width:44px; height:2px; margin-top:-14px; background:linear-gradient(90deg, transparent, var(--accent), transparent) 0 0 / 200% 100%; animation:scan 1s linear infinite; }
   @keyframes scan { from { background-position:200% 0; } to { background-position:0 0; } }
-  .msg a,.card a { color:var(--accent); word-break:break-all; }
+  a { color:var(--accent); word-break:break-word; }
 
-  /* ---- the desk below: orders at hand, the line, the key to talk ---- */
-  #dock { position:relative; z-index:3; } body:not([data-on=talk]) #dock { display:none; }
-  .quick { display:flex; gap:2px; overflow-x:auto; padding:4px 14px; scrollbar-width:none; } .quick::-webkit-scrollbar { display:none; }
-  .quick button { flex:none; min-height:36px; padding:0 15px; gap:7px; } .quick svg.i { width:15px; height:15px; }
-  .line { position:relative; display:flex; gap:10px; padding:8px 14px 12px; }
-  #text { flex:1; height:54px; font-size:17px; }
-  #talk,#send { width:104px; min-height:54px; background:var(--accent); color:#000; } #talk::before,#send::before { background:var(--accent); }
-  #talk { touch-action:none; -webkit-user-select:none; user-select:none; } #talk svg.i,#send svg.i { width:25px; height:25px; stroke-width:1.7; }
-  #talk b { display:none; font:400 10px var(--label); letter-spacing:.2em; } #talk i { position:absolute; left:0; bottom:0; height:4px; width:100%; background:#000; transform:scaleX(var(--level,0)); transform-origin:left; display:none; }
-  #talk.live { position:absolute; left:14px; right:14px; top:8px; bottom:12px; width:auto; gap:14px; filter:drop-shadow(0 0 18px rgba(var(--accent-rgb),.5)); } #talk.live b,#talk.live i { display:block; }
-  #send { display:none; } body.types #send,body.deaf #send { display:flex; } body.types #talk,body.deaf #talk { display:none; }
+  #steer { align-self:center; margin:-8px 0 16px; min-height:44px; padding:0 14px; color:var(--accent); }
 
-  #tabs { position:relative; z-index:3; display:flex; padding:7px 12px max(9px, env(safe-area-inset-bottom)); border-top:1px solid var(--rule); background:rgba(var(--bg-rgb),.9); }
-  #tabs::before { content:""; position:absolute; left:12px; top:7px; height:52px; width:calc((100% - 24px) / var(--tabs,5)); transform:translateX(calc(100% * var(--tab,0))); background:var(--accent); clip-path:polygon(9px 0, 100% 0, calc(100% - 9px) 100%, 0 100%); transition:transform .42s cubic-bezier(.3,1.3,.5,1); }
-  #tabs button { flex:1 1 0; min-width:0; min-height:52px; padding:0; flex-direction:column; gap:6px; font-size:7.5px; letter-spacing:.12em; background:none; clip-path:none; color:var(--muted); transition:color .2s; } #tabs button::before { display:none; } #tabs button.on { color:#000; }
+  /* ---- his views and the PC by his fingers ---- */
+  #s-touch { display:flex; flex-direction:column; gap:16px; overflow:hidden; padding-bottom:18px; } #views { flex-wrap:wrap; }
+  #pad { position:relative; flex:1; min-height:120px; display:flex; align-items:flex-end; border:1px solid var(--edge); background:radial-gradient(circle, rgba(var(--ink),.16) 1px, transparent 1.4px) center / 28px 28px; touch-action:none; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; overflow:hidden; cursor:crosshair; }
+  #pad.on { border-color:var(--accent); } #padSays { width:100%; padding:16px 18px; color:var(--muted); pointer-events:none; transition:opacity .2s; background:linear-gradient(transparent, var(--bg) 40%); } #pad.on #padSays { opacity:0; }
+  .tip { position:absolute; left:-39px; top:-39px; width:78px; height:78px; border-radius:50%; border:2px solid var(--accent); box-shadow:0 0 22px rgba(var(--accent-rgb),.45); pointer-events:none; }
+  #padWrites { flex:none; display:flex; gap:6px; align-items:center; } #padWrites input { flex:1; min-width:0; height:52px; } #padWrites button { flex:none; min-width:48px; height:52px; padding:0 6px; color:var(--muted); }
 
-  /* A key leans: a hairline about its face. Pressed or chosen it is a solid block of his colour with black lettering. */
-  button { --k:8px; position:relative; isolation:isolate; display:flex; align-items:center; justify-content:center; gap:9px; min-height:46px; padding:0 16px; border:0; margin:0; color:var(--text); font:400 9px/1.2 var(--label); letter-spacing:.14em; text-transform:uppercase; cursor:pointer;
-           background:var(--edge); clip-path:polygon(var(--k) 0, 100% 0, calc(100% - var(--k)) 100%, 0 100%); }
-  button::before { content:""; position:absolute; inset:1px; z-index:-1; background:var(--face); clip-path:inherit; transition:background .16s; }
-  button:active,button.on { background:var(--accent); color:#000; } button:active::before,button.on::before { background:var(--accent); }
-  button.works::before { animation:works .7s ease-in-out infinite alternate; } @keyframes works { to { background:rgba(var(--accent-rgb),.3); } }
-  button:focus-visible { background:var(--text); } button:disabled { opacity:.45; }
-  button.plain { background:none; clip-path:none; color:var(--muted); } button.plain::before { display:none; }
+  /* ---- one key to talk, and what stands beside it ---- */
+  #dock { position:relative; z-index:3; flex:none; display:grid; grid-template-columns:1fr 88px 1fr; align-items:center; padding:4px var(--side) 22px; }
+  .side { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:7px; min-height:66px; font:400 14px/1 var(--body); color:var(--muted); cursor:pointer; }
+  #free input { position:absolute; opacity:0; width:1px; height:1px; } #free:has(input:checked) { color:var(--accent); } #free:has(input:focus-visible) { outline:2px solid var(--accent); }
+  #talk { width:88px; height:88px; border-radius:50%; background:var(--accent); color:#000; touch-action:none; -webkit-user-select:none; user-select:none; transition:box-shadow .08s linear; } #talk:active { opacity:1; }
+  #talk svg.i { width:34px; height:34px; } #talk.live { box-shadow:0 0 0 calc(5px + 24px * var(--level,0)) rgba(var(--accent-rgb),.24); }
+  #line { position:relative; z-index:3; flex:none; display:none; gap:14px; align-items:center; padding:8px var(--side) 18px; } #line input { flex:1; height:56px; font-size:18px; }
+  #send { flex:none; width:56px; height:56px; border-radius:50%; background:var(--accent); color:#000; }
+  body.writes #dock,body.deaf #dock,body:not([data-on=talk]) #dock,body:not([data-on=talk]) #line { display:none; } body.writes[data-on=talk] #line,body.deaf[data-on=talk] #line { display:flex; }
 
-  /* A plate: glass a breath lighter at the top, a hairline frame, ticks at three corners, the fourth cut; it is drawn
-     along its top edge and unfolds from there. Its index tab counts the plates of its screen. */
-  .card { position:relative; isolation:isolate; display:block; margin:0 0 14px; padding:0 16px 16px; counter-increment:plate; background:rgba(var(--ink),.24); clip-path:polygon(0 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%); }
-  .card::before { content:""; position:absolute; inset:1px; z-index:-1; background:linear-gradient(#15171a, #090a0b 110px); clip-path:inherit; }
-  .card::after { content:""; position:absolute; inset:0; pointer-events:none; --t:linear-gradient(rgb(var(--ink)),rgb(var(--ink)));
-                 background:var(--t) 0 0/11px 1px no-repeat, var(--t) 0 0/1px 11px no-repeat, var(--t) 100% 0/11px 1px no-repeat, var(--t) 100% 0/1px 11px no-repeat, var(--t) 0 100%/11px 1px no-repeat, var(--t) 0 100%/1px 11px no-repeat; }
-  .screen.on .card,#gate { animation:unfold .5s var(--fast) both; } .screen.on .card:nth-child(2) { animation-delay:.06s; } .screen.on .card:nth-child(3) { animation-delay:.12s; } .screen.on .card:nth-child(n+4) { animation-delay:.18s; }
-  @keyframes unfold { 0% { clip-path:polygon(0 0, 0 0, 0 2px, 0 2px, 0 2px); } 30% { clip-path:polygon(0 0, 100% 0, 100% 2px, 100% 2px, 0 2px); } 100% { clip-path:polygon(0 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%); } }
-  .title { display:flex; align-items:center; gap:12px; min-height:42px; margin:0 -16px 14px; padding:0 16px 0 0; border-bottom:1px solid var(--rule); font:400 10px/1 var(--label); letter-spacing:.18em; text-transform:uppercase; }
-  .title::before { content:counter(plate, decimal-leading-zero); align-self:flex-start; padding:6px 9px 5px; font:400 8.5px/1 var(--label); letter-spacing:0; color:#000; background:var(--accent); }
-  .title svg.i { width:16px; height:16px; color:var(--muted); } .title .end { margin-left:auto; color:var(--muted); font-size:8px; }
-  details.card > summary { list-style:none; cursor:pointer; } details.card > summary::-webkit-details-marker { display:none; }
-  details.card:not([open]) { padding-bottom:0; } details.card:not([open]) > summary { margin-bottom:0; border-bottom:0; min-height:54px; }
-  summary::after { content:"+"; margin-left:auto; font:400 17px/1 var(--mono); color:var(--accent); } [open] > summary::after { content:"–"; }
+  #tabs { position:relative; z-index:3; flex:none; display:flex; padding:0 var(--side) max(8px, env(safe-area-inset-bottom)); border-top:1px solid var(--rule); background:var(--bg); }
+  #tabs button { position:relative; flex:1 1 0; min-height:64px; flex-direction:column; gap:6px; font:400 14px/1 var(--body); color:var(--muted); } #tabs button.on { color:var(--accent); }
+  #tabs button.on::before { content:""; position:absolute; top:-1px; width:40px; height:2px; background:var(--accent); }
 
-  .row { display:flex; gap:4px; margin-top:12px; } .row > button { flex:1; }
-  .keys { display:grid; grid-template-columns:repeat(3,1fr); gap:8px 2px; margin-top:12px; } .keys .wide { grid-column:1/-1; min-height:54px; font-size:10px; }
-  .keys button,.quick.controls button { padding:0 6px; text-align:center; }
-  /* What plays, and its keys. */
-  .now { display:flex; gap:16px; align-items:center; }
-  #cover { width:92px; height:92px; flex:none; display:grid; place-items:center; color:var(--muted); background:center/cover no-repeat rgba(var(--ink),.06); clip-path:polygon(0 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%); } #cover svg.i { width:30px; height:30px; } #cover.in svg { display:none; }
-  .now > div:last-child { min-width:0; flex:1; } #song { font:400 21px/1.2 var(--head); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; } #artist { color:var(--muted); margin-top:5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .way { height:1px; margin:18px 0 8px; background:var(--edge); position:relative; } .way i { position:absolute; left:0; top:-.5px; height:2px; background:var(--accent); box-shadow:0 0 10px var(--accent); transition:width .5s linear; }
-  .times { display:flex; justify-content:space-between; font:300 13px/1 var(--figure); color:var(--muted); font-variant-numeric:tabular-nums; }
-  .quick.controls { display:grid; grid-template-columns:repeat(3,1fr); gap:8px 2px; padding:0; margin-top:16px; overflow:visible; } .quick.controls button { min-height:50px; flex-direction:column; gap:6px; font-size:7.5px; }
-  .quick.controls .big { min-height:66px; } .quick.controls .big svg.i { width:26px; height:26px; }
-  body.plays .if-still,body:not(.plays) .if-plays,body.tv .if-here,body:not(.tv) .if-tv { display:none; }
-  .where { display:flex; gap:14px; align-items:center; } .where > svg.i { width:34px; height:34px; stroke-width:1.1; color:var(--muted); } body.tv .where > svg.i { color:var(--accent); filter:drop-shadow(0 0 8px rgba(var(--accent-rgb),.7)); }
-  .where b { display:block; font:400 18px/1.2 var(--head); } .where span { color:var(--muted); font-size:13.5px; }
-  /* Three instruments: an arc in ink, what is used of it lit. */
-  .gauges { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; text-align:center; font:400 7.5px/1 var(--label); letter-spacing:.18em; color:var(--muted); text-transform:uppercase; }
-  .gauges svg { display:block; width:100%; fill:none; stroke-width:2; } .gauges path { stroke:var(--edge); } .gauges path + path { stroke:var(--accent); stroke-width:3.5; filter:drop-shadow(0 0 3px rgba(var(--accent-rgb),.8)); transition:stroke-dasharray .8s var(--fast); }
-  .gauges b { display:block; margin:-34px 0 12px; font:300 23px/1 var(--figure); letter-spacing:0; color:var(--text); white-space:nowrap; }
+  /* ---- plain rows, one under the other ---- */
+  .rows { margin-bottom:30px; } .rows h2 { margin-bottom:2px; font-size:15px; color:var(--muted); }
+  .rows > button,.rows > label { display:flex; width:100%; min-height:60px; align-items:center; justify-content:flex-start; gap:18px; border-bottom:1px solid var(--rule); text-align:left; line-height:1.25; cursor:pointer; }
+  .rows > button > svg.i:first-child,.rows > label > svg.i:first-child { color:var(--muted); } .rows .end { margin-left:auto; color:var(--muted); } .rows svg.end { width:18px; height:18px; } .rows b.end { font-size:16px; font-weight:400; }
+  button.works { animation:works .6s ease-in-out infinite alternate; } @keyframes works { to { opacity:.35; } }
+  /* The one thing a screen is for. */
+  .main { width:100%; min-height:60px; margin:22px 0 30px; background:var(--accent); color:#000; font:400 18px/1 var(--head); clip-path:polygon(0 0, 100% 0, 100% calc(100% - 15px), calc(100% - 15px) 100%, 0 100%); }
+  .second { flex:1; min-width:112px; min-height:56px; border:1px solid var(--edge); font-size:16px; } .pair { display:flex; gap:14px; margin-top:16px; } .pair select { flex:3; }
+  /* (A switch: a slot, and what slides in it.) */
+  input.switch { appearance:none; -webkit-appearance:none; flex:none; width:50px; height:28px; margin:0 0 0 auto; border:1px solid var(--edge); background:none; position:relative; cursor:pointer; transition:background .18s; }
+  input.switch::after { content:""; position:absolute; left:4px; top:4px; width:18px; height:18px; background:var(--muted); transition:transform .22s var(--fast), background .18s; } input.switch:checked { background:var(--accent); border-color:var(--accent); } input.switch:checked::after { background:#000; transform:translateX(22px); }
 
-  /* What is on his board and his lists. */
-  .block { display:flex; gap:12px; align-items:center; padding:11px 0; border-bottom:1px solid rgba(var(--ink),.09); } .block:last-child { border:0; padding-bottom:0; } .block:first-child { padding-top:0; }
-  .block > div { flex:1; min-width:0; } .block b { display:block; color:var(--text); font:400 16px/1.2 var(--head); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .block span { display:block; margin-top:3px; font-size:13px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .block button { min-height:38px; }
-  .listname { display:block; color:var(--text); font:400 16px/1.2 var(--head); margin:16px 0 4px; } .listname:first-child { margin-top:0; }
-  .tick { display:flex; gap:12px; align-items:center; min-height:44px; border-bottom:1px solid rgba(var(--ink),.09); font-size:15.5px; color:var(--text); cursor:pointer; } .tick.done span { color:var(--muted); text-decoration:line-through; }
-  input[type=checkbox] { appearance:none; -webkit-appearance:none; flex:none; width:22px; height:22px; margin:0; display:inline-grid; place-items:center; border:1px solid rgba(var(--ink),.45); cursor:pointer; }
-  input[type=checkbox]:checked { background:var(--accent); border-color:var(--accent); } input[type=checkbox]:checked::after { content:""; width:28%; height:55%; border:solid #000; border-width:0 2px 2px 0; transform:translateY(-12%) rotate(45deg); }
+  /* ---- music, the TV, the PC: one at a time ---- */
+  .choose { display:flex; gap:30px; margin-bottom:20px; } .choose button { position:relative; min-height:46px; font-size:18px; color:var(--muted); } .choose button.on { color:var(--text); }
+  .choose button.on::after { content:""; position:absolute; left:0; right:0; bottom:5px; height:2px; background:var(--accent); }
+  .part { display:none; } .part.on { display:block; }
+  #cover { width:min(58%, calc(var(--h,800px) * .21)); aspect-ratio:1; margin:0 auto 20px; display:grid; place-items:center; color:var(--muted); background:center/cover no-repeat rgba(var(--ink),.06); clip-path:polygon(0 0, 100% 0, 100% calc(100% - 20px), calc(100% - 20px) 100%, 0 100%); } #cover svg.i { width:44px; height:44px; stroke-width:1; } #cover.in svg { display:none; }
+  #song { text-align:center; font:400 23px/1.25 var(--head); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; } #artist { min-height:24px; margin-top:4px; text-align:center; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .way { position:relative; height:2px; margin:24px 0 10px; background:var(--rule); } .way i { position:absolute; left:0; top:0; height:2px; background:var(--accent); transition:width .5s linear; }
+  .times { display:flex; justify-content:space-between; min-height:16px; font:300 15px/1 var(--figure); color:var(--muted); font-variant-numeric:tabular-nums; }
+  .transport { display:flex; align-items:center; justify-content:center; gap:32px; margin:14px 0 22px; } .transport button { width:64px; height:64px; } .transport svg.i { width:32px; height:32px; }
+  .transport .play { width:80px; height:80px; border-radius:50%; background:var(--accent); color:#000; }
+  .level { display:flex; align-items:center; justify-content:space-between; min-height:76px; margin-bottom:8px; border:solid var(--rule); border-width:1px 0; } .level button { width:54px; height:54px; border:1px solid var(--edge); border-radius:50%; font:300 28px/1 var(--figure); }
+  body.plays .if-still,body:not(.plays) .if-plays,body.tv .if-here,body:not(.tv) .if-tv { display:none !important; }
+  .said { font:400 23px/1.3 var(--head); } .said + p { margin-top:4px; color:var(--muted); }
+  .figures { display:grid; grid-template-columns:repeat(3,auto); justify-content:space-between; margin-bottom:26px; font-size:15px; color:var(--muted); } .figures b { display:block; font:300 38px/1.15 var(--figure); color:var(--text); }
 
-  /* Lines to type into: a slot on a hairline that lights while it has the keyboard. */
-  input[type=text],input[type=password],input[type=number],select,textarea { width:100%; min-width:0; min-height:48px; padding:0 4px; color:var(--text); background:none; border:0; border-bottom:1px solid var(--edge); border-radius:0; font:400 16px var(--body); outline:none; }
-  textarea { padding:12px 4px; min-height:84px; resize:vertical; } select option { background:#0b0c0e; color:#eef3f7; } ::placeholder { color:rgba(var(--ink),.42); }
-  input:not([type=checkbox]):focus,select:focus,textarea:focus { border-color:var(--accent); box-shadow:0 8px 10px -9px var(--accent); }
-  label.set { display:flex; gap:12px; align-items:center; padding-top:12px; font-size:14.5px; } .note { font-size:13.5px; color:var(--muted); margin-top:10px; min-height:14px; } .card > .inner > .note:first-child { margin-top:0; }
-  .grid { display:grid; grid-template-columns:1fr 1fr; gap:14px 16px; font:400 7.5px/1 var(--label); letter-spacing:.16em; text-transform:uppercase; color:var(--muted); } .grid b { display:block; margin-top:7px; font:300 19px/1.25 var(--figure); letter-spacing:0; text-transform:none; color:var(--text); } .grid .full { grid-column:1/-1; } .grid .full b { font:400 15px/1.35 var(--body); }
-  .measure input { margin-top:4px; font:300 20px var(--figure); } .err { color:var(--red); font-size:13px; }
-  .card details { margin-top:12px; } .card details summary { list-style:none; display:flex; align-items:center; min-height:38px; font:400 8.5px/1 var(--label); letter-spacing:.16em; text-transform:uppercase; color:var(--muted); border-bottom:1px solid var(--rule); cursor:pointer; } .card details summary::-webkit-details-marker { display:none; }
-  pre { max-height:190px; overflow:auto; margin:10px 0 0; font:12px/1.5 var(--mono); white-space:pre-wrap; }
-  .drop { display:flex; gap:8px; } #scanBox { display:none; margin-top:12px; } #scanBox video { width:100%; border:1px solid var(--edge); } #strength { width:100%; height:170px; margin-top:10px; } #restClock { font:300 44px/1.2 var(--figure); text-align:center; }
-  #themes { display:grid; grid-template-columns:repeat(3,1fr); gap:8px 2px; } #themes button { flex-direction:column; min-height:92px; gap:10px; font-size:7.5px; padding:0 8px; text-align:center; }
-  #themes i { width:34px; height:34px; border-radius:50%; border:3px solid var(--of); box-shadow:0 0 14px var(--of), inset 0 0 8px var(--deeper); } #themes button.on i { border-color:#000; box-shadow:none; }
+  /* ---- what is on his board, his lists ---- */
+  .block { display:flex; gap:16px; align-items:center; min-height:66px; border-bottom:1px solid var(--rule); } .block > div { flex:1; min-width:0; } .block b,.block span { display:block; font-weight:400; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .block span { font-size:15px; color:var(--muted); } .block button { min-height:44px; color:var(--accent); }
+  .listname { display:block; margin:28px 0 4px; font:400 21px/1.3 var(--head); } .listname:first-child { margin-top:0; }
+  .tick { display:flex; gap:16px; align-items:center; min-height:56px; border-bottom:1px solid var(--rule); cursor:pointer; } .tick.done span { color:var(--muted); text-decoration:line-through; }
+  input[type=checkbox]:not(.switch) { appearance:none; -webkit-appearance:none; flex:none; width:24px; height:24px; margin:0; display:inline-grid; place-items:center; border:1px solid var(--edge); cursor:pointer; }
+  input[type=checkbox]:not(.switch):checked { background:var(--accent); border-color:var(--accent); } input[type=checkbox]:not(.switch):checked::after { content:""; width:28%; height:55%; border:solid #000; border-width:0 2px 2px 0; transform:translateY(-12%) rotate(45deg); }
 
-  #toast { position:absolute; z-index:4; left:14px; right:14px; bottom:calc(74px + env(safe-area-inset-bottom)); padding:14px 16px; background:rgba(var(--bg-rgb),.94); border:1px solid var(--edge); border-left:2px solid var(--accent); font-size:15.5px; opacity:0; transform:translateY(14px); pointer-events:none; transition:.24s; } #toast.on { opacity:1; transform:none; transition:.36s var(--fast); }
+  input[type=text],input[type=password],input[type=number],select,textarea { width:100%; min-width:0; min-height:56px; padding:0 2px; color:var(--text); background:none; border:0; border-bottom:1px solid var(--edge); border-radius:0; font:400 18px var(--body); outline:none; }
+  textarea { padding:14px 2px; min-height:120px; resize:vertical; } select option { background:#0b0c0e; color:#eef3f7; } ::placeholder { color:rgba(var(--ink),.45); opacity:1; } input:not([type=checkbox]):focus,select:focus,textarea:focus { border-color:var(--accent); }
+  .note { min-height:20px; margin-top:14px; font-size:16px; color:var(--muted); } .err { margin-top:14px; font-size:15px; color:var(--red); }
+  .facts { display:grid; grid-template-columns:auto 1fr; } .facts > * { min-height:56px; padding:15px 0; border-bottom:1px solid var(--rule); } .facts span { color:var(--muted); } .facts b { padding-left:20px; font-weight:400; text-align:right; }
+  .measures { display:grid; grid-template-columns:1fr 1fr; gap:18px 22px; margin-top:20px; font-size:15px; color:var(--muted); } .measures input { font:300 26px var(--figure); color:var(--text); }
+  details { border-bottom:1px solid var(--rule); } summary { display:flex; align-items:center; min-height:60px; list-style:none; cursor:pointer; } summary::-webkit-details-marker { display:none; } summary::after { content:"+"; margin-left:auto; font:300 26px/1 var(--figure); color:var(--muted); } [open] > summary::after { content:"\2013"; }
+  pre { max-height:260px; overflow:auto; margin:0 0 18px; font:14px/1.6 var(--mono); white-space:pre-wrap; color:var(--muted); }
+  #scanBox { display:none; margin-top:20px; } #scanBox video { width:100%; } #strength { width:100%; height:180px; margin-top:20px; } #restClock { font:300 60px/1.2 var(--figure); text-align:center; }
+  #themes i { flex:none; width:26px; height:26px; border-radius:50%; border:3px solid var(--of,var(--accent)); } #themes button.on .end::before { content:"\2713"; color:var(--accent); font-size:20px; }
 
-  /* Logged out: the gate alone. Someone other than Sir: nothing of Sir's is shown. */
-  #entry { display:none; position:relative; z-index:3; flex:1; min-height:0; padding:0 18px max(18px, env(safe-area-inset-bottom)); flex-direction:column; } #gateSpot { flex:1; min-height:120px; } #gate { flex:none; margin:0; }
-  body.out #entry { display:flex; } body.out main,body.out #dock,body.out #tabs,body.out .lamps { display:none; }
+  #toast { position:absolute; z-index:4; left:var(--side); right:var(--side); bottom:calc(84px + env(safe-area-inset-bottom)); padding:16px 18px; background:#15171a; font-size:17px; opacity:0; transform:translateY(12px); pointer-events:none; transition:.22s; } #toast.on { opacity:1; transform:none; transition:.32s var(--fast); }
+
+  /* Logged out: his core and the way in. Someone other than Sir: nothing of Sir's is shown. */
+  #entry { display:none; position:relative; z-index:3; flex:1; min-height:0; padding:0 var(--side) max(26px, env(safe-area-inset-bottom)); flex-direction:column; } #gateSpot { flex:1; min-height:110px; } #gate .main { margin:26px 0 8px; } #gSwitch { width:100%; min-height:48px; color:var(--muted); } #gate > a { display:block; margin-top:8px; text-align:center; font-size:15px; color:var(--muted); }
+  body.out #entry { display:flex; } body.out main,body.out #dock,body.out #line,body.out #tabs,body.out #who { display:none !important; }
+  body.wait #dock,body.wait #line,body.wait #tabs,body.wait #s-talk { visibility:hidden; }
   body.guest .sir-only,body:not(.guest) .guest-only { display:none !important; }
-  /* (On a wide screen his table stands beside what is read, as on a desk.) */
-  @media (min-width:700px) { .screen:not(#s-talk) { padding:8px 60px 22px; } .quick:not(.controls),.line,#log { padding-left:60px; padding-right:60px; } #talk.live { left:60px; right:60px; } }
-  @media (max-height:560px) { .corner { display:none; } .mood { min-height:0; } #detail { display:none; } }
+  @media (max-height:600px) { #cover { width:130px; } #state { margin-bottom:8px; } }
   @media (prefers-reduced-motion: reduce) { *,*::before,*::after { animation:none !important; transition:none !important; } }
 </style>
 </head>
@@ -207,180 +171,200 @@
   <symbol id="i-drop" viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4M5 14v5.5h14V14"/></symbol>
   <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M4 12h16"/></symbol>
   <symbol id="i-gym" viewBox="0 0 24 24"><path d="M3 10v4M6 7v10M18 7v10M21 10v4M6 12h12"/></symbol>
+  <symbol id="i-touch" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M9.4 5.6 12 3l2.6 2.6M9.4 18.4 12 21l2.6-2.6M5.6 9.4 3 12l2.6 2.6M18.4 9.4 21 12l-2.6 2.6"/></symbol>
+<symbol id="i-rub" viewBox="0 0 24 24"><path d="M8 6h13v12H8l-5-6zM12 9.5l5 5M17 9.5l-5 5"/></symbol>
+<symbol id="i-enter" viewBox="0 0 24 24"><path d="M20 5v8H5M9 9l-4 4 4 4"/></symbol>
+<symbol id="i-dots" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+  <symbol id="i-go" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 4.5L7.5 12l7.5 7.5"/></symbol>
+  <symbol id="i-keys" viewBox="0 0 24 24"><path d="M3 6h18v12H3zM6.5 10h.8M10 10h.8M13.5 10h.8M17 10h.8M8 14.2h8"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><path d="M5.5 11h13v9h-13zM8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3.5v8M7.2 6.6a7.6 7.6 0 1 0 9.6 0"/></symbol>
+  <symbol id="i-off" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-words" viewBox="0 0 24 24"><path d="M4 7h16M7 12h10M5 17h14"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 6.5l1.4 1.4L8 5.2M4 12.7l1.4 1.4L8 11.4M4 18.9l1.4 1.4L8 17.6M11.5 6.8H20M11.5 13H20M11.5 19.2H20"/></symbol>
+  <symbol id="i-guests" viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2.5v2.5H14zM17.5 17.5H20V20h-2.5z"/></symbol>
 </svg>
-<svg id="table" xmlns="http://www.w3.org/2000/svg"></svg>
 <div id="orb"></div><canvas id="him"></canvas>
 
 <header>
-  <div id="emblem"></div>
-  <div><h1>J.A.I.</h1><div id="who" class="sub">On your phone</div></div>
-  <div class="right"><b id="clock"></b><div class="lamps"><span id="gpsBadge" class="lamp">GPS</span><span id="linkBadge" class="lamp">Link</span></div></div>
+  <button id="back" aria-label="Back"><svg class="i"><use href="#i-back"/></svg></button>
+  <h1 id="title">J.A.I.</h1>
+  <span id="who" role="status"></span>
+  <button id="emblem" aria-label="Talk to him"></button>
 </header>
 
 <!-- Logged out: a name and a password, or an account asked for with the key on Sir's screen. -->
 <div id="entry"><div id="gateSpot"></div>
-<form id="gate" class="card">
-  <div class="title"><span id="gateTitle">Log in</span></div>
+<form id="gate">
+  <p class="said" id="gateTitle">Log in</p>
   <input id="gName" type="text" placeholder="Name" autocomplete="username" maxlength="20" autocapitalize="none" spellcheck="false" enterkeyhint="next">
   <input id="gPass" type="password" placeholder="Password" autocomplete="current-password" maxlength="20" enterkeyhint="go">
   <div id="gKeyRow" class="hidden"><input id="gKey" type="text" inputmode="numeric" placeholder="The key on Sir's screen" maxlength="7" autocomplete="one-time-code"></div>
   <div id="gNote" class="note"></div>
-  <div class="row"><button id="gGo" type="submit" class="on">Log in</button></div>
-  <div class="row"><button id="gSwitch" type="button" class="plain">No account yet? Create one</button></div>
-  <a class="note" href="/install">J.A.I. for your Windows PC</a>
+  <button id="gGo" type="submit" class="main">Log in</button>
+  <p class="note" style="margin:0 0 6px;text-align:center">This phone stays logged in.</p>
+  <button id="gSwitch" type="button">No account yet? Create one</button>
+  <a href="/install">J.A.I. for your Windows PC</a>
 </form></div>
 
 <main id="app">
 <section id="s-talk" class="screen on">
-  <div id="stage">
-    <div id="spot"></div>
-    <button id="coreKey" aria-label="Hold to talk"></button>
-    <div class="corner a sir-only">Processor<b id="cpuNow">—</b></div>
-    <div class="corner b">Link<b id="linkNow">—</b></div>
-    <label class="corner c round sir-only"><input id="ear" type="checkbox"><span><svg class="i"><use href="#i-ear"/></svg></span>Always on</label>
-    <label class="corner d round"><input id="speak" type="checkbox" checked><span><svg class="i"><use href="#i-voice"/></svg></span>Aloud</label>
-    <div class="mood"><div id="state">Connecting</div><div id="detail"></div></div>
-  </div>
+  <div id="stage"><div id="spot"></div><button id="coreKey" aria-label="Talk"></button><p id="state"></p><button id="steer" class="hidden sir-only"></button></div>
   <div id="log" aria-live="polite"></div>
 </section>
 
+<section id="s-touch" class="screen sir-only">
+  <div class="choose" id="views"></div>
+  <div id="pad"><p id="padSays"></p></div>
+  <form id="padWrites"><input type="text" id="padText" placeholder="Write on the PC" aria-label="Write on the PC" autocomplete="off" enterkeyhint="send"><button type="button" data-key="back" aria-label="Backspace"><svg class="i"><use href="#i-rub"/></svg></button><button type="button" data-key="enter" aria-label="Enter"><svg class="i"><use href="#i-enter"/></svg></button><button type="button" data-key="escape">Esc</button></form>
+</section>
 <section id="s-control" class="screen sir-only">
-  <div class="card">
-    <div class="title">Music<span id="player" class="end"></span></div>
-    <div class="now"><div id="cover"><svg class="i"><use href="#i-song"/></svg></div><div><div id="song">Nothing plays</div><div id="artist"></div></div></div>
+  <div class="choose" id="parts"><button data-part="music" class="on">Music</button><button data-part="tv">TV</button><button data-part="pc">PC</button></div>
+  <div id="p-music" class="part on">
+    <div id="cover"><svg class="i"><use href="#i-song"/></svg></div>
+    <div id="song">Nothing plays</div><div id="artist"></div>
     <div class="way"><i id="way" style="width:0"></i></div><div class="times"><span id="gone"></span><span id="whole"></span></div>
-    <div class="quick controls">
-      <button class="big" data-q="Previous song" aria-label="Previous song"><svg class="i"><use href="#i-prev"/></svg></button>
-      <button class="big if-plays" data-q="Pause the music" aria-label="Pause"><svg class="i"><use href="#i-pause"/></svg></button>
-      <button class="big if-still" data-q="Resume the music" aria-label="Play"><svg class="i"><use href="#i-play"/></svg></button>
-      <button class="big" data-q="Next song" aria-label="Next song"><svg class="i"><use href="#i-next"/></svg></button>
-      <button data-q="Volume down"><svg class="i"><use href="#i-less"/></svg>Quieter</button>
-      <button data-q="Sleep timer 30 minutes"><svg class="i"><use href="#i-moon"/></svg>Sleep 30</button>
-      <button data-q="Volume up"><svg class="i"><use href="#i-more"/></svg>Louder</button>
-      <button data-q="Night mode"><svg class="i"><use href="#i-look"/></svg>Night</button>
-      <button data-q="What did I miss?"><svg class="i"><use href="#i-clock"/></svg>Missed</button>
-      <button data-fill="Note: "><svg class="i"><use href="#i-note"/></svg>Note</button>
+    <div class="transport">
+      <button data-q="Previous song" aria-label="Previous song"><svg class="i"><use href="#i-prev"/></svg></button>
+      <button class="play if-plays" data-q="Pause the music" aria-label="Pause"><svg class="i"><use href="#i-pause"/></svg></button>
+      <button class="play if-still" data-q="Resume the music" aria-label="Play"><svg class="i"><use href="#i-play"/></svg></button>
+      <button data-q="Next song" aria-label="Next song"><svg class="i"><use href="#i-next"/></svg></button>
+    </div>
+    <div class="level"><button data-q="Volume down" aria-label="Quieter">&minus;</button>Volume<button data-q="Volume up" aria-label="Louder">+</button></div>
+    <div class="rows">
+      <button data-q="Play the music through my TV"><svg class="i"><use href="#i-tv"/></svg>Play it on the TV</button>
+      <button data-q="Sleep timer 30 minutes"><svg class="i"><use href="#i-moon"/></svg>Stop in 30 minutes</button>
     </div>
   </div>
-  <div class="card">
-    <div class="title">The TV</div>
-    <div class="where"><svg class="i"><use href="#i-tv"/></svg><div><b id="tvWhere">He speaks at the PC</b><span id="tvShows"></span></div></div>
-    <div class="keys">
-      <button class="wide if-here" data-q="Talk from the TV">Bring him to the TV</button><button class="wide if-tv on" data-q="Come back to the PC">Back to the PC</button>
-      <button data-q="Play the music through my TV">Music</button><button data-q="Open the party lyrics on the TV">Party lyrics</button><button data-q="Show my screen on the TV">My screen</button>
-      <button data-q="Turn the TV down">Quieter</button><button data-q="Take that off the TV">Clear it</button><button data-q="Turn the TV up">Louder</button>
+  <div id="p-tv" class="part">
+    <p class="said" id="tvWhere">He speaks at the PC</p><p id="tvShows"></p>
+    <button class="main if-here" data-q="Talk from the TV">Bring him to the TV</button><button class="main if-tv" data-q="Come back to the PC">Back to the PC</button>
+    <div class="rows"><h2>Put on the TV</h2>
+      <button data-q="Play the music through my TV"><svg class="i"><use href="#i-song"/></svg>My music</button>
+      <button data-q="Open the party lyrics on the TV"><svg class="i"><use href="#i-words"/></svg>Party lyrics</button>
+      <button data-q="Show my screen on the TV"><svg class="i"><use href="#i-pc"/></svg>My screen</button>
+      <button data-q="Show the party code on the TV"><svg class="i"><use href="#i-guests"/></svg>The guests' code</button>
+    </div>
+    <div class="level"><button data-q="Turn the TV down" aria-label="TV quieter">&minus;</button>TV volume<button data-q="Turn the TV up" aria-label="TV louder">+</button></div>
+    <div class="rows">
+      <button data-q="Take that off the TV"><svg class="i"><use href="#i-off"/></svg>Clear the TV</button>
+      <button data-q="Turn the TV off"><svg class="i"><use href="#i-power"/></svg>Turn it off</button>
     </div>
   </div>
-  <div class="card">
-    <div class="title">The PC<span id="worldLink" class="end"></span></div>
-    <div class="gauges">
-      <div><svg viewBox="0 0 100 58"><path d="M8 52A42 42 0 0 1 92 52"/><path id="cpuArc" pathLength="100" stroke-dasharray="0 200" d="M8 52A42 42 0 0 1 92 52"/></svg><b id="cpu">—</b>Processor</div>
-      <div><svg viewBox="0 0 100 58"><path d="M8 52A42 42 0 0 1 92 52"/><path id="gpuArc" pathLength="100" stroke-dasharray="0 200" d="M8 52A42 42 0 0 1 92 52"/></svg><b id="gpu">—</b>Graphics</div>
-      <div><svg viewBox="0 0 100 58"><path d="M8 52A42 42 0 0 1 92 52"/><path id="ramArc" pathLength="100" stroke-dasharray="0 200" d="M8 52A42 42 0 0 1 92 52"/></svg><b id="ram">—</b>Memory GB</div>
+  <div id="p-pc" class="part">
+    <div class="figures"><div><b id="cpu">&ndash;</b>Processor</div><div><b id="gpu">&ndash;</b>Graphics</div><div><b id="ram">&ndash;</b>Memory, GB</div></div>
+    <div class="rows">
+      <button id="pcLock"><svg class="i"><use href="#i-lock"/></svg>Lock</button>
+      <button id="pcSleep"><svg class="i"><use href="#i-moon"/></svg><span>Sleep</span></button>
+      <button id="pcWake"><svg class="i"><use href="#i-power"/></svg>Wake</button>
+      <button data-q="Night mode"><svg class="i"><use href="#i-look"/></svg>Night mode</button>
     </div>
-    <div class="row"><button id="pcLock">Lock</button><button id="pcSleep">Sleep</button><button id="pcWake">Wake</button></div>
-    <div class="row"><select id="protocol" aria-label="Saved protocol"></select><button id="pcProtocol">Run</button></div>
-    <div id="pcNote" class="note"></div>
-    <a id="wakeRelay" class="hidden" target="_blank" rel="noopener noreferrer">Open independent PC wake relay</a>
-    <details><summary>Active processes</summary><pre id="processes"></pre></details>
-    <details><summary>Completion pager</summary><pre id="pager"></pre></details>
+    <div class="pair"><select id="protocol" aria-label="Saved protocol"></select><button id="pcProtocol" class="second">Run</button></div>
+    <a id="wakeRelay" class="hidden" target="_blank" rel="noopener noreferrer">Open the wake relay</a>
+    <details><summary>What runs on it</summary><pre id="processes"></pre></details>
+    <details><summary>Its notices</summary><pre id="pager"></pre></details>
+    <p id="worldLink" class="note"></p>
   </div>
 </section>
 
-<section id="s-board" class="screen sir-only">
-  <div class="card"><div class="title">On his board</div><div class="inner"><div id="board" class="note">Nothing is open.</div></div></div>
-  <div class="card"><div class="title">His lists</div><div class="inner"><div id="lists" class="note">No lists yet.</div></div></div>
+<section id="s-more" class="screen">
+  <div class="rows"><h2>Ask him</h2>
+    <button data-ask="How's the weather where I am?"><svg class="i"><use href="#i-weather"/></svg>Weather here</button>
+    <button class="sir-only" data-ask="How is the weather for riding my motorcycle right now and later today?"><svg class="i"><use href="#i-ride"/></svg>Good weather to ride?</button>
+    <button class="sir-only" data-ask="When do I need to leave for school tomorrow?"><svg class="i"><use href="#i-school"/></svg>When to leave for school</button>
+    <button class="sir-only" data-ask="Check all my messages"><svg class="i"><use href="#i-mail"/></svg>New messages<b id="unread" class="end"></b></button>
+    <button class="sir-only" data-ask="What did I miss?"><svg class="i"><use href="#i-clock"/></svg>What I missed</button>
+    <button class="sir-only" data-fill="Note: "><svg class="i"><use href="#i-note"/></svg>Write a note</button>
+    <p id="answers" class="note sir-only hidden"></p>
+  </div>
+  <div class="rows sir-only"><h2>Your PC</h2>
+    <button data-open="send"><svg class="i"><use href="#i-drop"/></svg>Send something to it<svg class="i end"><use href="#i-go"/></svg></button>
+    <button data-open="board"><svg class="i"><use href="#i-board"/></svg>What is open there<svg class="i end"><use href="#i-go"/></svg></button>
+    <button data-open="lists"><svg class="i"><use href="#i-list"/></svg>Lists<svg class="i end"><use href="#i-go"/></svg></button>
+  </div>
+  <div class="rows"><h2>This phone</h2>
+    <button class="sir-only" data-open="scan"><svg class="i"><use href="#i-scan"/></svg>Scan a code or a page<svg class="i end"><use href="#i-go"/></svg></button>
+    <button class="sir-only" data-open="gym"><svg class="i"><use href="#i-gym"/></svg>Workout<svg class="i end"><use href="#i-go"/></svg></button>
+    <button data-open="where"><svg class="i"><use href="#i-pin"/></svg>Where I am<svg class="i end"><use href="#i-go"/></svg></button>
+    <label><svg class="i"><use href="#i-voice"/></svg>Read answers aloud<input id="speak" class="switch" type="checkbox" checked></label>
+    <button data-open="look"><svg class="i"><use href="#i-look"/></svg>Colours<svg class="i end"><use href="#i-go"/></svg></button>
+    <button class="sir-only" data-open="account"><svg class="i"><use href="#i-lock"/></svg>Logged-in phones<svg class="i end"><use href="#i-go"/></svg></button>
+    <button class="guest-only logout"><svg class="i"><use href="#i-off"/></svg>Log out</button>
+  </div>
+  <p id="acct" class="note guest-only"></p>
 </section>
 
-<section id="s-tools" class="screen">
-  <details class="card sir-only" open>
-    <summary class="title"><svg class="i"><use href="#i-drop"/></svg>Air-drop</summary>
-    <div class="inner">
-    <textarea id="dropText" placeholder="Text or a link for the PC…"></textarea>
-    <div class="row"><button id="dropSend">Send to PC</button><button id="dropPick">File / photo</button><input id="dropFile" type="file" class="hidden"></div>
-    <label class="set"><input id="dropOcr" type="checkbox"> Photo → text (read it into the PC's clipboard)</label>
-    <div id="dropNote" class="note"></div>
-    </div>
-  </details>
-  <details class="card sir-only">
-    <summary class="title"><svg class="i"><use href="#i-scan"/></svg>Scanner</summary>
-    <div class="inner">
-    <div class="row"><button id="scanCode">QR / barcode</button><button id="scanDoc">Document</button><input id="docFile" type="file" accept="image/*" capture="environment" class="hidden"></div>
-    <div id="scanBox"><video id="scanVideo" playsinline muted></video><div class="row"><button id="scanStop">Stop</button></div></div>
-    <div id="scanNote" class="note"></div>
-    </div>
-  </details>
-  <details class="card sir-only">
-    <summary class="title"><svg class="i"><use href="#i-gym"/></svg>Workout coach</summary>
-    <div class="inner">
-    <div id="gymSchedule" class="note"></div>
-    <input id="exercise" type="text" placeholder="Exercise (e.g. barbell curl)" aria-label="Exercise">
-    <div class="grid" style="margin-top:16px">
-      <label class="measure">Sets<input id="sets" type="number" min="1" max="100" value="3"></label><label class="measure">Reps<input id="reps" type="number" min="1" max="1000" value="10"></label>
-      <label class="measure">Weight (kg)<input id="weight" type="number" min="0" max="2000" step="0.5" value="20"></label><label class="measure">Rest (seconds)<input id="restSecs" type="number" min="1" max="86400" value="90"></label>
-    </div>
-    <div class="row"><button id="gymLog">Log sets</button><button id="gymRest">Start rest</button><button id="gymCancel">Stop rest</button></div>
-    <div id="restClock" aria-live="polite"></div><div id="gymNote" class="note"></div>
-    <select id="strengthExercise" aria-label="Progression exercise"></select>
-    <canvas id="strength" width="600" height="240" aria-label="Estimated one-rep maximum progression" role="img"></canvas>
-    <div id="gymRecords" class="note"></div>
-    </div>
-  </details>
-  <details class="card">
-    <summary class="title"><svg class="i"><use href="#i-pin"/></svg>Position</summary>
-    <div class="inner">
-    <div class="grid">
-      <div>Position <b id="pos">—</b></div><div>Accuracy <b id="acc">—</b></div>
-      <div>Speed <b id="spd">—</b></div><div>Altitude <b id="alt">—</b></div>
-      <div class="full">Address <b id="addr">—</b></div>
-      <div class="sir-only">WhatsApp <b id="wa">—</b></div><div class="sir-only">Focus <b id="ar">off</b></div>
-    </div>
-    <div id="gpsErr" class="err"></div>
-    </div>
-  </details>
+<section id="s-board" class="screen"><div id="board">Nothing is open.</div></section>
+<section id="s-lists" class="screen"><div id="lists">No lists yet.</div></section>
+<section id="s-send" class="screen">
+  <textarea id="dropText" autocomplete="off" placeholder="Text or a link" aria-label="Text or a link"></textarea>
+  <button id="dropSend" class="main">Send it</button>
+  <div class="rows">
+    <button id="dropPick"><svg class="i"><use href="#i-drop"/></svg>A photo or a file</button><input id="dropFile" type="file" class="hidden">
+    <label>Copy the text in a photo<input id="dropOcr" class="switch" type="checkbox"></label>
+  </div>
+  <div id="dropNote" class="note" role="status"></div>
 </section>
-
-<section id="s-look" class="screen">
-  <div class="card"><div class="title">Theme</div><div class="inner"><div id="themes" class="note">…</div></div></div>
-  <div class="card guest-only"><div class="title">Account</div><div id="acct" class="note"></div><div class="row"><button id="logout">Log out</button></div></div>
+<section id="s-scan" class="screen">
+  <div class="rows">
+    <button id="scanCode"><svg class="i"><use href="#i-scan"/></svg>A code</button>
+    <button id="scanDoc"><svg class="i"><use href="#i-note"/></svg>A page of text</button><input id="docFile" type="file" accept="image/*" capture="environment" class="hidden">
+  </div>
+  <div id="scanBox"><video id="scanVideo" playsinline muted></video><button id="scanStop" class="main">Stop</button></div>
+  <div id="scanNote" class="note" role="status"></div>
 </section>
+<section id="s-gym" class="screen">
+  <input id="exercise" type="text" placeholder="Exercise" aria-label="Exercise">
+  <div class="measures"><label>Sets<input id="sets" type="number" min="1" max="100" value="3"></label><label>Reps<input id="reps" type="number" min="1" max="1000" value="10"></label><label>Weight, kg<input id="weight" type="number" min="0" max="2000" step="0.5" value="20"></label><label>Rest, seconds<input id="restSecs" type="number" min="1" max="86400" value="90"></label></div>
+  <button id="gymLog" class="main">Save the sets</button>
+  <div class="pair"><button id="gymRest" class="second">Start the rest</button><button id="gymCancel" class="second">Stop it</button></div>
+  <div id="restClock" aria-live="polite"></div><div id="gymNote" class="note" role="status"></div><div id="gymSchedule" class="note"></div>
+  <select id="strengthExercise" aria-label="Exercise in the chart"></select>
+  <canvas id="strength" width="600" height="240" aria-label="Estimated one-rep maximum over time" role="img"></canvas>
+  <div id="gymRecords" class="note"></div>
+</section>
+<section id="s-where" class="screen">
+  <div class="facts"><span>Address</span><b id="addr">&ndash;</b><span>Position</span><b id="pos">&ndash;</b><span>Accuracy</span><b id="acc">&ndash;</b><span>Speed</span><b id="spd">&ndash;</b><span>Altitude</span><b id="alt">&ndash;</b></div>
+  <div id="gpsErr" class="err"></div>
+</section>
+<section id="s-account" class="screen">
+  <div id="phones"></div><p id="mine" class="note"></p><p id="short" class="note hidden">Your password is short. A longer one keeps strangers out better.</p>
+  <button id="othersOut" class="main hidden">Log out all the others</button>
+  <div class="rows"><button data-open="password"><svg class="i"><use href="#i-lock"/></svg>Change your password<svg class="i end"><use href="#i-go"/></svg></button><button class="logout"><svg class="i"><use href="#i-off"/></svg>Log out on this phone</button></div>
+</section>
+<section id="s-password" class="screen">
+  <form id="pw">
+    <input id="pwOld" type="password" placeholder="Password now" aria-label="Password now" autocomplete="current-password" maxlength="20" enterkeyhint="next">
+    <input id="pwNew" type="password" placeholder="New password" aria-label="New password" autocomplete="new-password" minlength="8" maxlength="20" enterkeyhint="go">
+    <p id="pwNote" class="note">8 to 20 characters. Every other phone has to log in again.</p>
+    <button class="main">Change it</button>
+  </form>
+</section>
+<section id="s-look" class="screen"><div id="themes" class="rows"></div></section>
 </main>
 
 <div id="dock">
-  <div class="quick">
-    <button data-q="How's the weather where I am?"><svg class="i"><use href="#i-weather"/></svg>Weather here</button>
-    <button class="sir-only" data-q="How is the weather for riding my motorcycle right now and later today?"><svg class="i"><use href="#i-ride"/></svg>Ride check</button>
-    <button class="sir-only" data-q="When do I need to leave for school tomorrow?"><svg class="i"><use href="#i-school"/></svg>Leave for school</button>
-    <button class="sir-only" data-q="Check all my messages"><svg class="i"><use href="#i-mail"/></svg>Messages</button>
-    <button data-q="Where am I?"><svg class="i"><use href="#i-pin"/></svg>Where am I</button>
-    <button class="sir-only" data-q="What song is this?"><svg class="i"><use href="#i-song"/></svg>What plays</button>
-  </div>
-  <div class="line">
-    <input id="text" type="text" placeholder="Write to J.A.I.…" autocomplete="off" enterkeyhint="send">
-    <button id="send" aria-label="Send"><svg class="i"><use href="#i-send"/></svg></button>
-    <button id="talk" aria-label="Hold to talk"><svg class="i"><use href="#i-mic"/></svg><b>Let go to send</b><i></i></button>
-  </div>
+  <button id="write" class="side"><svg class="i"><use href="#i-keys"/></svg>Write</button>
+  <button id="talk" aria-label="Talk"><svg class="i"><use href="#i-mic"/></svg></button>
+  <label id="free" class="side sir-only"><input id="ear" type="checkbox"><svg class="i"><use href="#i-ear"/></svg>Hands-free</label>
 </div>
+<div id="line"><input id="text" type="text" placeholder="Write to J.A.I." aria-label="Write to J.A.I." autocomplete="off" enterkeyhint="send"><button id="send" aria-label="Send"><svg class="i"><use href="#i-send"/></svg></button></div>
 <nav id="tabs">
   <button data-to="talk" class="on"><svg class="i"><use href="#i-him"/></svg>Talk</button>
+  <button data-to="touch" class="sir-only"><svg class="i"><use href="#i-touch"/></svg>Touch</button>
   <button data-to="control" class="sir-only"><svg class="i"><use href="#i-control"/></svg>Control</button>
-  <button data-to="board" class="sir-only"><svg class="i"><use href="#i-board"/></svg>Board</button>
-  <button data-to="tools"><svg class="i"><use href="#i-tools"/></svg>Tools</button>
-  <button data-to="look"><svg class="i"><use href="#i-look"/></svg>Look</button>
+  <button data-to="more"><svg class="i"><use href="#i-dots"/></svg>More</button>
 </nav>
 <div id="toast" role="status"></div>
 
 <script>/*core.js*/</script>
 <script>
 const THEME = "__JAI_THEME__";
-let KEY = "__JAI_KEY__";
-// Sir's pairing link carries his key; anyone else's page logs in and keeps the key it was given.
-try { if (KEY) localStorage.setItem("jai_satellite_key", KEY); else KEY = localStorage.getItem("jai_satellite_key") || ""; history.replaceState(null, "", "/satellite"); } catch (e) {}
 const $ = (id) => document.getElementById(id);
-const api = (path) => path + (path.includes("?") ? "&" : "?") + "k=" + encodeURIComponent(KEY);
-// "Add to Home screen" makes this page an app: its own icon, no browser bar, opened paired.
-const manifest = () => $("manifest").href = api("/satellite/manifest.webmanifest");
-manifest();
+// (Who is logged in here lies in a cookie that no script reads. Older pages kept a key and links held one: both go.)
+let inside = false;
+try { localStorage.removeItem("jai_satellite_key"); history.replaceState(null, "", "/satellite"); } catch (e) {}
 
 // ---- the look: the PC's theme, or one of his picked here ---------------------------------
 function rgb(hex) { const n = parseInt(String(hex).slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
@@ -397,20 +381,21 @@ function wear(c) {
   colours = c; if (him) him.look(c, complex);
 }
 // ---- his core: the HUD's own drawing, or a plain ring where the browser can't ------------------
-var him = null, colours = null, complex = false, layers = [0, 0, 0, 0], doing = "idle", sirs = 0, loud = 0, moment = new Float32Array(1024);
+var him = null, colours = null, complex = false, layers = [0, 0, 0, 0], doing = "idle", detail = "", sirs = 0, loud = 0, moment = new Float32Array(1024);
 const spot = { x: 0, y: 0, r: 0 }, goal = { x: 0, y: 0, r: 0 }; let drawn = 0, touched = 0;
 let picked = ""; try { picked = localStorage.getItem("jai_phone_theme") || ""; } catch (e) {}
 wear(THEME);
 async function themes() {
   try {
     const j = await (await fetch("/api/themes")).json();
-    const all = [{ id: "", label: "AS ON THE PC", colours: THEME }, ...j.themes];
+    const all = [{ id: "", label: "As on the PC", colours: THEME }, ...j.themes];
     const chosen = all.find(t => t.id === picked) || all[0];
     wear(chosen.colours);
     $("themes").replaceChildren(...all.map(t => {
-      const b = document.createElement("button"), i = document.createElement("i");
-      if (t.colours && t.colours.accent) { b.style.setProperty("--of", t.colours.accent); b.style.setProperty("--deeper", t.colours.deep); }
-      b.append(i, t.label); b.className = t === chosen ? "on" : "";
+      const b = document.createElement("button"), i = document.createElement("i"), end = document.createElement("span"); end.className = "end";
+      if (t.colours && t.colours.accent) b.style.setProperty("--of", t.colours.accent);
+      // (The PC names them in capitals.)
+      b.append(i, t.id ? t.label.toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase()) : t.label, end); b.className = t === chosen ? "on" : "";
       b.onclick = () => { picked = t.id; try { localStorage.setItem("jai_phone_theme", picked); } catch (e) {} themes(); };
       return b;
     }));
@@ -421,10 +406,11 @@ themes();
 // ---- logging in, and asking Sir for an account --------------------------------------------
 let making = false;
 function out(note) {
-  earOff(); $("ear").checked = false;
-  KEY = ""; try { localStorage.removeItem("jai_satellite_key"); } catch (e) {}
-  document.body.classList.add("out"); document.body.classList.remove("guest");
-  $("who").textContent = "Not logged in"; $("gNote").textContent = note || ""; place();
+  // (Nothing he said, saw or listened to stays behind: the page opens anew, and asks who is there.)
+  if (inside) { try { sessionStorage.setItem("jai_out", note); } catch (e) {} location.reload(); return; }
+  let said = ""; try { said = sessionStorage.getItem("jai_out") || ""; sessionStorage.removeItem("jai_out"); } catch (e) {}
+  document.body.classList.add("out"); document.body.classList.remove("guest", "wait");
+  $("gNote").textContent = said; show("talk", true);
 }
 function gateMode() {
   const asked = !$("gKeyRow").classList.contains("hidden");
@@ -440,22 +426,38 @@ $("gate").onsubmit = async (e) => {
   const size = (t, what) => t.length < 3 || t.length > 20 ? what + " has 3 to 20 characters." : "";
   const why = size(name, "A name") || (asked ? "" : size(password, "A password"));
   if (why) { $("gNote").textContent = why; return; }
-  const [path, body] = !making ? ["/api/login", { name, password }] : asked ? ["/api/signup/finish", { name, key: $("gKey").value.replace(/\D/g, "") }] : ["/api/signup", { name, password }];
+  const [path, body] = !making ? ["/api/login", { name, password, page: true }] : asked ? ["/api/signup/finish", { name, key: $("gKey").value.replace(/\D/g, ""), page: true }] : ["/api/signup", { name, password }];
   $("gGo").disabled = true;
   try {
     const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || "That did not work.");
-    if (j.key) {
-      KEY = j.key; try { localStorage.setItem("jai_satellite_key", KEY); } catch (x) {}
-      document.body.classList.remove("out"); place(); $("gNote").textContent = ""; $("gPass").value = ""; $("gKey").value = ""; manifest(); poll();
-    } else { $("gKeyRow").classList.remove("hidden"); $("gNote").textContent = j.message || ""; gateMode(); $("gKey").focus(); }
+    if (path === "/api/signup") { $("gKeyRow").classList.remove("hidden"); $("gNote").textContent = j.message || ""; gateMode(); $("gKey").focus(); }
+    else { $("gPass").value = $("gKey").value = $("gNote").textContent = ""; $("gPass").blur(); document.body.classList.replace("out", "wait"); place(); poll(); }
   } catch (x) { $("gNote").textContent = x.message; }
   $("gGo").disabled = false;
 };
-$("logout").onclick = async () => { try { await post("/api/logout", {}); } catch (e) {} out("Logged out."); };
+document.querySelectorAll(".logout").forEach(b => b.onclick = async () => { try { await post("/api/logout", {}); out("Logged out."); } catch (e) { toast(e.message); } });
 gateMode();
-if (!KEY) out();
+// The phones logged in to Sir's account; `gone`: this one, or all the others, is logged out first.
+async function phones(gone) {
+  try {
+    const all = gone ? await post("/api/phones", { id: gone }) : await (await fetch("/api/phones")).json();
+    $("phones").replaceChildren(...(all.phones || []).map(p => {
+      const row = document.createElement("div"), about = document.createElement("div"), name = document.createElement("b"), when = document.createElement("span"); row.className = "block";
+      name.textContent = p.label; when.textContent = p.here ? "This phone" : "Last here on " + new Date(p.seen * 1000).toLocaleString([], { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+      about.append(name, when); row.append(about);
+      if (!p.here) { const key = document.createElement("button"); key.textContent = "Log out"; key.onclick = () => phones(p.id); row.append(key); }
+      return row;
+    }));
+    $("othersOut").classList.toggle("hidden", (all.phones || []).length < 2); $("short").classList.toggle("hidden", !all.short);
+  } catch (e) { toast(e.message); }
+}
+$("othersOut").onclick = () => phones("others");
+$("pw").onsubmit = async (e) => {
+  e.preventDefault();
+  try { await post("/api/password", { old: $("pwOld").value, new: $("pwNew").value }); $("pw").reset(); show("account"); toast("Your password is changed."); } catch (x) { $("pwNote").textContent = x.message; }
+};
 let since = 0, lastSent = 0, pending = null, busy = false, song = null;
 let workout = null, restDeadline = 0, restNotified = 0;
 
@@ -474,11 +476,11 @@ function pushed(text) {
     const [, id, name] = text.split("|");
     const d = add("", "push"); d.classList.add("drop");
     const a = document.createElement("a");
-    a.href = api("/api/airdrop/file?id=" + encodeURIComponent(id)); a.textContent = "⇩ " + name; a.download = name;
+    a.href = "/api/airdrop/file?id=" + encodeURIComponent(id); a.textContent = "⇩ " + name; a.download = name;
     d.append("Air-Drop: ", a);
     return;
   }
-  if (text.startsWith("SCAN|")) { text.endsWith("document") ? $("docFile").click() : startScan(); add("J.A.I. opened the scanner.", "push"); return; }
+  if (text.startsWith("SCAN|")) { show("scan"); text.endsWith("document") ? $("docFile").click() : startScan(); add("J.A.I. opened the scanner.", "push"); return; }
   const d = add("", "push");
   text.split(/(https?:\/\/[^\s]+)/).forEach((part, i) => {
     if (i % 2) { const a = document.createElement("a"); a.href = part; a.target = "_blank"; a.rel = "noopener"; a.textContent = part; d.append(a); }
@@ -487,7 +489,7 @@ function pushed(text) {
 }
 
 async function post(path, body) {
-  const r = await fetch(api(path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const j = await r.json(); if (!r.ok) throw new Error(j.error || "Request failed"); return j;
 }
 
@@ -499,6 +501,7 @@ function renderWorkout(data) {
   const exercises = [...new Set((data.progression || []).map(p => p.exercise))];
   select.replaceChildren(...exercises.map(e => { const o = document.createElement("option"); o.value = o.textContent = e; return o; }));
   if (exercises.includes(previous)) select.value = previous;
+  select.classList.toggle("hidden", !exercises.length); $("strength").classList.toggle("hidden", !exercises.length);
   $("gymRecords").textContent = (data.records || []).map(r => r.exercise + ": estimated 1RM " + r.estimated_1rm.toFixed(1) + " kg").join(" · ") || "Log your first set to start tracking strength.";
   drawStrength();
 }
@@ -531,10 +534,13 @@ $("gymLog").onclick=()=>gymAction({action:"log",exercise:$("exercise").value,set
 $("gymRest").onclick=()=>gymAction({action:"rest",seconds:Number($("restSecs").value)});
 $("gymCancel").onclick=()=>gymAction({action:"cancel_rest"});
 async function pcAction(action) {
-  try { const j=await post("/api/pc/control",{action,protocol:$("protocol").value}); $("pcNote").textContent=j.message; }
-  catch(e) { $("pcNote").textContent=e.message; }
+  try { const j=await post("/api/pc/control",{action,protocol:$("protocol").value}); toast(j.message || "Done."); }
+  catch(e) { toast(e.message); }
 }
-$("pcLock").onclick=()=>pcAction("lock");$("pcSleep").onclick=()=>pcAction("sleep");$("pcWake").onclick=()=>pcAction("wake");$("pcProtocol").onclick=()=>pcAction("protocol");
+$("pcLock").onclick=()=>pcAction("lock");
+// (No PC falls asleep by a slip of the thumb.)
+$("pcSleep").onclick=()=>{const s=$("pcSleep").querySelector("span"),sure=s.textContent!=="Sleep";s.textContent=sure ? "Sleep" : "Tap again to send it to sleep";if(sure)pcAction("sleep");else setTimeout(()=>{s.textContent="Sleep";},4000);};
+$("pcWake").onclick=()=>pcAction("wake");$("pcProtocol").onclick=()=>pcAction("protocol");
 
 function fileData(file) {
   return new Promise((ok, fail) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = fail; r.readAsDataURL(file); });
@@ -562,13 +568,14 @@ function sounds() {
 // (A phone lets a page sound only after a touch.)
 for (const n of ["pointerdown", "pointerup", "touchend", "click", "keydown"]) document.addEventListener(n, () => { touched = performance.now(); try { sounds(); audio.resume(); } catch (e) {} }, true);
 function hush() { turn++; session(); if (voice) try { voice.stop(); } catch (e) {} voice = null; if ("speechSynthesis" in window) speechSynthesis.cancel(); }
+// (A point inside a number ends no sentence: "21.5 degrees".)
 function pieces(text) {
   const out = [""];
-  for (const s of text.match(/[^.!?…\n]+[.!?…\n]*["”’)]*\s*/g) || [text]) { if (out[out.length - 1].length > 70) out.push(""); out[out.length - 1] += s; }
+  for (const s of text.match(/.*?(?:[.!?…]+["”’)]*(?=\s|$)|\n|$)\s*/g).filter(Boolean)) { if (out[out.length - 1].length > 70) out.push(""); out[out.length - 1] += s; }
   return out;
 }
 async function spoken(text) {
-  const r = await fetch(api("/api/tts"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+  const r = await fetch("/api/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
   if (!r.ok) throw new Error("no voice");
   const wav = await r.arrayBuffer(); return new Promise((ok, no) => audio.decodeAudioData(wav, ok, no));
 }
@@ -603,10 +610,10 @@ function plainly(text) {
 
 async function chat(text) {
   text = text.trim(); if (!text || busy) return;
-  hush(); busy = true; add(text, "sir"); $("text").value = ""; typed();
+  hush(); busy = true; add(text, "sir"); $("text").value = ""; $("text").blur();
   const waiting = add("…", "jai");
   try {
-    const r = await fetch(api("/api/chat"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+    const r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
     const j = await r.json();
     put(waiting, j.reply || j.error || "(no reply)");
     if (!j.tv) say(j.reply);
@@ -626,20 +633,22 @@ async function order(key) {
 // ---- live GPS -----------------------------------------------------------------------
 function sendFix(p) {
   pending = p;
-  if (!KEY) return;
+  if (!inside) return;
   const now = Date.now();
   if (now - lastSent < 3000) return;
   lastSent = now;
   const c = p.coords;
-  fetch(api("/api/location"), { method: "POST", headers: { "Content-Type": "application/json" },
+  fetch("/api/location", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ latitude: c.latitude, longitude: c.longitude, accuracy: c.accuracy, altitude: c.altitude, speed: c.speed, heading: c.heading }) })
     .then(() => link(true)).catch(() => link(false));
 }
 
-function link(there) { $("linkBadge").className = "lamp " + (there ? "on" : "bad"); $("linkBadge").textContent = there ? "Link" : "Link lost"; if (!there) $("linkNow").textContent = "—"; }
+// (Only what is wrong stands at the top, and where he is when he isn't here.)
+var lost = false, whose = "";
+function link(there) { lost = !there; $("who").className = lost ? "bad" : ""; $("who").textContent = lost ? "No connection to the PC" : whose; }
 function onFix(p) {
   const c = p.coords;
-  $("gpsBadge").className = "lamp on"; $("gpsErr").textContent = "";
+  $("gpsErr").textContent = "";
   $("pos").textContent = c.latitude.toFixed(5) + ", " + c.longitude.toFixed(5);
   $("acc").textContent = "±" + Math.round(c.accuracy) + " m";
   $("spd").textContent = c.speed != null ? Math.round(c.speed * 3.6) + " km/h" : "—";
@@ -648,8 +657,7 @@ function onFix(p) {
 }
 
 function onGpsError(e) {
-  $("gpsBadge").className = "lamp";
-  $("gpsErr").textContent = (window.isSecureContext ? "" : "This page is not a secure context (HTTPS needed for GPS). ") + (e && e.message ? e.message : "");
+  $("gpsErr").textContent = !window.isSecureContext ? "A phone gives its position to an https address alone." : e && e.code === 1 ? "This phone keeps its position from the page." : "This phone doesn't know where it is right now.";
 }
 
 if ("geolocation" in navigator) {
@@ -696,34 +704,33 @@ const SHOWS = { film: "A film stands there", music: "The music sounds there", pi
 
 // ---- state & pushed content ---------------------------------------------------------
 async function poll() {
-  if (!KEY) return;
+  if (document.body.classList.contains("out")) return;
   try {
-    const asked = performance.now(), r = await fetch(api("/api/state?since=" + since + (on === "control" ? "&music=1" : "")));
+    const r = await fetch("/api/state?since=" + since + (on === "control" ? "&music=1" : ""));
     // (A key no longer known: logged out on the PC, or the account is gone.)
-    if (r.status === 403) { out("Log in to use J.A.I."); return; }
+    if (r.status === 403) { out("Logged out."); return; }
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || "Unauthorized");
+    if (!inside) { inside = true; document.body.classList.remove("wait"); place(); wired(); }
+    const view = (j.touch || [])[0]; $("steer").classList.toggle("hidden", !view); $("steer").textContent = view === "Earth" ? "Steer the Earth" : "Steer " + view;
     const guest = j.role === "guest";
     document.body.classList.toggle("guest", guest);
     if (document.body.dataset.role !== j.role) { document.body.dataset.role = j.role; show(on); }
-    $("who").textContent = guest ? "Signed in as " + String(j.name || "") : j.tv && j.tv.there ? "On the TV" : "On your phone";
-    link(true); const took = Math.round(performance.now() - asked); $("linkNow").innerHTML = took + "<small>ms</small>";
+    whose = guest ? String(j.name || "") : j.tv && j.tv.there ? "On the TV" : ""; link(true);
     if (j.core) { layers = j.core.mind.map(l => l / 10); if (complex !== j.core.complex) { complex = j.core.complex; if (him) him.look(colours, complex); } }
+    if (!guest) $("mine").textContent = j.name ? "Logged in as " + j.name + "." : "";
+    $("unread").textContent = j.whatsapp_unread ? j.whatsapp_unread + " on WhatsApp" : "";
+    $("answers").textContent = j.auto_responder ? "He is answering your messages: " + j.auto_responder + "." : ""; $("answers").classList.toggle("hidden", !j.auto_responder);
     if (guest) $("acct").textContent = j.paused ? "Sir has paused your access until " + j.paused + "." : "Signed in as " + j.name + ". J.A.I. answers what Sir allows you.";
-    doing = (j.paused ? "paused" : j.state || "idle").toLowerCase(); $("detail").textContent = j.detail || "";
+    doing = (j.paused ? "paused" : j.state || "idle").toLowerCase(); detail = j.detail || "";
     if (j.gps && j.gps.address) $("addr").textContent = j.gps.address;
-    $("wa").textContent = j.whatsapp_unread ? j.whatsapp_unread + " unread" : "none";
-    $("ar").textContent = j.auto_responder || "off";
     const t=j.telemetry || {}, guardian=j.guardian || {};
-    const gauge=(id,part,words)=>{$(id).textContent=words;$(id+"Arc").setAttribute("stroke-dasharray",Math.max(0,Math.min(100,part))+" 200");};
-    const cpu=Number(t.cpu_usage_pct || 0), gpu=t.gpu && t.gpu.utilization_pct;
-    gauge("cpu",cpu,cpu.toFixed(0)+"%"); $("cpuNow").innerHTML=cpu.toFixed(0)+"<small>%</small>";
-    gauge("gpu",gpu || 0,gpu != null ? gpu.toFixed(0)+"%" : "—");
-    gauge("ram",100*Number(t.ram_used_gb || 0)/Math.max(1,Number(t.ram_total_gb || 0)),Number(t.ram_used_gb || 0).toFixed(1));
+    const gpu=t.gpu && t.gpu.utilization_pct;
+    $("cpu").textContent=Number(t.cpu_usage_pct || 0).toFixed(0)+" %"; $("gpu").textContent=gpu != null ? gpu.toFixed(0)+" %" : "–"; $("ram").textContent=Number(t.ram_used_gb || 0).toFixed(1);
     if (on === "control") plays(j.music);
     const tv=j.tv || {}; document.body.classList.toggle("tv",!!tv.there);
     $("tvWhere").textContent=tv.there ? "He speaks from the TV" : "He speaks at the PC"; $("tvShows").textContent=tv.shows ? SHOWS[tv.shows] || "" : tv.there || tv.known ? "" : "No TV is connected yet";
-    $("worldLink").textContent=j.tunnel && j.tunnel.state || "local";
+    $("worldLink").textContent=j.tunnel && j.tunnel.state === "active" ? "You can reach him from anywhere." : "";
     $("processes").textContent=(guardian.processes || []).map(p=>p.name+"  "+p.cpu_percent.toFixed(1)+"%  "+p.memory_mb+" MB").join("\n");
     $("pager").textContent=(guardian.notifications || []).slice(-20).reverse().map(n=>n.timestamp.slice(11,19)+" "+n.message).join("\n");
     const options=JSON.stringify(j.protocols || []);
@@ -740,15 +747,18 @@ setInterval(poll, 3000); poll();
 // ---- input --------------------------------------------------------------------------
 $("send").onclick = () => chat($("text").value);
 $("text").addEventListener("keydown", (e) => { if (e.key === "Enter") chat($("text").value); });
-document.querySelectorAll("#dock button[data-q]").forEach(b => b.onclick = () => chat(b.dataset.q));
+// (A question goes to him and is answered where he talks; a key's order is carried out where it stands.)
+document.querySelectorAll("[data-ask]").forEach(b => b.onclick = () => { show("talk"); chat(b.dataset.ask); });
 document.querySelectorAll("#s-control button[data-q]").forEach(b => b.onclick = () => order(b));
-const typed = () => document.body.classList.toggle("types", !!$("text").value.trim());
-$("text").addEventListener("input", typed);
-// A button that starts a line for him to finish ("Note: …").
-document.querySelectorAll(".quick button[data-fill]").forEach(b => b.onclick = () => { show("talk"); const t = $("text"); t.value = b.dataset.fill; typed(); t.focus(); t.setSelectionRange(t.value.length, t.value.length); });
+document.querySelectorAll("[data-open]").forEach(b => b.onclick = () => show(b.dataset.open));
+function write(words) { show("talk"); document.body.classList.add("writes"); const t = $("text"); if (words) t.value = words; t.focus(); t.setSelectionRange(t.value.length, t.value.length); }
+$("write").onclick = () => write();
+document.querySelectorAll("[data-fill]").forEach(b => b.onclick = () => write(b.dataset.fill));
+$("text").addEventListener("blur", () => setTimeout(() => { if (!$("text").value.trim() && document.activeElement !== $("text")) { document.body.classList.remove("writes"); place(); } }, 200));
 
-// ---- hold to talk: the phone's microphone, heard by JAI's own recogniser on the PC --------
-let talk = null, press = 0;
+// ---- talking: the phone's microphone, heard by JAI's own recogniser on the PC. A tap, and he hears when the sentence
+// is over; or the key is held as long as it lasts --------------------------------------------------------------
+let talk = null, press = 0, open = false;
 // To 16 kHz, 16 bit: what his recogniser hears with.
 function hearing(chunks, rate) {
   const n = chunks.reduce((a, c) => a + c.length, 0), all = new Float32Array(n); let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
@@ -762,30 +772,36 @@ function hearing(chunks, rate) {
 }
 async function talkStart() {
   if (talk || busy) return;
-  hush(); const mine = ++press;
+  hush(); const mine = ++press; open = false;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
     if (mine !== press) return stream.getTracks().forEach(x => x.stop());   // let go before it opened
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
     const source = ctx.createMediaStreamSource(stream), node = ctx.createScriptProcessor(4096, 1, 1), chunks = [];
-    node.onaudioprocess = (e) => { const x = new Float32Array(e.inputBuffer.getChannelData(0)); chunks.push(x); let s = 0; for (const v of x) s += v * v; sirs = Math.min(1, Math.sqrt(s / x.length) * 6); };
+    let floor = .004, heard = 0, still = 0;
+    node.onaudioprocess = (e) => {
+      const x = new Float32Array(e.inputBuffer.getChannelData(0)), ms = x.length / ctx.sampleRate * 1000; chunks.push(x); let s = 0; for (const v of x) s += v * v;
+      const loud = Math.sqrt(s / x.length); sirs = Math.min(1, loud * 6);
+      if (loud > Math.max(.008, floor * 3)) { heard += ms; still = 0; } else { floor += (loud - floor) * .08; still += ms; }
+      if (open && (heard > 250 ? still > 1300 : still > 7000)) { open = false; setTimeout(() => talkEnd(heard <= 250)); }
+    };
     source.connect(node); node.connect(ctx.destination);
     talk = { stream, ctx, node, chunks, rate: ctx.sampleRate, at: Date.now() };
-    $("talk").classList.add("live"); $("text").style.visibility = "hidden";
+    $("talk").classList.add("live");
     if (navigator.vibrate) navigator.vibrate(20);
   } catch (e) { add("The microphone is not available here: " + e.message, "push"); }
 }
-async function talkEnd() {
+async function talkEnd(nothing) {
   press++;
   const t = talk; if (!t) return; talk = null;
-  $("talk").classList.remove("live"); $("text").style.visibility = ""; sirs = 0;
+  $("talk").classList.remove("live"); sirs = 0;
   t.node.disconnect(); t.stream.getTracks().forEach(x => x.stop()); t.ctx.close();
   const n = t.chunks.reduce((a, c) => a + c.length, 0);
-  if (Date.now() - t.at < 350 || !n) return;   // a tap is no sentence
+  if (nothing || !n) return;
   const out = hearing(t.chunks, t.rate);
   busy = true; const mine = add("…", "sir"), waiting = add("…", "jai");
   try {
-    const r = await fetch(api("/api/voice"), { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: out.buffer });
+    const r = await fetch("/api/voice", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: out.buffer });
     const j = await r.json();
     put(mine, j.heard || "(nothing heard)");
     put(waiting, j.reply || j.error || "(no reply)"); if (!j.tv) say(j.reply);
@@ -794,18 +810,24 @@ async function talkEnd() {
 }
 if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
   // (The key, or he himself: while he speaks, a touch silences him.)
+  let down = 0, spoke = false;
   for (const key of [$("talk"), $("coreKey")]) {
-    key.addEventListener("pointerdown", (e) => { e.preventDefault(); try { key.setPointerCapture(e.pointerId); } catch (x) {} talkStart(); });
-    ["pointerup", "pointercancel"].forEach(n => key.addEventListener(n, talkEnd));
+    key.addEventListener("pointerdown", (e) => {
+      e.preventDefault(); down = 0; if (talk) return void talkEnd();
+      try { key.setPointerCapture(e.pointerId); } catch (x) {} spoke = !!voice; down = Date.now(); talkStart();
+    });
+    ["pointerup", "pointercancel"].forEach(n => key.addEventListener(n, () => { if (!down) return; const tapped = Date.now() - down < 350; down = 0; if (tapped && !spoke) open = true; else talkEnd(tapped); }));
+    key.addEventListener("click", (e) => { if (!e.detail) { if (talk) talkEnd(); else { talkStart().then(() => { open = true; }); } } });   // (by a keyboard or a screen reader)
     key.addEventListener("contextmenu", (e) => e.preventDefault());
   }
-} else { document.body.classList.add("deaf"); $("ear").parentNode.style.display = "none"; $("coreKey").onclick = hush; }
+} else { document.body.classList.add("deaf"); $("coreKey").onclick = hush; }
 
 // ---- an ear for another room: the phone lies there and listens for his name ----------------
 // (var: `out` may ask for it before this line is reached.)
 var ear = null, earTurn = 0;
 async function earOn() {
   const mine = ++earTurn;
+  session(false);   // an iPhone gives no microphone to a page that only plays
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
   if (mine !== earTurn) return stream.getTracks().forEach(x => x.stop());   // switched off again before it opened
   const ctx = new (window.AudioContext || window.webkitAudioContext)(), source = ctx.createMediaStreamSource(stream), node = ctx.createScriptProcessor(4096, 1, 1);
@@ -840,46 +862,83 @@ function earOff() {
 }
 async function heardAfar(out) {
   try {
-    const j = await (await fetch(api("/api/voice?afar=1"), { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: out.buffer })).json();
+    const j = await (await fetch("/api/voice?afar=1", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: out.buffer })).json();
     if (!j.heard) return;   // not for him: nothing of it is kept
     add(j.heard, "sir"); add(j.reply || j.error || "(no reply)", "jai"); if (!j.tv) say(j.reply);
   } catch (e) {}
 }
 $("ear").onchange = () => { if ($("ear").checked) earOn().catch((e) => { earOff(); $("ear").checked = false; add("The microphone is not available here: " + e.message, "push"); }); else earOff(); };
 
-// ---- his screens: a tab, or a swipe to the side ----------------------------------------------------
+// ---- his three screens, and the pages behind the last one --------------------------------------------
+const TABS = ["talk", "touch", "control", "more"], TITLES = { talk: "J.A.I.", touch: "Touch", control: "Control", more: "More", board: "Open on the PC", lists: "Lists", send: "Send to the PC", scan: "Scan", gym: "Workout", where: "Where I am", look: "Colours", account: "Logged-in phones", password: "Your password" };
 var on = "talk";
-function show(name) {
-  const keys = [...$("tabs").children].filter(b => getComputedStyle(b).display !== "none"), at = Math.max(0, keys.findIndex(b => b.dataset.to === name));
-  on = document.body.dataset.on = keys[at].dataset.to;
-  document.querySelectorAll(".screen").forEach(s => s.classList.toggle("on", s.id === "s-" + on));
-  keys.forEach((b, i) => b.classList.toggle("on", i === at));
-  $("tabs").style.setProperty("--tab", at); $("tabs").style.setProperty("--tabs", keys.length);
-  if (on === "control") poll(); place();
-  return keys;
+function show(name, back) {
+  if (document.body.classList.contains("guest") && !["talk", "more", "where", "look"].includes(name)) name = "talk";
+  const deeper = !TABS.includes(name);
+  // (The phone's own way back leads to the list, not out of the page.)
+  if (deeper && !back && TABS.includes(on)) history.pushState(null, "");
+  on = document.body.dataset.on = name; document.body.classList.toggle("sub", deeper); $("title").textContent = TITLES[name];
+  document.querySelectorAll(".screen").forEach(s => s.classList.toggle("on", s.id === "s-" + name));
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.to === (deeper ? "more" : name)));
+  if (name !== "talk" && !$("text").value.trim()) document.body.classList.remove("writes");
+  $("toast").classList.remove("on"); if (name === "control") poll(); if (name === "account") phones(); wired(); place();
+  if (name !== "scan" && $("scanVideo").srcObject) stopScan();
 }
 document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => show(b.dataset.to));
-let from = null;
-$("app").addEventListener("touchstart", (e) => { from = e.touches.length === 1 && !e.target.closest(".quick:not(.controls),input,textarea,select,#coreKey") ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null; }, { passive: true });
-$("app").addEventListener("touchend", (e) => {
-  const f = from, t = e.changedTouches[0]; from = null; if (!f) return;
-  const dx = t.clientX - f.x; if (Math.abs(dx) < 70 || Math.abs(dx) < 2 * Math.abs(t.clientY - f.y)) return;
-  const keys = show(on), next = keys[keys.findIndex(b => b.dataset.to === on) + (dx < 0 ? 1 : -1)]; if (next) show(next.dataset.to);
-}, { passive: true });
+$("emblem").onclick = () => show("talk"); $("back").onclick = () => history.back();
+window.addEventListener("popstate", () => { if (!TABS.includes(on)) show("more", true); });
+function part(name) {
+  document.querySelectorAll(".part").forEach(p => p.classList.toggle("on", p.id === "p-" + name)); document.querySelectorAll("#parts button").forEach(b => b.classList.toggle("on", b.dataset.part === name));
+  try { localStorage.setItem("jai_part", name); } catch (e) {}
+}
+document.querySelectorAll("#parts button").forEach(b => b.onclick = () => part(b.dataset.part));
+try { if ($("p-" + localStorage.getItem("jai_part"))) part(localStorage.getItem("jai_part")); } catch (e) {}
+
+// ---- his views and the PC by his fingers: the page tells where they are, the PC what they mean ---------
+var wire = null, due = 0; const down = new Map(), pad = $("pad");
+const tell = (words) => { if (wire && wire.readyState === 1) wire.send(JSON.stringify(words)); };
+function wired() {
+  const wanted = on === "touch" && inside && !document.hidden;
+  if (!wanted) { const old = wire; wire = null; if (old) old.close(); return; }
+  if (wire) return;
+  $("padSays").textContent = "Connecting";
+  const mine = wire = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/api/touch");
+  mine.onmessage = (e) => { const j = JSON.parse(e.data); if (j.note) toast(j.note); if (j.views) steered(j); };
+  mine.onclose = () => { if (wire === mine) { wire = null; $("padSays").textContent = "No connection to the PC"; setTimeout(wired, 1500); } };
+}
+document.addEventListener("visibilitychange", wired); setInterval(() => tell({}), 10000);
+function steered(j) {
+  $("views").replaceChildren(...j.views.concat({ id: "pc", name: "PC" }).map(v => { const b = document.createElement("button"); b.textContent = v.name; b.classList.toggle("on", v.id === j.on); b.onclick = () => tell({ on: v.id }); return b; }));
+  const view = j.views.find(v => v.id === j.on); $("padWrites").classList.toggle("hidden", !!view);
+  $("padSays").textContent = !view ? "Drag to move the pointer. Tap to click, with two fingers for a right-click. Drag two fingers to scroll."
+    : view.turns ? "Drag to move. Pinch to zoom. Twist two fingers to rotate, push them up to tilt." : "Drag to turn. Pinch to zoom. Drag two fingers to move it.";
+}
+function fingers() {
+  cancelAnimationFrame(due); due = 0; const r = pad.getBoundingClientRect();
+  tell({ t: Math.round(performance.now()), w: Math.round(r.width), f: [...down].map(([id, p]) => [id, Math.round(10 * (p.x - r.left)) / 10, Math.round(10 * (p.y - r.top)) / 10]) });
+  for (const p of down.values()) p.tip.style.transform = "translate(" + (p.x - r.left) + "px," + (p.y - r.top) + "px)";
+  pad.classList.toggle("on", down.size > 0);
+}
+pad.onpointerdown = (e) => { e.preventDefault(); $("padText").blur(); try { pad.setPointerCapture(e.pointerId); } catch (x) {} const tip = document.createElement("i"); tip.className = "tip"; pad.append(tip); down.set(e.pointerId, { x: e.clientX, y: e.clientY, tip }); fingers(); };
+pad.onpointermove = (e) => { const p = down.get(e.pointerId); if (p) { p.x = e.clientX; p.y = e.clientY; if (!due) due = requestAnimationFrame(fingers); } };
+pad.onpointerup = pad.onpointercancel = (e) => { const p = down.get(e.pointerId); if (!p) return; if (due) fingers(); p.tip.remove(); down.delete(e.pointerId); fingers(); };
+document.querySelectorAll("#padWrites [data-key]").forEach(b => b.onclick = () => tell({ key: b.dataset.key }));
+$("padWrites").onsubmit = (e) => { e.preventDefault(); const text = $("padText").value; if (text) tell({ type: text }); $("padText").value = ""; };
+$("steer").onclick = () => show("touch");
 
 // ---- what plays -------------------------------------------------------------------------------------
 const clocked = (s) => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
 function plays(m) {
   document.body.classList.toggle("plays", !!(m && m.playing));
   if (m && (!song || song.title !== m.title)) {
-    const c = $("cover"), url = api("/api/cover?of=" + encodeURIComponent(m.title)), i = new Image(); c.className = ""; c.style.backgroundImage = "";
-    i.onload = () => { c.style.backgroundImage = "url('" + url + "')"; c.className = "in"; }; i.src = url;
+    const c = $("cover"), url = "/api/cover?of=" + encodeURIComponent(m.title), i = new Image(); c.className = ""; c.style.backgroundImage = "";
+    i.onload = () => { c.style.backgroundImage = 'url("' + url + '")'; c.className = "in"; }; i.src = url;
   }
+  if (!m) { $("cover").className = ""; $("cover").style.backgroundImage = ""; }
   song = m ? { ...m, at: performance.now() } : null;
-  $("song").textContent = m ? m.title : "Nothing plays"; $("artist").textContent = m ? m.artist : ""; $("player").textContent = m ? m.app : "";
+  $("song").textContent = m ? m.title : "Nothing plays"; $("artist").textContent = m ? m.artist : "";
 }
 setInterval(() => {
-  const now = new Date(); $("clock").textContent = String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
   if (on !== "control") return;
   const known = song && song.position != null && song.length, at = known ? Math.min(song.length, song.position + (song.playing ? (performance.now() - song.at) / 1000 : 0)) : 0;
   $("way").style.width = known ? 100 * at / song.length + "%" : "0"; $("gone").textContent = known ? clocked(at) : ""; $("whole").textContent = known ? clocked(song.length) : "";
@@ -887,22 +946,13 @@ setInterval(() => {
 
 // ---- where he stands and what he does -----------------------------------------------------------------
 function place() {
-  const all = document.body.getBoundingClientRect(), out = document.body.classList.contains("out"), big = out || on === "talk", e = (big ? $(out ? "gateSpot" : "spot") : $("emblem")).getBoundingClientRect();
-  goal.x = big ? all.width / 2 : 18 + 18; goal.y = e.top - all.top + e.height / 2; goal.r = big ? Math.max(20, Math.min(e.width * .34, e.height * .37)) : 17;
+  const all = document.body.getBoundingClientRect(), out = document.body.classList.contains("out"), big = out || on === "talk", e = $(out ? "gateSpot" : big ? "spot" : "emblem").getBoundingClientRect();
+  goal.x = e.left - all.left + e.width / 2; goal.y = e.top - all.top + e.height / 2; goal.r = big ? Math.max(20, Math.min(e.width * .33, e.height * .42)) : 17;
   if (!spot.r) Object.assign(spot, goal);
   touched = performance.now();
   if (!big || out) return;
-  const { x, y, r } = goal, w = all.width, R = r * 1.3, key = $("coreKey").style, box = $("stage").getBoundingClientRect();
+  const { x, y, r } = goal, key = $("coreKey").style, box = $("stage").getBoundingClientRect();
   key.left = x - r + "px"; key.top = y - r - (box.top - all.top) + "px"; key.width = key.height = 2 * r + "px";
-  // (The table: his axes, the first circle about him, and a leader from it to each reading.)
-  let d = "M0 " + y + "H" + (x - R) + "M" + (x + R) + " " + y + "H" + w + "M" + x + " " + (y - R) + "V" + (box.top - all.top - 6) + "M" + x + " " + (y + R) + "v12", lit = "";
-  for (let i = -5; i <= 5; i++) if (Math.abs(i * 34) > R) d += "M" + (x + i * 34) + " " + (y - 3) + "v6";
-  document.querySelectorAll("#stage .corner").forEach(c => {
-    const b = c.getBoundingClientRect(); if (!b.width) return;
-    const left = b.left + b.width / 2 < all.left + x, below = c.classList.contains("round"), ax = (left ? b.right + 8 : b.left - 8) - all.left, ay = b.top - all.top + (below ? 22 : 32), a = Math.atan2(ay - y, ax - x), line = "M" + ax + " " + ay + "h" + (left ? 12 : -12) + "L" + (x + R * Math.cos(a)) + " " + (y + R * Math.sin(a));
-    if (below && c.firstElementChild.checked) lit += line; else d += line;
-  });
-  $("table").innerHTML = "<path d='" + d + "'/><circle cx='" + x + "' cy='" + y + "' r='" + R + "'/><path class='lit' d='" + lit + "'/>";
 }
 function frame(ms) {
   requestAnimationFrame(frame);
@@ -910,14 +960,15 @@ function frame(ms) {
   if (ms - drawn < (lively ? 0 : 30)) return;
   const dt = Math.min(.1, (ms - drawn) / 1000), k = 1 - Math.exp(-dt * 10), says = !!voice, mood = says ? 3 : busy ? 2 : talk ? 1 : { speaking: 3, thinking: 2, listening: 1 }[doing] || 0; drawn = ms;
   for (const part of ["x", "y", "r"]) spot[part] += (goal[part] - spot[part]) * k;
-  const word = KEY && !document.body.classList.contains("out") ? doing === "paused" ? "Paused" : [him ? "" : "At rest", "Listening", "Thinking", "Speaking"][mood] : "";
+  const rest = document.body.classList.contains("deaf") || lost ? "" : ear ? "Listening for \u201cJay\u201d" : $("log").firstChild ? "" : "Tap and talk";
+  const word = inside ? doing === "paused" ? "Paused" : [rest, "Listening", doing === "thinking" && detail.replace(/…$/, "") || "Thinking", "Speaking"][mood] : "";
   if ($("state").textContent !== word) $("state").textContent = word;
   if (talk) $("talk").style.setProperty("--level", sirs);
   if (!him) { const s = $("orb").style; s.left = spot.x - spot.r + "px"; s.top = spot.y - spot.r + "px"; s.width = s.height = 2 * spot.r + "px"; return; }
   let sum = 0; if (says) ears.getFloatTimeDomainData(moment); else moment.fill(0); for (const v of moment) sum += v * v;
   const to = Math.min(1, Math.sqrt(sum / moment.length) * 6), now = new Date(); loud += (to - loud) * (1 - Math.pow(to > loud ? .5 : .88, dt * 60));
   him.hear(moment, audio ? audio.sampleRate : 48000, loud, says); him.mind(layers, talk ? sirs : 0);
-  him.state(says || mood < 3 ? mood : 0, false, false, $("linkBadge").classList.contains("bad"));
+  him.state(says || mood < 3 ? mood : 0, false, false, lost);
   him.draw(dt, $("him").width / $("him").clientWidth, spot.x, spot.y, spot.r, false, now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds() + now.getMilliseconds() / 1000);
 }
 function fit() {
@@ -926,7 +977,8 @@ function fit() {
   place();
 }
 (window.visualViewport || window).addEventListener("resize", fit); if (document.fonts) document.fonts.ready.then(place);
-$("ear").addEventListener("change", place); $("speak").addEventListener("change", () => { if (!$("speak").checked) hush(); place(); });
+try { $("speak").checked = localStorage.getItem("jai_aloud") !== "no"; } catch (e) {}
+$("speak").addEventListener("change", () => { if (!$("speak").checked) hush(); try { localStorage.setItem("jai_aloud", $("speak").checked ? "yes" : "no"); } catch (e) {} });
 fit(); show("talk");
 JaiCore($("him"), "/satellite/static/core.wasm?v=__JAI_VERSION__", (core) => {
   him = core; document.body.classList.toggle("flat", !core); if (!him) return;
@@ -958,7 +1010,7 @@ $("dropFile").onchange = async () => {
 let scanStream = null, scanTimer = null;
 function stopScan() {
   if (scanTimer) clearInterval(scanTimer); scanTimer = null;
-  if (scanStream) scanStream.getTracks().forEach(t => t.stop()); scanStream = null;
+  if (scanStream) scanStream.getTracks().forEach(t => t.stop()); scanStream = $("scanVideo").srcObject = null;
   $("scanBox").style.display = "none";
 }
 async function startScan() {

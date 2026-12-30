@@ -115,6 +115,7 @@ pub const TOOLS: &[&str] = &[
     crate::call_mode::TOOL,
     crate::telephone::TOOL,
     crate::tv::TOOL,
+    crate::party_guests::TOOL,
 ];
 
 /// "What's my next lesson?", "wann ist meine nächste Stunde?": WebUntis, without the model.
@@ -337,6 +338,7 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::docs::TOOL => crate::docs::run(args),
         crate::telephone::TOOL => crate::telephone::run(ctx, args).await,
         crate::tv::TOOL => crate::tv::run(ctx, args).await,
+        crate::party_guests::TOOL => crate::party_guests::run(ctx, args).await,
         crate::kit_quick::TOOL => crate::kit_quick::run(args).await,
         crate::loans::TOOL => crate::loans::run(args),
         crate::how_i_work::TOOL => crate::how_i_work::run(ctx, args),
@@ -393,6 +395,7 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == crate::larger_mind::TOOL && matches!(args["use"].as_str(), Some("status" | "better")))
             || (name == crate::telephone::TOOL && crate::telephone::only_looks(args))
             || (name == crate::tv::TOOL && crate::tv::only_looks(args))
+            || (name == crate::party_guests::TOOL && matches!(action, "whose" | "list" | "pictures" | "quiz_score"))
             || (name == crate::voice_memos::TOOL && matches!(action, "count" | "words"))
             || (name == crate::screen_recorder::TOOL && (matches!(action, "folder" | "pause") || action == "trash" && args["confirmed"] != true))
             || (name == crate::music_memory::TOOL && (matches!(action, "last" | "count" | "first_heard" | "last_heard" | "top" | "heard" | "time" | "never_list" | "have") || action == "forget" && args["confirmed"] != true))

@@ -1,4 +1,4 @@
-//! The mobile web satellite: `https://<pc-ip>:8443/satellite?k=<token>` on Sir's phone or iPad
+//! The mobile web satellite: `https://<pc-ip>:8443/satellite` on Sir's phone or iPad
 //! (open it from the QR code in Quick Connections). A small Stark HUD page that streams the
 //! phone's live GPS (`navigator.geolocation.watchPosition`, high accuracy) to JAI, lets Sir
 //! type or speak to him, reads his answers aloud on the phone and shows what JAI "teleports"
@@ -7,7 +7,10 @@
 //! The server is a minimal HTTP/1.1 listener on tokio. Browsers only grant geolocation to secure
 //! pages, so it speaks HTTPS with a self-signed ECDSA P-256 certificate generated here with `ring`
 //! (kept in `satellite_cert.der` / `satellite_key.p8`, renewed when the PC's address changes).
-//! Every request must carry the pairing token (`?k=` or `X-JAI-Key`).
+//! Sir logs in there with his own account, once per phone (Sir, 2026-12-30: "only with my account you should be able to
+//! controll my PC", "you only need to log in the first time"): the browser keeps the key in a cookie that no script reads
+//! (`COOKIE`, `accounts::log_in_page`), and no link opens anything by itself. The iPhone app alone carries the pairing key
+//! (`X-JAI-Key`) from its own code in the pairing window.
 //!
 //! Endpoints: `GET /satellite`, `POST /api/location`, `POST /api/chat`, `GET /api/state`,
 //! `POST /api/whatsapp/incoming` (bridge webhooks), `GET /satellite/cert.der`.
@@ -37,6 +40,8 @@ const KEY_FILE: &str = "satellite_key.p8";
 const SAN_FILE: &str = "satellite_cert.json";
 const MAX_HEADER: usize = 16 * 1024;
 const MAX_BODY: usize = 256 * 1024;
+/// A guest's picture: his phone has made it smaller already.
+const MAX_PARTY: usize = 8 * 1024 * 1024;
 /// Air-Drop files and scanned pages (base64 of a phone photo or a document).
 const MAX_UPLOAD: usize = 48 * 1024 * 1024;
 
@@ -62,12 +67,10 @@ pub fn lan_ip() -> IpAddr {
     ip
 }
 
-/// What the QR code encodes.
+/// What the QR code encodes: where the page is, and nothing that would let anybody in.
 pub fn pairing_url(config: &ConfigStore) -> String {
     let s = config.read(|c| c.satellite.clone());
-    // (`fp`: the J.A.I. app scans this code too and trusts exactly this certificate; the page ignores it.)
-    let fp = cert_fp(s.https).map(|f| format!("&fp={f}")).unwrap_or_default();
-    format!("{}://{}:{}/satellite?token={}{fp}", if s.https { "https" } else { "http" }, lan_ip(), s.port, urlencoding::encode(&s.token))
+    format!("{}://{}:{}/satellite", if s.https { "https" } else { "http" }, lan_ip(), s.port)
 }
 
 /// The SHA-256 (hex) of this PC's own certificate, when it serves HTTPS.
@@ -277,9 +280,14 @@ fn acceptor() -> Result<tokio_rustls::TlsAcceptor, String> {
 // --------------------------------------------------------------- his page on the TV ----
 
 /// One request of the TV's page (`tv`), in the clear: a TV's browser warns of a certificate like this PC's. The key of
-/// this one evening opens it, and all it can do is listen: no order comes in this way.
+/// this one evening opens it, and all it can do is listen: no order comes in this way. The TV's own player (`tv_player`)
+/// has a key of its own.
 async fn handle_tv(mut stream: tokio::net::TcpStream, app: Jai, peer: SocketAddr) {
-    let Ok(Ok(req)) = tokio::time::timeout(Duration::from_secs(10), read_request(&mut stream, crate::tv::holds)).await else { return };
+    let Ok(Ok(req)) = tokio::time::timeout(Duration::from_secs(10), read_request(&mut stream, |req| crate::tv::holds(req.key()) || crate::tv_player::holds(req.key()))).await else { return };
+    // (The TV's own player asks for the music, and gets nothing else for its key.)
+    if crate::tv_player::holds(req.key()) {
+        return crate::tv_player::serve(stream, &req.method, req.key(), req.header("Range")).await;
+    }
     if !crate::tv::holds(req.key()) {
         if let Some(door) = crate::tv::door(peer.ip()).filter(|_| req.path == "/tv" && req.method == "GET") {
             return respond(&mut stream, "200 OK", "text/html; charset=utf-8", door.as_bytes()).await;
@@ -313,6 +321,7 @@ async fn handle_tv(mut stream: tokio::net::TcpStream, app: Jai, peer: SocketAddr
         }
         ("GET", "/tv/events") => tv_events(stream, app).await,
         ("GET", "/tv/film") => crate::tv_show::film(stream, req.param("n").unwrap_or(""), req.param("from").and_then(|from| from.parse().ok()).unwrap_or(0.0)).await,
+        ("GET", "/tv/quick") => crate::tv_show::quick(stream, req.param("n").unwrap_or("")).await,
         ("GET", "/tv/picture") => match crate::tv_show::picture(req.param("n").and_then(|n| n.parse().ok()).unwrap_or(0)).await {
             Some(jpeg) => respond(&mut stream, "200 OK", "image/jpeg", &jpeg).await,
             None => respond_json(&mut stream, "404 Not Found", &json!({ "error": "no such picture" })).await,
@@ -320,6 +329,10 @@ async fn handle_tv(mut stream: tokio::net::TcpStream, app: Jai, peer: SocketAddr
         ("GET", "/tv/cover") => match crate::tv_show::cover().await {
             Some(picture) => respond(&mut stream, "200 OK", "image/jpeg", &picture).await,
             None => respond_json(&mut stream, "404 Not Found", &json!({ "error": "no cover" })).await,
+        },
+        ("GET", "/tv/guest") => match req.param("n").and_then(|n| n.parse().ok()).and_then(crate::party_guests::picture_file) {
+            Some(jpeg) => respond(&mut stream, "200 OK", "image/jpeg", &jpeg).await,
+            None => respond_json(&mut stream, "404 Not Found", &json!({ "error": "no such picture" })).await,
         },
         ("GET", "/tv/core.wasm") => respond(&mut stream, "200 OK", "application/wasm", CORE).await,
         ("GET", "/tv/figures") => respond(&mut stream, "200 OK", "font/ttf", include_bytes!("../assets/fonts/Oxanium-Light.ttf")).await,
@@ -329,11 +342,42 @@ async fn handle_tv(mut stream: tokio::net::TcpStream, app: Jai, peer: SocketAddr
     }
 }
 
+/// What a guest's phone asks (`party_guests`): the page, what plays, and the three things a guest may do.
+async fn handle_party<S: AsyncWrite + Unpin>(stream: &mut S, app: &Jai, req: &Request, peer: SocketAddr) {
+    use crate::party_guests as party;
+    let open = party::holds(req.key());
+    let (body, from) = (req.json(), req.from(peer));
+    let of = |name: &str| body[name].as_str().unwrap_or("").to_string();
+    let answer = match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/party/labels") => return respond(stream, "200 OK", "font/ttf", include_bytes!("../assets/fonts/Michroma-Regular.ttf")).await,
+        ("GET", "/party/body") => return respond(stream, "200 OK", "font/ttf", include_bytes!("../assets/fonts/Barlow-Medium.ttf")).await,
+        ("GET", "/party") => {
+            let page = page_of("party.html", include_str!("../assets/party.html")).replace("\"__JAI_OPEN__\"", if open { "true" } else { "false" });
+            let page = page.replace("\"__JAI_THEME__\"", &script_value(&theme_colours(&crate::holo_theme::current())));
+            return respond(stream, "200 OK", "text/html; charset=utf-8", page.as_bytes()).await;
+        }
+        _ if !open => Err("closed"),
+        ("GET", "/party/now") => Ok(party::now().await),
+        ("POST", "/party/song") => party::wish(app.tools(), &from, &of("name"), &of("text")).await.map(|song| json!({ "song": song })),
+        ("POST", "/party/quiz") => crate::party_quiz::phone(&of("id"), &party::named(&of("name")), &body),
+        ("POST", "/party/line") => party::line(&from, &of("name"), &of("text")).map(|()| json!({})),
+        ("POST", "/party/picture") => {
+            let (name, file) = (req.param("name").unwrap_or("").to_string(), req.body.clone());
+            tokio::task::spawn_blocking(move || party::picture(&from, &name, &file)).await.unwrap_or(Err("picture")).map(|()| json!({}))
+        }
+        _ => Err("unknown"),
+    };
+    match answer {
+        Ok(answer) => respond_json(stream, "200 OK", &answer).await,
+        Err(why) => respond_json(stream, if why == "closed" { "403 Forbidden" } else { "400 Bad Request" }, &json!({ "error": why })).await,
+    }
+}
+
 /// What the TV's page hears of him as it happens: his colours, how he is, and each piece of his voice.
 async fn tv_events(mut stream: tokio::net::TcpStream, app: Jai) {
     use tokio::sync::broadcast::error::RecvError;
     let Some(mut news) = crate::tv::join() else { return };
-    let mut line = format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\ndata: {}\n\n", crate::tv_show::now());
+    let mut line = format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\ndata: {}\n\ndata: {}\n\n", crate::tv_show::now(), crate::party_guests::code());
     let (mut told, mut quiet) = (serde_json::Map::new(), 0);
     loop {
         if !crate::tv::page_lives() || !line.is_empty() && (stream.write_all(line.as_bytes()).await.is_err() || stream.flush().await.is_err()) {
@@ -348,6 +392,7 @@ async fn tv_events(mut stream: tokio::net::TcpStream, app: Jai) {
             _ = tokio::time::sleep(Duration::from_millis(if told.is_empty() { 0 } else { 200 })) => {
                 quiet += 1;
                 let mut news = core_now(&app);
+                news.insert("quick".to_string(), json!(crate::tv_show::steered()));
                 news.retain(|part, now| told.get(part) != Some(&*now));
                 if !news.is_empty() {
                     told.extend(news.clone());
@@ -405,9 +450,18 @@ impl Request {
         serde_json::from_slice(&self.body).unwrap_or(Value::Null)
     }
 
-    /// The key it carries: Sir's pairing key or an account's.
+    /// The key it carries: an account's, or that of the iPhone app.
     fn key(&self) -> &str {
-        self.header("X-JAI-Key").or_else(|| self.param("token")).or_else(|| self.param("k")).unwrap_or("")
+        self.header("X-JAI-Key").or_else(|| self.param("token")).or_else(|| self.param("k")).unwrap_or_else(|| self.cookie())
+    }
+
+    /// The key a browser keeps since somebody logged in on it (`logged_in`), where this page itself asks and no other site's.
+    fn cookie(&self) -> &str {
+        if self.header("Sec-Fetch-Site").is_some_and(|from| !matches!(from, "same-origin" | "none")) {
+            return "";
+        }
+        let kept = self.headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case("cookie")).flat_map(|(_, all)| all.split(';'));
+        kept.filter_map(|one| one.trim().split_once('=')).find(|(name, _)| *name == COOKIE).map_or("", |(_, key)| key)
     }
 
     /// Where it really came from: behind the tunnel (the loopback origin) the address the tunnel
@@ -416,22 +470,50 @@ impl Request {
         if !peer.ip().is_loopback() {
             return peer.ip().to_string();
         }
-        self.header("CF-Connecting-IP").or_else(|| self.header("X-Forwarded-For").and_then(|v| v.split(',').next())).map(str::trim).filter(|v| !v.is_empty()).unwrap_or("tunnel").to_string()
+        // (Only Cloudflare writes its header itself; through any other tunnel whoever asks could make one up.)
+        let cloudflare = matches!(crate::worldwide_tunnel::snapshot().provider.as_str(), "cloudflare" | "");
+        let named = self.header("CF-Connecting-IP").filter(|_| cloudflare);
+        named.or_else(|| self.header("X-Forwarded-For").and_then(|v| v.split(',').next())).map(str::trim).filter(|v| !v.is_empty()).unwrap_or("tunnel").to_string()
     }
+
+    /// Whether it came through the tunnel, and not from a device of his own tailnet. (Tailscale alone writes that address
+    /// itself: through any other tunnel whoever asks could name one.)
+    fn outside(&self, peer: SocketAddr) -> bool {
+        let tailscale = || crate::worldwide_tunnel::snapshot().provider == "tailscale";
+        peer.ip().is_loopback() && !(self.from(peer).parse().is_ok_and(crate::worldwide_tunnel::tailnet_ip) && tailscale())
+    }
+}
+
+/// Where a browser keeps the key of whoever logged in on it.
+const COOKIE: &str = "__Host-jai";
+
+/// The line that has a browser keep that key for over a year (none: it forgets it): read by no script, sent over HTTPS
+/// alone and along with no other site's page.
+fn logged_in(key: &str) -> String {
+    format!("Set-Cookie: {COOKIE}={key}; Path=/; Max-Age={}; Secure; HttpOnly; SameSite=Strict\r\n", if key.is_empty() { 0 } else { 34_560_000 })
+}
+
+/// Who asks: Sir (a phone he logged in on, or his iPhone app by its pairing key), an account (its key), or no one yet
+/// (the page logs in).
+fn caller(req: &Request, token: &str, db: &str) -> Option<Caller> {
+    if crate::accounts::sirs(db, req.cookie()).is_some() || same_token(req.header("X-JAI-Key").unwrap_or(""), token) {
+        return Some(Caller::Sir);
+    }
+    crate::accounts::session(db, req.key()).map(Caller::Guest)
 }
 
 /// What anyone may ask without a key: the page (it logs in), its files and themes, logging in
 /// and asking for an account (small bodies only). The TV's page too: `handle_tv` says who gets it.
 fn public(method: &str, path: &str, length: usize) -> bool {
     match method {
-        "GET" => length == 0 && (path == "/" || path.starts_with(STATIC) || matches!(path, "/satellite" | "/satellite/" | "/satellite/manifest.webmanifest" | "/api/themes" | "/install" | "/tv" | "/tv/ear")),
+        "GET" => length == 0 && (path == "/" || path.starts_with(STATIC) || matches!(path, "/satellite" | "/satellite/" | "/satellite/manifest.webmanifest" | "/api/themes" | "/install" | "/tv" | "/tv/ear" | "/party" | "/party/labels" | "/party/body")),
         "POST" => length <= 4096 && matches!(path, "/api/login" | "/api/signup" | "/api/signup/finish" | "/api/admin/login" | "/tv/come" | "/tv/ear"),
         _ => false,
     }
 }
 
-/// `known`: whether a key is Sir's or an account's.
-async fn read_request<S: AsyncRead + Unpin>(stream: &mut S, known: impl Fn(&str) -> bool) -> Result<Request, String> {
+/// `known`: whether it comes from Sir or an account.
+async fn read_request<S: AsyncRead + Unpin>(stream: &mut S, known: impl Fn(&Request) -> bool) -> Result<Request, String> {
     let mut buf = Vec::with_capacity(2048);
     let mut chunk = [0u8; 4096];
     let header_end = loop {
@@ -467,7 +549,7 @@ async fn read_request<S: AsyncRead + Unpin>(stream: &mut S, known: impl Fn(&str)
         None => 0,
     };
     let upload = target.starts_with("/api/airdrop") || target.starts_with("/api/scan") || target.starts_with("/api/voice");
-    if length > if upload { MAX_UPLOAD } else { MAX_BODY } {
+    if length > if target.starts_with("/party/picture") { MAX_PARTY } else if upload { MAX_UPLOAD } else { MAX_BODY } {
         return Err("body too large".into());
     }
     let (path, query) = match target.split_once('?') {
@@ -480,7 +562,7 @@ async fn read_request<S: AsyncRead + Unpin>(stream: &mut S, known: impl Fn(&str)
         .map(|(k, v)| (k.to_string(), urlencoding::decode(&v.replace('+', " ")).map(|s| s.to_string()).unwrap_or_default()))
         .collect();
     let mut request = Request { method, path, query, headers, body: Vec::new() };
-    if !public(&request.method, &request.path, length) && !known(request.key()) {
+    if !public(&request.method, &request.path, length) && !known(&request) {
         return Err("pairing key required".into());
     }
     // Authenticate before allocating or receiving a potentially large photo/file upload.
@@ -495,10 +577,15 @@ async fn read_request<S: AsyncRead + Unpin>(stream: &mut S, known: impl Fn(&str)
 }
 
 async fn respond<S: AsyncWrite + Unpin>(stream: &mut S, status: &str, content_type: &str, body: &[u8]) {
+    respond_with(stream, status, content_type, body, "").await;
+}
+
+/// … with `more` lines in its head.
+async fn respond_with<S: AsyncWrite + Unpin>(stream: &mut S, status: &str, content_type: &str, body: &[u8], more: &str) {
     // (His core and his letters are the same every time, and a megabyte: a phone keeps them.)
     let kept = if matches!(content_type, "application/wasm" | "font/ttf") { "private, max-age=604800" } else { "no-store" };
     let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: {kept}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: {kept}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'\r\nReferrer-Policy: no-referrer\r\n{more}Connection: close\r\n\r\n",
         body.len()
     );
     let _ = stream.write_all(head.as_bytes()).await;
@@ -659,28 +746,29 @@ fn device(req: &Request, key: &str) -> crate::accounts::Device {
 }
 
 /// The page, its themes, logging in and asking for an account: for anyone. Whether the request
-/// was one of them.
-async fn open_to_anyone<S: AsyncWrite + Unpin>(stream: &mut S, req: &Request, who: Option<&Caller>, token: &str, db: &str, peer: SocketAddr) -> bool {
+/// was one of them. `safe`: it came encrypted.
+async fn open_to_anyone<S: AsyncWrite + Unpin>(stream: &mut S, req: &Request, db: &str, peer: SocketAddr, safe: bool) -> bool {
     let from = req.from(peer);
     let body = req.json();
     let field = |k: &str| body[k].as_str().unwrap_or("").to_string();
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/satellite") | ("GET", "/satellite/") => {
-            // (Sir's pairing link carries his key and the page keeps it; anyone else's logs in.)
-            let key = if who == Some(&Caller::Sir) { token } else { "" };
-            let page = with_core(&page_of("satellite.html", PAGE)).replace("__JAI_VERSION__", env!("CARGO_PKG_VERSION")).replace("\"__JAI_KEY__\"", &script_value(&json!(key))).replace("\"__JAI_THEME__\"", &script_value(&theme_colours(&crate::holo_theme::current())));
-            respond(stream, "200 OK", "text/html; charset=utf-8", page.as_bytes()).await;
+            let page = with_core(&page_of("satellite.html", PAGE)).replace("__JAI_VERSION__", env!("CARGO_PKG_VERSION")).replace("\"__JAI_THEME__\"", &script_value(&theme_colours(&crate::holo_theme::current())));
+            // (Whoever is logged in stays so for another year.)
+            let key = req.cookie();
+            let stays = crate::accounts::sirs(db, key).is_some() || crate::accounts::session(db, key).is_some();
+            respond_with(stream, "200 OK", "text/html; charset=utf-8", page.as_bytes(), &if stays { logged_in(key) } else { String::new() }).await;
             info!("[SATELLITE] {from} opened the satellite");
         }
-        // "Add to Home screen": the page as an app (its own icon, no browser bar; Sir's opened paired).
+        // "Add to Home screen": the page as an app (its own icon, no browser bar).
         ("GET", "/satellite/manifest.webmanifest") => {
-            let start = if who == Some(&Caller::Sir) { format!("/satellite?k={}", urlencoding::encode(token)) } else { "/satellite".into() };
+
             let void = theme_colours(&crate::holo_theme::current())["void"].clone();
             let manifest = json!({
                 "name": "J.A.I.",
                 "short_name": "J.A.I.",
                 "description": "J.A.I. on the phone",
-                "start_url": start,
+                "start_url": "/satellite",
                 "scope": "/satellite",
                 "display": "standalone",
                 "orientation": "portrait",
@@ -702,7 +790,34 @@ async fn open_to_anyone<S: AsyncWrite + Unpin>(stream: &mut S, req: &Request, wh
             let _ = stream.write_all(head.as_bytes()).await;
             let _ = stream.flush().await;
         }
-        ("POST", "/api/login") => match crate::vault::Vault::open(db).and_then(|vault| crate::accounts::login(db, &vault, &field("name"), &field("password"), &from)) {
+        // On the phone page: Sir with his own account, or another with theirs. The page never sees the key.
+        ("POST", "/api/login") if body["page"] == true => {
+            let label = device(req, "").label;
+            let (name, password) = (field("name"), field("password"));
+            let done = if !safe {
+                Err("Your password would go unencrypted. Switch HTTPS on under Quick Connections first.".into())
+            } else {
+                crate::vault::Vault::open(db).and_then(|vault| crate::accounts::log_in_page(db, &vault, &name, &password, &from, req.outside(peer), &label))
+            };
+            match done {
+                Ok((key, account)) => {
+                    if account.admin {
+                        // (He sees it at once should it be somebody else.)
+                        warn!("[ACCOUNTS] A phone logged in to Sir's account: {label}, from {from}");
+                        crate::hud_notify::record(&format!("New login to your account: {label}."), false);
+                    } else {
+                        info!("[ACCOUNTS] {} logged in from {from}", account.name);
+                        crate::accounts::seen(db, &account.name, device(req, &key));
+                    }
+                    respond_with(stream, "200 OK", "application/json; charset=utf-8", json!({ "name": account.name }).to_string().as_bytes(), &logged_in(&key)).await;
+                }
+                Err(e) => {
+                    warn!("[ACCOUNTS] A login from {from} failed: {e}");
+                    respond_json(stream, "403 Forbidden", &json!({ "error": e })).await;
+                }
+            }
+        }
+        ("POST", "/api/login") => match crate::vault::Vault::open(db).and_then(|vault| crate::accounts::login(db, &vault, &field("name"), &field("password"), &from, req.outside(peer))) {
             Ok(key) => {
                 let name = crate::accounts::session(db, &key).unwrap_or_default();
                 crate::accounts::seen(db, &name, device(req, &key));
@@ -715,7 +830,7 @@ async fn open_to_anyone<S: AsyncWrite + Unpin>(stream: &mut S, req: &Request, wh
             }
         },
         // Sir signs in on another PC of his (`admin`): a key that holds while that PC calls.
-        ("POST", "/api/admin/login") => match crate::vault::Vault::open(db).and_then(|vault| crate::admin::grant_key(db, &vault, &field("name"), &field("password"), &from)) {
+        ("POST", "/api/admin/login") => match crate::vault::Vault::open(db).and_then(|vault| crate::admin::grant_key(db, &vault, &field("name"), &field("password"), &from, req.outside(peer))) {
             Ok(key) => respond_json(stream, "200 OK", &json!({ "key": key })).await,
             Err(e) => {
                 warn!("[ADMIN] An admin sign-in from {from} failed: {e}");
@@ -738,7 +853,8 @@ async fn open_to_anyone<S: AsyncWrite + Unpin>(stream: &mut S, req: &Request, wh
                     let name = crate::accounts::session(db, &key).unwrap_or_default();
                     crate::accounts::seen(db, &name, device(req, &key));
                     info!("[ACCOUNTS] {name}'s account is made ({from})");
-                    respond_json(stream, "200 OK", &json!({ "key": key, "name": name })).await;
+                    let answer = if body["page"] == true { json!({ "name": name }) } else { json!({ "key": key, "name": name }) };
+                    respond_with(stream, "200 OK", "application/json; charset=utf-8", answer.to_string().as_bytes(), &logged_in(&key)).await;
                 }
                 Err(e) => respond_json(stream, "403 Forbidden", &json!({ "error": e })).await,
             }
@@ -795,7 +911,7 @@ async fn for_account<S: AsyncWrite + Unpin>(stream: &mut S, app: &Jai, req: &Req
         }
         ("POST", "/api/logout") => {
             crate::accounts::logout(db, req.key());
-            respond_json(stream, "200 OK", &json!({ "ok": true })).await;
+            respond_with(stream, "200 OK", "application/json; charset=utf-8", b"{\"ok\":true}", &logged_in("")).await;
         }
         // A JAI on the account's PC (`fleet`): how it is, Sir's orders for it, the voices.
         ("POST", "/api/pc") => {
@@ -813,9 +929,9 @@ async fn for_account<S: AsyncWrite + Unpin>(stream: &mut S, app: &Jai, req: &Req
     }
 }
 
-async fn handle<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, app: Jai, peer: SocketAddr) {
-    let (token, db) = app.config().read(|c| (c.satellite.token.clone(), c.memory_db_path.clone()));
-    let known = |key: &str| same_token(key, &token) || crate::accounts::session(&db, key).is_some() || crate::admin::holds(key);
+async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer: SocketAddr) {
+    let (token, db, https) = app.config().read(|c| (c.satellite.token.clone(), c.memory_db_path.clone(), c.satellite.https));
+    let known = |req: &Request| caller(req, &token, &db).is_some() || crate::admin::holds(req.key()) || crate::party_guests::holds(req.key());
     // Long enough for a phone photo over Wi-Fi.
     let req = match tokio::time::timeout(Duration::from_secs(90), read_request(&mut stream, known)).await {
         Ok(Ok(r)) => r,
@@ -826,6 +942,10 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, app: Jai, peer
         }
         Err(_) => return,
     };
+    // (A guest's key opens this and nothing else: further down it is nobody's.)
+    if req.path == "/party" || req.path.starts_with("/party/") {
+        return handle_party(&mut stream, &app, &req, peer).await;
+    }
     if req.path == "/tv/ear" && crate::tv::is_his(peer.ip()) {
         if req.method == "GET" {
             return respond(&mut stream, "200 OK", "text/html; charset=utf-8", page_of("tv_ear.html", include_str!("../assets/tv_ear.html")).as_bytes()).await;
@@ -852,12 +972,10 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, app: Jai, peer
         }
         return;
     }
-    // Who asks: Sir (his pairing key), an account (its key), or no one yet (the page logs in).
-    let who = if same_token(req.key(), &token) { Some(Caller::Sir) } else { crate::accounts::session(&db, req.key()).map(Caller::Guest) };
-    if open_to_anyone(&mut stream, &req, who.as_ref(), &token, &db, peer).await {
+    if open_to_anyone(&mut stream, &req, &db, peer, https || peer.ip().is_loopback()).await {
         return;
     }
-    match who {
+    match caller(&req, &token, &db) {
         None => {
             warn!("[SATELLITE] Rejected {} {} from {peer} (bad or missing key)", req.method, req.path);
             respond_json(&mut stream, "403 Forbidden", &json!({ "error": "pairing key required" })).await;
@@ -871,6 +989,54 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, app: Jai, peer
     }
     let tools = app.tools().clone();
     match (req.method.as_str(), req.path.as_str()) {
+        // The phones he is logged in on, and out with one of them, or with all but the one he holds.
+        ("GET" | "POST", "/api/phones") => {
+            let here = crate::accounts::sirs(&db, req.cookie()).unwrap_or_default();
+            if req.method == "POST" {
+                let gone = req.json()["id"].as_str().unwrap_or("").to_string();
+                match crate::accounts::phones_out(&db, |phone| if gone == "others" { phone.id != here } else { phone.id == gone }) {
+                    Ok(n) => info!("[ACCOUNTS] {n} of Sir's phones logged out, from {peer}"),
+                    Err(e) => return respond_json(&mut stream, "500 Internal Server Error", &json!({ "error": e })).await,
+                }
+            }
+            let phones: Vec<Value> = crate::accounts::phones(&db).iter().map(|p| json!({ "id": p.id, "label": p.label, "seen": p.seen, "here": p.id == here })).collect();
+            let short = crate::vault::Vault::open(&db).is_ok_and(|vault| crate::accounts::short_password(&db, &vault));
+            respond_json(&mut stream, "200 OK", &json!({ "phones": phones, "short": short })).await;
+        }
+        ("POST", "/api/password") => {
+            let (said, here) = (req.json(), crate::accounts::sirs(&db, req.cookie()).unwrap_or_default());
+            let word = |name: &str| said[name].as_str().unwrap_or("").to_string();
+            let changed = crate::vault::Vault::open(&db).and_then(|vault| crate::accounts::change_password(&db, &vault, &word("old"), &word("new"), &req.from(peer), req.outside(peer), &here));
+            match changed {
+                Ok(()) => {
+                    info!("[ACCOUNTS] Sir changed his password, from {peer}");
+                    respond_json(&mut stream, "200 OK", &json!({ "ok": true })).await;
+                }
+                Err(e) => respond_json(&mut stream, "400 Bad Request", &json!({ "error": e })).await,
+            }
+        }
+        ("POST", "/api/logout") => {
+            let here = crate::accounts::sirs(&db, req.cookie());
+            let _ = crate::accounts::phones_out(&db, |phone| Some(&phone.id) == here.as_ref());
+            respond_with(&mut stream, "200 OK", "application/json; charset=utf-8", b"{\"ok\":true}", &logged_in("")).await;
+        }
+        // Its touch screen: a line that stays open while that shows (`touch`).
+        ("GET", "/api/touch") => {
+            // (From the page itself: another site's page could ask for such a line as well.)
+            let own = req.header("Origin").and_then(|from| from.split_once("://")).is_some_and(|(_, host)| Some(host) == req.header("Host"));
+            let Some(key) = req.header("Sec-WebSocket-Key").filter(|_| own) else {
+                return respond_json(&mut stream, "403 Forbidden", &json!({ "error": "That line is for the page itself." })).await;
+            };
+            match crate::ws_client::answered(stream, key).await {
+                Ok((from, to)) => {
+                    // (A phone that is logged out steers no more, whatever its line is doing.)
+                    let (app, db, kept, paired) = (app.clone(), db.clone(), req.cookie().to_string(), req.header("X-JAI-Key").unwrap_or("").to_string());
+                    let still = move || crate::accounts::sirs(&db, &kept).is_some() || same_token(&paired, &app.config().read(|c| c.satellite.token.clone()));
+                    crate::touch::serve(from, to, still).await;
+                }
+                Err(e) => debug!("[TOUCH] {e}"),
+            }
+        }
         // Hold to talk: the phone's microphone (16 kHz, 16 bit), heard by his own recogniser.
         ("POST", "/api/voice") => {
             let pcm: Vec<f32> = req.body.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
@@ -990,6 +1156,8 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, app: Jai, peer
                 "200 OK",
                 &json!({
                     "role": "sir",
+                    "name": crate::accounts::admin(&db).map(|a| a.name),
+                    "touch": crate::touch::views(),
                     "state": hud.state,
                     "detail": hud.detail,
                     "gps": fix.as_ref().map(|f| json!({ "lat": f.lat, "lon": f.lon, "accuracy": f.accuracy_m, "speed_kmh": f.speed_kmh, "address": f.address })),
@@ -1193,7 +1361,7 @@ pub fn start(app: Jai, shutdown: tokio_util::sync::CancellationToken) {
         } else {
             None
         };
-        info!("[SATELLITE] Mobile satellite at {}", pairing_url(app.config()).replace(&settings.token, "<key>"));
+        info!("[SATELLITE] Mobile satellite at {}", pairing_url(app.config()));
         let slots = Arc::new(tokio::sync::Semaphore::new(16));
         loop {
             let connection = tokio::select! { _ = shutdown.cancelled() => break, result = listener.accept() => result };
@@ -1210,10 +1378,14 @@ pub fn start(app: Jai, shutdown: tokio_util::sync::CancellationToken) {
             tokio::spawn(async move {
                 let _permit = permit;
                 // (The TV's page comes in the clear, through the same door: one hole in a firewall serves both.)
-                let mut head = [0u8; 8];
+                let mut head = [0u8; 12];
                 let n = tokio::time::timeout(Duration::from_secs(10), socket.peek(&mut head)).await.map_or(0, |read| read.unwrap_or(0));
-                if head[..n].starts_with(b"GET /tv") || head[..n].starts_with(b"POST /tv") {
+                if [&b"GET /tv"[..], b"POST /tv", b"HEAD /tv"].iter().any(|start| head[..n].starts_with(start)) {
                     return handle_tv(socket, app, peer).await;
+                }
+                // (So does a guest's: his phone would warn of this PC's own certificate.)
+                if head[..n].starts_with(b"GET /party") || head[..n].starts_with(b"POST /party") {
+                    return handle(socket, app, peer).await;
                 }
                 match tls {
                     Some(acceptor) => match tokio::time::timeout(Duration::from_secs(10), acceptor.accept(socket)).await {
@@ -1316,10 +1488,10 @@ pub async fn run_tool(tools: &crate::tools::ToolContext) -> Result<String, Strin
     }
     tools.stark.pulse(&["brain", "hivemind", "gps"], false);
     let started = std::time::Instant::now();
-    let mut worldwide = crate::worldwide_tunnel::pairing_url(&tools.config);
+    let mut worldwide = crate::worldwide_tunnel::page_url();
     while worldwide.is_none() && started.elapsed() < TUNNEL_WAIT {
         tokio::time::sleep(Duration::from_millis(250)).await;
-        worldwide = crate::worldwide_tunnel::pairing_url(&tools.config);
+        worldwide = crate::worldwide_tunnel::page_url();
     }
     let tunnel = crate::worldwide_tunnel::snapshot();
     let ip = lan_ip();
@@ -1327,7 +1499,7 @@ pub async fn run_tool(tools: &crate::tools::ToolContext) -> Result<String, Strin
     let steps = "1. Scan the Worldwide HTTPS QR code on the PC screen with your phone's camera (or open the link on your phone).\n\
          2. It runs through a secure HTTPS tunnel, so it works from anywhere in the world over 4G/5G mobile data or any Wi-Fi — no same Wi-Fi needed.\n\
          3. In Safari or Chrome tap Share → \"Add to Home Screen\", open it from there and allow Microphone and Location (GPS).\n\
-         The J.A.I. iPhone app: tap SCAN CODE in it and point it at any code in the pairing window; it pairs by itself.";
+         The J.A.I. iPhone app: tap SCAN CODE in it and point it at the app's own code in the pairing window; it pairs by itself.";
     // Whether the address stays: a permanent one keeps the home-screen icon working for good.
     let stays = if tunnel.permanent {
         "This address is permanent: it is the same after every restart, so the home-screen icon keeps working."
@@ -1337,7 +1509,7 @@ pub async fn run_tool(tools: &crate::tools::ToolContext) -> Result<String, Strin
     match worldwide {
         Some(link) => Ok(format!(
             "J.A.I. on your phone, anywhere in the world:\nWorldwide HTTPS link (online and verified): {link}\n{steps}\n\
-             The pairing key is remembered on the phone. {stays}\n\
+             It asks for your account once; the phone stays logged in. {stays}\n\
              At home you can also use the local link ({ip}): {local}\n\
              This PC and JAI must stay on.\n\
              Spoken: The worldwide QR code is on your screen, Sir.{password}"
@@ -1372,7 +1544,8 @@ mod tests {
         let store = crate::config::ConfigStore::new(cfg);
         let url = iphone_pairing_url(&store);
         assert!(url.starts_with("jai://pair?u=http%3A%2F%2F") && url.ends_with("&k=t0k3n") && !url.contains("fp="), "{url}");
-        assert!(pairing_url(&store).ends_with("/satellite?token=t0k3n"), "plain HTTP: no certificate to pin");
+        let page = pairing_url(&store);
+        assert!(page.ends_with("/satellite") && !page.contains("t0k3n"), "a link to the page lets nobody in: {page}");
     }
 
     /// The phone app's PC remote: music, volume and apps through his own tools, the rest the remote PC tool's.
@@ -1409,14 +1582,13 @@ mod tests {
     /// the language model: each one is an order the parser knows.
     #[test]
     fn the_phone_pages_control_buttons_are_orders_he_knows() {
-        let row = PAGE.split("<div class=\"quick controls\">").nth(1).and_then(|rest| rest.split("</div>").next()).expect("the controls row");
         let keys = PAGE.split("id=\"s-control\"").nth(1).and_then(|rest| rest.split("</section>").next()).expect("the keys' screen");
         let orders: Vec<&str> = keys.split("data-q=\"").skip(1).filter_map(|rest| rest.split('"').next()).collect();
         assert!(orders.len() >= 16, "{orders:?}");
         for order in orders {
-            assert!(crate::intents::parse(order).is_some() || crate::tv::command(order).is_some(), "'{order}' is no order of the fast path");
+            assert!(crate::intents::parse(order).is_some() || crate::tv::command(order).is_some() || crate::party_guests::command(order).is_some(), "'{order}' is no order of the fast path");
         }
-        assert!(row.contains("data-fill=\"Note: \""));
+        assert!(PAGE.contains("data-fill=\"Note: \"") && PAGE.contains("\"/api/touch\""));
         assert!(crate::intents::parse("Note: buy milk").is_some());
     }
 
@@ -1448,16 +1620,16 @@ mod tests {
     async fn requests_parse_with_query_and_body() {
         let raw = b"POST /api/chat?k=abc%20d HTTP/1.1\r\nHost: x\r\nContent-Length: 14\r\nX-JAI-Key: k1\r\n\r\n{\"text\":\"hi!\"}x";
         let mut stream: &[u8] = raw;
-        let req = read_request(&mut stream, |key| key == "k1").await.unwrap();
+        let req = read_request(&mut stream, |req| req.key() == "k1").await.unwrap();
         assert_eq!(req.method, "POST");
         assert_eq!(req.path, "/api/chat");
         assert_eq!(req.param("k"), Some("abc d"));
         assert_eq!(req.header("x-jai-key"), Some("k1"));
         assert_eq!(req.json()["text"], "hi!");
         assert!(same_token("abc", "abc") && !same_token("abc", "abd") && !same_token("ab", "abc"));
-        let (side, modules) = qr_matrix("https://192.168.1.20:8443/satellite?k=0123456789abcdef01234567").unwrap();
+        let (side, modules) = qr_matrix("https://192.168.1.20:8443/satellite").unwrap();
         assert_eq!(modules.len(), side * side);
-        assert!(PAGE.contains("__JAI_KEY__") && PAGE.contains("watchPosition"));
+        assert!(PAGE.contains("watchPosition") && !PAGE.contains("setItem(\"jai_satellite_key\""), "no script of the page holds a key");
     }
 
     /// The core of the pages is the HUD's own drawing, built apart: `tools/web.sh` after a change to it.
@@ -1484,7 +1656,7 @@ mod tests {
     async fn unauthenticated_upload_is_rejected_before_body_read() {
         let raw = b"POST /api/airdrop HTTP/1.1\r\nHost: x\r\nContent-Length: 1000000\r\n\r\n";
         let mut stream: &[u8] = raw;
-        let error = read_request(&mut stream, |key| key == "secret").await.err().unwrap();
+        let error = read_request(&mut stream, |req| req.key() == "secret").await.err().unwrap();
         assert_eq!(error, "pairing key required");
         let mut conflicting: &[u8] = b"POST /api/chat HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nx";
         assert!(read_request(&mut conflicting, |_| true).await.is_err());
@@ -1494,7 +1666,7 @@ mod tests {
     /// only); everything else needs Sir's key or an account's.
     #[tokio::test]
     async fn without_a_key_only_the_page_and_logging_in_are_open() {
-        let nobody = |_: &str| false;
+        let nobody = |_: &Request| false;
         for raw in [&b"GET /satellite HTTP/1.1\r\n\r\n"[..], b"GET /api/themes HTTP/1.1\r\n\r\n", b"GET /tv HTTP/1.1\r\n\r\n", b"POST /api/login HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}", b"POST /api/signup HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}"] {
             let mut stream: &[u8] = raw;
             assert!(read_request(&mut stream, nobody).await.is_ok(), "{}", String::from_utf8_lossy(raw));
@@ -1514,8 +1686,54 @@ mod tests {
         let mut stream: &[u8] = b"GET /install HTTP/1.1\r\n\r\n";
         let req = read_request(&mut stream, nobody).await.unwrap();
         let mut answer = Vec::new();
-        assert!(open_to_anyone(&mut answer, &req, None, "", "", "192.168.1.7:5000".parse().unwrap()).await);
+        assert!(open_to_anyone(&mut answer, &req, "", "192.168.1.7:5000".parse().unwrap(), true).await);
         let answer = String::from_utf8(answer).unwrap();
         assert!(answer.starts_with("HTTP/1.1 302 Found\r\n") && answer.contains(&format!("\r\nLocation: {}\r\n", crate::installer::SETUP)), "{answer}");
+    }
+
+    /// Sir's phone: his account logs it in, the browser keeps the key where no script reads it, and that alone lets it in:
+    /// no key in a link, none sent along by another site's page, and none that was logged out.
+    #[tokio::test]
+    async fn his_phone_logs_in_once_and_no_link_opens_anything() {
+        let dir = std::env::temp_dir().join(format!("jai_phone_login_{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("jai_memory.db").to_string_lossy().to_string();
+        crate::accounts::make_admin(&db, &crate::vault::Vault::open(&db).unwrap(), "Mustermann", "geheim123").unwrap();
+        let ask = |head: String| async move {
+            let mut stream: &[u8] = head.as_bytes();
+            read_request(&mut stream, |_| true).await.unwrap()
+        };
+        let peer = "192.168.1.7:5000".parse().unwrap();
+        let login = |password: &str| {
+            let body = json!({ "name": "Mustermann", "password": password, "page": true }).to_string();
+            ask(format!("POST /api/login HTTP/1.1\r\nUser-Agent: Mozilla/5.0 (iPhone)\r\nContent-Length: {}\r\n\r\n{body}", body.len()))
+        };
+        let mut answer = Vec::new();
+        assert!(open_to_anyone(&mut answer, &login("falsch99").await, &db, peer, true).await);
+        assert!(answer.starts_with(b"HTTP/1.1 403") && !String::from_utf8_lossy(&answer).contains("Set-Cookie"));
+        let mut answer = Vec::new();
+        assert!(open_to_anyone(&mut answer, &login("geheim123").await, &db, peer, false).await);
+        assert!(answer.starts_with(b"HTTP/1.1 403"), "never in the clear");
+        let mut answer = Vec::new();
+        assert!(open_to_anyone(&mut answer, &login("geheim123").await, &db, peer, true).await);
+        let answer = String::from_utf8(answer).unwrap();
+        let kept = answer.split("Set-Cookie: ").nth(1).and_then(|line| line.split(';').next()).unwrap().to_string();
+        assert!(answer.contains("; Secure; HttpOnly; SameSite=Strict\r\n") && kept.starts_with("__Host-jai="), "{answer}");
+        let key = kept.trim_start_matches("__Host-jai=").to_string();
+        assert!(key.len() == 64 && !answer.split("\r\n\r\n").nth(1).unwrap().contains(&key), "the page itself is not told");
+        assert_eq!(crate::accounts::phones(&db)[0].label, "iPhone");
+        let state = |more: String| ask(format!("GET /api/state HTTP/1.1\r\n{more}\r\n"));
+        let token = "0123456789abcdef01234567";
+        assert_eq!(caller(&state(format!("Cookie: other=1; {kept}\r\n")).await, token, &db), Some(Caller::Sir));
+        assert_eq!(caller(&state(format!("X-JAI-Key: {token}\r\n")).await, token, &db), Some(Caller::Sir), "his iPhone app");
+        for stranger in [String::new(), format!("Cookie: {kept}\r\nSec-Fetch-Site: cross-site\r\n"), format!("Cookie: __Host-jai={}\r\n", "0".repeat(64)), format!("X-JAI-Key: {key}\r\n")] {
+            assert_eq!(caller(&state(stranger.clone()).await, token, &db), None, "{stranger}");
+        }
+        for link in [format!("/api/state?token={token}"), format!("/api/state?k={key}")] {
+            assert_eq!(caller(&ask(format!("GET {link} HTTP/1.1\r\n\r\n")).await, token, &db), None, "{link}");
+        }
+        crate::accounts::phones_out(&db, |_| true).unwrap();
+        assert_eq!(caller(&state(format!("Cookie: {kept}\r\n")).await, token, &db), None, "logged out");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -97,6 +97,8 @@ fn under(mut pid: u32, root: u32) -> bool {
 pub(crate) struct Ear {
     recorder: std::process::Child,
     playing: Vec<u8>,
+    /// The program that is meant.
+    of: Option<u32>,
     looks: u8,
 }
 
@@ -113,16 +115,18 @@ impl Ear {
             .spawn()
             .ok()?;
         let sound = recorder.stdout.take()?;
-        Some((Self { recorder, playing: Vec::new(), looks: 3 }, sound))
+        Some((Self { recorder, playing: Vec::new(), of: None, looks: 3 }, sound))
     }
 
     /// Takes in what has begun to play since, once a second or so. `of`: the program that is meant; where it plays
     /// nothing, all of them.
     pub fn follow(&mut self, of: impl Fn() -> Option<u32>) {
         let playing = Command::new("pactl").args(["list", "short", "sink-inputs"]).output().map(|done| done.stdout).unwrap_or_default();
-        if playing != self.playing {
+        // (Which program is meant changes without a new stream too: one is paused, another goes on.)
+        let of = of();
+        if playing != self.playing || of != self.of {
             // (A stream that has just come has no ports yet: it is looked at again.)
-            (self.playing, self.looks) = (playing, 3);
+            (self.playing, self.of, self.looks) = (playing, of, 3);
         }
         if self.looks == 0 {
             return;
@@ -130,7 +134,7 @@ impl Ear {
         self.looks -= 1;
         let Some(graph) = graph() else { return };
         let (me, ear) = (std::process::id(), self.recorder.id());
-        let wanted = programs(&graph, me, ear, of().map(|root| move |pid| under(pid, root)));
+        let wanted = programs(&graph, me, ear, of.map(|root| move |pid| under(pid, root)));
         let into: Vec<u64> = graph.iter().filter(|p| p["type"] == "PipeWire:Interface:Port").filter(|p| graph.iter().any(|n| n["id"] == p["info"]["props"]["node.id"] && is_of(&graph, n, &|pid| pid == ear))).filter_map(|p| p["id"].as_u64()).collect();
         for l in graph.iter().filter(|l| l["type"] == "PipeWire:Interface:Link") {
             if let (Some(from), Some(to)) = (l["info"]["output-port-id"].as_u64(), l["info"]["input-port-id"].as_u64()) {

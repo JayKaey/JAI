@@ -8,16 +8,31 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
 #ask{position:absolute;left:18%;right:18%;top:7%;margin:0;opacity:0;pointer-events:none;-webkit-transition:opacity .3s;transition:opacity .3s}#ask.in{opacity:1}
 #line{width:100%;box-sizing:border-box;padding:.6vw 0;border:0;border-bottom:1px solid;border-radius:0;outline:0;background:none;color:inherit;font:2.4vw "Barlow","SamsungOne",sans-serif;text-align:center}
 #note{position:absolute;left:0;right:0;bottom:4%;text-align:center;letter-spacing:.34em;font-size:1vw;opacity:.7}
-#film,#pictures,#pictures img{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain}#film{display:none}.film #film{display:block}
+#film,#pictures,#pictures img{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain}#film{display:none}.film #film{display:block}#quick{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain;display:none}.film #quick{display:block}
 #pictures img{opacity:0;-webkit-transition:opacity 1.4s;transition:opacity 1.4s,transform 10s linear}#pictures .in{opacity:1}#pictures .far{transform:scale(1.05)}
 #big{position:absolute;left:4%;right:4%;top:43%;transform:translateY(-50%);text-align:center;font-family:"Figures","Barlow",sans-serif;font-size:15vw;line-height:1.08}
 #big i{font-style:normal;display:inline-block;width:.64em}#big i.c{width:.3em}#big.alert{animation:warn 1.6s ease-in-out infinite}#big.beat{animation:beat .9s ease-out}
 .sign #big{line-height:1.2}.music #big{top:76%;font-size:3.6vw}
 #label{position:absolute;left:4%;right:4%;top:66%;text-align:center;font-family:"Labels",sans-serif;letter-spacing:.3em;font-size:1.5vw;text-transform:uppercase;opacity:.75}.music #label{top:82%;font-size:1.2vw}.clock #label{top:63%;font-size:1.05vw;letter-spacing:.16em}
 #cover{position:absolute;left:50%;top:36%;width:19vw;height:19vw;margin:-9.5vw 0 0 -9.5vw;border-radius:50%;object-fit:cover;opacity:0;transition:opacity 1s}#cover.in{opacity:1}
-.film #words,.pictures #words,.sign #words,.count #words,.clock #words,.music #words,.fireworks #words{bottom:3.5%;font-size:1.9vw;text-shadow:0 0 .5vw #000,0 0 .25vw #000,0 0 .1vw #000}
+.film #words,.pictures #words,.sign #words,.count #words,.clock #words,.music #words,.fireworks #words,#quiz.in ~ #words{bottom:3.5%;font-size:1.9vw;text-shadow:0 0 .5vw #000,0 0 .25vw #000,0 0 .1vw #000}
+#codes{position:absolute;right:2.4%;top:4%;width:11vw;display:none;transform-origin:100% 0;transition:transform .9s cubic-bezier(.3,0,.1,1)}#codes.in{display:block}#codes.big{transform:translate(-33.3vw,5vw) scale(2.6)}#codes canvas{position:static;width:11vw;height:11vw}#codes p{margin:.7vw -2vw 0;text-align:center;font-family:"Labels",sans-serif;font-size:.72vw;letter-spacing:.14em;opacity:.85}
+#guest{position:absolute;left:5%;right:20%;bottom:15%;opacity:0;transform:translateX(-3vw);transition:opacity .4s,transform .5s cubic-bezier(.2,.8,.2,1)}#guest.in{opacity:1;transform:none}
+#guest b{display:inline-block;padding:.5vw 1.2vw;font-weight:400;font-family:"Labels",sans-serif;font-size:1vw;letter-spacing:.14em;text-transform:uppercase;color:#000}#guest img{display:none}
+#guest p{display:table;margin:0;padding:1.1vw 2vw 1.2vw 1.3vw;font-size:2.7vw;line-height:1.25;background:rgba(0,0,0,.82);border-top:1px solid}
+#guest.far{left:0;right:0;bottom:0;top:0;background:#000}#guest.far img{display:block;position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain}#guest.far b{position:absolute;left:4%;bottom:6%}#guest.far p{display:none}
 @keyframes warn{50%{opacity:.45}}@keyframes beat{0%{transform:translateY(-50%) scale(1.16);opacity:.6}25%{opacity:1}100%{transform:translateY(-50%) scale(1)}}
-</style></head><body><video id="film"></video><div id="pictures"></div><img id="cover" alt=""><canvas id="sky"></canvas><canvas id="core"></canvas><canvas id="him"></canvas><div id="big"></div><div id="label"></div><div id="words"></div><div id="note"></div><form id="ask"><input id="line" type="text" autocomplete="off" maxlength="400" tabindex="-1"></form>
+#codes.side{transform:translate(-7vw,7vw) scale(2.6)}
+#quiz{position:absolute;left:0;top:0;right:0;bottom:0;display:none;background:rgba(0,0,0,.88)}#quiz.in{display:block}
+#quiz b{font-weight:400;font-family:"Labels",sans-serif;letter-spacing:.14em;text-transform:uppercase}#qTab{position:absolute;left:5vw;top:4.2vw;padding:.5vw 1.3vw;font-size:1.1vw;color:#000}
+#qText{position:absolute;left:5vw;top:8.2vw;width:70vw;margin:0;font-size:3.7vw;line-height:1.16}
+#qKeys{position:absolute;left:5vw;top:25vw;width:70vw}#qKeys div{position:relative;float:left;box-sizing:border-box;width:33.9vw;height:9vw;margin:0 1vw 1.4vw 0;padding:0 1.6vw 0 6vw;border:1px solid rgba(255,255,255,.28);display:flex;align-items:center;font-size:2.1vw;line-height:1.12;transition:opacity .35s,background-color .35s}
+#qKeys b{position:absolute;left:0;top:0;bottom:0;width:4.4vw;display:flex;align-items:center;justify-content:center;font-size:1.7vw;border-right:1px solid rgba(255,255,255,.28)}
+#quiz.told #qKeys div{opacity:.3}#quiz.told #qKeys .right{opacity:1;color:#000}#quiz.told #qKeys .right b{border-color:rgba(0,0,0,.35)}#quiz.join #qKeys,#quiz.over #qKeys{display:none}
+#qTime{position:absolute;left:5vw;top:46.6vw;width:69vw;height:.5vw;background:rgba(255,255,255,.12)}#qTime i{display:block;height:100%;transform-origin:0 0}#quiz.join #qTime,#quiz.over #qTime,#quiz.told #qTime{visibility:hidden}
+#qRank{position:absolute;right:3vw;top:19.5vw;width:19vw;margin:0;padding:0;list-style:none;font-size:1.7vw}#qRank li{display:flex;justify-content:space-between;padding:.62vw 0;border-top:1px solid rgba(255,255,255,.14)}#qRank span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}#qRank em{font-style:normal;padding-left:1vw}#qRank i{font-style:normal;font-size:.8em;padding-right:.8vw}#quiz.in ~ #note{visibility:hidden}
+#quiz.join #qRank{left:5vw;top:21vw;width:40vw;right:auto;font-size:2.6vw}#quiz.over #qRank{left:5vw;top:20vw;width:54vw;right:auto;font-size:3vw}
+</style></head><body><video id="film"></video><div id="hands"></div><div id="pictures"></div><img id="cover" alt=""><canvas id="sky"></canvas><canvas id="core"></canvas><canvas id="him"></canvas><div id="big"></div><div id="label"></div><div id="quiz"><b id="qTab"></b><p id="qText"></p><div id="qKeys"><div><b>A</b><span></span></div><div><b>B</b><span></span></div><div><b>C</b><span></span></div><div><b>D</b><span></span></div></div><div id="qTime"><i></i></div><ol id="qRank"></ol></div><div id="guest"><img id="sent" alt=""><b id="from"></b><p id="wrote"></p></div><div id="codes"><canvas id="code"></canvas><p id="calls"></p></div><div id="words"></div><div id="note"></div><form id="ask"><input id="line" type="text" autocomplete="off" maxlength="400" tabindex="-1"></form>
 <script>/*core.js*/</script>
 <script>
 // J.A.I. on the TV: his voice, his words and his core, what he puts there from the PC, and what Sir writes or dictates
@@ -132,10 +147,65 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
     if (m.hush !== undefined) hush(m.hush);
     if (m.show !== undefined) stand(m.show);
     if (m.hold !== undefined) hold(m.hold);
+    if (m.quick !== undefined) { steers = m.quick; hands(); }
+    if (m.code !== undefined) code(m.code);
+    if (m.quiz !== undefined) quiz(m.quiz);
+    if (m.guest) guest(m.guest);
     if (m.turn) picture(seen + m.turn);
     if (m.go) location.href = m.go;
     if (m.bye) { stand(null); hush(1e9); away = true; line.close(); tell(); }
   };
+
+  // ---- Sir's guests: their code, and what they send, one after another over whatever stands there -----------------
+  // (The code stands large first, to be read from the sofa, then in the corner.)
+  var guests = [], greets = false, shrinks = 0, german = /^de/i.test(navigator.language);
+  function code(c) {
+    var box = $("code"), p = box.getContext("2d"), n = c ? c.side : 0, k = 8; clearTimeout(shrinks); $("codes").className = c ? "in big" : ""; if (!c) return;
+    $("calls").textContent = german ? "W\u00dcNSCH DIR EIN LIED" : "WISH FOR A SONG"; shrinks = setTimeout(function () { $("codes").className = "in"; }, 40000);
+    box.width = box.height = (n + 6) * k; p.fillStyle = "#fff"; p.fillRect(0, 0, box.width, box.height); p.fillStyle = "#000";
+    for (var i = 0; i < n * n; i++) if (c.cells.charAt(i) === "1") p.fillRect((i % n + 3) * k, (Math.floor(i / n) + 3) * k, k, k);
+  }
+  function guest(g) {
+    // (Nothing stands before a question.)
+    if (g && guests.length < 40) guests.push(g); if (greets || asks || !guests.length) return;
+    if ($("codes").className === "in big") { clearTimeout(shrinks); $("codes").className = "in"; }
+    greets = true; g = guests.shift(); var box = $("guest"), sent = $("sent"), far = g.picture !== undefined;
+    function next() { greets = false; guest(); }
+    function shown(ms) { box.className = far ? "in far" : "in"; setTimeout(function () { box.className = far ? "far" : ""; setTimeout(next, 600); }, ms); }
+    $("from").textContent = g.song ? g.by + (german ? " w\u00fcnscht sich" : " wishes for") : g.by; $("from").style.background = tone(accent, 1); $("wrote").textContent = g.song || g.line || "";
+    if (!far) { box.className = ""; shown(8000); return; }
+    sent.onload = function () { shown(9000); }; sent.onerror = next; sent.src = at("/tv/guest?n=" + g.picture);
+  }
+
+  // ---- a quiz for them: the question, its four answers, the time that is left and who is ahead --------------------
+  var asks = false, stood = "";
+  function quiz(q) {
+    if (!q && !stood) return;
+    asks = !!q; var box = $("quiz"), codes = $("codes"), now = q ? q.run + q.stage + q.at : "";
+    box.className = q ? "in " + q.stage : "";
+    if (codes.className) { clearTimeout(shrinks); codes.className = q && q.stage === "join" ? "in side" : "in"; $("calls").textContent = q ? (german ? "SPIEL MIT" : "JOIN THE QUIZ") : (german ? "W\u00dcNSCH DIR EIN LIED" : "WISH FOR A SONG"); }
+    if (!asks) guest();
+    if (!q) { stood = ""; return; }
+    var de = q.german, best = q.players[0], keys = $("qKeys").children, bar = $("qTime").firstChild;
+    $("qTab").style.background = tone(accent, 1); bar.style.background = tone(accent, 1);
+    $("qTab").textContent = q.stage === "join" ? "Quiz" : q.stage === "over" ? (de ? "Ergebnis" : "Result") : (de ? "Frage " : "Question ") + (q.at + 1) + " / " + q.of + (q.stage === "ask" ? " \u00b7 " + q.answered + (de ? " von " : " of ") + q.count : "");
+    $("qText").textContent = q.question || (q.stage === "join" ? (de ? "Wer spielt mit?" : "Who plays?") : best ? best.name + (de ? " gewinnt" : " wins") : "");
+    for (var i = 0; i < 4 && q.answers; i++) {
+      keys[i].lastChild.textContent = q.answers[i]; keys[i].className = q.right === i ? "right" : ""; keys[i].style.background = q.right === i ? tone(accent, 1) : "";
+    }
+    var list = $("qRank"); list.textContent = "";
+    q.players.forEach(function (p) {
+      var row = document.createElement("li"), name = document.createElement("span"), points = document.createElement("em"); name.textContent = p.name; row.appendChild(name);
+      if (q.stage === "told" && p.gained) { var more = document.createElement("i"); more.textContent = "+" + p.gained; more.style.color = tone(accent, 1); points.appendChild(more); }
+      if (q.stage !== "join") { points.appendChild(document.createTextNode(p.points)); row.appendChild(points); }
+      list.appendChild(row);
+    });
+    if (now !== stood && q.stage === "ask") {
+      bar.style.transition = "none"; bar.style.transform = "scaleX(" + q.left / 20000 + ")"; void bar.offsetWidth;
+      bar.style.transition = "transform " + q.left + "ms linear"; bar.style.transform = "scaleX(0)";
+    }
+    stood = now;
+  }
 
   // ---- what stands there beside him: a film of the PC, its music, pictures, a sign, the time that is left ----------
   var here = null, until = 0, held = false, film = $("film"), feed = null, seen = 0, turns = 0, written = "", began = 0;
@@ -148,6 +218,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
     }
     here = s; document.body.className = s ? s.kind : "";
     if (s && s.ms !== undefined) until = performance.now() + s.ms;
+    hands();
     if (!s) return;
     if (s.label !== undefined && !(s.year && s.ms <= 0)) $("label").textContent = s.label;
     if (same) return;
@@ -170,6 +241,21 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
     var old = feed; feed = null; clearTimeout(turns);
     if (old) { old.stop(); film.pause(); film.removeAttribute("src"); film.load(); }
     while ($("pictures").firstChild) $("pictures").removeChild($("pictures").firstChild);
+  }
+  // (While Sir's phone steers what stands there, he sees his fingers at work at once: single pictures over the film, which
+  // comes seconds later. The last of them stays until the film has caught up.)
+  var steers = null, handsOf = "", lifts = 0;
+  function hands() {
+    var box = $("hands"), want = steers && here && here.kind === "film" && here.live ? here.n + steers : "";
+    if (want === handsOf) return;
+    clearTimeout(lifts); handsOf = want;
+    function lift() { box.textContent = ""; }
+    if (!want) { if (here && here.kind === "film") lifts = setTimeout(lift, 3500); else lift(); return; }
+    var img = new Image(); img.id = "quick"; img.src = at("/tv/quick?n=" + here.n + "&t=" + Date.now());
+    // (Refused, or the line broke: the film alone, and another try a little later.)
+    img.onerror = function () { if (handsOf === want) { lift(); handsOf = ""; lifts = setTimeout(hands, 4000); } };
+    img.onload = function () { while (box.firstChild && box.firstChild !== img) box.removeChild(box.firstChild); };
+    box.appendChild(img);
   }
   // The kind of film, once its first bytes tell.
   function codec(b) {
@@ -208,7 +294,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
     function read() {
       reader.read().then(function (part) {
         if (feed !== mine) return;
-        if (part.done) { if (!buffer) return bad("nothing came"); after(function () { if (media.readyState === "open") media.endOfStream(); if (!runs || low) { runs = true; low = false; starts(); } }); return; }
+        if (part.done) { if (!buffer) return bad("nothing came"); after(function () { if (media.readyState === "open") media.endOfStream(); if (!runs || low) { runs = true; low = false; if (!held) starts(); } }); return; }
         if (buffer) return add(part.value);
         var both = new Uint8Array(head.length + part.value.length); both.set(head); both.set(part.value, head.length); head = both;
         var kind = codec(head);

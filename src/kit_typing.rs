@@ -237,7 +237,7 @@ const fn stroke(key: Key, ctrl: bool, shift: bool, alt: bool, times: usize) -> S
     Stroke { key, ctrl, shift, alt, times }
 }
 
-async fn press(key: Key, times: usize) -> Result<(), String> {
+pub async fn press(key: Key, times: usize) -> Result<(), String> {
     strike(vec![stroke(key, false, false, false, times)]).await
 }
 

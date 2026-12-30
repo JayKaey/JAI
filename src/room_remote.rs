@@ -66,6 +66,8 @@ const ROLLS: f32 = 0.035;
 /// A view says of itself that a hand can take hold of it where the pointer is, and how much a
 /// point of the wheel enlarges it (the logarithm; 0 for what has no size).
 pub fn takes_hold(response: &eframe::egui::Response, here: bool, point: f32) {
+    // (Fingers on Sir's phone can hold it as well.)
+    crate::touch::offers(response, point);
     let mut under = lock(&UNDER);
     if here && response.hovered() {
         *under = Some((response.id, point, Instant::now()));

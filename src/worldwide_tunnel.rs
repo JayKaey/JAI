@@ -199,7 +199,7 @@ fn up(provider: &str, url: &str, permanent: bool, tailnet_only: bool) -> TunnelS
 }
 
 /// Whether `ip` is one of Tailscale's own (100.64.0.0/10, fd7a:115c:a1e0::/48).
-fn tailnet_ip(ip: std::net::IpAddr) -> bool {
+pub(crate) fn tailnet_ip(ip: std::net::IpAddr) -> bool {
     match ip {
         std::net::IpAddr::V4(v4) => v4.octets()[0] == 100 && (64..128).contains(&v4.octets()[1]),
         std::net::IpAddr::V6(v6) => v6.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
@@ -213,10 +213,10 @@ async fn through_tailnet(url: &str) -> bool {
     tokio::net::lookup_host((host.as_str(), 443)).await.is_ok_and(|mut found| found.all(|a| tailnet_ip(a.ip())))
 }
 
-pub fn pairing_url(config: &ConfigStore) -> Option<String> {
+/// The phone page's worldwide address, while the tunnel is up.
+pub fn page_url() -> Option<String> {
     let base = snapshot().public_url?;
-    let token = config.read(|c| c.satellite.token.clone());
-    Some(format!("{}/satellite?token={}", base.trim_end_matches('/'), urlencoding::encode(&token)))
+    Some(format!("{}/satellite", base.trim_end_matches('/')))
 }
 
 /// Only accept a clean HTTPS origin. Never include credentials, paths or log fragments.

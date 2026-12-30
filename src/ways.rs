@@ -1334,6 +1334,13 @@ fn second_half() -> Vec<Way> {
 fn everyday() -> Vec<Way> {
     let mut ways = vec![
         // ------------------------------- short or half heard (his orders of 2026-12-23) ----
+        // ("… on the TV": it goes where his player goes.)
+        shape("next song", &[r"(?:(?:play|skip to|go to|give me) )?(?:the )?next (?:song|track|one) (?:on|over) (?:the|my) tv", r"skip (?:the |this )?(?:song|track) (?:on|over) (?:the|my) tv", r"(?:das )?nächstes? (?:lied|song) (?:auf|am) (?:dem |meinem )?(?:fernseher|tv)"]),
+        shape("previous song", &[r"(?:(?:play|go to|go back to) )?(?:the )?(?:previous|last) (?:song|track) (?:on|over) (?:the|my) tv", r"(?:das )?(?:vorige|letzte)s? (?:lied|song) (?:auf|am) (?:dem |meinem )?(?:fernseher|tv)"]),
+        shape("pause the music", &[r"pause (?:the |my )?(?:music|song) (?:on|over) (?:the|my) tv", r"pausiere? (?:die |meine )?musik (?:auf|am) (?:dem |meinem )?(?:fernseher|tv)"]),
+        shape("resume the music", &[r"(?:resume|continue|unpause) (?:the |my )?(?:music|song) (?:on|over) (?:the|my) tv"]),
+        shape("turn the tv up", &[r"turn (?:the |my )?music (?:on|over) (?:the|my) tv up", r"turn up (?:the |my )?music (?:on|over) (?:the|my) tv", r"make (?:the |my )?music (?:on|over) (?:the|my) tv louder", r"(?:the |my )?music (?:on|from) (?:the|my) tv is too (?:quiet|low)", r"(?:mach|mache) (?:die |meine )?musik (?:auf|am) (?:dem |meinem )?(?:fernseher|tv) lauter"]),
+        shape("turn the tv down", &[r"turn (?:the |my )?music (?:on|over) (?:the|my) tv down", r"turn down (?:the |my )?music (?:on|over) (?:the|my) tv", r"make (?:the |my )?music (?:on|over) (?:the|my) tv quieter", r"(?:the |my )?music (?:on|from) (?:the|my) tv is too loud", r"(?:mach|mache) (?:die |meine )?musik (?:auf|am) (?:dem |meinem )?(?:fernseher|tv) leiser"]),
         shape("update yourself", &["update", "do an update", "get (?:an|your(?: new| newest| latest)?) update", "mach ein update"]),
         shape("how long is left on the timer", &["how (?:fast|far|long)(?: is)? (?:the|my) (?:timer|countdown)", "wie (?:weit|lange) (?:ist|geht|läuft) (?:der|mein) (?:timer|countdown)(?: noch)?"]),
         shape("activate party lyrics", &["(?:start|begin|activate|launch|starte|beginne|aktiviere) (?:the|our|my|die|unsere|meine) party", "get (?:the|this|our) party (?:started|going|rolling)", "let the party (?:begin|start)"]),
@@ -2631,7 +2638,11 @@ fn of_sentence(s: &str, original: &str, whole: bool) -> Vec<(String, bool)> {
         s.to_string()
     };
     let sentence = bare(&kept);
-    if sentence.is_empty() || sentence.split(' ').count() > 18 || TOLD.is_match(&sentence) || DID.is_match(&sentence) {
+    // ("Next song on the TV" is an order; "I saw it on the TV" tells of something.)
+    static AT_THE_TV: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?P<order>(?:the )?(?:next|previous|last|skip|pause|resume|continue|unpause|turn|make|(?:play|go to|go back to|skip to|give me) (?:the )?(?:next|previous|last)) .*?|(?:the |my )?music)(?: (?:on|over|from) (?:the|my) tv)(?P<rest> .+)?$").expect("an order for the TV"));
+    let told = |sentence: &str| TOLD.is_match(sentence);
+    let told = AT_THE_TV.captures(&sentence).map_or_else(|| told(&sentence), |c| told(&c["order"]) || c.name("rest").is_some_and(|rest| told(rest.as_str())));
+    if sentence.is_empty() || sentence.split(' ').count() > 18 || told || DID.is_match(&sentence) {
         return Vec::new();
     }
     // ("A focus session until six", "a timer until six": as many minutes as that is.)

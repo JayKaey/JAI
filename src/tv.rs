@@ -145,7 +145,7 @@ async fn wake(tv: &Tv) {
 const NOT_THERE: &str = "I can't find a Samsung TV in your network, Sir. A TV that is switched off doesn't answer.";
 
 /// His TV, switched on: woken and waited for if it sleeps.
-async fn awake(vault: &Vault) -> Result<Tv, String> {
+pub(crate) async fn awake(vault: &Vault) -> Result<Tv, String> {
     let tv = match reach().await {
         Some((tv, true)) => return Ok(tv),
         Some((tv, false)) => {
@@ -306,16 +306,31 @@ pub async fn is_on() -> bool {
     matches!(reach().await, Some((_, true)))
 }
 
-/// One question or order about its sound (UPnP's RenderingControl): the answer's text.
+/// One question or order about its sound: the answer's text.
 async fn sound(tv: &Tv, order: &str, more: &str) -> Result<String, String> {
-    const KIND: &str = "urn:schemas-upnp-org:service:RenderingControl:1";
+    upnp(tv, "RenderingControl", order, &format!("<Channel>Master</Channel>{more}")).await
+}
+
+/// This PC's address as the TV sees it.
+pub(crate) fn my_address(tv: &Tv) -> IpAddr {
+    crate::satellite::address_towards(&tv.at(ABOUT)).unwrap_or_else(crate::satellite::lan_ip)
+}
+
+/// One question or order to a `service` of its player (DLNA: "RenderingControl", "AVTransport"): the answer's text.
+pub(crate) async fn upnp(tv: &Tv, service: &str, order: &str, more: &str) -> Result<String, String> {
+    let kind = format!("urn:schemas-upnp-org:service:{service}:1");
+    let which = if service == "ConnectionManager" { "" } else { "<InstanceID>0</InstanceID>" };
+    // (Told an address, a player may look at it before it answers.)
+    let patience = Duration::from_secs(if service == "AVTransport" { 15 } else { 4 });
     let body = format!(
-        "<?xml version=\"1.0\" encoding=\"utf-8\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body><u:{order} xmlns:u=\"{KIND}\"><InstanceID>0</InstanceID><Channel>Master</Channel>{more}</u:{order}></s:Body></s:Envelope>"
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body><u:{order} xmlns:u=\"{kind}\">{which}{more}</u:{order}></s:Body></s:Envelope>"
     );
-    let request = HTTP.post(format!("http://{}/upnp/control/RenderingControl1", tv.at(RENDERER))).header("Content-Type", "text/xml; charset=\"utf-8\"").header("SOAPAction", format!("\"{KIND}#{order}\""));
-    let answer = request.body(body).timeout(Duration::from_secs(4)).send().await.map_err(|e| e.to_string())?;
+    let request = HTTP.post(format!("http://{}/upnp/control/{service}1", tv.at(RENDERER))).header("Content-Type", "text/xml; charset=\"utf-8\"").header("SOAPAction", format!("\"{kind}#{order}\""));
+    let answer = request.body(body).timeout(patience).send().await.map_err(|e| e.to_string())?;
     if !answer.status().is_success() {
-        return Err(format!("HTTP {}", answer.status().as_u16()));
+        let (status, text) = (answer.status().as_u16(), answer.text().await.unwrap_or_default());
+        let fault = |name: &str| Some(text.split_once(name)?.1.split('<').next()?.trim().to_string());
+        return Err(format!("{order}: HTTP {status}, {} {}", fault("<errorCode>").unwrap_or_default(), fault("<errorDescription>").unwrap_or_default()));
     }
     answer.text().await.map_err(|e| e.to_string())
 }
@@ -501,14 +516,15 @@ pub fn page_lives() -> bool {
 
 impl Drop for Listener {
     fn drop(&mut self) {
-        let Some(key) = lock(&STAGE).as_mut().map(|stage| {
+        let Some((key, patience)) = lock(&STAGE).as_mut().map(|stage| {
             stage.pages = stage.pages.saturating_sub(1);
-            stage.key.clone()
+            // (Awaited longer while the TV asks for its microphone: `told` lies ahead then.)
+            (stage.key.clone(), stage.told.saturating_duration_since(std::time::Instant::now()) + GONE_AFTER)
         }) else { return };
         // (The browser was closed, or the TV switched off: his voice must not go nowhere.)
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
             rt.spawn(async move {
-                tokio::time::sleep(GONE_AFTER).await;
+                tokio::time::sleep(patience).await;
                 if lock(&STAGE).as_ref().is_some_and(|stage| stage.key == key && stage.pages == 0) {
                     info!("[TV] His page is closed: he speaks at the PC again");
                     leave();
@@ -654,7 +670,7 @@ pub async fn come(ctx: &ToolContext, then: &Value) -> Result<Option<String>, Str
     }
     let tv = awake(vault).await?;
     let there = |stage: &Stage| stage.pages > 0;
-    let (mut key, me) = (String::new(), crate::satellite::address_towards(&tv.at(ABOUT)).unwrap_or_else(crate::satellite::lan_ip));
+    let (mut key, me) = (String::new(), my_address(&tv));
     // (His page may stand there already, without a sound yet.)
     let open = page_there();
     // (Some TVs open nothing for an address sent to them, others their browser without it: his page may be its start
@@ -711,6 +727,15 @@ const A_TV: &str = r"(?:(?:the|my|our|your|der|den|dem|mein|meinen|meinem|unser|
 
 fn rule(pattern: &str) -> Regex {
     re(&format!("(?i)^(?:{})$", pattern.replace("TV", A_TV)))
+}
+
+static ON_AND: LazyLock<Regex> = LazyLock::new(|| {
+    rule(r"(?:turn|switch) (?:on TV|TV on) and (?P<then>(?:show|play|put|open|watch|start|say) .+?)(?: (?:on it|there))?|(?:schalte?|mach) TV (?:an|ein) und (?P<dann>(?:zeige?|spiele?|öffne) .+?)(?: darauf| dort)?")
+});
+
+/// Whether it is one order though it holds an "and": "turn the TV on and play my music". (The music stayed at the PC.)
+pub fn wakes_it(text: &str) -> bool {
+    ON_AND.is_match(normalize_phrase(text).trim()) && command(text).is_some()
 }
 
 /// What an order about the TV asks for.
@@ -784,15 +809,13 @@ pub fn command(original: &str) -> Option<Value> {
     });
     static OFF_IT: LazyLock<Regex> = LazyLock::new(|| {
         rule(concat!(
-            r"(?:stop|end|close|hide|remove|cancel|clear)(?: (?:showing|mirroring|casting|streaming|sharing|playing|sending))?(?: .+?)? (?:on|onto|from|off|to) TV|take .+? off TV|clear TVs?(?: screen)?|turn off (?:my|the) (?:screen|video|film|music|pictures?|clock|time|timer|countdown|sign|fireworks|slideshow) (?:on|from) TV",
+            r"(?:no more )?(?:the |my )?(?:music|sound) off TV|no more (?:music|sound|songs) (?:on|from|over|through) TV|(?:keine )?musik (?:mehr (?:auf|am|aus)|weg vom|runter vom) TV|(?:stop|end|close|hide|remove|cancel|clear)(?: (?:showing|mirroring|casting|streaming|sharing|playing|sending))?(?: .+?)? (?:on|onto|from|off|to) TV|take .+? off TV|clear TVs?(?: screen)?|turn off (?:my|the) (?:screen|video|film|music|pictures?|clock|time|timer|countdown|sign|fireworks|slideshow) (?:on|from) TV",
             r"|(?:nimm|hol|beende|stoppe?) .+? (?:wieder )?(?:(?:weg |runter )?vom|auf|am) TV(?: weg| runter| herunter| aus)?|mach .+? (?:(?:weg |runter )?vom TV(?: weg| runter| herunter)?|(?:auf|am) TV (?:weg|aus))"
         ))
     });
     static TURN: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:show (?:me |us )?|go to )?(?:the )?(?P<way>next|previous|last) (?:picture|photo|image) on TV|(?:zeige? )?(?:das )?(?P<weg>nächste|vorige|letzte) (?:bild|foto) (?:auf|am) TV"));
     static NO_CAST: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:stop|end) (?:the )?(?:screen ?)?(?:mirroring|casting)(?: my screen)?$|^(?:beende|stoppe?) (?:die )?(?:bildschirm)?(?:übertragung|spiegelung)$"));
-    static ON_AND: LazyLock<Regex> = LazyLock::new(|| {
-        rule(r"(?:turn|switch) (?:on TV|TV on) and (?P<then>(?:show|play|put|open|watch|start|say) .+?)(?: (?:on it|there))?|(?:schalte?|mach) TV (?:an|ein) und (?P<dann>(?:zeige?|spiele?|öffne) .+?)(?: darauf| dort)?")
-    });
+
     // ("I'm going downstairs": he comes along.)
     static DOWN: LazyLock<Regex> = LazyLock::new(|| {
         rule(concat!(
@@ -806,17 +829,30 @@ pub fn command(original: &str) -> Option<Value> {
     // (Whose sound it is to be there. "Play the music through my TV" is no song of that name.)
     static MUSIC: LazyLock<Regex> = LazyLock::new(|| {
         rule(concat!(
-            r"(?:play|put|move|route|send|switch|bring|get)(?: me| us)? (?:(?:the|my|some|this) )?(?:music|song|sound|audio|musics sound)(?: (?:out|over))? (?:through|over|via|out of|from|on|onto|to|with) TV",
+            r"(?:(?:i|we) (?:want|wanna|would like|d like)(?: to)?(?: be able to)? |id like to |(?:can|could|may) i |lets |let me )?(?:play|put|move|route|send|switch|bring|get|start)(?: me| us)? (?:(?:the|my|some|this|all) )*(?:music|songs?|sound|audio|musics sound)(?: (?:out|over))? (?:(?:through|over|via|out of|from|on|onto|to|with) TV|in the living room|downstairs)",
+            r"|(?:(?:the|my|some) )?music (?:(?:through|over|via|on|onto|to|from) TV|in the living room|downstairs)|play (?:the song |what |whats |whatever )(?:that |which )?(?:is |s )?playing(?: here| now| right now| at the moment)? (?:through|over|on) TV",
+            r"|(?:die |meine |etwas )?musik (?:(?:über|auf|am|aus) TV|im wohnzimmer|unten)(?: an)?|(?:spiele?|mach|starte?)(?: mir| uns)? (?:(?:die|meine|etwas) )?musik (?:im wohnzimmer|unten)(?: an| ab)?",
             r"|(?:let|have|make|i want|id like|i want to hear)(?: (?:the|my|some))? (?:music|song|sound|audio|musics sound)(?: to)?(?: (?:play|come|sound|run|be))?(?: out)? (?:from|on|through|over|via|out of|of) TV",
             r"|(?:spiele?|lass|leg|schick)(?: (?:die|meine|den|das))? (?:musik|lied|ton) (?:über|aus|auf|durch|am|vom) TV(?: laufen| kommen| spielen| ab| abspielen)?"
         ))
     });
     static CONNECT: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:connect|pair)(?: yourself)? (?:to|with) TV|(?:verbinde? dich|kopple dich) mit TV"));
-    static STATE: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:find|look for|search for) TV|(?:is|are you connected to|can you (?:see|find|reach)|do you (?:see|know)|did i leave|(?:can you )?(?:control|work|operate)) TV(?: (?:on|off|connected|there))?|(?:such|suche|findest du|siehst du) TV|ist TV (?:an|aus|verbunden)|(?:what|which)(?: kind of| sort of)? TV (?:do i have|is (?:it|that))|was für (?:einen |ein )?TV habe? ich"));
+    static STATE: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:is|are)(?: there)? (?:anything|something|(?:the |my |any )?(?:music|songs?))(?: of yours| of mine)?(?: still)?(?: playing| running)? (?:on|from|over) TV|(?:whats|what is|(?:what|which) song is)(?: playing| running) on TV|(?:find|look for|search for) TV|(?:is|are you connected to|can you (?:see|find|reach)|do you (?:see|know)|did i leave|(?:can you )?(?:control|work|operate)) TV(?: (?:on|off|connected|there))?|(?:such|suche|findest du|siehst du) TV|ist TV (?:an|aus|verbunden)|(?:what|which)(?: kind of| sort of)? TV (?:do i have|is (?:it|that))|was für (?:einen |ein )?TV habe? ich"));
     let text = normalize_phrase(original);
     let text = text.trim();
     if MUSIC.is_match(text) {
         return Some(json!({ "action": "show", "what": "music" }));
+    }
+    // ("Play Thunderstruck over the TV": the sound alone; "on the TV" may be a video, `tv_show::watch`.)
+    static SONG: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:(?:i|we) (?:want|wanna|would like|d like) to (?:play|hear) |id like to (?:play|hear) |(?:play|put on|start)(?: me| us)? )(?P<a>.+?) (?:through|over|via|out of) TV|(?:spiele?|lass)(?: mir| uns)? (?P<b>.+?) (?:über|durch|aus) TV(?: ab| laufen)?"));
+    static SEEN: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:videos?|films?|movies?|clips?|screen|monitor|window|pictures?|photos?|slide ?show|bildschirm|fenster|bilder|fotos)\b"));
+    if let Some(song) = SONG.captures(text).and_then(|c| c.name("a").or(c.name("b"))).filter(|song| !SEEN.is_match(song.as_str())) {
+        return Some(json!({ "action": "show", "what": "music", "first": format!("play {}", song.as_str()) }));
+    }
+    // (It is there, and Sir wants it back.)
+    static HOME: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:play|bring|put|move|send|switch|get) (?:(?:the|my) )?(?:music|sound|song)(?: back)? (?:(?:on|to|from|through|at) (?:the |my )?(?:pc|computer|headset|headphones|speakers?)|here|upstairs)(?: again)?|(?:spiele?|hol|bring) (?:die |meine )?musik (?:wieder )?(?:(?:am|auf dem|auf den|zum) (?:pc|computer|rechner)|hier|hoch)(?: ab| zurück)?"));
+    if HOME.is_match(text) && (crate::tv_player::on() || crate::tv_show::stands()) {
+        return Some(json!({ "action": "show", "what": "nothing" }));
     }
     // ("Connect to my TV": he goes there, and is introduced to it on the way.)
     if (COME.is_match(text) && !text.starts_with("go on on ")) || CONNECT.is_match(text) {
@@ -889,7 +925,9 @@ pub fn command(original: &str) -> Option<Value> {
         let on = c.name("way").or(c.name("weg")).is_some_and(|m| matches!(m.as_str(), "next" | "nächste"));
         return Some(json!({ "action": "show", "what": "turn", "by": if on { 1 } else { -1 } }));
     }
-    if OFF_IT.is_match(text) && (crate::tv_show::stands() || !KEY.is_match(text)) || NO_CAST.is_match(text) && crate::tv_show::stands() {
+    // ("No more …": his ear for orders takes a "no" in front for a filler.)
+    static NO_MORE: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)^no more .{{2,40}}? on {A_TV}[.!]?$")));
+    if NO_MORE.is_match(original.trim()) || OFF_IT.is_match(text) && (crate::tv_show::stands() || !KEY.is_match(text)) || NO_CAST.is_match(text) && crate::tv_show::stands() {
         return Some(json!({ "action": "show", "what": "nothing" }));
     }
     static SET_THERE: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:set|start)(?: (?:a|an|the|another))?(?: .+?)? timer .+? on TV|(?:stelle?|starte?)(?: (?:einen|den))?(?: .+?)? timer .+? (?:auf|am) TV"));
@@ -968,8 +1006,15 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
             "Shall I come along and talk from the TV, Sir?".to_string()
         }
         "talk" if on => {
-            let there = on_stage();
-            match come(ctx, args).await? {
+            // (The music its own player has goes on from his page: a TV plays one of the two.)
+            let (there, music) = (on_stage(), crate::tv_player::stop().await);
+            let came = come(ctx, args).await?;
+            if music {
+                if let Err(e) = Box::pin(crate::tv_show::run(ctx, &json!({ "action": "show", "what": "music" }))).await {
+                    info!("[TV] The music stays behind: {e}");
+                }
+            }
+            match came {
                 Some(instead) => return Ok(instead),
                 None => if there { "I'm here already, Sir." } else { "I'm down here now, Sir." }.to_string(),
             }
@@ -997,6 +1042,7 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         "off" => match reach().await {
             Some((tv, true)) => {
                 leave();
+                crate::tv_player::stop().await;
                 press(vault, &tv, &["KEY_POWER"]).await?;
                 "Your TV is off, Sir.".to_string()
             }
@@ -1010,12 +1056,20 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         }
         // (A browser gives a page its microphone only when that came encrypted: his own certificate, which the TV asks about.)
         "ears" => {
+            const ASKS: Duration = Duration::from_secs(90);
             let page = crate::satellite::pairing_url(&ctx.config);
-            let safe = page.split("/satellite").next().filter(|page| page.starts_with("https:"));
+            let safe = page.split("/satellite").next().filter(|page| page.starts_with("https:")).map(str::to_string);
             let key = lock(&STAGE).as_ref().filter(|stage| stage.sounds).map(|stage| stage.key.clone());
             match (safe, key) {
                 (Some(safe), Some(key)) if crate::kit::get("tv", "ears") != Some(json!(false)) => {
-                    tell(&json!({ "go": format!("{safe}/tv/ear?k={key}") }));
+                    // (He says so there first; then the page is away while the TV asks Sir, and he waits for it.)
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_secs(8)).await;
+                        if let Some(stage) = lock(&STAGE).as_mut().filter(|stage| stage.key == key) {
+                            stage.told = std::time::Instant::now() + ASKS;
+                        }
+                        tell(&json!({ "go": format!("{safe}/tv/ear?k={key}") }));
+                    });
                     "I'm asking your TV for a microphone, Sir. It may warn you of my page: the certificate is this PC's own.".to_string()
                 }
                 _ => NO_EARS.to_string(),
@@ -1031,6 +1085,10 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
             return crate::tv_show::run(ctx, &crate::tv_show::asked(&args["app"].as_str().unwrap_or("").to_lowercase(), true)).await;
         }
         "status" => match reach().await {
+            Some(_) if crate::tv_player::on() => match crate::music::now_playing().await.filter(|p| p.playing && !p.title.is_empty()) {
+                Some(p) => format!("Your music is on the TV, Sir: {}{}.", p.title, if p.artist.is_empty() { String::new() } else { format!(" by {}", p.artist) }),
+                None => "The TV waits for your music, Sir.".to_string(),
+            },
             Some((tv, true)) if on_stage() => format!("I'm speaking from your TV, Sir ({}).", tv.name),
             Some((tv, true)) => format!("Your TV is on, Sir ({}).", tv.name),
             Some((tv, false)) => format!("Your TV is asleep, Sir ({}).", tv.name),
@@ -1038,7 +1096,8 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
             None => return Err(NOT_THERE.into()),
         },
         action => {
-            let (tv, _) = reach().await.filter(|(_, on)| *on).ok_or("Your TV is off, Sir.")?;
+            // (An app to be opened there wakes it.)
+            let tv = if action == "open" { awake(vault).await? } else { reach().await.filter(|(_, on)| *on).ok_or("Your TV is off, Sir.")?.0 };
             match action {
                 "open" => launch(&tv, args["app"].as_str().unwrap_or("")).await?,
                 "volume" => volume(vault, &tv, args["by"].as_i64().unwrap_or(4), args["to"].as_i64()).await?,
@@ -1190,6 +1249,17 @@ mod tests {
             ("Sag unten Bescheid, dass das Essen fertig ist", json!({"action": "say", "text": "Das Essen ist fertig."})),
             ("Put this video on the TV", json!({"action": "watch", "this": true})),
             ("Play Thunderstruck on the TV", json!({"action": "watch", "topic": "thunderstruck", "own": true})),
+            ("Play Thunderstruck over the TV", json!({"action": "show", "what": "music", "first": "play thunderstruck"})),
+            ("Spiel Back in Black über den Fernseher ab", json!({"action": "show", "what": "music", "first": "play back in black"})),
+            ("I want to play my music over the TV", json!({"action": "show", "what": "music"})),
+            ("I want to be able to play my music over the TV", json!({"action": "show", "what": "music"})),
+            ("Play some music in the living room", json!({"action": "show", "what": "music"})),
+            ("Music on the TV, please", json!({"action": "show", "what": "music"})),
+            ("Musik im Wohnzimmer", json!({"action": "show", "what": "music"})),
+            ("Turn on the TV and play my music on it", json!({"action": "show", "what": "music"})),
+            ("No more music on the TV", json!({"action": "show", "what": "nothing"})),
+            ("Is my music still on the TV?", json!({"action": "status"})),
+            ("What's playing on the TV?", json!({"action": "status"})),
             ("Spiel Thunderstruck auf dem Fernseher", json!({"action": "watch", "topic": "thunderstruck", "own": true})),
             ("Play a video about black holes on the TV", json!({"action": "watch", "topic": "black holes", "own": false})),
             ("Show my holiday pictures on the TV", json!({"action": "show", "what": "pictures", "of": "", "query": "holiday"})),
@@ -1310,6 +1380,35 @@ mod tests {
                             lock(&list).push(asked);
                             "http://127.0.0.1/run".to_string()
                         }
+                        // (Its player: it takes an MP3 with a length alone, fetches it and plays once something came.)
+                        _ if figures && asked.contains("#SetAVTransportURI") => {
+                            let address = asked.split_once("<CurrentURI>").and_then(|(_, rest)| rest.split('<').next()).unwrap_or("").to_string();
+                            lock(&list).push(asked);
+                            let takes = address.contains("/radio.mp3?");
+                            *lock(&PLAYER) = (address, 0);
+                            if takes { "<u:SetAVTransportURIResponse/>".to_string() } else { String::new() }
+                        }
+                        _ if figures && asked.contains("AVTransport:1#Play\"") => {
+                            let address = lock(&PLAYER).0.clone();
+                            tokio::spawn(async move {
+                                let Ok(mut sound) = HTTP.get(&address).header("Range", "bytes=0-").send().await else { return };
+                                let mut file = std::env::var("JAI_PRETEND_TV").ok().and_then(|file| std::fs::File::create(format!("{file}.mp3")).ok());
+                                while let Ok(Some(some)) = sound.chunk().await {
+                                    if lock(&PLAYER).0 != address {
+                                        return;
+                                    }
+                                    lock(&PLAYER).1 += some.len();
+                                    let _ = file.as_mut().map(|file| std::io::Write::write_all(file, &some));
+                                }
+                            });
+                            "<u:PlayResponse/>".to_string()
+                        }
+                        _ if figures && asked.contains("GetTransportInfo") => format!("<CurrentTransportState>{}</CurrentTransportState>", if lock(&PLAYER).1 > 20_000 { "PLAYING" } else { "TRANSITIONING" }),
+                        _ if figures && asked.contains("AVTransport:1#Stop\"") => {
+                            lock(&list).push("its player stops".into());
+                            *lock(&PLAYER) = Default::default();
+                            "<u:StopResponse/>".to_string()
+                        }
                         _ if figures && asked.contains("GetVolume") => "<u:GetVolumeResponse><CurrentVolume>12</CurrentVolume></u:GetVolumeResponse>".to_string(),
                         _ if figures && asked.contains("SetVolume") => {
                             lock(&list).push(asked);
@@ -1351,6 +1450,9 @@ mod tests {
         assert!(volume(&vault, &tv, 0, Some(20)).await.is_err());
         assert_eq!(lock(&told).iter().filter(|line| line.contains("KEY_VOLDOWN")).count(), 3);
     }
+
+    /// What the pretended TV's player was given, and how much of it has come.
+    static PLAYER: Mutex<(String, usize)> = Mutex::new((String::new(), 0));
 
     /// The same for a trial of the whole J.A.I. (`JAI_TV=<its address>` there): its address and what it is told stand in
     /// the file `JAI_PRETEND_TV`.

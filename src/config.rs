@@ -15,7 +15,7 @@ use tracing::{error, info, warn};
 
 pub const CONFIG_FILE: &str = "jai_config.json";
 /// Bump whenever tuned defaults change and old persisted values must be migrated.
-pub const CONFIG_VERSION: u32 = 34;
+pub const CONFIG_VERSION: u32 = 35;
 
 /// His name as the settings list it (`wake::WakeWordMatcher` knows how it is misheard and spelt;
 /// further names may be added here).
@@ -553,7 +553,8 @@ pub struct SatelliteSettings {
     pub port: u16,
     /// Browsers only hand out GPS to secure pages, so HTTPS (self-signed) is the default.
     pub https: bool,
-    /// Pairing token every request must carry (`?k=` / `X-JAI-Key`); generated once.
+    /// The iPhone app's pairing key (`X-JAI-Key`, from its own code in the pairing window); generated once. The phone page
+    /// is logged in to instead (`accounts::log_in_page`).
     pub token: String,
     /// Public HTTPS tunnel. Disable to retain local-network access only.
     pub worldwide_enabled: bool,
@@ -1040,6 +1041,10 @@ impl JaiConfig {
         if self.config_version < 30 && self.interface.address.is_none() {
             // v30: a new install asks how to address its owner; one that has run before keeps "Sir".
             self.interface.address = Some("Sir".into());
+        }
+        if self.config_version < 35 {
+            // v35: every link to the phone page held this key until now; what still lies in a phone or a chat opens nothing.
+            self.satellite.token.clear();
         }
         if self.config_version < 34 {
             // v34 (Sir, 2026-12-11: "really annoying"): what the PC is busy with is told only
@@ -1528,7 +1533,11 @@ mod tests {
             cfg.sanitize();
             assert_eq!(cfg.interface.hud_palette, now);
         }
-        assert_eq!(CONFIG_VERSION, 34);
+        assert_eq!(CONFIG_VERSION, 35);
+        let mut old = JaiConfig { config_version: 34, ..Default::default() };
+        old.satellite.token = "an-old-link-held-this-key".into();
+        old.migrate();
+        assert!(old.satellite.token.is_empty(), "the old links to the phone page open nothing");
     }
 
     #[test]

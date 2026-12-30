@@ -283,6 +283,9 @@ pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, Strin
         "recap" => {
             let lines = recent(Duration::from_secs(10 * 60));
             if lines.is_empty() {
+                if mode() == CallMode::Off {
+                    tools.focus.note_offer(crate::focus::PendingOffer { tool: "discord_call".into(), args: json!({ "action": "listen" }), terminate: None });
+                }
                 return Ok(spoken("Nothing heard in the call yet.", if mode() == CallMode::Off { "I'm not listening to the call, Sir. Shall I listen to the call?" } else { "Nobody has said anything I could make out yet, Sir." }));
             }
             let last: Vec<String> = lines.iter().rev().take(4).rev().map(|(_, t)| t.clone()).collect();

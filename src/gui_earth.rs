@@ -472,6 +472,13 @@ fn handle_input(ctx: &egui::Context, st: &mut Earth, geo: &Geo, resp: &egui::Res
     const GLIDE_MIN: f32 = 12.0;
     let mut moved = false;
     crate::room_camera::takes_hold(resp, true, model::ZOOM_STEP.ln() as f32 / 50.0);
+    // (Two fingers on Sir's phone: it turns as they twist, and leans as they go up.)
+    if let Some((turn, lean)) = crate::touch::turns(resp) {
+        let most = geo.flat.max_pitch(geo.map.height() as f64 / 2.0);
+        st.tilt = Tilt { pitch: (st.tilt.pitch.min(most) - lean as f64 * 0.006).clamp(0.0, most), heading: st.tilt.heading - turn as f64 };
+        (st.tilt_to, st.inertia) = (None, None);
+        moved = true;
+    }
     // The right button leans the camera back and turns it, over the map and the globe alike
     // (Google Earth's 3D): up leans it further, across turns it.
     if resp.dragged_by(egui::PointerButton::Secondary) {
