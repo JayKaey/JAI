@@ -3119,7 +3119,9 @@ impl Brain {
             }
             "move_window_to_monitor" | "place_application_window" => {
                 let named = args["app_or_window_name"].as_str().or(args["app_name"].as_str()).unwrap_or("");
-                let who = if named.is_empty() || crate::focus::is_pronoun(named) {
+                let who = if matches!(named.to_lowercase().as_str(), "them" | "these" | "those") {
+                    "They".to_string()
+                } else if named.is_empty() || crate::focus::is_pronoun(named) {
                     "It".to_string()
                 } else if crate::tools::names_jai(named) {
                     "I".to_string()
@@ -3131,10 +3133,11 @@ impl Brain {
                     crate::apps::display_name(named)
                 };
                 let on = on_monitor(out);
+                let be = match who.as_str() { "I" => "am", "They" => "are", _ => "is" };
                 Some(if out.contains("already on") {
-                    format!("{who} {} already {on}, Sir.", if who == "I" { "am" } else { "is" })
+                    format!("{who} {be} already {on}, Sir.")
                 } else {
-                    format!("Done, Sir. {who} {} {on}.", if who == "I" { "am" } else { "is" })
+                    format!("Done, Sir. {who} {be} {on}.")
                 })
             }
             "control_music" => {

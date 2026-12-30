@@ -765,6 +765,13 @@ static ON_AND: LazyLock<Regex> = LazyLock::new(|| {
     rule(r"(?:turn|switch) (?:on TV|TV on) and (?P<then>(?:show|play|put|open|watch|start|say) .+?)(?: (?:on it|there))?|(?:schalte?|mach) TV (?:an|ein) und (?P<dann>(?:zeige?|spiele?|öffne) .+?)(?: darauf| dort)?")
 });
 
+static NAMED: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)(?:^| ){A_TV}(?: |$)")));
+
+/// Whether a sentence names a TV.
+pub fn named(text: &str) -> bool {
+    NAMED.is_match(normalize_phrase(text).trim())
+}
+
 /// "Put yourself on my TV as an app": `tv_app`.
 static AS_APP: LazyLock<Regex> = LazyLock::new(|| {
     rule(concat!(
@@ -813,7 +820,6 @@ pub fn command(original: &str) -> Option<Value> {
         ))
     });
     static SOURCE: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:switch|change|go|turn|set|put)(?: TV)?(?: over)? (?:to|on) hdmi ?(?P<n>\w+)(?: on TV)?|(?:schalte?|stelle?|mach)(?: TV)? auf hdmi ?(?P<k>\w+)(?: (?:auf|am|im) TV)?"));
-    static NAMED: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)(?:^| ){A_TV}(?: |$)")));
     static EARS: LazyLock<Regex> = LazyLock::new(|| {
         rule(concat!(
             r"(?:can you |could you )?(?:listen|hear me|listen to me|hear us)(?: to me)? (?:from|through|over|on|via|with) TV|use TVs? (?:microphone|mic)s?|(?:does|has) TV (?:have |got )?(?:a |any |built in )*(?:microphone|mic)s?",
@@ -825,10 +831,14 @@ pub fn command(original: &str) -> Option<Value> {
     static GONE: LazyLock<Regex> = LazyLock::new(|| rule(r"disconnect(?: yourself)? from TV|(?:close|end|exit|quit|stop) TVs? (?:view|page|site|website|mode|session|connection)s?|trenne? dich (?:von|vom) TV|(?:schließe?|beende) (?:die )?TV ?(?:ansicht|seite|verbindung)"));
     static OPEN: LazyLock<Regex> = LazyLock::new(|| {
         rule(concat!(
-            r"(?P<verb>open|start|launch|put on|put|show me|show us|show|display|bring up|play me|play us|play|watch|cast|mirror|stream|send|share|throw|turn on) (?P<app>.+?) (?:on|to|onto|over to|with) TV",
-            r"|(?P<tu>öffne|starte|mach|zeige?|leg|spiele?|schau|lass|übertrage?|spiegle?|schick|bring)(?: mir| uns)? (?P<was>.+?) (?:auf|am|im|an|über) TV(?: an| auf| ab| laufen)?"
+            r"(?P<verb>open|start|launch|put on|put|show me|show us|show|display|bring up|play me|play us|play|watch|cast|mirror|stream|send|share|throw|turn on|switch on|move|bring|switch|get|take|push|drag|transfer|shift|swipe|sling|fling) (?P<app>.+?)(?: over)? (?:on|to|onto|with) TV",
+            r"|(?P<tu>öffne|starte|mach|zeige?|leg|spiele?|schau|lass|übertrage?|spiegle?|schick|bring|verschiebe?|schiebe?|bewege?|packe?|wirf|hole?|nimm)(?: mir| uns)? (?P<was>.+?)(?: (?:rüber|hinüber|runter))? (?:auf|am|im|an|über) TV(?: an| auf| ab| laufen)?"
         ))
     });
+    // (What is no thing that could be moved there: "take me to the TV", "switch the channel on the TV".)
+    static NO_THING: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:me|us|you|him|her|on|off|up|down|out|back|rid|mir|uns|an|aus|a (?:screenshot|picture|photo)|(?:the |my |a |another )?(?:(?:audio |sound )?output|mic(?:rophone)?|button|channels?|language|input|source|subtitles?|brightness|settings?|sound mode|picture mode))\b"));
+    // ("Party lyrics on the TV", "I want the lyrics on my TV".)
+    static LYRICS: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:(?:i|we) ?(?:want|wanna|would like|d like)(?: to)?(?: (?:see|have|watch|get))? |ich (?:will|möchte|hätte gern) )?(?:(?:the|my|die|den) )?(?:party ?lyrics|lyrics|liedte?xte?|songte?xte?)(?: over)? (?:on|to|onto|auf|am|im) TV(?: (?:sehen|haben))?"));
     // (Said by him down there, whoever sits before it.)
     static SAY: LazyLock<Regex> = LazyLock::new(|| {
         rule(concat!(
@@ -850,8 +860,8 @@ pub fn command(original: &str) -> Option<Value> {
     });
     static OFF_IT: LazyLock<Regex> = LazyLock::new(|| {
         rule(concat!(
-            r"(?:no more )?(?:the |my )?(?:music|sound) off TV|no more (?:music|sound|songs) (?:on|from|over|through) TV|(?:keine )?musik (?:mehr (?:auf|am|aus)|weg vom|runter vom) TV|(?:stop|end|close|hide|remove|cancel|clear)(?: (?:showing|mirroring|casting|streaming|sharing|playing|sending))?(?: .+?)? (?:on|onto|from|off|to) TV|take .+? off TV|clear TVs?(?: screen)?|turn off (?:my|the) (?:screen|video|film|music|pictures?|clock|time|timer|countdown|sign|fireworks|slideshow) (?:on|from) TV",
-            r"|(?:nimm|hol|beende|stoppe?) .+? (?:wieder )?(?:(?:weg |runter )?vom|auf|am) TV(?: weg| runter| herunter| aus)?|mach .+? (?:(?:weg |runter )?vom TV(?: weg| runter| herunter)?|(?:auf|am) TV (?:weg|aus))"
+            r"(?:no more )?(?:the |my )?(?:music|sound) off TV|no more (?:music|sound|songs) (?:on|from|over|through) TV|(?:keine )?musik (?:mehr (?:auf|am|aus)|weg vom|runter vom) TV|(?:stop|end|close|hide|remove|cancel|clear)(?: (?:showing|mirroring|casting|streaming|sharing|playing|sending))?(?: .+?)? (?:on|onto|from|off|to) TV|take .+? off TV|get rid of .+? (?:on|from) TV|clear TVs?(?: screen)?|turn off (?:my|the) (?:screen|video|film|music|pictures?|clock|time|timer|countdown|sign|fireworks|slideshow) (?:on|from) TV",
+            r"|(?:beende|stoppe?) .+? (?:wieder )?(?:vom|auf|am) TV|(?:nimm|hole?) .+? (?:(?:wieder )?(?:weg |runter )?vom TV(?: weg| runter| herunter)?|(?:auf|am) TV (?:weg|runter|herunter|aus))|mach .+? (?:(?:weg |runter )?vom TV(?: weg| runter| herunter)?|(?:auf|am) TV (?:weg|aus))"
         ))
     });
     static TURN: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:show (?:me |us )?|go to )?(?:the )?(?P<way>next|previous|last) (?:picture|photo|image) on TV|(?:zeige? )?(?:das )?(?P<weg>nächste|vorige|letzte) (?:bild|foto) (?:auf|am) TV"));
@@ -894,6 +904,21 @@ pub fn command(original: &str) -> Option<Value> {
     static HOME: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:play|bring|put|move|send|switch|get) (?:(?:the|my) )?(?:music|sound|song)(?: back)? (?:(?:on|to|from|through|at) (?:the |my )?(?:pc|computer|headset|headphones|speakers?)|here|upstairs)(?: again)?|(?:spiele?|hol|bring) (?:die |meine )?musik (?:wieder )?(?:(?:am|auf dem|auf den|zum) (?:pc|computer|rechner)|hier|hoch)(?: ab| zurück)?"));
     if HOME.is_match(text) && (crate::tv_player::on() || crate::tv_show::stands()) {
         return Some(json!({ "action": "show", "what": "nothing" }));
+    }
+    // ("Bring them back to my PC": what stands there comes back here.)
+    static TO_PC: LazyLock<Regex> = LazyLock::new(|| {
+        rule(concat!(
+            r"(?:move|bring|put|send|get|take|switch|show|pull|push)(?: me)? (?P<a>.+?)(?: back)?(?: (?:from|off) TV)?(?: back)? (?:(?:to|on|onto|over to) (?:(?:my|the|this) )?(?:pc|computer|desktop|laptop)|here|upstairs)(?: again)?",
+            r"|(?:bring|hole?|schiebe?|verschiebe?|bewege?|packe?|mach|zeige?)(?: mir)? (?P<b>.+?)(?: (?:vom|von) TV)?(?: (?:wieder|zurück))* (?:(?:auf|an) (?:den|meinen) (?:pc|computer|rechner)|hierher)(?: zurück)?",
+            r"|(?:move|get|pull|bring) (?P<c>.+?)(?: back)? (?:from|off) TV|(?:hole?|bring) (?P<d>.+?) (?:vom|von) TV (?:wieder|zurück)"
+        ))
+    });
+    if let Some(what) = TO_PC.captures(text).and_then(|c| c.name("a").or(c.name("b")).or(c.name("c")).or(c.name("d"))).filter(|_| crate::tv_show::stands()) {
+        // (A file goes "back to my desktop" too: it has to be what stands there.)
+        let (what, back) = (what.as_str(), re(r"\b(?:back|zurück|wieder)\b").is_match(text));
+        if is_it(what) || named(text) || crate::party_lyrics::on_tv() && crate::party_lyrics::named(what) || back && crate::own_windows::find(what).is_some() {
+            return Some(json!({ "action": "show", "what": "nothing", "back": true }));
+        }
     }
     if AS_APP.is_match(text) {
         return Some(json!({ "action": "app" }));
@@ -992,8 +1017,14 @@ pub fn command(original: &str) -> Option<Value> {
             return Some(json!({ "action": "show", "what": year["action"] }));
         }
     }
+    if LYRICS.is_match(text) {
+        return Some(json!({ "action": "show", "what": "window", "of": "party lyrics" }));
+    }
     if let Some(c) = OPEN.captures(text) {
+        // ("Switch over to Netflix on the TV".)
+        static TOWARDS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:back )?(?:over )?to "));
         let name = c.name("app").or(c.name("was"))?.as_str();
+        let mut name = &name[TOWARDS.find(name).map_or(0, |m| m.end())..];
         // ("Show me what's on TV" asks what runs there.)
         if name.starts_with("whats") {
             return None;
@@ -1002,10 +1033,27 @@ pub fn command(original: &str) -> Option<Value> {
             return Some(json!({ "action": "open", "app": called }));
         }
         let verb = c.name("verb").or(c.name("tu")).map_or("", |m| m.as_str());
+        let moved = matches!(verb, "move" | "bring" | "switch" | "get" | "take" | "push" | "drag" | "transfer" | "shift" | "swipe" | "sling" | "fling" | "throw" | "send" | "schick" | "wirf" | "nimm")
+            || ["verschieb", "schieb", "beweg", "pack", "hol"].iter().any(|v| verb.starts_with(v));
+        if moved && NO_THING.is_match(name) {
+            return None;
+        }
+        // ("Move it to my TV", with the party lyrics up here. "This window" is the one in front.)
+        if is_it(name) && !["window", "fenster"].iter().any(|w| name.ends_with(w)) {
+            name = if crate::party_lyrics::here() { "party lyrics" } else { "that" };
+        }
         let mut args = crate::tv_show::asked(name, verb.starts_with("play") || matches!(verb, "watch" | "put on" | "start" | "launch" | "spiel" | "spiele" | "schau" | "lass" | "starte" | "mach"));
+        if args["of"] == "party lyrics" {
+            args["move"] = json!(moved);
+            return Some(args);
+        }
         // ("Put X on the TV": the window of that name, else a video.)
         if verb == "put" && args["what"] == "window" && !matches!(args["of"].as_str(), Some("screen" | "window")) {
             args["or"] = json!("watch");
+        }
+        // (What is moved leaves this PC, where it can.)
+        if moved {
+            args["move"] = json!(true);
         }
         return Some(args);
     }
@@ -1017,6 +1065,11 @@ pub fn command(original: &str) -> Option<Value> {
         return Some(json!({ "action": "connect" }));
     }
     STATE.is_match(text).then(|| json!({ "action": "status" }))
+}
+
+/// Whether it is only pointed at.
+fn is_it(name: &str) -> bool {
+    crate::focus::is_pronoun(name) || matches!(name, "them" | "these" | "those" | "die" | "diese")
 }
 
 /// Whether a call only looks (the kit's question).
@@ -1292,7 +1345,19 @@ mod tests {
             ("Mirror my PC to the TV", json!({"action": "show", "what": "window", "of": "screen"})),
             ("Zeig meinen Bildschirm auf dem Fernseher", json!({"action": "show", "what": "window", "of": "screen"})),
             ("Show Discord on the TV", json!({"action": "show", "what": "window", "of": "discord"})),
-            ("Put the party lyrics on the TV", json!({"action": "show", "what": "window", "of": "party lyrics", "or": "watch"})),
+            ("Put the party lyrics on the TV", json!({"action": "show", "what": "window", "of": "party lyrics", "move": false})),
+            ("Start the party lyrics on the TV", json!({"action": "show", "what": "window", "of": "party lyrics", "move": false})),
+            ("Switch on the party lyrics on the TV", json!({"action": "show", "what": "window", "of": "party lyrics", "move": false})),
+            ("Party lyrics on the TV", json!({"action": "show", "what": "window", "of": "party lyrics"})),
+            ("I want the party lyrics on my TV", json!({"action": "show", "what": "window", "of": "party lyrics"})),
+            ("Move the party lyrics on my TV", json!({"action": "show", "what": "window", "of": "party lyrics", "move": true})),
+            ("Can you move the party lyrics over to my TV?", json!({"action": "show", "what": "window", "of": "party lyrics", "move": true})),
+            ("Schieb die Party Lyrics rüber auf den Fernseher", json!({"action": "show", "what": "window", "of": "party lyrics", "move": true})),
+            ("Move the Earth to my TV", json!({"action": "show", "what": "window", "of": "earth", "move": true})),
+            ("Move Discord to the TV", json!({"action": "show", "what": "window", "of": "discord", "move": true})),
+            ("Move this window to my TV", json!({"action": "show", "what": "window", "of": "window", "move": true})),
+            ("Send a video about black holes to the TV", json!({"action": "watch", "topic": "black holes", "own": false, "move": true})),
+            ("Switch over to Netflix on the TV", json!({"action": "open", "app": "Netflix"})),
             ("Set a timer for ten minutes on the TV", json!({"action": "show", "what": "timer", "first": "Set a timer for ten minutes"})),
             ("Turn the TV's subtitles on", json!({"action": "press", "key": "subtitles"})),
             ("Continue on the TV", json!({"action": "play"})),
@@ -1336,6 +1401,9 @@ mod tests {
             ("Stop my screen on the TV", json!({"action": "show", "what": "nothing"})),
             ("Take that off the TV", json!({"action": "show", "what": "nothing"})),
             ("Close YouTube on the TV", json!({"action": "show", "what": "nothing"})),
+            ("Get rid of the clock on the TV", json!({"action": "show", "what": "nothing"})),
+            ("Move them to the TV", json!({"action": "watch", "this": true, "move": true})),
+            ("Hol die Nachrichten auf den Fernseher", json!({"action": "show", "what": "window", "of": "nachrichten", "move": true})),
             ("Mach Netflix auf dem Fernseher an", json!({"action": "open", "app": "Netflix"})),
             ("Mach Netflix auf dem Fernseher", json!({"action": "open", "app": "Netflix"})),
             ("Mach das Bild auf dem Fernseher weg", json!({"action": "show", "what": "nothing"})),
@@ -1351,7 +1419,7 @@ mod tests {
             "Turn the music down", "Talk to Max", "Turn it down", "Open YouTube", "I'm watching TV", "What's on TV tonight?", "Was läuft heute im Fernsehen?", "Buy a new TV", "How much is a Samsung TV?", "The TV",
             "Show my screen", "Say dinner is ready", "Tell Max I'm late", "Press OK", "Go back", "Take that off", "I'm going downstairs", "Count down to New Year", "Next picture", "Close YouTube", "What time is it on TV?", "Show me what's on TV",
             "Next channel", "Go to channel five", "Come back upstairs", "I'm upstairs", "Come down", "What did they show on TV?", "I want to watch YouTube", "Set the volume to 15", "I can't hear you", "It's too loud", "Listen to this song", "Switch to HDMI 2",
-            "Come back", "Talk louder", "Show me pictures of TVs", "Open the TV cabinet", "Put a photo on the TV stand", "Go to YouTube", "Switch to the other monitor", "Remind me to turn the TV off", "Talk here",
+            "Come back", "Talk louder", "Show me pictures of TVs", "Open the TV cabinet", "Put a photo on the TV stand", "Go to YouTube", "Switch to the other monitor", "Move the party lyrics to my second monitor", "Take me to the TV", "Switch the audio output to the TV", "Move the photos from downloads to my desktop", "Remind me to turn the TV off", "Talk here",
         ] {
             assert_eq!(command(not_his), None, "{not_his}");
         }

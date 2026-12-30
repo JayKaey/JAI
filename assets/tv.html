@@ -72,8 +72,10 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
     if (line && line.readyState === 1) up("here");
     for (var k in more || {}) news[k] = more[k];
     r.open("POST", at("/tv/ready")); r.setRequestHeader("Content-Type", "application/json"); r.send(JSON.stringify(news));
-    $("note").textContent = away ? "J.A.I. IS UPSTAIRS" : !sounds ? "PRESS OK TO HEAR ME" : Date.now() - born < 20000 ? "OK   SPEAK OR WRITE" : "";
+    note();
   }
+  // (Under what stands there his words need its place.)
+  function note() { $("note").textContent = away ? "J.A.I. IS UPSTAIRS" : sound.state !== "running" ? "PRESS OK TO HEAR ME" : Date.now() - born < 20000 && !here ? "OK   SPEAK OR WRITE" : ""; }
   function piece(n) {
     return new Promise(function (done, no) {
       var r = new XMLHttpRequest(); r.open("GET", at("/tv/voice?n=" + n)); r.responseType = "arraybuffer"; r.timeout = 8000;
@@ -302,7 +304,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
       $("big").textContent = song.title || ""; $("label").textContent = song.artist || ""; $("cover").className = "";
       if (song.title) $("cover").src = at("/tv/cover?of=" + encodeURIComponent(song.title));
     }
-    here = s; document.body.className = s ? s.kind : "";
+    here = s; document.body.className = s ? s.kind : ""; note();
     if (s && s.ms !== undefined) until = performance.now() + s.ms;
     hands();
     if (!s) return;
@@ -532,13 +534,14 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
 
   // ---- his core: the rings while he waits, and while he speaks his voice alone ---------------
   var canvas = $("core"), g = canvas.getContext("2d"), level = 0, talk = 0, last = 0;
-  // (`him`: the PC's own core, drawn by the TV's graphics card. An old TV that can't gets the plain rings below.)
+  // (`him`: the PC's own core, drawn by the TV's graphics card. An old TV that can't gets the plain rings below. One core of
+  // Samsung's processors takes 26 ms to reckon a picture, so all but one of them take turns.)
   var him = null, his = $("him"), colours = null, complex = false, active = 0, loud = 0, moment = new Float32Array(1024), sharp = 1, slow = 0;
   JaiCore(his, at("/tv/core.wasm"), function (core) {
     him = core; if (!him) return;
     him.again = function () { if (colours) him.look(colours, complex); };
     him.again();
-  });
+  }, Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 2) - 1)));
   function size() {
     canvas.width = Math.min(1280, window.innerWidth); canvas.height = Math.round(canvas.width * window.innerHeight / window.innerWidth);
     his.width = Math.round(Math.min(1920, window.innerWidth * (window.devicePixelRatio || 1)) * sharp); his.height = Math.round(his.width * window.innerHeight / window.innerWidth);
@@ -607,6 +610,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
   var pace = { frames: 0, late: 0, worst: 0, cost: 0 };
   setInterval(function () {
     var p = pace; pace = { frames: 0, late: 0, worst: 0, cost: 0 };
+    p.hands = him && him.pace();
     if (away || !p.frames) return;
     p.cost = Math.round(p.cost / p.frames * 10) / 10; p.worst = Math.round(p.worst); p.size = canvas.width + "x" + canvas.height + " of " + window.innerWidth + "x" + window.innerHeight + "@" + window.devicePixelRatio; p.shows = here ? here.kind : "core"; p.him = him ? his.width + "x" + his.height : "rings"; p.seconds = 20;
     tell({ pace: p });
@@ -617,9 +621,9 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
     var gap = ms - last, began = performance.now(), cost;
     paint(ms); cost = performance.now() - began;
     pace.frames++; pace.cost += cost; if (gap < 5000) { if (gap > 40) pace.late++; pace.worst = Math.max(pace.worst, gap); }
-    // (A TV whose graphics card can't keep up for two seconds gets him a little less sharp, and smooth. One that is slow at
-    // reckoning him, as Samsung's of 2024 is, gains nothing by that: there he stays sharp.)
-    slow = Math.max(0, slow + (gap > 24 && gap < 200 && cost < 10 ? 1 : -1)); if (him && slow > 60 && sharp > .6) { sharp *= .85; slow = 0; size(); }
+    // (A TV whose graphics card can't keep up for two seconds gets him a little less sharp, and smooth: twice at most, so that
+    // nobody counts his pixels.)
+    slow = Math.max(0, slow + (gap > 24 && gap < 200 && cost < 10 ? 1 : -1)); if (him && slow > 60 && sharp > .8) { sharp *= .85; slow = 0; size(); }
   }
   // Him as the PC draws him: in the middle, small beside what stands there, or his voice alone.
   function core(ms, dt, time) {

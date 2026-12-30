@@ -101,7 +101,7 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
     } else if QUIET.is_match(s) {
         "quiet"
     } else if matches!(s, "im sharing my screen" | "im about to share my screen" | "i have to share my screen" | "ich teile meinen bildschirm")
-        && party_lyrics::is_on()
+        && party_lyrics::here()
     {
         "discreet"
     } else {

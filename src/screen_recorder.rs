@@ -34,6 +34,12 @@ pub(crate) enum Target {
     Sound,
 }
 
+/// The last thing that went wrong with the programs that wrote it down in `log`.
+pub(crate) fn fault(log: &Path) -> String {
+    let said = std::fs::read_to_string(log).unwrap_or_default();
+    said.lines().rev().find(|line| line.to_lowercase().contains("error")).unwrap_or("its programs ended").trim().chars().take(160).collect()
+}
+
 /// One recording, as its thread knows it.
 struct Job {
     target: Target,
@@ -60,10 +66,8 @@ impl Job {
         self.stop.load(Ordering::Acquire)
     }
 
-    /// The last thing that went wrong with its programs.
     fn fault(&self) -> String {
-        let said = std::fs::read_to_string(&self.log).unwrap_or_default();
-        said.lines().rev().find(|line| line.to_lowercase().contains("error")).unwrap_or("its programs ended").trim().chars().take(160).collect()
+        fault(&self.log)
     }
 
     /// Why it ends by itself, if the drive is nearly full. (Looked at every few seconds.)

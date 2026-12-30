@@ -590,7 +590,7 @@ async fn respond_with<S: AsyncWrite + Unpin>(stream: &mut S, status: &str, conte
     let kept = if matches!(content_type, "application/wasm" | "font/ttf") { "private, max-age=604800" } else { "no-store" };
     let (alone, in_none) = if more == IN_HIS_APP { ("", "") } else { ("X-Frame-Options: DENY\r\n", "; frame-ancestors 'none'") };
     let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: {kept}\r\nX-Content-Type-Options: nosniff\r\n{alone}Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'{in_none}\r\nReferrer-Policy: no-referrer\r\n{more}Connection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: {kept}\r\nX-Content-Type-Options: nosniff\r\n{alone}Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'{in_none}\r\nReferrer-Policy: no-referrer\r\n{more}Connection: close\r\n\r\n",
         body.len()
     );
     let _ = stream.write_all(head.as_bytes()).await;

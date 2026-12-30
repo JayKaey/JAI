@@ -730,7 +730,9 @@ pub fn remembered(text: &str) -> Option<(String, Value)> {
     let said = key(text);
     let mut index = index();
     let (tool, args) = index.learnt.get(&said).filter(|(tool, args)| replayable(tool, args))?.clone();
-    if unsupported_guess(text, &tool, &args) || tool == crate::printing::TOOL && !crate::print_job::names_spool(text, &args) {
+    // ("Move the party lyrics to my TV" was learnt as an order for the second monitor.)
+    let elsewhere = tool == "move_window_to_monitor" && crate::tv::named(text);
+    if elsewhere || unsupported_guess(text, &tool, &args) || tool == crate::printing::TOOL && !crate::print_job::names_spool(text, &args) {
         return None;
     }
     index.last = Some((said, Instant::now(), (tool.clone(), args.clone())));

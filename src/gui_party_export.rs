@@ -13,12 +13,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-pub(crate) struct Style {
-    pub style: String,
-    pub colours: String,
-    pub acts: bool,
-    pub players: [String; 2],
-}
+pub(crate) use super::Style;
 
 pub(crate) struct Video {
     title: String,

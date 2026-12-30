@@ -96,10 +96,14 @@ impl Stage {
         Self { ctx, core: Core::new(Pose::Front), theme: holo_theme::preset(holo_theme::DEFAULT_PRESET).expect("his own theme"), inputs: CoreInputs::default(), feed: Feed::default(), secs: 0.0, sound: Vec::new(), meshes: Vec::new(), pictures: Vec::new(), table: Vec::new() }
     }
 
-    fn frame(&mut self, dt: f32, size: egui::Vec2, ppp: f32, at: Pos2, radius: f32, voice_alone: bool) {
+    fn step(&mut self, dt: f32, day_secs: f32) {
+        self.feed.day_secs = day_secs;
         self.secs += f64::from(dt);
         self.core.follow(self.inputs);
         self.core.step(dt, &self.feed);
+    }
+
+    fn frame(&mut self, size: egui::Vec2, ppp: f32, at: Pos2, radius: f32, voice_alone: bool) {
         let screen = Rect::from_min_size(Pos2::ZERO, size);
         let mut input = RawInput { screen_rect: Some(screen), time: Some(self.secs), max_texture_side: Some(4096), ..Default::default() };
         if let Some(root) = input.viewports.get_mut(&egui::ViewportId::ROOT) {
@@ -198,10 +202,16 @@ pub extern "C" fn hear(rate: f32, loud: f32, speaking: u32) {
 #[allow(clippy::too_many_arguments)]
 pub extern "C" fn frame(dt: f32, width: f32, height: f32, ppp: f32, x: f32, y: f32, radius: f32, voice_alone: u32, day_secs: f32) -> u32 {
     with(|s| {
-        s.feed.day_secs = day_secs;
-        s.frame(dt, vec2(width, height), ppp, pos2(x, y), radius, voice_alone != 0);
+        s.step(dt, day_secs);
+        s.frame(vec2(width, height), ppp, pos2(x, y), radius, voice_alone != 0);
         (s.pictures.len() as u32) << 16 | s.meshes.len() as u32
     })
+}
+
+/// `dt` seconds on with no picture: another worker draws this one.
+#[no_mangle]
+pub extern "C" fn skip(dt: f32, day_secs: f32) {
+    with(|s| s.step(dt, day_secs));
 }
 
 #[no_mangle]

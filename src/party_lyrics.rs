@@ -10,6 +10,7 @@ use crate::party_styles::{self, Kind};
 use crate::protocols::{Step, ORDER};
 use crate::tools::ToolContext;
 use crate::pattern::Regex;
+use crate::crash_guard::lock;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
@@ -25,8 +26,52 @@ static ON: AtomicBool = AtomicBool::new(false);
 /// The monitor it stands on (1-based; 0: none yet, it opens on the one Sir works on).
 static MONITOR: AtomicUsize = AtomicUsize::new(0);
 
+/// Until when they stand on Sir's TV, drawn for it (`gui_party_tv`): with every picture a little longer.
+static ON_TV: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Whether they show: in a window here, or on the TV.
 pub fn is_on() -> bool {
+    here() || on_tv()
+}
+
+/// Whether their window stands on this PC.
+pub fn here() -> bool {
     ON.load(Ordering::Acquire)
+}
+
+pub fn on_tv() -> bool {
+    lock(&ON_TV).is_some_and(|until| Instant::now() < until)
+}
+
+/// They are to stand on the TV: whatever draws them there begins within this time.
+pub fn to_tv() {
+    *lock(&ON_TV) = Some(Instant::now() + Duration::from_secs(20));
+}
+
+/// They stand there still (false: Sir ended them).
+pub fn still_on_tv() -> bool {
+    let mut on = lock(&ON_TV);
+    if on.is_some() {
+        *on = Some(Instant::now() + Duration::from_secs(4));
+    }
+    on.is_some()
+}
+
+/// They leave the TV; with `here` they come up on this PC instead.
+pub fn off_tv(here: bool) {
+    let there = lock(&ON_TV).take().is_some();
+    crate::tv_show::without_lyrics();
+    if there && here {
+        ON.store(true, Ordering::Release);
+        crate::gui::refresh();
+    }
+}
+
+/// Their window on this PC goes.
+pub fn left_here() {
+    ON.store(false, Ordering::Release);
+    MONITOR.store(0, Ordering::Release);
+    crate::gui::refresh();
 }
 
 /// The monitor it stands on, once it stands somewhere.
@@ -43,6 +88,7 @@ pub fn place(index: usize) {
 pub fn stop() {
     ON.store(false, Ordering::Release);
     MONITOR.store(0, Ordering::Release);
+    off_tv(false);
 }
 
 const WORDS: &str = r"party[\s-]*(?:(?:lyrics?|songtexte?|liedtexte?)(?:[\s-]*(?:mode|modus|video))?|mode|modus)";
@@ -400,19 +446,27 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
             return Ok(say(format!("The party lyrics' {what}: {now}{}.", if is_on() { "" } else { ", once they are on" }), format!("{now}, Sir.")));
         }
     }
-    ON.store(true, Ordering::Release);
-    crate::gui::refresh();
+    // (For the TV no window of theirs is needed here: `tv_show`.)
+    let tv = args["tv"] == true;
+    if tv {
+        to_tv();
+    } else {
+        ON.store(true, Ordering::Release);
+        crate::gui::refresh();
+    }
+    let up = if tv { "The party lyrics are on the TV" } else { "Party lyrics on" };
+    let said = if tv { "The party lyrics are on the TV, Sir" } else { "Party lyrics, Sir" };
     // (Said without a playlist, "show party lyrics" takes the one his protocol names.)
     let playlist = args["playlist"].as_str().map(str::to_string).or_else(|| ctx.protocols.get(PROTOCOL).and_then(|p| playlist_in(&p.steps))).filter(|p| !p.trim().is_empty());
-    let Some(list) = playlist else { return Ok(say("Party lyrics on.", "Party lyrics, Sir.")) };
+    let Some(list) = playlist else { return Ok(say(format!("{up}."), format!("{said}."))) };
     let playing = tokio::time::timeout(Duration::from_secs(2), crate::music::now_playing()).await.ok().flatten().is_some_and(|n| n.playing);
     if playing {
-        return Ok(say("Party lyrics on.", "Party lyrics, Sir."));
+        return Ok(say(format!("{up}."), format!("{said}.")));
     }
     let played = Box::pin(ctx.execute("control_music", &json!({ "action": "play", "playlist_name": list }))).await;
     // (The player's window comes up over them as the music starts: they come back in front, at
     // once and again when a slow player has opened, without taking the keyboard.)
-    if played.success {
+    if played.success && !tv {
         tokio::spawn(async {
             for wait in [0, 3] {
                 tokio::time::sleep(Duration::from_secs(wait)).await;
@@ -421,9 +475,9 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         });
     }
     Ok(if played.success {
-        say(format!("Party lyrics on, with {list}."), format!("Party lyrics, Sir, with {list}."))
+        say(format!("{up}, with {list}."), format!("{said}, with {list}."))
     } else {
-        say(format!("Party lyrics on, but {list} would not play: {}", played.output), "Party lyrics, Sir, but the playlist would not play.")
+        say(format!("{up}, but {list} would not play: {}", played.output), format!("{said}, but the playlist would not play."))
     })
 }
 
@@ -433,6 +487,10 @@ pub fn to_monitor(target: &Value) -> Result<String, String> {
     let current = monitor().or_else(|| crate::own_windows::find(TITLE).and_then(|w| crate::monitors::monitor_at(&monitors, (w.rect[0] + w.rect[2]) / 2, (w.rect[1] + w.rect[3]) / 2)));
     let index = crate::monitors::resolve(target, current, &monitors).ok_or_else(|| crate::monitors::only(monitors.len()))?;
     place(index);
+    // (From the TV they come back to this PC; those here as well move alone.)
+    if !here() {
+        off_tv(true);
+    }
     crate::gui::refresh();
     Ok(format!("The party lyrics fill Monitor {index} now.\nSpoken: On monitor {index}, Sir."))
 }
@@ -440,6 +498,26 @@ pub fn to_monitor(target: &Value) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn on_the_tv_they_need_no_window_here() {
+        stop();
+        assert!(!is_on() && !still_on_tv());
+        to_tv();
+        assert!(is_on() && on_tv() && !here() && still_on_tv());
+        // "Move them to my main monitor", or back: off the TV, in their window.
+        off_tv(true);
+        assert!(here() && !on_tv() && !still_on_tv());
+        // Moved to the TV they leave the PC.
+        to_tv();
+        left_here();
+        assert!(!here() && is_on());
+        stop();
+        assert!(!is_on() && !still_on_tv());
+        // What was not there does not come up here.
+        off_tv(true);
+        assert!(!here());
+    }
 
     #[test]
     fn party_lyrics_are_asked_for_in_his_words() {

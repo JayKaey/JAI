@@ -22,10 +22,34 @@ pub(crate) mod export;
 mod glow;
 #[path = "gui_party_styles.rs"]
 mod styles;
+#[cfg(any(windows, target_os = "linux"))]
+#[path = "gui_party_tv.rs"]
+pub(crate) mod tv;
 #[path = "gui_party_type.rs"]
 mod type_;
 
 pub(crate) use styles::{Deep, Placed};
+
+/// Whose they are, and where their work beside the drawing goes: known once the board has drawn.
+#[cfg(any(windows, target_os = "linux"))]
+static SHOWN_BY: std::sync::OnceLock<(crate::app::Jai, Handle)> = std::sync::OnceLock::new();
+
+/// How Sir has them: the style, the colours, whether words act, and who the two players are.
+pub(crate) struct Style {
+    pub style: String,
+    pub colours: String,
+    pub acts: bool,
+    pub players: [String; 2],
+}
+
+impl Style {
+    pub fn now(config: &crate::config::ConfigStore) -> Self {
+        config.read(|c| {
+            let i = &c.interface;
+            Self { style: i.party_style.clone(), colours: i.party_colours.clone(), acts: i.party_effects, players: [i.party_hero.clone(), i.party_fairy.clone()] }
+        })
+    }
+}
 
 /// What one frame shows.
 struct Shown<'a> {
@@ -92,14 +116,17 @@ fn viewport(monitor: Option<usize>) -> ViewportId {
 
 /// Wake the lyrics directly on resume or seek, even while the covered board rests.
 pub(crate) fn wake() {
-    if let Some(ctx) = super::context() {
+    // (Asked for a window that is gone, egui makes an empty one: they may stand on the TV alone.)
+    if let Some(ctx) = super::context().filter(|_| party_lyrics::here()) {
         ctx.request_repaint_of(viewport(party_lyrics::monitor()));
     }
 }
 
 /// Opens it while it is on (closed by no longer being asked for).
 pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &Handle) {
-    if !party_lyrics::is_on() {
+    #[cfg(any(windows, target_os = "linux"))]
+    SHOWN_BY.get_or_init(|| (app.clone(), rt.clone()));
+    if !party_lyrics::here() {
         *MOTION.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *ASKED.lock().unwrap_or_else(|e| e.into_inner()) = None;
         styles::release(ctx);
@@ -145,7 +172,8 @@ pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &Handle) {
     ctx.show_viewport_deferred(viewport, builder, move |ctx, _| {
         crate::crash_guard::guard("party lyrics", || {
             if ctx.input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape)) {
-                party_lyrics::stop();
+                // (Those on the TV stay.)
+                party_lyrics::left_here();
                 ctx.request_repaint_of(ViewportId::ROOT);
                 return;
             }
@@ -174,52 +202,14 @@ pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &Handle) {
             crate::music_lyrics::want(true, true, &rt);
             // (All of it as it is when this picture is on the screen: when in a refresh it is drawn
             // changes, and whatever glides trembled with that.)
-            let mut song = crate::music_lyrics::timed();
-            let paused = song.as_ref().is_some_and(|s| !s.running);
-            let ahead = if paused { Duration::ZERO } else { super::refresh_times().1 };
-            let (style, colours, acts, players) = app.config().read(|c| (c.interface.party_style.clone(), c.interface.party_colours.clone(), c.interface.party_effects, [c.interface.party_hero.clone(), c.interface.party_fairy.clone()]));
-            styles::wear(&players[0], &players[1]);
-            let set = party_styles::set_named(&colours);
-            let seed = song.as_ref().map_or(0, |s| party_styles::seed(&s.title, &s.artist));
-            let mut motion = MOTION.lock().unwrap_or_else(|e| e.into_inner());
-            let frame = motion.get_or_insert_with(Motion::default);
-            frame.advance(Instant::now() + ahead, paused, || (crate::pc_audio::pulses().0, crate::pc_audio::bands()));
-            if let Some(s) = &mut song {
-                s.position += ahead.as_secs_f32();
-                frame.words(seed, &mut s.lyrics);
-            } else {
-                frame.lyrics = None;
-            }
-            let show = song.as_ref().and_then(|s| staging(&s.title, &s.artist, s.lyrics.as_deref(), &style));
-            let want = set.or(show.and_then(|s| s.look)).or_else(|| song.as_ref().map_or(Some(party_styles::EMBER), |s| crate::party_colours::of(s, &rt, false).map(|c| c.look)));
-            let album = frame.sleeve(ctx, song.as_ref().filter(|_| shows_album(show)), &rt, seed);
-            let (before, look, come) = frame.worn(want, paused && (frame.seed != seed || set.is_some() || party_lyrics::just_chosen()));
-            frame.seed = seed;
-            let (now, kick, bands) = (frame.elapsed.as_secs_f32(), frame.kick, frame.bands);
-            drop(motion);
-            let score = song.as_ref().and_then(|s| s.lyrics.as_ref()).map(|l| score_of(l, &style, seed, show));
-            // (A song with a show and no words yet, or none at all, has its scene all the same.)
-            let score = score.or_else(|| show.map(|s| Arc::new(Score { backdrop: s.backdrop, stage: s.stage, film: s.title == "fairy", ..Score::default() })));
-            let note = corner(ctx, song.as_ref(), [&style, &colours, if acts { "on" } else { "off" }]);
-            let shown = Shown {
-                album: album.as_ref(),
-                title: song.as_ref().map_or("", |s| s.title.as_str()),
-                artist: song.as_ref().map_or("", |s| s.artist.as_str()),
-                score: score.as_deref(),
-                none: song.as_ref().is_some_and(|s| s.searched && s.lyrics.is_none()),
-                position: song.as_ref().map_or(0.0, |s| s.position),
-                now,
-                // (The light's own clock runs evenly: quicker with louder music, it pumped.)
-                drift: now * 0.9,
-                kick,
-                bands: &bands,
-                acts,
-                before,
-                look,
-                come,
-                note: &note,
+            let when = |paused| {
+                let ahead = if paused { Duration::ZERO } else { super::refresh_times().1 };
+                (Instant::now() + ahead, ahead.as_secs_f32())
             };
-            egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| paint(ui.painter(), ui.max_rect(), &shown));
+            let mut motion = MOTION.lock().unwrap_or_else(|e| e.into_inner());
+            let paused = stage(ctx, &rt, &Style::now(app.config()), crate::music_lyrics::timed(), motion.get_or_insert_with(Motion::default), when, |shown| {
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| paint(ui.painter(), ui.max_rect(), shown));
+            });
             if paused {
                 // Keep the follower alive and pick up asynchronous settings and words.
                 ctx.request_repaint_after(Duration::from_millis(500));
@@ -228,6 +218,52 @@ pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &Handle) {
             }
         });
     });
+}
+
+/// Works out one picture of the song and hands it to `draw`; whether the song stands still. `when`, asked once that is
+/// known: the moment the picture is for, and how far that is from now (s).
+fn stage(ctx: &egui::Context, rt: &Handle, style: &Style, mut song: Option<crate::music_lyrics::Timed>, frame: &mut Motion, when: impl FnOnce(bool) -> (Instant, f32), draw: impl FnOnce(&Shown)) -> bool {
+    let paused = song.as_ref().is_some_and(|s| !s.running);
+    let (at, ahead) = when(paused);
+    styles::wear(&style.players[0], &style.players[1]);
+    let set = party_styles::set_named(&style.colours);
+    let seed = song.as_ref().map_or(0, |s| party_styles::seed(&s.title, &s.artist));
+    frame.advance(at, paused, || (crate::pc_audio::pulses().0, crate::pc_audio::bands()));
+    if let Some(s) = &mut song {
+        s.position += ahead;
+        frame.words(seed, &mut s.lyrics);
+    } else {
+        frame.lyrics = None;
+    }
+    let show = song.as_ref().and_then(|s| staging(&s.title, &s.artist, s.lyrics.as_deref(), &style.style));
+    let want = set.or(show.and_then(|s| s.look)).or_else(|| song.as_ref().map_or(Some(party_styles::EMBER), |s| crate::party_colours::of(s, rt, false).map(|c| c.look)));
+    let album = frame.sleeve(ctx, song.as_ref().filter(|_| shows_album(show)), rt, seed);
+    let (before, look, come) = frame.worn(want, paused && (frame.seed != seed || set.is_some() || party_lyrics::just_chosen()));
+    frame.seed = seed;
+    let now = frame.elapsed.as_secs_f32();
+    let score = song.as_ref().and_then(|s| s.lyrics.as_ref()).map(|l| score_of(l, &style.style, seed, show));
+    // (A song with a show and no words yet, or none at all, has its scene all the same.)
+    let score = score.or_else(|| show.map(|s| Arc::new(Score { backdrop: s.backdrop, stage: s.stage, film: s.title == "fairy", ..Score::default() })));
+    let note = corner(ctx, song.as_ref(), [&style.style, &style.colours, if style.acts { "on" } else { "off" }]);
+    draw(&Shown {
+        album: album.as_ref(),
+        title: song.as_ref().map_or("", |s| s.title.as_str()),
+        artist: song.as_ref().map_or("", |s| s.artist.as_str()),
+        score: score.as_deref(),
+        none: song.as_ref().is_some_and(|s| s.searched && s.lyrics.is_none()),
+        position: song.as_ref().map_or(0.0, |s| s.position),
+        now,
+        // (The light's own clock runs evenly: quicker with louder music, it pumped.)
+        drift: now * 0.9,
+        kick: frame.kick,
+        bands: &frame.bands,
+        acts: style.acts,
+        before,
+        look,
+        come,
+        note: &note,
+    });
+    paused
 }
 
 fn shows_album(show: Option<&crate::party_shows::Show>) -> bool {

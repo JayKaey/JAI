@@ -1866,7 +1866,9 @@ impl ToolContext {
             return crate::monitors::move_everything(monitor, args.get("swap_with").cloned()).await;
         }
         // The party lyrics ("move it to my third monitor" while they are up): the whole of that one.
-        if crate::party_lyrics::is_on() && (focus::is_pronoun(name) || crate::party_lyrics::named(name)) {
+        // (On the TV they are not what lies before him: there "them" means them, "it" a window.)
+        let them = matches!(name.to_lowercase().as_str(), "them" | "these" | "those");
+        if crate::party_lyrics::is_on() && (them || crate::party_lyrics::named(name) || crate::party_lyrics::here() && focus::is_pronoun(name)) {
             return crate::party_lyrics::to_monitor(&monitor);
         }
         if names_jai(name) || matches!(name.to_lowercase().as_str(), "hud" | "the hud" | "your hud" | "your window" | "your interface") {

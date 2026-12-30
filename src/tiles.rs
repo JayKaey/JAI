@@ -749,8 +749,12 @@ pub fn command(original: &str) -> Option<Value> {
         return Some(json!({ "action": "move", "what": name, "spot": spot, "on": on(&c) }));
     }
     static OVER: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:move|shift|bring|send|verschiebe?|schiebe?) (?P<what>.+?)(?:[ -]?widgets?)?(?: over)? ON"));
-    if let Some((c, name)) = OVER.captures(&s).and_then(|c| there(&c["what"]).map(|name| (c, name))).filter(|(_, name)| name != "all") {
-        return put(vec![name], on(&c)).filter(|_| monitor.is_some() || on(&c) != "screen");
+    if let Some(c) = OVER.captures(&s) {
+        // (Said to be a widget and standing nowhere yet: it is put up there.)
+        let new = || Some(parts(&c["what"])).filter(|names| word && !of_the_hud(names));
+        if let Some(names) = there(&c["what"]).map(|name| vec![name]).or_else(new).filter(|names| names[0] != "all") {
+            return put(names, on(&c)).filter(|_| monitor.is_some() || on(&c) != "screen");
+        }
     }
     if let Some(c) = OFF.captures(&s) {
         let (from, word, names) = (on(&c), c.name("word").is_some(), parts(&c["what"]));
@@ -1059,6 +1063,7 @@ pub(crate) mod tests {
             ("Add another widget to my screen", put(&[], "screen")),
             ("Put all widgets on the TV", put(&["clock", "weather"], "tv")),
             ("Add my calendar widget to the TV", put(&["my calendar"], "tv")),
+            ("Move the weather widget to my TV", put(&["weather"], "tv")),
             ("I want a bitcoin widget on my screen", put(&["bitcoin"], "screen")),
             ("Make a widget with the air quality", put(&["air quality"], "")),
             ("Make a widget with the population of Hamburg on the TV", put(&["population of hamburg"], "tv")),

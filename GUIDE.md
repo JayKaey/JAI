@@ -1349,7 +1349,7 @@ for every song) move the words, "reset the lyrics timing" or Backspace puts them
 the lyrics timing" or D shows the clock, the source and the word it is at.
 
 It opens on the monitor you work on; "move the party lyrics to my third monitor" (or, while it shows,
-"move it to my 3rd monitor") fills that one instead. "Party lyrics off", "stop the party lyrics",
+"move it to my 3rd monitor") fills that one instead, and "move them to my TV" your [Samsung TV](#samsung-tv). "Party lyrics off", "stop the party lyrics",
 "deactivate party lyrics mode" or Escape ends it. The "party lyrics" protocol (in the protocol
 window) starts it, and its step names the playlist he plays when nothing is playing: "show party
 lyrics, if no music is playing play Party Mix". Change that step there to pick another list.
@@ -3330,11 +3330,18 @@ he comes back into it by himself. Two things a Samsung TV asks for first:
 
 **What stands on the PC, on the TV** (`tv_show.rs`). "Show my screen on the TV" (or "my second monitor",
 "this window", "Discord"): a live film of it with the PC's sound, as large as the TV takes (1920 × 1080)
-and a second or two behind. "Show the news on the TV", "show the party lyrics on the TV": a view of his
+and a second or two behind. "Show the news on the TV", "move the Earth to my TV": a view of his
 own he opens here for it. What he only says, such as the weather, stands there in large letters. "Show my holiday pictures on the
 TV", "show the pictures from yesterday on the TV": they take turns, and "next picture on the TV" turns to the next. "Put the timer on the TV", "show the time on the
 TV", "put happy birthday on the TV". "Count down to New Year on the TV" shows the last minute in large
 figures, then the year and fireworks. "Take that off the TV" ends it. While he speaks, a film is quieter.
+
+**The party lyrics on the TV** (`gui_party_tv.rs`). "Move the party lyrics to my TV", "party lyrics on the TV",
+"schieb die Party Lyrics auf den Fernseher": he draws them for the TV alone, 1920 × 1080 and 60 pictures a second,
+and needs no window on the PC for it. The song's sound sets the film's clock and every picture is drawn for its own
+moment, so a busy PC does not make them stutter there. "Move" closes their window here, "show" leaves it. "Bring
+them back to my PC" or "move them to my second monitor" takes them home again. The film is encoded by the
+graphics card (NVENC, VAAPI, AMF or Quick Sync), or by the processor where the card has no encoder.
 
 **Your music on the TV** (`tv_player.rs`). "Play my music on the TV" needs no page of his there: he turns
 the TV on if it sleeps and gives its own player for the home network (DLNA) an address of this PC's, from

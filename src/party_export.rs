@@ -86,15 +86,7 @@ pub(crate) async fn order(ctx: &ToolContext, action: &str) -> Result<String, Str
         .ok_or("Play the song in a music player first.")?;
     let ffmpeg = crate::features::find_tool("ffmpeg").ok_or("I need FFmpeg to export a video, and it is not installed.")?;
     let dir = crate::study_assistant::downloads_dir().unwrap_or_else(|| crate::features::user_folder("Downloads"));
-    let style = ctx.config.read(|c| {
-        let i = &c.interface;
-        party_video::Style {
-            style: i.party_style.clone(),
-            colours: i.party_colours.clone(),
-            acts: i.party_effects,
-            players: [i.party_hero.clone(), i.party_fairy.clone()],
-        }
-    });
+    let style = party_video::Style::now(&ctx.config);
     let cancel = STATE.lock().unwrap_or_else(|e| e.into_inner()).begin()?;
     let (rt, pim, title) = (Handle::current(), ctx.pim.clone(), track.title.clone());
     let worker = std::thread::Builder::new().name("jai-party-video".into()).spawn(move || {

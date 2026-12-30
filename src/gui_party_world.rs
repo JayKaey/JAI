@@ -255,7 +255,8 @@ pub(crate) fn release_gl(gl: &glow::Context) {
 
 /// Once the party has closed: the film goes, and the card's memory on the next frame.
 pub(crate) fn release(ctx: &egui::Context) {
-    let film = FILM.lock().unwrap_or_else(PoisonError::into_inner).take();
+    // (Those on the TV show the same film.)
+    let film = if crate::party_lyrics::on_tv() { None } else { FILM.lock().unwrap_or_else(PoisonError::into_inner).take() };
     if film.is_none() && !super::iron::reactor::STAGE.allocated() && !super::rhapsody::STAGE.allocated() && OUTPUT.with_borrow(|out| out.renderer.is_none()) {
         return;
     }

@@ -95,6 +95,9 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-30",
         name: "Calm beside your games",
         entries: &[
+            new("The party lyrics fill your TV", "Drawn for the TV itself, as large as it is, sharp and even, with no window on the PC.", "tv_lyrics"),
+            better("“Move … to my TV” means the TV", "The party lyrics, the Earth or a window go there. “Back to my PC” brings them home."),
+            better("His core on the TV moves evenly", "Up to three helpers reckon his pictures there, one after the other, so a slow TV keeps up."),
             new("J.A.I. as an app on your TV", "One press among the TV's apps and he is there. He puts himself onto your Samsung TV.", "tv_app"),
             fixed("His core on the TV is sharp", "A slow TV drew him coarser and coarser and was no quicker for it. Now he stays sharp."),
             new("Widgets on your TV and your desktop", "The time, the weather, your day, the music, timers or the PC's load, always in sight.", "screen_widgets"),
@@ -2320,6 +2323,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "He speaks from your Samsung TV over your home network, while the PC stays where it is: his voice comes out of the TV's speakers, his core and his words stand on its screen. Your phone's page is his ear down there: with \"Listen all the time\" you lay it down and say his name, and he answers from the TV. What stands on this PC he shows there: the screen, one window, your music, pictures, a timer, the countdown to New Year. He plays videos there, says a word to whoever is down there, and works the TV as its remote does: on and off, louder and quieter, YouTube or Netflix.",
         say: &["Jay, talk from the TV.", "Jay, show my screen on the TV.", "Jay, play Thunderstruck on the TV.", "Jay, count down to New Year on the TV.", "Jay, say on the TV that dinner is ready.", "Jay, come back to the PC.", "Jay, set the TV to 15."],
         know: "For Samsung TVs from 2016 on. The first time, the TV asks on its screen whether he may. After that, OK on his page in the TV's browser brings him, and OK while he is there opens a line to write or dictate. Its setting \"Power on with mobile\" lets him wake it from its sleep.",
+    },
+    Explanation {
+        id: "tv_lyrics",
+        title: "The party lyrics on your TV",
+        what: "He draws them for the TV itself: 1920 by 1080, sixty pictures a second, each for its own moment, with the song's sound beside them. Before, the TV got a film of their window here and with it the shape of your monitor, an upright strip on an upright one. No window has to stand on the PC for it, and a game on this PC does not make them stutter there: the TV is two seconds behind, and what comes late is caught up unseen. Styles, colours and the words' timing follow what you tell him, as on the PC.",
+        say: &["Jay, move the party lyrics to my TV.", "Jay, party lyrics on the TV.", "Jay, bring the party lyrics back to my PC.", "Jay, take the party lyrics off the TV."],
+        know: "“Move” takes them from the PC, “show” leaves their window there as well. Your graphics card encodes the film; without one that can, the processor does, which takes two or three of its cores.",
     },
     Explanation {
         id: "tv_app",

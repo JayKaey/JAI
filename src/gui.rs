@@ -80,7 +80,7 @@ mod departures_view;
 #[path = "gui_party.rs"]
 mod party_view;
 #[cfg(any(windows, target_os = "linux"))]
-pub(crate) use party_view::export as party_video;
+pub(crate) use party_view::{export as party_video, tv as party_tv};
 pub(crate) use party_view::wake as wake_lyrics;
 /// (The wooden board and the turned men of "Rook B1" stand in his chess window, too.)
 pub(crate) use party_view::{Deep as DeepBoard, Placed as DeepMan};
@@ -7086,7 +7086,7 @@ impl HudApp {
         // (Behind J.A.I.OS's shell nobody ever sees the board: at rest it draws as beside a game.)
         let fps = if self.as_background() { background_fps(fps, active, self.emblem_unseen(), crate::hud_feel::game_in_front() || self.behind_shell) } else { fps };
         // (The music's spectrum on the emblem keeps him turning, whoever is at the PC.)
-        let fps = fps.max(music_fps(self.emblem_music, self.emblem_unseen(), crate::hud_feel::game_on_screen(), crate::party_lyrics::is_on()));
+        let fps = fps.max(music_fps(self.emblem_music, self.emblem_unseen(), crate::hud_feel::game_on_screen(), crate::party_lyrics::here()));
         let beside_game = crate::hud_feel::game_on_screen() && !pointer;
         let fps = if beside_game { fps.min(BESIDE_GAME_FPS) } else { fps };
         // (In a call as few as `rounds` lets him draw while Sir is elsewhere: at a window of his
@@ -7124,7 +7124,7 @@ const BESIDE_GAME_FPS: f32 = 30.0;
 /// game is on. (2026-12-23: people talking near the microphone drew 25 of them a second behind
 /// the game, and it lost a tenth of its frames.)
 fn board_waits() -> Option<Duration> {
-    if crate::party_lyrics::is_on() {
+    if crate::party_lyrics::here() {
         Some(BOARD_PAUSE)
     } else if crate::wallpaper::game_covers_emblem() {
         Some(Duration::from_millis(120))
@@ -7140,7 +7140,7 @@ fn game_has_only_screen(gaming: bool, screens: usize, fullscreen: impl FnOnce() 
 }
 
 fn board_steps_back() -> bool {
-    crate::party_lyrics::is_on() || crate::wallpaper::game_covers_emblem()
+    crate::party_lyrics::here() || crate::wallpaper::game_covers_emblem()
 }
 
 /// Asks for the next frame of something moving in this window: at once, but on the board
@@ -11214,7 +11214,7 @@ impl HudApp {
         // drew all his monitors for the orb while the processor thought of the answer); what Sir
         // does with it is carried out in the board's next frame.
         let mut did = OrbClick::Nothing;
-        let aside = beside_game || crate::party_lyrics::is_on();
+        let aside = beside_game || crate::party_lyrics::here();
         let fps = orb_fps(resting || beside_game, talking || progress == Some(None), aside, nobody_watching());
         self.orb_alone = resting && iface.animations && crate::wallpaper::out_of_sight();
         if self.orb_alone {
