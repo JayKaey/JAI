@@ -31,7 +31,7 @@ pub fn begins(pcm: &[f32]) -> Vec<f32> {
             let from = (look * step) as isize - WINDOW as isize / 2;
             let mut re: Vec<f32> = (0..WINDOW).map(|i| usize::try_from(from + i as isize).ok().and_then(|k| pcm.get(k)).copied().unwrap_or(0.0) * (0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / WINDOW as f32).cos())).collect();
             let mut im = vec![0.0; WINDOW];
-            crate::fish_zero_shot_tts::fft(&mut re, &mut im, false);
+            crate::fft::fft(&mut re, &mut im, false);
             let mut loud = [0.0f32; BANDS];
             for k in low..high {
                 loud[band(k)] += re[k] * re[k] + im[k] * im[k];

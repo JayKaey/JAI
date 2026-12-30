@@ -335,7 +335,7 @@ fn bands(pcm: &[f32], before: usize, frames: std::ops::Range<usize>, loudest: &m
             let place = i + (FFT - FRAME) / 2;
             re[place] = at(frame * 160 + place) * h;
         }
-        crate::fish_zero_shot_tts::fft(&mut re, &mut im, false);
+        crate::fft::fft(&mut re, &mut im, false);
         out.extend(filters.iter().map(|f| 10.0 * f.iter().map(|(k, w)| w * (re[*k] * re[*k] + im[*k] * im[*k])).sum::<f32>().max(1e-10).log10()));
     }
     *loudest = out.iter().copied().fold(*loudest, f32::max);

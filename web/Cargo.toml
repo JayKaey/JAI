@@ -1,0 +1,28 @@
+# His core for a browser (see src/lib.rs). A crate of its own: it is built for WebAssembly by `tools/web.sh`, and what comes
+# out, `assets/core.wasm`, lies in the repository, so that J.A.I. himself builds without it.
+[package]
+name = "jai-web"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# (Its own workspace: never part of J.A.I.'s crate above it.)
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# (The version J.A.I. himself is built with.)
+egui = { version = "0.29.1", default-features = false }
+
+[build-dependencies]
+# (J.A.I.'s own build script needs it.)
+embed-resource = "3"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

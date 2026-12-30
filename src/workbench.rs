@@ -280,7 +280,12 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
         "clipboard_history" => {
             let (said, restore) = bench.clips.tool(args)?;
             match restore {
-                Some(text) => crate::clipboard::write(&text).await?,
+                Some(text) => {
+                    crate::clipboard::write(&text).await?;
+                    if args["paste"] == true {
+                        return crate::kit_typing::keys(tools, &json!({ "keys": "paste" })).await;
+                    }
+                }
                 None if !matches!(str_arg(args, &["action"]).unwrap_or("list"), "clear" | "pause" | "resume") => show(tools, "clipboard_history", "Clipboard history", &said, 620.0, 460.0),
                 None => {}
             }
@@ -416,6 +421,14 @@ static CLIP_CONTROL: LazyLock<Regex> = LazyLock::new(|| re(r"^(clear|empty|forge
 static CLIP_RESTORE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:restore|copy|bring back|put back)\s+(?:the\s+)?(?:(first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th|last|previous|one before)\s+)?(?:clipboard\s+)?(?:entry|copy|thing i copied|clipboard)(?:\s+(?:number\s+)?(\d{1,2}))?(?:\s+again)?$|^copy (?:the\s+)?(?:previous|last) (?:thing|one)(?: again)?$"));
 static TILE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:tile|arrange|organi[sz]e|put|place|line up|snap|sort)\s+(?:all\s+)?my\s+(?:open\s+)?(?:windows|apps|programs|programme)(?:\s+(.+))?$|^(?:ordne|kachel|sortiere)\s+meine\s+(?:fenster|programme)(?:\s+(.+))?$|^(?:meine\s+)?fenster\s+(nebeneinander|untereinander|im raster|kacheln)(?:\s+(.+))?$"));
 static COMPLETE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:what can i say|which commands?|what commands?)\s+(?:that\s+)?(?:starts?|begins?|beginning|starting)\s+with\s+(.+)$|^(?:complete|autocomplete|suggest commands for|commands (?:for|with|starting with))\s+(.+)$|^welche befehle (?:beginnen|fangen) mit\s+(.+?)(?:\s+an)?$"));
+
+/// "Paste the one before", "paste the third thing I copied", "füg das davor ein": an older copy, put in where he writes.
+static CLIP_PASTE: LazyLock<Regex> = LazyLock::new(|| {
+    re(concat!(
+        r"^(?:paste|insert)(?: in)? (?:the )?(?:(first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th|previous|one before)(?: clipboard)?(?: (?:entry|copy|one|text|thing))?|(?:last but one|second[ -]last|second to last|one i copied before|text i copied before|what i (?:had )?copied before)(?: (?:entry|copy|one|text|thing))?)(?: i copied)?(?: (?:that|this|it))?$",
+        r"|^füge? (?:das|den text) (?:davor|vorherige|vorletzte|von vorhin) ein$"
+    ))
+});
 
 /// The 1-based clipboard entry an ordinal means ("second" → 2, "last" → 1, "previous" → 2).
 fn ordinal(word: &str) -> usize {
@@ -624,6 +637,9 @@ pub fn route_text(text: &str) -> Option<Route> {
         };
         return verbatim("clipboard_history", json!({ "action": action }));
     }
+    if let Some(c) = CLIP_PASTE.captures(&s) {
+        return verbatim("clipboard_history", json!({ "action": "restore", "index": ordinal(c.get(1).map_or("previous", |m| m.as_str())), "paste": true }));
+    }
     if let Some(c) = CLIP_RESTORE.captures(&s) {
         let index = c.get(2).and_then(|m| m.as_str().parse::<usize>().ok()).unwrap_or_else(|| ordinal(c.get(1).map_or("previous", |m| m.as_str())));
         return verbatim("clipboard_history", json!({ "action": "restore", "index": index }));
@@ -697,6 +713,7 @@ mod tests {
         expect("What did I use today?", "screen_time_report", json!({"action": "today"}));
         expect("How long was I on the PC yesterday?", "screen_time_report", json!({"action": "past", "when": "yesterday"}));
         expect("Screen time last week", "screen_time_report", json!({"action": "past", "when": "last week"}));
+        expect("How long was I on the PC in the last ten days?", "screen_time_report", json!({"action": "past", "when": "in the last ten days"}));
         expect("Which program did I use most this week?", "screen_time_report", json!({"action": "past", "when": "this week", "most": true}));
         expect("How long did I use Discord on Monday?", "screen_time_report", json!({"action": "past", "when": "monday", "app": "discord"}));
         expect("Wie lange war ich gestern am PC?", "screen_time_report", json!({"action": "past", "when": "gestern"}));
@@ -718,6 +735,10 @@ mod tests {
         expect("clear the clipboard history", "clipboard_history", json!({"action": "clear"}));
         expect("pause the clipboard history", "clipboard_history", json!({"action": "pause"}));
         expect("restore the third clipboard entry", "clipboard_history", json!({"action": "restore", "index": 3}));
+        expect("Paste the one before", "clipboard_history", json!({"action": "restore", "index": 2, "paste": true}));
+        expect("Paste what I copied before that", "clipboard_history", json!({"action": "restore", "index": 2, "paste": true}));
+        expect("Paste the third thing I copied", "clipboard_history", json!({"action": "restore", "index": 3, "paste": true}));
+        expect("Füg das davor ein", "clipboard_history", json!({"action": "restore", "index": 2, "paste": true}));
         expect("Tile my windows side by side", "tile_windows", json!({"layout": "side_by_side"}));
         expect("put my windows in a grid on monitor 2", "tile_windows", json!({"layout": "grid", "monitor": "2"}));
         expect("arrange my windows", "tile_windows", json!({"layout": null}));

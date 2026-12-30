@@ -25,6 +25,13 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tracing::{debug, info, warn};
 
 const PAGE: &str = include_str!("../assets/satellite.html");
+
+/// One of his pages for a phone or a TV. (`JAI_PAGES=<folder>`: as it lies there, to try a change on the real screen
+/// without a new build.)
+pub(crate) fn page_of(name: &str, built_in: &'static str) -> std::borrow::Cow<'static, str> {
+    let tried = std::env::var("JAI_PAGES").ok().and_then(|at| std::fs::read_to_string(std::path::Path::new(&at).join(name)).ok());
+    tried.map_or(built_in.into(), Into::into)
+}
 const CERT_FILE: &str = "satellite_cert.der";
 const KEY_FILE: &str = "satellite_key.p8";
 const SAN_FILE: &str = "satellite_cert.json";
@@ -277,11 +284,25 @@ async fn handle_tv(mut stream: tokio::net::TcpStream, app: Jai, peer: SocketAddr
         if let Some(door) = crate::tv::door(peer.ip()).filter(|_| req.path == "/tv" && req.method == "GET") {
             return respond(&mut stream, "200 OK", "text/html; charset=utf-8", door.as_bytes()).await;
         }
+        if let ("POST", "/tv/come") = (req.method.as_str(), req.path.as_str()) {
+            if let Some(key) = crate::tv::called(peer.ip(), req.json()["pass"].as_str().unwrap_or("")) {
+                return respond_json(&mut stream, "200 OK", &json!({ "k": key })).await;
+            }
+        }
         respond_json(&mut stream, "403 Forbidden", &json!({ "error": "This page is closed." })).await;
         return;
     }
     match (req.method.as_str(), req.path.as_str()) {
-        ("GET", "/tv") => respond(&mut stream, "200 OK", "text/html; charset=utf-8", crate::tv::PAGE.as_bytes()).await,
+        ("GET", "/tv") => respond(&mut stream, "200 OK", "text/html; charset=utf-8", crate::tv::page().as_bytes()).await,
+        // (What Sir writes or dictates there with its remote: from the TV itself alone.)
+        ("POST", "/tv/ask") if crate::tv::is_his(peer.ip()) => {
+            let said = req.json()["text"].as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(400).collect::<String>();
+            if said.is_empty() {
+                return respond_json(&mut stream, "400 Bad Request", &json!({ "error": "text required" })).await;
+            }
+            info!("[TV] Said there: {said}");
+            respond_json(&mut stream, "200 OK", &chat(&app, &said, false).await).await;
+        }
         ("GET", "/tv/voice") => match req.param("n").and_then(|n| n.parse().ok()).and_then(crate::tv::clause) {
             Some(wav) => respond(&mut stream, "200 OK", "audio/wav", &wav).await,
             None => respond_json(&mut stream, "404 Not Found", &json!({ "error": "gone" })).await,
@@ -300,6 +321,7 @@ async fn handle_tv(mut stream: tokio::net::TcpStream, app: Jai, peer: SocketAddr
             Some(picture) => respond(&mut stream, "200 OK", "image/jpeg", &picture).await,
             None => respond_json(&mut stream, "404 Not Found", &json!({ "error": "no cover" })).await,
         },
+        ("GET", "/tv/core.wasm") => respond(&mut stream, "200 OK", "application/wasm", CORE).await,
         ("GET", "/tv/figures") => respond(&mut stream, "200 OK", "font/ttf", include_bytes!("../assets/fonts/Oxanium-Light.ttf")).await,
         ("GET", "/tv/labels") => respond(&mut stream, "200 OK", "font/ttf", include_bytes!("../assets/fonts/Michroma-Regular.ttf")).await,
         ("GET", "/tv/body") => respond(&mut stream, "200 OK", "font/ttf", include_bytes!("../assets/fonts/Barlow-Medium.ttf")).await,
@@ -311,12 +333,8 @@ async fn handle_tv(mut stream: tokio::net::TcpStream, app: Jai, peer: SocketAddr
 async fn tv_events(mut stream: tokio::net::TcpStream, app: Jai) {
     use tokio::sync::broadcast::error::RecvError;
     let Some(mut news) = crate::tv::join() else { return };
-    let mut line = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\ndata: {}\n\ndata: {}\n\n",
-        json!({ "colours": theme_colours(&crate::holo::theme()) }),
-        crate::tv_show::now()
-    );
-    let (mut told, mut quiet) = (String::new(), 0);
+    let mut line = format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\ndata: {}\n\n", crate::tv_show::now());
+    let (mut told, mut quiet) = (serde_json::Map::new(), 0);
     loop {
         if !crate::tv::page_lives() || !line.is_empty() && (stream.write_all(line.as_bytes()).await.is_err() || stream.flush().await.is_err()) {
             return;
@@ -327,12 +345,13 @@ async fn tv_events(mut stream: tokio::net::TcpStream, app: Jai) {
                 Err(RecvError::Lagged(_)) => String::new(),
                 Err(RecvError::Closed) => return,
             },
-            _ = tokio::time::sleep(Duration::from_millis(200)) => {
-                let state = app.hud_state().state;
+            _ = tokio::time::sleep(Duration::from_millis(if told.is_empty() { 0 } else { 200 })) => {
                 quiet += 1;
-                if state != told {
-                    told.clone_from(&state);
-                    format!("data: {}\n\n", json!({ "state": state }))
+                let mut news = core_now(&app);
+                news.retain(|part, now| told.get(part) != Some(&*now));
+                if !news.is_empty() {
+                    told.extend(news.clone());
+                    format!("data: {}\n\n", Value::Object(news))
                 } else if quiet % 15 == 0 {
                     // (A page that is gone is noticed by what can't be sent to it.)
                     ":\n\n".to_string()
@@ -342,6 +361,25 @@ async fn tv_events(mut stream: tokio::net::TcpStream, app: Jai) {
             }
         };
     }
+}
+
+/// What a page draws his core from, as the HUD does: his colours, which core, how he is, and how hard each layer of his
+/// mind works (0-10).
+fn core_now(app: &Jai) -> serde_json::Map<String, Value> {
+    let parts = [
+        ("colours", theme_colours(&crate::holo::theme())),
+        ("complex", json!(app.config().read(|c| c.interface.core_style == "complex"))),
+        ("state", json!(app.hud_state().state)),
+        ("mind", json!(crate::mind_activity::layers(std::time::Instant::now()).map(|l| (l * 10.0).round() as u8))),
+    ];
+    parts.into_iter().map(|(part, now)| (part.to_string(), now)).collect()
+}
+
+/// His core for a browser: the HUD's own drawing (`web/`), and what hands it to the graphics card.
+const CORE: &[u8] = include_bytes!("../assets/core.wasm");
+/// `page` with that script in it.
+pub(crate) fn with_core(page: &str) -> String {
+    page.replace("/*core.js*/", &page_of("core.js", include_str!("../assets/core.js")))
 }
 
 // --------------------------------------------------------------------- the server ----
@@ -386,8 +424,8 @@ impl Request {
 /// and asking for an account (small bodies only). The TV's page too: `handle_tv` says who gets it.
 fn public(method: &str, path: &str, length: usize) -> bool {
     match method {
-        "GET" => length == 0 && (path == "/" || path.starts_with(STATIC) || matches!(path, "/satellite" | "/satellite/" | "/satellite/manifest.webmanifest" | "/api/themes" | "/install" | "/tv")),
-        "POST" => length <= 4096 && matches!(path, "/api/login" | "/api/signup" | "/api/signup/finish" | "/api/admin/login"),
+        "GET" => length == 0 && (path == "/" || path.starts_with(STATIC) || matches!(path, "/satellite" | "/satellite/" | "/satellite/manifest.webmanifest" | "/api/themes" | "/install" | "/tv" | "/tv/ear")),
+        "POST" => length <= 4096 && matches!(path, "/api/login" | "/api/signup" | "/api/signup/finish" | "/api/admin/login" | "/tv/come" | "/tv/ear"),
         _ => false,
     }
 }
@@ -457,8 +495,10 @@ async fn read_request<S: AsyncRead + Unpin>(stream: &mut S, known: impl Fn(&str)
 }
 
 async fn respond<S: AsyncWrite + Unpin>(stream: &mut S, status: &str, content_type: &str, body: &[u8]) {
+    // (His core and his letters are the same every time, and a megabyte: a phone keeps them.)
+    let kept = if matches!(content_type, "application/wasm" | "font/ttf") { "private, max-age=604800" } else { "no-store" };
     let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: {kept}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n",
         body.len()
     );
     let _ = stream.write_all(head.as_bytes()).await;
@@ -499,6 +539,7 @@ fn static_asset(path: &str) -> Option<(&'static str, Vec<u8>)> {
     match path.strip_prefix(STATIC)? {
         // The HUD's own faces, by name: label, figure, head, body, mono.
         font if font.ends_with(".ttf") => crate::holo::face_file(font.trim_end_matches(".ttf")).map(|b| ("font/ttf", b.to_vec())),
+        "core.wasm" => Some(("application/wasm", CORE.to_vec())),
         "icon.png" => icon(512),
         "icon-192.png" => icon(192),
         _ => None,
@@ -627,7 +668,7 @@ async fn open_to_anyone<S: AsyncWrite + Unpin>(stream: &mut S, req: &Request, wh
         ("GET", "/satellite") | ("GET", "/satellite/") => {
             // (Sir's pairing link carries his key and the page keeps it; anyone else's logs in.)
             let key = if who == Some(&Caller::Sir) { token } else { "" };
-            let page = PAGE.replace("\"__JAI_KEY__\"", &script_value(&json!(key))).replace("\"__JAI_THEME__\"", &script_value(&theme_colours(&crate::holo_theme::current())));
+            let page = with_core(&page_of("satellite.html", PAGE)).replace("__JAI_VERSION__", env!("CARGO_PKG_VERSION")).replace("\"__JAI_KEY__\"", &script_value(&json!(key))).replace("\"__JAI_THEME__\"", &script_value(&theme_colours(&crate::holo_theme::current())));
             respond(stream, "200 OK", "text/html; charset=utf-8", page.as_bytes()).await;
             info!("[SATELLITE] {from} opened the satellite");
         }
@@ -785,6 +826,13 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, app: Jai, peer
         }
         Err(_) => return,
     };
+    if req.path == "/tv/ear" && crate::tv::is_his(peer.ip()) {
+        if req.method == "GET" {
+            return respond(&mut stream, "200 OK", "text/html; charset=utf-8", page_of("tv_ear.html", include_str!("../assets/tv_ear.html")).as_bytes()).await;
+        }
+        crate::tv::ears_found(&req.json());
+        return respond_json(&mut stream, "200 OK", &json!({ "ok": true })).await;
+    }
     if req.path == "/" || req.path.is_empty() {
         respond(&mut stream, "200 OK", "text/html; charset=utf-8", b"<!doctype html><meta name=viewport content='width=device-width'><meta http-equiv=refresh content='0;url=/satellite'><body style='background:#000;color:#eef3f7;font-family:sans-serif;padding:2em'><h2>J.A.I.</h2><p><a style='color:#ffd400' href='/satellite'>Log in</a></p>").await;
         return;
@@ -915,8 +963,25 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, app: Jai, peer
                 respond_json(&mut stream, "503 Service Unavailable", &json!({ "error": "His voice is not ready." })).await;
             }
         }
+        // The cover of what plays.
+        ("GET", "/api/cover") => {
+            let cover = match crate::music::now_playing().await {
+                Some(now) => crate::music::cover(&now.app, &now.title).await,
+                None => None,
+            };
+            match cover {
+                Some(picture) => respond(&mut stream, "200 OK", "image/jpeg", &picture).await,
+                None => respond_json(&mut stream, "404 Not Found", &json!({ "error": "no cover" })).await,
+            }
+        }
         ("GET", "/api/state") => {
             let since: u64 = req.param("since").and_then(|s| s.parse().ok()).unwrap_or(0);
+            // (Asking the players takes a moment: only for the page with their keys.)
+            let music = if req.param("music").is_some() { crate::music::now_playing().await } else { None };
+            let music = music.map(|m| {
+                let since = m.position_at.filter(|_| m.playing).map_or(0.0, |at| at.elapsed().as_secs_f32());
+                json!({ "app": m.app, "title": m.title, "artist": m.artist, "playing": m.playing, "position": m.position.map(|at| at + since), "length": m.length })
+            });
             let hud = app.hud_state();
             let fix = tools.stark.location.phone_fix();
             let outbox: Vec<Value> = tools.stark.satellite_since(since).into_iter().map(|(id, text)| json!({ "id": id, "text": text })).collect();
@@ -939,6 +1004,9 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, app: Jai, peer
                     "wake_relay_url": tools.config.read(|c| c.satellite.wake_relay_url.clone()),
                     "board": board(),
                     "lists": lists(tools.widgets.widgets()),
+                    "core": core_now(&app),
+                    "tv": { "known": crate::tv::known().is_some(), "there": crate::tv::on_stage(), "shows": crate::tv_show::now()["show"]["kind"] },
+                    "music": music,
                 }),
             )
             .await;
@@ -1342,10 +1410,11 @@ mod tests {
     #[test]
     fn the_phone_pages_control_buttons_are_orders_he_knows() {
         let row = PAGE.split("<div class=\"quick controls\">").nth(1).and_then(|rest| rest.split("</div>").next()).expect("the controls row");
-        let orders: Vec<&str> = row.split("data-q=\"").skip(1).filter_map(|rest| rest.split('"').next()).collect();
-        assert!(orders.len() >= 8, "{orders:?}");
+        let keys = PAGE.split("id=\"s-control\"").nth(1).and_then(|rest| rest.split("</section>").next()).expect("the keys' screen");
+        let orders: Vec<&str> = keys.split("data-q=\"").skip(1).filter_map(|rest| rest.split('"').next()).collect();
+        assert!(orders.len() >= 16, "{orders:?}");
         for order in orders {
-            assert!(crate::intents::parse(order).is_some(), "'{order}' is no order of the fast path");
+            assert!(crate::intents::parse(order).is_some() || crate::tv::command(order).is_some(), "'{order}' is no order of the fast path");
         }
         assert!(row.contains("data-fill=\"Note: \""));
         assert!(crate::intents::parse("Note: buy milk").is_some());
@@ -1389,6 +1458,26 @@ mod tests {
         let (side, modules) = qr_matrix("https://192.168.1.20:8443/satellite?k=0123456789abcdef01234567").unwrap();
         assert_eq!(modules.len(), side * side);
         assert!(PAGE.contains("__JAI_KEY__") && PAGE.contains("watchPosition"));
+    }
+
+    /// The core of the pages is the HUD's own drawing, built apart: `tools/web.sh` after a change to it.
+    #[test]
+    fn the_pages_draw_the_core_the_hud_draws() {
+        let sources = [
+            include_str!("fft.rs"),
+            include_str!("holo.rs"),
+            include_str!("holo_brain.rs"),
+            include_str!("holo_core.rs"),
+            include_str!("holo_kit.rs"),
+            include_str!("holo_mind.rs"),
+            include_str!("holo_motion.rs"),
+            include_str!("holo_theme.rs"),
+            include_str!("holo_voice.rs"),
+            include_str!("../web/src/lib.rs"),
+        ];
+        let now: String = ring::digest::digest(&ring::digest::SHA256, sources.concat().replace('\r', "").as_bytes()).as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(include_str!("../assets/core.of").split_whitespace().next(), Some(now.as_str()), "the core changed: run tools/web.sh");
+        assert!(CORE.starts_with(b"\0asm") && with_core(PAGE).contains("function JaiCore") && !with_core(PAGE).contains("/*core.js*/"));
     }
 
     #[tokio::test]

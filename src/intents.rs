@@ -1052,6 +1052,8 @@ fn volume_phrase(s: &str) -> Option<Value> {
             "%" | "percent" | "prozent" | "points" | "punkte" => percent = true,
             // ("Turn Max down in Discord": a friend, no level.)
             "max" if matches!(words.get(i + 1), Some(&("down" | "up" | "louder" | "quieter" | "lower" | "softer" | "lauter" | "leiser"))) => return None,
+            // ("Mute Max", "schalte Max stumm": nor is he here.)
+            "max" if i > 0 && matches!(words[i - 1], "mute" | "unmute" | "silence") || matches!(words.get(i + 1), Some(&"stumm")) => return None,
             "max" | "maximum" | "full" | "voll" | "volle" | "maximal" if level.is_none() => level = Some(100),
             "half" | "halb" | "halbe" | "hälfte" | "double" if level.is_none() => {
                 level = Some(50);
@@ -4089,6 +4091,17 @@ static SNAP: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:snap|move|put|schieb|verschieb|verschiebe)\s+(.+?)\s+(?:(?:to|on) the\s+|nach\s+|to\s+|auf die\s+)?(left|right|links|rechts)(?:\s+side|\s+seite|\s+hälfte)?$|^(?:send|shift|slide|schicke?)\s+(.+?)\s+(?:(?:over )?to the|nach|auf die)\s+(left|right|links|rechts)(?:\s+side|\s+seite|\s+hälfte)?$")
 });
 
+/// "Put Discord in the top right corner", "schieb Firefox nach oben links": a program and a quarter of the screen.
+static CORNER: LazyLock<Regex> = LazyLock::new(|| {
+    const SIDE: &str = r"(?:top|upper|bottom|lower|left|right|oben|unten|links|rechts|(?:obere|untere|linke|rechte)n?)";
+    re(&format!(r"^(?:snap|move|put|send|shift|slide|push|drag|bring|schiebe?|verschiebe?|packe?|setze?|stelle?|schicke?) (.+?) (?:(?:over )?(?:to|in|into|at|on) (?:the )?|nach |(?:in|auf) die )?({SIDE}[ -]{SIDE}(?: (?:corner|quarter|ecke))?(?: (?:of|on) (?:the|my) screen)?)$"))
+});
+
+/// "Move Discord to the top", "put Firefox in the bottom half", "schieb Discord nach unten".
+static UPRIGHT: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:snap|move|put|send|shift|slide|push|drag|schiebe?|verschiebe?|packe?|setze?) (.+?) (?:(?:to|at) the (top|bottom)|(?:to|into|in|on|at) the (top|bottom|upper|lower) half(?: of (?:the|my) screen)?|nach (oben|unten)|(?:in|auf) die (obere|untere) (?:hälfte|bildschirmhälfte))$")
+});
+
 // ---- The HUD restyling itself ("make the interface red", "hide the system panel") ----------
 // Every rule below only fires when its captured part really names a colour, theme, layout,
 // panel or window position; otherwise parsing continues with the other rules.
@@ -6424,6 +6437,18 @@ pub fn parse_as_said(text: &str) -> Option<Intent> {
     if MINIMIZE_ALL.is_match(&s) {
         return tool("window_management", json!({ "action": "minimize_all" }));
     }
+    if let Some((what, corner)) = CORNER.captures(&s).and_then(|c| Some((strip_article(&c[1]), crate::window_commands::Position::parse(&c[2])?))) {
+        let other = what.contains(" and ") || what.contains(" und ") || what.starts_with("a ") || what.starts_with("an ") || what.starts_with("ein");
+        // ("Move the mouse to the top left corner" is no window.)
+        if !other && !what.split(' ').any(|word| matches!(word, "mouse" | "pointer" | "cursor" | "maus" | "mauszeiger" | "zeiger" | "text" | "words" | "sticker" | "watermark")) {
+            return tool("window_management", json!({ "action": format!("snap_{}", corner.name()), "target_window": what }));
+        }
+    }
+    // (Only what is a window: "move milk to the top" is his list's.)
+    if let Some((what, half)) = UPRIGHT.captures(&s).and_then(|c| Some((strip_article(&c[1]), (2..=5).find_map(|n| c.get(n))?.as_str()))).filter(|(what, _)| known_app(what) || crate::window_commands::view_name(what).is_some_and(|name| crate::own_windows::open(&name))) {
+        let action = if matches!(half, "top" | "upper" | "oben" | "obere") { "snap_top" } else { "snap_bottom" };
+        return tool("window_management", json!({ "action": action, "target_window": what }));
+    }
     // (Two windows at once are two orders: `compound_planner`.)
     if let Some((what, side)) = SNAP.captures(&s).and_then(|c| Some((c.get(1).or(c.get(3))?.as_str(), c.get(2).or(c.get(4))?.as_str()))).filter(|(what, _)| !what.contains(" and ") && !what.contains(" und ")) {
         let side = if matches!(side, "left" | "links") { "snap_left" } else { "snap_right" };
@@ -7619,6 +7644,12 @@ mod tests {
         assert_eq!(tool("Mach Steam zu"), Some(("close_application", json!({"app_name": "steam", "force": true}))));
         assert_eq!(tool("Minimize all windows").unwrap().1["action"], "minimize_all");
         assert_eq!(tool("Snap Chrome to the left").unwrap().1, json!({"action": "snap_left", "target_window": "chrome"}));
+        for (said, action) in [
+            ("Put Chrome in the top right corner", "snap_top_right"), ("Move Chrome to the bottom left", "snap_bottom_left"), ("Snap Chrome top left", "snap_top_left"), ("Schieb Chrome nach unten rechts", "snap_bottom_right"),
+            ("Pack Chrome in die obere rechte Ecke", "snap_top_right"), ("Put Chrome in the upper left corner of the screen", "snap_top_left"),
+        ] {
+            assert_eq!(tool(said).unwrap().1, json!({"action": action, "target_window": "chrome"}), "{said}");
+        }
         assert_eq!(tool("Maximize Spotify").unwrap().1, json!({"action": "maximize", "target_window": "spotify"}));
         assert_eq!(tool("Spotify minimieren").unwrap().1, json!({"action": "minimize", "target_window": "spotify"}));
     }

@@ -28,7 +28,8 @@ Speech recognition, answers, and the voice all run locally. Setup downloads the 
   and [twelve more songs](GUIDE.md#twelve-more-songs) have a hero of their own, such as the knight of Emerald Sword.
 - “Jay, why is my game lagging?” or “Jay, does Elden Ring run on Linux?” [More for games](GUIDE.md#games), chess and [target practice](GUIDE.md#target-practice) included: “Jay, let's play chess.”
 - “Jay, listen to my Discord call.” [Your friends can ask him too](GUIDE.md#your-friends-in-a-discord-call); what changes your PC needs your yes.
-- “Jay, mute me in Discord” or “Jay, deafen me in Discord.” [He presses Discord's own buttons](GUIDE.md#discords-own-mute-and-deafen) and still hears you.
+- “Jay, mute me in Discord” or “Jay, deafen me in Discord.” [He presses Discord's own buttons](GUIDE.md#discords-own-mute-and-deafen) and still hears you. “Jay, make Max louder” turns one friend up for your ears alone.
+- “Jay, show the pictures from last summer.” [Your own by any time](GUIDE.md#your-pictures-by-time): last week, Christmas, 2025.
 - “Jay, export me this song.” [Keep the full video with music](GUIDE.md#exporting-a-song) in Downloads.
 - “Jay, let me draw on my screen.” [Draw with light](GUIDE.md#the-light-pen) over whatever it shows, by hand or mouse. Rest at the end of a line, a circle or a box, and it is put right.
 - “Jay, open smart home.” [Connect a Shelly, WLED or Home Assistant](GUIDE.md#smart-home), then try “Jay, turn on the desk lamp.”

@@ -265,6 +265,14 @@ pub mod mpris {
         Ok(all.into_iter().filter(|n| n.starts_with(PREFIX)).collect())
     }
 
+    /// The process of the player that plays, else of one that is open.
+    #[cfg(target_os = "linux")]
+    pub fn player() -> Option<u32> {
+        let names = names().ok()?;
+        let name = names.iter().find(|name| info(name).is_some_and(|i| i.playing)).or(names.first())?;
+        kde::call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionUnixProcessID", &(name,)).ok()
+    }
+
     /// "org.mpris.MediaPlayer2.firefox.instance_1_23" → "firefox".
     pub fn short(name: &str) -> &str {
         name.strip_prefix(PREFIX).unwrap_or(name).split('.').next().unwrap_or(name)

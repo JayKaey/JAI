@@ -3236,6 +3236,7 @@ impl Brain {
                 "snap_right" => format!("Done, Sir. {it} is on the right."),
                 "snap_top" => format!("Done, Sir. {it} is at the top."),
                 "snap_bottom" => format!("Done, Sir. {it} is at the bottom."),
+                corner if corner.starts_with("snap_") => format!("Done, Sir. {it} is in the {} corner.", corner[5..].replace('_', " ")),
                 "maximize" => if unnamed { "Done, Sir. Maximised.".into() } else { format!("Done, Sir. {app} is maximised.") },
                 "bigger" | "larger" | "grow" => format!("Done, Sir. {it} is bigger."),
                 "smaller" | "shrink" => format!("Done, Sir. {it} is smaller."),
@@ -5230,6 +5231,9 @@ pub(crate) fn before_the_sound(text: &str) -> Option<(&'static str, Value)> {
         // ("Turn the TV down": the TV, not the music.)
         .or_else(|| crate::tv::command(text).map(|a| (crate::tv::TOOL, a)))
         .or_else(|| crate::github_install::with_what_follows(text).map(|a| (crate::github_install::TOOL, a)))
+        .or_else(|| crate::discord_bridge::say_command(text).map(|a| ("discord_call", a)))
+        // ("Mute Max in Discord": Max, not all of it.)
+        .or_else(|| crate::call_friends::command(text))
         .or_else(|| crate::call_mode::command(text).map(|a| (crate::call_mode::TOOL, a)))
         // ("Turn the music down to 20 percent when I talk": no level for now.)
         .or_else(|| crate::voice_duck::command(&intents::normalize_phrase(text)).map(|a| ("control_audio_mixer", a)))
@@ -5731,7 +5735,7 @@ fn visible_change(tool: &str, args: &Value, output: &str) -> Option<VisibleChang
         "open_website" => args["target_or_query"].as_str().is_none_or(str::is_empty),
         "configure_interface" => args.as_object().is_some_and(|o| o.len() == 1 && o.keys().any(|key| matches!(key.as_str(),
             "mixer_view" | "feature_lab" | "theme_studio" | "core_view" | "text_console" | "history" | "open_settings"))),
-        "window_management" | "arrange_jai_window" => matches!(action, "minimize" | "maximize" | "restore" | "snap_left" | "snap_right" | "resize" | "move"
+        "window_management" | "arrange_jai_window" => action.starts_with("snap_") || matches!(action, "minimize" | "maximize" | "restore" | "resize" | "move"
             | "nudge_left" | "nudge_right" | "nudge_up" | "nudge_down" | "half" | "double" | "wider" | "narrower" | "taller" | "shorter"),
         _ => false,
     };

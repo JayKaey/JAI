@@ -700,18 +700,33 @@ pub(crate) fn dated(text: &str, today: NaiveDate) -> Option<String> {
     let words: Vec<&str> = text.split_whitespace().collect();
     let plain = |word: &str| word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
     // ("Did I have any appointments on Christmas Eve?": the last one.)
-    let german = crate::calc::in_german(text);
+    let german = crate::calc::in_german(text) || ["erinner", "weck"].iter().any(|order| text.to_lowercase().starts_with(order));
+    // ("Was habe ich an Weihnachten gehört?")
+    let done = words.last().map(|word| plain(word)).is_some_and(|last| (last.starts_with("ge") || last.starts_with("ange")) && last.ends_with('t') && last != "geplant");
     let past = words.iter().any(|word| match plain(word).as_str() {
         "did" | "was" | "were" | "had" => !german,
+        "have" => !german && words.iter().any(|w| matches!(plain(w).as_str(), "heard" | "listened" | "played" | "done" | "been" | "spent" | "watched" | "seen" | "eaten" | "slept")),
         "war" | "waren" | "hatte" | "hatten" => german,
+        "habe" | "hab" | "haben" => german && done,
         _ => false,
     });
+    // ("Next year at Easter", "at Christmas last year": which one he means.)
+    let of_a_year = |at: usize| match (plain(words.get(at)?).as_str(), plain(words.get(at + 1)?).as_str()) {
+        ("next" | "nächstes" | "nächsten", "year" | "jahr" | "jahres") => Some(1),
+        ("this" | "dieses" | "diesen", "year" | "jahr" | "jahres") => Some(0),
+        ("last" | "letztes" | "letzten", "year" | "jahr" | "jahres") => Some(-1),
+        _ => None,
+    };
     (0..words.len()).find_map(|at| {
         let before = at.checked_sub(1).map_or(String::new(), |k| plain(words[k]));
         // ("An alarm for New Year's Day" names the day; "a present for Christmas" does not.)
         let for_a_day = " alarm wecker weather wetter forecast vorhersage schedule plan plans planned pläne geplant calendar anything something reminder meeting appointment termin ".contains(&format!(" {before} "));
         let german = match plain(words[at]).as_str() {
             "on" | "at" | "over" if !matches!(before.as_str(), "put" | "turn" | "switch") => false,
+            // ("Next Christmas", with no word before it that belongs to a day.)
+            // ("Play next Halloween": a song, after this one.)
+            "next" if !matches!(before.as_str(), "on" | "at" | "over" | "the" | "play") => false,
+            "nächstes" | "nächste" | "nächsten" if german && !matches!(before.as_str(), "an" | "am" | "zu") => true,
             // ("An Easter egg" has an article, "an Ostern" a day.)
             "an" | "zu" if german => true,
             "for" if for_a_day => false,
@@ -719,11 +734,16 @@ pub(crate) fn dated(text: &str, today: NaiveDate) -> Option<String> {
             _ => return None,
         };
         let from = at + 1 + usize::from(words.get(at + 1).is_some_and(|word| plain(word) == "the"));
-        let (to, date) = (from + 1..=(from + 5).min(words.len())).rev().filter(|to| !matches!(plain(words[to - 1]).as_str(), "the" | "of" | "on" | "am" | "der" | "die" | "das" | "den" | "dem" | "")).find_map(|to| {
+        let year_before = at.checked_sub(2).and_then(of_a_year);
+        let (to, behind, date) = (from + 1..=(from + 5).min(words.len())).rev().filter(|to| !matches!(plain(words[to - 1]).as_str(), "the" | "of" | "on" | "am" | "der" | "die" | "das" | "den" | "dem" | "")).find_map(|to| {
             let name = words[from..to].join(" ");
             let name = name.trim_matches(|c: char| !c.is_alphanumeric());
+            let year_behind = of_a_year(to);
+            if let Some(by) = year_before.or(year_behind) {
+                return feast(name, today.year() + by).map(|(_, date)| (to, if year_behind.is_some() { to + 2 } else { to }, date));
+            }
             let dates = (today.year() - 1..=today.year() + 1).filter_map(|year| feast(name, year)).map(|(_, date)| date);
-            if past { dates.filter(|date| *date <= today).last() } else { dates.into_iter().find(|date| *date >= today) }.map(|date| (to, date))
+            if past { dates.filter(|date| *date <= today).last() } else { dates.into_iter().find(|date| *date >= today) }.map(|date| (to, to, date))
         })?;
         let last = words[to - 1];
         let midnight = |word: &str| matches!(word, "midnight" | "mitternacht");
@@ -733,9 +753,11 @@ pub(crate) fn dated(text: &str, today: NaiveDate) -> Option<String> {
             return None;
         }
         let day = format!("{} {}", date.format("%B"), crate::briefing::ordinal(date.day()));
-        let year = if crate::pim::parse_day(&day, today) == Some(date) { String::new() } else { format!(" {}", date.year()) };
+        // (The weather "on March 28th" is the last one's: too far ahead is said to be so.)
+        let weather = ["weather", "forecast", "snow", "rain", "sun", "temperature", "wetter", "schnei", "regne"].iter().any(|word| text.to_lowercase().contains(word));
+        let year = if !(weather && date.year() > today.year()) && crate::pim::parse_day(&day, today) == Some(date) { String::new() } else { format!(" {}", date.year()) };
         let day = format!("{} {day}{year}{tail}", if german { "am" } else { "on" });
-        Some([&words[..at], &[day.as_str()], &words[to..]].concat().join(" "))
+        Some([&words[..if year_before.is_some() { at - 2 } else { at }], &[day.as_str()], &words[behind..]].concat().join(" "))
     })
 }
 
@@ -1258,6 +1280,12 @@ mod tests {
             ("Erinnere mich an Silvester um Mitternacht an Max", Some("Erinnere mich am January 1st um Mitternacht an Max")),
             ("Remind me on New Year's Day at midnight to call Max", Some("Remind me on January 1st at midnight to call Max")),
             ("Will it snow at Christmas?", Some("Will it snow on December 25th?")),
+            ("What will the weather be at Easter?", Some("What will the weather be on March 28th 2027?")),
+            ("Remind me next year at Easter to hide the eggs", Some("Remind me on March 28th to hide the eggs")),
+            ("Remind me at Easter next year to hide the eggs", Some("Remind me on March 28th to hide the eggs")),
+            ("Remind me next Easter to hide the eggs", Some("Remind me on March 28th to hide the eggs")),
+            ("Erinnere mich an Ostern daran, Oma anzurufen", Some("Erinnere mich am March 28th daran, Oma anzurufen")),
+            ("Was habe ich an Heiligabend gehört?", Some("Was habe ich am December 24th gehört?")),
             ("set an alarm for New Year's Day at 10", Some("set an alarm on January 1st at 10")),
             ("Am I free on Easter Monday, Jay?", Some("Am I free on March 29th, Jay?")),
             ("Was habe ich an Silvester vor?", Some("Was habe ich am December 31st vor?")),

@@ -462,7 +462,7 @@ pub fn plan(text: &str, ctx: &ReflexContext) -> Option<Plan> {
     // play music" is one rule: the music played at once, 2026-12-25. All of "type salt and pepper" is typed.
     // Of "mute me if I'm unmuted and unmute me if I'm muted" only one half is carried out: `toggles`.)
     let played = one_after_another(text).or_else(|| as_played(text));
-    if clauses(text).len() < 2 && played.is_none() || crate::github_install::with_what_follows(text).is_some() || crate::fleet::of_all(text) || crate::intents::restarts(text) || crate::toggles::choice(text).is_some() || crate::conditions::command(text).is_some() || crate::call_mode::command(text).is_some() || crate::light_talk::would_answer(text) || crate::kit_typing::words_to_type(text).is_some() || one_rule(text) {
+    if clauses(text).len() < 2 && played.is_none() || crate::github_install::with_what_follows(text).is_some() || crate::fleet::of_all(text) || crate::intents::restarts(text) || crate::toggles::choice(text).is_some() || crate::call_friends::command(text).is_some() || crate::conditions::command(text).is_some() || crate::call_mode::command(text).is_some() || crate::light_talk::would_answer(text) || crate::kit_typing::words_to_type(text).is_some() || one_rule(text) {
         return None;
     }
     // ("Play Shut Up and Dance": a song he has.)
@@ -834,6 +834,7 @@ mod tests {
             ("close steam and discord", ["close_application steam", "close_application discord"]),
             ("put discord on the left and firefox on the right", ["snap_left discord", "snap_right firefox"]),
             ("snap discord to the left and steam to the right", ["snap_left discord", "snap_right steam"]),
+            ("put discord in the top left corner and steam in the bottom right corner", ["snap_top_left discord", "snap_bottom_right steam"]),
             ("send discord to the left and chrome to the right", ["snap_left discord", "snap_right chrome"]),
         ] {
             assert_eq!(calls(said), Some(wanted.map(str::to_string).to_vec()), "{said}");

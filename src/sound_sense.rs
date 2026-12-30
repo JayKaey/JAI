@@ -268,7 +268,7 @@ pub fn features(pcm: &[f32]) -> Vec<[f32; MELS]> {
             *r = sample(start + i as i64) * w;
         }
         im.iter_mut().for_each(|v| *v = 0.0);
-        crate::fish_zero_shot_tts::fft(&mut re, &mut im, false);
+        crate::fft::fft(&mut re, &mut im, false);
         let mut row = [0.0f32; MELS];
         for (b, taps) in filters().iter().enumerate() {
             row[b] = taps.iter().map(|(k, w)| w * (re[*k] * re[*k] + im[*k] * im[*k])).sum();

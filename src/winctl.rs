@@ -23,6 +23,10 @@ pub enum WindowAction {
     SnapRight,
     SnapTop,
     SnapBottom,
+    SnapTopLeft,
+    SnapTopRight,
+    SnapBottomLeft,
+    SnapBottomRight,
     /// "Make it bigger / smaller": the window grows or shrinks by a fifth around its centre.
     Bigger,
     Smaller,
@@ -61,6 +65,10 @@ impl WindowAction {
             "snap_right" | "right" | "rechts" => Self::SnapRight,
             "snap_top" | "top" | "up" | "oben" => Self::SnapTop,
             "snap_bottom" | "bottom" | "down" | "unten" => Self::SnapBottom,
+            "snap_top_left" | "top_left" | "oben_links" => Self::SnapTopLeft,
+            "snap_top_right" | "top_right" | "oben_rechts" => Self::SnapTopRight,
+            "snap_bottom_left" | "bottom_left" | "unten_links" => Self::SnapBottomLeft,
+            "snap_bottom_right" | "bottom_right" | "unten_rechts" => Self::SnapBottomRight,
             "bigger" | "larger" | "grow" | "enlarge" | "make_bigger" | "größer" | "groesser" | "vergrößern" => Self::Bigger,
             "smaller" | "shrink" | "make_smaller" | "kleiner" | "verkleinern" => Self::Smaller,
             "nudge_left" => Self::NudgeLeft,
@@ -77,6 +85,21 @@ impl WindowAction {
             "not_on_top" => Self::NotOnTop,
             "minimize_all" | "minimise_all" | "minimize_all_windows" => Self::MinimizeAll,
             "show_desktop" | "desktop" | "toggle_desktop" => Self::ShowDesktop,
+            _ => return None,
+        })
+    }
+
+    /// The half or quarter of the screen a snap takes: KWin's word for it, and the part in halves (x, y, width, height).
+    fn part(self) -> Option<(&'static str, [i32; 4])> {
+        Some(match self {
+            Self::SnapLeft => ("Left", [0, 0, 1, 2]),
+            Self::SnapRight => ("Right", [1, 0, 1, 2]),
+            Self::SnapTop => ("Top", [0, 0, 2, 1]),
+            Self::SnapBottom => ("Bottom", [0, 1, 2, 1]),
+            Self::SnapTopLeft => ("Top Left", [0, 0, 1, 1]),
+            Self::SnapTopRight => ("Top Right", [1, 0, 1, 1]),
+            Self::SnapBottomLeft => ("Bottom Left", [0, 1, 1, 1]),
+            Self::SnapBottomRight => ("Bottom Right", [1, 1, 1, 1]),
             _ => return None,
         })
     }
@@ -105,6 +128,10 @@ impl WindowAction {
             Self::SnapRight => "snapped to the right",
             Self::SnapTop => "snapped to the top",
             Self::SnapBottom => "snapped to the bottom",
+            Self::SnapTopLeft => "put in the top left corner:",
+            Self::SnapTopRight => "put in the top right corner:",
+            Self::SnapBottomLeft => "put in the bottom left corner:",
+            Self::SnapBottomRight => "put in the bottom right corner:",
             Self::Bigger => "enlarged",
             Self::Smaller => "made smaller",
             Self::NudgeLeft | Self::NudgeRight | Self::NudgeUp | Self::NudgeDown => "moved",
@@ -195,7 +222,7 @@ fn uses_ctrl_shift_f(process: &str) -> bool {
 
 #[cfg(windows)]
 pub async fn manage(action: WindowAction, target: WindowTarget) -> Result<String, String> {
-    use crate::win32::{self, Snap, WindowCmd};
+    use crate::win32::{self, WindowCmd};
 
     crate::win32::call(move || {
         match action {
@@ -230,10 +257,7 @@ pub async fn manage(action: WindowAction, target: WindowTarget) -> Result<String
                     bring_to_front(w)?;
                     win32::send_chord(&[win32::VK_CONTROL], win32::VK_W)?;
                 }
-                WindowAction::SnapLeft => win32::snap(w.hwnd, Snap::Left)?,
-                WindowAction::SnapRight => win32::snap(w.hwnd, Snap::Right)?,
-                WindowAction::SnapTop => win32::snap(w.hwnd, Snap::Top)?,
-                WindowAction::SnapBottom => win32::snap(w.hwnd, Snap::Bottom)?,
+                how if how.part().is_some() => win32::snap(w.hwnd, how.part().unwrap_or_default().1)?,
                 WindowAction::Bigger => win32::place(w.hwnd, win32::Placement::Scale(1.25))?,
                 WindowAction::Smaller => win32::place(w.hwnd, win32::Placement::Scale(0.8))?,
                 WindowAction::OnTop | WindowAction::NotOnTop => win32::keep_on_top(w.hwnd, action == WindowAction::OnTop)?,
@@ -538,15 +562,9 @@ mod linux {
                     to_front(w)?;
                     plasma::press("Ctrl+W")?;
                 }
-                WindowAction::SnapLeft | WindowAction::SnapRight | WindowAction::SnapTop | WindowAction::SnapBottom => {
+                how if how.part().is_some() => {
                     to_front(w)?;
-                    let side = match action {
-                        WindowAction::SnapLeft => "Left",
-                        WindowAction::SnapRight => "Right",
-                        WindowAction::SnapTop => "Top",
-                        _ => "Bottom",
-                    };
-                    crate::kde::kwin_shortcut(&format!("Window Quick Tile {side}"))?;
+                    crate::kde::kwin_shortcut(&format!("Window Quick Tile {}", how.part().unwrap_or_default().0))?;
                 }
                 WindowAction::Bigger | WindowAction::Smaller => {
                     to_front(w)?;
@@ -737,16 +755,11 @@ mod linux {
             WindowAction::CloseTab => {
                 run("xdotool", &["windowactivate", "--sync", &id, "key", "ctrl+w"])?;
             }
-            WindowAction::SnapLeft | WindowAction::SnapRight | WindowAction::SnapTop | WindowAction::SnapBottom => {
-                let (w, h) = geometry()?;
-                let rect = match action {
-                    WindowAction::SnapLeft => (0, 0, w / 2, h),
-                    WindowAction::SnapRight => (w / 2, 0, w - w / 2, h),
-                    WindowAction::SnapTop => (0, 0, w, h / 2),
-                    _ => (0, h / 2, w, h - h / 2),
-                };
+            how if how.part().is_some() => {
+                let ((w, h), [px, py, pw, ph]) = (geometry()?, how.part().unwrap_or_default().1.map(i64::from));
+                let (x, y) = (w * px / 2, h * py / 2);
                 run("wmctrl", &["-i", "-r", &id, "-b", "remove,maximized_vert,maximized_horz"])?;
-                run("wmctrl", &["-i", "-r", &id, "-e", &format!("0,{},{},{},{}", rect.0, rect.1, rect.2, rect.3)])?;
+                run("wmctrl", &["-i", "-r", &id, "-e", &format!("0,{x},{y},{},{}", w * (px + pw) / 2 - x, h * (py + ph) / 2 - y)])?;
                 run("wmctrl", &["-i", "-a", &id])?;
             }
             WindowAction::Bigger | WindowAction::Smaller => {

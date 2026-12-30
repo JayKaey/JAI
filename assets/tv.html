@@ -1,10 +1,12 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>J.A.I.</title><meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-html,body{margin:0;height:100%;background:#000;overflow:hidden;cursor:none;font-family:"Barlow","SamsungOne","Segoe UI",sans-serif;color:#fff}
-canvas{position:absolute;left:0;top:0;width:100%;height:100%}
+html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barlow","SamsungOne","Segoe UI",sans-serif;color:#fff}
+*{cursor:none!important}canvas{position:absolute;left:0;top:0;width:100%;height:100%}
 #words{position:absolute;left:11%;right:11%;bottom:10%;text-align:center;font-size:2.7vw;line-height:1.35}
 #words p{margin:0}#words .past{opacity:.38}
+#ask{position:absolute;left:18%;right:18%;top:7%;margin:0;opacity:0;pointer-events:none;-webkit-transition:opacity .3s;transition:opacity .3s}#ask.in{opacity:1}
+#line{width:100%;box-sizing:border-box;padding:.6vw 0;border:0;border-bottom:1px solid;border-radius:0;outline:0;background:none;color:inherit;font:2.4vw "Barlow","SamsungOne",sans-serif;text-align:center}
 #note{position:absolute;left:0;right:0;bottom:4%;text-align:center;letter-spacing:.34em;font-size:1vw;opacity:.7}
 #film,#pictures,#pictures img{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain}#film{display:none}.film #film{display:block}
 #pictures img{opacity:0;-webkit-transition:opacity 1.4s;transition:opacity 1.4s,transform 10s linear}#pictures .in{opacity:1}#pictures .far{transform:scale(1.05)}
@@ -15,13 +17,16 @@ canvas{position:absolute;left:0;top:0;width:100%;height:100%}
 #cover{position:absolute;left:50%;top:36%;width:19vw;height:19vw;margin:-9.5vw 0 0 -9.5vw;border-radius:50%;object-fit:cover;opacity:0;transition:opacity 1s}#cover.in{opacity:1}
 .film #words,.pictures #words,.sign #words,.count #words,.clock #words,.music #words,.fireworks #words{bottom:3.5%;font-size:1.9vw;text-shadow:0 0 .5vw #000,0 0 .25vw #000,0 0 .1vw #000}
 @keyframes warn{50%{opacity:.45}}@keyframes beat{0%{transform:translateY(-50%) scale(1.16);opacity:.6}25%{opacity:1}100%{transform:translateY(-50%) scale(1)}}
-</style></head><body><video id="film"></video><div id="pictures"></div><img id="cover" alt=""><canvas id="sky"></canvas><canvas id="core"></canvas><div id="big"></div><div id="label"></div><div id="words"></div><div id="note"></div>
+</style></head><body><video id="film"></video><div id="pictures"></div><img id="cover" alt=""><canvas id="sky"></canvas><canvas id="core"></canvas><canvas id="him"></canvas><div id="big"></div><div id="label"></div><div id="words"></div><div id="note"></div><form id="ask"><input id="line" type="text" autocomplete="off" maxlength="400" tabindex="-1"></form>
+<script>/*core.js*/</script>
 <script>
-// J.A.I. on the TV: his voice, his words and his core, and what he puts there from the PC. It only listens. (Written for
-// the browsers of TVs since 2016: no newer JavaScript than theirs.)
+// J.A.I. on the TV: his voice, his words and his core, what he puts there from the PC, and what Sir writes or dictates
+// with the TV's remote. (Written for the browsers of TVs since 2016: no newer JavaScript than theirs.)
 (function () {
   "use strict";
   var key = (/[?&]k=([0-9a-f]+)/.exec(location.search) || [])[1] || "";
+  // (With this OK calls him on another evening: tv_door.html.)
+  try { localStorage.setItem("pass", "__JAI_PASS__"); } catch (e) {}
   function at(path) { return path + (path.indexOf("?") < 0 ? "?" : "&") + "k=" + key; }
   function $(id) { return document.getElementById(id); }
   var accent = [255, 212, 0], deep = [255, 138, 0], ink = [255, 255, 255], warn = [255, 59, 48], state = "idle", away = false;
@@ -34,14 +39,15 @@ canvas{position:absolute;left:0;top:0;width:100%;height:100%}
   if (document.fonts) Promise.all(["Figures", "Labels", "Barlow"].map(function (f) { return document.fonts.load("20px " + f); })).then(function () { if (here && here.kind === "sign") sign(here.text, here.alert); }, function () {});
 
   // ---- his voice: each piece right after the one before ----------------------------------
-  var sound = new (window.AudioContext || window.webkitAudioContext)(), ear = sound.createAnalyser(), wave = new Uint8Array(512);
-  ear.fftSize = 512; ear.connect(sound.destination);
+  var sound = new (window.AudioContext || window.webkitAudioContext)(), ear = sound.createAnalyser(), wave = new Uint8Array(1024);
+  ear.fftSize = 1024; ear.connect(sound.destination);
   var turn = Promise.resolve(), playing = [], free = 0, hushed = 0;
+  var born = Date.now();
   function tell(more) {
     var r = new XMLHttpRequest(), sounds = sound.state === "running", news = { sound: sounds, ear: !!(navigator.mediaDevices || navigator.webkitGetUserMedia), browser: navigator.userAgent };
     for (var k in more || {}) news[k] = more[k];
     r.open("POST", at("/tv/ready")); r.setRequestHeader("Content-Type", "application/json"); r.send(JSON.stringify(news));
-    $("note").textContent = away ? "J.A.I. IS UPSTAIRS" : sounds ? "" : "PRESS OK TO HEAR ME";
+    $("note").textContent = away ? "J.A.I. IS UPSTAIRS" : !sounds ? "PRESS OK TO HEAR ME" : Date.now() - born < 20000 ? "OK   SPEAK OR WRITE" : "";
   }
   function piece(n) {
     return new Promise(function (done, no) {
@@ -81,7 +87,33 @@ canvas{position:absolute;left:0;top:0;width:100%;height:100%}
     if (sound.resume) sound.resume().then(function () { tell(); }, function () { tell(); }); else tell();
     if (here && !held && film.paused && film.src) starts();
   }
-  ["click", "keydown", "touchend"].forEach(function (what) { document.addEventListener(what, unlock); });
+  // ---- what Sir says there: OK opens a line, and the TV's keyboard writes it or takes it down by the remote's microphone --
+  var ask = $("ask"), spoken = $("line");
+  function open() { if (!ask.className) { ask.className = "in"; spoken.value = ""; spoken.focus(); } }
+  function close(send) {
+    var text = spoken.value.replace(/\s+/g, " ").trim(), r;
+    if (!ask.className) return;
+    ask.className = ""; spoken.value = ""; spoken.blur();
+    if (!send || !text) return;
+    show(text);
+    r = new XMLHttpRequest(); r.open("POST", at("/tv/ask")); r.setRequestHeader("Content-Type", "application/json"); r.send(JSON.stringify({ text: text }));
+  }
+  ask.addEventListener("submit", function (e) { e.preventDefault(); close(true); });
+  // (65376 and 65385: "Done" and "Cancel" of a Samsung keyboard; 10009: Back.)
+  spoken.addEventListener("keydown", function (e) {
+    if (e.keyCode === 13 || e.keyCode === 65376) { e.preventDefault(); close(true); }
+    else if (e.keyCode === 27 || e.keyCode === 65385 || e.keyCode === 10009) close(false);
+  });
+  spoken.addEventListener("blur", function () { close(true); });
+  // (The PC presses OK itself in the first seconds, for the sound. The whole screen comes before the keyboard.)
+  function pressed(e) {
+    if (e.target === spoken) return;
+    var ready = sound.state === "running" && Date.now() - born > 5000 && (e.type !== "keydown" || e.keyCode === 13);
+    var whole = document.fullscreenElement || document.webkitFullscreenElement;
+    unlock();
+    if (ready) setTimeout(open, whole ? 0 : 700);
+  }
+  ["click", "keydown", "touchend"].forEach(function (what) { document.addEventListener(what, pressed); });
   // (The PC speaks itself again when it hears nothing of this page for twelve seconds.)
   setInterval(function () { if (!away) tell(); }, 3000);
 
@@ -91,13 +123,17 @@ canvas{position:absolute;left:0;top:0;width:100%;height:100%}
   line.onerror = function () { if (line.readyState === 2) { away = true; tell(); } };
   line.onmessage = function (e) {
     var m = JSON.parse(e.data);
-    if (m.colours) { accent = rgb(m.colours.accent); deep = rgb(m.colours.deep); if (m.colours.alert) warn = rgb(m.colours.alert); ink = rgb(m.colours.ink); document.body.style.color = m.colours.ink; }
-    if (m.state) state = m.state;
+    if (m.colours) { colours = m.colours; accent = rgb(m.colours.accent); deep = rgb(m.colours.deep); if (m.colours.alert) warn = rgb(m.colours.alert); ink = rgb(m.colours.ink); document.body.style.color = m.colours.ink; }
+    if (m.state) { state = m.state; active = performance.now(); }
+    if (m.complex !== undefined) complex = m.complex;
+    if (him && (m.colours || m.complex !== undefined)) him.look(colours, complex);
+    if (him && m.mind) him.mind(m.mind.map(function (l) { return l / 10; }));
     if (m.say) say(m.say, m.words || "");
     if (m.hush !== undefined) hush(m.hush);
     if (m.show !== undefined) stand(m.show);
     if (m.hold !== undefined) hold(m.hold);
     if (m.turn) picture(seen + m.turn);
+    if (m.go) location.href = m.go;
     if (m.bye) { stand(null); hush(1e9); away = true; line.close(); tell(); }
   };
 
@@ -146,9 +182,11 @@ canvas{position:absolute;left:0;top:0;width:100%;height:100%}
   }
   // `from`: where a video goes on, after the line to the PC broke.
   function play(n, live, from) {
-    var mine = {}, again = from !== undefined, media = new MediaSource(), buffer = null, reader = null, head = new Uint8Array(0), runs = false, begun = 0, then = null;
+    var mine = {}, again = from !== undefined, media = new MediaSource(), buffer = null, reader = null, head = new Uint8Array(0), runs = false, begun = 0, then = null, low = false;
     feed = mine; film.src = URL.createObjectURL(media);
     mine.stop = function () { if (reader) reader.cancel().catch(function () {}); };
+    // (It ran dry: it waits until there is a little again, once, instead of stumbling from picture to picture.)
+    mine.dry = function () { var b = film.buffered; if (runs && !held && !low && !film.seeking && (!b.length || b.end(b.length - 1) - film.currentTime < .5)) { stops += 1; low = true; film.pause(); } };
     // (The line broke: it is taken up again where it was. What never began, or breaks at the same place again, tells the
     // PC why.)
     function bad(e, broken) {
@@ -170,7 +208,7 @@ canvas{position:absolute;left:0;top:0;width:100%;height:100%}
     function read() {
       reader.read().then(function (part) {
         if (feed !== mine) return;
-        if (part.done) { if (!buffer) return bad("nothing came"); after(function () { if (media.readyState === "open") media.endOfStream(); if (!runs) { runs = true; starts(); } }); return; }
+        if (part.done) { if (!buffer) return bad("nothing came"); after(function () { if (media.readyState === "open") media.endOfStream(); if (!runs || low) { runs = true; low = false; starts(); } }); return; }
         if (buffer) return add(part.value);
         var both = new Uint8Array(head.length + part.value.length); both.set(head); both.set(part.value, head.length); head = both;
         var kind = codec(head);
@@ -200,9 +238,10 @@ canvas{position:absolute;left:0;top:0;width:100%;height:100%}
       var b = film.buffered, last = b.length ? b.end(b.length - 1) : 0, ahead;
       if (b.length && film.currentTime < b.start(0)) film.currentTime = b.start(0);
       ahead = last - film.currentTime;
-      if (!runs && ahead > (live ? 1 : 2)) { runs = true; begun = film.currentTime; if (!held) starts(); }
+      if (!runs && ahead > 2) { runs = true; begun = film.currentTime; if (!held) starts(); }
+      if (low && ahead > 1.5) { low = false; if (!held) starts(); }
       // (Live: what it fell behind is left out.)
-      if (live && !held && runs && ahead > 4) film.currentTime = last - 1;
+      if (live && !held && runs && ahead > 6) film.currentTime = last - 2;
       if (!live && ahead > 30) { setTimeout(room, 500); return; }
       trim(read);
     }
@@ -215,7 +254,7 @@ canvas{position:absolute;left:0;top:0;width:100%;height:100%}
     var q = film.getVideoPlaybackQuality ? film.getVideoPlaybackQuality() : {}, b = film.buffered;
     tell({ film: film.videoWidth + "x" + film.videoHeight + " at " + film.currentTime.toFixed(1) + " s, " + (b.length ? (b.end(b.length - 1) - film.currentTime).toFixed(1) : 0) + " s ahead, " + stops + " stops, " + (q.droppedVideoFrames || 0) + " of " + (q.totalVideoFrames || 0) + " pictures left out" + (film.error ? ", error " + film.error.code : "") });
   }
-  film.onwaiting = function () { stops += 1; };
+  film.onwaiting = function () { if (feed) feed.dry(); };
   film.onerror = function () { if (feed) runs(); };
   film.onplaying = function () { setTimeout(runs, 5000); };
   setInterval(runs, 60000);
@@ -321,7 +360,17 @@ canvas{position:absolute;left:0;top:0;width:100%;height:100%}
 
   // ---- his core: the rings while he waits, and while he speaks his voice alone ---------------
   var canvas = $("core"), g = canvas.getContext("2d"), level = 0, talk = 0, last = 0;
-  function size() { canvas.width = Math.min(1280, window.innerWidth); canvas.height = Math.round(canvas.width * window.innerHeight / window.innerWidth); }
+  // (`him`: the PC's own core, drawn by the TV's graphics card. An old TV that can't gets the plain rings below.)
+  var him = null, his = $("him"), colours = null, complex = false, active = 0, loud = 0, moment = new Float32Array(1024), sharp = 1, slow = 0;
+  JaiCore(his, at("/tv/core.wasm"), function (core) {
+    him = core; if (!him) return;
+    him.again = function () { if (colours) him.look(colours, complex); };
+    him.again();
+  });
+  function size() {
+    canvas.width = Math.min(1280, window.innerWidth); canvas.height = Math.round(canvas.width * window.innerHeight / window.innerWidth);
+    his.width = Math.round(Math.min(1920, window.innerWidth * (window.devicePixelRatio || 1)) * sharp); his.height = Math.round(his.width * window.innerHeight / window.innerWidth);
+  }
   window.addEventListener("resize", size); size();
   function arc(x, y, r, from, to, width, colour) { g.beginPath(); g.arc(x, y, r, from, to); g.lineWidth = width; g.strokeStyle = colour; g.stroke(); }
   function rings(x, y, r, t, a) {
@@ -382,14 +431,51 @@ canvas{position:absolute;left:0;top:0;width:100%;height:100%}
       g.lineWidth = r / 405 * (lead ? 3.1 : trace ? 1.7 : 1.15); g.stroke();
     }
   }
+  // (Told to the PC now and then: frames, gaps over 40 ms, the longest gap, what drawing one costs.)
+  var pace = { frames: 0, late: 0, worst: 0, cost: 0 };
+  setInterval(function () {
+    var p = pace; pace = { frames: 0, late: 0, worst: 0, cost: 0 };
+    if (away || !p.frames) return;
+    p.cost = Math.round(p.cost / p.frames * 10) / 10; p.worst = Math.round(p.worst); p.size = canvas.width + "x" + canvas.height + " of " + window.innerWidth + "x" + window.innerHeight + "@" + window.devicePixelRatio; p.shows = here ? here.kind : "core"; p.seconds = 20;
+    tell({ pace: p });
+  }, 20000);
   function draw(ms) {
     requestAnimationFrame(draw);
-    if (ms - last < 30) return;
+    if (!him && ms - last < 30) return;
+    var gap = ms - last, began = performance.now(), cost;
+    paint(ms); cost = performance.now() - began;
+    pace.frames++; pace.cost += cost; if (gap < 5000) { if (gap > 40) pace.late++; pace.worst = Math.max(pace.worst, gap); }
+    // (A TV that can't keep up for two seconds gets him a little less sharp, and smooth.)
+    slow = Math.max(0, slow + (gap > 24 && gap < 200 ? 1 : -1)); if (him && slow > 60 && sharp > .5) { sharp *= .75; slow = 0; size(); }
+  }
+  // Him as the PC draws him: in the middle, small beside what stands there, or his voice alone.
+  function core(ms, dt, time) {
+    var w = window.innerWidth, h = window.innerHeight, sounds = playing.length && sound.currentTime < free, sum = 0, k, target, now = new Date(), alone = here && !(here.kind === "music" && !$("cover").className);
+    if (sounds) {
+      ear.getFloatTimeDomainData(moment); for (k = 0; k < moment.length; k++) sum += moment[k] * moment[k];
+      active = time;
+    }
+    target = Math.min(1, Math.sqrt(sum / moment.length) * 6); loud += (target - loud) * (1 - Math.pow(target > loud ? .5 : .88, dt * 60));
+    him.hear(moment, sound.sampleRate, loud, sounds);
+    him.state(sounds ? 3 : state === "thinking" ? 2 : state === "listening" ? 1 : 0, away, time - active > 12000, false);
+    his.style.display = alone && talk < .02 ? "none" : "";
+    if (alone && talk < .02) return;
+    him.draw(dt, his.width / w, w / 2, h * (alone ? .86 : here ? .36 : .42), h * (alone ? .2 : .215), alone, now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds() + now.getMilliseconds() / 1000);
+  }
+  function paint(ms) {
     var dt = Math.min(.1, (ms - last) / 1000), t = ms / 1000, w = canvas.width, h = canvas.height, sum = 0, k; last = ms;
-    ear.getByteTimeDomainData(wave); listen();
-    for (k = 0; k < wave.length; k += 4) { var d = wave[k] / 128 - 1; sum += d * d; }
-    level += (Math.min(1, Math.sqrt(sum / (wave.length / 4)) * 4.2) - level) * Math.min(1, dt * 14);
+    if (!him) {
+      ear.getByteTimeDomainData(wave); listen();
+      for (k = 0; k < wave.length; k += 4) { var d = wave[k] / 128 - 1; sum += d * d; }
+      level += (Math.min(1, Math.sqrt(sum / (wave.length / 4)) * 4.2) - level) * Math.min(1, dt * 14);
+    }
     talk += ((playing.length && sound.currentTime < free ? 1 : 0) - talk) * Math.min(1, dt * 7);
+    if (him) core(ms, dt, performance.now());
+    // (What draws nothing is away: a film runs smoothest with nothing over it.)
+    var needed = here ? talk > .02 || here.kind !== "film" && here.kind !== "pictures" && here.kind !== "sign" : !him;
+    canvas.style.display = needed ? "" : "none"; sky.style.display = here && (here.kind === "fireworks" || here.year) ? "" : "none";
+    if (feed) film.volume = 1 - .72 * talk;
+    if (!needed) return;
     g.globalCompositeOperation = "source-over"; g.clearRect(0, 0, w, h);
     var x = w / 2, y = h * .43, r = h * .2;
     if (!here) {
@@ -399,15 +485,14 @@ canvas{position:absolute;left:0;top:0;width:100%;height:100%}
       return;
     }
     // (Beside what stands there he is small, at the lower edge, and a film is quieter while he speaks.)
-    if (feed) film.volume = 1 - .72 * talk;
     if (talk > .02 && (here.kind === "film" || here.kind === "pictures")) { var shade = g.createLinearGradient(0, h * .6, 0, h); shade.addColorStop(0, "rgba(0,0,0,0)"); shade.addColorStop(1, "rgba(0,0,0," + .82 * talk + ")"); g.fillStyle = shade; g.fillRect(0, h * .6, w, h * .4); }
     g.globalCompositeOperation = "lighter"; g.lineJoin = "round";
     var time = performance.now();
     if (here.kind === "count" || here.kind === "clock") clockwork(time);
     if (here.kind === "count" || here.kind === "clock") dial(time, x, y, h * .355);
     if (here.kind === "fireworks" || here.year && time > until) fireworks(time, dt, w, h);
-    if (here.kind === "music") { if ($("cover").className) scale(x, h * .36, h * .205, new Date() % 60000 / 60000); else rings(x, h * .36, h * .215, t, 1); }
-    if (talk > .02) voice(x, h * .86, h * .17, t, talk);
+    if (here.kind === "music") { if ($("cover").className) scale(x, h * .36, h * .205, new Date() % 60000 / 60000); else if (!him) rings(x, h * .36, h * .215, t, 1); }
+    if (talk > .02 && !him) voice(x, h * .86, h * .17, t, talk);
   }
   requestAnimationFrame(draw);
 })();

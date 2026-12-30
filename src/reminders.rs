@@ -193,7 +193,7 @@ static TOMORROW: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:tomorrow|morgen)\b
 /// belongs to the task ("about the May 5th party").
 static ON_DATE: LazyLock<Regex> = LazyLock::new(|| {
     let month = crate::weather_history::MONTHS;
-    re(&format!(r"\b(?:on|am)\s+(?P<date>(?:the\s+)?(?:{month}\b\.?\s+(?:the\s+)?\d{{1,2}}(?:st|nd|rd|th)?\b|\d{{1,2}}(?:st|nd|rd|th|\.)?\s+(?:of\s+)?{month}\b|\d{{1,2}}(?:(?:st|nd|rd|th)\b|\.(?:\d{{1,2}}\.)?(?:\s|$))))"))
+    re(&format!(r"\b(?:on|am)\s+(?P<date>(?:the\s+)?(?:{month}\b\.?\s+(?:the\s+)?\d{{1,2}}(?:st|nd|rd|th)?\b|\d{{1,2}}(?:st|nd|rd|th|\.)?\s+(?:of\s+)?{month}\b|\d{{1,2}}(?:(?:st|nd|rd|th)\b|\.(?:\d{{1,2}}\.(?P<in>20[2-9]\d\b)?)?(?:\s|$))))(?:,?\s*(?P<year>20[2-9]\d)\b)?"))
 });
 /// "on Monday", "next Friday", "am Montag", with a part of the day ("Friday evening").
 static WEEKDAY: LazyLock<Regex> = LazyLock::new(|| {
@@ -204,7 +204,11 @@ static WEEKDAY: LazyLock<Regex> = LazyLock::new(|| {
 /// month's `tod` is over) and where it stands. `another`: he has said tomorrow already.
 fn on_date(text: &str, tod: NaiveTime, now: chrono::NaiveDateTime, another: bool) -> Option<(chrono::NaiveDate, std::ops::Range<usize>)> {
     let c = ON_DATE.captures(text)?;
+    let year = c.name("year").or(c.name("in")).map(|year| year.as_str());
     let mut said = c["date"].trim().replace(" the ", " ");
+    if let Some(rest) = c.name("in").and_then(|year| said.strip_suffix(year.as_str())) {
+        said = rest.to_string();
+    }
     if said.trim_end_matches('.').parse::<u32>().is_ok() {
         said = format!("the {}th", said.trim_end_matches('.'));
     }
@@ -217,7 +221,12 @@ fn on_date(text: &str, tod: NaiveTime, now: chrono::NaiveDateTime, another: bool
     }
     let date = crate::pim::parse_day(&said, now.date())?;
     let over = if of_month { 12 } else { 1 };
-    let date = if date.and_time(tod) > now { date } else { date.checked_add_months(chrono::Months::new(over))? };
+    let date = match year.and_then(|year| year.parse().ok()) {
+        // ("On March 3rd 2028": in that year, and none that is over.)
+        Some(year) => date.with_year(year).filter(|date| date.and_time(tod) > now)?,
+        None if date.and_time(tod) > now => date,
+        None => date.checked_add_months(chrono::Months::new(over))?,
+    };
     Some((date, c.get(0)?.range()))
 }
 
@@ -2379,6 +2388,9 @@ mod tests {
         for (said, due, about) in [
             ("Remind me on January 3 at 10 to cancel Netflix", (2027, 1, 3, 10), "cancel Netflix"),
             ("remind me on January 3rd to cancel Netflix", (2027, 1, 3, 9), "cancel Netflix"),
+            ("Remind me on March 3rd, 2028 to renew my passport", (2028, 3, 3, 9), "renew my passport"),
+            ("Remind me on 3 March 2028 at 10 to renew my passport", (2028, 3, 3, 10), "renew my passport"),
+            ("Erinnere mich am 3.3.2028 an meinen Pass", (2028, 3, 3, 9), "meinen Pass"),
             ("remind me on March 3rd at 5 pm to call grandma", (2027, 3, 3, 17), "call grandma"),
             ("remind me at 3 on the 14th to pay rent", (2026, 11, 14, 15), "pay rent"),
             ("remind me tomorrow at 9 to meet Max on the 2nd floor", (2026, 10, 22, 9), "meet Max on the 2nd floor"),

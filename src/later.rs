@@ -899,7 +899,7 @@ fn ends_in_text(order: &str, so: &Reading) -> bool {
     let last = |said: &str| crate::ear::words(said).pop();
     let end = last(order);
     // (A setting's "on" is no text of his.)
-    let texts: &[&str] = if tool == "remember_fact" { &["value"] } else { &["text", "message_text", "target_or_query", "query", "markdown"] };
+    let texts: &[&str] = if tool == "remember_fact" { &["value"] } else { &["text", "message", "message_text", "target_or_query", "query", "markdown"] };
     end.is_some() && texts.iter().any(|key| args[*key].as_str().is_some_and(|said| last(said) == end))
 }
 

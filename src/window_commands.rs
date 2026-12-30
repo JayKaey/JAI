@@ -470,13 +470,11 @@ pub fn redirect(name: &str, args: &Value, view_is_it: bool, fullscreen: bool, la
                 "maximize" | "maximise" | "maximieren" => call(Action::Maximize, json!({})),
                 "minimize" | "minimise" | "minimieren" => call(Action::Minimize, json!({})),
                 "restore" | "unminimize" | "wiederherstellen" => call(Action::Restore, json!({})),
-                "snap_left" | "left" | "links" => call(Action::Move, json!({ "position": "left" })),
-                "snap_right" | "right" | "rechts" => call(Action::Move, json!({ "position": "right" })),
-                "snap_top" | "top" | "up" | "oben" => call(Action::Move, json!({ "position": "top" })),
-                "snap_bottom" | "bottom" | "down" | "unten" => call(Action::Move, json!({ "position": "bottom" })),
+                "up" => call(Action::Move, json!({ "position": "top" })),
+                "down" => call(Action::Move, json!({ "position": "bottom" })),
                 "bigger" | "larger" | "grow" | "enlarge" | "make_bigger" => call(Action::Resize, json!({ "size": "bigger" })),
                 "smaller" | "shrink" | "make_smaller" => call(Action::Resize, json!({ "size": "smaller" })),
-                _ => return None,
+                place => call(Action::Move, json!({ "position": Position::parse(place.strip_prefix("snap_").unwrap_or(place))?.name() })),
             })
         }
         "update_native_window" => {
@@ -558,7 +556,7 @@ fn names_himself(o: &str) -> bool {
 
 /// A view of his named in a phrase ("the earth", "the network radar window", "die erde", "the
 /// feature lab"): its name, or None (an app, a website or nothing of his).
-fn view_name(o: &str) -> Option<String> {
+pub(crate) fn view_name(o: &str) -> Option<String> {
     let words: Vec<&str> = o
         .split_whitespace()
         .filter(|w| !matches!(*w, "the" | "my" | "your" | "that" | "this" | "die" | "den" | "das" | "der" | "dem" | "mein" | "meine" | "meinen" | "deine" | "dein"))
@@ -1052,12 +1050,9 @@ async fn app_instead(ctx: &ToolContext, action: Action, position: Option<Positio
             Some(Size::Bigger | Size::MuchBigger) => window("bigger"),
             _ => return Err("None of my views is open to resize, Sir, and I can only make an app's window bigger or smaller.".into()),
         },
-        Action::Move => match position {
-            Some(Position::Left) => window("snap_left"),
-            Some(Position::Right) => window("snap_right"),
-            Some(Position::Top) => window("snap_top"),
-            Some(Position::Bottom) => window("snap_bottom"),
-            _ => return Err("None of my views is open to move, Sir, and I can only snap an app's window to a side of the screen.".into()),
+        Action::Move => match position.map(|place| format!("snap_{}", place.name())).filter(|snap| crate::winctl::WindowAction::parse(snap).is_some()) {
+            Some(snap) => window(&snap),
+            None => return Err("None of my views is open to move, Sir, and an app's window I can only put to a side or into a corner of the screen.".into()),
         },
         Action::SideBySide | Action::Swap => return Err("None of my views is open, Sir.".into()),
     };
@@ -1306,6 +1301,7 @@ mod tests {
         let wm = |action: &str| json!({ "action": action });
         assert_eq!(redirect("window_management", &wm("fullscreen"), true, false, false), Some(json!({ "target": "it", "action": "fullscreen" })));
         assert_eq!(redirect("window_management", &wm("snap_left"), true, false, false), Some(json!({ "target": "it", "action": "move", "position": "left" })));
+        assert_eq!(redirect("window_management", &wm("snap_top_right"), true, false, false), Some(json!({ "target": "it", "action": "move", "position": "top_right" })));
         assert_eq!(redirect("window_management", &wm("minimize"), true, false, false), Some(json!({ "target": "it", "action": "minimize" })));
         assert_eq!(redirect("window_management", &wm("fullscreen"), false, false, false), None, "an app is it");
         assert_eq!(redirect("window_management", &json!({ "action": "exit_fullscreen", "window": 7 }), true, true, false), None, "that very window (`undo`)");

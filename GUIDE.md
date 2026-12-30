@@ -566,6 +566,8 @@ More of your windows by word (your programs' windows, not his own):
 
 | Say | What happens |
 |---|---|
+| "Move Discord to the top", "put Firefox in the bottom half" | It takes that half of its monitor, as "to the left" and "to the right" do. |
+| "Put Discord in the top right corner", "schieb Firefox nach oben links" | It takes that quarter of its monitor. Two at once work as well: "put Firefox in the top left corner and Discord in the bottom right corner". |
 | "Swap my monitors", "swap monitors one and three" | Everything on the one goes to the other, and back. With three monitors he asks which two. |
 | "Move this window a bit to the left", "nudge Discord up a bit" | It glides a little that way and stays on its monitor. |
 | "Make this window half as big", "make Discord twice as big", "make the browser wider" (narrower, taller, flatter) | It takes that size about its middle. |
@@ -1923,6 +1925,21 @@ putting back and says so once.
 
 ## Phone page
 
+"Pair my phone" shows the code; the page then opens in the phone's browser, in your PC's colours, and
+can stand on the home screen like an app. Five screens, by a tap below or a swipe:
+
+- **Talk:** his core as it stands on your PC (the same drawing code, compiled for the browser:
+  `web/`, `assets/core.wasm`). Hold it, or the key below, to speak; a touch silences him. He answers
+  in his own voice, made on the PC sentence by sentence; the phone's own voice only steps in when
+  that one doesn't come. "Listen all the time" makes the phone his ear in another room.
+- **Control:** what plays, with its cover, its place in the song and the keys for it; the keys for
+  your TV; how busy the PC is; lock, sleep, wake and your protocols.
+- **Board:** what he put there, and your lists.
+- **Tools:** files to and from the phone, a note, and what the page may use of the phone.
+- **Look:** another theme for the phone alone.
+
+A phone whose browser draws no WebGL gets a plain ring in the core's place; all else works there.
+
 The mobile page is served over HTTPS and reached through a tunnel. Without any setup that is a
 Cloudflare quick tunnel whose address changes on every start. For an address that never
 changes, set a permanent address in the Integrations hub (Quick Connections, Worldwide address):
@@ -2962,6 +2979,15 @@ microphone, as it does for any other program.
 Through the same link “hang up” (“leg auf”) leaves the voice channel you are in, and “who's in my
 Discord call?” names the others in it. A friend in the call can ask him for neither.
 
+**One friend's voice.** “Make Max louder”, “Max is too loud”, “set Max to 150 percent”, “mute Max”, “how loud
+is Max?” (“mach Max lauter”, “Max ist zu leise”) change how you alone hear one of them: from silent to 200
+percent, Discord's own most. “I can't hear Max” finds out why: a friend who muted themself stays muted, and he
+says so; one you muted is heard again; anyone else gets louder. He finds “Max” in “xX_Max_2010” too, and with one
+friend in the call “him” or “her” will do. “Mute Max and Tom” does both, “mute everyone in Discord” turns Discord
+itself silent. While you are in no call the order needs “in Discord” in it, since
+“mute Max” could mean anything then. “Undo that” takes a change back. Discord keeps these levels only as long as
+J.A.I. runs, and gives you your own again when he quits.
+
 ## Your friends in a Discord call
 
 “Listen to my Discord call” (“Hör im Discord mit”) lets him hear the others, through what Discord
@@ -2981,8 +3007,12 @@ world, and so does what follows his name said alone.
 | For anything else, such as shutting down the PC | tells them only you can ask for that. |
 
 What he says to you alone the call does not hear. “Talk to my friends” lets it hear everything he
-says, “be quiet in the call” lets him only listen, and “tell the guys in Discord that I'm late” says
-one thing into it.
+says, and “be quiet in the call” lets him only listen.
+
+For one thing alone say it with the order: “tell my friends in the call that I'm late”, “wish everyone in the call
+a happy new year”, “ask them in the call if they want to play Minecraft”, “say good night in the call”, “sag im
+Call, dass ich gleich komme”. He is out of the call again once he has said it. What is your own (“I'm late”) he
+begins with whose words they are. With “at midnight” or “in ten minutes” he says it then.
 
 On Linux his voice goes straight into what Discord records, beside your microphone; your own sound
 routing stays as it is. On Windows it plays on a channel of Wave Link or a virtual cable that
@@ -3165,6 +3195,18 @@ the screen you are using, an alert in the alert colour (`big_words.rs`). "Throw 
 it should say. It stays until "dismiss", "close the alert" or its own cross ("red alert" and "stand down" do just that); with a time in front ("in ten
 minutes …") it comes up then.
 
+## Your pictures by time
+
+“Show the pictures from last week”, “my photos from last summer”, “the photos I took in August”, “my pictures from
+Christmas”, “… from 2025”, “… of the last ten days” (“Fotos vom letzten Sommer”) open your own, the newest first,
+out of the folders Pictures, Screenshots, Desktop and Downloads. The day is the one a phone wrote into the file's
+name, else the file's own; a picture copied from a camera without its time counts for the day of the copy. “Show my
+latest pictures” starts with the newest, and “… on the TV” shows them there. “Pictures of Christmas” without “my” is
+the web's.
+
+The same words for a time work with your music and your games: “What did I listen to last summer?”, “how long did I
+play Minecraft in the last ten days?”
+
 ## Pictures and videos by what they show
 
 "Set my wallpaper to a galaxy", "use a picture of the Alps as my wallpaper" or "stell mir einen Hintergrund
@@ -3215,7 +3257,14 @@ connections, under Samsung TV.
 **He works it** as its remote does: "turn the TV on", "turn the TV down", "set the TV to 15", "mute the
 TV", "pause the TV", "next channel on the TV", "switch the TV to HDMI 2", "open YouTube on the TV" (also
 Netflix, Prime Video, Disney Plus, Spotify and Apple TV), "press OK on the TV", "go back on the TV", "is the
-TV on?". The TV's own microphone he can't hear with. "Forget my TV" ends the connection.
+TV on?". "Forget my TV" ends the connection.
+
+**With the TV's remote alone.** Once he was there, the TV's browser knows him: open it on the TV, choose his
+page (it stands among the recent ones, or make it the start page) and press OK, and he comes, with no word to
+the PC or the phone. While he is there, OK opens a line on the screen: write what you want, or hold the
+remote's microphone button while the TV's keyboard is open and dictate it, if your TV can do that. "Listen
+through the TV" asks the TV's browser for a microphone of its own (one plugged in at its USB port, say); a TV
+warns of that page first, because its certificate is this PC's own.
 
 **What stands on the PC, on the TV** (`tv_show.rs`). "Show my screen on the TV" (or "my second monitor",
 "this window", "Discord"): a live film of it with the PC's sound, as large as the TV takes (1920 × 1080)
@@ -3240,19 +3289,25 @@ back to the app that ran.
 **"I'm going downstairs":** he asks whether to come along, and on your yes he talks from the TV.
 
 **If your TV opens no page by itself:** some models ignore the address he sends. Then he puts it on the
-board: typed once into the TV's browser and kept there as its start page, it brings him up whenever he
-opens the browser. That address holds no key. Only your TV gets in by it, and only when you asked him
-to come; else the page stays dark.
+board: typed once into the TV's browser, it stands among the recent pages there. That address holds no key.
+Only your TV gets in by it: when you asked him to come, or with OK, for which its browser keeps a pass he
+gave it when he was there. Else the page stays dark.
 
 **You talk to him down there** on your phone's page or app: what you say there he answers from the TV
 while he is on it. With "Listen all the time" on the phone's page you lay the phone down and say his
 name, as at the PC. The page sends what it hears to your PC over your home network; there it is thrown
 away at once unless somebody calls him, and nothing of it is written down.
 
+**What it shows and plays:** his core is your PC's own, 60 pictures a second, in your theme. A film of
+your screen or a window begins within a second or two and runs about two seconds behind the PC, so that
+no hiccup of the network stops it. Its sound he takes from the programs themselves, at their full
+loudness, however quiet the mixer has them for your headset; his own voice is never in it, and your
+headset goes on as it is.
+
 **The page** (`assets/tv.html`) is served beside the phone page, on the same port and without
 encryption, because the TV's browser warns of a certificate like this PC's. A key made for that one
-evening opens it; all it can do is listen to him and show what you put there, and it is closed as soon as
-he comes back. What stands on the TV (a film of your screen, your pictures and videos) goes over your home
+evening opens it, and it is closed as soon as he comes back. What you write or dictate there he takes as
+your order, from the TV's own address alone: whoever holds its remote can tell him something then. What stands on the TV (a film of your screen, your pictures and videos) goes over your home
 network without encryption too, for as long as it stands there.
 
 **A firewall on the PC** can keep the TV and your phone out. On Linux he reads ufw's rules, says so

@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#020304">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -13,311 +13,364 @@
 <link rel="icon" type="image/png" href="/satellite/static/icon-192.png">
 <title>J.A.I.</title>
 <style>
-  /* The HUD's own look on the phone: light drawn on black glass. White structure (hairlines,
-     ticks, lettering), his yellow for what is live, selected or measured, the alert colour
-     for faults alone. Plates with one corner cut and an index tab, keys that lean. */
-  /* (The HUD's own faces, served by JAI himself: Michroma for labels, Oxanium for figures
-     and headings, Barlow for what is read, Share Tech Mono for data.) */
+  /* The HUD in a hand: his core is the origin of the drafting table, as on the PC and drawn by the same code (`core.js`),
+     and what is read is tied to it by leaders. White structure on black, the accent for what is live, chosen or measured,
+     the alert colour for faults alone. */
   @font-face { font-family:"JAI Label"; src:url("/satellite/static/label.ttf") format("truetype"); font-display:swap; }
   @font-face { font-family:"JAI Figure"; src:url("/satellite/static/figure.ttf") format("truetype"); font-display:swap; }
   @font-face { font-family:"JAI Head"; src:url("/satellite/static/head.ttf") format("truetype"); font-display:swap; }
   @font-face { font-family:"JAI Body"; src:url("/satellite/static/body.ttf") format("truetype"); font-display:swap; }
   @font-face { font-family:"JAI Mono"; src:url("/satellite/static/mono.ttf") format("truetype"); font-display:swap; }
   /* (The theme's colours: the PC's own, or the one picked under LOOK; `wear` sets them.) */
-  :root { --bg:#020304; --bg-rgb:2,3,4; --ink:238,243,247; --card:rgba(11,12,13,.94); --line:rgba(var(--ink),.20); --line2:rgba(var(--ink),.85); --accent:#ffd400; --accent-rgb:255,212,0; --accent2:#ff8a00; --accent2-rgb:255,138,0; --hot:#fff0a3; --text:#eef3f7; --muted:#8c97a2; --green:#eef3f7; --amber:#ff6a20; --red:#ff3b30;
-          --mono:"JAI Mono",ui-monospace,"Cascadia Mono",Menlo,Consolas,monospace; --display:"JAI Head","Bahnschrift","Segoe UI",sans-serif; --label:"JAI Label","Bahnschrift","Segoe UI",sans-serif; --figure:"JAI Figure","Bahnschrift","Segoe UI",sans-serif; --body:"JAI Body",-apple-system,"Segoe UI",Roboto,sans-serif; }
+  :root { --bg:#000; --bg-rgb:0,0,0; --ink:238,243,247; --accent:#ffd400; --accent-rgb:255,212,0; --deep:255,138,0; --hot:#fff0a3; --text:#eef3f7; --red:#ff3b30;
+          --muted:rgba(var(--ink),.6); --rule:rgba(var(--ink),.16); --edge:rgba(var(--ink),.3); --face:#0b0c0e; --cut:16px; --fast:cubic-bezier(.16,1,.3,1);
+          --mono:"JAI Mono",ui-monospace,Menlo,Consolas,monospace; --head:"JAI Head","Segoe UI",sans-serif; --label:"JAI Label","Segoe UI",sans-serif; --figure:"JAI Figure","Segoe UI",sans-serif; --body:"JAI Body",-apple-system,"Segoe UI",Roboto,sans-serif; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
-  html,body { margin:0; background:var(--bg); color:var(--text); font-family:var(--body); }
-  /* The canvas: black, with the drafting table's dot grid. */
-  body { min-height:100vh; min-height:100dvh; padding:0 12px max(16px, env(safe-area-inset-bottom)); max-width:720px; margin:0 auto; counter-reset:plate;
-         background-image:radial-gradient(rgba(var(--ink),.10) 1px, transparent 1.4px); background-size:24px 24px; background-attachment:fixed; }
-  header { position:sticky; top:0; z-index:20; display:flex; align-items:center; gap:12px; margin:0 -12px 14px; padding:max(12px, env(safe-area-inset-top)) 12px 10px;
-           background:rgba(var(--bg-rgb),.94); border-bottom:1px solid var(--line); }
-  /* (The rule under the header carries a filament in his colour on its middle.) */
-  header::after { content:""; position:absolute; left:38%; right:38%; bottom:-1px; height:1px; background:var(--accent); box-shadow:0 0 10px var(--accent), 0 0 3px var(--hot); }
-  .logo { width:40px; height:40px; border-radius:50%; border:1px solid rgba(var(--ink),.45); display:grid; place-items:center; font:400 8px var(--label); letter-spacing:.5px; color:var(--text); position:relative;
-          box-shadow:inset 0 0 0 5px var(--bg), inset 0 0 0 6.5px var(--accent), 0 0 14px rgba(var(--accent-rgb),.30); }
-  h1 { font:400 17px var(--label); letter-spacing:5px; margin:0; color:var(--text); }
-  .sub { font:400 7.5px var(--label); color:var(--muted); letter-spacing:1.6px; margin-top:4px; text-transform:uppercase; }
-  .badges { margin-left:auto; display:flex; flex-direction:column; gap:4px; align-items:flex-end; }
-  .badge { font:400 7.5px var(--label); letter-spacing:1.2px; padding:3px 7px; border:1px solid rgba(var(--ink),.34); color:var(--muted); text-transform:uppercase; }
-  .badge.on { color:#000; background:var(--accent); border-color:var(--accent); }
-  .badge.warn { color:var(--amber); border-color:var(--amber); }
-  /* A plate: glass a breath lighter at the top, a hairline frame, ticks at three corners,
-     the fourth cut. It unfolds as it comes. */
-  .card { position:relative; border:1px solid var(--line); padding:14px; margin-bottom:14px; counter-increment:plate; animation:unfold .42s cubic-bezier(.16,1,.3,1) both;
-          clip-path:polygon(0 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%); background-origin:border-box;
-          background:linear-gradient(var(--line2),var(--line2)) left top / 9px 1px no-repeat, linear-gradient(var(--line2),var(--line2)) left top / 1px 9px no-repeat,
-                     linear-gradient(var(--line2),var(--line2)) right top / 9px 1px no-repeat, linear-gradient(var(--line2),var(--line2)) right top / 1px 9px no-repeat,
-                     linear-gradient(var(--line2),var(--line2)) left bottom / 9px 1px no-repeat, linear-gradient(var(--line2),var(--line2)) left bottom / 1px 9px no-repeat,
-                     linear-gradient(to top left, transparent calc(50% - 1px), var(--line2) calc(50% - .5px), var(--line2) calc(50% + .5px), transparent calc(50% + 1px)) right bottom / 15px 15px no-repeat,
-                     linear-gradient(180deg, rgba(22,24,26,.95), rgba(10,11,12,.95)); }
-  .card:nth-of-type(2) { animation-delay:.04s; } .card:nth-of-type(3) { animation-delay:.08s; } .card:nth-of-type(4) { animation-delay:.12s; }
-  @keyframes unfold { from { opacity:0; clip-path:polygon(0 0, 100% 0, 100% 2px, 100% 2px, 0 2px); } }
-  /* Its title in wide capitals after its index tab: a solid block of his colour, the number
-     cut out in black, numbered in the order the plates stand. */
-  .title { font:400 9.5px var(--label); letter-spacing:1.6px; color:var(--text); margin:-14px -14px 12px; padding:0 14px 0 0; text-transform:uppercase; display:flex; align-items:center; min-height:30px; border-bottom:1px solid rgba(var(--ink),.15); }
-  .title::before { content:counter(plate, decimal-leading-zero); align-self:flex-start; background:var(--accent); color:#000; font:400 8px var(--label); padding:4px 8px 3px; margin-right:12px; }
-  details.card > summary { list-style:none; cursor:pointer; }
-  details.card > summary::-webkit-details-marker { display:none; }
-  details.card > summary.title { margin-bottom:-14px; border-bottom:0; }
-  details.card > summary::after { content:"+"; margin-left:auto; font:400 15px var(--mono); color:var(--accent); }
-  details.card[open] > summary::after { content:"–"; }
-  details.card[open] > summary.title { margin-bottom:0; border-bottom:1px solid rgba(var(--ink),.15); }
-  details.card[open] > .inner { padding-top:12px; }
-  .status { display:flex; align-items:center; gap:16px; }
-  /* The core in small: a reference ring in ink, a band of his colour that glows, a ring of
-     ticks that turns; quicker while he thinks, white-hot while he speaks. */
-  .orb { width:84px; height:84px; flex:none; border-radius:50%; position:relative; border:1px solid rgba(var(--ink),.30); }
-  .orb::before { content:""; position:absolute; inset:7px; border-radius:50%; animation:spin 24s linear infinite;
-          background:repeating-conic-gradient(rgba(var(--ink),.55) 0 1.2deg, transparent 1.2deg 6deg); -webkit-mask:radial-gradient(circle, transparent 62%, #000 63%, #000 70%, transparent 71%); mask:radial-gradient(circle, transparent 62%, #000 63%, #000 70%, transparent 71%); }
-  .orb::after { content:""; position:absolute; inset:19px; border-radius:50%; border:2px solid var(--accent); box-shadow:0 0 16px rgba(var(--accent-rgb),.55), inset 0 0 12px rgba(var(--accent2-rgb),.35), 0 0 2px var(--hot); animation:breathe 3s ease-in-out infinite; }
-  .orb.thinking::before { animation-duration:3s; }
-  .orb.thinking::after { animation-duration:.9s; }
-  .orb.speaking::after { border-color:var(--hot); box-shadow:0 0 22px rgba(var(--accent-rgb),.85), inset 0 0 14px rgba(var(--accent-rgb),.5), 0 0 3px #fff; }
-  @keyframes spin { to { transform:rotate(360deg); } }
-  @keyframes breathe { 50% { opacity:.72; } }
-  .state { font:300 24px var(--figure); letter-spacing:2px; color:var(--text); text-transform:uppercase; }
-  .status .state { text-align:left; }
-  .detail { font-size:13px; color:var(--muted); min-height:15px; margin-top:4px; }
-  #restClock.state { text-align:center; }
-  .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px 12px; font:400 7.5px var(--label); letter-spacing:1.2px; text-transform:uppercase; color:var(--muted); }
-  .grid b { color:var(--text); font:400 13px var(--mono); letter-spacing:0; text-transform:none; display:block; margin-top:3px; }
-  #log { max-height:46vh; min-height:72px; overflow-y:auto; display:flex; flex-direction:column; gap:7px; padding-right:2px; }
-  .msg { padding:8px 11px; font-size:15px; line-height:1.38; max-width:92%; white-space:pre-wrap; word-wrap:break-word; animation:rise .22s ease-out both; }
-  @keyframes rise { from { opacity:0; transform:translateY(6px); } }
-  .sir { align-self:flex-end; color:var(--muted); border-right:2px solid rgba(var(--ink),.45); background:rgba(var(--ink),.04); }
-  .jai { align-self:flex-start; border-left:2px solid var(--accent); background:rgba(var(--ink),.05); }
-  .push { align-self:stretch; border:1px solid var(--amber); font-size:13px; }
-  .row { display:flex; gap:6px; margin-top:10px; flex-wrap:wrap; }
-  .row > button { flex:1 1 auto; }
-  /* A line to type into: a slot on a hairline that lights while it has the keyboard. */
-  input[type=text],input[type=password] { flex:1 1 60%; min-width:0; min-height:46px; background:transparent; color:var(--text); border:0; border-bottom:1px solid rgba(var(--ink),.34); border-radius:0; padding:11px 8px; font:15px var(--body); outline:none; }
-  input[type=text]:focus,input[type=password]:focus,textarea:focus,select:focus,input[type=number]:focus { border-color:var(--accent); box-shadow:0 6px 10px -8px var(--accent); }
-  /* A key leans: its sides are drawn as slanted hairlines, its word in wide capitals. Pressed
-     it is a solid block of his colour with black lettering. */
-  button { min-height:44px; color:var(--text); border:0; border-radius:0; padding:10px 16px; font:400 9px var(--label); letter-spacing:1.4px; text-transform:uppercase; cursor:pointer;
-           clip-path:polygon(7px 0, 100% 0, calc(100% - 7px) 100%, 0 100%);
-           background:linear-gradient(to top right, transparent calc(50% - 1px), rgba(var(--ink),.45) 50%, transparent calc(50% + 1px)) left / 7px 100% no-repeat,
-                      linear-gradient(to top right, transparent calc(50% - 1px), rgba(var(--ink),.45) 50%, transparent calc(50% + 1px)) right / 7px 100% no-repeat,
-                      linear-gradient(rgba(var(--ink),.45),rgba(var(--ink),.45)) 7px 0 / calc(100% - 7px) 1px no-repeat,
-                      linear-gradient(rgba(var(--ink),.45),rgba(var(--ink),.45)) 0 100% / calc(100% - 7px) 1px no-repeat,
-                      rgba(var(--ink),.05); }
-  button:active { background:var(--accent); color:#000; }
-  #send { flex:0 0 56px; font-size:15px; padding:0; background:var(--accent); color:#000; }
-  /* Hold to talk: one large key; it is his colour while it listens. */
-  .talk { flex:1 1 100%; min-height:68px; font-size:12px; letter-spacing:3px; user-select:none; -webkit-user-select:none; touch-action:none; }
-  .talk.live { color:#000; background:var(--accent); filter:drop-shadow(0 0 14px rgba(var(--accent-rgb),.55)); }
-  /* What is on his board: a row for each block, with its key. */
-  .block { display:flex; gap:10px; align-items:center; padding:9px 0; border-bottom:1px solid rgba(var(--ink),.08); }
-  .block:last-child { border-bottom:0; padding-bottom:0; }
-  .block > div { flex:1; min-width:0; }
-  .block b { display:block; font:400 9px var(--label); letter-spacing:1.2px; color:var(--text); text-transform:uppercase; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .block span { display:block; font-size:12.5px; color:var(--muted); margin-top:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .block button { flex:none; min-height:36px; padding:6px 14px; }
-  /* His lists: a box to tick on each line, the list's name above them. */
-  .listname { display:block; font:400 9px var(--label); letter-spacing:1.2px; color:var(--text); text-transform:uppercase; margin-top:10px; }
-  .tick { display:flex; gap:10px; align-items:center; min-height:40px; border-bottom:1px solid rgba(var(--ink),.08); }
-  .tick input { width:22px; height:22px; accent-color:var(--accent); }
-  .tick.done span { color:var(--muted); text-decoration:line-through; }
-  .quick { display:flex; gap:4px; overflow-x:auto; padding-bottom:4px; scrollbar-width:none; }
-  .quick::-webkit-scrollbar { display:none; }
-  .quick.controls { margin-top:6px; }
-  .quick button { flex:none; padding:8px 14px; min-height:38px; }
-  label { font-size:13px; color:var(--muted); display:flex; align-items:center; gap:7px; }
-  input[type=checkbox] { accent-color:var(--accent); width:18px; height:18px; }
-  .err { color:var(--red); font-size:12.5px; }
-  textarea { width:100%; min-height:70px; background:transparent; color:var(--text); border:1px solid rgba(var(--ink),.20); border-radius:0; padding:10px; font:15px var(--body); resize:vertical; outline:none; }
-  .note { font-size:12.5px; color:var(--muted); margin-top:8px; min-height:14px; }
+  html { height:100%; background:var(--bg); }
+  body { position:fixed; inset:0; height:var(--h,100%); max-width:760px; margin:0 auto; display:flex; flex-direction:column; overflow:hidden; overscroll-behavior:none; color:var(--text); font:400 15px/1.4 var(--body);
+         background:radial-gradient(rgba(var(--ink),.08) 1px, transparent 1.3px) 0 0 / 26px 26px var(--bg); }
+  svg.i { width:20px; height:20px; flex:none; fill:none; stroke:currentColor; stroke-width:1.5; }
+  .hidden { display:none !important; }
+
+  /* ---- him, and the table he stands on ---- */
+  #him,#table { position:absolute; left:0; top:0; width:100%; height:100%; pointer-events:none; }
+  #table { transition:opacity .3s; } #table path,#table circle { fill:none; stroke:rgb(var(--ink)); stroke-opacity:.17; vector-effect:non-scaling-stroke; }
+  #table path.lit { stroke:var(--accent); stroke-opacity:.8; }
+  body:not([data-on=talk]) #table,body.out #table { opacity:0; }
+  /* (A browser without WebAssembly gets a ring in his place.) */
+  #orb { display:none; position:absolute; border-radius:50%; border:2px solid var(--accent); box-shadow:0 0 22px rgba(var(--accent-rgb),.5), inset 0 0 18px rgba(var(--deep),.35); animation:breathe 3s ease-in-out infinite; pointer-events:none; }
+  body.flat #orb { display:block; } @keyframes breathe { 50% { opacity:.7; } }
+
+  header { position:relative; z-index:3; display:flex; align-items:center; padding:max(14px, env(safe-area-inset-top)) 18px 12px; }
+  #emblem { width:0; height:36px; flex:none; transition:width .45s var(--fast); } body:not([data-on=talk]):not(.out) #emblem { width:50px; }
+  h1 { font:400 18px/1 var(--label); letter-spacing:.34em; margin:0; }
+  .sub { font:400 7.5px/1 var(--label); letter-spacing:.2em; color:var(--muted); margin-top:7px; text-transform:uppercase; }
+  .right { margin-left:auto; text-align:right; }
+  #clock { display:block; font:300 27px/1 var(--figure); letter-spacing:.04em; font-variant-numeric:tabular-nums; }
+  .lamps { display:flex; gap:12px; justify-content:flex-end; margin-top:6px; }
+  .lamp { display:flex; align-items:center; gap:5px; font:400 7px/1 var(--label); letter-spacing:.16em; color:var(--muted); text-transform:uppercase; }
+  .lamp::before { content:""; width:5px; height:5px; background:rgba(var(--ink),.3); }
+  .lamp.on::before { background:var(--accent); box-shadow:0 0 8px var(--accent); } .lamp.bad { color:var(--red); } .lamp.bad::before { background:var(--red); }
+
+  main { position:relative; z-index:2; flex:1; min-height:0; }
+  .screen { position:absolute; inset:0; overflow-y:auto; overscroll-behavior:contain; padding:8px 14px 22px; opacity:0; visibility:hidden; transition:opacity .22s, visibility 0s .22s; scrollbar-width:none; counter-reset:plate; }
+  .screen.on { opacity:1; visibility:visible; transition:opacity .3s; } .screen::-webkit-scrollbar { display:none; }
+
+  /* ---- talking to him ---- */
+  #s-talk { display:flex; flex-direction:column; overflow:hidden; padding:0; }
+  #stage { position:relative; flex:1 1 0; min-height:150px; display:flex; flex-direction:column; }
+  #spot { flex:1; min-height:0; }
+  #coreKey { position:absolute; padding:0; min-height:0; border-radius:50%; background:none; clip-path:none; touch-action:none; -webkit-user-select:none; user-select:none; } #coreKey::before { display:none; } #coreKey:active { background:none; }
+  .mood { text-align:center; padding:0 18px 12px; min-height:62px; }
+  #state { font:400 12px/1 var(--label); letter-spacing:.42em; text-indent:.42em; text-transform:uppercase; }
+  #detail { font-size:13px; color:var(--muted); margin-top:9px; min-height:18px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .corner { position:absolute; font:400 7.5px/1 var(--label); letter-spacing:.18em; color:var(--muted); text-transform:uppercase; }
+  .corner b { display:block; margin-top:7px; font:300 22px/1 var(--figure); letter-spacing:.02em; color:var(--text); text-transform:none; } .corner b small { font-size:11px; margin-left:3px; color:var(--muted); }
+  .corner.a { left:18px; top:10px; } .corner.b { right:18px; top:10px; text-align:right; } .corner.c { left:18px; bottom:14px; } .corner.d { right:18px; bottom:14px; }
+  /* (Two switches of the table: a hairline ring, lit while it is on.) */
+  .round { display:flex; flex-direction:column; align-items:center; gap:7px; cursor:pointer; } .round input { position:absolute; opacity:0; width:44px; height:44px; margin:0; }
+  .round span { width:44px; height:44px; border-radius:50%; border:1px solid var(--edge); display:grid; place-items:center; color:var(--muted); transition:.2s; background:var(--bg); }
+  .round input:checked + span { color:#000; background:var(--accent); border-color:var(--accent); } .round input:focus-visible + span { outline:1px solid var(--text); outline-offset:3px; }
+
+  #log { flex:0 1 auto; max-height:46%; overflow-y:auto; overscroll-behavior:contain; display:flex; flex-direction:column; gap:14px; padding:30px 18px 12px; scrollbar-width:none; -webkit-mask:linear-gradient(transparent, #000 34px); mask:linear-gradient(transparent, #000 34px); }
+  #log:empty { display:none; } #log::-webkit-scrollbar { display:none; }
+  .msg { white-space:pre-wrap; overflow-wrap:anywhere; opacity:.45; transition:opacity .4s; animation:rise .3s var(--fast) both; } .msg:nth-last-child(-n+2) { opacity:1; }
+  @keyframes rise { from { opacity:0; transform:translateY(10px); } }
+  .sir { align-self:flex-end; max-width:86%; text-align:right; color:var(--muted); font-size:15px; }
+  .jai { padding-left:14px; font-size:18px; line-height:1.42; border-left:2px solid var(--accent); }
+  .push { padding:10px 14px; font-size:14px; border:1px solid var(--edge); }
+  .wait { color:transparent; min-height:24px; } .wait::after { content:""; display:block; width:46px; height:2px; margin-top:-13px; background:linear-gradient(90deg, transparent, var(--accent), transparent) 0 0 / 200% 100%; animation:scan 1s linear infinite; }
+  @keyframes scan { from { background-position:200% 0; } to { background-position:0 0; } }
   .msg a,.card a { color:var(--accent); word-break:break-all; }
-  .drop { display:flex; align-items:center; gap:10px; }
-  .drop a { font-weight:600; }
-  #scanBox { display:none; margin-top:10px; }
-  #scanBox video { width:100%; border:1px solid var(--line); background:#000; }
-  .hidden { display:none; }
-  input[type=number],select { min-width:0; width:100%; min-height:42px; color:var(--text); background:transparent; border:0; border-bottom:1px solid rgba(var(--ink),.34); border-radius:0; padding:9px; font:15px var(--mono); outline:none; }
-  .measure { display:block; margin-bottom:6px; }
-  .measure input { display:block; margin-top:4px; }
-  #strength { width:100%; height:160px; margin-top:8px; }
-  #processes,#pager { max-height:150px; overflow:auto; font:11.5px var(--mono); white-space:pre-wrap; color:var(--text); }
-  .card details { margin-top:10px; font-size:13px; color:var(--muted); }
-  .card details summary { cursor:pointer; padding:6px 0; }
-  /* (The status plate has no title: the numbering starts with the plate after it.) */
-  .card.status { counter-increment:none; }
-  /* A fold inside a plate: a hairline row in wide capitals with its + / –, not the browser's
-     triangle. */
-  .card details summary { list-style:none; display:flex; align-items:center; font:400 8.5px var(--label); letter-spacing:1.4px; text-transform:uppercase; color:var(--muted); border-bottom:1px solid rgba(var(--ink),.10); }
-  .card details summary::-webkit-details-marker { display:none; }
-  .card details > summary::after { content:"+"; margin-left:auto; font:400 13px var(--mono); color:var(--accent); }
-  .card details[open] > summary::after { content:"–"; }
-  /* A box to tick: a hairline square; ticked, a solid block of his colour with a black tick. */
-  input[type=checkbox] { appearance:none; -webkit-appearance:none; flex:none; margin:0; display:inline-grid; place-items:center; border:1px solid rgba(var(--ink),.45); background:transparent; border-radius:0; cursor:pointer; }
-  input[type=checkbox]:checked { background:var(--accent); border-color:var(--accent); }
-  input[type=checkbox]:checked::after { content:""; width:28%; height:55%; border:solid #000; border-width:0 2px 2px 0; transform:translateY(-12%) rotate(45deg); }
-  select option { background:var(--bg); color:var(--text); }
+
+  /* ---- the desk below: orders at hand, the line, the key to talk ---- */
+  #dock { position:relative; z-index:3; } body:not([data-on=talk]) #dock { display:none; }
+  .quick { display:flex; gap:2px; overflow-x:auto; padding:4px 14px; scrollbar-width:none; } .quick::-webkit-scrollbar { display:none; }
+  .quick button { flex:none; min-height:36px; padding:0 15px; gap:7px; } .quick svg.i { width:15px; height:15px; }
+  .line { position:relative; display:flex; gap:10px; padding:8px 14px 12px; }
+  #text { flex:1; height:54px; font-size:17px; }
+  #talk,#send { width:104px; min-height:54px; background:var(--accent); color:#000; } #talk::before,#send::before { background:var(--accent); }
+  #talk { touch-action:none; -webkit-user-select:none; user-select:none; } #talk svg.i,#send svg.i { width:25px; height:25px; stroke-width:1.7; }
+  #talk b { display:none; font:400 10px var(--label); letter-spacing:.2em; } #talk i { position:absolute; left:0; bottom:0; height:4px; width:100%; background:#000; transform:scaleX(var(--level,0)); transform-origin:left; display:none; }
+  #talk.live { position:absolute; left:14px; right:14px; top:8px; bottom:12px; width:auto; gap:14px; filter:drop-shadow(0 0 18px rgba(var(--accent-rgb),.5)); } #talk.live b,#talk.live i { display:block; }
+  #send { display:none; } body.types #send,body.deaf #send { display:flex; } body.types #talk,body.deaf #talk { display:none; }
+
+  #tabs { position:relative; z-index:3; display:flex; padding:7px 12px max(9px, env(safe-area-inset-bottom)); border-top:1px solid var(--rule); background:rgba(var(--bg-rgb),.9); }
+  #tabs::before { content:""; position:absolute; left:12px; top:7px; height:52px; width:calc((100% - 24px) / var(--tabs,5)); transform:translateX(calc(100% * var(--tab,0))); background:var(--accent); clip-path:polygon(9px 0, 100% 0, calc(100% - 9px) 100%, 0 100%); transition:transform .42s cubic-bezier(.3,1.3,.5,1); }
+  #tabs button { flex:1 1 0; min-width:0; min-height:52px; padding:0; flex-direction:column; gap:6px; font-size:7.5px; letter-spacing:.12em; background:none; clip-path:none; color:var(--muted); transition:color .2s; } #tabs button::before { display:none; } #tabs button.on { color:#000; }
+
+  /* A key leans: a hairline about its face. Pressed or chosen it is a solid block of his colour with black lettering. */
+  button { --k:8px; position:relative; isolation:isolate; display:flex; align-items:center; justify-content:center; gap:9px; min-height:46px; padding:0 16px; border:0; margin:0; color:var(--text); font:400 9px/1.2 var(--label); letter-spacing:.14em; text-transform:uppercase; cursor:pointer;
+           background:var(--edge); clip-path:polygon(var(--k) 0, 100% 0, calc(100% - var(--k)) 100%, 0 100%); }
+  button::before { content:""; position:absolute; inset:1px; z-index:-1; background:var(--face); clip-path:inherit; transition:background .16s; }
+  button:active,button.on { background:var(--accent); color:#000; } button:active::before,button.on::before { background:var(--accent); }
+  button.works::before { animation:works .7s ease-in-out infinite alternate; } @keyframes works { to { background:rgba(var(--accent-rgb),.3); } }
+  button:focus-visible { background:var(--text); } button:disabled { opacity:.45; }
+  button.plain { background:none; clip-path:none; color:var(--muted); } button.plain::before { display:none; }
+
+  /* A plate: glass a breath lighter at the top, a hairline frame, ticks at three corners, the fourth cut; it is drawn
+     along its top edge and unfolds from there. Its index tab counts the plates of its screen. */
+  .card { position:relative; isolation:isolate; display:block; margin:0 0 14px; padding:0 16px 16px; counter-increment:plate; background:rgba(var(--ink),.24); clip-path:polygon(0 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%); }
+  .card::before { content:""; position:absolute; inset:1px; z-index:-1; background:linear-gradient(#15171a, #090a0b 110px); clip-path:inherit; }
+  .card::after { content:""; position:absolute; inset:0; pointer-events:none; --t:linear-gradient(rgb(var(--ink)),rgb(var(--ink)));
+                 background:var(--t) 0 0/11px 1px no-repeat, var(--t) 0 0/1px 11px no-repeat, var(--t) 100% 0/11px 1px no-repeat, var(--t) 100% 0/1px 11px no-repeat, var(--t) 0 100%/11px 1px no-repeat, var(--t) 0 100%/1px 11px no-repeat; }
+  .screen.on .card,#gate { animation:unfold .5s var(--fast) both; } .screen.on .card:nth-child(2) { animation-delay:.06s; } .screen.on .card:nth-child(3) { animation-delay:.12s; } .screen.on .card:nth-child(n+4) { animation-delay:.18s; }
+  @keyframes unfold { 0% { clip-path:polygon(0 0, 0 0, 0 2px, 0 2px, 0 2px); } 30% { clip-path:polygon(0 0, 100% 0, 100% 2px, 100% 2px, 0 2px); } 100% { clip-path:polygon(0 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%); } }
+  .title { display:flex; align-items:center; gap:12px; min-height:42px; margin:0 -16px 14px; padding:0 16px 0 0; border-bottom:1px solid var(--rule); font:400 10px/1 var(--label); letter-spacing:.18em; text-transform:uppercase; }
+  .title::before { content:counter(plate, decimal-leading-zero); align-self:flex-start; padding:6px 9px 5px; font:400 8.5px/1 var(--label); letter-spacing:0; color:#000; background:var(--accent); }
+  .title svg.i { width:16px; height:16px; color:var(--muted); } .title .end { margin-left:auto; color:var(--muted); font-size:8px; }
+  details.card > summary { list-style:none; cursor:pointer; } details.card > summary::-webkit-details-marker { display:none; }
+  details.card:not([open]) { padding-bottom:0; } details.card:not([open]) > summary { margin-bottom:0; border-bottom:0; min-height:54px; }
+  summary::after { content:"+"; margin-left:auto; font:400 17px/1 var(--mono); color:var(--accent); } [open] > summary::after { content:"–"; }
+
+  .row { display:flex; gap:4px; margin-top:12px; } .row > button { flex:1; }
+  .keys { display:grid; grid-template-columns:repeat(3,1fr); gap:8px 2px; margin-top:12px; } .keys .wide { grid-column:1/-1; min-height:54px; font-size:10px; }
+  .keys button,.quick.controls button { padding:0 6px; text-align:center; }
+  /* What plays, and its keys. */
+  .now { display:flex; gap:16px; align-items:center; }
+  #cover { width:92px; height:92px; flex:none; display:grid; place-items:center; color:var(--muted); background:center/cover no-repeat rgba(var(--ink),.06); clip-path:polygon(0 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%); } #cover svg.i { width:30px; height:30px; } #cover.in svg { display:none; }
+  .now > div:last-child { min-width:0; flex:1; } #song { font:400 21px/1.2 var(--head); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; } #artist { color:var(--muted); margin-top:5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .way { height:1px; margin:18px 0 8px; background:var(--edge); position:relative; } .way i { position:absolute; left:0; top:-.5px; height:2px; background:var(--accent); box-shadow:0 0 10px var(--accent); transition:width .5s linear; }
+  .times { display:flex; justify-content:space-between; font:300 13px/1 var(--figure); color:var(--muted); font-variant-numeric:tabular-nums; }
+  .quick.controls { display:grid; grid-template-columns:repeat(3,1fr); gap:8px 2px; padding:0; margin-top:16px; overflow:visible; } .quick.controls button { min-height:50px; flex-direction:column; gap:6px; font-size:7.5px; }
+  .quick.controls .big { min-height:66px; } .quick.controls .big svg.i { width:26px; height:26px; }
+  body.plays .if-still,body:not(.plays) .if-plays,body.tv .if-here,body:not(.tv) .if-tv { display:none; }
+  .where { display:flex; gap:14px; align-items:center; } .where > svg.i { width:34px; height:34px; stroke-width:1.1; color:var(--muted); } body.tv .where > svg.i { color:var(--accent); filter:drop-shadow(0 0 8px rgba(var(--accent-rgb),.7)); }
+  .where b { display:block; font:400 18px/1.2 var(--head); } .where span { color:var(--muted); font-size:13.5px; }
+  /* Three instruments: an arc in ink, what is used of it lit. */
+  .gauges { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; text-align:center; font:400 7.5px/1 var(--label); letter-spacing:.18em; color:var(--muted); text-transform:uppercase; }
+  .gauges svg { display:block; width:100%; fill:none; stroke-width:2; } .gauges path { stroke:var(--edge); } .gauges path + path { stroke:var(--accent); stroke-width:3.5; filter:drop-shadow(0 0 3px rgba(var(--accent-rgb),.8)); transition:stroke-dasharray .8s var(--fast); }
+  .gauges b { display:block; margin:-34px 0 12px; font:300 23px/1 var(--figure); letter-spacing:0; color:var(--text); white-space:nowrap; }
+
+  /* What is on his board and his lists. */
+  .block { display:flex; gap:12px; align-items:center; padding:11px 0; border-bottom:1px solid rgba(var(--ink),.09); } .block:last-child { border:0; padding-bottom:0; } .block:first-child { padding-top:0; }
+  .block > div { flex:1; min-width:0; } .block b { display:block; color:var(--text); font:400 16px/1.2 var(--head); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .block span { display:block; margin-top:3px; font-size:13px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .block button { min-height:38px; }
+  .listname { display:block; color:var(--text); font:400 16px/1.2 var(--head); margin:16px 0 4px; } .listname:first-child { margin-top:0; }
+  .tick { display:flex; gap:12px; align-items:center; min-height:44px; border-bottom:1px solid rgba(var(--ink),.09); font-size:15.5px; color:var(--text); cursor:pointer; } .tick.done span { color:var(--muted); text-decoration:line-through; }
+  input[type=checkbox] { appearance:none; -webkit-appearance:none; flex:none; width:22px; height:22px; margin:0; display:inline-grid; place-items:center; border:1px solid rgba(var(--ink),.45); cursor:pointer; }
+  input[type=checkbox]:checked { background:var(--accent); border-color:var(--accent); } input[type=checkbox]:checked::after { content:""; width:28%; height:55%; border:solid #000; border-width:0 2px 2px 0; transform:translateY(-12%) rotate(45deg); }
+
+  /* Lines to type into: a slot on a hairline that lights while it has the keyboard. */
+  input[type=text],input[type=password],input[type=number],select,textarea { width:100%; min-width:0; min-height:48px; padding:0 4px; color:var(--text); background:none; border:0; border-bottom:1px solid var(--edge); border-radius:0; font:400 16px var(--body); outline:none; }
+  textarea { padding:12px 4px; min-height:84px; resize:vertical; } select option { background:#0b0c0e; color:#eef3f7; } ::placeholder { color:rgba(var(--ink),.42); }
+  input:not([type=checkbox]):focus,select:focus,textarea:focus { border-color:var(--accent); box-shadow:0 8px 10px -9px var(--accent); }
+  label.set { display:flex; gap:12px; align-items:center; padding-top:12px; font-size:14.5px; } .note { font-size:13.5px; color:var(--muted); margin-top:10px; min-height:14px; } .card > .inner > .note:first-child { margin-top:0; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:14px 16px; font:400 7.5px/1 var(--label); letter-spacing:.16em; text-transform:uppercase; color:var(--muted); } .grid b { display:block; margin-top:7px; font:300 19px/1.25 var(--figure); letter-spacing:0; text-transform:none; color:var(--text); } .grid .full { grid-column:1/-1; } .grid .full b { font:400 15px/1.35 var(--body); }
+  .measure input { margin-top:4px; font:300 20px var(--figure); } .err { color:var(--red); font-size:13px; }
+  .card details { margin-top:12px; } .card details summary { list-style:none; display:flex; align-items:center; min-height:38px; font:400 8.5px/1 var(--label); letter-spacing:.16em; text-transform:uppercase; color:var(--muted); border-bottom:1px solid var(--rule); cursor:pointer; } .card details summary::-webkit-details-marker { display:none; }
+  pre { max-height:190px; overflow:auto; margin:10px 0 0; font:12px/1.5 var(--mono); white-space:pre-wrap; }
+  .drop { display:flex; gap:8px; } #scanBox { display:none; margin-top:12px; } #scanBox video { width:100%; border:1px solid var(--edge); } #strength { width:100%; height:170px; margin-top:10px; } #restClock { font:300 44px/1.2 var(--figure); text-align:center; }
+  #themes { display:grid; grid-template-columns:repeat(3,1fr); gap:8px 2px; } #themes button { flex-direction:column; min-height:92px; gap:10px; font-size:7.5px; padding:0 8px; text-align:center; }
+  #themes i { width:34px; height:34px; border-radius:50%; border:3px solid var(--of); box-shadow:0 0 14px var(--of), inset 0 0 8px var(--deeper); } #themes button.on i { border-color:#000; box-shadow:none; }
+
+  #toast { position:absolute; z-index:4; left:14px; right:14px; bottom:calc(74px + env(safe-area-inset-bottom)); padding:14px 16px; background:rgba(var(--bg-rgb),.94); border:1px solid var(--edge); border-left:2px solid var(--accent); font-size:15.5px; opacity:0; transform:translateY(14px); pointer-events:none; transition:.24s; } #toast.on { opacity:1; transform:none; transition:.36s var(--fast); }
+
   /* Logged out: the gate alone. Someone other than Sir: nothing of Sir's is shown. */
-  #gate { display:none; } body.out #gate { display:block; } body.out #app, body.out .badges { display:none; }
-  body.guest .sir-only, body:not(.guest) .guest-only { display:none !important; }
-  button.plain { background:none; clip-path:none; color:var(--muted); min-height:36px; padding:6px 0; letter-spacing:1px; }
-  #themes { display:flex; flex-wrap:wrap; gap:6px; }
-  #themes button { flex:1 1 30%; display:flex; align-items:center; gap:8px; justify-content:flex-start; padding:8px 12px; }
-  #themes button i { width:14px; height:14px; flex:none; background:var(--swatch); box-shadow:0 0 8px var(--swatch); }
-  #themes button.on { color:#000; background:var(--accent); }
+  #entry { display:none; position:relative; z-index:3; flex:1; min-height:0; padding:0 18px max(18px, env(safe-area-inset-bottom)); flex-direction:column; } #gateSpot { flex:1; min-height:120px; } #gate { flex:none; margin:0; }
+  body.out #entry { display:flex; } body.out main,body.out #dock,body.out #tabs,body.out .lamps { display:none; }
+  body.guest .sir-only,body:not(.guest) .guest-only { display:none !important; }
+  /* (On a wide screen his table stands beside what is read, as on a desk.) */
+  @media (min-width:700px) { .screen:not(#s-talk) { padding:8px 60px 22px; } .quick:not(.controls),.line,#log { padding-left:60px; padding-right:60px; } #talk.live { left:60px; right:60px; } }
+  @media (max-height:560px) { .corner { display:none; } .mood { min-height:0; } #detail { display:none; } }
   @media (prefers-reduced-motion: reduce) { *,*::before,*::after { animation:none !important; transition:none !important; } }
 </style>
 </head>
-<body>
+<body data-on="talk">
+<svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-him" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.4"/><path d="M12 3.6a8.4 8.4 0 0 1 8.4 8.4M12 20.4A8.4 8.4 0 0 1 3.6 12"/></symbol>
+  <symbol id="i-control" viewBox="0 0 24 24"><path d="M5 4v7M5 15v5M12 4v3M12 11v9M19 4v9M19 17v3M3 13h4M10 9h4M17 15h4"/></symbol>
+  <symbol id="i-board" viewBox="0 0 24 24"><path d="M4 5h7v6H4zM14 5h6v10h-6zM4 14h7v5H4zM14 18.5h6"/></symbol>
+  <symbol id="i-tools" viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM17 14v6M14 17h6"/></symbol>
+  <symbol id="i-look" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M12 3.8v16.4M12 8.4l7-1.2M12 12h8.2M12 15.6l7 1.2"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 3.5a2.6 2.6 0 0 1 2.6 2.6v5a2.6 2.6 0 0 1-5.2 0v-5A2.6 2.6 0 0 1 12 3.5zM6.5 11a5.5 5.5 0 0 0 11 0M12 16.5v4M8.5 20.5h7"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8.5 5v14M15.5 5v14"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M6 5.5l9 6.5-9 6.5zM18 5v14"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M18 5.5L9 12l9 6.5zM6 5v14"/></symbol>
+  <symbol id="i-less" viewBox="0 0 24 24"><path d="M4 10v4h3l5 4V6l-5 4zM16 12h5"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M4 10v4h3l5 4V6l-5 4zM16 12h5M18.5 9.5v5"/></symbol>
+  <symbol id="i-song" viewBox="0 0 24 24"><path d="M9 18V6l10-2v11"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="15" r="2.5"/></symbol>
+  <symbol id="i-tv" viewBox="0 0 24 24"><path d="M3.5 5h17v11h-17zM8 20h8M12 16v4"/></symbol>
+  <symbol id="i-pc" viewBox="0 0 24 24"><path d="M4 4h16v11H4zM2.5 19h19M10 15v4M14 15v4"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z"/></symbol>
+  <symbol id="i-ear" viewBox="0 0 24 24"><path d="M7 10a5 5 0 0 1 10 0c0 4-4 4-4 7.5a2.7 2.7 0 0 1-5 1.2M10 10.2a2 2 0 0 1 4 0c0 1.6-1.6 1.7-1.8 3"/></symbol>
+  <symbol id="i-voice" viewBox="0 0 24 24"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3"/></symbol>
+  <symbol id="i-weather" viewBox="0 0 24 24"><circle cx="8.5" cy="8.5" r="3"/><path d="M8.5 2.5v1.2M2.5 8.5h1.2M4.3 4.3l.9.9M12.7 4.3l-.9.9M8 19h9a3.2 3.2 0 0 0 .3-6.4 4.6 4.6 0 0 0-8.7.9A2.8 2.8 0 0 0 8 19z"/></symbol>
+  <symbol id="i-ride" viewBox="0 0 24 24"><circle cx="6" cy="16" r="3.3"/><circle cx="18" cy="16" r="3.3"/><path d="M6 16l4-6h5l3 6M10 10L8.5 7.5H6M15 10l1-3h2.5"/></symbol>
+  <symbol id="i-school" viewBox="0 0 24 24"><path d="M3 9.5L12 5l9 4.5-9 4.5zM7 11.8V16c3 2.2 7 2.2 10 0v-4.2M21 9.5V15"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 24 24"><path d="M3.5 6h17v12h-17zM3.5 7l8.5 6.5L20.5 7"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21c4.5-5 6.5-8 6.5-11a6.5 6.5 0 0 0-13 0c0 3 2 6 6.5 11z"/><circle cx="12" cy="10" r="2.3"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M5 19l1-4L16.5 4.5l3 3L9 18zM14 7l3 3"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M12 7.4V12l3.2 2"/></symbol>
+  <symbol id="i-drop" viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4M5 14v5.5h14V14"/></symbol>
+  <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M4 12h16"/></symbol>
+  <symbol id="i-gym" viewBox="0 0 24 24"><path d="M3 10v4M6 7v10M18 7v10M21 10v4M6 12h12"/></symbol>
+</svg>
+<svg id="table" xmlns="http://www.w3.org/2000/svg"></svg>
+<div id="orb"></div><canvas id="him"></canvas>
+
 <header>
-  <div class="logo">JAI</div>
-  <div><h1>J.A.I.</h1><div id="who" class="sub">ON YOUR PHONE</div></div>
-  <div class="badges"><span id="gpsBadge" class="badge">GPS SEARCHING</span><span id="linkBadge" class="badge">LINK …</span></div>
+  <div id="emblem"></div>
+  <div><h1>J.A.I.</h1><div id="who" class="sub">On your phone</div></div>
+  <div class="right"><b id="clock"></b><div class="lamps"><span id="gpsBadge" class="lamp">GPS</span><span id="linkBadge" class="lamp">Link</span></div></div>
 </header>
 
 <!-- Logged out: a name and a password, or an account asked for with the key on Sir's screen. -->
+<div id="entry"><div id="gateSpot"></div>
 <form id="gate" class="card">
-  <div id="gateTitle" class="title">Log in</div>
-  <div class="row"><input id="gName" type="text" placeholder="Name" autocomplete="username" maxlength="20" autocapitalize="none" spellcheck="false" enterkeyhint="next"></div>
-  <div class="row"><input id="gPass" type="password" placeholder="Password" autocomplete="current-password" maxlength="20" enterkeyhint="go"></div>
-  <div id="gKeyRow" class="row hidden"><input id="gKey" type="text" inputmode="numeric" placeholder="The key on Sir's screen" maxlength="7" autocomplete="one-time-code"></div>
-  <div class="row"><button id="gGo" type="submit">Log in</button></div>
+  <div class="title"><span id="gateTitle">Log in</span></div>
+  <input id="gName" type="text" placeholder="Name" autocomplete="username" maxlength="20" autocapitalize="none" spellcheck="false" enterkeyhint="next">
+  <input id="gPass" type="password" placeholder="Password" autocomplete="current-password" maxlength="20" enterkeyhint="go">
+  <div id="gKeyRow" class="hidden"><input id="gKey" type="text" inputmode="numeric" placeholder="The key on Sir's screen" maxlength="7" autocomplete="one-time-code"></div>
   <div id="gNote" class="note"></div>
+  <div class="row"><button id="gGo" type="submit" class="on">Log in</button></div>
   <div class="row"><button id="gSwitch" type="button" class="plain">No account yet? Create one</button></div>
-  <div class="row"><a class="note" href="/install">J.A.I. for your Windows PC</a></div>
-</form>
+  <a class="note" href="/install">J.A.I. for your Windows PC</a>
+</form></div>
 
 <main id="app">
-<div class="card status">
-  <div id="orb" class="orb"></div>
-  <div><div id="state" class="state">CONNECTING</div><div id="detail" class="detail"></div></div>
-</div>
+<section id="s-talk" class="screen on">
+  <div id="stage">
+    <div id="spot"></div>
+    <button id="coreKey" aria-label="Hold to talk"></button>
+    <div class="corner a sir-only">Processor<b id="cpuNow">—</b></div>
+    <div class="corner b">Link<b id="linkNow">—</b></div>
+    <label class="corner c round sir-only"><input id="ear" type="checkbox"><span><svg class="i"><use href="#i-ear"/></svg></span>Always on</label>
+    <label class="corner d round"><input id="speak" type="checkbox" checked><span><svg class="i"><use href="#i-voice"/></svg></span>Aloud</label>
+    <div class="mood"><div id="state">Connecting</div><div id="detail"></div></div>
+  </div>
+  <div id="log" aria-live="polite"></div>
+</section>
 
-<div class="card">
-  <div class="title">Conversation</div>
-  <div class="quick">
-    <button data-q="How's the weather where I am?">☁ Weather here</button>
-    <button class="sir-only" data-q="How is the weather for riding my motorcycle right now and later today?">🏍 Ride check</button>
-    <button class="sir-only" data-q="When do I need to leave for school tomorrow?">🎒 Leave for school</button>
-    <button class="sir-only" data-q="Check all my messages">✉ Messages</button>
-    <button data-q="Where am I?">⌖ Where am I</button>
+<section id="s-control" class="screen sir-only">
+  <div class="card">
+    <div class="title">Music<span id="player" class="end"></span></div>
+    <div class="now"><div id="cover"><svg class="i"><use href="#i-song"/></svg></div><div><div id="song">Nothing plays</div><div id="artist"></div></div></div>
+    <div class="way"><i id="way" style="width:0"></i></div><div class="times"><span id="gone"></span><span id="whole"></span></div>
+    <div class="quick controls">
+      <button class="big" data-q="Previous song" aria-label="Previous song"><svg class="i"><use href="#i-prev"/></svg></button>
+      <button class="big if-plays" data-q="Pause the music" aria-label="Pause"><svg class="i"><use href="#i-pause"/></svg></button>
+      <button class="big if-still" data-q="Resume the music" aria-label="Play"><svg class="i"><use href="#i-play"/></svg></button>
+      <button class="big" data-q="Next song" aria-label="Next song"><svg class="i"><use href="#i-next"/></svg></button>
+      <button data-q="Volume down"><svg class="i"><use href="#i-less"/></svg>Quieter</button>
+      <button data-q="Sleep timer 30 minutes"><svg class="i"><use href="#i-moon"/></svg>Sleep 30</button>
+      <button data-q="Volume up"><svg class="i"><use href="#i-more"/></svg>Louder</button>
+      <button data-q="Night mode"><svg class="i"><use href="#i-look"/></svg>Night</button>
+      <button data-q="What did I miss?"><svg class="i"><use href="#i-clock"/></svg>Missed</button>
+      <button data-fill="Note: "><svg class="i"><use href="#i-note"/></svg>Note</button>
+    </div>
   </div>
-  <div class="sir-only">
-  <div class="quick controls">
-    <button data-q="Pause the music">⏸ Pause</button>
-    <button data-q="Resume the music">▶ Play</button>
-    <button data-q="Next song">⏭ Next</button>
-    <button data-q="Volume down">− Quieter</button>
-    <button data-q="Volume up">+ Louder</button>
-    <button data-q="What song is this?">♪ Playing</button>
-    <button data-q="Sleep timer 30 minutes">☾ Sleep 30</button>
-    <button data-q="What did I miss?">◷ Missed</button>
-    <button data-q="Night mode">◐ Night</button>
-    <button data-fill="Note: ">✎ Note</button>
+  <div class="card">
+    <div class="title">The TV</div>
+    <div class="where"><svg class="i"><use href="#i-tv"/></svg><div><b id="tvWhere">He speaks at the PC</b><span id="tvShows"></span></div></div>
+    <div class="keys">
+      <button class="wide if-here" data-q="Talk from the TV">Bring him to the TV</button><button class="wide if-tv on" data-q="Come back to the PC">Back to the PC</button>
+      <button data-q="Play the music through my TV">Music</button><button data-q="Open the party lyrics on the TV">Party lyrics</button><button data-q="Show my screen on the TV">My screen</button>
+      <button data-q="Turn the TV down">Quieter</button><button data-q="Take that off the TV">Clear it</button><button data-q="Turn the TV up">Louder</button>
+    </div>
   </div>
+  <div class="card">
+    <div class="title">The PC<span id="worldLink" class="end"></span></div>
+    <div class="gauges">
+      <div><svg viewBox="0 0 100 58"><path d="M8 52A42 42 0 0 1 92 52"/><path id="cpuArc" pathLength="100" stroke-dasharray="0 200" d="M8 52A42 42 0 0 1 92 52"/></svg><b id="cpu">—</b>Processor</div>
+      <div><svg viewBox="0 0 100 58"><path d="M8 52A42 42 0 0 1 92 52"/><path id="gpuArc" pathLength="100" stroke-dasharray="0 200" d="M8 52A42 42 0 0 1 92 52"/></svg><b id="gpu">—</b>Graphics</div>
+      <div><svg viewBox="0 0 100 58"><path d="M8 52A42 42 0 0 1 92 52"/><path id="ramArc" pathLength="100" stroke-dasharray="0 200" d="M8 52A42 42 0 0 1 92 52"/></svg><b id="ram">—</b>Memory GB</div>
+    </div>
+    <div class="row"><button id="pcLock">Lock</button><button id="pcSleep">Sleep</button><button id="pcWake">Wake</button></div>
+    <div class="row"><select id="protocol" aria-label="Saved protocol"></select><button id="pcProtocol">Run</button></div>
+    <div id="pcNote" class="note"></div>
+    <a id="wakeRelay" class="hidden" target="_blank" rel="noopener noreferrer">Open independent PC wake relay</a>
+    <details><summary>Active processes</summary><pre id="processes"></pre></details>
+    <details><summary>Completion pager</summary><pre id="pager"></pre></details>
   </div>
-  <div id="log" style="margin-top:10px"></div>
-  <div class="row">
-    <input id="text" type="text" placeholder="Write to J.A.I.…" autocomplete="off" enterkeyhint="send">
-    <button id="send">➜</button>
-  </div>
-  <div class="row"><button id="talk" class="talk">Hold to talk</button></div>
-  <div class="row"><label><input id="speak" type="checkbox" checked> Read replies aloud</label></div>
-  <div class="row sir-only"><label><input id="ear" type="checkbox"> Listen all the time: lay the phone down, say his name</label></div>
-</div>
+</section>
 
-<details class="card sir-only" open>
-  <summary class="title">On his board</summary>
-  <div class="inner"><div id="board" class="note">Nothing is open.</div></div>
-</details>
+<section id="s-board" class="screen sir-only">
+  <div class="card"><div class="title">On his board</div><div class="inner"><div id="board" class="note">Nothing is open.</div></div></div>
+  <div class="card"><div class="title">His lists</div><div class="inner"><div id="lists" class="note">No lists yet.</div></div></div>
+</section>
 
-<details class="card sir-only" open>
-  <summary class="title">His lists</summary>
-  <div class="inner"><div id="lists" class="note">No lists yet.</div></div>
-</details>
+<section id="s-tools" class="screen">
+  <details class="card sir-only" open>
+    <summary class="title"><svg class="i"><use href="#i-drop"/></svg>Air-drop</summary>
+    <div class="inner">
+    <textarea id="dropText" placeholder="Text or a link for the PC…"></textarea>
+    <div class="row"><button id="dropSend">Send to PC</button><button id="dropPick">File / photo</button><input id="dropFile" type="file" class="hidden"></div>
+    <label class="set"><input id="dropOcr" type="checkbox"> Photo → text (read it into the PC's clipboard)</label>
+    <div id="dropNote" class="note"></div>
+    </div>
+  </details>
+  <details class="card sir-only">
+    <summary class="title"><svg class="i"><use href="#i-scan"/></svg>Scanner</summary>
+    <div class="inner">
+    <div class="row"><button id="scanCode">QR / barcode</button><button id="scanDoc">Document</button><input id="docFile" type="file" accept="image/*" capture="environment" class="hidden"></div>
+    <div id="scanBox"><video id="scanVideo" playsinline muted></video><div class="row"><button id="scanStop">Stop</button></div></div>
+    <div id="scanNote" class="note"></div>
+    </div>
+  </details>
+  <details class="card sir-only">
+    <summary class="title"><svg class="i"><use href="#i-gym"/></svg>Workout coach</summary>
+    <div class="inner">
+    <div id="gymSchedule" class="note"></div>
+    <input id="exercise" type="text" placeholder="Exercise (e.g. barbell curl)" aria-label="Exercise">
+    <div class="grid" style="margin-top:16px">
+      <label class="measure">Sets<input id="sets" type="number" min="1" max="100" value="3"></label><label class="measure">Reps<input id="reps" type="number" min="1" max="1000" value="10"></label>
+      <label class="measure">Weight (kg)<input id="weight" type="number" min="0" max="2000" step="0.5" value="20"></label><label class="measure">Rest (seconds)<input id="restSecs" type="number" min="1" max="86400" value="90"></label>
+    </div>
+    <div class="row"><button id="gymLog">Log sets</button><button id="gymRest">Start rest</button><button id="gymCancel">Stop rest</button></div>
+    <div id="restClock" aria-live="polite"></div><div id="gymNote" class="note"></div>
+    <select id="strengthExercise" aria-label="Progression exercise"></select>
+    <canvas id="strength" width="600" height="240" aria-label="Estimated one-rep maximum progression" role="img"></canvas>
+    <div id="gymRecords" class="note"></div>
+    </div>
+  </details>
+  <details class="card">
+    <summary class="title"><svg class="i"><use href="#i-pin"/></svg>Position</summary>
+    <div class="inner">
+    <div class="grid">
+      <div>Position <b id="pos">—</b></div><div>Accuracy <b id="acc">—</b></div>
+      <div>Speed <b id="spd">—</b></div><div>Altitude <b id="alt">—</b></div>
+      <div class="full">Address <b id="addr">—</b></div>
+      <div class="sir-only">WhatsApp <b id="wa">—</b></div><div class="sir-only">Focus <b id="ar">off</b></div>
+    </div>
+    <div id="gpsErr" class="err"></div>
+    </div>
+  </details>
+</section>
 
-<details class="card sir-only">
-  <summary class="title">PC guardian · worldwide</summary>
-  <div class="inner">
-  <div class="grid"><div>CPU <b id="cpu">—</b></div><div>GPU <b id="gpu">—</b></div><div>RAM <b id="ram">—</b></div><div>Link <b id="worldLink">—</b></div></div>
-  <div class="row"><button id="pcLock">Lock PC</button><button id="pcSleep">Sleep PC</button><button id="pcWake">Wake LAN target</button></div>
-  <div class="row"><select id="protocol" aria-label="Saved protocol"></select><button id="pcProtocol">Run protocol</button></div>
-  <div id="pcNote" class="note">The PC must be awake for this satellite to respond.</div>
-  <a id="wakeRelay" class="hidden" target="_blank" rel="noopener noreferrer">Open independent PC wake relay</a>
-  <details><summary>Active processes</summary><pre id="processes"></pre></details>
-  <details><summary>Completion pager</summary><pre id="pager"></pre></details>
-  </div>
-</details>
-
-<details class="card">
-  <summary class="title">Telemetry</summary>
-  <div class="inner">
-  <div class="grid">
-    <div>Position <b id="pos">—</b></div><div>Accuracy <b id="acc">—</b></div>
-    <div>Speed <b id="spd">—</b></div><div>Altitude <b id="alt">—</b></div>
-    <div style="grid-column:1/3">Address <b id="addr">—</b></div>
-    <div class="sir-only">WhatsApp <b id="wa">—</b></div><div class="sir-only">Focus <b id="ar">off</b></div>
-  </div>
-  <div id="gpsErr" class="err"></div>
-  </div>
-</details>
-
-<details class="card sir-only">
-  <summary class="title">Air-drop</summary>
-  <div class="inner">
-  <textarea id="dropText" placeholder="Text or a link for the PC…"></textarea>
-  <div class="row">
-    <button id="dropSend">⇪ Send to PC</button>
-    <button id="dropPick">📎 File / photo</button>
-    <input id="dropFile" type="file" class="hidden">
-  </div>
-  <div class="row"><label><input id="dropOcr" type="checkbox"> Photo → text (read it into the PC's clipboard)</label></div>
-  <div id="dropNote" class="note"></div>
-  </div>
-</details>
-
-<details class="card sir-only">
-  <summary class="title">Scanner</summary>
-  <div class="inner">
-  <div class="quick">
-    <button id="scanCode">⌗ QR / barcode</button>
-    <button id="scanDoc">🗎 Document</button>
-    <input id="docFile" type="file" accept="image/*" capture="environment" class="hidden">
-  </div>
-  <div id="scanBox"><video id="scanVideo" playsinline muted></video><div class="row"><button id="scanStop">✕ Stop</button></div></div>
-  <div id="scanNote" class="note"></div>
-  </div>
-</details>
-
-<details class="card sir-only">
-  <summary class="title">Workout coach</summary>
-  <div class="inner">
-  <div id="gymSchedule" class="note"></div>
-  <div class="row"><input id="exercise" type="text" placeholder="Exercise (e.g. barbell curl)" aria-label="Exercise"></div>
-  <div class="grid" style="margin-top:8px">
-    <label class="measure">Sets<input id="sets" type="number" min="1" max="100" value="3"></label>
-    <label class="measure">Reps<input id="reps" type="number" min="1" max="1000" value="10"></label>
-    <label class="measure">Weight (kg)<input id="weight" type="number" min="0" max="2000" step="0.5" value="20"></label>
-    <label class="measure">Rest (seconds)<input id="restSecs" type="number" min="1" max="86400" value="90"></label>
-  </div>
-  <div class="row"><button id="gymLog">Log sets</button><button id="gymRest">Start rest</button><button id="gymCancel">Stop rest</button></div>
-  <div id="restClock" class="state" aria-live="polite"></div><div id="gymNote" class="note"></div>
-  <label>Progression <select id="strengthExercise" aria-label="Progression exercise"></select></label>
-  <canvas id="strength" width="600" height="240" aria-label="Estimated one-rep maximum progression" role="img"></canvas>
-  <div id="gymRecords" class="note"></div>
-  </div>
-</details>
-
-<details class="card">
-  <summary class="title">Look</summary>
-  <div class="inner"><div id="themes" class="note">…</div></div>
-</details>
-
-<div class="card guest-only">
-  <div class="title">Account</div>
-  <div id="acct" class="note"></div>
-  <div class="row"><button id="logout">Log out</button></div>
-</div>
+<section id="s-look" class="screen">
+  <div class="card"><div class="title">Theme</div><div class="inner"><div id="themes" class="note">…</div></div></div>
+  <div class="card guest-only"><div class="title">Account</div><div id="acct" class="note"></div><div class="row"><button id="logout">Log out</button></div></div>
+</section>
 </main>
 
+<div id="dock">
+  <div class="quick">
+    <button data-q="How's the weather where I am?"><svg class="i"><use href="#i-weather"/></svg>Weather here</button>
+    <button class="sir-only" data-q="How is the weather for riding my motorcycle right now and later today?"><svg class="i"><use href="#i-ride"/></svg>Ride check</button>
+    <button class="sir-only" data-q="When do I need to leave for school tomorrow?"><svg class="i"><use href="#i-school"/></svg>Leave for school</button>
+    <button class="sir-only" data-q="Check all my messages"><svg class="i"><use href="#i-mail"/></svg>Messages</button>
+    <button data-q="Where am I?"><svg class="i"><use href="#i-pin"/></svg>Where am I</button>
+    <button class="sir-only" data-q="What song is this?"><svg class="i"><use href="#i-song"/></svg>What plays</button>
+  </div>
+  <div class="line">
+    <input id="text" type="text" placeholder="Write to J.A.I.…" autocomplete="off" enterkeyhint="send">
+    <button id="send" aria-label="Send"><svg class="i"><use href="#i-send"/></svg></button>
+    <button id="talk" aria-label="Hold to talk"><svg class="i"><use href="#i-mic"/></svg><b>Let go to send</b><i></i></button>
+  </div>
+</div>
+<nav id="tabs">
+  <button data-to="talk" class="on"><svg class="i"><use href="#i-him"/></svg>Talk</button>
+  <button data-to="control" class="sir-only"><svg class="i"><use href="#i-control"/></svg>Control</button>
+  <button data-to="board" class="sir-only"><svg class="i"><use href="#i-board"/></svg>Board</button>
+  <button data-to="tools"><svg class="i"><use href="#i-tools"/></svg>Tools</button>
+  <button data-to="look"><svg class="i"><use href="#i-look"/></svg>Look</button>
+</nav>
+<div id="toast" role="status"></div>
+
+<script>/*core.js*/</script>
 <script>
 const THEME = "__JAI_THEME__";
 let KEY = "__JAI_KEY__";
@@ -335,13 +388,17 @@ function wear(c) {
   if (!c || !c.accent) return;
   const s = document.documentElement.style, a = rgb(c.accent);
   s.setProperty("--accent", c.accent); s.setProperty("--accent-rgb", a.join(","));
-  s.setProperty("--accent2", c.deep); s.setProperty("--accent2-rgb", rgb(c.deep).join(","));
   s.setProperty("--hot", "rgb(" + a.map(v => Math.round(v + (255 - v) * .6)).join(",") + ")");
-  s.setProperty("--ink", rgb(c.ink).join(",")); s.setProperty("--text", c.ink); s.setProperty("--green", c.ink);
+  s.setProperty("--ink", rgb(c.ink).join(",")); s.setProperty("--text", c.ink);
   s.setProperty("--bg", c.void); s.setProperty("--bg-rgb", rgb(c.void).join(","));
   s.setProperty("--red", c.alert);
+  s.setProperty("--deep", rgb(c.deep).join(","));
   document.querySelector("meta[name=theme-color]").content = c.void;
+  colours = c; if (him) him.look(c, complex);
 }
+// ---- his core: the HUD's own drawing, or a plain ring where the browser can't ------------------
+var him = null, colours = null, complex = false, layers = [0, 0, 0, 0], doing = "idle", sirs = 0, loud = 0, moment = new Float32Array(1024);
+const spot = { x: 0, y: 0, r: 0 }, goal = { x: 0, y: 0, r: 0 }; let drawn = 0, touched = 0;
 let picked = ""; try { picked = localStorage.getItem("jai_phone_theme") || ""; } catch (e) {}
 wear(THEME);
 async function themes() {
@@ -352,7 +409,7 @@ async function themes() {
     wear(chosen.colours);
     $("themes").replaceChildren(...all.map(t => {
       const b = document.createElement("button"), i = document.createElement("i");
-      if (t.colours && t.colours.accent) b.style.setProperty("--swatch", t.colours.accent);
+      if (t.colours && t.colours.accent) { b.style.setProperty("--of", t.colours.accent); b.style.setProperty("--deeper", t.colours.deep); }
       b.append(i, t.label); b.className = t === chosen ? "on" : "";
       b.onclick = () => { picked = t.id; try { localStorage.setItem("jai_phone_theme", picked); } catch (e) {} themes(); };
       return b;
@@ -367,11 +424,11 @@ function out(note) {
   earOff(); $("ear").checked = false;
   KEY = ""; try { localStorage.removeItem("jai_satellite_key"); } catch (e) {}
   document.body.classList.add("out"); document.body.classList.remove("guest");
-  $("who").textContent = "NOT LOGGED IN"; $("gNote").textContent = note || "";
+  $("who").textContent = "Not logged in"; $("gNote").textContent = note || ""; place();
 }
 function gateMode() {
   const asked = !$("gKeyRow").classList.contains("hidden");
-  $("gateTitle").textContent = making ? "Create an account" : "Log in";
+  $("gateTitle").textContent = making ? "New account" : "Log in";
   $("gGo").textContent = making ? (asked ? "Confirm" : "Ask Sir") : "Log in";
   $("gSwitch").textContent = making ? "I have an account: log in" : "No account yet? Create one";
   $("gPass").autocomplete = making ? "new-password" : "current-password";
@@ -391,7 +448,7 @@ $("gate").onsubmit = async (e) => {
     if (!r.ok) throw new Error(j.error || "That did not work.");
     if (j.key) {
       KEY = j.key; try { localStorage.setItem("jai_satellite_key", KEY); } catch (x) {}
-      document.body.classList.remove("out"); $("gNote").textContent = ""; $("gPass").value = ""; $("gKey").value = ""; manifest(); poll();
+      document.body.classList.remove("out"); place(); $("gNote").textContent = ""; $("gPass").value = ""; $("gKey").value = ""; manifest(); poll();
     } else { $("gKeyRow").classList.remove("hidden"); $("gNote").textContent = j.message || ""; gateMode(); $("gKey").focus(); }
   } catch (x) { $("gNote").textContent = x.message; }
   $("gGo").disabled = false;
@@ -399,15 +456,16 @@ $("gate").onsubmit = async (e) => {
 $("logout").onclick = async () => { try { await post("/api/logout", {}); } catch (e) {} out("Logged out."); };
 gateMode();
 if (!KEY) out();
-let since = 0, lastSent = 0, pending = null, busy = false;
+let since = 0, lastSent = 0, pending = null, busy = false, song = null;
 let workout = null, restDeadline = 0, restNotified = 0;
 
 function add(text, cls) {
   const d = document.createElement("div");
-  d.className = "msg " + cls; d.textContent = text; $("log").appendChild(d);
-  $("log").scrollTop = $("log").scrollHeight;
+  d.className = "msg " + cls + (text === "…" ? " wait" : ""); d.textContent = text; $("log").appendChild(d);
+  place(); $("log").scrollTop = $("log").scrollHeight;
   return d;
 }
+function put(d, text) { d.classList.remove("wait"); d.textContent = text; place(); $("log").scrollTop = $("log").scrollHeight; }
 
 // Pushed content: "AIRDROP|id|name" is a file, "SCAN|mode" opens the scanner, links are clickable.
 function pushed(text) {
@@ -462,7 +520,7 @@ $("strengthExercise").onchange = drawStrength;
 setInterval(()=>{
   if (!restDeadline) { $("restClock").textContent=""; return; }
   const left=Math.max(0,Math.ceil((restDeadline-Date.now())/1000));
-  $("restClock").textContent=left ? Math.floor(left/60)+":"+String(left%60).padStart(2,"0") : "REST COMPLETE";
+  $("restClock").textContent=left ? Math.floor(left/60)+":"+String(left%60).padStart(2,"0") : "Rest over";
   if (!left && restNotified!==restDeadline) { restNotified=restDeadline; if(navigator.vibrate)navigator.vibrate([100,70,100]); }
 },250);
 async function gymAction(body) {
@@ -492,8 +550,49 @@ async function shrink(file, max) {
   return c.toDataURL("image/jpeg", 0.88);
 }
 
-function say(text) {
-  if (!$("speak").checked || !("speechSynthesis" in window) || !text) return;
+// ---- his own voice, made on the PC, a few sentences at a time ------------------------------------
+let audio = null, ears = null, voice = null, turn = 0;
+// (An iPhone whose switch stands on silent keeps a page still, unless it says that its sound is wanted. Only while he
+// speaks: it stops the phone's own music.)
+function session(speaks) { try { navigator.audioSession.type = speaks && !ear ? "playback" : "auto"; } catch (e) {} }
+function sounds() {
+  if (audio) return;
+  audio = new (window.AudioContext || window.webkitAudioContext)(); ears = audio.createAnalyser(); ears.fftSize = 1024; ears.connect(audio.destination);
+}
+// (A phone lets a page sound only after a touch.)
+for (const n of ["pointerdown", "pointerup", "touchend", "click", "keydown"]) document.addEventListener(n, () => { touched = performance.now(); try { sounds(); audio.resume(); } catch (e) {} }, true);
+function hush() { turn++; session(); if (voice) try { voice.stop(); } catch (e) {} voice = null; if ("speechSynthesis" in window) speechSynthesis.cancel(); }
+function pieces(text) {
+  const out = [""];
+  for (const s of text.match(/[^.!?…\n]+[.!?…\n]*["”’)]*\s*/g) || [text]) { if (out[out.length - 1].length > 70) out.push(""); out[out.length - 1] += s; }
+  return out;
+}
+async function spoken(text) {
+  const r = await fetch(api("/api/tts"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+  if (!r.ok) throw new Error("no voice");
+  const wav = await r.arrayBuffer(); return new Promise((ok, no) => audio.decodeAudioData(wav, ok, no));
+}
+async function say(text) {
+  if (!$("speak").checked || !text) return;
+  hush(); const mine = turn;
+  session(true);
+  // (After a call or the microphone the phone has put it to sleep.)
+  if (audio && audio.state !== "running") await Promise.race([audio.resume().catch(() => {}), new Promise(on => setTimeout(on, 400))]);
+  if (mine !== turn) return;
+  if (!audio || audio.state !== "running") { session(); return plainly(text); }
+  const parts = pieces(text); let next = spoken(parts[0]);
+  for (let i = 0; i < parts.length; i++) {
+    let sound; try { sound = await next; } catch (e) { if (mine === turn) plainly(parts.slice(i).join("")); return; }
+    if (mine !== turn) return;
+    if (parts[i + 1]) { next = spoken(parts[i + 1]); next.catch(() => {}); }
+    await new Promise(done => { const s = audio.createBufferSource(); s.buffer = sound; s.connect(ears); s.onended = done; voice = s; s.start(); });
+    if (mine !== turn) return;
+  }
+  voice = null; session();
+}
+// (Without him, or before the first touch, the phone's own voice.)
+function plainly(text) {
+  if (!("speechSynthesis" in window)) return;
   const u = new SpeechSynthesisUtterance(text);
   const voice = speechSynthesis.getVoices().find(v => /en-GB/i.test(v.lang) && /male|daniel|arthur|george/i.test(v.name))
              || speechSynthesis.getVoices().find(v => /en-GB/i.test(v.lang));
@@ -504,15 +603,24 @@ function say(text) {
 
 async function chat(text) {
   text = text.trim(); if (!text || busy) return;
-  busy = true; add(text, "sir"); $("text").value = "";
+  hush(); busy = true; add(text, "sir"); $("text").value = ""; typed();
   const waiting = add("…", "jai");
   try {
     const r = await fetch(api("/api/chat"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
     const j = await r.json();
-    waiting.textContent = j.reply || j.error || "(no reply)";
+    put(waiting, j.reply || j.error || "(no reply)");
     if (!j.tv) say(j.reply);
-  } catch (e) { waiting.textContent = "Link lost: " + e; }
+  } catch (e) { put(waiting, "Link lost: " + e); }
   busy = false;
+}
+// A key's order: he does it, and what he says of it stands there for a moment.
+let toasted = 0;
+function toast(text) { $("toast").textContent = text; $("toast").classList.add("on"); clearTimeout(toasted); toasted = setTimeout(() => $("toast").classList.remove("on"), 4500); }
+async function order(key) {
+  if (key.classList.contains("works")) return;
+  key.classList.add("works");
+  try { const j = await post("/api/chat", { text: key.dataset.q }); toast(j.reply || j.error || "Done."); } catch (e) { toast("Link lost."); }
+  key.classList.remove("works"); setTimeout(poll, 300);
 }
 
 // ---- live GPS -----------------------------------------------------------------------
@@ -525,13 +633,13 @@ function sendFix(p) {
   const c = p.coords;
   fetch(api("/api/location"), { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ latitude: c.latitude, longitude: c.longitude, accuracy: c.accuracy, altitude: c.altitude, speed: c.speed, heading: c.heading }) })
-    .then(() => { $("linkBadge").textContent = "LINK ONLINE"; $("linkBadge").className = "badge on"; })
-    .catch(() => { $("linkBadge").textContent = "LINK LOST"; $("linkBadge").className = "badge warn"; });
+    .then(() => link(true)).catch(() => link(false));
 }
 
+function link(there) { $("linkBadge").className = "lamp " + (there ? "on" : "bad"); $("linkBadge").textContent = there ? "Link" : "Link lost"; if (!there) $("linkNow").textContent = "—"; }
 function onFix(p) {
   const c = p.coords;
-  $("gpsBadge").textContent = "GPS LOCK ACTIVE"; $("gpsBadge").className = "badge on"; $("gpsErr").textContent = "";
+  $("gpsBadge").className = "lamp on"; $("gpsErr").textContent = "";
   $("pos").textContent = c.latitude.toFixed(5) + ", " + c.longitude.toFixed(5);
   $("acc").textContent = "±" + Math.round(c.accuracy) + " m";
   $("spd").textContent = c.speed != null ? Math.round(c.speed * 3.6) + " km/h" : "—";
@@ -540,7 +648,7 @@ function onFix(p) {
 }
 
 function onGpsError(e) {
-  $("gpsBadge").textContent = "GPS OFFLINE"; $("gpsBadge").className = "badge warn";
+  $("gpsBadge").className = "lamp";
   $("gpsErr").textContent = (window.isSecureContext ? "" : "This page is not a secure context (HTTPS needed for GPS). ") + (e && e.message ? e.message : "");
 }
 
@@ -584,29 +692,37 @@ function renderLists(lists) {
   }));
 }
 
+const SHOWS = { film: "A film stands there", music: "The music sounds there", pictures: "Pictures stand there", sign: "A sign stands there", count: "The seconds run there", clock: "The clock stands there", fireworks: "Fireworks" };
+
 // ---- state & pushed content ---------------------------------------------------------
 async function poll() {
   if (!KEY) return;
   try {
-    const r = await fetch(api("/api/state?since=" + since));
+    const asked = performance.now(), r = await fetch(api("/api/state?since=" + since + (on === "control" ? "&music=1" : "")));
     // (A key no longer known: logged out on the PC, or the account is gone.)
     if (r.status === 403) { out("Log in to use J.A.I."); return; }
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || "Unauthorized");
     const guest = j.role === "guest";
     document.body.classList.toggle("guest", guest);
-    $("who").textContent = guest ? "SIGNED IN AS " + String(j.name || "").toUpperCase() : "ON YOUR PHONE";
+    if (document.body.dataset.role !== j.role) { document.body.dataset.role = j.role; show(on); }
+    $("who").textContent = guest ? "Signed in as " + String(j.name || "") : j.tv && j.tv.there ? "On the TV" : "On your phone";
+    link(true); const took = Math.round(performance.now() - asked); $("linkNow").innerHTML = took + "<small>ms</small>";
+    if (j.core) { layers = j.core.mind.map(l => l / 10); if (complex !== j.core.complex) { complex = j.core.complex; if (him) him.look(colours, complex); } }
     if (guest) $("acct").textContent = j.paused ? "Sir has paused your access until " + j.paused + "." : "Signed in as " + j.name + ". J.A.I. answers what Sir allows you.";
-    const st = (j.paused ? "paused" : j.state || "idle").toLowerCase();
-    $("state").textContent = st.toUpperCase(); $("detail").textContent = j.detail || "";
-    $("orb").className = "orb " + st;
+    doing = (j.paused ? "paused" : j.state || "idle").toLowerCase(); $("detail").textContent = j.detail || "";
     if (j.gps && j.gps.address) $("addr").textContent = j.gps.address;
     $("wa").textContent = j.whatsapp_unread ? j.whatsapp_unread + " unread" : "none";
     $("ar").textContent = j.auto_responder || "off";
     const t=j.telemetry || {}, guardian=j.guardian || {};
-    $("cpu").textContent=Number(t.cpu_usage_pct || 0).toFixed(0)+"%";
-    $("gpu").textContent=t.gpu && t.gpu.utilization_pct != null ? t.gpu.utilization_pct.toFixed(0)+"%" : "unavailable";
-    $("ram").textContent=Number(t.ram_used_gb || 0).toFixed(1)+" / "+Number(t.ram_total_gb || 0).toFixed(1)+" GB";
+    const gauge=(id,part,words)=>{$(id).textContent=words;$(id+"Arc").setAttribute("stroke-dasharray",Math.max(0,Math.min(100,part))+" 200");};
+    const cpu=Number(t.cpu_usage_pct || 0), gpu=t.gpu && t.gpu.utilization_pct;
+    gauge("cpu",cpu,cpu.toFixed(0)+"%"); $("cpuNow").innerHTML=cpu.toFixed(0)+"<small>%</small>";
+    gauge("gpu",gpu || 0,gpu != null ? gpu.toFixed(0)+"%" : "—");
+    gauge("ram",100*Number(t.ram_used_gb || 0)/Math.max(1,Number(t.ram_total_gb || 0)),Number(t.ram_used_gb || 0).toFixed(1));
+    if (on === "control") plays(j.music);
+    const tv=j.tv || {}; document.body.classList.toggle("tv",!!tv.there);
+    $("tvWhere").textContent=tv.there ? "He speaks from the TV" : "He speaks at the PC"; $("tvShows").textContent=tv.shows ? SHOWS[tv.shows] || "" : tv.there || tv.known ? "" : "No TV is connected yet";
     $("worldLink").textContent=j.tunnel && j.tunnel.state || "local";
     $("processes").textContent=(guardian.processes || []).map(p=>p.name+"  "+p.cpu_percent.toFixed(1)+"%  "+p.memory_mb+" MB").join("\n");
     $("pager").textContent=(guardian.notifications || []).slice(-20).reverse().map(n=>n.timestamp.slice(11,19)+" "+n.message).join("\n");
@@ -617,17 +733,19 @@ async function poll() {
     renderBoard(j.board || []);
     renderLists(j.lists || []);
     for (const m of j.outbox || []) { since = Math.max(since, m.id); pushed(m.text); }
-    if ($("linkBadge").textContent !== "LINK ONLINE") { $("linkBadge").textContent = "LINK ONLINE"; $("linkBadge").className = "badge on"; }
-  } catch (e) { $("linkBadge").textContent = "LINK LOST"; $("linkBadge").className = "badge warn"; }
+  } catch (e) { link(false); }
 }
 setInterval(poll, 3000); poll();
 
 // ---- input --------------------------------------------------------------------------
 $("send").onclick = () => chat($("text").value);
 $("text").addEventListener("keydown", (e) => { if (e.key === "Enter") chat($("text").value); });
-document.querySelectorAll(".quick button[data-q]").forEach(b => b.onclick = () => chat(b.dataset.q));
+document.querySelectorAll("#dock button[data-q]").forEach(b => b.onclick = () => chat(b.dataset.q));
+document.querySelectorAll("#s-control button[data-q]").forEach(b => b.onclick = () => order(b));
+const typed = () => document.body.classList.toggle("types", !!$("text").value.trim());
+$("text").addEventListener("input", typed);
 // A button that starts a line for him to finish ("Note: …").
-document.querySelectorAll(".quick button[data-fill]").forEach(b => b.onclick = () => { const t = $("text"); t.value = b.dataset.fill; t.focus(); t.setSelectionRange(t.value.length, t.value.length); });
+document.querySelectorAll(".quick button[data-fill]").forEach(b => b.onclick = () => { show("talk"); const t = $("text"); t.value = b.dataset.fill; typed(); t.focus(); t.setSelectionRange(t.value.length, t.value.length); });
 
 // ---- hold to talk: the phone's microphone, heard by JAI's own recogniser on the PC --------
 let talk = null, press = 0;
@@ -644,23 +762,23 @@ function hearing(chunks, rate) {
 }
 async function talkStart() {
   if (talk || busy) return;
-  const mine = ++press;
+  hush(); const mine = ++press;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
     if (mine !== press) return stream.getTracks().forEach(x => x.stop());   // let go before it opened
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
     const source = ctx.createMediaStreamSource(stream), node = ctx.createScriptProcessor(4096, 1, 1), chunks = [];
-    node.onaudioprocess = (e) => chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+    node.onaudioprocess = (e) => { const x = new Float32Array(e.inputBuffer.getChannelData(0)); chunks.push(x); let s = 0; for (const v of x) s += v * v; sirs = Math.min(1, Math.sqrt(s / x.length) * 6); };
     source.connect(node); node.connect(ctx.destination);
     talk = { stream, ctx, node, chunks, rate: ctx.sampleRate, at: Date.now() };
-    $("talk").classList.add("live"); $("talk").textContent = "Listening · let go to send";
+    $("talk").classList.add("live"); $("text").style.visibility = "hidden";
     if (navigator.vibrate) navigator.vibrate(20);
   } catch (e) { add("The microphone is not available here: " + e.message, "push"); }
 }
 async function talkEnd() {
   press++;
   const t = talk; if (!t) return; talk = null;
-  $("talk").classList.remove("live"); $("talk").textContent = "Hold to talk";
+  $("talk").classList.remove("live"); $("text").style.visibility = ""; sirs = 0;
   t.node.disconnect(); t.stream.getTracks().forEach(x => x.stop()); t.ctx.close();
   const n = t.chunks.reduce((a, c) => a + c.length, 0);
   if (Date.now() - t.at < 350 || !n) return;   // a tap is no sentence
@@ -669,17 +787,19 @@ async function talkEnd() {
   try {
     const r = await fetch(api("/api/voice"), { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: out.buffer });
     const j = await r.json();
-    mine.textContent = j.heard || "(nothing heard)";
-    waiting.textContent = j.reply || j.error || "(no reply)"; if (!j.tv) say(j.reply);
-  } catch (e) { mine.remove(); waiting.textContent = "Link lost: " + e; }
+    put(mine, j.heard || "(nothing heard)");
+    put(waiting, j.reply || j.error || "(no reply)"); if (!j.tv) say(j.reply);
+  } catch (e) { mine.remove(); put(waiting, "Link lost: " + e); }
   busy = false;
 }
 if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-  const key = $("talk");
-  key.addEventListener("pointerdown", (e) => { e.preventDefault(); try { key.setPointerCapture(e.pointerId); } catch (x) {} talkStart(); });
-  ["pointerup", "pointercancel"].forEach(n => key.addEventListener(n, talkEnd));
-  key.addEventListener("contextmenu", (e) => e.preventDefault());
-} else { $("talk").style.display = "none"; $("ear").parentNode.style.display = "none"; }
+  // (The key, or he himself: while he speaks, a touch silences him.)
+  for (const key of [$("talk"), $("coreKey")]) {
+    key.addEventListener("pointerdown", (e) => { e.preventDefault(); try { key.setPointerCapture(e.pointerId); } catch (x) {} talkStart(); });
+    ["pointerup", "pointercancel"].forEach(n => key.addEventListener(n, talkEnd));
+    key.addEventListener("contextmenu", (e) => e.preventDefault());
+  }
+} else { document.body.classList.add("deaf"); $("ear").parentNode.style.display = "none"; $("coreKey").onclick = hush; }
 
 // ---- an ear for another room: the phone lies there and listens for his name ----------------
 // (var: `out` may ask for it before this line is reached.)
@@ -691,7 +811,7 @@ async function earOn() {
   const ctx = new (window.AudioContext || window.webkitAudioContext)(), source = ctx.createMediaStreamSource(stream), node = ctx.createScriptProcessor(4096, 1, 1);
   let before = [], said = null, still = 0, floor = .004;
   node.onaudioprocess = (e) => {
-    if (talk || busy) { before = []; said = null; return; }   // that key hears the same sentence
+    if (talk || busy || voice) { before = []; said = null; return; }   // that key hears the same sentence, or it is his own voice
     const x = new Float32Array(e.inputBuffer.getChannelData(0)), ms = x.length / ctx.sampleRate * 1000;
     let s = 0; for (const v of x) s += v * v;
     const loud = Math.sqrt(s / x.length), speech = loud > Math.max(.006, floor * 3);
@@ -726,6 +846,93 @@ async function heardAfar(out) {
   } catch (e) {}
 }
 $("ear").onchange = () => { if ($("ear").checked) earOn().catch((e) => { earOff(); $("ear").checked = false; add("The microphone is not available here: " + e.message, "push"); }); else earOff(); };
+
+// ---- his screens: a tab, or a swipe to the side ----------------------------------------------------
+var on = "talk";
+function show(name) {
+  const keys = [...$("tabs").children].filter(b => getComputedStyle(b).display !== "none"), at = Math.max(0, keys.findIndex(b => b.dataset.to === name));
+  on = document.body.dataset.on = keys[at].dataset.to;
+  document.querySelectorAll(".screen").forEach(s => s.classList.toggle("on", s.id === "s-" + on));
+  keys.forEach((b, i) => b.classList.toggle("on", i === at));
+  $("tabs").style.setProperty("--tab", at); $("tabs").style.setProperty("--tabs", keys.length);
+  if (on === "control") poll(); place();
+  return keys;
+}
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => show(b.dataset.to));
+let from = null;
+$("app").addEventListener("touchstart", (e) => { from = e.touches.length === 1 && !e.target.closest(".quick:not(.controls),input,textarea,select,#coreKey") ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null; }, { passive: true });
+$("app").addEventListener("touchend", (e) => {
+  const f = from, t = e.changedTouches[0]; from = null; if (!f) return;
+  const dx = t.clientX - f.x; if (Math.abs(dx) < 70 || Math.abs(dx) < 2 * Math.abs(t.clientY - f.y)) return;
+  const keys = show(on), next = keys[keys.findIndex(b => b.dataset.to === on) + (dx < 0 ? 1 : -1)]; if (next) show(next.dataset.to);
+}, { passive: true });
+
+// ---- what plays -------------------------------------------------------------------------------------
+const clocked = (s) => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
+function plays(m) {
+  document.body.classList.toggle("plays", !!(m && m.playing));
+  if (m && (!song || song.title !== m.title)) {
+    const c = $("cover"), url = api("/api/cover?of=" + encodeURIComponent(m.title)), i = new Image(); c.className = ""; c.style.backgroundImage = "";
+    i.onload = () => { c.style.backgroundImage = "url('" + url + "')"; c.className = "in"; }; i.src = url;
+  }
+  song = m ? { ...m, at: performance.now() } : null;
+  $("song").textContent = m ? m.title : "Nothing plays"; $("artist").textContent = m ? m.artist : ""; $("player").textContent = m ? m.app : "";
+}
+setInterval(() => {
+  const now = new Date(); $("clock").textContent = String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
+  if (on !== "control") return;
+  const known = song && song.position != null && song.length, at = known ? Math.min(song.length, song.position + (song.playing ? (performance.now() - song.at) / 1000 : 0)) : 0;
+  $("way").style.width = known ? 100 * at / song.length + "%" : "0"; $("gone").textContent = known ? clocked(at) : ""; $("whole").textContent = known ? clocked(song.length) : "";
+}, 500);
+
+// ---- where he stands and what he does -----------------------------------------------------------------
+function place() {
+  const all = document.body.getBoundingClientRect(), out = document.body.classList.contains("out"), big = out || on === "talk", e = (big ? $(out ? "gateSpot" : "spot") : $("emblem")).getBoundingClientRect();
+  goal.x = big ? all.width / 2 : 18 + 18; goal.y = e.top - all.top + e.height / 2; goal.r = big ? Math.max(20, Math.min(e.width * .34, e.height * .37)) : 17;
+  if (!spot.r) Object.assign(spot, goal);
+  touched = performance.now();
+  if (!big || out) return;
+  const { x, y, r } = goal, w = all.width, R = r * 1.3, key = $("coreKey").style, box = $("stage").getBoundingClientRect();
+  key.left = x - r + "px"; key.top = y - r - (box.top - all.top) + "px"; key.width = key.height = 2 * r + "px";
+  // (The table: his axes, the first circle about him, and a leader from it to each reading.)
+  let d = "M0 " + y + "H" + (x - R) + "M" + (x + R) + " " + y + "H" + w + "M" + x + " " + (y - R) + "V" + (box.top - all.top - 6) + "M" + x + " " + (y + R) + "v12", lit = "";
+  for (let i = -5; i <= 5; i++) if (Math.abs(i * 34) > R) d += "M" + (x + i * 34) + " " + (y - 3) + "v6";
+  document.querySelectorAll("#stage .corner").forEach(c => {
+    const b = c.getBoundingClientRect(); if (!b.width) return;
+    const left = b.left + b.width / 2 < all.left + x, below = c.classList.contains("round"), ax = (left ? b.right + 8 : b.left - 8) - all.left, ay = b.top - all.top + (below ? 22 : 32), a = Math.atan2(ay - y, ax - x), line = "M" + ax + " " + ay + "h" + (left ? 12 : -12) + "L" + (x + R * Math.cos(a)) + " " + (y + R * Math.sin(a));
+    if (below && c.firstElementChild.checked) lit += line; else d += line;
+  });
+  $("table").innerHTML = "<path d='" + d + "'/><circle cx='" + x + "' cy='" + y + "' r='" + R + "'/><path class='lit' d='" + lit + "'/>";
+}
+function frame(ms) {
+  requestAnimationFrame(frame);
+  const moving = Math.abs(goal.x - spot.x) + Math.abs(goal.y - spot.y) + Math.abs(goal.r - spot.r) > .4, lively = voice || talk || busy || moving || ms - touched < 3000;
+  if (ms - drawn < (lively ? 0 : 30)) return;
+  const dt = Math.min(.1, (ms - drawn) / 1000), k = 1 - Math.exp(-dt * 10), says = !!voice, mood = says ? 3 : busy ? 2 : talk ? 1 : { speaking: 3, thinking: 2, listening: 1 }[doing] || 0; drawn = ms;
+  for (const part of ["x", "y", "r"]) spot[part] += (goal[part] - spot[part]) * k;
+  const word = KEY && !document.body.classList.contains("out") ? doing === "paused" ? "Paused" : [him ? "" : "At rest", "Listening", "Thinking", "Speaking"][mood] : "";
+  if ($("state").textContent !== word) $("state").textContent = word;
+  if (talk) $("talk").style.setProperty("--level", sirs);
+  if (!him) { const s = $("orb").style; s.left = spot.x - spot.r + "px"; s.top = spot.y - spot.r + "px"; s.width = s.height = 2 * spot.r + "px"; return; }
+  let sum = 0; if (says) ears.getFloatTimeDomainData(moment); else moment.fill(0); for (const v of moment) sum += v * v;
+  const to = Math.min(1, Math.sqrt(sum / moment.length) * 6), now = new Date(); loud += (to - loud) * (1 - Math.pow(to > loud ? .5 : .88, dt * 60));
+  him.hear(moment, audio ? audio.sampleRate : 48000, loud, says); him.mind(layers, talk ? sirs : 0);
+  him.state(says || mood < 3 ? mood : 0, false, false, $("linkBadge").classList.contains("bad"));
+  him.draw(dt, $("him").width / $("him").clientWidth, spot.x, spot.y, spot.r, false, now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds() + now.getMilliseconds() / 1000);
+}
+function fit() {
+  const v = window.visualViewport; document.documentElement.style.setProperty("--h", (v ? v.height : window.innerHeight) + "px");
+  const c = $("him"), sharp = Math.min(2, window.devicePixelRatio || 1); c.width = Math.round(document.body.clientWidth * sharp); c.height = Math.round(document.body.clientHeight * sharp);
+  place();
+}
+(window.visualViewport || window).addEventListener("resize", fit); if (document.fonts) document.fonts.ready.then(place);
+$("ear").addEventListener("change", place); $("speak").addEventListener("change", () => { if (!$("speak").checked) hush(); place(); });
+fit(); show("talk");
+JaiCore($("him"), "/satellite/static/core.wasm?v=__JAI_VERSION__", (core) => {
+  him = core; document.body.classList.toggle("flat", !core); if (!him) return;
+  him.again = () => him.look(colours, complex); him.again();
+});
+requestAnimationFrame(frame);
 
 // ---- Stark Air-Drop -----------------------------------------------------------------
 $("dropSend").onclick = async () => {

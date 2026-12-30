@@ -240,7 +240,7 @@ fn asks_call(s: &str) -> Option<Value> {
 }
 
 /// Who else is in the call, in one sentence.
-fn who_line(name: &str, who: &[String]) -> String {
+pub(crate) fn who_line(name: &str, who: &[String]) -> String {
     let place = if name.is_empty() { "the call".to_string() } else { name.to_string() };
     match who.len() {
         0 => format!("You're alone in {place}, Sir."),
@@ -388,15 +388,18 @@ pub async fn run(tools: &crate::tools::ToolContext, args: &Value) -> Result<Stri
         discord_rpc::keep(vault, &discord_rpc::deck().ok_or("Your Stream Deck has no Discord app any more, Sir.")?)?;
     }
     // ("Am I muted in Discord?")
-    if args["asked"] == true {
+    if args["asked"] == true && args["friend"].is_null() {
         let what = if deaf.is_some() { "deafened" } else { "muted" };
         return Ok(format!("You're {}{what}{}, Sir.", if stands(vault, args).await? { "" } else { "not " }, if app == "discord" { " in Discord" } else { "" }));
     }
     const NO_APP: &str = "Discord lets only an application of your own do that, Sir. Quick Connections has a place for it.";
-    if args["end"] == true || args["who"] == true {
+    if args["end"] == true || args["who"] == true || args["friend"].is_string() {
         if !discord_rpc::linked(vault) {
             let offer = offers_link(tools, args);
             return if offer.is_empty() { Err(NO_APP.into()) } else { Ok(crate::kit::say(offer, offer)) };
+        }
+        if args["friend"].is_string() {
+            return crate::call_friends::run(tools, args).await;
         }
         let line = match discord_rpc::call(vault).await? {
             None => "You're in no Discord call, Sir.".to_string(),

@@ -75,6 +75,7 @@ pub(crate) fn asked(said: &str) -> Option<Value> {
             ("folder", format!(r"^(?:where (?:are|is) (?:{CLIPS}|{CLIP})(?: saved| stored)?|(?:open|show(?: me)?|zeige?(?: mir)?|öffne) (?:{CLIPS}|(?:the |my |den |meinen )?clips?)[ -]?(?:folder|ordner)|wo (?:sind|ist|liegen|liegt) (?:{CLIPS}|{CLIP}))$")),
             ("show", format!(r"^(?:(?:open|show(?: me)?|zeige?(?: mir)?|öffne|browse|list|let me see|look at) (?:{CLIPS}|(?:today|yesterday)'?s clips|die (?:heutigen|gestrigen) clips)(?: (?:window|gallery|(?:(?:of|from|von) )?{DAY}))?|(?:show me |zeig mir )?(?:which|what|welche) clips (?:do i have|i have|are there|did i (?:make|save)|i (?:made|saved)|have i (?:made|saved)|habe ich|ich habe|gibt es)(?: {DAY})?(?: gemacht| gespeichert)?)$")),
             ("trash", format!(r"^(?:(?:delete|remove|trash|lösche?|entferne?) {CLIP}(?: (?:of|from|von) (?P<day>{DAY}))?|throw {CLIP} away)$")),
+            ("last", format!(r"^(?:(?:did|have) you (?:just )?(?:(?:saved?|get|got|keep|kept|catch|caught|record|recorded|make|made) {CLIP}|clip(?:ped)? (?:that|it|this))|(?:is|was) {CLIP} saved|when was {CLIP}(?: from| made| saved)?|hast du {CLIP} (?:gespeichert|gemacht)|hast du das geclippt|von wann ist {CLIP})$")),
             ("rename", format!(r"^(?:(?:rename|name|call) {CLIP}(?: to| as)?|save {CLIP} as|(?:nenne?|benenne) {CLIP}(?: in| um in)?) (?P<name>.{{2,60}}?)(?: um)?$")),
             ("count", format!(r"^(?:(?:how many clips (?:do i have|are there|have i (?:made|saved|got)|did i (?:make|save|get))|wie viele clips (?:habe ich|gibt es))(?: (?:(?:of|from|von) )?(?P<day>{DAY}))?(?: gemacht| gespeichert)?|how (?:much space|big|large) (?:do|does|are|is) {CLIPS}(?: use| take(?: up)?| need)?|wie viel (?:platz|speicher) (?:brauchen|belegen|nehmen) {CLIPS}(?: ein)?)$")),
             ("clip", r"^(?:(?:make|take|create|save|mache?|erstelle?)(?: me| mir)? (?:a|einen|nen) clip(?: (?:of (?:that|this|it)|davon|daraus))?|clippe?(?: mal)? (?:das|es)(?: mal)?|(?:speichere?|sichere?) die letzten? (?P<span>.+?)(?: (?:als clip|als video|vom bildschirm))?)$".to_string()),
@@ -301,6 +302,11 @@ impl Replay {
                 let (bytes, clips) = clips_in(&all);
                 let size = crate::disk_map::spoken_size(bytes);
                 Ok(spoken(format!("{clips} {}, {size}: {}", if clips == 1 { "clip" } else { "clips" }, all.display()), if clips == 1 { format!("One clip, Sir. It takes {size}.") } else { format!("You have {clips} clips, Sir. Together they take {size}.") }))
+            }
+            // ("Did you get that clip?")
+            "last" => {
+                let at = chrono::DateTime::<chrono::Local>::from(newest.metadata().and_then(|about| about.modified()).map_err(|e| e.to_string())?);
+                Ok(spoken(format!("The last clip: {}", newest.display()), format!("The last clip is from {} {}, Sir.", at.format("%H:%M"), crate::pim::on_day(at.date_naive(), chrono::Local::now().date_naive()))))
             }
             // (With what was said meanwhile, which lies beside it.)
             "trash" => crate::kit_files::trash_newest(tools, args, newest.parent().unwrap_or(&all).to_path_buf(), "clip", "save_instant_replay"),
@@ -881,7 +887,7 @@ pub fn tool_definition() -> Value {
         "parameters": {"type": "object", "properties": {
             "seconds": {"type": "integer", "description": "How far back (default: the whole buffer, 60 s)"},
             "keep": {"type": "boolean", "description": "Only to turn Instant Replay on (true: keep the last minute of the screen from now on) or off (false)"},
-            "action": {"type": "string", "enum": ["clip", "play", "show", "folder", "trash", "status", "share", "gif", "rename", "count", "highlights", "film"], "description": "clip (default), or play, find, rename or delete the last clip; show: all clips as pictures; gif: a GIF of its last seconds; count: how many clips and how large; share: make it small, cut it, copy it; highlights: save them by himself (keep true or false); film: join the clips of a day"},
+            "action": {"type": "string", "enum": ["clip", "play", "show", "folder", "trash", "status", "share", "gif", "rename", "count", "last", "highlights", "film"], "description": "clip (default), or play, find, rename or delete the last clip; show: all clips as pictures; gif: a GIF of its last seconds; count: how many clips and how large; last: whether and when the last one was saved; share: make it small, cut it, copy it; highlights: save them by himself (keep true or false); film: join the clips of a day"},
             "name": {"type": "string", "description": "rename: the clip's new name"},
             "front": {"type": "integer", "description": "share: cut this many seconds off its beginning"},
             "back": {"type": "integer", "description": "share: cut this many seconds off its end"},

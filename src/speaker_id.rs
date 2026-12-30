@@ -96,7 +96,7 @@ pub fn fbank(pcm: &[f32]) -> Vec<[f32; MELS]> {
             let previous = at(i.saturating_sub(1));
             re[i] = (at(i) - 0.97 * previous) * window[i];
         }
-        crate::fish_zero_shot_tts::fft(&mut re, &mut im, false);
+        crate::fft::fft(&mut re, &mut im, false);
         let mut row = [0.0f32; MELS];
         for (b, taps) in filters().iter().enumerate() {
             let energy: f32 = taps.iter().map(|(k, w)| w * (re[*k] * re[*k] + im[*k] * im[*k])).sum();

@@ -1174,13 +1174,6 @@ pub fn close_window(hwnd: isize) -> bool {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Snap {
-    Left,
-    Right,
-    Top,
-    Bottom,
-}
 
 /// A window's monitor work area, its visible bounds and DWM's invisible border widths
 /// (left, top, right, bottom). Restores maximised/minimised windows first.
@@ -1224,18 +1217,14 @@ fn set_visible_bounds(h: HWND, [bl, bt, br, bb]: [i32; 4], x: i32, y: i32, w: i3
         .map_err(|e| e.message().to_string())
 }
 
-/// Snaps a window to half of its monitor's work area, compensating for DWM's invisible borders.
-pub fn snap(hwnd: isize, side: Snap) -> Result<(), String> {
+/// Snaps a window to a part of its monitor's work area, told in halves of it (x, y, width, height), compensating for
+/// DWM's invisible borders.
+pub fn snap(hwnd: isize, [px, py, pw, ph]: [i32; 4]) -> Result<(), String> {
     let h = HWND(hwnd);
     let (work, _, borders) = frame_geometry(h)?;
     let (w, hgt) = (work.right - work.left, work.bottom - work.top);
-    let (x, y, cw, ch) = match side {
-        Snap::Left => (work.left, work.top, w / 2, hgt),
-        Snap::Right => (work.left + w / 2, work.top, w - w / 2, hgt),
-        Snap::Top => (work.left, work.top, w, hgt / 2),
-        Snap::Bottom => (work.left, work.top + hgt / 2, w, hgt - hgt / 2),
-    };
-    set_visible_bounds(h, borders, x, y, cw, ch)?;
+    let (x, y) = (w * px / 2, hgt * py / 2);
+    set_visible_bounds(h, borders, work.left + x, work.top + y, w * (px + pw) / 2 - x, hgt * (py + ph) / 2 - y)?;
     focus(hwnd);
     Ok(())
 }

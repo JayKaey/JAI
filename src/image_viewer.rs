@@ -1161,8 +1161,8 @@ pub enum LocalAsk {
     Desktop,
     Pictures,
     Downloads,
-    /// Those of one day.
-    Taken(chrono::NaiveDate),
+    /// Those of some days (from, to), and how these are told.
+    Taken(chrono::NaiveDate, chrono::NaiveDate, String),
     /// A file name (or words of it).
     Named(String),
     Path(PathBuf),
@@ -1175,7 +1175,10 @@ impl LocalAsk {
             "desktop" => Self::Desktop,
             "pictures" | "photos" | "my_pictures" => Self::Pictures,
             "downloads" => Self::Downloads,
-            "taken" => Self::Taken(crate::pim::parse_day(query, chrono::Local::now().date_naive())?),
+            "taken" => {
+                let (from, to, told) = crate::music_memory::days(query, chrono::Local::now())?;
+                Self::Taken(from, to, told)
+            }
             "search" | "named" | "file" if !query.trim().is_empty() => Self::Named(query.trim().to_string()),
             _ => return None,
         })
@@ -1187,7 +1190,7 @@ impl LocalAsk {
             Self::Desktop => "the pictures on your desktop".into(),
             Self::Pictures => "your Pictures folder".into(),
             Self::Downloads => "the pictures in your Downloads".into(),
-            Self::Taken(day) => crate::pim::on_day(*day, chrono::Local::now().date_naive()),
+            Self::Taken(.., told) => told.clone(),
             Self::Named(n) => format!("\"{n}\""),
             Self::Path(p) => p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| p.display().to_string()),
         }
@@ -1292,6 +1295,15 @@ pub fn local_pictures(roots: &[(PathBuf, usize)], keep: &dyn Fn(&Path) -> bool, 
     found
 }
 
+/// The day a picture was taken: a phone writes it into the name ("IMG_20260714_…", "Screenshot 2026-07-14 …"), else the
+/// day the file is from.
+/// shortcut: a camera's picture copied without its time counts for the day of the copy; read its Exif date when that is missed.
+fn day_of(path: &Path) -> Option<chrono::NaiveDate> {
+    static IN_NAME: LazyLock<Regex> = LazyLock::new(|| re(r"(?:^|\D)(20\d\d)[-_.]?(0[1-9]|1[0-2])[-_.]?([0-2]\d|3[01])(?:\D|$)"));
+    let named = IN_NAME.captures(&path.file_stem()?.to_string_lossy()).and_then(|c| chrono::NaiveDate::from_ymd_opt(c[1].parse().ok()?, c[2].parse().ok()?, c[3].parse().ok()?));
+    named.or_else(|| path.metadata().and_then(|m| m.modified()).ok().map(|at| chrono::DateTime::<chrono::Local>::from(at).date_naive()))
+}
+
 fn local_picture(path: &Path, modified: SystemTime) -> Picture {
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let when: chrono::DateTime<chrono::Local> = modified.into();
@@ -1359,8 +1371,8 @@ fn collect_local(ask: &LocalAsk) -> Result<Vec<Picture>, String> {
         LocalAsk::Desktop => local_pictures(&[(folder("Desktop"), 1)], &|_| true, MAX_LOCAL),
         LocalAsk::Pictures => local_pictures(&[(pictures.clone(), 3)], &|_| true, MAX_LOCAL),
         LocalAsk::Downloads => local_pictures(&[(folder("Downloads"), 1)], &|_| true, MAX_LOCAL),
-        LocalAsk::Taken(day) => {
-            let of_the_day = |path: &Path| path.metadata().and_then(|m| m.modified()).is_ok_and(|at| chrono::DateTime::<chrono::Local>::from(at).date_naive() == *day);
+        LocalAsk::Taken(from, to, _) => {
+            let of_the_day = |path: &Path| day_of(path).is_some_and(|day| (*from..=*to).contains(&day));
             local_pictures(&[(pictures.clone(), 4), (folder("Screenshots"), 1), (folder("Desktop"), 2), (folder("Downloads"), 2)], &of_the_day, MAX_LOCAL)
         }
         LocalAsk::Named(name) => {
@@ -1380,7 +1392,7 @@ fn collect_local(ask: &LocalAsk) -> Result<Vec<Picture>, String> {
             LocalAsk::LatestScreenshot => "There is no screenshot yet, Sir.".to_string(),
             LocalAsk::Desktop => "There are no pictures on your desktop, Sir.".to_string(),
             LocalAsk::Pictures | LocalAsk::Downloads => format!("There are no pictures in your {}, Sir.", if matches!(ask, LocalAsk::Pictures) { "Pictures folder" } else { "Downloads" }),
-            LocalAsk::Taken(_) => format!("I found no pictures from {}, Sir.", ask.label().trim_start_matches("on ")),
+            LocalAsk::Taken(..) => format!("I found no pictures from {}, Sir.", ["on ", "in the last ", "in ", "at "].iter().find_map(|lead| ask.label().strip_prefix(lead).map(|rest| if *lead == "in the last " { format!("the last {rest}") } else { rest.to_string() })).unwrap_or_else(|| ask.label())),
             _ => format!("I found no pictures for {}, Sir.", ask.label()),
         });
     }
@@ -1774,10 +1786,17 @@ pub fn voice_intent(text: &str) -> Option<Intent> {
 const NOUN: &str = r"(?:pictures?|images?|photos?|photographs?|pics?|wallpapers?|snapshots?)";
 const NOUN_DE: &str = r"(?:bild|bilder|foto|fotos|fotografien?|aufnahmen?)";
 
-/// "Show me the pictures I took yesterday", "my photos from Monday", "zeig mir die Bilder von gestern".
+/// "Show me the pictures I took yesterday", "my photos from last summer", "zeig mir die Bilder von gestern": what they are
+/// from, which must be a time (`music_memory::days`).
 static TAKEN: LazyLock<Regex> = LazyLock::new(|| {
-    const DAY: &str = "today|yesterday|(?:on |last )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|heute|gestern|vorgestern|(?:am )?(?:montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)";
-    re(&format!(r"^(?:show(?: me)?|open|bring up) (?:the |my |that |those |all )*(?:{NOUN}|screenshots?)(?: that)?(?: (?:i|we) (?:took|made|shot|saved|got)| from| of)+ (?P<day>{DAY})$|^zeige?(?: mir)? (?:die |das |meine |alle )*(?:{NOUN_DE}|screenshots?)(?: (?:von|vom|die ich|das ich))? (?P<day2>{DAY})(?: gemacht habe| aufgenommen habe)?$"))
+    re(&format!(
+        concat!(
+            r"^(?:(?:show(?: me| us)?|open|bring up|pull up|find) )?(?:(?:the|that|those|all|of|any|some) )*(?P<mine>(?:my|our) (?:own )?)?(?:{n}|screenshots?)(?: that)?(?P<how>(?: (?:i|we) (?:took|made|shot|saved|got)| from| of| taken| in| during| over| at)+) (?:the )?(?P<day>.+)$",
+            r"|^(?:zeige?(?: mir| uns)? )?(?:(?:die|das|alle|ein paar) )*(?P<mein>(?:meine|unsere) )?(?:{d}|screenshots?)(?P<wie>(?: (?:von|vom|aus dem|aus|die ich|das ich|die wir))+)? (?P<day2>.+?)(?: (?:gemacht|aufgenommen)(?: habe| haben)?)?$"
+        ),
+        n = NOUN,
+        d = NOUN_DE
+    ))
 });
 
 static NEXT: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^(?:show (?:me )?|go to )?(?:the )?(?:next|another|other) {NOUN}$|^(?:zeig (?:mir )?)?(?:das )?(?:nächste|naechste|nächstes|naechstes|weitere|weiteres|anderes) {NOUN_DE}$")));
@@ -1785,7 +1804,7 @@ static PREVIOUS: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^(?:show (?:me
 static SAVE: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^(?:save|download|keep|store) (?:this|that|the|the current|current)? ?{NOUN}(?: for me)?(?: (?:to|in|into) my (?:pictures|photos)(?: folder)?)?$|^(?:speicher|speichere|speichern|sichere|lade) (?:das|dieses|dies) {NOUN_DE}(?: ab| herunter| runter)?$|^(?:das|dieses) {NOUN_DE} (?:speichern|abspeichern|herunterladen)$")));
 static SCREENSHOT: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:show|open|display|pull up|bring up|get)(?: me)? )?(?:my |the )?(?:latest|last|newest|most recent|recent|new) (?:screenshot|screen shot|screen capture|snip)$|^(?:zeig|zeige|öffne|oeffne)(?: mir)? (?:meinen |den )?(?:letzten|neuesten|aktuellsten) (?:screenshot|bildschirmfoto)$"));
 static DESKTOP: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^(?:show|open|display)(?: me)? (?:the |that |my )?(?:{NOUN}|screenshots?) (?:on|from) (?:my|the) desktop$|^(?:zeig|zeige|öffne|oeffne)(?: mir)? (?:das |die )?{NOUN_DE} (?:auf|von) (?:meinem|dem) desktop$")));
-static MY_PICTURES: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:show|open|display)(?: me)? my (?:pictures|photos|images|photo library|pictures folder)$|^(?:zeig|zeige|öffne|oeffne)(?: mir)? meine (?:bilder|fotos)$"));
+static MY_PICTURES: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:show|open|display)(?: me)? (?:my (?:(?:latest|newest|last|recent|most recent) )?(?:pictures?|photos?|images?|photo library|pictures folder)|the (?:latest|last|newest) (?:pictures?|photos?) (?:i|we) (?:took|made))$|^(?:zeig|zeige|öffne|oeffne)(?: mir)? (?:meine|mein) (?:(?:neuesten?|letzten?|neuestes|letztes) )?(?:bilder|fotos?|bild)$"));
 static DOWNLOADS: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^(?:show|open|display)(?: me)? (?:the )?{NOUN} (?:in|from) my downloads$|^(?:zeig|zeige|öffne)(?: mir)? (?:die )?{NOUN_DE} (?:in|aus) meinen downloads$")));
 static NAMED: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^(?:show|open|display|find)(?: me)? (?:the |my )?(?:{NOUN}|screenshot|file) (?:called|named) (?P<q>.+)$|^(?:zeig|zeige|öffne|oeffne|finde)(?: mir)? (?:das )?{NOUN_DE} (?:namens|mit dem namen) (?P<q2>.+)$")));
 static FILE_NAME: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:show|open|display|zeig|zeige|öffne|oeffne)(?: me| mir)? (?P<q>[\w .-]{1,80}\.(?:jpg|jpeg|png|webp))$"));
@@ -1838,7 +1857,12 @@ fn phrase(raw: &str, s: &str) -> Option<Value> {
         return Some(json!({"action": "where_taken"}));
     }
     if let Some(c) = TAKEN.captures(s) {
-        return Some(json!({"local": "taken", "query": c.name("day").or(c.name("day2"))?.as_str()}));
+        let (day, how) = (c.name("day").or(c.name("day2"))?.as_str(), c.name("how").or(c.name("wie")).map_or("", |how| how.as_str().trim()));
+        // ("Pictures of Christmas" are the web's, "my pictures from Christmas" his own.)
+        let his = c.name("mine").or(c.name("mein")).is_some() || !matches!(how, "" | "of" | "in" | "in the") || ["day", "gestern", "heute", "tag", "woch"].iter().any(|when| day.contains(when));
+        if his && crate::music_memory::only_a_time(day) && crate::music_memory::days(day, chrono::Local::now()).is_some() {
+            return Some(json!({"local": "taken", "query": day}));
+        }
     }
     if SCREENSHOT.is_match(s) {
         return Some(json!({"local": "latest_screenshot"}));
@@ -1981,6 +2005,16 @@ mod tests {
             ("show me my photos", json!({"local": "pictures"})),
             ("Show me the pictures I took yesterday", json!({"local": "taken", "query": "yesterday"})),
             ("Zeig mir die Bilder von gestern", json!({"local": "taken", "query": "gestern"})),
+            ("Show the pictures from last week", json!({"local": "taken", "query": "last week"})),
+            ("Show me my photos from last summer", json!({"local": "taken", "query": "last summer"})),
+            ("My pictures from Christmas", json!({"local": "taken", "query": "christmas"})),
+            ("Show me all the photos I took in August", json!({"local": "taken", "query": "august"})),
+            ("Show my pictures from 2025", json!({"local": "taken", "query": "2025"})),
+            ("Zeig mir meine Fotos vom letzten Sommer", json!({"local": "taken", "query": "letzten sommer"})),
+            ("Fotos vom letzten Sommer", json!({"local": "taken", "query": "letzten sommer"})),
+            ("Show me my latest pictures", json!({"local": "pictures"})),
+            ("Show me the last picture I took", json!({"local": "pictures"})),
+            ("Zeig mir meine neuesten Fotos", json!({"local": "pictures"})),
             ("open the picture called holiday beach", json!({"local": "search", "query": "holiday beach"})),
             ("next picture", json!({"action": "next"})),
             ("nächstes Bild", json!({"action": "next"})),

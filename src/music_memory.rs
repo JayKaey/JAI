@@ -292,6 +292,13 @@ pub(crate) fn stretch(words: &str, now: DateTime<Local>) -> Option<(DateTime<Loc
         let told = if since.date_naive() == now.date_naive() { "today".to_string() } else if since.year() == now.year() { since.format("since %-d %B").to_string() } else { since.format("since %B %Y").to_string() };
         return Some((since - Span::seconds(1), now + Span::seconds(1), told));
     }
+    // ("In the last hour", "in den letzten drei Stunden".)
+    static HOURS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:in|over|during) )?(?:the |den |der )?(?:last|past|letzten?) (?:(?P<n>\S+) )?(?:hours?|stunden?)$"));
+    if let Some(c) = HOURS.captures(words) {
+        let n = c.name("n").map_or(Some(1.), |n| crate::reminders::number(n.as_str())).filter(|n| (0.5..=48.).contains(n))?;
+        let told = if n == 1. { "in the last hour".to_string() } else { format!("in the last {n} hours") };
+        return Some((now - Span::minutes((n * 60.) as i64), now + Span::seconds(1), told));
+    }
     let monday = today - Span::days(today.weekday().num_days_from_monday() as i64);
     let has = |any: &[&str]| any.iter().any(|w| words.contains(w));
     // ("Yesterday evening", "this morning": a part of the day.)
@@ -320,13 +327,75 @@ pub(crate) fn stretch(words: &str, now: DateTime<Local>) -> Option<(DateTime<Loc
     if has(&["this year", "dieses jahr", "diesem jahr"]) {
         return whole(today.with_ordinal(1)?, today, "this year");
     }
-    match crate::weather_history::parse_when(&format!("was {words}"), today)? {
+    if let Some((from, to, told)) = by_name(words, today) {
+        return whole(from, to, &told);
+    }
+    // (A month alone, "August", stands behind "in" there.)
+    match crate::weather_history::parse_when(&format!("was {words}"), today).or_else(|| crate::weather_history::parse_when(&format!("was in {words}"), today))? {
         crate::weather_history::When::Range { from, to, label } => whole(from, to, &if label.starts_with("last") || label.starts_with("this") { label } else { format!("in {label}") }),
         crate::weather_history::When::Day(day) if day > today => None,
         crate::weather_history::When::Day(day) if day == today => whole(day, day, "today"),
         crate::weather_history::When::Day(day) if day == today - Span::days(1) => whole(day, day, "yesterday"),
         crate::weather_history::When::Day(day) => whole(day, day, &day.format("on %A, %-d %B").to_string()),
     }
+}
+
+/// A time that has a name of its own: "last summer", "winter 2025", "Christmas", "the last ten days", "last weekend",
+/// "2025".
+pub(crate) fn by_name(words: &str, today: NaiveDate) -> Option<(NaiveDate, NaiveDate, String)> {
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?:in|from|of|over|during|at|on|im|vom|aus|von|an|zu) )?(?:(?:the|this|der|dem|den|diese[nrms]?) )?(?:(?P<last>last|letzte[nrms]?|vergangene[nrms]?) )?",
+            r"(?:(?P<spring>spring|frühling|frühjahr)|(?P<summer>summer|sommer)|(?P<autumn>autumn|fall|herbst)|(?P<winter>winter)|(?P<xmas>christmas|xmas|weihnachten)|(?P<eve>new years eve|silvester)|(?P<easter>halloween))(?: (?:of )?(?P<year>20\d\d))?$"
+        ))
+    });
+    static YEAR: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:in|from|of|aus|von|im jahr) )?(20\d\d)$"));
+    static LAST: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:in|from|of|over|aus|von) )?(?:the |den )?(?:last|past|letzten) (?P<n>\S+) (?:(?P<days>days|tagen?)|(?P<weeks>weeks|wochen)|months|monaten?)$"));
+    static WEEKEND: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:from|on|at|over|during|vom|am) )?(?:(?:the|this|das) )?(?:(?P<last>last|letzte[ns]?) )?(?:weekend|wochenende)$"));
+    let day = NaiveDate::from_ymd_opt;
+    if let Some(c) = YEAR.captures(words) {
+        let year = c[1].parse().ok()?;
+        return Some((day(year, 1, 1)?, day(year, 12, 31)?, format!("in {year}")));
+    }
+    if let Some(c) = LAST.captures(words) {
+        let n = crate::reminders::number(&c["n"]).filter(|n| (1.0..=400.0).contains(n))? as i64;
+        let (days, unit) = if c.name("days").is_some() { (n, "days") } else if c.name("weeks").is_some() { (7 * n, "weeks") } else { (30 * n, "months") };
+        return Some((today - Span::days(days - 1), today, format!("in the last {n} {unit}")));
+    }
+    if let Some(c) = WEEKEND.captures(words) {
+        let since = i64::from((today.weekday().num_days_from_monday() + 2) % 7);
+        let saturday = today - Span::days(if c.name("last").is_some() && since < 2 { since + 7 } else { since });
+        return Some((saturday, saturday + Span::days(1), if since < 2 && c.name("last").is_none() { "this weekend" } else { "last weekend" }.into()));
+    }
+    let c = NAMED.captures(words)?;
+    let seasons = [("spring", 3), ("summer", 6), ("autumn", 9), ("winter", 12)];
+    let season = seasons.into_iter().find(|(name, _)| c.name(name).is_some());
+    let begins = |year: i32| match season {
+        Some((_, month)) => day(year, month, 1),
+        None if c.name("xmas").is_some() => day(year, 12, 24),
+        None if c.name("eve").is_some() => day(year, 12, 31),
+        None => day(year, 10, 31),
+    };
+    let ends = |from: NaiveDate| match season {
+        Some(_) => Some(from.checked_add_months(chrono::Months::new(3))? - Span::days(1)),
+        None => Some(from + Span::days(if c.name("xmas").is_some() { 2 } else if c.name("eve").is_some() { 1 } else { 0 })),
+    };
+    let year = match c.name("year") {
+        Some(year) => year.as_str().parse().ok()?,
+        None => {
+            // (The newest that has begun; "last summer", said in summer, and "last Christmas", said at Christmas, the one before.)
+            let newest = if begins(today.year())? <= today { today.year() } else { today.year() - 1 };
+            let still = c.name("last").is_some() && today <= ends(begins(newest)?)? + Span::days(if season.is_some() { 0 } else { 14 });
+            newest - i32::from(still)
+        }
+    };
+    let from = begins(year)?;
+    let told = match season {
+        Some(("winter", _)) => format!("in the winter of {year}/{:02}", (year + 1) % 100),
+        Some((name, _)) => format!("in the {name} of {year}"),
+        None => format!("at {} {year}", if c.name("xmas").is_some() { "Christmas" } else if c.name("eve").is_some() { "New Year's Eve" } else { "Halloween" }),
+    };
+    Some((from, ends(from)?, told))
 }
 
 /// The days he means, for what is kept by the day ("yesterday", "last month"), and how they are told.
@@ -391,6 +460,22 @@ fn not_lately(now: DateTime<Local>) -> Vec<IndexedTrack> {
     mixed(songs)
 }
 
+/// Whether a phrase is a time and nothing besides ("the earthquake today" is a subject, "Friday the 13th" a film).
+pub(crate) fn only_a_time(s: &str) -> bool {
+    static WORDS: LazyLock<Regex> = LazyLock::new(|| {
+        re(&format!(
+            concat!(
+                r"^(?:(?:the|of|on|in|at|from|this|last|past|before|day|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|few|couple|days|weeks?|months?|years?|hours?|minutes?|weekend|morning|afternoon|evening|night|noon|today|yesterday",
+                r"|spring|summer|autumn|fall|winter|christmas|xmas|eve|new|easter|halloween|\d{{1,4}}(?:st|nd|rd|th|\.)?|{}|(?:mon|tues|wednes|thurs|fri|satur|sun)day|der|den|die|das|dem|vom|am|im|an|letzte[nrms]?|diese[nrms]?|vorige[nr]?",
+                r"|woche|monat|jahr|jahres|tag|tagen?|wochen|monaten?|wochenende|heute|gestern|vorgestern|früh|morgen|vormittag|nachmittag|abend|nacht|frühling|frühjahr|sommer|herbst|weihnachten|ostern|silvester",
+                r"|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)(?: |$))+$"
+            ),
+            crate::weather_history::MONTHS
+        ))
+    });
+    WORDS.is_match(s) && !s.contains("friday the 13th") && !s.contains("freitag der 13")
+}
+
 /// A time behind what is said ("… yesterday", "… last Friday", "… this week"): the words before it, and it.
 pub(crate) fn with_time(s: &str) -> Option<(String, String)> {
     const DAY: &str = r"(?:mon|tues|wednes|thurs|fri|satur|sun)day|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag";
@@ -399,7 +484,17 @@ pub(crate) fn with_time(s: &str) -> Option<(String, String)> {
             r"^(?P<rest>.+?)(?: (?:so far|bisher))?(?: (?:on|in|over|during|from|am|an|im|in der|von))? (?P<when>(?:today|yesterday|heute|gestern)(?: (?:morning|afternoon|evening|night|früh|morgen|vormittag|nachmittag|abend|nacht))?|tonight|the day before yesterday|vorgestern|last (?:night|week|month|year|{DAY})|this (?:morning|afternoon|evening|week|month|year)|(?:{DAY})|\w+ days ago|vor \w+ tagen|(?:diese[rnms]?|letzte[rnms]?) (?:woche|monat|jahr|nacht))(?: so far| bisher)?$"
         ))
     });
-    WHEN.captures(s).map(|c| (c["rest"].to_string(), c["when"].to_string()))
+    // ("Last summer", "in the last ten days", "at Christmas", "in 2025": `by_name`. A bare "Christmas" may be a song's.)
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| {
+        const ONE: &str = "(?:spring|summer|autumn|fall|winter|christmas|xmas|halloween|new years eve|weekend|frühling|sommer|herbst|weihnachten|silvester|wochenende)";
+        re(&format!(
+            r"^(?P<rest>.+?) (?P<when>(?:(?:on|in|over|during|from|at|an|am|im|von) )?(?:(?:last|this|letzte[nrms]?|diese[nrms]?) {ONE}|(?:the |den )?(?:last|past|letzten) \w+ (?:days|weeks|months|tagen?|wochen|monaten?)|(?:the |den |der )?(?:last|past|letzten?) (?:\w+ )?(?:hours?|stunden?)|{ONE} 20\d\d)|(?:over|during|at|on|in|an|zu|im|am) (?:(?:the )?{ONE}|20\d\d))$"
+        ))
+    });
+    // ("The song Last Christmas": its title.)
+    let titled = |c: &regex::Captures| [" the song", " the track", " das lied", " the movie", " the film", " den film"].iter().any(|thing| c["rest"].ends_with(thing));
+    let c = WHEN.captures(s).or_else(|| NAMED.captures(s).filter(|c| !titled(c)))?;
+    Some((c["rest"].to_string(), c["when"].to_string()))
 }
 
 /// `s`: the fast path's normalised phrase ("whats the last song").
@@ -424,13 +519,13 @@ pub fn command(s: &str) -> Option<Value> {
     static TOP: LazyLock<[Regex; 2]> = LazyLock::new(|| {
         const OF: &str = "(?P<of>songs?|tracks?|music|artists?|bands?|singers?|musicians?|albums?|lied(?:er)?|künstler|interpreten?|musiker)";
         [
-            re(&format!(r"^(?:(?:whats|whos|what is|what are|who is|who are|which is|which are|was ist|was sind|wer ist|wer sind|welches ist) (?:my|mein[e]?)|(?:show|tell|give|list|zeig|nenn)(?: me| mir)? (?:my|meine?)) (?:most (?:played|heard|listened(?: to)?)|top(?: \w+)?|meist(?:gehörte|gespielte)[nrs]?) {OF}$")),
+            re(&format!(r"^(?:(?:whats|whos|what is|what are|what was|what were|who is|who are|who was|who were|which is|which are|which was|which were|was ist|was sind|was war|was waren|wer ist|wer sind|wer war|wer waren|welches ist|welches war) (?:my|mein[e]?)|(?:show|tell|give|list|zeig|nenn)(?: me| mir)? (?:my|meine?)) (?:most (?:played|heard|listened(?: to)?)|top(?: \w+)?|meist(?:gehörte|gespielte)[nrs]?) {OF}$")),
             re(&format!(r"^(?:(?:which|what) {OF}|who|what) (?:do|did|have) i (?:play(?:ed)?|listen(?:ed)?(?: to)?|hear[d]?) (?:the )?most(?: often)?$|^(?:welche[nrs]? (?P<of2>lied|lieder|song|songs|band|bands|künstler|album|alben|musik)|wen|was) (?:höre|spiele|habe) ich am (?:meisten|häufigsten|öftesten)(?: gehört| gespielt)?$")),
         ]
     });
     static HEARD: LazyLock<[Regex; 3]> = LazyLock::new(|| {
         [
-            re(r"^(?:what|which)(?: songs?| music| tracks?| kind of music)? (?:did|have|was) i (?:listen(?:ed|ing)?(?: to)?|hear[d]?)$|^(?:what|which) (?:songs?|music|tracks?) (?:did|have) i play(?:ed)?$|^(?:what|which) (?:songs?|music|tracks?) (?:was|were) (?:playing|on|that)$|^(?:show|list)(?: me)? (?:the|my|all the) (?:songs?|music|tracks)(?: that)? i (?:heard|listened to|played)$"),
+            re(r"^(?:what|which)(?: songs?| music| tracks?| kind of music)? (?:did|have|was) i (?:listen(?:ed|ing)?(?: to)?|hear[d]?)$|^(?:what|which) (?:songs?|music|tracks?) (?:did|have) i play(?:ed)?$|^(?:what|which) (?:songs?|music|tracks?) (?:was|were) (?:playing|on|that)$|^what was playing$|^(?:show|list)(?: me)? (?:the|my|all the) (?:songs?|music|tracks)(?: that)? i (?:heard|listened to|played)$"),
             re(r"^(?:show|open|list|give|whats|what is)(?: me)? (?:(?:my|the) )?(?:listening|music|song|playback) history$|^(?:zeig|öffne)(?: mir)? (?:meinen? |den )?(?:musik|hör|lieder)verlauf$"),
             // ("Was lief heute gut?" asks about his day.)
             re(r"^(?:was|welche (?:lieder|songs|musik)) (?:habe|hab) ich(?P<when>(?: .+)?) (?:gehört|angehört)$|^was lief(?P<when2> (?:(?:vor)?gestern|heute)(?: (?:morgen|früh|vormittag|mittag|nachmittag|abend|nacht))?| (?:letzte|diese)[nrs]? \w+)$"),
@@ -972,6 +1067,12 @@ mod tests {
             ("Who do I listen to the most?", json!({"action": "top", "of": "artist"})),
             ("What band did I listen to most last month?", json!({"action": "top", "of": "artist", "when": "last month"})),
             ("What did I listen to yesterday?", json!({"action": "heard", "when": "yesterday"})),
+            ("What music did I listen to last summer?", json!({"action": "heard", "when": "last summer"})),
+            ("What did I listen to at Christmas?", json!({"action": "heard", "when": "at christmas"})),
+            ("What was playing in the last hour?", json!({"action": "heard", "when": "in the last hour"})),
+            ("What did I listen to in the last ten days?", json!({"action": "heard", "when": "in the last ten days"})),
+            ("What was my most played song in 2025?", json!({"action": "top", "of": "song", "when": "in 2025"})),
+            ("Was habe ich letzten Sommer gehört?", json!({"action": "heard", "when": "letzten sommer"})),
             ("What did I listen to last night?", json!({"action": "heard", "when": "last night"})),
             ("Was habe ich gestern gehört?", json!({"action": "heard", "when": "gestern"})),
             ("Was lief gestern Abend?", json!({"action": "heard", "when": "gestern abend"})),
@@ -1095,6 +1196,27 @@ mod tests {
         let skipped = (0..20).filter(|n| begins(&format!("Song {n}"), "Erika Musterfrau")).count();
         assert_eq!(skipped, 18, "after six in a row one is left to play");
         with(|s| *s = State::default());
+    }
+
+    #[test]
+    fn a_time_with_a_name_of_its_own_is_known() {
+        let day = |y: i32, m: u32, d: u32| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let on = |words: &str, today: NaiveDate| by_name(words, today).map(|(from, to, told)| (from.to_string(), to.to_string(), told));
+        let is = |from: &str, to: &str, told: &str| Some((from.to_string(), to.to_string(), told.to_string()));
+        let now = day(2026, 12, 30);
+        for (words, want) in [
+            ("last summer", is("2026-06-01", "2026-08-31", "in the summer of 2026")), ("summer 2025", is("2025-06-01", "2025-08-31", "in the summer of 2025")), ("vom letzten sommer", is("2026-06-01", "2026-08-31", "in the summer of 2026")),
+            ("last winter", is("2025-12-01", "2026-02-28", "in the winter of 2025/26")), ("this winter", is("2026-12-01", "2027-02-28", "in the winter of 2026/27")),
+            ("christmas", is("2026-12-24", "2026-12-26", "at Christmas 2026")), ("last christmas", is("2025-12-24", "2025-12-26", "at Christmas 2025")), ("silvester", is("2025-12-31", "2026-01-01", "at New Year's Eve 2025")),
+            ("2025", is("2025-01-01", "2025-12-31", "in 2025")), ("the last ten days", is("2026-12-21", "2026-12-30", "in the last 10 days")), ("the last 2 weeks", is("2026-12-17", "2026-12-30", "in the last 2 weeks")),
+            ("last weekend", is("2026-12-26", "2026-12-27", "last weekend")), ("the weekend", is("2026-12-26", "2026-12-27", "last weekend")),
+            ("paris", None), ("the last song", None), ("summer in paris", None),
+        ] {
+            assert_eq!(on(words, now), want, "{words}");
+        }
+        assert_eq!(on("last summer", day(2026, 7, 4)), is("2025-06-01", "2025-08-31", "in the summer of 2025"), "this one is not over");
+        assert_eq!(on("last christmas", day(2026, 5, 1)), is("2025-12-24", "2025-12-26", "at Christmas 2025"));
+        assert_eq!((on("the weekend", day(2026, 12, 27)), on("last weekend", day(2026, 12, 27))), (is("2026-12-26", "2026-12-27", "this weekend"), is("2026-12-19", "2026-12-20", "last weekend")));
     }
 
     #[test]

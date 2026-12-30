@@ -1,7 +1,6 @@
 //! OpenVoice V2 (MyShell, MIT) tone transfer for eSpeak's multilingual
 //! pronunciation, accented voices and any clause the English model declines.
 use super::{dsp, session, Result, KOKORO_RATE};
-use crate::fish_zero_shot_tts as fish;
 use ort::{session::Session, value::Tensor};
 use std::path::Path;
 
@@ -27,7 +26,7 @@ fn spectrogram(pcm: &[f32]) -> Result<Vec<f32>> {
             let j = (f * HOP + i).abs_diff((FFT - HOP) / 2);
             re[i] = x[if j >= x.len() { 2 * x.len() - 2 - j } else { j }] * win[i];
         }
-        fish::fft(&mut re, &mut im, false);
+        crate::fft::fft(&mut re, &mut im, false);
         spec.extend((0..BINS).map(|i| (re[i] * re[i] + im[i] * im[i] + 1e-6).sqrt()));
     }
     Ok(spec)

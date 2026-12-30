@@ -135,7 +135,7 @@ pub fn voice_bands(window: &[f32], rate: f32) -> [f32; BANDS] {
     for (i, s) in window.iter().enumerate() {
         re[i] = s * (0.5 - 0.5 * (TAU * i as f32 / window.len() as f32).cos());
     }
-    crate::fish_zero_shot_tts::fft(&mut re, &mut im, false);
+    crate::fft::fft(&mut re, &mut im, false);
     let edge = |b: usize| 110.0 * (7_500.0f32 / 110.0).powf(b as f32 / BANDS as f32);
     let decibels: [f32; BANDS] = std::array::from_fn(|b| {
         let (from, to) = (edge(b) * n as f32 / rate, edge(b + 1) * n as f32 / rate);

@@ -509,7 +509,8 @@ pub(crate) async fn lacking(_: &ToolContext, _: &str, _: &Value) -> Result<Optio
 /// It goes into the job's file, or at once `to` whoever watches.
 #[cfg(target_os = "linux")]
 fn record(job: &Job, ready: &mpsc::Sender<Result<(), String>>, to: Option<&std::net::TcpStream>) -> Result<Option<String>, String> {
-    let mut cast = match (!matches!(job.target, Target::Sound)).then(|| cast::open(&job.target)).transpose() {
+    // (On the TV Sir's pointer has no business.)
+    let mut cast = match (!matches!(job.target, Target::Sound)).then(|| cast::open(&job.target, to.is_none())).transpose() {
         Ok(cast) => cast,
         Err(e) => {
             let _ = ready.send(Err(e.clone()));
@@ -551,9 +552,9 @@ fn stays_on_the_card(job: &Job, encoder: &str) -> bool {
 
 /// Starts what turns the cast into a stream of film.
 #[cfg(target_os = "linux")]
-fn source(node: u32, job: &Job, encoder: &str, fast: bool, card: bool) -> Result<Child, String> {
+fn source(node: u32, job: &Job, encoder: &str, fast: bool, card: bool, heard: Stdio) -> Result<Child, String> {
     let errors = std::fs::OpenOptions::new().append(true).create(true).open(&job.log).map_or_else(|_| Stdio::null(), Stdio::from);
-    child(Command::new("gst-launch-1.0").args(["-q", "-e"]).args(pipeline(node, job, encoder, fast, card).split_whitespace()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(errors))
+    child(Command::new("gst-launch-1.0").args(["-q", "-e"]).args(pipeline(node, job, encoder, fast, card).split_whitespace()).stdin(heard).stdout(Stdio::piped()).stderr(errors))
 }
 
 /// Keeps the last `keep` of the screen in use in `ring` until `stop`, with the PC's sound. Only where the graphics
@@ -569,8 +570,8 @@ pub(crate) fn roll(ring: &Mutex<crate::screen_ring::Ring>, keep: Duration, stop:
         return Ok(false);
     }
     let _ = std::fs::write(&job.log, "");
-    let mut cast = cast::open(&job.target)?;
-    let mut gst = source(cast.node, &job, &line.replace("const-quality=23 max-bitrate=50000", "const-quality=27 max-bitrate=16000"), true, true)?;
+    let mut cast = cast::open(&job.target, true)?;
+    let mut gst = source(cast.node, &job, &line.replace("const-quality=23 max-bitrate=50000", "const-quality=27 max-bitrate=16000"), true, true, Stdio::null())?;
     let mut from = gst.stdout.take().ok_or("no pipe")?;
     std::thread::scope(|scope| {
         scope.spawn(move || {
@@ -598,17 +599,30 @@ pub(crate) fn roll(ring: &Mutex<crate::screen_ring::Ring>, keep: Duration, stop:
 /// Films the cast into the job's file, or `to` whoever watches, until it is stopped or ends by itself (why).
 #[cfg(target_os = "linux")]
 fn film(cast: &mut Option<cast::Cast>, job: &Job, encoder: &str, fast: bool, card: bool, to: Option<&std::net::TcpStream>) -> Result<Option<String>, String> {
-    let mut gst = source(cast.as_ref().map_or(0, |cast| cast.node), job, encoder, fast, card)?;
+    let (mut ear, heard) = match to.and_then(|_| crate::pipewire_graph::Ear::open()) {
+        Some((ear, heard)) => (Some(ear), Stdio::from(heard)),
+        None if to.is_some() => return Err("PipeWire's recorder did not start".to_string()),
+        None => (None, Stdio::null()),
+    };
+    let mut gst = source(cast.as_ref().map_or(0, |cast| cast.node), job, encoder, fast, card, heard)?;
     let errors = || std::fs::OpenOptions::new().append(true).create(true).open(&job.log).map_or_else(|_| Stdio::null(), Stdio::from);
     let from = gst.stdout.take().ok_or("no pipe")?;
     let ffmpeg = crate::features::find_tool("ffmpeg").ok_or("ffmpeg is missing")?;
     let mut command = Command::new(ffmpeg);
-    command.args(["-hide_banner", "-loglevel", "error", "-y", "-analyzeduration", "1000000", "-f", "mpegts", "-i", "pipe:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k"]).stdin(Stdio::from(from)).stderr(errors());
+    // (On a busy PC the first pictures can come too late and be left out: it waits for the next whole one, 120 pictures
+    // on at the most. Begun without one, no TV and no player takes the film. `scan_all_pmts`: it looks for no other
+    // programme in the stream; ffmpeg's own setting does, always for the whole ten seconds.)
+    command.args(["-hide_banner", "-loglevel", "error", "-y", "-scan_all_pmts", "0", "-analyzeduration", "10000000", "-probesize", "50000000", "-f", "mpegts", "-i", "pipe:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k"]).stdin(Stdio::from(from)).stderr(errors());
     // (Written in pieces that are whole each, so the file plays even where he was cut off.)
     if to.is_some() { command.args(LIVE.split(' ')) } else { command.args(["-movflags", "+hybrid_fragmented"]).arg(&job.file).stdout(Stdio::null()) };
     let (mut writer, gone) = sent(&mut command, to).inspect_err(|_| { let _ = gst.kill(); })?;
     let mut looked = Instant::now();
+    let mut listened: Option<Instant> = None;
     let end = loop {
+        if let Some(ear) = ear.as_mut().filter(|_| listened.is_none_or(|at| at.elapsed() > Duration::from_secs(1))) {
+            ear.follow(|| sounds_with(&job.target));
+            listened = Some(Instant::now());
+        }
         match cast.as_mut() {
             Some(cast) => cast.wait(200),
             None => std::thread::sleep(Duration::from_millis(200)),
@@ -631,6 +645,20 @@ fn film(cast: &mut Option<cast::Cast>, job: &Job, encoder: &str, fast: bool, car
     finish(&mut gst, Duration::from_secs(4));
     finish(&mut writer, Duration::from_secs(4));
     end
+}
+
+/// The program whose sound belongs to what is shown (none: all of them): a window's own, and with a window of J.A.I.'s,
+/// such as the party lyrics, the player's.
+#[cfg(target_os = "linux")]
+fn sounds_with(target: &Target) -> Option<u32> {
+    match target {
+        Target::Screen(_) => None,
+        Target::Sound => crate::media::mpris::player(),
+        Target::Window(id, _) => match crate::plasma::windows().into_iter().find(|w| w.uuid == *id)?.pid {
+            pid if pid == std::process::id() => crate::media::mpris::player(),
+            pid => Some(pid),
+        },
+    }
 }
 
 /// The way from KWin's picture and the sound server to the writer's pipe.
@@ -659,18 +687,27 @@ fn pipeline(node: u32, job: &Job, encoder: &str, fast: bool, card: bool) -> Stri
     } else {
         (" always-copy=true", format!("video/x-raw,max-framerate={rate}/1"))
     };
-    let mut line = if matches!(job.target, Target::Sound) { String::new() } else { format!("pipewiresrc path={node} do-timestamp=true keepalive-time=200{copy} ! {picture} ! {size}{encoder} ! h264parse config-interval=-1 ! queue ! m. ") };
-    let pc = "pipewiresrc stream-properties=props,stream.capture.sink=true do-timestamp=true";
+    // (For the TV as many pictures every second, evenly: one that shows 60 stumbles over KWin's, which come as they are drawn.)
+    let even = match job.most {
+        Some(_) if card => format!("videorate ! video/x-raw(memory:GLMemory),framerate={rate}/1 ! "),
+        Some(_) => format!("videorate ! video/x-raw,framerate={rate}/1 ! "),
+        None => String::new(),
+    };
+    let mut line = if matches!(job.target, Target::Sound) { String::new() } else { format!("pipewiresrc path={node} do-timestamp=true keepalive-time=200{copy} ! {picture} ! {size}{even}{encoder} ! h264parse config-interval=-1 ! queue ! m. ") };
+    // (The TV's sound comes from the programs themselves: `pipewire_graph::Ear`.)
+    let pc = if job.most.is_some() { "fdsrc fd=0 do-timestamp=true ! audio/x-raw,format=S16LE,layout=interleaved,channels=2,rate=48000 ! audiorate tolerance=60000000" } else { "pipewiresrc stream-properties=props,stream.capture.sink=true do-timestamp=true" };
     let microphone = job.microphone.as_ref().map(|source| if source.is_empty() { "pipewiresrc do-timestamp=true".to_string() } else { format!("pipewiresrc target-object={source} do-timestamp=true") });
     let heard = |from: &str| format!("{from} ! audio/x-raw,rate=48000 ! queue ! audioconvert ! audioresample ! audio/x-raw,channels=2 ! ");
-    const OPUS: &str = "opusenc bitrate=256000 ! queue ! m. ";
+    // (The stream names what is in it when it begins, and ffmpeg takes that alone: so it begins with the picture, however
+    // late a busy PC brings that one, and the sound waits.)
+    const OPUS: &str = "opusenc bitrate=256000 ! queue max-size-time=0 max-size-buffers=0 max-size-bytes=0 ! m. ";
     match (job.pc, microphone) {
         (true, Some(microphone)) => line += &format!("audiomixer name=both ! {OPUS}{}both. {}both. ", heard(pc), heard(&microphone)),
         (true, None) => line += &format!("{}{OPUS}", heard(pc)),
         (false, Some(microphone)) => line += &format!("{}{OPUS}", heard(&microphone)),
         (false, None) => {}
     }
-    line + "mpegtsmux name=m ! fdsink"
+    line + "mpegtsmux name=m latency=8000000000 ! fdsink"
 }
 
 /// How many samples of silence belong behind the `written` ones after so long at `rate` a second.
@@ -894,7 +931,8 @@ mod cast {
         pub node: u32,
     }
 
-    pub fn open(target: &Target) -> Result<Cast, String> {
+    /// `pointer`: whether Sir's mouse pointer is in it.
+    pub fn open(target: &Target, pointer: bool) -> Result<Cast, String> {
         const REFUSED: &str = "KDE does not show me the screen's picture here, Sir";
         let conn = Connection::connect_to_env().map_err(|_| REFUSED.to_string())?;
         let (mut seen, mut queue) = (Seen::default(), conn.new_event_queue());
@@ -903,14 +941,14 @@ mod cast {
             queue.roundtrip(&mut seen).map_err(|e| e.to_string())?;
         }
         let cast = seen.cast.clone().ok_or_else(|| format!("{REFUSED}."))?;
-        // (With the pointer in it.)
-        const POINTER: u32 = 2;
+        // (KWin's numbers for "left out" and "in the picture".)
+        let pointer = if pointer { 2 } else { 1 };
         let stream = match target {
             Target::Sound => return Err("nothing to see".to_string()),
-            Target::Window(id, _) => cast.stream_window(id.clone(), POINTER, &queue.handle(), ()),
+            Target::Window(id, _) => cast.stream_window(id.clone(), pointer, &queue.handle(), ()),
             Target::Screen(monitor) => {
                 let output = seen.outputs.iter().find(|(_, name)| *name == monitor.name).or(seen.outputs.first()).ok_or_else(|| format!("{REFUSED}."))?.0.clone();
-                cast.stream_output(&output, POINTER, &queue.handle(), ())
+                cast.stream_output(&output, pointer, &queue.handle(), ())
             }
         };
         let asked = Instant::now();
@@ -1045,7 +1083,7 @@ mod tests {
         let window = |pc, microphone| pipeline(7, &job(Target::Window("{id}".into(), [801, 601]), pc, microphone), "nvh264enc", true, false);
         let line = window(true, None);
         assert!(line.starts_with("pipewiresrc path=7 ") && line.contains("max-framerate=60/1 ! videoscale") && line.contains("width=800,height=600,"), "even sizes: {line}");
-        assert!(line.ends_with("mpegtsmux name=m ! fdsink") && line.contains("stream.capture.sink=true") && !line.contains("audiomixer"), "{line}");
+        assert!(line.ends_with("mpegtsmux name=m latency=8000000000 ! fdsink") && line.contains("stream.capture.sink=true") && !line.contains("audiomixer"), "{line}");
         let line = window(true, Some("54"));
         assert!(line.contains("audiomixer name=both ! opusenc") && line.matches("both. ").count() == 2 && line.contains("target-object=54 "), "{line}");
         let line = window(false, Some(""));
@@ -1059,13 +1097,13 @@ mod tests {
         // For the TV: no larger than its screen, and the sound alone without a picture.
         let screen = Job { most: Some(TV), ..screen };
         let line = pipeline(7, &screen, "nvh264enc", true, true);
-        assert!(line.contains("glcolorscale ! video/x-raw(memory:GLMemory),width=1920,height=1080 ! glcolorconvert ! video/x-raw(memory:GLMemory),format=NV12 ! nvh264enc"), "{line}");
-        assert!(pipeline(7, &screen, "x264enc", false, false).contains("videoscale ! video/x-raw,width=1920,height=1080 ! x264enc"));
+        assert!(line.contains("glcolorscale ! video/x-raw(memory:GLMemory),width=1920,height=1080 ! glcolorconvert ! video/x-raw(memory:GLMemory),format=NV12 ! videorate ! video/x-raw(memory:GLMemory),framerate=60/1 ! nvh264enc"), "{line}");
+        assert!(pipeline(7, &screen, "x264enc", false, false).contains("videoscale ! video/x-raw,width=1920,height=1080 ! videorate ! video/x-raw,framerate=30/1 ! x264enc"));
         let wide = Job { most: Some(TV), ..job(Target::Window("{id}".into(), [3440, 1441]), true, None) };
         assert!(pipeline(7, &wide, "x264enc", false, false).contains("add-borders=true ! video/x-raw,width=1920,height=804,"));
         let heard = Job { most: Some(TV), ..job(Target::Sound, true, None) };
         let line = pipeline(0, &heard, "nvh264enc", true, true);
-        assert!(line.starts_with("pipewiresrc stream-properties") && line.contains("capture.sink=true") && !line.contains("nvh264enc") && line.matches("! m. ").count() == 1, "{line}");
+        assert!(line.starts_with("fdsrc fd=0 ") && !line.contains("pipewiresrc") && !line.contains("nvh264enc") && line.matches("! m. ").count() == 1, "the programs themselves, not the headset's mix: {line}");
     }
 
     #[test]

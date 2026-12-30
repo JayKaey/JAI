@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>J.A.I.</title><meta http-equiv="refresh" content="__NEXT__">
+<style>html,body{margin:0;height:100%;background:#000;color:#fff;overflow:hidden}
+#who{position:absolute;left:0;right:0;top:44%;text-align:center;font:1.4vw sans-serif;letter-spacing:.3em}#who b{display:inline-block;margin-top:1.6vw;padding:.5vw 1.4vw .5vw 1.7vw;background:#FFD400;color:#000;font-weight:700}</style></head>
+<body><div id="who">J.A.I. IS UPSTAIRS</div>
+<script>
+// He isn't on the TV now. Once he was, its browser holds a pass, and OK calls him. (For the browsers of TVs since 2016.)
+(function () {
+  "use strict";
+  var pass = "", who = document.getElementById("who"), asked = false;
+  try { pass = localStorage.getItem("pass") || ""; } catch (e) {}
+  if (!pass || document.querySelector("meta[http-equiv]").content.length > 2) return;
+  who.innerHTML = "J.A.I.<br><b>OK</b>";
+  function call(e) {
+    if (asked || e.type === "keydown" && e.keyCode !== 13) return;
+    asked = true; who.innerHTML = "J.A.I.";
+    var r = new XMLHttpRequest(); r.open("POST", "/tv/come"); r.setRequestHeader("Content-Type", "application/json");
+    r.onload = function () {
+      if (r.status === 200) location.replace("/tv?k=" + JSON.parse(r.responseText).k);
+      else { try { localStorage.removeItem("pass"); } catch (e) {} location.reload(); }
+    };
+    r.onerror = function () { asked = false; };
+    r.send(JSON.stringify({ pass: pass }));
+  }
+  ["click", "keydown", "touchend"].forEach(function (what) { document.addEventListener(what, call); });
+})();
+</script></body></html>

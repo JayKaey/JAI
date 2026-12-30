@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>J.A.I.</title>
+<style>html,body{margin:0;height:100%;background:#000;color:#fff;overflow:hidden}#who{position:absolute;left:0;right:0;top:44%;text-align:center;font:1.4vw sans-serif;letter-spacing:.3em}</style></head>
+<body><div id="who">J.A.I. ASKS FOR A MICROPHONE</div>
+<script>
+// Asks the TV's browser for a microphone (it has none for a page that came unencrypted), tells the PC, and goes back.
+(function () {
+  "use strict";
+  var key = (/[?&]k=([0-9a-f]+)/.exec(location.search) || [])[1] || "", media = navigator.mediaDevices, over = false;
+  function found(what) {
+    if (over) return;
+    over = true;
+    var r = new XMLHttpRequest(); r.open("POST", "/tv/ear"); r.setRequestHeader("Content-Type", "application/json");
+    r.onloadend = function () { location.replace("http://" + location.host + "/tv?k=" + key); };
+    r.send(JSON.stringify(what));
+  }
+  if (!media || !media.getUserMedia) return found({ there: false, why: "no way to ask" });
+  media.getUserMedia({ audio: true }).then(function (heard) {
+    var names = heard.getAudioTracks().map(function (t) { return t.label; });
+    heard.getTracks().forEach(function (t) { t.stop(); });
+    found({ there: names.length > 0, names: names });
+  }, function (e) { found({ there: false, why: e.name }); });
+  setTimeout(function () { found({ there: false, why: "no answer" }); }, 60000);
+})();
+</script></body></html>

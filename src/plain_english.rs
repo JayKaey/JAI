@@ -629,8 +629,13 @@ fn in_other_words(s: &str) -> Option<String> {
         return Some("tell me when its midnight".into());
     }
     // ("Remind me in March to renew my passport", "next month", "next year": on the first of it, and he says the day.)
+    // ("Next year in March": in March of that year.)
+    static NEXT_YEAR: LazyLock<Regex> = LazyLock::new(|| re(r"^(remind me|erinnere? mich) (?:next year|nächstes jahr) ((?:in|im) (?:january|february|march|april|may|june|july|august|september|october|november|december|januar|februar|märz|mai|juni|juli|oktober|dezember)) (.+)$"));
+    if let Some(c) = NEXT_YEAR.captures(s) {
+        return in_other_words(&format!("{} {} {} {}", &c[1], &c[2], today.year() + 1, &c[3]));
+    }
     static FIRST: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^(remind me|erinnere? mich) (?:(?:in|im) (january|february|march|april|may|june|july|august|september|october|november|december|januar|februar|märz|mai|juni|juli|oktober|dezember)(?: (?:(?:on|am) )?(?:the |den |dem )?(\d{1,2})(?:st|nd|rd|th|ten|sten)?)?|(?:next|nächste[ns]?) (?:(?:month|monat)(?: (?:on|am) (?:the |den |dem )?(\d{1,2})(?:st|nd|rd|th|ten|sten)?)?|(year|jahr))) (.+)$")
+        re(r"^(remind me|erinnere? mich) (?:(?:in|im) (january|february|march|april|may|june|july|august|september|october|november|december|januar|februar|märz|mai|juni|juli|oktober|dezember)(?: (?:(?:on|am) )?(?:the |den |dem )?(\d{1,2})(?:st|nd|rd|th|ten|sten)?)?(?P<of> 20[2-9]\d)?|(?:next|nächste[ns]?) (?:(?:month|monat)(?: (?:on|am) (?:the |den |dem )?(\d{1,2})(?:st|nd|rd|th|ten|sten)?)?|(year|jahr))) (.+)$")
     });
     // ("Next month on the 15th", "next year in June": a day of its own, for the rules that know it.)
     static DATED: LazyLock<Regex> = LazyLock::new(|| {
@@ -640,14 +645,14 @@ fn in_other_words(s: &str) -> Option<String> {
             r"|monday|tuesday|wednesday|thursday|friday|saturday|sunday|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)\b)"
         ))
     });
-    if let Some(c) = FIRST.captures(s).filter(|c| !DATED.is_match(&c[6])) {
-        let day = c.get(3).or(c.get(4)).map_or("1", |day| day.as_str());
+    if let Some(c) = FIRST.captures(s).filter(|c| !DATED.is_match(&c[7])) {
+        let (day, year) = (c.get(3).or(c.get(5)).map_or("1", |day| day.as_str()), c.name("of").map_or("", |year| year.as_str()));
         let month = match (c.get(2), &c[1] == "remind me") {
             (Some(month), _) => month.as_str().to_string(),
-            _ if c.get(5).is_some() => "january".into(),
+            _ if c.get(6).is_some() => "january".into(),
             _ => today.checked_add_months(chrono::Months::new(1))?.format("%B").to_string().to_lowercase(),
         };
-        return Some(if &c[1] == "remind me" { format!("remind me on {day} {month} {}", &c[6]) } else { format!("erinnere mich am {day} {month} {}", &c[6]) });
+        return Some(if &c[1] == "remind me" { format!("remind me on {day} {month}{year} {}", &c[7]) } else { format!("erinnere mich am {day} {month}{year} {}", &c[7]) });
     }
     // ("To buy it": he doesn't say which.)
     static BUY: LazyLock<Regex> = LazyLock::new(|| re(r"^do (?:i|we) still need to buy (?:any |some |the |more )?(\S+(?: \S+)??)(?: today| tomorrow| tonight| this week)?$"));
@@ -896,6 +901,18 @@ fn in_other_words(s: &str) -> Option<String> {
             (r"^((?:in|at|tomorrow at) (?:[\w:]+ ){1,4}?)(?:say|tell (?:me|us|everyone|everybody|them)|announce|let (?:me|us|everyone) know) that (.+)$".into(), "remind me ${1}that $2"),
             (r"^((?:in|at|tomorrow at) (?:[\w:]+ ){1,4}?)say (.+ (?:is|are|has|have|was|we|you|its|time)(?: .+)?|(?:happy|merry|good|goodnight|goodbye|hello|hi|welcome|cheers|congratulations)(?: .+)?)$".into(), "remind me ${1}that $2"),
             (r"^(?:show(?: me)?|bring up|pull up|open|give me) the (?:report on the weather|weather report)$".into(), "show me the weather"),
+            (r"^how (?:long|much time)(?: is it| is left| left)? (?:until|till|to|before) (?:midnight on new years eve|new years eve at midnight)$".into(), "how long until new year"),
+            (r"^(heute|morgen|übermorgen|am \p{L}+) (um .+?) wecken$".into(), "weck mich $1 $2"),
+            (r"^(?:(um .+?) wecken|wecken (um .+))$".into(), "weck mich $1$2"),
+            (r"^hausaufgaben? (?:für|bis|auf|zu) (morgen|übermorgen|(?:nächsten |zum )?(?:montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)) in (\p{L}+) (.+)$".into(), "hausaufgabe $2 $3 bis $1"),
+            (r"^(?:ist|hat) mein (?:pc|rechner|computer) (?:online|(?:gerade )?internet|im internet|mit dem internet verbunden)$|^habe? ich (?:gerade )?internet$|^(?:is|does) my (?:pc|computer) (?:online|connected(?: to the internet)?|have internet)$".into(), "am i online"),
+            (r"^(?:send|give) me (?:the|that|my) (?:last )?clip$|^send (?:the|that|my) (?:last )?clip to me$|^schicke? mir (?:den|meinen) (?:letzten )?clip$".into(), "send my last clip to my phone"),
+            (r"^(?:record|film|save|make (?:a |me a )?(?:video|film|recording) (?:of|from)) (?:the |these |my )?party lyrics(?: as a (?:video|film))?$".into(), "export the party lyrics"),
+            (r"^(?:show|open|bring up|check)(?: me)? (?:the|my) timers?$|^zeige?(?: mir)? (?:den|meinen) timer$".into(), "how much time is left on the timer"),
+            (r"^(?:remember|note|add|write down|save|keep) (?:my|a|this|the) new years resolution(?: that| is)?(?: i (?:will|want to|should))?(?: to)? (.+)$".into(), "my new years resolution is to $1"),
+            (r"^wake me (?:up )?(tomorrow|on \p{L}+) (\S+ minutes|an hour|half an hour) (later|earlier)$".into(), "wake me $2 $3 $1"),
+            (r"^(?:show|list|open)(?: me)? (?:my |the )?(?:flash ?cards|(?:flash ?card |vocabulary )?decks)$|^(?:which|what) (?:flash ?cards|(?:flash ?card |vocabulary )?decks) do i have$|^zeige?(?: mir)? meine karteikarten$".into(), "how many flashcards are due"),
+            (r"^(?:is|are) (?:anyone|anybody|someone|somebody|any friends) in (?:my|the|our) (?:discord )?call$|^ist (?:jemand|wer) im (?:call|anruf)$".into(), "who is in my call"),
             (r"^(?:where (?:are|is)|wheres|wo sind) (?:my|meine) (downloads|documents|pictures|photos|screenshots|videos)(?: folder)?$".into(), "open my $1 folder"),
             (r"^(?:open|pull|bring|put|throw)(?: up)? (?:me )?(?:the |a )?(?:weather|forecast)(?: report| forecast)? (?:in|for) (.+)$".into(), "show me the weather in $1"),
             (r"^(?:open|pull|bring|put|throw)(?: up)? (?:me )?(?:the |a )?(?:weather|forecast)(?: report| forecast)?$".into(), "show me the weather"),
@@ -1000,7 +1017,23 @@ fn in_other_words(s: &str) -> Option<String> {
         let rows: Vec<_> = rows.collect();
         (crate::pattern::all_of(&rows.iter().map(|(said, ..)| said.clone()).collect::<Vec<_>>()), rows)
     });
+    // ("Say happy new year on the TV at midnight", "wish everyone in the call a happy new year at midnight": said there, at
+    // the turn of the year whatever midnight he names, and no reminder for him.)
+    static THERE: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"\b(?:on (?:(?:the|my|our) )?(?:tv|telly|television)|(?:in|into) (?:(?:the|my|our) )?(?:(?:discord |voice )?call|discord)|downstairs|(?:im|am|auf dem) (?:discord|call|anruf|fernseher)|unten)\b")
+    });
+    static MIDNIGHT: LazyLock<Regex> = LazyLock::new(|| {
+        const DAY: &str = r"(?:tonight|tomorrow(?: night)?|on new years eve|heute|morgen|an silvester)";
+        re(&format!(r"(?:^| )(?:{DAY} )?(?:at midnight|um mitternacht)(?: {DAY})?(?: |$)"))
+    });
+    let there = THERE.is_match(s);
+    if there && ["happy new year", "neues jahr"].iter().any(|wish| s.contains(wish)) && MIDNIGHT.is_match(s) && ![" and ", " und ", " then ", "januar"].iter().any(|other| s.contains(other)) {
+        return Some(format!("on 1 january at midnight {}", MIDNIGHT.replace(s, " ").trim()));
+    }
     let (said, pattern, meant) = &SAID.1[SAID.0.matches(s).iter().next()?];
+    if there && meant.starts_with("remind me") {
+        return None;
+    }
     let said = pattern.get_or_init(|| re(said));
     // ("${1:today}": what he left out.)
     let named = said.captures(s)?.get(1).map(|m| m.as_str());
@@ -1257,7 +1290,7 @@ mod tests {
             ("How many songs did I listen to this year?", "how long did i listen to music this year"),
             ("Was war dieses Jahr mein meistgehörtes Lied?", "was ist mein meistgehörtes lied dieses jahr"), ("Was war mein meistgehörtes Lied?", "was ist mein meistgehörtes lied"),
             ("Welches Lied habe ich dieses Jahr am meisten gehört?", "welches lied habe ich am meisten gehört dieses jahr"), ("Welches Spiel habe ich dieses Jahr am meisten gespielt?", "what did i play most this year"),
-            ("Remind me in March to renew my passport", "remind me on 1 march to renew my passport"), ("Remind me next year to buy lemonade", "remind me on 1 january to buy lemonade"), ("Erinnere mich im Januar an die Steuer", "erinnere mich am 1 januar an die steuer"),
+            ("Remind me in March to renew my passport", "remind me on 1 march to renew my passport"), ("Remind me in March 2028 to renew my passport", "remind me on 1 march 2028 to renew my passport"), ("Remind me next year to buy lemonade", "remind me on 1 january to buy lemonade"), ("Erinnere mich im Januar an die Steuer", "erinnere mich am 1 januar an die steuer"),
             ("Can you like make it a bit less loud?", "turn the volume down a bit"), ("Yo, what time is it over in Tokyo right now?", "what time is it in tokyo"), ("Put me something chill on", "play something chill"),
             ("The fan is going crazy", "why is my pc so loud"), ("When did I last restart?", "how long has the pc been on"), ("Move over there", "you're in the way"), ("Play the song I always listen to", "play my most played song"), ("What changed in the last update?", "what's new with you"), ("Did you see my phone?", "have you seen my phone"),
             ("Show me the last picture you took", "show me my pictures"), ("What did I just copy?", "what's in my clipboard"), ("Who texted me last?", "read my last message"), ("Do I still need tomatoes?", "is tomatoes on my shopping list"), ("Do I still need to buy milk today?", "is milk on my shopping list"),

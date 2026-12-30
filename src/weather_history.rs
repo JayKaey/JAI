@@ -121,6 +121,15 @@ pub fn parse_when(s: &str, today: NaiveDate) -> Option<When> {
     // (A full stop belongs to a figure, "3. Mai", not to the last word.)
     let s = s.split_whitespace().map(|w| if w.contains(char::is_alphabetic) { w.trim_end_matches('.') } else { w }).collect::<Vec<_>>().join(" ");
     let past = PAST_TENSE.is_match(&s);
+    // ("Last summer", "last weekend", "Christmas 2024", "in the last ten days".)
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| {
+        const ONE: &str = "(?:spring|summer|autumn|fall|winter|christmas|frühling|sommer|herbst|weihnachten)";
+        re(&format!(r"\b((?:last|letzte[nrms]?|vergangene[nrms]?) (?:{ONE}|weekend|wochenende)|{ONE} (?:of )?20\d\d|(?:the |den )?(?:last|past|letzten) \S+ (?:days|weeks|months|tagen?|wochen|monaten?))\b"))
+    });
+    if let Some((from, to, told)) = NAMED.captures(&s).and_then(|c| crate::music_memory::by_name(&c[1], today)).filter(|(from, ..)| *from < today) {
+        let label = ["in ", "at "].iter().find_map(|lead| told.strip_prefix(lead)).unwrap_or(&told).to_string();
+        return Some(When::Range { from, to: to.min(today), label });
+    }
     // A day without a year: the last one when he asks about the past, else the coming one.
     let year_for = |month: u32, day: u32| -> Option<NaiveDate> {
         let this = NaiveDate::from_ymd_opt(today.year(), month, day)?;
@@ -709,6 +718,8 @@ mod tests {
         assert_eq!(parse_when("how cold was it last january here", t), Some(When::Range { from: day(2026, 1, 1), to: day(2026, 1, 31), label: "January 2026".into() }));
         assert_eq!(parse_when("wie kalt war es im letzten dezember", t), Some(When::Range { from: day(2025, 12, 1), to: day(2025, 12, 31), label: "December 2025".into() }));
         assert_eq!(parse_when("how much did it rain in march 2021", t), Some(When::Range { from: day(2021, 3, 1), to: day(2021, 3, 31), label: "March 2021".into() }));
+        assert_eq!(parse_when("how was the weather last summer", t), Some(When::Range { from: day(2026, 6, 1), to: day(2026, 8, 31), label: "the summer of 2026".into() }));
+        assert_eq!(parse_when("did it rain last weekend", t), Some(When::Range { from: day(2026, 11, 7), to: day(2026, 11, 8), label: "last weekend".into() }));
         assert_eq!(parse_when("how warm was it last week", t), Some(When::Range { from: day(2026, 11, 2), to: day(2026, 11, 8), label: "last week".into() }));
         // This month so far: cut at yesterday.
         assert_eq!(parse_when("how cold was it in november", t), Some(When::Range { from: day(2026, 11, 1), to: day(2026, 11, 8), label: "November 2026".into() }));

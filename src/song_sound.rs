@@ -69,7 +69,7 @@ fn magnitudes(window: &[f32]) -> Vec<f32> {
     let n = window.len();
     let mut re: Vec<f32> = window.iter().enumerate().map(|(i, s)| s * (0.5 - 0.5 * (TAU * i as f32 / n as f32).cos())).collect();
     let mut im = vec![0.0f32; n];
-    crate::fish_zero_shot_tts::fft(&mut re, &mut im, false);
+    crate::fft::fft(&mut re, &mut im, false);
     (0..n / 2).map(|k| re[k].hypot(im[k])).collect()
 }
 

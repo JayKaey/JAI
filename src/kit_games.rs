@@ -1443,6 +1443,8 @@ not a row
         assert_eq!(command("start the timer"), None, "only his games are started");
         assert_eq!(action("what games do I have?").as_deref(), Some("list"));
         assert_eq!(command("how long have I played this week"), Some(json!({"action": "playtime", "span": "week"})));
+        assert_eq!(command("how long did i play in the last ten days"), Some(json!({"action": "playtime", "span": "in the last ten days"})));
+        assert_eq!(command("how long did i play minecraft last summer"), Some(json!({"action": "playtime", "span": "last summer", "game": "Minecraft"})));
         assert_eq!(command("how long have i been playing"), Some(json!({"action": "playtime", "span": "today"})));
         assert_eq!(command("remind me after the game to do my homework"), Some(json!({"action": "after", "text": "do my homework"})));
         for (said, minutes, today, daily) in [

@@ -121,7 +121,7 @@ fn crate_references(text: &str) -> BTreeMap<String, u32> {
     out
 }
 
-fn write_core_graph() {
+pub fn write_core_graph() {
     let mut files: BTreeMap<String, (u32, String)> = BTreeMap::new();
     if let Ok(entries) = std::fs::read_dir("src") {
         for entry in entries.flatten() {

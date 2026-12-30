@@ -946,7 +946,7 @@ pub fn set_window_size(width: f32, height: f32) -> Result<(), String> {
 #[cfg(windows)]
 fn apply_window_command(hwnd: isize, command: WindowCommand) {
     use crate::interface::Corner;
-    use crate::win32::{place, show_window, snap, Placement, Snap, WindowCmd};
+    use crate::win32::{place, show_window, snap, Placement, WindowCmd};
     if command != WindowCommand::Minimize {
         crate::win32::show_hud(hwnd);
     }
@@ -964,8 +964,8 @@ fn apply_window_command(hwnd: isize, command: WindowCommand) {
         WindowCommand::Center => place(hwnd, Placement::Center),
         WindowCommand::Bigger => place(hwnd, Placement::Scale(1.2)),
         WindowCommand::Smaller => place(hwnd, Placement::Scale(1.0 / 1.2)),
-        WindowCommand::Place(Corner::Left) => snap(hwnd, Snap::Left),
-        WindowCommand::Place(Corner::Right) => snap(hwnd, Snap::Right),
+        WindowCommand::Place(Corner::Left) => snap(hwnd, [0, 0, 1, 2]),
+        WindowCommand::Place(Corner::Right) => snap(hwnd, [1, 0, 1, 2]),
         WindowCommand::Place(Corner::TopLeft) => place(hwnd, Placement::TopLeft),
         WindowCommand::Place(Corner::TopRight) => place(hwnd, Placement::TopRight),
         WindowCommand::Place(Corner::BottomLeft) => place(hwnd, Placement::BottomLeft),

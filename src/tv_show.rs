@@ -198,16 +198,17 @@ fn english(which: &str) -> &str {
     }
 }
 
-/// "Say on the TV that dinner is ready": what he says there. ("I'm coming" would be J.A.I.'s own coming.)
-pub fn message(said: &str) -> String {
+/// "Say on the TV that dinner is ready": what he says there. ("I'm coming" would be J.A.I.'s own coming: whose words they
+/// are comes first, `german` or `english`.)
+pub fn message(said: &str, german: &str, english: &str) -> String {
     static OWN: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:i|im|i'm|ill|i'll|ive|i've|id|me|my|we|we're|our|(?P<ich>ich|mir|mich|meine?[nrs]?|wir))\b"));
     let said = said.trim().trim_end_matches(['.', ',']).trim();
     let line: String = said.chars().take(1).flat_map(char::to_uppercase).chain(said.chars().skip(1)).collect();
     let line = if line.ends_with(['?', '!']) { line } else { format!("{line}.") };
     match OWN.captures(said) {
         None => line,
-        Some(c) if c.name("ich").is_some() => format!("Eine Nachricht von oben: {line}"),
-        Some(_) => format!("A message from upstairs: {line}"),
+        Some(c) if c.name("ich").is_some() => format!("{german}: {line}"),
+        Some(_) => format!("{english}: {line}"),
     }
 }
 
@@ -294,22 +295,27 @@ async fn show(ctx: &ToolContext, args: &Value) -> Result<String, String> {
                         return Err(did.output);
                     }
                 }
+                // (With the party lyrics on it, they stay: the song sounds from there already.)
+                if lock().what["his"] == true && crate::tv::is_open() {
+                    return Ok(say("The music sounds from the TV.", "It comes from the TV, Sir."));
+                }
                 (json!({ "kind": "music" }), Some(Film::Live(recorder::Target::Sound)), Vec::new(), "Your music is on the TV, Sir.".to_string())
             } else {
                 let of_this_pc = matches!(of, "" | "screen" | "window") || of.ends_with(" monitor");
                 let his = if of_this_pc { None } else { crate::own_windows::find(of).and_then(|w| recorder::of_his(&w.title)) };
+                let own = his.is_some();
                 let found = his.map(|target| (target, of.to_string())).map_or_else(|| recorder::target(of), Ok);
-                let live = |target| (json!({ "kind": "film", "live": true }), Some(Film::Live(target)), Vec::new());
+                let live = |target, his: bool| (json!({ "kind": "film", "live": true, "his": his }), Some(Film::Live(target)), Vec::new());
                 match found {
                     Ok((target, name)) => {
-                        let (value, film, pictures) = live(target);
+                        let (value, film, pictures) = live(target, own);
                         (value, film, pictures, format!("{} is on the TV, Sir.", capital(&name)))
                     }
                     Err(e) if of_this_pc => return Err(e),
                     Err(_) => match opened(ctx, of).await {
                         Some(Ok((Some(target), said))) => {
                             answer = Some(said);
-                            let (value, film, pictures) = live(target);
+                            let (value, film, pictures) = live(target, true);
                             (value, film, pictures, String::new())
                         }
                         // (Nothing to see: it is said.)
@@ -694,6 +700,7 @@ mod tests {
 
     #[test]
     fn a_message_is_said_as_one() {
+        let message = |said: &str| message(said, crate::tv::VON_OBEN, crate::tv::FROM_UPSTAIRS);
         assert_eq!(message("dinner is ready"), "Dinner is ready.");
         assert_eq!(message("I'm coming down"), "A message from upstairs: I'm coming down.");
         assert_eq!(message("ich komme gleich"), "Eine Nachricht von oben: Ich komme gleich.");

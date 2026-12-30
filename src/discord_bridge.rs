@@ -24,12 +24,13 @@
 
 use crate::app::Jai;
 use crate::crash_guard::lock;
+use crate::pattern::{re, Regex};
 use crate::stt::SttEngine;
 use crate::tools::ToolContext;
 use crate::tts::TtsController;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
@@ -146,7 +147,7 @@ pub fn is_tool(name: &str) -> bool {
 pub fn definitions() -> Vec<Value> {
     vec![json!({"type": "function", "function": {
         "name": TOOL,
-        "description": "Sir's Discord voice call. action listen: hear the others in the call (transcribed, kept 30 min in memory) and answer a friend who says his name. converse: the call hears everything he says. say: speak Sir's `message` into the call (\"tell the guys in Discord …\"; turns converse on). quiet: keep listening and say nothing in the call. off: stop. recap: what the others said recently. status. test: speak a test line into the call (and on Sir's speaker). Only when Sir asks for it.",
+        "description": "Sir's Discord voice call. action listen: hear the others in the call (transcribed, kept 30 min in memory) and answer a friend who says his name. converse: the call hears everything he says. say: speak Sir's `message` into the call (\"tell the guys in Discord …\", \"wish everyone in the call a happy new year\"; they hear these words only). quiet: keep listening and say nothing in the call. off: stop. recap: what the others said recently. status. test: speak a test line into the call (and on Sir's speaker). Only when Sir asks for it.",
         "parameters": {"type": "object", "properties": {
             "action": {"type": "string", "enum": ["listen", "converse", "say", "quiet", "off", "recap", "status", "test"]},
             "message": {"type": "string", "description": "say: the words to speak into the call, in Sir's language"}
@@ -156,6 +157,78 @@ pub fn definitions() -> Vec<Value> {
 
 fn spoken(display: impl AsRef<str>, line: impl AsRef<str>) -> String {
     format!("{}\nSpoken: {}", display.as_ref(), line.as_ref())
+}
+
+/// "Say hello in the call", "tell my friends in the call that I'm coming", "wünsch allen im Call ein frohes neues Jahr":
+/// the words for them. ("In Discord" alone means that only while Sir is in a call.)
+pub fn say_command(original: &str) -> Option<Value> {
+    for_them(original, crate::call_mode::in_call())
+}
+
+fn for_them(original: &str, in_call: bool) -> Option<Value> {
+    const WHO: &str = r"(?:them|everyone|everybody|all of them|the others|(?:(?:my|the) )?(?:friends|guys|mates|buddies|team|squad)|ihnen|allen|den anderen|(?:(?:meinen|den) )?(?:freunden|jungs|leuten))";
+    const CALL: &str = r"(?:(?:in|into|over|on) (?:(?:the|my|our|this) )?(?:(?:discord |voice |group )?call|voice chat|discord)|im (?:(?:discord )?(?:call|anruf|gespräch)|sprachchat|discord))";
+    static SAY: LazyLock<Regex> = LazyLock::new(|| {
+        let forms = [
+            format!(r"(?:say|announce)(?: that)? (?P<a>.+?)(?: to {WHO})? {CALL}"),
+            format!(r"(?:say|announce)(?: to {WHO})? {CALL}(?: that)? (?P<b>.+)"),
+            format!(r"(?:tell (?:{WHO} {CALL}|(?:the|my) call)|let {WHO} {CALL} know)(?: that)? (?P<c>.+)"),
+            format!(r"wish {WHO} (?:{CALL} (?P<w>.+)|(?P<v>.+) {CALL})"),
+            format!(r"ask (?:{WHO} {CALL}|{CALL}|(?:the|my) call) (?P<ask>.+)"),
+            format!(r"sage?(?: {WHO})? {CALL}(?: bescheid)?(?P<dass> dass)? (?P<d>.+)"),
+            format!(r"wünsche? {WHO} (?:{CALL} (?P<x>.+)|(?P<y>.+) {CALL})"),
+        ];
+        re(&format!("^(?:please |bitte )?(?:{})$", forms.join("|")))
+    });
+    static GREETS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?P<en>hello|hi|hey|good (?:morning|afternoon|evening|night)|goodbye|bye)|hallo|guten (?:morgen|abend|tag)|gute nacht|tschüss)$"));
+    let s = crate::intents::normalize_phrase(original);
+    let c = SAY.captures(s.trim())?;
+    if !in_call && !["call", "chat", "anruf", "gespräch"].iter().any(|call| s.contains(call)) {
+        return None;
+    }
+    let part = |names: &[&str]| names.iter().find_map(|name| c.name(name)).map(|m| crate::ways::as_said(original, m.as_str()));
+    let words = if let Some(wish) = part(&["w", "v"]) {
+        format!("I wish you {wish}")
+    } else if let Some(wish) = part(&["x", "y"]) {
+        format!("Ich wünsche euch {wish}")
+    } else if let Some(question) = part(&["ask"]) {
+        asked_of_them(&question)?
+    } else {
+        let words = part(&["a", "b", "c", "d"])?;
+        match GREETS.captures(&words) {
+            Some(c) if c.name("en").is_some() => format!("{words}, everyone"),
+            Some(_) => format!("{words} zusammen"),
+            None if c.name("dass").is_some() => crate::whatsapp_client::main_clause(&words),
+            // ("… to wait for me": at the end of an order "for me" is a courtesy, and cut off.)
+            None => words.strip_prefix("to ").map_or(words.clone(), |deed| {
+                let me = original.trim_end_matches(['.', '!', '?', ' ']).to_lowercase().ends_with(" for me") && !deed.ends_with(" for me");
+                format!("please {deed}{}", if me { " for me" } else { "" })
+            }),
+        }
+    };
+    Some(json!({ "action": "say", "message": words }))
+}
+
+/// "If they want to play with me", "who wants to play": as it is asked of them.
+fn asked_of_them(words: &str) -> Option<String> {
+    static THEY: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:if|whether)|(?P<what>what(?: \S+)?|when|where|why|how(?: \S+)?|which \S+)) they(?:(?P<re>['’]re)|(?P<ll>['’]ll)| (?P<verb>\S+))(?P<rest>.*)$"));
+    static ANYONE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:if|whether) (?P<who>(?:anyone|anybody|someone|somebody|everyone|everybody)(?: else)?) (?P<verb>\S+)(?P<rest>.*)$"));
+    const HELPS: &[&str] = &["are", "were", "can", "could", "will", "would", "should", "have", "did", "do", "is", "has", "might", "may", "must", "can't", "won't", "don't", "aren't", "haven't", "isn't", "didn't", "can’t", "won’t", "don’t", "aren’t", "haven’t", "isn’t", "didn’t"];
+    let words = words.trim_end_matches(['?', '.']);
+    let yours = |rest: &str| rest.split(' ').map(|w| match w { "their" => "your", "them" => "you", "theirs" => "yours", w => w }).collect::<Vec<_>>().join(" ");
+    // ("Have" helps only beside another verb: "do you have time?")
+    let helps = |verb: &str, rest: &str| HELPS.contains(&verb) && !(matches!(verb, "have" | "has" | "do") && !rest.split(' ').any(|w| w.ends_with("ed") || matches!(w, "been" | "got" | "seen" | "done" | "to" | "played" | "gone" | "eaten")));
+    if let Some(c) = THEY.captures(words) {
+        let (what, rest) = (c.name("what").map_or(String::new(), |w| format!("{} ", w.as_str())), yours(&c["rest"]));
+        let verb = c.name("verb").map_or(if c.name("re").is_some() { "are" } else { "will" }, |v| v.as_str());
+        return Some(if helps(verb, &rest) { format!("{what}{verb} you{rest}?") } else { format!("{what}do you {verb}{rest}?") });
+    }
+    if let Some(c) = ANYONE.captures(words) {
+        let (verb, rest) = (&c["verb"], yours(&c["rest"]));
+        let plain = match verb { "has" => "have", "does" => "do", "goes" => "go", verb => verb.strip_suffix('s').unwrap_or(verb) };
+        return Some(if helps(verb, &rest) { format!("{verb} {}{rest}?", &c["who"]) } else { format!("does {} {plain}{rest}?", &c["who"]) });
+    }
+    ["who ", "whose ", "wer ", "wessen "].iter().any(|open| words.to_lowercase().starts_with(open)).then(|| format!("{words}?"))
 }
 
 /// The words of a `say` request (None when there are none).
@@ -177,12 +250,22 @@ pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, Strin
             Ok(spoken(format!("Discord call: talking through {device}"), "Very good, Sir. I can hear them, and they hear everything I say."))
         }
         "say" => {
+            let handles = HANDLES.get().ok_or(NOT_READY)?;
             let Some(message) = say_line(args) else {
                 return Ok(spoken("Discord call: nothing to say yet", "What shall I tell them, Sir?"));
             };
+            // ("I'm coming" would be J.A.I.'s own coming: whose words they are comes first.)
+            let (name, asks) = (tools.config.read(|c| c.telephone.name.trim().to_string()), message.ends_with('?'));
+            let lead = |says: &str, nobody: &str| if name.is_empty() { nobody.to_string() } else { format!("{name} {says}") };
+            let message = crate::tv_show::message(&message, &lead(if asks { "fragt" } else { "sagt" }, "Eine Nachricht für euch"), &lead(if asks { "asks" } else { "says" }, "A message for you"));
             // The turn's voice goes out through the call's talk channel (and Sir's own mix).
-            let device = set_mode(CallMode::Converse, tools).await?;
-            Ok(spoken(format!("Discord call: saying it through {device} (now in the call)"), message))
+            let device = into_the_call(tools).await?;
+            // (A written order gets a written answer: this is said all the same.)
+            if !tools.modality.aloud() {
+                crate::kit_games::alert(message.clone());
+            }
+            handles.rt.spawn(out_when_silent());
+            Ok(spoken(format!("Discord call: saying it through {device}"), message))
         }
         "off" | "stop" => {
             set_mode(CallMode::Off, tools).await?;
@@ -194,15 +277,7 @@ pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, Strin
             let generation = handles.tts.generation();
             handles.tts.speak(TEST_LINE, generation);
             handles.tts.finish(generation);
-            // Outside a conversation the call hears him for the test only.
-            if mode() != CallMode::Converse {
-                handles.rt.spawn(async move {
-                    tokio::time::sleep(Duration::from_secs(8)).await;
-                    if mode() != CallMode::Converse {
-                        out_of_the_call().await;
-                    }
-                });
-            }
+            handles.rt.spawn(out_when_silent());
             Ok(format!("Discord call: test line playing on {device} and your speaker"))
         }
         "recap" => {
@@ -218,6 +293,24 @@ pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, Strin
 }
 
 const NOT_READY: &str = "The call bridge isn't ready yet, Sir.";
+
+/// Outside a conversation the call hears him for these words only: closed once he has said them.
+async fn out_when_silent() {
+    // (A second word right after the first: the newer one leaves the call.)
+    static SAID: AtomicU64 = AtomicU64::new(0);
+    let mine = SAID.fetch_add(1, Ordering::Relaxed) + 1;
+    let (began, mut last) = (Instant::now(), None::<Instant>);
+    // (Beside a game his voice is loaded first.)
+    while began.elapsed() < Duration::from_secs(90) && last.map_or(began.elapsed() < Duration::from_secs(20), |last| last.elapsed() < Duration::from_millis(1500)) {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        if HANDLES.get().is_some_and(|h| h.tts.is_speaking()) {
+            last = Some(Instant::now());
+        }
+    }
+    if mode() != CallMode::Converse && SAID.load(Ordering::Relaxed) == mine {
+        out_of_the_call().await;
+    }
+}
 
 /// Lets the call hear him, until `out_of_the_call`; where his voice goes in.
 async fn into_the_call(tools: &ToolContext) -> Result<String, String> {
@@ -1045,6 +1138,27 @@ mod tests {
 
     fn tone(rate: usize, secs: f32, freq: f32, amp: f32) -> Vec<f32> {
         (0..(rate as f32 * secs) as usize).map(|i| amp * (2.0 * std::f32::consts::PI * freq * i as f32 / rate as f32).sin()).collect()
+    }
+
+    #[test]
+    fn what_sir_wants_said_in_the_call_is_said_there() {
+        let told = |said: &str| for_them(said, false).map(|args| args["message"].as_str().unwrap_or("").to_string());
+        for (said, words) in [
+            ("Say hello in the call", "hello, everyone"), ("Say good night to my friends in the discord call", "good night, everyone"), ("Say in the call that I'm coming", "I'm coming"),
+            ("Tell my friends in the call that I'll be back in five minutes", "I'll be back in five minutes"), ("Tell the call dinner is ready", "dinner is ready"), ("Tell them in the call to wait for me", "please wait for me"),
+            ("Wish everyone in the call a happy new year", "I wish you a happy new year"), ("Wünsch allen im Call ein frohes neues Jahr", "Ich wünsche euch ein frohes neues Jahr"),
+            ("Sag im Call hallo", "hallo zusammen"), ("Sag im Anruf dass ich gleich komme", "ich komme gleich"), ("Ask in the call who wants to play", "who wants to play?"),
+            ("Ask my friends in the call if they want to play Minecraft with me", "do you want to play Minecraft with me?"), ("Ask them in the call when they're coming", "when are you coming?"),
+            ("Ask everyone in the call if they have time tomorrow", "do you have time tomorrow?"), ("Ask the call if anyone wants to join", "does anyone want to join?"),
+        ] {
+            assert_eq!(told(said).as_deref(), Some(words), "{said}");
+        }
+        // ("In Discord" is a message to somebody, unless he is in a call there.)
+        assert_eq!(for_them("Say hello in Discord", false), None);
+        assert_eq!(for_them("Say hello in Discord", true), Some(json!({ "action": "say", "message": "hello, everyone" })));
+        for other in ["Say hello", "Tell Max I'm coming", "Say it again", "Listen to the call", "Tell me who is in the call"] {
+            assert_eq!(for_them(other, true), None, "{other}");
+        }
     }
 
     #[test]

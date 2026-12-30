@@ -198,7 +198,7 @@ pub fn spectrum(window: &[f32], rate: f32) -> [f32; BANDS] {
         let w = 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / (n.max(2) - 1) as f32).cos();
         re[i] = s * w;
     }
-    crate::fish_zero_shot_tts::fft(&mut re, &mut im, false);
+    crate::fft::fft(&mut re, &mut im, false);
     let edges = band_edges();
     let bin = rate / FFT as f32;
     std::array::from_fn(|b| {

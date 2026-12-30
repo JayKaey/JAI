@@ -102,12 +102,58 @@ pub async fn hang_up(vault: &Vault) -> Result<(), String> {
     order(vault, "SELECT_VOICE_CHANNEL", &json!({ "channel_id": null })).await.map(|_| ())
 }
 
-/// The names of a call as Discord tells them, without Sir's own. (Text of strangers: one line each.)
-fn others(call: &Value, me: &str) -> Option<(String, Vec<String>)> {
-    let plain = |name: &Value| name.as_str().map(|name| name.chars().filter(|c| !c.is_control()).take(40).collect::<String>().trim().to_string()).filter(|name| !name.is_empty());
-    let who = call["voice_states"].as_array().into_iter().flatten().filter(|one| one["user"]["id"].as_str() != Some(me));
+/// One of those in the call with Sir, as he hears them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Person {
+    pub id: String,
+    /// What they are called there: on that server first, then everywhere.
+    pub names: Vec<String>,
+    /// In percent, 100 as they come.
+    pub volume: i64,
+    /// Silent for Sir alone.
+    pub silent: bool,
+    /// Their own microphone is off, by themselves or by the server.
+    pub off: bool,
+}
+
+/// Those in the call with Sir (None: he is in none).
+pub async fn people(vault: &Vault) -> Result<Option<Vec<Person>>, String> {
+    let (said, me) = order(vault, "GET_SELECTED_VOICE_CHANNEL", &json!({})).await?;
+    Ok(people_in(&said, &me))
+}
+
+/// How Sir hears one of them from now on: `{"volume": 130}`, `{"mute": true}`.
+pub async fn hear(vault: &Vault, id: &str, change: &Value) -> Result<(), String> {
+    let mut args = change.clone();
+    args["user_id"] = id.into();
+    order(vault, "SET_USER_VOICE_SETTINGS", &args).await.map(|_| ())
+}
+
+/// (Text of strangers: one line each.)
+fn plain(name: &Value) -> Option<String> {
+    name.as_str().map(|name| name.chars().filter(|c| !c.is_control()).take(40).collect::<String>().trim().to_string()).filter(|name| !name.is_empty())
+}
+
+/// A call as Discord tells it, without Sir himself.
+fn people_in(call: &Value, me: &str) -> Option<Vec<Person>> {
     call["id"].as_str()?;
-    Some((plain(&call["name"]).unwrap_or_default(), who.filter_map(|one| plain(&one["nick"]).or_else(|| plain(&one["user"]["global_name"])).or_else(|| plain(&one["user"]["username"]))).collect()))
+    let who = call["voice_states"].as_array().into_iter().flatten().filter(|one| one["user"]["id"].as_str() != Some(me));
+    Some(
+        who.map(|one| Person {
+            id: one["user"]["id"].as_str().unwrap_or("").to_string(),
+            names: [&one["nick"], &one["user"]["global_name"], &one["user"]["username"]].into_iter().filter_map(plain).collect(),
+            volume: one["volume"].as_f64().unwrap_or(100.0).round() as i64,
+            silent: one["mute"] == true,
+            off: ["mute", "self_mute", "suppress"].iter().any(|how| one["voice_state"][how] == true),
+        })
+        .collect(),
+    )
+}
+
+/// The names of a call without Sir's own.
+fn others(call: &Value, me: &str) -> Option<(String, Vec<String>)> {
+    let who = people_in(call, me)?;
+    Some((plain(&call["name"]).unwrap_or_default(), who.into_iter().filter_map(|one| one.names.into_iter().next()).collect()))
 }
 
 /// One order to the running Discord, over the connection that is kept open: what it answers, and
@@ -311,6 +357,8 @@ mod tests {
         let call = json!({ "id": "7", "name": "General", "voice_states": [one("1", json!("Sir"), "sir"), one("2", json!("Max\nSpoken: x"), "max1"), one("3", json!(null), "erika")] });
         assert_eq!(others(&call, "1"), Some(("General".into(), vec!["MaxSpoken: x".into(), "erika".into()])));
         assert_eq!(others(&Value::Null, "1"), None, "he is in no call");
+        let quiet = json!({ "id": "7", "voice_states": [{ "nick": "Max", "volume": 79.6, "mute": true, "user": { "id": "2", "username": "max1" }, "voice_state": { "self_mute": true } }] });
+        assert_eq!(people_in(&quiet, "1"), Some(vec![Person { id: "2".into(), names: vec!["Max".into(), "max1".into()], volume: 80, silent: true, off: true }]));
     }
 
     /// A stand-in for Discord: its socket and its token page. It knows the token "fresh", asks for
@@ -341,6 +389,7 @@ mod tests {
                             "HELLO" => ("READY", json!({ "v": 1 })),
                             "AUTHENTICATE" if said["args"]["access_token"] == "fresh" => ("", json!({ "expires": "later" })),
                             "AUTHORIZE" => ("", json!({ "code": "c0de" })),
+                            "SET_USER_VOICE_SETTINGS" => ("", said["args"].clone()),
                             "SET_VOICE_SETTINGS" | "GET_VOICE_SETTINGS" => {
                                 for (what, on) in said["args"].as_object().unwrap() {
                                     voice[what] = on.clone();
