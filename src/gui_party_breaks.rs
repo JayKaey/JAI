@@ -49,10 +49,16 @@ fn caption(cx: &mut Cx, s: &Scene) {
 }
 
 /// What stands while nothing is sung: the title, and the way to the next words.
+/// How long nobody sings before the title comes (s).
+pub(super) const PAUSE: f32 = 1.6;
+
 pub(super) fn card(cx: &mut Cx, s: &Scene) {
     let done = cx.score.phrases.iter().take_while(|p| p.until <= cx.t).count();
     let (from, next) = (done.checked_sub(1).map_or(0.0, |p| cx.score.phrases[p].until), cx.score.next(cx.t).unwrap_or(f32::MAX));
-    if next - from < 1.6 {
+    if next - from < PAUSE {
+        if let Some(Backdrop::Concert(set)) = cx.score.backdrop {
+            concert::hop(cx, set);
+        }
         return;
     }
     let shows = smooth((cx.t - from) / 0.45) * smooth((next - cx.t) / 0.3);

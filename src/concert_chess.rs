@@ -5,7 +5,7 @@ use crate::chess_engine::{square_of, Kind};
 use std::sync::LazyLock;
 
 /// The squares it names, and when by the usual timing of its words (s): `STORY` goes by that.
-const NAMED: [(&str, f32); 15] = [
+pub(super) const NAMED: [(&str, f32); 15] = [
     ("b5", 21.8), ("h5", 30.6), ("f7", 35.4), ("g4", 40.3), ("g3", 42.4), ("f5", 43.4), ("b1", 47.9), ("b1", 49.0),
     ("e2", 70.6), ("d3", 74.6), ("g3", 88.3), ("e2", 92.2), ("d3", 96.1), ("b1", 101.1), ("b1", 102.1),
 ];
@@ -309,7 +309,7 @@ fn knock(d: f32) -> f32 {
 }
 
 /// Eased from one value to the next.
-fn turned<const N: usize>(turns: &Turns<N>, t: f32, takes: f32) -> [f32; N] {
+pub(super) fn turned<const N: usize>(turns: &[(f32, [f32; N])], t: f32, takes: f32) -> [f32; N] {
     let mut now = turns[0].1;
     for (at, to) in turns.iter().take_while(|k| k.0 <= t) {
         let x = swing((t - at) / takes);
@@ -319,9 +319,9 @@ fn turned<const N: usize>(turns: &Turns<N>, t: f32, takes: f32) -> [f32; N] {
 }
 
 /// Where the story is at `t` of the song: between the squares it named and those it will.
-pub(super) fn clock(score: &Score, t: f32) -> f32 {
+pub(super) fn clock(score: &Score, t: f32, names: &[(&str, f32)]) -> f32 {
     let (mut from, mut off, mut before) = (0, 0., None::<(f32, f32)>);
-    for (square, told) in NAMED {
+    for &(square, told) in names {
         let named = |w: &crate::party_styles::Word| w.text.trim_matches(|c: char| !c.is_alphanumeric()).eq_ignore_ascii_case(square);
         // (One that was left out must not send it to where the same square comes again.)
         let Some(i) = score.words[from..].iter().position(named).map(|i| from + i).filter(|i| (score.words[*i].from - told - off).abs() < if before.is_some() { 5. } else { 12. }) else { continue };

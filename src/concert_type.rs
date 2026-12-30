@@ -20,7 +20,7 @@ fn face(set: Concert) -> Face {
         Padded | Leather | Gambit => Face::Heavy,
         Headlight => Face::WideSlanted,
         Hound => Face::Retro,
-        Stitches | Tarot | Megalith | Quest => Face::Serif,
+        Stitches | Tarot | Megalith | Quest | Ballroom => Face::Serif,
         Katana => Face::Brush,
         Tavern => Face::Sign,
         Chainsaw => Face::Narrow,
@@ -35,19 +35,19 @@ fn capitals(set: Concert) -> bool {
 /// both: its height is what this gives back. In a told song all three rise to the top and leave
 /// the stage to its hero. Give a real sleeve the whole space, since it already carries its own
 /// lettering.
-pub(in super::super) fn heading(cx: &mut Cx, s: &Scene, set: Concert) -> f32 {
-    let (dots, up) = (cx.half.y * if set == MusicTv { 0.89 } else { 0.55 }, lifted(cx, set));
-    if s.album.is_some() {
-        return dots;
-    }
-    let title = breaks::name(s.title);
+/// A song's title between its lines: its words, how wide and how high it may be, where its middle
+/// stands, and its rows (which of the words, how large, how high).
+#[allow(clippy::type_complexity)]
+fn title(cx: &Cx, set: Concert) -> (String, [f32; 3], Vec<(std::ops::Range<usize>, f32, f32)>) {
+    let up = lifted(cx, set);
+    let title = breaks::name(cx.title);
     let title = if capitals(set) { title.to_uppercase() } else { title.to_owned() };
     let words: Vec<_> = title.split_whitespace().collect();
     let wide = measure(cx);
     let high = if set == MusicTv { (1.22 * cx.half.y).min(615.) } else { (0.76 * cx.half.y).min(386.) } * (1. - 0.5 * up);
     let wide = wide * (1. - 0.4 * up);
     // (The words' part of the screen is about half of it. A lamp, a shelf or the board keeps its place.)
-    let roof = if matches!(set, Padded | Tavern | Gambit) { 1. } else { 1.8 };
+    let roof = if matches!(set, Padded | Tavern | Gambit | Ballroom) { 1. } else { 1.8 };
     let top = mix(-0.15 * cx.half.y, 0.5 * high - roof * cx.half.y, up);
     let rows = if set == MusicTv && words.len() > 1 {
         let cut = words.len() - 1;
@@ -55,6 +55,16 @@ pub(in super::super) fn heading(cx: &mut Cx, s: &Scene, set: Concert) -> f32 {
     } else {
         block(face(set), &words, wide, high, 1.14)
     };
+    (title, [wide, high, top], rows)
+}
+
+pub(in super::super) fn heading(cx: &mut Cx, s: &Scene, set: Concert) -> f32 {
+    let (dots, up) = (cx.half.y * if set == MusicTv { 0.89 } else { 0.55 }, lifted(cx, set));
+    if s.album.is_some() {
+        return dots;
+    }
+    let (title, [wide, high, top], rows) = title(cx, set);
+    let words: Vec<_> = title.split_whitespace().collect();
     for (row, size, y) in rows {
         let marker = set == MusicTv && row.end == words.len();
         let name = words[row].join(" ");
@@ -72,6 +82,7 @@ pub(in super::super) fn heading(cx: &mut Cx, s: &Scene, set: Concert) -> f32 {
     let mut art = Art { out: &mut cx.out, mid: cx.mid, u: cx.u, t: cx.t, cues: Cues::default() };
     art.label(Face::Wide, &artist, at + v(0., 4.), size, a(BLACK, cx.fade));
     art.label(Face::Wide, &artist, at, size, a(colour, cx.fade));
+    hop(cx, set);
     mix(dots, under + 58., up)
 }
 
@@ -79,13 +90,12 @@ fn measure(cx: &Cx) -> f32 {
     (cx.half.x * 1.58).min(2060.)
 }
 
-pub(in super::super) fn sing(cx: &mut Cx, phrase: usize, set: Concert) {
-    let (p, now) = (&cx.score.phrases[phrase], cx.own(phrase, 0).start);
-    let upper = capitals(set);
-    let high = (cx.half.y * 1.39).min(if p.n == 1 { 282. } else { 650. });
-    let lead = if matches!(set, Chalk | MusicTv | Cabaret | Cinders) { 1.38 } else { 1.21 };
+/// Where each word of a phrase stands, and how large.
+fn placed(cx: &Cx, phrase: usize, set: Concert) -> Vec<rock::Laid> {
+    let high = (cx.half.y * 1.39).min(if cx.score.phrases[phrase].n == 1 { 282. } else { 650. });
+    let lead = if matches!(set, Chalk | MusicTv | Cabaret | Cinders | Ballroom) { 1.38 } else { 1.21 };
     let wide = measure(cx);
-    let mut words = rock::laid(cx, phrase, face(set), upper, [wide, high, lead, 0.], None);
+    let mut words = rock::laid(cx, phrase, face(set), capitals(set), [wide, high, lead, 0.], None);
     // Reserve room once for the widest pose. Neighbouring words never
     // have to move along the line when a held syllable opens out.
     let advance = |w: &rock::Laid| {
@@ -105,8 +115,49 @@ pub(in super::super) fn sing(cx: &mut Cx, phrase: usize, set: Concert) {
             x += step;
         }
     }
+    words
+}
+
+/// The ball of "Big Balls", which hops from word to word as they are sung, and over the title while
+/// nobody sings.
+pub(in super::super) fn hop(cx: &mut Cx, set: Concert) {
+    if set != Ballroom {
+        return;
+    }
+    let phrases = &cx.score.phrases;
+    let next = phrases.partition_point(|p| p.from <= cx.t);
+    let land = |w: &rock::Laid| ball::Stand { from: cx.score.words[w.j].from, at: w.at - v(0., w.text.reach()[0] * w.size), size: w.size };
+    let mut stands: Vec<_> = next.checked_sub(1).map_or(Vec::new(), |p| placed(cx, p, set).iter().map(land).collect());
+    let (from, to) = (next.checked_sub(1).map_or(0., |p| phrases[p].until), phrases.get(next).map_or(f32::MAX, |p| p.from));
+    if to - from >= breaks::PAUSE {
+        let (title, [wide, _, top], rows) = title(cx, set);
+        let (words, mut spots) = (title.split_whitespace().collect::<Vec<_>>(), Vec::new());
+        for (row, size, y) in rows {
+            let whole = text(face(set), &words[row.clone()].join(" "));
+            let (size, parts) = (size.min(wide / whole.width.max(0.1)), words[row].iter().map(|w| text(face(set), w)).collect::<Vec<_>>());
+            let gap = (whole.width - parts.iter().map(|p| p.width).sum::<f32>()) / (parts.len() - 1).max(1) as f32;
+            let mut x = -0.5 * whole.width;
+            for part in parts {
+                spots.push((v((x + 0.5 * part.width) * size, y + top - part.reach()[0] * size), size));
+                x += part.width + gap;
+            }
+        }
+        const HOP: f32 = 0.92;
+        let first = from + 0.6;
+        let k = ((cx.t - first) / HOP).floor().max(0.) as usize;
+        stands.extend((k..k + 2).map(|k| (first + HOP * k as f32, spots[k % spots.len()])).filter(|(at, _)| *at < to - 0.45).map(|(from, (at, size))| ball::Stand { from, at, size }));
+    }
+    if next < phrases.len() {
+        stands.extend(placed(cx, next, set).first().map(land));
+    }
+    ball::hop(cx, &stands);
+}
+
+pub(in super::super) fn sing(cx: &mut Cx, phrase: usize, set: Concert) {
+    let (p, now) = (&cx.score.phrases[phrase], cx.own(phrase, 0).start);
+    let upper = capitals(set);
     let enter = 1. - smooth((cx.t - p.from) / 0.25);
-    for w in words {
+    for w in placed(cx, phrase, set) {
         let word = &cx.score.words[w.j].text;
         let name = if upper { word.to_uppercase() } else { word.clone() };
         let hot = now == w.j;
@@ -122,12 +173,18 @@ pub(in super::super) fn sing(cx: &mut Cx, phrase: usize, set: Concert) {
             Express | Chrome => v(-0.49 * enter, 0.),
             Marionette => v(0., -0.26 * enter),
             Weightless => v(0., 0.047 * (1.3 * cx.t + w.j as f32 * 0.83).sin()),
+            // (It gives way under the ball that lands on it.)
+            Ballroom => {
+                let since = (cx.t - cx.score.words[w.j].from).max(0.);
+                v(0., 0.085 * enter * side + 0.13 * (22. * since).sin() * (-7. * since).exp())
+            }
             Strike | Voltage => v(0.08 * enter * side, 0.),
             _ => v(0., 0.085 * enter * side),
         };
         at += motion * size;
         print(cx, set, &name, base, at, size, colour, Some((w.j, hot)));
     }
+    hop(cx, set);
 }
 
 #[allow(clippy::too_many_arguments)]

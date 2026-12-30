@@ -64,7 +64,7 @@ macro_rules! concert {
 
 /// Those of them that Sir asked for, as one writes them: known by their sound when they are
 /// misheard (`music_memory::known_song`).
-pub const BY_NAME: [(&str, &str); 13] = [
+pub const BY_NAME: [(&str, &str); 14] = [
     ("Painkiller", "Judas Priest"),
     ("Hell Bent for Leather", "Judas Priest"),
     ("Madhouse", "Anthrax"),
@@ -78,10 +78,11 @@ pub const BY_NAME: [(&str, &str); 13] = [
     ("Drink", "Alestorm"),
     ("Dead Skin Mask", "Slayer"),
     ("Rook B1", "PIEchess"),
+    ("Big Balls", "AC/DC"),
 ];
 
 /// Songs with their own staging.
-pub const SHOWS: [Show; 51] = [
+pub const SHOWS: [Show; 52] = [
     Show {
         title: "fairy",
         artist: "johnmichaelhowell",
@@ -188,6 +189,18 @@ pub const SHOWS: [Show; 51] = [
         last: None,
         backdrop: Some(Backdrop::Concert(Concert::Gambit)),
         stage: Stage::Concert(Concert::Gambit),
+        exit: Exit::Fade,
+    },
+    Show {
+        title: "bigballs",
+        artist: "acdc",
+        look: Some(look(0xFFE08A, 0xF7EAD0, 0xC2A7B4, 0xE9B95A, 0x1A0710, 0x6A1E36, [0xE9B95A, 0x9A2A4A, 0x4A3A9A], 0x14070E, Air::Clear, Type::Serif)),
+        // One evening told from the first word to the last, a ball hopping along on the words.
+        verse: &[style(Kind::Concert(Concert::Ballroom))],
+        chorus: &[style(Kind::Concert(Concert::Ballroom))],
+        last: None,
+        backdrop: Some(Backdrop::Concert(Concert::Ballroom)),
+        stage: Stage::Concert(Concert::Ballroom),
         exit: Exit::Fade,
     },
 ];
@@ -738,6 +751,7 @@ mod tests {
             ("Drink", "Alestorm", Tavern),
             ("Dead Skin Mask", "Slayer", Chainsaw),
             ("Rook B1", "PIEchess, GothamChess", Gambit),
+            ("Big Balls", "AC/DC", Ballroom),
         ] {
             let show = of(title, artist).unwrap_or_else(|| panic!("{title} by {artist}"));
             let lead = Kind::Concert(set);

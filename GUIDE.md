@@ -1421,6 +1421,20 @@ lamp, on a polished brown board: they are lifted, set down and knocked over as a
 and what moves fast is blurred along its way (`Canvas::smear`). Beside a board that stands still this
 costs a millisecond and a half a frame. The lettering is called Gambit.
 
+#### The ball
+
+"Big Balls" by AC/DC is one evening at a palace (`concert_ball.rs`; its guests and all its balls
+stand in `concert_guests.rs`, what they bring in `concert_props.rs`, the house and its people in
+`concert_house.rs`). A carriage drives up under fireworks, the footmen bow, and in the hall of
+mirrors the couples dance to four musicians under the eyes of the ancestors. Then the evening
+follows the song: the invitation, the host with a golden ball on his hat, the mirror ball, the
+sea of balls with the cat in it, the guest list, the balloons, the balls of fire, the hat for
+charity, the masks, the champagne, the calendar, the snow globe with the whole hall inside, the
+buffet, and a bowling alley before the curtain falls. A ball hops from word to word as they are
+sung (`concert_type.rs`: `hop`), another one with every scene, and the letters O hold balls of
+their own. All of it hangs on the song's time alone, so it stands still when the song does. The
+lettering is called Ballroom.
+
 ### Sounds and music
 
 "Play rain sounds", "brown noise for an hour", "play ocean waves", "white noise" or "spiel

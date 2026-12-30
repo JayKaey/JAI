@@ -48,6 +48,7 @@ pub(super) fn print(cx: &mut Cx, set: Concert, name: &str, face: Face, at: Vec2,
         Tavern => poured(cx, &w),
         Chainsaw => patched(cx, &w),
         Gambit => played(cx, &w),
+        Ballroom => balled(cx, &w),
         _ => sawn(cx, &w),
     }
 }
@@ -452,6 +453,33 @@ fn carved(cx: &mut Cx, w: &Word) {
             art.dot(p, 1.2 + 2.2 * rnd(i, 10), a(blend(low, high, rnd(i, 11)), (1. - f) * fade));
         }
     }
+}
+
+/// "Big Balls": polished gold with a dark rim. The sung word is white-hot, and the first round letter
+/// of a word is a ball. (The one that hops along is `ball::hop`.)
+fn balled(cx: &mut Cx, w: &Word) {
+    let (fade, rim, gold) = (cx.fade, ink(0x1E0710), ink(0xFFC63C));
+    let tone = w.state([0xFFFFFF, 0xFFEFB4, 0xF7A81E], [0xFFF3C4, 0xEFBB50, 0x9A5514], [0xE4D2B4, 0xB08F6A, 0x6B4A3A]).map(ink);
+    if w.hot {
+        w.glow(cx, gold, 0.5);
+    }
+    w.set(cx, tones(w, tone), (rim, 0.085), &[(v(0.028, 0.065), a(rim, 0.85))]);
+    w.edge(cx, Vec2::ZERO, 0.016, a(w.state(ink(0xC8740A), ink(0xFFF0B8), ink(0x4A3028)), 0.7 * fade));
+    let Some(j) = w.own.filter(|j| cx.score.words[*j].act.is_none()) else { return };
+    let round = |c: char| matches!(c, 'O' | 'Ö' | '0');
+    let Some((shape, at)) = w.name.chars().position(round).and_then(|i| w.text.letters.get(i)).cloned() else { return };
+    let (at, r) = (100. * (at + shape.mid), 100. * (0.5 * w.up + 0.035));
+    let mark = cx.out.mark();
+    let mut art = w.art(cx);
+    art.dot(at + v(2.8, 6.5), r + 5., a(rim, 0.85));
+    art.dot(at, r + 7., rim);
+    art.dot(at, r + 2.5, blend(gold, rim, w.state(0., 0.15, 0.55)));
+    let spin = 0.5 * art.t + j as f32;
+    art.ball(at, r - 1.5, guests::ALL[(5 * j + 2) % guests::ALL.len()], [spin, 0.35], 0., 1.);
+    if !w.hot && !w.past {
+        art.dot(at, r, a(rim, 0.42));
+    }
+    cx.out.dim(mark, &|_| fade);
 }
 
 /// "Emerald Sword": gold, as the first letter of an old book. The sung word is emerald, and the

@@ -36,8 +36,16 @@ mod ship;
 mod dark;
 #[path = "concert_chess.rs"]
 mod chess;
+#[path = "concert_ball.rs"]
+mod ball;
+#[path = "concert_guests.rs"]
+mod guests;
+#[path = "concert_house.rs"]
+mod house;
+#[path = "concert_props.rs"]
+mod props;
 
-pub(super) use lettering::{heading, sing};
+pub(super) use lettering::{heading, hop, sing};
 pub(crate) use chess::{Deep, Placed};
 
 #[derive(Clone, Copy, Default)]
@@ -50,6 +58,8 @@ struct Cues {
     line: f32,
     /// How far the song has come, from its start to its last word (0-1).
     way: f32,
+    /// How wide the mouth of one who sings along is open (0-1).
+    sung: f32,
 }
 
 /// How far (0-1) the title has made way for the hero of a told song: across a long instrumental,
@@ -73,6 +83,7 @@ fn cues(cx: &Cx, set: Concert) -> Cues {
         gaze,
         line: line.map_or(99., |p| t - p.from),
         way: (t / score.words.last().map_or(240., |w| w.to.max(60.))).clamp(0., 1.),
+        sung: score.words[..score.words.partition_point(|w| w.from <= t)].last().map_or(0., |w| smooth((t - w.from) / 0.07) * smooth((w.to + 0.03 - t) / 0.12)),
     }
 }
 
@@ -226,6 +237,7 @@ pub(super) fn stage(screen: Vec2, set: Concert) -> Vec2 {
         Weightless if h < 0.79 * w => 0.58,
         Cinders if h < 0.95 * w => 0.71,
         Gambit => return v(0.86 * w, if w < h { 0.2 } else { 0.27 } * h),
+        Ballroom if h < 0.8 * w => 0.64,
         _ => 0.88,
     };
     v(span * w, if w < h { 0.43 } else { 0.49 } * h)
@@ -262,8 +274,12 @@ pub(super) fn paint(cx: &mut Cx, set: Concert) {
         Quest => scene.quest(half),
         Tavern => scene.tavern(half),
         Gambit => {
-            scene.t = chess::clock(score, scene.t);
+            scene.t = chess::clock(score, scene.t, &chess::NAMED);
             scene.chess(half);
+        }
+        Ballroom => {
+            scene.t = chess::clock(score, scene.t, &ball::NAMED);
+            scene.ballroom(half);
         }
     }
     // Subdue the bright parts behind the words without darkening the edges.

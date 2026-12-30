@@ -92,6 +92,13 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 /// Every change, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        date: "2026-12-31",
+        name: "An evening at the ball",
+        entries: &[
+            new("“Big Balls” is a grand ball", "The song becomes one evening at a palace, and a golden ball hops from word to word.", "party_lyrics_ball"),
+        ],
+    },
+    Release {
         date: "2026-12-30",
         name: "Calm beside your games",
         entries: &[
@@ -3334,6 +3341,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "Play the chess song by PIEchess and choose changing styles. Under its words stands a board that plays what they tell: the endgame that White throws away with one step of the king, what would have won it up to the mate, the rook that goes to b1 instead of castling, and the knight that shuts in its own bishop. A square that is named lights up on the board and in the line. The bar at the side shows who stands better, as beside every chess game.",
         say: &["Jay, party lyrics in changing styles.", "Jay, party lyrics in the Gambit style."],
         know: "Every move is legal chess. Where the song leaves a position open, the rest of the board is J.A.I.'s own. The board follows the squares as they are sung, so it keeps time in other versions of the song, too. You can have the lettering on any song by its name, Gambit.",
+    },
+    Explanation {
+        id: "party_lyrics_ball",
+        title: "“Big Balls” is a grand ball",
+        what: "Play “Big Balls” by AC/DC and choose changing styles. The song becomes one evening at a palace. A carriage takes you up the drive under fireworks, the footmen bow, and in the hall of mirrors the couples dance to a small orchestra. The host balances a golden ball on his hat and juggles. The guest list is read, masks are put on, champagne is poured and balls of fire fly, until the whole hall stands in a snow globe. The buffet has crabs and a very large cocktail. At the end the floor becomes a bowling alley, and the curtain falls. A ball hops from word to word as they are sung, and the letters O hold balls of their own.",
+        say: &["Jay, party lyrics in changing styles.", "Jay, party lyrics in the Ballroom style."],
+        know: "The ball that hops changes with the story: gold, pearl, a beach ball, a ball of fire, a basketball, glass and a bowling ball. The evening keeps the song's own time, so it goes along when you seek or pause. You can have the lettering on any song by its name, Ballroom.",
     },
     Explanation {
         id: "lyrics_by_ear",
