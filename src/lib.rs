@@ -392,6 +392,7 @@ mod tools;
 mod tray;
 mod tts;
 mod tv;
+mod tv_show;
 mod ui_snapshot;
 mod live_shots;
 mod typos;

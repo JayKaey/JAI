@@ -271,9 +271,12 @@ fn acceptor() -> Result<tokio_rustls::TlsAcceptor, String> {
 
 /// One request of the TV's page (`tv`), in the clear: a TV's browser warns of a certificate like this PC's. The key of
 /// this one evening opens it, and all it can do is listen: no order comes in this way.
-async fn handle_tv(mut stream: tokio::net::TcpStream, app: Jai) {
+async fn handle_tv(mut stream: tokio::net::TcpStream, app: Jai, peer: SocketAddr) {
     let Ok(Ok(req)) = tokio::time::timeout(Duration::from_secs(10), read_request(&mut stream, crate::tv::holds)).await else { return };
     if !crate::tv::holds(req.key()) {
+        if let Some(door) = crate::tv::door(peer.ip()).filter(|_| req.path == "/tv" && req.method == "GET") {
+            return respond(&mut stream, "200 OK", "text/html; charset=utf-8", door.as_bytes()).await;
+        }
         respond_json(&mut stream, "403 Forbidden", &json!({ "error": "This page is closed." })).await;
         return;
     }
@@ -288,6 +291,18 @@ async fn handle_tv(mut stream: tokio::net::TcpStream, app: Jai) {
             respond_json(&mut stream, "200 OK", &json!({ "ok": true })).await;
         }
         ("GET", "/tv/events") => tv_events(stream, app).await,
+        ("GET", "/tv/film") => crate::tv_show::film(stream, req.param("n").unwrap_or(""), req.param("from").and_then(|from| from.parse().ok()).unwrap_or(0.0)).await,
+        ("GET", "/tv/picture") => match crate::tv_show::picture(req.param("n").and_then(|n| n.parse().ok()).unwrap_or(0)).await {
+            Some(jpeg) => respond(&mut stream, "200 OK", "image/jpeg", &jpeg).await,
+            None => respond_json(&mut stream, "404 Not Found", &json!({ "error": "no such picture" })).await,
+        },
+        ("GET", "/tv/cover") => match crate::tv_show::cover().await {
+            Some(picture) => respond(&mut stream, "200 OK", "image/jpeg", &picture).await,
+            None => respond_json(&mut stream, "404 Not Found", &json!({ "error": "no cover" })).await,
+        },
+        ("GET", "/tv/figures") => respond(&mut stream, "200 OK", "font/ttf", include_bytes!("../assets/fonts/Oxanium-Light.ttf")).await,
+        ("GET", "/tv/labels") => respond(&mut stream, "200 OK", "font/ttf", include_bytes!("../assets/fonts/Michroma-Regular.ttf")).await,
+        ("GET", "/tv/body") => respond(&mut stream, "200 OK", "font/ttf", include_bytes!("../assets/fonts/Barlow-Medium.ttf")).await,
         _ => respond_json(&mut stream, "404 Not Found", &json!({ "error": "unknown" })).await,
     }
 }
@@ -297,8 +312,9 @@ async fn tv_events(mut stream: tokio::net::TcpStream, app: Jai) {
     use tokio::sync::broadcast::error::RecvError;
     let Some(mut news) = crate::tv::join() else { return };
     let mut line = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\ndata: {}\n\n",
-        json!({ "colours": theme_colours(&crate::holo::theme()) })
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\ndata: {}\n\ndata: {}\n\n",
+        json!({ "colours": theme_colours(&crate::holo::theme()) }),
+        crate::tv_show::now()
     );
     let (mut told, mut quiet) = (String::new(), 0);
     loop {
@@ -367,10 +383,10 @@ impl Request {
 }
 
 /// What anyone may ask without a key: the page (it logs in), its files and themes, logging in
-/// and asking for an account (small bodies only).
+/// and asking for an account (small bodies only). The TV's page too: `handle_tv` says who gets it.
 fn public(method: &str, path: &str, length: usize) -> bool {
     match method {
-        "GET" => length == 0 && (path == "/" || path.starts_with(STATIC) || matches!(path, "/satellite" | "/satellite/" | "/satellite/manifest.webmanifest" | "/api/themes" | "/install")),
+        "GET" => length == 0 && (path == "/" || path.starts_with(STATIC) || matches!(path, "/satellite" | "/satellite/" | "/satellite/manifest.webmanifest" | "/api/themes" | "/install" | "/tv")),
         "POST" => length <= 4096 && matches!(path, "/api/login" | "/api/signup" | "/api/signup/finish" | "/api/admin/login"),
         _ => false,
     }
@@ -1129,7 +1145,7 @@ pub fn start(app: Jai, shutdown: tokio_util::sync::CancellationToken) {
                 let mut head = [0u8; 8];
                 let n = tokio::time::timeout(Duration::from_secs(10), socket.peek(&mut head)).await.map_or(0, |read| read.unwrap_or(0));
                 if head[..n].starts_with(b"GET /tv") || head[..n].starts_with(b"POST /tv") {
-                    return handle_tv(socket, app).await;
+                    return handle_tv(socket, app, peer).await;
                 }
                 match tls {
                     Some(acceptor) => match tokio::time::timeout(Duration::from_secs(10), acceptor.accept(socket)).await {
@@ -1390,11 +1406,11 @@ mod tests {
     #[tokio::test]
     async fn without_a_key_only_the_page_and_logging_in_are_open() {
         let nobody = |_: &str| false;
-        for raw in [&b"GET /satellite HTTP/1.1\r\n\r\n"[..], b"GET /api/themes HTTP/1.1\r\n\r\n", b"POST /api/login HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}", b"POST /api/signup HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}"] {
+        for raw in [&b"GET /satellite HTTP/1.1\r\n\r\n"[..], b"GET /api/themes HTTP/1.1\r\n\r\n", b"GET /tv HTTP/1.1\r\n\r\n", b"POST /api/login HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}", b"POST /api/signup HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}"] {
             let mut stream: &[u8] = raw;
             assert!(read_request(&mut stream, nobody).await.is_ok(), "{}", String::from_utf8_lossy(raw));
         }
-        for raw in [&b"GET /api/state HTTP/1.1\r\n\r\n"[..], b"POST /api/chat HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}", b"POST /api/login HTTP/1.1\r\nContent-Length: 5000\r\n\r\n", b"GET /satellite HTTP/1.1\r\nContent-Length: 9\r\n\r\n123456789"] {
+        for raw in [&b"GET /api/state HTTP/1.1\r\n\r\n"[..], b"GET /tv/film?n=1 HTTP/1.1\r\n\r\n", b"GET /tv/events HTTP/1.1\r\n\r\n", b"POST /api/chat HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}", b"POST /api/login HTTP/1.1\r\nContent-Length: 5000\r\n\r\n", b"GET /satellite HTTP/1.1\r\nContent-Length: 9\r\n\r\n123456789"] {
             let mut stream: &[u8] = raw;
             assert_eq!(read_request(&mut stream, nobody).await.err().as_deref(), Some("pairing key required"), "{}", String::from_utf8_lossy(raw));
         }

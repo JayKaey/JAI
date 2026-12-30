@@ -3214,8 +3214,35 @@ connections, under Samsung TV.
 
 **He works it** as its remote does: "turn the TV on", "turn the TV down", "set the TV to 15", "mute the
 TV", "pause the TV", "next channel on the TV", "switch the TV to HDMI 2", "open YouTube on the TV" (also
-Netflix, Prime Video, Disney Plus, Spotify and Apple TV), "is the TV on?". What plays in an app he can't
-choose, and the TV's own microphone he can't hear with. "Forget my TV" ends the connection.
+Netflix, Prime Video, Disney Plus, Spotify and Apple TV), "press OK on the TV", "go back on the TV", "is the
+TV on?". The TV's own microphone he can't hear with. "Forget my TV" ends the connection.
+
+**What stands on the PC, on the TV** (`tv_show.rs`). "Show my screen on the TV" (or "my second monitor",
+"this window", "Discord"): a live film of it with the PC's sound, as large as the TV takes (1920 × 1080)
+and a second or two behind. "Show the news on the TV", "show the party lyrics on the TV": a view of his
+own he opens here for it. What he only says, such as the weather, stands there in large letters. "Play my
+music on the TV" sends the sound alone, with the song's title and cover. "Show my holiday pictures on the
+TV", "show the pictures from yesterday on the TV": they take turns, and "next picture on the TV" turns to the next. "Put the timer on the TV", "show the time on the
+TV", "put happy birthday on the TV". "Count down to New Year on the TV" shows the last minute in large
+figures, then the year and fireworks. "Take that off the TV" ends it. While he speaks, a film is quieter.
+
+**Videos.** "Play Thunderstruck on the TV" looks the video up at YouTube and starts it in the TV's own
+YouTube app, as a phone casts one. "Put this video on the TV" takes the one that plays in your browser
+from the point where you are, and pauses it here. A video file of your own plays on his page: "play the
+video holiday on the TV". Of Netflix and the others he can open the app, but not choose what plays.
+
+**A word to those downstairs.** "Say on the TV that dinner is ready", "tell them downstairs that I'm
+coming": he turns the TV on if it sleeps, says it there, shows it in large letters too, and gives the TV
+back to the app that ran.
+
+"Wish everyone downstairs a happy new year" works the same way.
+
+**"I'm going downstairs":** he asks whether to come along, and on your yes he talks from the TV.
+
+**If your TV opens no page by itself:** some models ignore the address he sends. Then he puts it on the
+board: typed once into the TV's browser and kept there as its start page, it brings him up whenever he
+opens the browser. That address holds no key. Only your TV gets in by it, and only when you asked him
+to come; else the page stays dark.
 
 **You talk to him down there** on your phone's page or app: what you say there he answers from the TV
 while he is on it. With "Listen all the time" on the phone's page you lay the phone down and say his
@@ -3224,8 +3251,9 @@ away at once unless somebody calls him, and nothing of it is written down.
 
 **The page** (`assets/tv.html`) is served beside the phone page, on the same port and without
 encryption, because the TV's browser warns of a certificate like this PC's. A key made for that one
-evening opens it; all it can do is listen to him, and it is closed as soon as he comes back. Nothing
-else is served without encryption.
+evening opens it; all it can do is listen to him and show what you put there, and it is closed as soon as
+he comes back. What stands on the TV (a film of your screen, your pictures and videos) goes over your home
+network without encryption too, for as long as it stands there.
 
 **A firewall on the PC** can keep the TV and your phone out. On Linux he reads ufw's rules, says so
 and asks whether to let your home network in; the desktop then asks for your password. The same

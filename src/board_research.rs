@@ -203,7 +203,7 @@ async fn run(tools: &ToolContext, topic: &str) -> Result<Report, String> {
 const MAX_VIDEOS: usize = 2;
 
 /// The first videos YouTube's own results page lists for `topic` (no API key): (id, title).
-async fn youtube_videos(topic: &str) -> Vec<(String, String)> {
+pub(crate) async fn youtube_videos(topic: &str) -> Vec<(String, String)> {
     let url = format!("https://www.youtube.com/results?search_query={}", urlencoding::encode(topic));
     let Ok(resp) = HTTP.get(&url).header("User-Agent", PAGE_AGENT).header("Accept-Language", "en-GB,en;q=0.8").timeout(Duration::from_secs(8)).send().await else { return Vec::new() };
     let Ok(html) = resp.text().await else { return Vec::new() };

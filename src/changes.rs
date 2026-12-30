@@ -96,6 +96,12 @@ pub const RELEASES: &[Release] = &[
         name: "Calm beside your games",
         entries: &[
             new("J.A.I. on your TV", "“Talk from the TV”: his voice and his core come out of your Samsung TV.", "tv"),
+            added("Your PC on the TV", "“Show my screen on the TV”, “show Discord on the TV”, “play my music on the TV”."),
+            added("Videos on the TV", "“Play Thunderstruck on the TV”; “put this video on the TV” goes on where you are in it."),
+            added("Pictures and signs on the TV", "“Show my holiday pictures on the TV”, “put happy birthday on the TV”."),
+            added("New Year on the TV", "“Count down to New Year on the TV”: the last minute in large, then fireworks. Timers too."),
+            added("A word to those downstairs", "“Say on the TV that dinner is ready”: he says it down there and comes back."),
+            better("TVs that open no page by themselves", "Your TV's browser can keep his page as its start page. Then it always works."),
             added("Work the TV by voice", "“Turn the TV off”, “the TV is too loud”, “open YouTube on the TV”, “switch the TV to HDMI 2”."),
             added("An ear in another room", "Your phone's page can listen all the time now: lay it down there and say his name."),
             better("Your phone at home", "Where the PC's firewall keeps it out, he says so and offers to let your home network in."),
@@ -2268,8 +2274,8 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "tv",
         title: "J.A.I. on your TV",
-        what: "He speaks from your Samsung TV over your home network, while the PC stays where it is: his voice comes out of the TV's speakers, his core and his words stand on its screen. Your phone's page is his ear down there: with \"Listen all the time\" you lay it down and say his name, and he answers from the TV. And he works the TV as its remote does: on and off, louder and quieter, YouTube or Netflix.",
-        say: &["Jay, talk from the TV.", "Jay, come back to the PC.", "Jay, turn the TV on.", "Jay, set the TV to 15.", "Jay, open YouTube on the TV."],
+        what: "He speaks from your Samsung TV over your home network, while the PC stays where it is: his voice comes out of the TV's speakers, his core and his words stand on its screen. Your phone's page is his ear down there: with \"Listen all the time\" you lay it down and say his name, and he answers from the TV. What stands on this PC he shows there: the screen, one window, your music, pictures, a timer, the countdown to New Year. He plays videos there, says a word to whoever is down there, and works the TV as its remote does: on and off, louder and quieter, YouTube or Netflix.",
+        say: &["Jay, talk from the TV.", "Jay, show my screen on the TV.", "Jay, play Thunderstruck on the TV.", "Jay, count down to New Year on the TV.", "Jay, say on the TV that dinner is ready.", "Jay, come back to the PC.", "Jay, set the TV to 15."],
         know: "For Samsung TVs from 2016 on. The first time, the TV asks on its screen whether he may. Its setting \"Power on with mobile\" lets him wake it from its sleep. His page on the TV can only listen and is closed when he comes back.",
     },
     Explanation {

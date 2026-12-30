@@ -390,7 +390,7 @@ static WALKED_OUT: Mutex<Option<(Instant, music::NowPlaying)>> = Mutex::new(None
 
 /// Something to be watched, not only heard: in a browser or a video player, and no song (a song
 /// there names its album).
-fn is_video(playing: &music::NowPlaying) -> bool {
+pub(crate) fn is_video(playing: &music::NowPlaying) -> bool {
     let app = playing.app.to_lowercase();
     playing.playing
         && playing.album.trim().is_empty()

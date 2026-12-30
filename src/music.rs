@@ -3315,7 +3315,7 @@ mod smtc {
 }
 
 #[cfg(windows)]
-async fn sessions() -> Vec<NowPlaying> {
+pub(crate) async fn sessions() -> Vec<NowPlaying> {
     tokio::task::spawn_blocking(smtc::sessions).await.unwrap_or_default()
 }
 
@@ -3335,7 +3335,7 @@ impl From<crate::media::mpris::Info> for NowPlaying {
 }
 
 #[cfg(not(windows))]
-async fn sessions() -> Vec<NowPlaying> {
+pub(crate) async fn sessions() -> Vec<NowPlaying> {
     let all = tokio::task::spawn_blocking(crate::media::mpris::all).await.unwrap_or_default();
     all.into_iter().map(NowPlaying::from).collect()
 }

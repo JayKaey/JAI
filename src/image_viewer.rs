@@ -1230,11 +1230,43 @@ pub(crate) fn known_folder(name: &str) -> Option<PathBuf> {
 }
 
 /// Sir's folder `name` (the shell's answer, else the usual place).
+/// The picture of Sir's own that he looks at in the newest picture block.
+pub(crate) fn in_view() -> Option<PathBuf> {
+    ALBUMS.lock().unwrap_or_else(|e| e.into_inner()).last()?.1.current()?.local.clone()
+}
+
+/// Pictures of his to be seen one after another: the newest of a folder (`LocalAsk`), a day's, or those whose name or
+/// folder holds every word of `query`; a day's and a folder's as they were taken.
+pub(crate) fn of_his(which: &str, query: &str) -> Result<Vec<PathBuf>, String> {
+    let paths = |found: Vec<Picture>| found.into_iter().filter_map(|picture| picture.local).collect::<Vec<_>>();
+    if let Some(ask) = LocalAsk::parse(which, "") {
+        return collect_local(&ask).map(paths);
+    }
+    let mut found = match LocalAsk::parse("taken", query) {
+        Some(day) => collect_local(&day).map(paths)?,
+        None => {
+            let words: Vec<String> = query.to_lowercase().split_whitespace().map(str::to_string).collect();
+            let root = folder("Pictures");
+            // ("Urlaubsbilder" lie in "Urlaub", "holidays" in "Holiday".)
+            let named = |path: &Path| {
+                let rest = path.strip_prefix(&root).map(|rest| rest.to_string_lossy().to_lowercase()).unwrap_or_default();
+                words.iter().all(|word| rest.contains(word.as_str()) || word.len() > 4 && word.strip_suffix('s').is_some_and(|word| rest.contains(word)))
+            };
+            local_pictures(&[(root.clone(), 4)], &named, MAX_LOCAL).into_iter().map(|(path, _)| path).collect()
+        }
+    };
+    if found.is_empty() {
+        return Err(format!("I find no pictures of yours for {query}, Sir."));
+    }
+    found.reverse();
+    Ok(found)
+}
+
 pub(crate) fn folder(name: &str) -> PathBuf {
     known_folder(name).unwrap_or_else(|| crate::features::user_folder(name))
 }
 
-fn is_image_file(path: &Path) -> bool {
+pub(crate) fn is_image_file(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| IMAGE_EXT.contains(&e.to_lowercase().as_str()))
 }
 

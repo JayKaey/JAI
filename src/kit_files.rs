@@ -1289,6 +1289,18 @@ fn folder_name(folder: &str) -> String {
 }
 
 /// One of his own videos, by its name or the newest of a folder, in the player his desktop has for it.
+/// The video of his own that "play the video holiday" or "play the newest video in my downloads" means, and its name as
+/// he said it.
+pub(crate) fn his_video(said: &str) -> Option<(Option<PathBuf>, Option<String>)> {
+    let args = video_command(said).filter(|args| args["ask"].is_null())?;
+    let name = args["name"].as_str().map(str::to_string);
+    let path = match &name {
+        Some(name) => crate::file_ops::surely(name, "mp4,mkv,webm,mov,avi,m4v"),
+        None => newest_in(&folder_name(args["folder"].as_str().unwrap_or("videos")), None, "video").ok().map(|(_, path)| path),
+    };
+    Some((path, name))
+}
+
 async fn play_video(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     if let Some(on) = args["ask"].as_str() {
         return crate::missing::run(&json!({"question": "Which one, Sir?", "orders": [format!("play the movie {{}}{on}")], "tool": "file_helper"}));
