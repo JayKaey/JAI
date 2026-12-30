@@ -2907,7 +2907,8 @@ is taken off the clipboard.
 "Log into WhatsApp" (or "open the WhatsApp settings" and LOG IN) shows a code; scan it with your
 phone under WhatsApp → Linked devices. From then on J.A.I. is a linked device of your account, as
 WhatsApp Web is one, without a browser: he sees what comes in, knows how each contact is saved on
-your phone, and writes himself. **This is an unofficial way in.** WhatsApp's terms allow only its
+your phone, and writes himself. He never says that you are online, so your phone goes on telling you
+of every message. **This is an unofficial way in.** WhatsApp's terms allow only its
 own apps, and an account that uses another client can be suspended; the window says so before you
 link. "Log out of WhatsApp" ends the link and removes its key (`jai_whatsapp.db`) from the PC.
 

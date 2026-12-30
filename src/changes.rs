@@ -95,6 +95,7 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-30",
         name: "Calm beside your games",
         entries: &[
+            fixed("WhatsApp on your phone", "While he was linked, your phone told you of no new message any more. Now it does again."),
             new("A phone page made anew", "His real core in the middle, his own voice, and keys for your music, the TV and the PC.", "phone_page"),
             better("His core on the TV", "The very core of your PC, in its style and your colours, 60 pictures a second."),
             fixed("Music and films sound from the TV", "Songs came as quiet as your headset has them. Now he takes the sound from the player itself."),

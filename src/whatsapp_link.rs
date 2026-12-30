@@ -13,6 +13,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use whatsapp_rust::prelude::*;
 use whatsapp_rust::types::presence::ReceiptType;
 use whatsapp_rust::wacore_binary::JidExt;
+use whatsapp_rust::PresencePolicy;
 
 /// Where the link stands, for the settings window and for "is WhatsApp linked?".
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -212,6 +213,7 @@ fn on_event(event: &Event, tell: &Arc<dyn Fn(News) + Send + Sync>) {
             // His groups' names, once a link: a message from one of them says where it was written.
             if let Ok(client) = client() {
                 tokio::spawn(async move {
+                    let _ = client.presence().set_unavailable().await;
                     match client.groups().list_participating().await {
                         Ok(groups) => lock(&GROUPS).extend(groups.into_iter().filter_map(|g| Some((g.id.to_non_ad_string(), g.subject.filter(|s| !s.trim().is_empty())?)))),
                         Err(e) => tracing::warn!("[WHATSAPP] His groups' names could not be read: {e}"),
@@ -305,17 +307,24 @@ pub fn start(session: PathBuf, tell: impl Fn(News) + Send + Sync + 'static) {
     });
 }
 
-async fn run(session: &Path, tell: Arc<dyn Fn(News) + Send + Sync>) -> Result<(), String> {
+/// The link itself. It never says that Sir is online: WhatsApp takes a device that says so for the one he reads on, and tells
+/// his phone of no message any more (Sir, 2026-12-30: "I still get the notification on my phone").
+async fn quiet_bot(session: &Path, tell: Arc<dyn Fn(News) + Send + Sync>) -> Result<Bot, String> {
     let store = SqliteStore::open(&session.to_string_lossy()).await.map_err(|e| format!("its session would not open ({e})"))?;
-    let bot = Bot::builder()
+    Bot::builder()
         .with_backend(store)
+        .with_presence_policy(PresencePolicy::Manual)
         .on_event_for(&HEARD, move |event, _| {
             on_event(&event, &tell);
             std::future::ready(())
         })
         .build()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())
+}
+
+async fn run(session: &Path, tell: Arc<dyn Fn(News) + Send + Sync>) -> Result<(), String> {
+    let bot = quiet_bot(session, tell).await?;
     *lock(&CLIENT) = Some(bot.client());
     let ended = bot.run().await;
     tracing::info!("[WHATSAPP] The link ended: {ended:?}");
@@ -384,6 +393,17 @@ mod tests {
         assert_eq!(address("1203630250@g.us").unwrap().to_string(), "1203630250@g.us");
         assert_eq!(address("12345@lid").unwrap().to_string(), "12345@lid");
         assert!(address("Max").is_err() && address("12").is_err());
+    }
+
+    /// WhatsApp must not take this link for the device Sir reads on.
+    #[tokio::test]
+    async fn his_phone_is_still_told_of_every_message() {
+        let dir = std::env::temp_dir().join(format!("jai_whatsapp_{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bot = quiet_bot(&dir.join("session.db"), Arc::new(|_| {})).await.unwrap();
+        assert_eq!(bot.client().presence_policy(), PresencePolicy::Manual);
+        drop(bot);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
