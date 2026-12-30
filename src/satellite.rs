@@ -116,7 +116,7 @@ pub fn qr_matrix(text: &str) -> Option<(usize, Vec<bool>)> {
 
 // ------------------------------------------------------------- self-signed TLS cert ----
 
-mod cert {
+pub(crate) mod cert {
     use ring::rand::{SecureRandom, SystemRandom};
     use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_ASN1_SIGNING};
     use std::net::IpAddr;
@@ -132,23 +132,23 @@ mod cert {
         }
     }
 
-    fn tlv(tag: u8, content: &[u8]) -> Vec<u8> {
+    pub(crate) fn tlv(tag: u8, content: &[u8]) -> Vec<u8> {
         let mut out = vec![tag];
         out.extend(len(content.len()));
         out.extend_from_slice(content);
         out
     }
 
-    fn seq(parts: &[Vec<u8>]) -> Vec<u8> {
+    pub(crate) fn seq(parts: &[Vec<u8>]) -> Vec<u8> {
         tlv(0x30, &parts.concat())
     }
 
     const ECDSA_SHA256: &[u8] = &[0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02];
     const EC_PUBLIC_KEY: &[u8] = &[0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01];
     const PRIME256V1: &[u8] = &[0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07];
-    const COMMON_NAME: &[u8] = &[0x55, 0x04, 0x03];
+    pub(crate) const COMMON_NAME: &[u8] = &[0x55, 0x04, 0x03];
     const ORGANIZATION: &[u8] = &[0x55, 0x04, 0x0A];
-    const SUBJECT_ALT_NAME: &[u8] = &[0x55, 0x1D, 0x11];
+    pub(crate) const SUBJECT_ALT_NAME: &[u8] = &[0x55, 0x1D, 0x11];
     const BASIC_CONSTRAINTS: &[u8] = &[0x55, 0x1D, 0x13];
     const KEY_USAGE: &[u8] = &[0x55, 0x1D, 0x0F];
     const EXT_KEY_USAGE: &[u8] = &[0x55, 0x1D, 0x25];
@@ -289,8 +289,8 @@ async fn handle_tv(mut stream: tokio::net::TcpStream, app: Jai, peer: SocketAddr
         return crate::tv_player::serve(stream, &req.method, req.key(), req.header("Range")).await;
     }
     if !crate::tv::holds(req.key()) {
-        if let Some(door) = crate::tv::door(peer.ip()).filter(|_| req.path == "/tv" && req.method == "GET") {
-            return respond(&mut stream, "200 OK", "text/html; charset=utf-8", door.as_bytes()).await;
+        if let Some(door) = Some(peer.ip()).filter(|_| req.path == "/tv" && req.method == "GET").and_then(|from| crate::tv::door(from, req.param("pass"))) {
+            return respond_with(&mut stream, "200 OK", "text/html; charset=utf-8", door.as_bytes(), IN_HIS_APP).await;
         }
         if let ("POST", "/tv/come") = (req.method.as_str(), req.path.as_str()) {
             if let Some(key) = crate::tv::called(peer.ip(), req.json()["pass"].as_str().unwrap_or("")) {
@@ -301,7 +301,7 @@ async fn handle_tv(mut stream: tokio::net::TcpStream, app: Jai, peer: SocketAddr
         return;
     }
     match (req.method.as_str(), req.path.as_str()) {
-        ("GET", "/tv") => respond(&mut stream, "200 OK", "text/html; charset=utf-8", crate::tv::page().as_bytes()).await,
+        ("GET", "/tv") => respond_with(&mut stream, "200 OK", "text/html; charset=utf-8", crate::tv::page().as_bytes(), IN_HIS_APP).await,
         // (What Sir writes or dictates there with its remote: from the TV itself alone.)
         ("POST", "/tv/ask") if crate::tv::is_his(peer.ip()) => {
             let said = req.json()["text"].as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(400).collect::<String>();
@@ -581,12 +581,16 @@ async fn respond<S: AsyncWrite + Unpin>(stream: &mut S, status: &str, content_ty
     respond_with(stream, status, content_type, body, "").await;
 }
 
+/// Of a page that may stand in a frame: that of his app on the TV (`tv_app`). It opens to nobody without its key.
+const IN_HIS_APP: &str = "X-Framed: tv_app\r\n";
+
 /// … with `more` lines in its head.
 async fn respond_with<S: AsyncWrite + Unpin>(stream: &mut S, status: &str, content_type: &str, body: &[u8], more: &str) {
     // (His core and his letters are the same every time, and a megabyte: a phone keeps them.)
     let kept = if matches!(content_type, "application/wasm" | "font/ttf") { "private, max-age=604800" } else { "no-store" };
+    let (alone, in_none) = if more == IN_HIS_APP { ("", "") } else { ("X-Frame-Options: DENY\r\n", "; frame-ancestors 'none'") };
     let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: {kept}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'\r\nReferrer-Policy: no-referrer\r\n{more}Connection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: {kept}\r\nX-Content-Type-Options: nosniff\r\n{alone}Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'{in_none}\r\nReferrer-Policy: no-referrer\r\n{more}Connection: close\r\n\r\n",
         body.len()
     );
     let _ = stream.write_all(head.as_bytes()).await;
@@ -1003,6 +1007,22 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
             let phones: Vec<Value> = crate::accounts::phones(&db).iter().map(|p| json!({ "id": p.id, "label": p.label, "seen": p.seen, "here": p.id == here })).collect();
             let short = crate::vault::Vault::open(&db).is_ok_and(|vault| crate::accounts::short_password(&db, &vault));
             respond_json(&mut stream, "200 OK", &json!({ "phones": phones, "short": short })).await;
+        }
+        // His app on the TV: how far it is, and what Samsung showed for Sir's sign-in. (Never written down.)
+        ("GET" | "POST", "/api/tv/app") if !matches!(caller(&req, &token, &db), Some(Caller::Sir)) => {
+            respond_json(&mut stream, "403 Forbidden", &json!({ "error": "That is Sir's alone." })).await
+        }
+        ("GET", "/api/tv/app") => match crate::vault::Vault::open(&db) {
+            Ok(vault) => respond_json(&mut stream, "200 OK", &crate::tv_app::state(&vault).await).await,
+            Err(e) => respond_json(&mut stream, "500 Internal Server Error", &json!({ "error": e })).await,
+        },
+        ("POST", "/api/tv/app") => {
+            let port = tools.config.read(|c| c.satellite.port);
+            let shown = req.json()["shown"].as_str().unwrap_or("").to_string();
+            match crate::vault::Vault::open(&db).and_then(|vault| crate::tv_app::begin(vault, port, &shown, false)) {
+                Ok(()) => respond_json(&mut stream, "200 OK", &json!({ "ok": true })).await,
+                Err(e) => respond_json(&mut stream, "400 Bad Request", &json!({ "error": e })).await,
+            }
         }
         ("POST", "/api/password") => {
             let (said, here) = (req.json(), crate::accounts::sirs(&db, req.cookie()).unwrap_or_default());

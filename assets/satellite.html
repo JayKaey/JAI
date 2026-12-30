@@ -122,6 +122,8 @@
 
   input[type=text],input[type=password],input[type=number],select,textarea { width:100%; min-width:0; min-height:56px; padding:0 2px; color:var(--text); background:none; border:0; border-bottom:1px solid var(--edge); border-radius:0; font:400 18px var(--body); outline:none; }
   textarea { padding:14px 2px; min-height:120px; resize:vertical; } select option { background:#0b0c0e; color:#eef3f7; } ::placeholder { color:rgba(var(--ink),.45); opacity:1; } input:not([type=checkbox]):focus,select:focus,textarea:focus { border-color:var(--accent); }
+  #tvApp ol { margin:10px 0 0; padding-left:24px; line-height:1.7; } #tvApp ol b { font-weight:400; color:var(--accent); }
+  #appSign { display:block; margin:18px 0 6px; padding:19px 0; border:1px solid var(--accent); color:var(--accent); text-align:center; text-decoration:none; font-size:16px; } #appShown { min-height:84px; -webkit-text-security:disc; }
   .note { min-height:20px; margin-top:14px; font-size:16px; color:var(--muted); } .err { margin-top:14px; font-size:15px; color:var(--red); }
   .facts { display:grid; grid-template-columns:auto 1fr; } .facts > * { min-height:56px; padding:15px 0; border-bottom:1px solid var(--rule); } .facts span { color:var(--muted); } .facts b { padding-left:20px; font-weight:400; text-align:right; }
   .measures { display:grid; grid-template-columns:1fr 1fr; gap:18px 22px; margin-top:20px; font-size:15px; color:var(--muted); } .measures input { font:300 26px var(--figure); color:var(--text); }
@@ -253,6 +255,14 @@
     <div class="rows">
       <button data-q="Take that off the TV"><svg class="i"><use href="#i-off"/></svg>Clear the TV</button>
       <button data-q="Turn the TV off"><svg class="i"><use href="#i-power"/></svg>Turn it off</button>
+    </div>
+    <div class="rows" id="tvApp" hidden><h2>His app on the TV</h2>
+      <p class="note" id="appSays"></p>
+      <ol id="appMode"><li>On the TV: Apps, then App Settings at the very bottom</li><li>Press 1 2 3 4 5: a small window opens</li><li>Developer mode: On. Host PC IP: <b id="appPc"></b></li><li>Turn the TV off and on again</li></ol>
+      <div id="appPass"><p class="note">Samsung wants to know whose TV this is, once a year. After the sign-in its page shows a few lines of text: select all of it, copy it, and paste it here.</p>
+        <a id="appSign" target="_blank" rel="noopener noreferrer" href="https://account.samsung.com/accounts/TDC/signInGate?clientId=v285zxnl3h&amp;tokenType=TOKEN">Sign in at Samsung</a>
+        <textarea id="appShown" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="What Samsung shows" aria-label="What Samsung shows"></textarea></div>
+      <div class="pair"><button class="second" id="appGo">Put him on the TV</button></div>
     </div>
   </div>
   <div id="p-pc" class="part">
@@ -965,7 +975,7 @@ function show(name, back) {
   document.querySelectorAll(".screen").forEach(s => s.classList.toggle("on", s.id === "s-" + name));
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.to === (deeper ? "more" : name)));
   if (name !== "talk" && !$("text").value.trim()) document.body.classList.remove("writes");
-  $("toast").classList.remove("on"); if (name === "control") poll(); if (name === "account") phones(); wired(); place();
+  $("toast").classList.remove("on"); if (name === "control") { poll(); if ($("p-tv").classList.contains("on")) hisApp(); } if (name === "account") phones(); wired(); place();
   if (name !== "scan" && $("scanVideo").srcObject) stopScan();
 }
 document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => show(b.dataset.to));
@@ -974,9 +984,28 @@ window.addEventListener("popstate", () => { if (!TABS.includes(on)) show("more",
 function part(name) {
   document.querySelectorAll(".part").forEach(p => p.classList.toggle("on", p.id === "p-" + name)); document.querySelectorAll("#parts button").forEach(b => b.classList.toggle("on", b.dataset.part === name));
   try { localStorage.setItem("jai_part", name); } catch (e) {}
+  if (name === "tv") hisApp();
 }
 document.querySelectorAll("#parts button").forEach(b => b.onclick = () => part(b.dataset.part));
 try { if ($("p-" + localStorage.getItem("jai_part"))) part(localStorage.getItem("jai_part")); } catch (e) {}
+
+// ---- his app on the TV: what is still missing for it, one thing after the other ---------
+var appAsked = 0;
+async function hisApp() {
+  clearTimeout(appAsked);
+  let j; try { const r = await fetch("/api/tv/app"); if (!r.ok) return; j = await r.json(); } catch (e) { return; }
+  const mode = j.tv && j.on && !j.open, pass = j.on && j.open && !j.papers, there = $("p-tv").classList.contains("on") && on === "control" && !document.hidden;
+  $("tvApp").hidden = !j.tv; $("appMode").hidden = !mode || !!j.doing; $("appPass").hidden = !pass || !!j.doing; $("appPc").textContent = j.me;
+  $("appGo").hidden = !j.on || !j.open || !!j.doing; $("appGo").textContent = j.app ? "Put it there anew" : "Put him on the TV";
+  $("appSays").textContent = j.doing ? j.doing + " …" : j.ended ? j.ended : j.app ? "He is among the apps of " + j.tv + ": one press and he is there." : !j.on ? "The TV has to be on for it."
+    : j.other ? "The TV lets in another PC than this one." : mode ? "One press and he is there. The TV takes him in its developer mode:" : "One press on the TV, and he is there.";
+  if (there) appAsked = setTimeout(hisApp, j.doing ? 1500 : 6000);
+}
+$("appGo").onclick = async () => {
+  const shown = $("appShown").value;
+  try { await post("/api/tv/app", { shown: shown }); $("appShown").value = ""; } catch (e) { toast(e.message); }
+  hisApp();
+};
 
 // ---- his views and the PC by his fingers: the page tells where they are, the PC what they mean ---------
 var wire = null, due = 0; const down = new Map(), pad = $("pad");
@@ -990,7 +1019,7 @@ function wired() {
   mine.onmessage = (e) => { const j = JSON.parse(e.data); if (j.note) toast(j.note); if (j.views) steered(j); };
   mine.onclose = () => { if (wire === mine) { wire = null; $("padSays").textContent = "No connection to the PC"; setTimeout(wired, 1500); } };
 }
-document.addEventListener("visibilitychange", wired); setInterval(() => tell({}), 10000);
+document.addEventListener("visibilitychange", () => { wired(); if (!document.hidden && on === "control" && $("p-tv").classList.contains("on")) hisApp(); }); setInterval(() => tell({}), 10000);
 function steered(j) {
   $("views").replaceChildren(...j.views.concat({ id: "pc", name: "PC" }).map(v => { const b = document.createElement("button"); b.textContent = v.name; b.classList.toggle("on", v.id === j.on); b.onclick = () => tell({ on: v.id }); return b; }));
   const view = j.views.find(v => v.id === j.on); $("padWrites").classList.toggle("hidden", !!view);

@@ -291,7 +291,7 @@ pub fn render_icon_rgba(size: u32, of: &Colours) -> Vec<u8> {
 
 // ---------------------------------------------------------------------------- encoders ----
 
-fn crc32(bytes: &[u8]) -> u32 {
+pub(crate) fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = 0xFFFF_FFFFu32;
     for &b in bytes {
         crc ^= b as u32;

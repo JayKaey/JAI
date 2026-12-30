@@ -49,6 +49,8 @@
 /satellite_cert.*
 /satellite_key.*
 *.pem
+# (Samsung's own two, which every app for its TVs is signed under: `tv_app`.)
+!assets/samsung_*_ca.pem
 *.key
 *.p8
 *.p12

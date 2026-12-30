@@ -402,6 +402,7 @@ mod tray;
 mod touch;
 mod tts;
 mod tv;
+mod tv_app;
 mod tv_player;
 mod tv_show;
 mod ui_snapshot;

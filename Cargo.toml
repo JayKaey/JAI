@@ -50,6 +50,8 @@ digest_auth = "0.4"
 retina = { version = "=0.4.21", default-features = false }
 rust_h264 = "0.6.1"
 roxmltree = "0.20"
+# The keys and signatures of his app on a Samsung TV (`tv_app`): Samsung takes RSA alone.
+rsa = { version = "0.9", features = ["sha2", "getrandom"] }
 
 # Personal Manager (PIM): the encrypted token vault (AES-256-GCM, master key in the OS keyring),
 # e-mail over IMAP/TLS (same rustls + ring stack as reqwest), MIME parsing, and text from school

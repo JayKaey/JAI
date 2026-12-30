@@ -30,11 +30,11 @@ pub const PAGE: &str = include_str!("../assets/tv.html");
 const VAULT_SERVICE: &str = "tv";
 const TOKEN: &str = "token";
 /// Where a Samsung TV answers: about itself, to its remote (the older ones in the clear), and for its volume (DLNA).
-const ABOUT: u16 = 8001;
+pub(crate) const ABOUT: u16 = 8001;
 const REMOTE: u16 = 8002;
 const RENDERER: u16 = 9197;
 
-static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| reqwest::Client::builder().no_proxy().build().unwrap_or_default());
+pub(crate) static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| reqwest::Client::builder().no_proxy().build().unwrap_or_default());
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -55,7 +55,7 @@ pub struct Tv {
 
 impl Tv {
     /// Its address at `port`. (A pretended TV has one port for everything.)
-    fn at(&self, port: u16) -> String {
+    pub(crate) fn at(&self, port: u16) -> String {
         if self.ip.contains(':') { self.ip.clone() } else { format!("{}:{port}", self.ip) }
     }
 }
@@ -264,10 +264,15 @@ async fn browser_afresh(tv: &Tv) -> Result<(), String> {
     launch(tv, "browser").await.map(drop)
 }
 
+/// Opens the app of that number there. Whether there is one.
+pub(crate) async fn start(tv: &Tv, id: &str) -> bool {
+    HTTP.post(format!("http://{}/api/v2/applications/{id}", tv.at(ABOUT))).timeout(Duration::from_secs(6)).send().await.is_ok_and(|answer| answer.status().is_success())
+}
+
 async fn launch(tv: &Tv, name: &str) -> Result<String, String> {
     let (called, _, ids) = app_named(name).ok_or_else(|| format!("I don't know {name} as an app of the TV, Sir."))?;
     for id in *ids {
-        if HTTP.post(format!("http://{}/api/v2/applications/{id}", tv.at(ABOUT))).timeout(Duration::from_secs(6)).send().await.is_ok_and(|answer| answer.status().is_success()) {
+        if start(tv, id).await {
             return Ok(format!("{called} is opening on the TV, Sir."));
         }
     }
@@ -389,11 +394,13 @@ struct Stage {
     before: Option<&'static str>,
     /// Sir called him from there: he says that he has come.
     called: bool,
+    /// His page stands in his own app (`tv_app`), not in the TV's browser.
+    in_app: bool,
 }
 
 impl Stage {
     fn new(key: String) -> Self {
-        Self { key, clauses: VecDeque::new(), next: 0, news: broadcast::channel(64).0, pages: 0, sounds: false, told: std::time::Instant::now(), until: None, before: None, called: false }
+        Self { key, clauses: VecDeque::new(), next: 0, news: broadcast::channel(64).0, pages: 0, sounds: false, in_app: false, told: std::time::Instant::now(), until: None, before: None, called: false }
     }
 }
 
@@ -440,26 +447,32 @@ pub fn is_his(from: IpAddr) -> bool {
 }
 
 /// What the TV itself gets that asks for his page without a key: the way in, or a dark page that asks again and on which
-/// OK calls him, once he was there. (Some TVs take no address from afar: there his is typed once.)
-pub fn door(from: IpAddr) -> Option<String> {
+/// OK calls him, once he was there. (Some TVs take no address from afar: there his is typed once.) His own app there brings
+/// the `pass` along: opening it is that press of OK.
+pub fn door(from: IpAddr, pass: Option<&str>) -> Option<String> {
     if !is_his(from) {
         return None;
     }
-    let awaited = lock(&STAGE).as_ref().map(|stage| stage.key.clone());
-    if awaited.is_some() && crate::kit::get("tv", "start_page") != Some(json!(true)) {
+    let by_app = pass.and_then(|pass| called(from, pass));
+    let awaited = by_app.clone().or_else(|| lock(&STAGE).as_ref().map(|stage| stage.key.clone()));
+    if by_app.is_none() && awaited.is_some() && crate::kit::get("tv", "start_page") != Some(json!(true)) {
         let _ = crate::kit::put("tv", "start_page", &json!(true));
     }
     Some(crate::satellite::page_of("tv_door.html", include_str!("../assets/tv_door.html")).replace("__NEXT__", &awaited.map_or("5".to_string(), |key| format!("0;url=/tv?k={key}"))))
 }
 
-/// His page for the TV he is on. Its browser keeps a pass of its own there: with it OK calls him on another evening.
-pub fn page() -> String {
-    let pass = crate::kit::get("tv", "pass").and_then(|pass| pass.as_str().map(str::to_string)).unwrap_or_else(|| {
+/// With this the TV calls him: its browser keeps it, and his app there.
+pub(crate) fn pass() -> String {
+    crate::kit::get("tv", "pass").and_then(|pass| pass.as_str().map(str::to_string)).unwrap_or_else(|| {
         let new = crate::streamdeck_bridge::new_token();
         let _ = crate::kit::put("tv", "pass", &json!(new));
         new
-    });
-    crate::satellite::with_core(&crate::satellite::page_of("tv.html", PAGE)).replace("__JAI_PASS__", &pass)
+    })
+}
+
+/// His page for the TV he is on. Its browser keeps the pass: with it OK calls him on another evening.
+pub fn page() -> String {
+    crate::satellite::with_core(&crate::satellite::page_of("tv.html", PAGE)).replace("__JAI_PASS__", &pass())
 }
 
 /// Sir pressed OK on the dark page: he comes to the TV that shows the pass it was given. The key to his page.
@@ -565,6 +578,7 @@ pub fn page_says(v: &Value) {
     let (before, called) = match lock(&STAGE).as_mut() {
         Some(stage) => {
             stage.told = std::time::Instant::now();
+            stage.in_app = v["app"] == true;
             (std::mem::replace(&mut stage.sounds, sounds), sounds && std::mem::take(&mut stage.called))
         }
         None => return,
@@ -632,14 +646,15 @@ fn leave() -> bool {
 
 /// Back to the PC, and the TV to what it did before. Whether he was there.
 pub async fn go_home(ctx: &ToolContext, off: bool) -> bool {
-    let before = lock(&STAGE).as_ref().and_then(|stage| stage.before).filter(|_| !off);
+    let (before, in_app) = lock(&STAGE).as_ref().map_or((None, false), |stage| (stage.before.filter(|_| !off), stage.in_app && !off));
     let there = leave();
     if let (true, Some(tv)) = (there, known()) {
         let given_back = match before {
             Some(app) => launch(&tv, app).await.is_ok(),
             None => false,
         };
-        if !given_back {
+        // (His own app steps aside by itself.)
+        if !given_back && !in_app {
             let _ = press(ctx.pim.config().vault(), &tv, &[if off { "KEY_POWER" } else { "KEY_EXIT" }]).await;
         }
     }
@@ -686,22 +701,29 @@ pub async fn come(ctx: &ToolContext, then: &Value) -> Result<Option<String>, Str
     // (Some TVs open nothing for an address sent to them, others their browser without it: his page may be its start
     // page. Which way it came is tried first the next time.)
     let start_page = crate::kit::get("tv", "start_page") == Some(json!(true));
+    let app = crate::tv_app::on(&tv);
     if !open {
         leave();
         let before = in_front(&tv).await;
         key = crate::streamdeck_bridge::new_token();
         *lock(&STAGE) = Some(Stage { before, ..Stage::new(key.clone()) });
-        let sent = if start_page { browser_afresh(&tv).await } else { browse(vault, &tv, &format!("http://{me}:{port}/tv?k={key}")).await.map(drop) };
+        let sent = match &app {
+            // (His own app asks for him as soon as it stands.)
+            Some(app) if crate::tv_app::open(vault, &tv, app, port).await => Ok(()),
+            _ if start_page => browser_afresh(&tv).await,
+            _ => browse(vault, &tv, &format!("http://{me}:{port}/tv?k={key}")).await.map(drop),
+        };
         if let Err(e) = sent {
             leave();
             return Err(e);
         }
     }
     if !open && !wait_until(Duration::from_secs(20), there).await {
-        let opened = if start_page { browse(vault, &tv, &format!("http://{me}:{port}/tv?k={key}")).await.map(drop) } else { browser_afresh(&tv).await };
-        info!("[TV] {}: {opened:?}", if start_page { "No start page of his; the address" } else { "It took no address; its browser" });
+        let by_address = start_page && app.is_none();
+        let opened = if by_address { browse(vault, &tv, &format!("http://{me}:{port}/tv?k={key}")).await.map(drop) } else { browser_afresh(&tv).await };
+        info!("[TV] {}: {opened:?}", if app.is_some() { "His app didn't open his page; the browser" } else if start_page { "No start page of his; the address" } else { "It took no address; its browser" });
         if wait_until(Duration::from_secs(15), there).await {
-            let _ = crate::kit::put("tv", "start_page", &json!(!start_page));
+            let _ = crate::kit::put("tv", "start_page", &json!(!by_address));
         } else {
             if !is_open() {
                 return Err("The TV's browser didn't open my page, Sir.".into());
@@ -741,6 +763,15 @@ fn rule(pattern: &str) -> Regex {
 
 static ON_AND: LazyLock<Regex> = LazyLock::new(|| {
     rule(r"(?:turn|switch) (?:on TV|TV on) and (?P<then>(?:show|play|put|open|watch|start|say) .+?)(?: (?:on it|there))?|(?:schalte?|mach) TV (?:an|ein) und (?P<dann>(?:zeige?|spiele?|öffne) .+?)(?: darauf| dort)?")
+});
+
+/// "Put yourself on my TV as an app": `tv_app`.
+static AS_APP: LazyLock<Regex> = LazyLock::new(|| {
+    rule(concat!(
+        r"(?:install|set up|add) (?:yourself|your(?: own)? app|jai|jay|the jai app) (?:on|onto|to|for) TV(?: as an? (?:tv )?app)?|(?:put|get|bring|add) (?:yourself|jai|jay) (?:on|onto|to) TV as an? (?:tv )?app|(?:put|get|bring) your(?: own)? app (?:on|onto|to) TV",
+        r"|(?:make yourself|make jai|become|be|turn yourself into|turn into)(?: into)? an? app (?:on|for|of|in) TV|make an app(?: (?:of|out of) (?:yourself|jai))? (?:on|for) TV|(?:make|build)(?: me)? a TV app(?: of yourself)?",
+        r"|(?:installiere?|installier) (?:dich|deine app|jai) (?:auf|am|für|in) TV(?: als app)?|(?:setz|setze|pack|bring|bringe) dich (?:als app )?(?:auf|in) TV(?: als app)?|(?:mach|mache) dich (?:zur|zu einer|als) app (?:auf|am|für) TV|(?:werd|werde|sei) (?:eine )?app (?:auf|am|für) TV",
+    ))
 });
 
 /// Whether it is one order though it holds an "and": "turn the TV on and play my music". (The music stayed at the PC.)
@@ -863,6 +894,14 @@ pub fn command(original: &str) -> Option<Value> {
     static HOME: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:play|bring|put|move|send|switch|get) (?:(?:the|my) )?(?:music|sound|song)(?: back)? (?:(?:on|to|from|through|at) (?:the |my )?(?:pc|computer|headset|headphones|speakers?)|here|upstairs)(?: again)?|(?:spiele?|hol|bring) (?:die |meine )?musik (?:wieder )?(?:(?:am|auf dem|auf den|zum) (?:pc|computer|rechner)|hier|hoch)(?: ab| zurück)?"));
     if HOME.is_match(text) && (crate::tv_player::on() || crate::tv_show::stands()) {
         return Some(json!({ "action": "show", "what": "nothing" }));
+    }
+    if AS_APP.is_match(text) {
+        return Some(json!({ "action": "app" }));
+    }
+    // ("Open your app on the TV": he goes there, and it is his app that opens, where it stands.)
+    static HIS_APP: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:open|start|launch) (?:yourself|jai|jay|(?:your(?: own)?|jais|the jai) app) (?:on|at) TV|(?:öffne|starte|mach) (?:dich|jai|deine app) (?:auf|am) TV(?: auf)?"));
+    if HIS_APP.is_match(text) {
+        return Some(json!({ "action": "talk", "on": true }));
     }
     // ("Connect to my TV": he goes there, and is introduced to it on the way.)
     if (COME.is_match(text) && !text.starts_with("go on on ")) || CONNECT.is_match(text) {
@@ -988,9 +1027,9 @@ pub fn only_looks(args: &Value) -> bool {
 pub fn definition() -> Value {
     json!({"type": "function", "function": {
         "name": TOOL,
-        "description": "Sir's Samsung TV in the living room: J.A.I. talks from the TV (\"talk from the TV\", \"come back to the PC\"), turns the TV on or off, louder or quieter, mutes it, changes its channel or HDMI source, opens YouTube, Netflix or another app on the TV, shows the PC's screen, a window, music, pictures, a timer or the countdown on the TV, plays a video there, says something to whoever is downstairs.",
+        "description": "Sir's Samsung TV in the living room: J.A.I. talks from the TV (\"talk from the TV\", \"come back to the PC\"), turns the TV on or off, louder or quieter, mutes it, changes its channel or HDMI source, opens YouTube, Netflix or another app on the TV, shows the PC's screen, a window, music, pictures, a timer or the countdown on the TV, plays a video there, says something to whoever is downstairs, puts himself onto the TV as an app.",
         "parameters": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["talk", "on", "off", "volume", "mute", "open", "pause", "play", "channel", "source", "connect", "forget", "ears", "status", "show", "watch", "say"]},
+            "action": {"type": "string", "enum": ["talk", "on", "off", "volume", "mute", "open", "pause", "play", "channel", "source", "connect", "forget", "ears", "status", "show", "watch", "say", "app"]},
             "on": {"type": "boolean", "description": "for talk and mute: true = from the TV, muted"},
             "app": {"type": "string", "description": "YouTube, Netflix, Prime Video, Disney Plus, Spotify"},
             "what": {"type": "string", "enum": ["window", "music", "pictures", "sign", "timer", "clock", "new_year", "fireworks", "nothing"], "description": "for show"},
@@ -1010,6 +1049,7 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     let vault = ctx.pim.config().vault();
     let on = args["on"].as_bool().unwrap_or(true);
     let line = match args["action"].as_str().unwrap_or("") {
+        "app" => return crate::tv_app::order(&vault, ctx.config.read(|c| c.satellite.port)).await,
         // (Somebody may be watching there.)
         "talk" if on && args["ask"] == true && !on_stage() => {
             ctx.focus.note_offer(crate::focus::PendingOffer { tool: TOOL.into(), args: json!({ "action": "talk", "on": true }), terminate: None });
@@ -1030,6 +1070,7 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
             }
         }
         // (His yes to the question above; the desktop asks for the password itself.)
+
         "let_in" => {
             crate::worldwide_tunnel::let_in(ctx.config.read(|c| c.satellite.port)).await?;
             let then = Some(args["then"].clone()).filter(|then| then["action"].is_string() && then["action"] != "let_in");
@@ -1165,13 +1206,17 @@ mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    const ITSELF: &str = r#"{"device":{"OS":"Tizen","PowerState":"on","TokenAuthSupport":"true","modelName":"UE55TEST","name":"[TV] Samsung 7 Series (55)","type":"Samsung SmartTV","wifiMac":"aa:bb:cc:01:02:03"},"name":"[TV] Samsung 7 Series (55)","type":"Samsung SmartTV","version":"2.0.25"}"#;
+    const ITSELF: &str = r#"{"device":{"OS":"Tizen","PowerState":"on","TokenAuthSupport":"true","developerIP":"127.0.0.1","developerMode":"1","modelName":"UE55TEST","name":"[TV] Samsung 7 Series (55)","type":"Samsung SmartTV","wifiMac":"aa:bb:cc:01:02:03"},"name":"[TV] Samsung 7 Series (55)","type":"Samsung SmartTV","version":"2.0.25"}"#;
 
     #[test]
     fn orders_about_the_tv_are_known() {
         let _one = crate::kit::test_lock();
         for (said, asked) in [
             ("Talk from the TV", json!({"action": "talk", "on": true})),
+            ("Open your app on the TV", json!({"action": "talk", "on": true})),
+            ("Öffne deine App auf dem Fernseher", json!({"action": "talk", "on": true})),
+            ("Put yourself on my TV as an app", json!({"action": "app"})),
+            ("Installier dich auf meinem Fernseher", json!({"action": "app"})),
             ("Speak to me through my TV downstairs", json!({"action": "talk", "on": true})),
             ("Go over to the Samsung TV", json!({"action": "talk", "on": true})),
             ("Switch to the TV in the living room", json!({"action": "talk", "on": true})),
@@ -1318,6 +1363,7 @@ mod tests {
     async fn his_page_opens_for_the_known_tv_and_calls_him_only_with_its_pass() {
         let _one = crate::kit::test_lock();
         let (his, other): (IpAddr, IpAddr) = ("192.0.2.7".parse().unwrap(), "192.0.2.8".parse().unwrap());
+        let door = |from| door(from, None);
         assert!(door(his).is_none(), "no TV is known yet");
         crate::kit::put("tv", "mine", &json!(Tv { name: "TV".into(), ip: "192.0.2.7".into(), ..Tv::default() })).unwrap();
         assert!(door(other).is_none());
@@ -1368,6 +1414,15 @@ mod tests {
                     let mut head = [0u8; 2048];
                     let n = tcp.peek(&mut head).await.unwrap_or(0);
                     let first = String::from_utf8_lossy(&head[..n]).lines().next().unwrap_or("").to_string();
+                    // (Its developer port: it takes an app of his, `tv_app`.)
+                    if head.starts_with(b"CNXN") {
+                        let (asked, app) = crate::tv_app::tests::a_tv(tcp).await;
+                        lock(&list).extend(asked);
+                        if let Ok(file) = std::env::var("JAI_PRETEND_TV") {
+                            let _ = std::fs::write(format!("{file}.wgt"), app);
+                        }
+                        return;
+                    }
                     lock(&list).push(first.clone());
                     if first.contains("/channels/") {
                         let (_, mut reader, writer) = crate::ws_client::accept(tcp).await.unwrap();
@@ -1385,6 +1440,9 @@ mod tests {
                     let asked = String::from_utf8_lossy(&asked).to_string();
                     let answer = match () {
                         _ if first.starts_with("GET /api/v2/ ") => ITSELF.to_string(),
+                        _ if first.contains("/applications/jai") && lock(&list).iter().any(|told| told.contains("vd_appinstall")) => {
+                            format!("{{\"id\":\"{}\"}}", first.split('/').nth(4).and_then(|rest| rest.split(' ').next()).unwrap_or(""))
+                        }
                         _ if first.contains("/applications/111299001912 ") || first.contains("/applications/org.tizen.browser ") => "{\"ok\":true}".to_string(),
                         _ if first.starts_with("POST /ws/apps/YouTube ") => {
                             lock(&list).push(asked);

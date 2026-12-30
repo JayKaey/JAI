@@ -64,8 +64,12 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
   ear.fftSize = 1024; ear.connect(sound.destination);
   var turn = Promise.resolve(), playing = [], free = 0, hushed = 0;
   var born = Date.now();
+  // (In his own app on the TV this page stands in a frame, which wants to know that he is there.)
+  var inApp = window.parent !== window;
+  function up(what) { if (inApp) window.parent.postMessage({ jai: what }, "*"); }
   function tell(more) {
-    var r = new XMLHttpRequest(), sounds = sound.state === "running", news = { sound: sounds, ear: !!(navigator.mediaDevices || navigator.webkitGetUserMedia), browser: navigator.userAgent };
+    var r = new XMLHttpRequest(), sounds = sound.state === "running", news = { sound: sounds, ear: !!(navigator.mediaDevices || navigator.webkitGetUserMedia), app: inApp, browser: navigator.userAgent };
+    if (line && line.readyState === 1) up("here");
     for (var k in more || {}) news[k] = more[k];
     r.open("POST", at("/tv/ready")); r.setRequestHeader("Content-Type", "application/json"); r.send(JSON.stringify(news));
     $("note").textContent = away ? "J.A.I. IS UPSTAIRS" : !sounds ? "PRESS OK TO HEAR ME" : Date.now() - born < 20000 ? "OK   SPEAK OR WRITE" : "";
@@ -104,7 +108,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
   // (The first key of its remote gives the page its sound, and the whole screen.)
   function unlock() {
     var page = document.documentElement, whole = page.requestFullscreen || page.webkitRequestFullscreen, asked;
-    if (whole && !document.fullscreenElement && !document.webkitFullscreenElement) { try { asked = whole.call(page); if (asked && asked.catch) asked.catch(function () {}); } catch (e) {} }
+    if (whole && !inApp && !document.fullscreenElement && !document.webkitFullscreenElement) { try { asked = whole.call(page); if (asked && asked.catch) asked.catch(function () {}); } catch (e) {} }
     if (sound.resume) sound.resume().then(function () { tell(); }, function () { tell(); }); else tell();
     if (here && !held && film.paused && film.src) starts();
   }
@@ -130,18 +134,19 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
   function pressed(e) {
     if (e.target === spoken) return;
     var ready = sound.state === "running" && Date.now() - born > 5000 && (e.type !== "keydown" || e.keyCode === 13);
-    var whole = document.fullscreenElement || document.webkitFullscreenElement;
+    var whole = inApp || document.fullscreenElement || document.webkitFullscreenElement;
     unlock();
     if (ready) setTimeout(open, whole ? 0 : 700);
   }
   ["click", "keydown", "touchend"].forEach(function (what) { document.addEventListener(what, pressed); });
+  document.addEventListener("keydown", function (e) { if (e.keyCode === 10009 && e.target !== spoken) up("leave"); });
   // (The PC speaks itself again when it hears nothing of this page for twelve seconds.)
   setInterval(function () { if (!away) tell(); }, 3000);
 
   // ---- what he hears of the PC -------------------------------------------------------------
   var line = new EventSource(at("/tv/events"));
   line.onopen = function () { away = false; tell(); };
-  line.onerror = function () { if (line.readyState === 2) { away = true; tell(); } };
+  line.onerror = function () { if (line.readyState === 2) { away = true; tell(); up("lost"); } };
   line.onmessage = function (e) {
     var m = JSON.parse(e.data);
     if (m.colours) { colours = m.colours; accent = rgb(m.colours.accent); deep = rgb(m.colours.deep); if (m.colours.alert) warn = rgb(m.colours.alert); ink = rgb(m.colours.ink); document.body.style.color = m.colours.ink; }
@@ -161,7 +166,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
     if (m.guest) guest(m.guest);
     if (m.turn) picture(seen + m.turn);
     if (m.go) location.href = m.go;
-    if (m.bye) { stand(null); hush(1e9); away = true; line.close(); tell(); }
+    if (m.bye) { stand(null); hush(1e9); away = true; line.close(); tell(); up("leave"); }
   };
 
   // ---- Sir's widgets, left and right of him: he works out what they show, a clock and what runs out tick here ------
@@ -603,7 +608,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
   setInterval(function () {
     var p = pace; pace = { frames: 0, late: 0, worst: 0, cost: 0 };
     if (away || !p.frames) return;
-    p.cost = Math.round(p.cost / p.frames * 10) / 10; p.worst = Math.round(p.worst); p.size = canvas.width + "x" + canvas.height + " of " + window.innerWidth + "x" + window.innerHeight + "@" + window.devicePixelRatio; p.shows = here ? here.kind : "core"; p.seconds = 20;
+    p.cost = Math.round(p.cost / p.frames * 10) / 10; p.worst = Math.round(p.worst); p.size = canvas.width + "x" + canvas.height + " of " + window.innerWidth + "x" + window.innerHeight + "@" + window.devicePixelRatio; p.shows = here ? here.kind : "core"; p.him = him ? his.width + "x" + his.height : "rings"; p.seconds = 20;
     tell({ pace: p });
   }, 20000);
   function draw(ms) {
@@ -612,8 +617,9 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
     var gap = ms - last, began = performance.now(), cost;
     paint(ms); cost = performance.now() - began;
     pace.frames++; pace.cost += cost; if (gap < 5000) { if (gap > 40) pace.late++; pace.worst = Math.max(pace.worst, gap); }
-    // (A TV that can't keep up for two seconds gets him a little less sharp, and smooth.)
-    slow = Math.max(0, slow + (gap > 24 && gap < 200 ? 1 : -1)); if (him && slow > 60 && sharp > .5) { sharp *= .75; slow = 0; size(); }
+    // (A TV whose graphics card can't keep up for two seconds gets him a little less sharp, and smooth. One that is slow at
+    // reckoning him, as Samsung's of 2024 is, gains nothing by that: there he stays sharp.)
+    slow = Math.max(0, slow + (gap > 24 && gap < 200 && cost < 10 ? 1 : -1)); if (him && slow > 60 && sharp > .6) { sharp *= .85; slow = 0; size(); }
   }
   // Him as the PC draws him: in the middle, small beside what stands there, or his voice alone.
   function core(ms, dt, time) {

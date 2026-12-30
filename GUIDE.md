@@ -3316,6 +3316,18 @@ remote's microphone button while the TV's keyboard is open and dictate it, if yo
 through the TV" asks the TV's browser for a microphone of its own (one plugged in at its USB port, say); a TV
 warns of that page first, because its certificate is this PC's own.
 
+**As an app of its own on the TV** (`tv_app.rs`). "Put yourself on my TV as an app", or on your phone's page
+under Control, TV: he makes an app of himself and puts it among the TV's apps. One press opens it and he is
+there; when you call him to the TV he opens it himself, a good deal quicker than its browser. The app is a
+frame around his page (`assets/tv_app`): all it shows still comes from this PC, and when the PC starts anew
+he comes back into it by himself. Two things a Samsung TV asks for first:
+- Its developer mode, with this PC's address in it: on the TV Apps, then App Settings at the very bottom, 1 2
+  3 4 5, "Developer mode" on, the address (his page shows it), and the TV off and on again.
+- Two certificates by Samsung for your TV, which it makes for a sign-in with your Samsung account. You sign in
+  on Samsung's own page; what that page shows afterwards you paste into his. He uses it once and keeps
+  nothing of it. Samsung learns the TV's number, as it does from every maker of TV apps. The keys and the
+  certificates lie in the vault and hold for a year. Then he asks for the sign-in again; the app stays.
+
 **What stands on the PC, on the TV** (`tv_show.rs`). "Show my screen on the TV" (or "my second monitor",
 "this window", "Discord"): a live film of it with the PC's sound, as large as the TV takes (1920 × 1080)
 and a second or two behind. "Show the news on the TV", "show the party lyrics on the TV": a view of his

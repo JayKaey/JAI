@@ -95,6 +95,8 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-30",
         name: "Calm beside your games",
         entries: &[
+            new("J.A.I. as an app on your TV", "One press among the TV's apps and he is there. He puts himself onto your Samsung TV.", "tv_app"),
+            fixed("His core on the TV is sharp", "A slow TV drew him coarser and coarser and was no quicker for it. Now he stays sharp."),
             new("Widgets on your TV and your desktop", "The time, the weather, your day, the music, timers or the PC's load, always in sight.", "screen_widgets"),
             new("He builds the widgets he has not got", "Name what it should show: he finds what answers it, puts it up and keeps it true.", "own_widgets"),
             new("Your PC's music and sound on your phone", "“Listen on this phone” on its page: it goes on with the screen off, wherever you are.", "phone_sound"),
@@ -2318,6 +2320,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "He speaks from your Samsung TV over your home network, while the PC stays where it is: his voice comes out of the TV's speakers, his core and his words stand on its screen. Your phone's page is his ear down there: with \"Listen all the time\" you lay it down and say his name, and he answers from the TV. What stands on this PC he shows there: the screen, one window, your music, pictures, a timer, the countdown to New Year. He plays videos there, says a word to whoever is down there, and works the TV as its remote does: on and off, louder and quieter, YouTube or Netflix.",
         say: &["Jay, talk from the TV.", "Jay, show my screen on the TV.", "Jay, play Thunderstruck on the TV.", "Jay, count down to New Year on the TV.", "Jay, say on the TV that dinner is ready.", "Jay, come back to the PC.", "Jay, set the TV to 15."],
         know: "For Samsung TVs from 2016 on. The first time, the TV asks on its screen whether he may. After that, OK on his page in the TV's browser brings him, and OK while he is there opens a line to write or dictate. Its setting \"Power on with mobile\" lets him wake it from its sleep.",
+    },
+    Explanation {
+        id: "tv_app",
+        title: "J.A.I. as an app on your TV",
+        what: "He makes an app of himself and puts it among the apps of your Samsung TV. One press on its remote opens it and he is there, and when you call him to the TV he opens it himself, where the TV's browser takes its time and has to be shown his page. The app is a frame around that page: all it shows still comes from your PC. When the PC starts anew, he comes back into it by himself.",
+        say: &["Jay, put yourself on my TV as an app.", "Jay, talk from the TV."],
+        know: "Your phone's page leads through it, under Control, TV. The TV has to be in its developer mode with this PC's address in it, and Samsung wants a sign-in with your Samsung account once a year: for it Samsung makes the two certificates the TV asks for. What Samsung shows you is used once and never kept; the certificates lie in his vault. For Samsung TVs from 2017 on.",
     },
     Explanation {
         id: "tv_player",
