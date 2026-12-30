@@ -377,7 +377,7 @@ async fn handle_party<S: AsyncWrite + Unpin>(stream: &mut S, app: &Jai, req: &Re
 async fn tv_events(mut stream: tokio::net::TcpStream, app: Jai) {
     use tokio::sync::broadcast::error::RecvError;
     let Some(mut news) = crate::tv::join() else { return };
-    let mut line = format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\ndata: {}\n\ndata: {}\n\n", crate::tv_show::now(), crate::party_guests::code());
+    let mut line = format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\ndata: {}\n\ndata: {}\n\ndata: {}\n\n", json!({ "at": chrono::Utc::now().timestamp_millis() }), crate::tv_show::now(), crate::party_guests::code());
     let (mut told, mut quiet) = (serde_json::Map::new(), 0);
     loop {
         if !crate::tv::page_lives() || !line.is_empty() && (stream.write_all(line.as_bytes()).await.is_err() || stream.flush().await.is_err()) {
@@ -393,6 +393,7 @@ async fn tv_events(mut stream: tokio::net::TcpStream, app: Jai) {
                 quiet += 1;
                 let mut news = core_now(&app);
                 news.insert("quick".to_string(), json!(crate::tv_show::steered()));
+                news.insert("tiles".to_string(), crate::tiles::on_tv());
                 news.retain(|part, now| told.get(part) != Some(&*now));
                 if !news.is_empty() {
                     told.extend(news.clone());
@@ -1129,6 +1130,8 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
                 respond_json(&mut stream, "503 Service Unavailable", &json!({ "error": "His voice is not ready." })).await;
             }
         }
+        // What the PC plays, as long as the phone takes it and is logged in.
+        ("GET", "/api/sound.mp3") => crate::phone_sound::serve(&mut stream, || matches!(caller(&req, &token, &db), Some(Caller::Sir))).await,
         // The cover of what plays.
         ("GET", "/api/cover") => {
             let cover = match crate::music::now_playing().await {
@@ -1142,6 +1145,7 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
         }
         ("GET", "/api/state") => {
             let since: u64 = req.param("since").and_then(|s| s.parse().ok()).unwrap_or(0);
+            crate::phone_sound::page_seen();
             // (Asking the players takes a moment: only for the page with their keys.)
             let music = if req.param("music").is_some() { crate::music::now_playing().await } else { None };
             let music = music.map(|m| {
@@ -1167,6 +1171,7 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
                     "telemetry": app.telemetry(),
                     "guardian": crate::remote_guardian::snapshot(),
                     "tunnel": crate::worldwide_tunnel::snapshot(),
+                    "widgets": crate::tiles::told(),
                     "workout": tools.workout.snapshot(tools.pim.calendar()).ok(),
                     "protocols": tools.protocols.list().iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
                     "wake_relay_url": tools.config.read(|c| c.satellite.wake_relay_url.clone()),
@@ -1695,17 +1700,18 @@ mod tests {
     /// no key in a link, none sent along by another site's page, and none that was logged out.
     #[tokio::test]
     async fn his_phone_logs_in_once_and_no_link_opens_anything() {
+        // (A name of its own: wrong passwords are counted by name, and other tests try some for theirs.)
         let dir = std::env::temp_dir().join(format!("jai_phone_login_{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("jai_memory.db").to_string_lossy().to_string();
-        crate::accounts::make_admin(&db, &crate::vault::Vault::open(&db).unwrap(), "Mustermann", "geheim123").unwrap();
+        crate::accounts::make_admin(&db, &crate::vault::Vault::open(&db).unwrap(), "Musterperson", "geheim123").unwrap();
         let ask = |head: String| async move {
             let mut stream: &[u8] = head.as_bytes();
             read_request(&mut stream, |_| true).await.unwrap()
         };
         let peer = "192.168.1.7:5000".parse().unwrap();
         let login = |password: &str| {
-            let body = json!({ "name": "Mustermann", "password": password, "page": true }).to_string();
+            let body = json!({ "name": "Musterperson", "password": password, "page": true }).to_string();
             ask(format!("POST /api/login HTTP/1.1\r\nUser-Agent: Mozilla/5.0 (iPhone)\r\nContent-Length: {}\r\n\r\n{body}", body.len()))
         };
         let mut answer = Vec::new();

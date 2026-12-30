@@ -201,7 +201,11 @@ pub(crate) fn glow(p: &Painter, id: egui::Id, centre: Pos2, reach: f32, crisp: b
         light.covers = true;
         return light;
     }
-    Light::glowing(p, id, Rect::from_center_size(centre, vec2(reach * 2.0, reach * 2.0)), ((reach * 2.0 / 2.6) as usize).clamp(32, 230))
+    let cells = ((reach * 2.0 / 2.6) as usize).clamp(32, 230);
+    // (The blur spreads some cells at least: about a small core it needs more room, or the map's edge shows.)
+    let wide = cells + 64usize.saturating_sub(cells) / 3;
+    let side = reach * 2.0 * wide as f32 / cells as f32;
+    Light::glowing(p, id, Rect::from_center_size(centre, vec2(side, side)), wide)
 }
 
 /// A ring standing in space: turned by `angle` about an axis lying in the screen at `axis`,

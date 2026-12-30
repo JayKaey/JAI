@@ -21,6 +21,8 @@ Speech recognition, answers, and the voice all run locally. Setup downloads the 
 - “Jay, when the download is done, shut down the PC” or “Jay, stop the music after this song.” [He waits for it](GUIDE.md#when-this-is-done-do-that).
 - “Jay, call me when my alarm goes off” or “Jay, call Max and tell him I'm late.” [He has a telephone line of his own](GUIDE.md#telephone).
 - “Jay, talk from the TV”, “Jay, show my screen on the TV” or “Jay, count down to New Year on the TV.” [He speaks from your Samsung TV](GUIDE.md#samsung-tv), shows there what you want and works it like its remote.
+- “Jay, let me listen to the music on my phone.” [Phone page](GUIDE.md#phone-page): what your PC plays, wherever you are.
+- “Jay, put a clock and the weather on the TV” or “Jay, make a widget that shows my next lesson.” [Widgets on your TV and your desktop](GUIDE.md#widgets-on-the-tv-and-the-desktop): one he has not got he builds.
 - “Jay, play my music on the TV”, “Jay, let my guests in” or “Jay, let's do a quiz.” [Your guests have a page of their own](GUIDE.md#samsung-tv) for songs, pictures and answers.
 - On your phone, log in once on [his page](GUIDE.md#phone-page): talk to him, turn the Earth with your fingers and use the phone as the PC's touchpad.
 - “Jay, turn off the screens.” They all go dark while the PC goes on, [now or at a time](GUIDE.md#pc-power).

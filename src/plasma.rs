@@ -73,10 +73,10 @@ impl Window {
         id.is_empty() || self.desktops.is_empty() || self.desktops.iter().any(|d| d == id)
     }
 
-    /// One of his own that is no view: his keys' layer (it carries no name), his orb or the mark
-    /// of what his hand control means.
+    /// One of his own that is no view: his keys' layer (it carries no name), his orb, the mark
+    /// of what his hand control means, or one of Sir's widgets.
     pub fn his_layer(&self) -> bool {
-        self.pid == std::process::id() && (self.title.is_empty() || self.title == crate::wallpaper::ORB_TITLE || self.title == crate::gui::MARK_TITLE)
+        self.pid == std::process::id() && (self.title.is_empty() || self.title == crate::wallpaper::ORB_TITLE || self.title == crate::gui::MARK_TITLE || self.title.starts_with(crate::gui_tiles::TITLE))
     }
 
     fn cover(&self) -> Option<[i32; 4]> {

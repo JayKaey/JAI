@@ -6,7 +6,6 @@
 <meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="J.A.I.">
 <link rel="manifest" href="/satellite/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/satellite/static/icon-192.png">
@@ -81,7 +80,7 @@
   #send { flex:none; width:56px; height:56px; border-radius:50%; background:var(--accent); color:#000; }
   body.writes #dock,body.deaf #dock,body:not([data-on=talk]) #dock,body:not([data-on=talk]) #line { display:none; } body.writes[data-on=talk] #line,body.deaf[data-on=talk] #line { display:flex; }
 
-  #tabs { position:relative; z-index:3; flex:none; display:flex; padding:0 var(--side) max(8px, env(safe-area-inset-bottom)); border-top:1px solid var(--rule); background:var(--bg); }
+  #tabs { position:relative; z-index:3; flex:none; display:flex; padding:0 var(--side) max(8px, calc(env(safe-area-inset-bottom) - 12px)); border-top:1px solid var(--rule); background:var(--bg); } .short #tabs { padding-bottom:0; }
   #tabs button { position:relative; flex:1 1 0; min-height:64px; flex-direction:column; gap:6px; font:400 14px/1 var(--body); color:var(--muted); } #tabs button.on { color:var(--accent); }
   #tabs button.on::before { content:""; position:absolute; top:-1px; width:40px; height:2px; background:var(--accent); }
 
@@ -101,6 +100,8 @@
   .choose { display:flex; gap:30px; margin-bottom:20px; } .choose button { position:relative; min-height:46px; font-size:18px; color:var(--muted); } .choose button.on { color:var(--text); }
   .choose button.on::after { content:""; position:absolute; left:0; right:0; bottom:5px; height:2px; background:var(--accent); }
   .part { display:none; } .part.on { display:block; }
+  .tile { display:flex; min-height:60px; align-items:center; gap:10px; border-bottom:1px solid var(--rule); } .tile span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .tile button { min-width:58px; min-height:44px; border:1px solid var(--edge); font-size:15px; color:var(--muted); } .tile button.on { border-color:var(--accent); background:var(--accent); color:#000; }
   #cover { width:min(58%, calc(var(--h,800px) * .21)); aspect-ratio:1; margin:0 auto 20px; display:grid; place-items:center; color:var(--muted); background:center/cover no-repeat rgba(var(--ink),.06); clip-path:polygon(0 0, 100% 0, 100% calc(100% - 20px), calc(100% - 20px) 100%, 0 100%); } #cover svg.i { width:44px; height:44px; stroke-width:1; } #cover.in svg { display:none; }
   #song { text-align:center; font:400 23px/1.25 var(--head); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; } #artist { min-height:24px; margin-top:4px; text-align:center; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .way { position:relative; height:2px; margin:24px 0 10px; background:var(--rule); } .way i { position:absolute; left:0; top:0; height:2px; background:var(--accent); transition:width .5s linear; }
@@ -160,6 +161,7 @@
   <symbol id="i-pc" viewBox="0 0 24 24"><path d="M4 4h16v11H4zM2.5 19h19M10 15v4M14 15v4"/></symbol>
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z"/></symbol>
   <symbol id="i-ear" viewBox="0 0 24 24"><path d="M7 10a5 5 0 0 1 10 0c0 4-4 4-4 7.5a2.7 2.7 0 0 1-5 1.2M10 10.2a2 2 0 0 1 4 0c0 1.6-1.6 1.7-1.8 3"/></symbol>
+  <symbol id="i-hear" viewBox="0 0 24 24"><path d="M4 19v-6a8 8 0 0 1 16 0v6M4 14h3.5v6H4zM16.5 14H20v6h-3.5z"/></symbol>
   <symbol id="i-voice" viewBox="0 0 24 24"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3"/></symbol>
   <symbol id="i-weather" viewBox="0 0 24 24"><circle cx="8.5" cy="8.5" r="3"/><path d="M8.5 2.5v1.2M2.5 8.5h1.2M4.3 4.3l.9.9M12.7 4.3l-.9.9M8 19h9a3.2 3.2 0 0 0 .3-6.4 4.6 4.6 0 0 0-8.7.9A2.8 2.8 0 0 0 8 19z"/></symbol>
   <symbol id="i-ride" viewBox="0 0 24 24"><circle cx="6" cy="16" r="3.3"/><circle cx="18" cy="16" r="3.3"/><path d="M6 16l4-6h5l3 6M10 10L8.5 7.5H6M15 10l1-3h2.5"/></symbol>
@@ -220,7 +222,7 @@
   <form id="padWrites"><input type="text" id="padText" placeholder="Write on the PC" aria-label="Write on the PC" autocomplete="off" enterkeyhint="send"><button type="button" data-key="back" aria-label="Backspace"><svg class="i"><use href="#i-rub"/></svg></button><button type="button" data-key="enter" aria-label="Enter"><svg class="i"><use href="#i-enter"/></svg></button><button type="button" data-key="escape">Esc</button></form>
 </section>
 <section id="s-control" class="screen sir-only">
-  <div class="choose" id="parts"><button data-part="music" class="on">Music</button><button data-part="tv">TV</button><button data-part="pc">PC</button></div>
+  <div class="choose" id="parts"><button data-part="music" class="on">Music</button><button data-part="tv">TV</button><button data-part="pc">PC</button><button data-part="widgets">Widgets</button></div>
   <div id="p-music" class="part on">
     <div id="cover"><svg class="i"><use href="#i-song"/></svg></div>
     <div id="song">Nothing plays</div><div id="artist"></div>
@@ -233,6 +235,7 @@
     </div>
     <div class="level"><button data-q="Volume down" aria-label="Quieter">&minus;</button>Volume<button data-q="Volume up" aria-label="Louder">+</button></div>
     <div class="rows">
+      <label><svg class="i"><use href="#i-hear"/></svg><span id="hearLine">Listen on this phone</span><input id="listen" class="switch" type="checkbox"></label>
       <button data-q="Play the music through my TV"><svg class="i"><use href="#i-tv"/></svg>Play it on the TV</button>
       <button data-q="Sleep timer 30 minutes"><svg class="i"><use href="#i-moon"/></svg>Stop in 30 minutes</button>
     </div>
@@ -265,6 +268,12 @@
     <details><summary>What runs on it</summary><pre id="processes"></pre></details>
     <details><summary>Its notices</summary><pre id="pager"></pre></details>
     <p id="worldLink" class="note"></p>
+  </div>
+  <div id="p-widgets" class="part">
+    <div id="tiles" class="rows"></div>
+    <label for="wish">Something else</label><input id="wish" type="text" maxlength="80" autocomplete="off" placeholder="The bitcoin price">
+    <div class="pair"><button class="second" data-on="the TV">On the TV</button><button class="second" data-on="my screen">On the PC</button></div>
+    <p class="note">What he has not got yet, he builds.</p>
   </div>
 </section>
 
@@ -455,10 +464,10 @@ async function phones(gone) {
 }
 $("othersOut").onclick = () => phones("others");
 $("pw").onsubmit = async (e) => {
-  e.preventDefault();
+  e.preventDefault(); $("pwNote").textContent = "8 to 20 characters. Every other phone has to log in again.";
   try { await post("/api/password", { old: $("pwOld").value, new: $("pwNew").value }); $("pw").reset(); show("account"); toast("Your password is changed."); } catch (x) { $("pwNote").textContent = x.message; }
 };
-let since = 0, lastSent = 0, pending = null, busy = false, song = null;
+let since = 0, lastSent = 0, pending = null, busy = false, song = null, hears = false, told = false;
 let workout = null, restDeadline = 0, restNotified = 0;
 
 function add(text, cls) {
@@ -470,8 +479,10 @@ function add(text, cls) {
 function put(d, text) { d.classList.remove("wait"); d.textContent = text; place(); $("log").scrollTop = $("log").scrollHeight; }
 
 // Pushed content: "AIRDROP|id|name" is a file, "SCAN|mode" opens the scanner, links are clickable.
-function pushed(text) {
+function pushed(text, old) {
   if (text.startsWith("ACT|")) return; // an order for the iPhone app, not for this page
+  if (old && /^(SCAN|LISTEN)\|/.test(text)) return; // what he did here before the page was opened anew
+  if (text.startsWith("LISTEN|")) { listen(text.endsWith("on")); return; }
   if (text.startsWith("AIRDROP|")) {
     const [, id, name] = text.split("|");
     const d = add("", "push"); d.classList.add("drop");
@@ -560,7 +571,8 @@ async function shrink(file, max) {
 let audio = null, ears = null, voice = null, turn = 0;
 // (An iPhone whose switch stands on silent keeps a page still, unless it says that its sound is wanted. Only while he
 // speaks: it stops the phone's own music.)
-function session(speaks) { try { navigator.audioSession.type = speaks && !ear ? "playback" : "auto"; } catch (e) {} }
+const radio = new Audio();
+function session(speaks) { radio.volume = speaks ? .3 : 1; try { navigator.audioSession.type = speaks && !ear ? "playback" : "auto"; } catch (e) {} }
 function sounds() {
   if (audio) return;
   audio = new (window.AudioContext || window.webkitAudioContext)(); ears = audio.createAnalyser(); ears.fftSize = 1024; ears.connect(audio.destination);
@@ -608,6 +620,52 @@ function plainly(text) {
   speechSynthesis.cancel(); speechSynthesis.speak(u);
 }
 
+// ---- what the PC plays, on this phone: a station with one listener, which goes on with the screen off --------------
+var held = false, tries = 0, again = 0, stood = 0, heardAt = 0;
+const HEAR = "Listen on this phone";
+function listen(wanted) {
+  hears = wanted; held = false; stood = 0; clearTimeout(again); radio.pause();
+  $("listen").checked = wanted; $("hearLine").textContent = wanted ? "The sound is coming" : HEAR;
+  if (!wanted) { tries = 0; radio.removeAttribute("src"); radio.load(); onLockScreen(); return; }
+  // (Always from now on: what waited in the old line is long over.)
+  radio.src = "/api/sound.mp3?at=" + Date.now();
+  radio.play().catch(e => {
+    if (!hears || e.name !== "NotAllowedError") return;   // (Another start came first, or `broke` sees to it.)
+    listen(false); show("control"); part("music"); $("hearLine").textContent = "One tap starts the sound";
+  });
+}
+function broke() {
+  if (!hears || held) return;
+  if (++tries > 5) { listen(false); toast("The sound broke off."); return; }
+  clearTimeout(again); again = setTimeout(() => { if (hears) listen(true); }, tries * 1200);
+}
+radio.onerror = radio.onended = broke;
+radio.onplaying = () => { $("hearLine").textContent = HEAR; onLockScreen(); };
+// (Headphones pulled out, a call that came: the phone itself has stopped it.)
+radio.onpause = () => { if (hears && !held && radio.paused && !radio.error && !radio.ended) listen(false); };
+$("listen").onchange = () => { tries = 0; listen($("listen").checked); };
+// (Every three seconds: a line that died without a word, as on the way from the Wi-Fi into the street.)
+function flows() {
+  if (!hears || held) return;
+  stood = radio.currentTime === heardAt ? stood + 1 : 0; heardAt = radio.currentTime;
+  if (!stood && heardAt > 9) tries = 0;
+  if (stood > 4) { stood = 0; broke(); }
+}
+function onLockScreen() {
+  const s = navigator.mediaSession; if (!s || !window.MediaMetadata) return;
+  if (!hears) { s.metadata = null; s.playbackState = "none"; return; }
+  s.metadata = new MediaMetadata({ title: song ? song.title : "Your PC", artist: song ? song.artist : "J.A.I.", artwork: song ? [{ src: "/api/cover?of=" + encodeURIComponent(song.title), sizes: "512x512", type: "image/jpeg" }] : [] });
+  s.playbackState = held ? "paused" : "playing";
+}
+if (navigator.mediaSession) {
+  const ask = q => post("/api/chat", { text: q }).then(() => setTimeout(poll, 300), () => {});
+  for (const [key, does] of [
+    ["play", () => { listen(true); ask("Resume the music"); }],
+    ["pause", () => { held = true; radio.pause(); onLockScreen(); ask("Pause the music"); }],
+    ["previoustrack", () => ask("Previous song")], ["nexttrack", () => ask("Next song")],
+  ]) try { navigator.mediaSession.setActionHandler(key, does); } catch (e) {}
+}
+
 async function chat(text) {
   text = text.trim(); if (!text || busy) return;
   hush(); busy = true; add(text, "sir"); $("text").value = ""; $("text").blur();
@@ -625,10 +683,33 @@ let toasted = 0;
 function toast(text) { $("toast").textContent = text; $("toast").classList.add("on"); clearTimeout(toasted); toasted = setTimeout(() => $("toast").classList.remove("on"), 4500); }
 async function order(key) {
   if (key.classList.contains("works")) return;
+  if (held && key.dataset.q === "Resume the music") listen(true);
   key.classList.add("works");
   try { const j = await post("/api/chat", { text: key.dataset.q }); toast(j.reply || j.error || "Done."); } catch (e) { toast("Link lost."); }
   key.classList.remove("works"); setTimeout(poll, 300);
 }
+
+// ---- Sir's widgets: which stand on the TV and on the PC, and a new one ---------------------
+let standing = "";
+function widgets(all) {
+  const now = JSON.stringify(all), named = { day: "Your day", pc: "The PC's load" };
+  if (now === standing) return;
+  standing = now;
+  $("tiles").replaceChildren(...all.map((w) => {
+    const row = document.createElement("div"), name = document.createElement("span");
+    row.className = "tile"; name.textContent = named[w.name] || w.name[0].toUpperCase() + w.name.slice(1); row.append(name);
+    for (const [place, there, where] of [["TV", w.tv, "the TV"], ["PC", w.screen, "my screen"]]) {
+      const key = document.createElement("button");
+      key.textContent = place; key.className = there ? "on" : ""; key.setAttribute("aria-pressed", there); key.setAttribute("aria-label", name.textContent + " on " + where);
+      key.dataset.q = there ? "Take the " + w.name + " widget off " + where : "Put the " + w.name + " widget on " + where; key.onclick = () => order(key); row.append(key);
+    }
+    return row;
+  }));
+}
+document.querySelectorAll("#p-widgets [data-on]").forEach(b => b.onclick = async () => {
+  const wish = $("wish").value.trim(); if (!wish) { $("wish").focus(); return; }
+  b.dataset.q = "Make a widget that shows " + wish + " on " + b.dataset.on; await order(b); $("wish").value = "";
+});
 
 // ---- live GPS -----------------------------------------------------------------------
 function sendFix(p) {
@@ -705,8 +786,9 @@ const SHOWS = { film: "A film stands there", music: "The music sounds there", pi
 // ---- state & pushed content ---------------------------------------------------------
 async function poll() {
   if (document.body.classList.contains("out")) return;
+  flows();
   try {
-    const r = await fetch("/api/state?since=" + since + (on === "control" ? "&music=1" : ""));
+    const r = await fetch("/api/state?since=" + since + (on === "control" || hears ? "&music=1" : ""));
     // (A key no longer known: logged out on the PC, or the account is gone.)
     if (r.status === 403) { out("Logged out."); return; }
     const j = await r.json();
@@ -727,7 +809,8 @@ async function poll() {
     const t=j.telemetry || {}, guardian=j.guardian || {};
     const gpu=t.gpu && t.gpu.utilization_pct;
     $("cpu").textContent=Number(t.cpu_usage_pct || 0).toFixed(0)+" %"; $("gpu").textContent=gpu != null ? gpu.toFixed(0)+" %" : "–"; $("ram").textContent=Number(t.ram_used_gb || 0).toFixed(1);
-    if (on === "control") plays(j.music);
+    if (on === "control" || hears) plays(j.music);
+    if (!guest) widgets(j.widgets || []);
     const tv=j.tv || {}; document.body.classList.toggle("tv",!!tv.there);
     $("tvWhere").textContent=tv.there ? "He speaks from the TV" : "He speaks at the PC"; $("tvShows").textContent=tv.shows ? SHOWS[tv.shows] || "" : tv.there || tv.known ? "" : "No TV is connected yet";
     $("worldLink").textContent=j.tunnel && j.tunnel.state === "active" ? "You can reach him from anywhere." : "";
@@ -739,7 +822,8 @@ async function poll() {
     renderWorkout(j.workout);
     renderBoard(j.board || []);
     renderLists(j.lists || []);
-    for (const m of j.outbox || []) { since = Math.max(since, m.id); pushed(m.text); }
+    for (const m of j.outbox || []) { since = Math.max(since, m.id); pushed(m.text, !told); }
+    told = true;
   } catch (e) { link(false); }
 }
 setInterval(poll, 3000); poll();
@@ -935,7 +1019,9 @@ function plays(m) {
     i.onload = () => { c.style.backgroundImage = 'url("' + url + '")'; c.className = "in"; }; i.src = url;
   }
   if (!m) { $("cover").className = ""; $("cover").style.backgroundImage = ""; }
+  const other = (song && song.title) !== (m && m.title);
   song = m ? { ...m, at: performance.now() } : null;
+  if (hears && other) onLockScreen();
   $("song").textContent = m ? m.title : "Nothing plays"; $("artist").textContent = m ? m.artist : "";
 }
 setInterval(() => {
@@ -972,7 +1058,11 @@ function frame(ms) {
   him.draw(dt, $("him").width / $("him").clientWidth, spot.x, spot.y, spot.r, false, now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds() + now.getMilliseconds() / 1000);
 }
 function fit() {
-  const v = window.visualViewport; document.documentElement.style.setProperty("--h", (v ? v.height : window.innerHeight) + "px");
+  const v = window.visualViewport, h = v ? v.height : window.innerHeight; document.documentElement.style.setProperty("--h", h + "px");
+  // (An icon put on an iPhone's home screen while the page still asked for a see-through status bar: the page stands under that bar and is
+  // short of its height, and below it a strip stays empty where nothing can be drawn. So the tabs need no room of their own there.)
+  const under = parseFloat(getComputedStyle(document.querySelector("header")).paddingTop) || 0, missing = Math.max(screen.width, screen.height) - h;
+  document.documentElement.classList.toggle("short", !!navigator.standalone && under > 19 && missing > 19 && missing < 80);
   const c = $("him"), sharp = Math.min(2, window.devicePixelRatio || 1); c.width = Math.round(document.body.clientWidth * sharp); c.height = Math.round(document.body.clientHeight * sharp);
   place();
 }

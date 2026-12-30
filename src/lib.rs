@@ -169,6 +169,7 @@ mod gui;
 mod gui_light_pen;
 mod gui_pointer;
 mod gui_target_practice;
+mod gui_tiles;
 mod hivemind_mesh;
 mod holo;
 mod holo_brain;
@@ -332,6 +333,8 @@ mod voice_block;
 mod persona;
 mod phonemizer;
 mod phone_link;
+mod phone_sound;
+mod prices;
 mod g722;
 mod phone_sip;
 mod photo3d;
@@ -391,6 +394,7 @@ mod teleport;
 mod telemetry;
 mod theme_store;
 mod thermal_advisor;
+mod tiles;
 mod thinking_guard;
 mod tool_forge;
 mod tools;
@@ -1578,6 +1582,7 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     kit_notes::start(app.tools().clone(), shutdown.clone());
     habits::start(app.tools().clone(), shutdown.clone());
     feeds::start(app.tools().clone(), shutdown.clone());
+    tiles::start(app.tools().clone(), shutdown.clone());
     // His index of Sir's documents ("where did I write about …?").
     docs::start(shutdown.clone());
     // The window Sir works in, read whenever it changes ("what do you think of this hook?").

@@ -52,6 +52,7 @@ pub const TOOLS: &[&str] = &[
     crate::workshop::TOOL,
     "spell_word",
     crate::word_lookup::TOOL,
+    crate::prices::TOOL,
     "put_away",
     "equation",
     "what_to_wear",
@@ -116,6 +117,8 @@ pub const TOOLS: &[&str] = &[
     crate::telephone::TOOL,
     crate::tv::TOOL,
     crate::party_guests::TOOL,
+    crate::tiles::TOOL,
+    crate::phone_sound::TOOL,
 ];
 
 /// "What's my next lesson?", "wann ist meine nächste Stunde?": WebUntis, without the model.
@@ -215,6 +218,7 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::kit_notes::place_command(s).map(|a| ("put_away", a)))
         .or_else(|| crate::kit_voice::spell_command(s, original).map(|a| ("spell_word", a)))
         .or_else(|| crate::word_lookup::command(s, original).map(|a| (crate::word_lookup::TOOL, a)))
+        .or_else(|| crate::prices::command(s).map(|a| (crate::prices::TOOL, a)))
         .or_else(|| crate::kit_notes::sleep_command(s).map(|a| ("sleep_timer", a)))
         // ("When I clap twice and say party time, …", before the plain "whenever …, …".)
         .or_else(|| crate::conditions::command(original).map(|a| ("manage_stark_protocol", a)))
@@ -305,6 +309,7 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::workshop::TOOL => crate::workshop::run(ctx, args).await,
         "spell_word" => crate::kit_voice::spell(args),
         crate::word_lookup::TOOL => crate::word_lookup::run(ctx, args).await,
+        crate::prices::TOOL => crate::prices::run(args).await,
         "put_away" => crate::kit_notes::place(args),
         "birthdays" => crate::kit_notes::birthday(args),
         "equation" => crate::calc::equation(args),
@@ -339,6 +344,8 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::telephone::TOOL => crate::telephone::run(ctx, args).await,
         crate::tv::TOOL => crate::tv::run(ctx, args).await,
         crate::party_guests::TOOL => crate::party_guests::run(ctx, args).await,
+        crate::tiles::TOOL => crate::tiles::run(ctx, args).await,
+        crate::phone_sound::TOOL => crate::phone_sound::run(ctx, args).await,
         crate::kit_quick::TOOL => crate::kit_quick::run(args).await,
         crate::loans::TOOL => crate::loans::run(args),
         crate::how_i_work::TOOL => crate::how_i_work::run(ctx, args),
@@ -380,7 +387,7 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
     let action = args["action"].as_str().unwrap_or("");
     is_tool(name)
         && (matches!(action, "show" | "list" | "lists" | "status" | "check" | "report")
-            || matches!(name, "evening_recap" | "internet_doctor" | "show_changes" | "hearing_log" | "next_lesson" | "spell_word" | crate::word_lookup::TOOL | "equation" | "what_to_wear" | crate::news::TOOL)
+            || matches!(name, "evening_recap" | "internet_doctor" | "show_changes" | "hearing_log" | "next_lesson" | "spell_word" | crate::word_lookup::TOOL | crate::prices::TOOL | "equation" | "what_to_wear" | crate::news::TOOL)
             || (matches!(name, "put_away" | "birthdays") && matches!(action, "where" | "when" | "coming"))
             || (name == "games" && matches!(action, "playtime" | "last_played" | "craft" | "news" | "free" | "vram" | "download" | "routines" | "unplayed" | "wishlist" | "linux"))
             || (name == "games" && action == "mods" && crate::mc_mods::only_looks(args))

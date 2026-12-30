@@ -1303,7 +1303,8 @@ impl MusicEngine {
         let preference = if requested == "auto" { preferred.as_deref().unwrap_or("auto") } else { &requested };
         // (With no player named, what he pauses or skips is what plays, whatever else is open.)
         let what_plays = requested == "auto" && matches!(action.as_str(), "pause" | "stop" | "toggle" | "play_pause" | "next" | "next_track" | "skip" | "next_song" | "previous" | "previous_track" | "prev_track" | "back" | "previous_song");
-        let playing = if what_plays { now_playing().await.filter(|now| now.playing) } else { None };
+        let goes_on = requested == "auto" && matches!(action.as_str(), "resume" | "continue" | "unpause");
+        let playing = if what_plays { now_playing().await.filter(|now| now.playing) } else if goes_on { stopped_last().await } else { None };
         let player = match playing {
             Some(now) => now.app.to_lowercase(),
             None => detect_player(preference).await.id().to_string(),
@@ -1363,7 +1364,14 @@ impl MusicEngine {
             }
             "pause" | "stop" => session_control(SessionOp::Pause, &player).await,
             "stop_all" | "stop_everything" | "pause_all" | "pause_everything" => Ok(stop_all_active_media().await.describe()),
-            "resume" | "continue" | "unpause" => go_on(&player).await,
+            "resume" | "continue" | "unpause" => match go_on(&player).await {
+                // (Nothing in the music player: what else stands paused goes on, a video in the browser.)
+                Err(why) if goes_on && why.contains(NOTHING_LOADED) => match now_playing().await.filter(|now| !now.app.to_lowercase().contains(&player)) {
+                    Some(now) => go_on(&now.app.to_lowercase()).await,
+                    None => Err(why),
+                },
+                told => told,
+            },
             "toggle" | "play_pause" => session_control(SessionOp::Toggle, &player).await,
             "next" | "next_track" | "skip" | "next_song" | "previous" | "previous_track" | "prev_track" | "back" | "previous_song" => {
                 let way = || if action.starts_with('p') || action == "back" { SessionOp::Previous } else { SessionOp::Next };
@@ -2982,6 +2990,19 @@ pub enum SessionOp {
 /// What an error says where a player holds no song (or none is open).
 pub(crate) const NOTHING_LOADED: &str = "has no controllable media session";
 
+/// What he paused last ("pause" stops everything), where it still stands: "resume" means that, not Sonora beside it. Of
+/// several the music player.
+async fn stopped_last() -> Option<NowPlaying> {
+    let stopped = LAST_STOP.lock().await.as_ref().map(|(_, stop)| stop.sessions.clone()).filter(|names| !names.is_empty())?;
+    of_the_stopped(&stopped, sessions().await)
+}
+
+/// Among the players that are there now: one of those he stopped, and of several the music's own.
+fn of_the_stopped(stopped: &[String], there: Vec<NowPlaying>) -> Option<NowPlaying> {
+    let music = |s: &NowPlaying| ["sonora", "spotify"].iter().any(|app| s.app.to_lowercase().contains(app));
+    there.into_iter().filter(|s| !s.playing && stopped.contains(&player_name(&s.app))).max_by_key(music)
+}
+
 /// On with what the player holds.
 async fn go_on(player: &str) -> Result<String, String> {
     let told = session_control(SessionOp::Play, player).await?;
@@ -3397,6 +3418,16 @@ pub fn tool_definition() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_he_stopped_goes_on_and_nothing_else() {
+        let at = |app: &str, playing| NowPlaying { app: app.into(), playing, ..Default::default() };
+        let stopped = ["Chrome".to_string(), "Sonora".to_string()];
+        let goes_on = |there: Vec<NowPlaying>| of_the_stopped(&stopped, there).map(|s| s.app);
+        assert_eq!(goes_on(vec![at("sonora", false), at("chrome", false)]).as_deref(), Some("sonora"), "the music before a page's film");
+        assert_eq!(goes_on(vec![at("sonora", true), at("chrome", false)]).as_deref(), Some("chrome"), "what plays already needs nothing");
+        assert_eq!(goes_on(vec![at("spotify", false)]), None, "a player he did not stop stays still");
+    }
 
     #[test]
     fn a_part_of_a_song_is_found_to_be_looped() {

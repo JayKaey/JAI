@@ -1487,6 +1487,32 @@ read?" counts them.
 page: the one you name ("what does my contract PDF say about …"), the one selected in Explorer or
 Dolphin, or the one open in front. The index and the answers stay on this PC.
 
+## Widgets on the TV and the desktop
+
+"Put a clock and the weather on the TV", "add a weather widget to my desktop", "put the PC stats on my second
+monitor", "stell ein Wetter-Widget auf den Fernseher": small pieces that stand there all the time and keep
+themselves up to date (`tiles.rs`). He has six ready: the clock, the weather, your day (appointments and the next
+lesson), the music that plays, your timers and how busy the PC is. The clock and the weather are on the TV from
+the start; "put some widgets on the TV" adds your day.
+
+- **On the TV** they stand left and right of him on his page (see [Samsung TV](#samsung-tv)) and make room for a
+  film, a picture, a sign, the large clock or the quiz.
+- **On the desktop** each is a small window of its own under your other windows (`gui_tiles.rs`). Drag it where you
+  want it: it stays there. The cross in its corner takes it away.
+- **By word:** "move the weather widget to the top left", "make the widgets on the TV bigger", "keep the clock
+  widget in front" (above your windows; "behind my windows" again), "take the weather widget off the TV",
+  "hide the widgets", "show my widgets", "what widgets are there?".
+- **On your phone** they are on his page under CONTROL, Widgets: a key each for the TV and the PC, and a line for a
+  new one.
+
+**One he has not got he builds.** "Make a widget that shows my next lesson", "put a bitcoin widget on the TV", "a
+widget with a quote of the day": he first looks for the answer among all he can tell you himself (the timetable,
+mail, the ping, the moon, the price of a coin or a share) and asks that again every five minutes; else he looks it up on the web and lets his
+language model read the figure out of what he found, every 45 minutes. Only a figure that stands in that text
+goes on the widget. If he finds nothing sure, he says so and takes it down. A quote or a motto he writes himself.
+What a widget asks himself never goes to the web instead. After three failed looks a widget turns pale: what it
+shows was true before. While a game is in front, none of these asks the language model.
+
 ## Widgets by voice
 
 Notes, lists, clocks and charts go up without the language model: "add a note saying call Tom at
@@ -1948,9 +1974,17 @@ Four screens, by a tap below or a swipe:
   closer. With "PC" chosen the phone is a touchpad with a keyboard. While you steer, the TV shows
   single pictures that come at once instead of the film, which is two or three seconds behind.
 - **Control:** what plays, with its cover, its place in the song and the keys for it; the keys for
-  your TV; lock, sleep, wake and your protocols.
+  your TV; lock, sleep, wake and your protocols; your widgets.
 - **More:** files to and from the phone, the board, your lists, a note, the scanner, colours for the
   phone alone, the phones that are logged in, and a new password (every other phone then logs in again).
+
+**The PC's sound on the phone.** The switch "Listen on this phone" (Control, Music) or "let me listen to
+the music on my phone" sends what the PC plays there: the music player's sound, or while it is silent
+that of every other program. It is an MP3 stream of 192 kbit/s, about 86 MB an hour, taken from the
+programs themselves: neither the PC's volume nor its speakers matter. It goes on with the phone's
+screen off, and the lock screen shows the song and its keys. It is two or three seconds late. When the
+line breaks (from the Wi-Fi into the street) the page asks for it again by itself. An iPhone starts
+sound only after a tap, so by word alone it may ask for one. A phone you log out stops within seconds.
 
 A phone whose browser draws no WebGL gets a plain ring in the core's place; all else works there.
 
@@ -2048,7 +2082,8 @@ On the phone page anyone can ask for one with a name and a password (3 to 20 cha
 six-digit key appears on Sir's screen only, and the account is made when it is typed in. A new
 account may ask questions and nothing else: it gets its own conversation and nothing of Sir's
 (not his place, his messages, his PC). "Open the accounts list" ("öffne die Kontenliste") shows
-every account with its password and what it may do in two places apart, on its own PC and on
+every account with its password (SHOW; CHANGE sets a new one, also where the one kept was sealed on another
+system, as after the move from Windows to Linux, and opens no more) and what it may do in two places apart, on its own PC and on
 Sir's: talk only, what Sir switches on (tools by the Feature Lab's groups, down to single options:
 the Earth, but not its satellites), or everything. Everything on its own PC is all Sir can do, on
 that PC alone (its settings, Feature Lab and Discord included); on Sir's PC (his phone page, or a
@@ -3299,8 +3334,8 @@ on the TV, the music sounds from there, with the song's title and cover; if he c
 moves there with him. "Take the music off the TV" ends it, and so does leaving it with the TV's remote.
 
 **Your guests** (`party_guests.rs`). "Let my guests in" puts a code on the TV (while he isn't there, on
-this PC's screen; "show the party code on the TV" brings him there with it): large for forty seconds,
-then small in the corner. Whoever scans it with a phone gets a page (`assets/party.html`, in English or
+this PC's screen; "show the party code on the TV" brings him there with it), for forty seconds each time
+you ask for it, and while players gather for a quiz. Whoever scans it with a phone gets a page (`assets/party.html`, in English or
 German) and can do three things: wish for a song, which goes to the end of Sonora's queue; write a line,
 which stands on the TV for eight seconds; send a picture, which stands there for nine and is kept in your
 Pictures, in "Party" and the day. "Who wished for this song?", "what did my guests write?" and "close the
@@ -3643,6 +3678,7 @@ Small helpers with no model and no network, in English and German:
 | "How are you", "good night", "thank you", "I'm bored", "sing me a song", "how old are you", "who made you" | small talk, answered at once by himself; a rule, a protocol or anything you taught him goes first |
 | "What's the capital of Canada", "what currency does Japan use", "is Sydney the capital of Australia" | 190 countries and the states and provinces of the USA, Canada, Germany, Austria and Australia, from a table of his own, without the internet |
 | "What time is it in Tokyo", "what's the time difference between London and Tokyo", "convert 9 am CST to EST", "what time is it in New York when it's 8 pm here", "what's the time in UTC" | other places' clocks, side by side with yours or with each other |
+| "What's the bitcoin price?", "how's the DAX doing?", "how much is a share of Nvidia?", "wie steht die VW Aktie?" | what it stands at now and how far it moved today (`prices.rs`): coins, gold, silver, platinum, oil, the big currencies and indices and any firm's share, from Yahoo Finance; also as a widget |
 | "Who sings Hotel California" | the artist, out of your own music library; a song that is not in it is looked up |
 | "What are the lyrics to Nightrider" | he offers to play it, with its words on |
 | "Tell me a joke", "give me a riddle", "tell me a fun fact" | one from a hand-picked list, none twice before all were told; "another one" brings the next; your guess, or "I give up", ends the riddle |

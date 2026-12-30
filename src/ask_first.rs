@@ -490,8 +490,8 @@ pub(crate) fn risk_line(tool: &str, args: &Value) -> Option<String> {
     let destroys = action != "remove_step" && if action.is_empty() { word(tool) } else { word(&action) };
     // (The installer asks by itself, and by the program's name.)
     // (An appointment nobody has named yet: there is none, or he is asked which of them.)
-    // (A fact is known again by "undo that".)
-    if !destroys || matches!(tool, "remove_widget" | "github_installer" | "delete_memory") || tool == "modify_or_delete_calendar_event" && name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case("next") || n.eq_ignore_ascii_case("all")) {
+    // (A fact is known again by "undo that", a widget stands again.)
+    if !destroys || matches!(tool, "remove_widget" | "github_installer" | "delete_memory" | crate::tiles::TOOL) || tool == "modify_or_delete_calendar_event" && name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case("next") || n.eq_ignore_ascii_case("all")) {
         return None;
     }
     if tool == "whenever_rule" {
@@ -594,6 +594,7 @@ mod tests {
         assert_eq!(risk("reminders", &json!({"action": "cancel"})), None);
         assert_eq!(risk("manage_stark_protocol", &json!({"action": "remove_step", "protocol_name": "gaming", "step": "discord"})), None, "the protocol stays");
         assert_eq!(risk("github_installer", &json!({"action": "remove", "target": "max/tool"})), None, "it asks by itself: one yes is enough");
+        assert_eq!(risk(crate::tiles::TOOL, &json!({"action": "remove", "names": ["weather"], "on": "screen"})), None, "a widget comes back");
         // "Do it anyway" answers the held call like a yes.
         hold("delete Max", "manage_contacts", &delete, &line);
         assert!(would_answer("do it anyway") && would_answer("mach es trotzdem"), "insisting answers");

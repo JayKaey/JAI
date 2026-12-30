@@ -1224,7 +1224,7 @@ pub(crate) fn for_test_session(builder: egui::ViewportBuilder) -> egui::Viewport
 }
 
 /// How many of the screen's pixels one of the HUD's points is (Windows' scale times his zoom).
-fn points_scale() -> f32 {
+pub(crate) fn points_scale() -> f32 {
     let scale = wm::primary_screen().2;
     (scale * context().map_or(1.0, |ctx| ctx.zoom_factor())).max(0.1)
 }
@@ -7002,6 +7002,8 @@ impl HudApp {
         crate::voice_setup::show(ctx, self.reactor.mic);
         // The live subtitles' bar, while they are on.
         crate::live_subtitles::show(ctx, &self.app, &self.rt);
+        // Sir's widgets on his desktop.
+        crate::gui_tiles::show(ctx);
         // Where he reads on Sir's screen and the lines his answer is about.
         crate::screen_marks::show(ctx);
         // What Sir's hand is doing to the PC, while it steers.

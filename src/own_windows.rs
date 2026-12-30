@@ -105,7 +105,7 @@ pub fn lined_up(work: [i32; 4], windows: &[(isize, [i32; 4])]) -> Vec<(isize, [i
 /// points at, the light pen, a monitor that is dark.
 pub fn laid_over(title: &str) -> bool {
     let over = [crate::wallpaper::ORB_TITLE, crate::live_subtitles::TITLE, crate::screen_marks::TITLE, crate::gui::HAND_TITLE, crate::gui::RING_TITLE, crate::gui::MARK_TITLE, crate::gui_light_pen::TITLE, crate::gui_light_pen::STAYS];
-    over.contains(&title) || title.starts_with(crate::dark_screens::TITLE)
+    over.contains(&title) || title.starts_with(crate::dark_screens::TITLE) || title.starts_with(crate::gui_tiles::TITLE)
 }
 
 /// His windows as windows: all but the board itself and what he lays over the screen.

@@ -428,14 +428,16 @@ pub fn verify(db: &str, vault: &Vault, name: &str, given: &str, from: &str, outs
         return Err("Too many wrong passwords. Wait ten minutes.".into());
     }
     let account = get(db, name);
-    let right = account.as_ref().and_then(|a| password(vault, &a.name)).is_some_and(|p| same(&p, given));
+    let kept = account.as_ref().map(|a| password(vault, &a.name));
+    let right = kept.as_ref().and_then(|p| p.as_ref()).is_some_and(|p| same(p, given));
     account.filter(|_| right).ok_or_else(|| {
         strike(&as_named);
         strike(&as_from);
         if outside {
             strike("outside");
         }
-        "That name and password do not match.".to_string()
+        // (Sealed by the Windows of this PC and read on its Linux: none is right then. Sir typed his for minutes, 2026-12-30.)
+        if kept == Some(None) { "The password kept for that name does not open on this PC any more. Set a new one there, in the accounts list." } else { "That name and password do not match." }.to_string()
     })
 }
 
@@ -527,13 +529,25 @@ pub fn short_password(db: &str, vault: &Vault) -> bool {
 pub fn change_password(db: &str, vault: &Vault, old: &str, new: &str, from: &str, outside: bool, here: &str) -> Result<(), String> {
     let me = admin(db).ok_or("There is no admin account yet.")?;
     verify(db, vault, &me.name, old, from, outside).map_err(|e| if e.starts_with("That name") { "That is not your password now.".into() } else { e })?;
-    if new.chars().count() < LONG {
+    set_password(db, vault, &me.name, new, here)
+}
+
+/// A new password for the account `name`, as Sir gives it at his main PC, where every one of them can be shown. (The one
+/// kept there may open no more.) What is logged in with the old one is out, but for the phone `here`.
+pub fn set_password(db: &str, vault: &Vault, name: &str, new: &str, here: &str) -> Result<(), String> {
+    let account = get(db, name).ok_or("There is no account of that name.")?;
+    if account.admin && new.chars().count() < LONG {
         return Err("The new password has 8 to 20 characters.".into());
     }
     shape(new, false)?;
-    vault.set_secret(PASSWORDS, &me.name.to_lowercase(), new)?;
-    crate::admin::sign_all_out();
-    phones_out(db, |phone| phone.id != here).map(drop)
+    vault.set_secret(PASSWORDS, &account.name.to_lowercase(), new)?;
+    if account.admin {
+        crate::admin::sign_all_out();
+        phones_out(db, |phone| phone.id != here)?;
+    } else {
+        open(db).and_then(|conn| conn.execute("DELETE FROM account_keys WHERE name = ?1", [&account.name])).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// Sir's admin account, once he made it.
@@ -1143,6 +1157,30 @@ mod tests {
         assert!(db.contains("/f/") && !db.contains(".local/share"), "a trial's memory alone");
         let name = admin(&db).expect("its account").name.to_lowercase();
         Vault::open(&db).unwrap().set_secret(PASSWORDS, &name, "max-mustermann-1").unwrap();
+    }
+
+    #[test]
+    fn a_password_that_opens_no_more_is_said_and_set_anew() {
+        let dir = std::env::temp_dir().join(format!("jai_sealed_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (db, file) = (db(), dir.join("vault.db"));
+        make_admin(&db, &Vault::open(&file).unwrap(), "Musterfrau", "geheim123").unwrap();
+        // (Another system's key.)
+        std::fs::remove_file(dir.join("jai_vault.key")).unwrap();
+        let vault = Vault::open(&file).unwrap();
+        let refused = verify(&db, &vault, "Musterfrau", "geheim123", "192.168.7.20", false).unwrap_err();
+        assert!(refused.contains("Set a new one"), "{refused}");
+        assert!(set_password(&db, &vault, "Musterfrau", "kurz", "").is_err() && set_password(&db, &vault, "Niemand", "ein-neues-wort", "").is_err());
+        set_password(&db, &vault, "musterfrau", "ein-neues-wort", "").unwrap();
+        assert!(verify(&db, &vault, "Musterfrau", "ein-neues-wort", "192.168.7.20", false).is_ok());
+        // Another's new password shuts out whoever had the old one.
+        save(&db, &Account::new("Erika")).unwrap();
+        vault.set_secret(PASSWORDS, "erika", "passwort1").unwrap();
+        let (key, _) = log_in_page(&db, &vault, "Erika", "passwort1", "192.168.7.21", false, "Android").unwrap();
+        assert!(session(&db, &key).is_some());
+        set_password(&db, &vault, "Erika", "passwort2", "").unwrap();
+        assert!(session(&db, &key).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

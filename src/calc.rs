@@ -626,6 +626,11 @@ fn currency(name: &str) -> Option<(&'static str, &'static str)> {
     CURRENCIES.iter().find(|(_, names, _)| names.contains(&n)).map(|(code, _, said)| (*code, *said))
 }
 
+/// "EUR" → "euros".
+pub(crate) fn money_said(code: &str) -> Option<&'static str> {
+    CURRENCIES.iter().find(|(known, ..)| *known == code).map(|(.., said)| *said)
+}
+
 /// The day and rates of `eurofxref-daily.xml`.
 pub fn parse_ecb(xml: &str) -> Option<(chrono::NaiveDate, Vec<(String, f64)>)> {
     static DAY: LazyLock<Regex> = LazyLock::new(|| re(r"time='(\d{4}-\d{2}-\d{2})'"));

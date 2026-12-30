@@ -33,6 +33,8 @@ struct Party {
     key: String,
     address: String,
     since: Instant,
+    /// When Sir last asked for its code.
+    shown: Instant,
     folder: PathBuf,
     wishes: Vec<Wish>,
     lines: Vec<(String, String)>,
@@ -146,6 +148,9 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
                     return Ok(instead);
                 }
             }
+            if let Some(party) = lock().as_mut() {
+                party.shown = Instant::now();
+            }
             crate::tv::tell(&code());
             if crate::tv::page_there() {
                 "The code for your guests is on the TV, Sir.".to_string()
@@ -240,7 +245,7 @@ fn open(ctx: &ToolContext) -> Result<Option<String>, String> {
     };
     let address = format!("{}/party?k={key}", base.trim_end_matches('/'));
     let folder = pictures().join(format!("Party {}", chrono::Local::now().format("%Y-%m-%d")));
-    *lock() = Some(Party { key, address: address.clone(), since: Instant::now(), folder, wishes: Vec::new(), lines: Vec::new(), pictures: Vec::new(), last: HashMap::new() });
+    *lock() = Some(Party { key, address: address.clone(), since: Instant::now(), shown: Instant::now(), folder, wishes: Vec::new(), lines: Vec::new(), pictures: Vec::new(), last: HashMap::new() });
     info!("[PARTY] The guests' page is open");
     Ok(Some(address))
 }
@@ -254,10 +259,12 @@ pub fn is_open() -> bool {
     lock().is_some()
 }
 
-/// The code for the TV's page: its cells row by row, or nothing; and the quiz that runs.
+/// The code for the TV's page: its cells row by row, or nothing; and the quiz that runs. It stands there only when Sir has
+/// just asked for it (he, 2026-12-30, of the code: "always visible on the tv. Please fix that"), or players gather.
 pub fn code() -> Value {
+    let shown = lock().as_ref().is_some_and(|party| party.shown.elapsed() < Duration::from_secs(120));
     let cells = lock().as_ref().and_then(|party| crate::satellite::qr_matrix(&party.address));
-    json!({ "code": cells.map(|(side, cells)| json!({ "side": side, "cells": cells.iter().map(|dark| if *dark { '1' } else { '0' }).collect::<String>() })), "quiz": crate::party_quiz::view() })
+    json!({ "code": cells.map(|(side, cells)| json!({ "now": shown, "side": side, "cells": cells.iter().map(|dark| if *dark { '1' } else { '0' }).collect::<String>() })), "quiz": crate::party_quiz::view() })
 }
 
 /// What a guest's page shows: the song that plays, and the last wishes.
@@ -415,9 +422,12 @@ mod tests {
     fn a_guest_does_three_things_and_nothing_without_the_key() {
         let _one = crate::kit::test_lock();
         let folder = std::env::temp_dir().join(format!("jai-party-{}", std::process::id()));
-        *lock() = Some(Party { key: "abc".into(), address: "http://192.0.2.1:8443/party?k=abc".into(), since: Instant::now(), folder: folder.clone(), wishes: Vec::new(), lines: Vec::new(), pictures: Vec::new(), last: HashMap::new() });
+        *lock() = Some(Party { key: "abc".into(), address: "http://192.0.2.1:8443/party?k=abc".into(), since: Instant::now(), shown: Instant::now(), folder: folder.clone(), wishes: Vec::new(), lines: Vec::new(), pictures: Vec::new(), last: HashMap::new() });
         assert!(holds("abc") && !holds("") && !holds("abd"));
         assert!(code()["code"]["cells"].as_str().is_some_and(|cells| cells.len() == (code()["code"]["side"].as_u64().unwrap() as usize).pow(2)));
+        assert_eq!(code()["code"]["now"], true, "he has just asked for it");
+        lock().as_mut().unwrap().shown -= Duration::from_secs(600);
+        assert_eq!(code()["code"]["now"], false, "a page opened later does not show it again");
         // A line: on one line, cut, and not two at once from one phone.
         line("phone", " Max\n Mustermann ", "Happy\nnew   year!").unwrap();
         assert_eq!(line("phone", "Max", "again"), Err("slow"));

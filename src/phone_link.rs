@@ -159,7 +159,7 @@ pub fn action_of(id: u64, text: &str) -> Option<Value> {
             }
         }
     }
-    if text.starts_with("AIRDROP|") || text.starts_with("SCAN|") {
+    if ["AIRDROP|", "SCAN|", "LISTEN|"].iter().any(|page| text.starts_with(page)) {
         return None;
     }
     Some(json!({ "id": id, "kind": "show", "args": { "text": text } }))
@@ -351,6 +351,10 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
     }
     match name {
         STATUS => tools.stark.phone.battery_line(),
+        // ("Play my music on my phone" without the app: what plays here, through his page there.)
+        _ if args["kind"] == "music" && !tools.stark.phone.connected() && matches!(args["args"]["cmd"].as_str(), Some("play" | "pause")) => {
+            crate::phone_sound::run(tools, &json!({ "on": args["args"]["cmd"] == "play", "play": args["args"]["query"].as_str().unwrap_or("the music") })).await
+        }
         _ => send(&tools.stark, args, ACK_WAIT).await,
     }
 }
@@ -443,7 +447,7 @@ pub fn redirect(name: &str, args: &Value) -> Option<Value> {
 
 /// The phone named in a sentence: "my phone", "my iPhone", "auf dem Handy".
 static MARKED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?:(?:on|auf|an|via|per|zu)\s+)?\b(?:(?:my|mein\w*)\s+(?:i?phone|handy|smartphone)|(?:on|auf)\s+(?:the|this|dem|diesem)\s+(?:i?phone|handy|smartphone))\b(?:['’]?s)?").expect("phone marker")
+    Regex::new(r"(?i)(?:(?:on|auf|an|via|per|zu|through|over|durch|über)\s+)?\b(?:(?:my|mein\w*)\s+(?:i?phone|handy|smartphone)|(?:on|auf)\s+(?:the|this|dem|diesem)\s+(?:i?phone|handy|smartphone))\b(?:['’]?s)?").expect("phone marker")
 });
 
 macro_rules! re {
@@ -468,6 +472,10 @@ fn tool(kind: &str, args: Value) -> Option<(&'static str, Value)> {
 pub fn command(text: &str, from_app: bool) -> Option<(&'static str, Value)> {
     // ("Call me", "call Max and tell him …" are J.A.I.'s own calls; the app dials "call Max".)
     if crate::telephone::command(text).is_some_and(|own| own["action"] != "call" || !own["what"].is_null() || !from_app) {
+        return None;
+    }
+    // ("Play the PC's sound on my phone": what sounds here, and no song of that name.)
+    if crate::phone_sound::command(text).is_some_and(|heard| heard["on"] == true && heard["play"].is_null()) {
         return None;
     }
     let marked = MARKED.is_match(text);
@@ -546,7 +554,7 @@ pub fn command(text: &str, from_app: bool) -> Option<(&'static str, Value)> {
     }
     // ("Remind me to charge my phone": it is spoken of, not where the reminder goes. "Have my phone
     // wake me", "an alarm for seven for my phone": it is to do it.)
-    if !from_app && !re!(r"(?i)\b(?:on|auf|an|via|per|with|mit|(?:alarm|timer|reminder)\s+(?:to|in))\s+(?:my|the|this|mein\w*|dem|diesem)\s+(?:i?phone|handy|smartphone)\b|\b(?:i?phone|handy|smartphone)(?:['’]?s\b|\s+(?:alarm|timer|countdown|reminder|wecker|erinnerung))|^(?:have|let|make|get|lass)\s+(?:my|mein\w*)\s+(?:i?phone|handy|smartphone)\b|\b(?:alarm|timer|countdown|wecker)\b.*\b(?:for|für)\s+(?:my|mein\w*)\s+(?:i?phone|handy|smartphone)[.!]?$").is_match(text) {
+    if !from_app && !re!(r"(?i)\b(?:on|auf|an|via|per|with|mit|through|over|durch|über|(?:alarm|timer|reminder)\s+(?:to|in))\s+(?:my|the|this|mein\w*|dem|diesem)\s+(?:i?phone|handy|smartphone)\b|\b(?:i?phone|handy|smartphone)(?:['’]?s\b|\s+(?:alarm|timer|countdown|reminder|wecker|erinnerung))|^(?:have|let|make|get|lass)\s+(?:my|mein\w*)\s+(?:i?phone|handy|smartphone)\b|\b(?:alarm|timer|countdown|wecker)\b.*\b(?:for|für)\s+(?:my|mein\w*)\s+(?:i?phone|handy|smartphone)[.!]?$").is_match(text) {
         return None;
     }
     if has("alarm") || has("wecker") || re!(r"(?i)\bwake me\b").is_match(c) {

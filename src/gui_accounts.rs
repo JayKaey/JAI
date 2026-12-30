@@ -42,6 +42,8 @@ struct View {
     shown: Option<(String, String)>,
     /// REMOVE was pressed once for this one: pressed again it removes.
     removing: String,
+    /// A new password for the account unfolded: what is typed, and what is to be said to it.
+    fresh: Option<(String, String)>,
 }
 
 static VIEW: Mutex<Option<View>> = Mutex::new(None);
@@ -200,6 +202,7 @@ fn body(ui: &mut Ui) {
             if holo_ui::item(ui, summary(a), chosen).clicked() {
                 view.chosen = if chosen { String::new() } else { a.name.clone() };
                 view.removing.clear();
+                view.fresh = None;
             }
         }
         if let Some(a) = all.iter().find(|a| a.name.eq_ignore_ascii_case(&view.chosen)) {
@@ -236,10 +239,31 @@ fn detail(ui: &mut Ui, view: &mut View, a: &Account, remote: Option<&Remote>) {
                     (Some(_), Some(_)) => admin::hide_password(),
                     (Some(_), None) => admin::remote_change(json!({ "action": "password", "name": a.name })),
                     (None, Some(_)) => view.shown = None,
-                    (None, None) => view.shown = crate::vault::Vault::open(&db).ok().and_then(|v| accounts::password(&v, &a.name)).map(|p| (a.name.clone(), p)),
+                    (None, None) => match crate::vault::Vault::open(&db).ok().and_then(|v| accounts::password(&v, &a.name)) {
+                        Some(p) => view.shown = Some((a.name.clone(), p)),
+                        None => view.fresh = Some((String::new(), "The one kept here was sealed on another system and opens no more: it needs a new one.".into())),
+                    },
                 }
             }
+            if remote.is_none() && holo_ui::key(ui, "CHANGE").clicked() {
+                view.fresh = if view.fresh.is_some() { None } else { Some(Default::default()) };
+            }
         });
+        if let Some((typed, said)) = view.fresh.as_mut().filter(|_| remote.is_none()) {
+            let set = ui.horizontal(|ui| {
+                let field = holo_ui::slot(ui, egui::TextEdit::singleline(typed).hint_text("a new password").desired_width(200.0));
+                holo_ui::key(ui, "SET").clicked() || field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+            }).inner;
+            if !said.is_empty() {
+                ui.label(muted(said));
+            }
+            if set {
+                match crate::vault::Vault::open(&db).and_then(|v| accounts::set_password(&db, &v, &a.name, typed, "")) {
+                    Ok(()) => (view.fresh, view.shown) = (None, None),
+                    Err(e) => *said = e,
+                }
+            }
+        }
     }
     if a.admin {
         // (The phones he is logged in on stand at his main PC.)
@@ -533,7 +557,7 @@ mod tests {
         assert_eq!(visual::clipped_text(&frame), Vec::<String>::new());
         assert_eq!(visual::text_over_text(&frame), Vec::<String>::new());
         let row = "Max  ·  their PC: everything  ·  yours: 1 chosen";
-        for shown in [row,"PASSWORD", "SHOW", "PAUSE 1 H", "REMOVE", "ON MAX'S PC", "ON YOUR PC", "TALK ONLY", "CHOSEN", "EVERYTHING", "Feature Lab", "Discord", "Opens one of his views", "View: earth", "Action: show satellites", "TOPICS CLOSED TO MAX", "Musterstadt-PC", "Mustermann  ·  your admin account"] {
+        for shown in [row,"PASSWORD", "SHOW", "CHANGE", "PAUSE 1 H", "REMOVE", "ON MAX'S PC", "ON YOUR PC", "TALK ONLY", "CHOSEN", "EVERYTHING", "Feature Lab", "Discord", "Opens one of his views", "View: earth", "Action: show satellites", "TOPICS CLOSED TO MAX", "Musterstadt-PC", "Mustermann  ·  your admin account"] {
             assert!(!frame.find_text(shown).is_empty(), "'{shown}' is not in the list");
         }
         *lock() = None;

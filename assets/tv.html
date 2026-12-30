@@ -15,7 +15,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
 .sign #big{line-height:1.2}.music #big{top:76%;font-size:3.6vw}
 #label{position:absolute;left:4%;right:4%;top:66%;text-align:center;font-family:"Labels",sans-serif;letter-spacing:.3em;font-size:1.5vw;text-transform:uppercase;opacity:.75}.music #label{top:82%;font-size:1.2vw}.clock #label{top:63%;font-size:1.05vw;letter-spacing:.16em}
 #cover{position:absolute;left:50%;top:36%;width:19vw;height:19vw;margin:-9.5vw 0 0 -9.5vw;border-radius:50%;object-fit:cover;opacity:0;transition:opacity 1s}#cover.in{opacity:1}
-.film #words,.pictures #words,.sign #words,.count #words,.clock #words,.music #words,.fireworks #words,#quiz.in ~ #words{bottom:3.5%;font-size:1.9vw;text-shadow:0 0 .5vw #000,0 0 .25vw #000,0 0 .1vw #000}
+.film #words,.pictures #words,.sign #words,.count #words,.clock #words,.music #words,.fireworks #words,#quiz.in ~ #words,#codes.big ~ #words{bottom:3.5%;font-size:1.9vw;text-shadow:0 0 .5vw #000,0 0 .25vw #000,0 0 .1vw #000}
 #codes{position:absolute;right:2.4%;top:4%;width:11vw;display:none;transform-origin:100% 0;transition:transform .9s cubic-bezier(.3,0,.1,1)}#codes.in{display:block}#codes.big{transform:translate(-33.3vw,5vw) scale(2.6)}#codes canvas{position:static;width:11vw;height:11vw}#codes p{margin:.7vw -2vw 0;text-align:center;font-family:"Labels",sans-serif;font-size:.72vw;letter-spacing:.14em;opacity:.85}
 #guest{position:absolute;left:5%;right:20%;bottom:15%;opacity:0;transform:translateX(-3vw);transition:opacity .4s,transform .5s cubic-bezier(.2,.8,.2,1)}#guest.in{opacity:1;transform:none}
 #guest b{display:inline-block;padding:.5vw 1.2vw;font-weight:400;font-family:"Labels",sans-serif;font-size:1vw;letter-spacing:.14em;text-transform:uppercase;color:#000}#guest img{display:none}
@@ -32,7 +32,13 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
 #qTime{position:absolute;left:5vw;top:46.6vw;width:69vw;height:.5vw;background:rgba(255,255,255,.12)}#qTime i{display:block;height:100%;transform-origin:0 0}#quiz.join #qTime,#quiz.over #qTime,#quiz.told #qTime{visibility:hidden}
 #qRank{position:absolute;right:3vw;top:19.5vw;width:19vw;margin:0;padding:0;list-style:none;font-size:1.7vw}#qRank li{display:flex;justify-content:space-between;padding:.62vw 0;border-top:1px solid rgba(255,255,255,.14)}#qRank span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}#qRank em{font-style:normal;padding-left:1vw}#qRank i{font-style:normal;font-size:.8em;padding-right:.8vw}#quiz.in ~ #note{visibility:hidden}
 #quiz.join #qRank{left:5vw;top:21vw;width:40vw;right:auto;font-size:2.6vw}#quiz.over #qRank{left:5vw;top:20vw;width:54vw;right:auto;font-size:3vw}
-</style></head><body><video id="film"></video><div id="hands"></div><div id="pictures"></div><img id="cover" alt=""><canvas id="sky"></canvas><canvas id="core"></canvas><canvas id="him"></canvas><div id="big"></div><div id="label"></div><div id="quiz"><b id="qTab"></b><p id="qText"></p><div id="qKeys"><div><b>A</b><span></span></div><div><b>B</b><span></span></div><div><b>C</b><span></span></div><div><b>D</b><span></span></div></div><div id="qTime"><i></i></div><ol id="qRank"></ol></div><div id="guest"><img id="sent" alt=""><b id="from"></b><p id="wrote"></p></div><div id="codes"><canvas id="code"></canvas><p id="calls"></p></div><div id="words"></div><div id="note"></div><form id="ask"><input id="line" type="text" autocomplete="off" maxlength="400" tabindex="-1"></form>
+.tiles{position:absolute;top:4vw;left:3.4vw;transform-origin:0 0}#right{left:auto;right:3.4vw;transform-origin:100% 0}#codes.in ~ #right{top:19vw}.tiled body:not([class]) #words,.tiled body[class=""] #words,.tiled .music #words{left:27%;right:27%}.tiled .music #big,.tiled .music #label{left:28%;right:28%}
+.film .tiles,.pictures .tiles,.sign .tiles,.count .tiles,.clock .tiles,.fireworks .tiles,#quiz.in ~ .tiles,#codes.big ~ .tiles,#guest.far.in ~ .tiles{display:none}
+.tiles section{width:21em;margin:0 0 2.3em}#right section{margin-left:auto}.tiles .old{opacity:.45}.tiles h2{margin:0 0 .75em;padding-top:.8em;border-top:1px solid rgba(255,255,255,.22);font:400 .74em "Labels",sans-serif;letter-spacing:.16em;text-transform:uppercase;opacity:.7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tiles div{display:flex;align-items:center}.tiles svg{flex:none;width:4em;height:4em;margin:0 .9em 0 -.2em;overflow:visible}.tiles b{font:400 4.5em/1.1 "Figures","Barlow",sans-serif;white-space:nowrap}.tiles .time b{font-size:5.6em;line-height:1}.tiles i{margin-left:.6em;font-style:normal;font-size:1.25em;opacity:.65}.tiles .time i{align-self:flex-end;margin:0 0 .3em .4em;font:1.9em "Figures","Barlow",sans-serif;opacity:1}
+.tiles p{margin:.3em 0 .5em;font-size:1.35em;line-height:1.25;opacity:.8}.tiles p.only{font-size:1.7em;opacity:1}.tiles ul{margin:0;padding:0;list-style:none}.tiles li{position:relative;display:flex;justify-content:space-between;padding:.24em 0;font-size:1.35em}.tiles li span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;opacity:.65}.tiles li span.only{opacity:1}.tiles li em{flex:none;margin-left:.8em;font-style:normal}
+.tiles li.bar{padding-bottom:.62em}.tiles li u,.tiles li s{position:absolute;left:0;bottom:.22em;height:1px;width:100%;background:rgba(255,255,255,.18);text-decoration:none}.tiles li s{height:.13em}
+</style></head><body><video id="film"></video><div id="hands"></div><div id="pictures"></div><img id="cover" alt=""><canvas id="sky"></canvas><canvas id="core"></canvas><canvas id="him"></canvas><div id="big"></div><div id="label"></div><div id="quiz"><b id="qTab"></b><p id="qText"></p><div id="qKeys"><div><b>A</b><span></span></div><div><b>B</b><span></span></div><div><b>C</b><span></span></div><div><b>D</b><span></span></div></div><div id="qTime"><i></i></div><ol id="qRank"></ol></div><div id="guest"><img id="sent" alt=""><b id="from"></b><p id="wrote"></p></div><div id="codes"><canvas id="code"></canvas><p id="calls"></p></div><div id="left" class="tiles"></div><div id="right" class="tiles"></div><div id="words"></div><div id="note"></div><form id="ask"><input id="line" type="text" autocomplete="off" maxlength="400" tabindex="-1"></form>
 <script>/*core.js*/</script>
 <script>
 // J.A.I. on the TV: his voice, his words and his core, what he puts there from the PC, and what Sir writes or dictates
@@ -143,6 +149,8 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
     if (m.complex !== undefined) complex = m.complex;
     if (him && (m.colours || m.complex !== undefined)) him.look(colours, complex);
     if (him && m.mind) him.mind(m.mind.map(function (l) { return l / 10; }));
+    if (m.at) ahead = m.at - Date.now();
+    if (m.tiles || m.colours) tiles(m.tiles || stands);
     if (m.say) say(m.say, m.words || "");
     if (m.hush !== undefined) hush(m.hush);
     if (m.show !== undefined) stand(m.show);
@@ -156,19 +164,92 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
     if (m.bye) { stand(null); hush(1e9); away = true; line.close(); tell(); }
   };
 
+  // ---- Sir's widgets, left and right of him: he works out what they show, a clock and what runs out tick here ------
+  var stands = [], ticks = [], ahead = 0, tock = 0;
+  function put(name, text, into) { var e = document.createElement(name); if (text) e.textContent = text; into.appendChild(e); return e; }
+  function drawn(lines, into) {
+    var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), way = lines.map(function (l) { return "M" + l.map(function (p) { return p.join(" "); }).join("L"); }).join("");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    [[2.6, .16], [.75, 1]].forEach(function (s) {
+      var path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", way); path.setAttribute("fill", "none"); path.setAttribute("stroke", tone(accent, s[1])); path.setAttribute("stroke-width", s[0]); path.setAttribute("stroke-linejoin", "round"); path.setAttribute("stroke-linecap", "round");
+      svg.appendChild(path);
+    });
+    into.appendChild(svg);
+  }
+  function clock(t, box) {
+    var line = put("div", "", box), time = put("b", "", line), small = put("i", "", line), day = put("p", "", box);
+    line.className = "time"; small.style.color = tone(accent, 1);
+    ticks.push(function (now) {
+      var d = new Date(now + t.clock * 1000), h = d.getUTCHours(), face = (t.twelve ? h % 12 || 12 : two(h)) + ":" + two(d.getUTCMinutes());
+      if (time.textContent !== face) {
+        time.textContent = face;
+        day.textContent = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][d.getUTCDay()] + ", " + d.getUTCDate() + " " + ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][d.getUTCMonth()];
+      }
+      small.textContent = t.twelve ? (h < 12 ? "AM" : "PM") : two(d.getUTCSeconds());
+    });
+  }
+  function rows(t, box) {
+    var list = put("ul", "", box);
+    t.rows.forEach(function (r) {
+      var li = put("li", "", list), left = put("span", r.left, li), right = r.right || r.until ? put("em", r.right, li) : null, bar;
+      if (!right) left.className = "only";
+      if (r.share !== undefined) { li.className = "bar"; put("u", "", li); bar = put("s", "", li); bar.style.width = r.share * 100 + "%"; bar.style.background = tone(accent, 1); }
+      if (r.until) ticks.push(function (now) { var s = Math.max(0, Math.round((r.until - now) / 1000)), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; right.textContent = (h ? h + ":" + two(m) : m) + ":" + two(s % 60); });
+    });
+  }
+  function tiles(list) {
+    stands = list; ticks = [];
+    ["left", "right"].forEach(function (side) {
+      var column = $(side);
+      column.textContent = "";
+      list.forEach(function (t) {
+        if (t.right !== (side === "right")) return;
+        var box = put("section", "", column), now;
+        box.style.fontSize = Math.min(t.size, 1.3) + "vw"; if (t.old) box.className = "old";
+        if (t.label) put("h2", t.label, box);
+        if (t.clock !== undefined) clock(t, box);
+        if (t.icon.length || t.big) {
+          now = put("div", "", box); if (t.icon.length) drawn(t.icon, now);
+          var big = put("b", t.big, now); if (t.big.length > 7) big.style.fontSize = Math.max(1.7, 31 / t.big.length) + "em";
+          if (t.after) put("i", t.after, now);
+        }
+        if (t.line) put("p", t.line, box).className = t.big ? "" : "only";
+        if (t.rows.length) rows(t, box);
+      });
+    });
+    document.documentElement.className = list.length ? "tiled" : "";
+    onward();
+    fit();
+  }
+  // (More than there is room for: smaller, so that all of it stands there. The guests' code comes and goes above them.)
+  function fit() {
+    ["left", "right"].forEach(function (side) {
+      var column = $(side), k = Math.min(1, (innerHeight * .95 - column.offsetTop) / Math.max(1, column.scrollHeight)), now = k < 1 ? "scale(" + k.toFixed(3) + ")" : "";
+      if (column.scrollHeight && column.style.transform !== now) column.style.transform = now;
+    });
+  }
+  setInterval(fit, 1000);
+  function onward() {
+    var now = Date.now() + ahead;
+    clearTimeout(tock); ticks.forEach(function (t) { t(now); });
+    if (ticks.length) tock = setTimeout(onward, 1010 - now % 1000);
+  }
+
   // ---- Sir's guests: their code, and what they send, one after another over whatever stands there -----------------
-  // (The code stands large first, to be read from the sofa, then in the corner.)
-  var guests = [], greets = false, shrinks = 0, german = /^de/i.test(navigator.language);
+  // (The code stands there large for a while when Sir asks for it, to be read from the sofa, and while players gather;
+  // never for good. The widgets there step down.)
+  var guests = [], greets = false, hides = 0, codeDrawn = false, german = /^de/i.test(navigator.language);
   function code(c) {
-    var box = $("code"), p = box.getContext("2d"), n = c ? c.side : 0, k = 8; clearTimeout(shrinks); $("codes").className = c ? "in big" : ""; if (!c) return;
-    $("calls").textContent = german ? "W\u00dcNSCH DIR EIN LIED" : "WISH FOR A SONG"; shrinks = setTimeout(function () { $("codes").className = "in"; }, 40000);
+    var box = $("code"), p = box.getContext("2d"), n = c ? c.side : 0, k = 8; clearTimeout(hides); codeDrawn = !!c; $("codes").className = c && c.now !== false ? "in big" : ""; if (!c) return;
+    $("calls").textContent = german ? "W\u00dcNSCH DIR EIN LIED" : "WISH FOR A SONG"; hides = setTimeout(function () { $("codes").className = ""; }, 40000);
     box.width = box.height = (n + 6) * k; p.fillStyle = "#fff"; p.fillRect(0, 0, box.width, box.height); p.fillStyle = "#000";
     for (var i = 0; i < n * n; i++) if (c.cells.charAt(i) === "1") p.fillRect((i % n + 3) * k, (Math.floor(i / n) + 3) * k, k, k);
   }
   function guest(g) {
     // (Nothing stands before a question.)
     if (g && guests.length < 40) guests.push(g); if (greets || asks || !guests.length) return;
-    if ($("codes").className === "in big") { clearTimeout(shrinks); $("codes").className = "in"; }
+    if ($("codes").className === "in big") $("codes").className = "in";
     greets = true; g = guests.shift(); var box = $("guest"), sent = $("sent"), far = g.picture !== undefined;
     function next() { greets = false; guest(); }
     function shown(ms) { box.className = far ? "in far" : "in"; setTimeout(function () { box.className = far ? "far" : ""; setTimeout(next, 600); }, ms); }
@@ -183,7 +264,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
     if (!q && !stood) return;
     asks = !!q; var box = $("quiz"), codes = $("codes"), now = q ? q.run + q.stage + q.at : "";
     box.className = q ? "in " + q.stage : "";
-    if (codes.className) { clearTimeout(shrinks); codes.className = q && q.stage === "join" ? "in side" : "in"; $("calls").textContent = q ? (german ? "SPIEL MIT" : "JOIN THE QUIZ") : (german ? "W\u00dcNSCH DIR EIN LIED" : "WISH FOR A SONG"); }
+    if (q && codeDrawn) { clearTimeout(hides); codes.className = q.stage === "join" ? "in side" : ""; $("calls").textContent = german ? "SPIEL MIT" : "JOIN THE QUIZ"; }
     if (!asks) guest();
     if (!q) { stood = ""; return; }
     var de = q.german, best = q.players[0], keys = $("qKeys").children, bar = $("qTime").firstChild;

@@ -254,6 +254,16 @@ fn app_named(name: &str) -> Option<&'static (&'static str, &'static str, &'stati
     APPS.iter().find(|(_, words, _)| re(&format!("(?i)^(?:{words})$")).is_match(name.trim()))
 }
 
+/// Its browser from the beginning: where Sir made his page its start page, he stands there in seconds. (One that is open
+/// already would only come to the front with whatever it showed last.)
+async fn browser_afresh(tv: &Tv) -> Result<(), String> {
+    for id in BROWSER {
+        let _ = HTTP.delete(format!("http://{}/api/v2/applications/{id}", tv.at(ABOUT))).timeout(Duration::from_secs(4)).send().await;
+    }
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    launch(tv, "browser").await.map(drop)
+}
+
 async fn launch(tv: &Tv, name: &str) -> Result<String, String> {
     let (called, _, ids) = app_named(name).ok_or_else(|| format!("I don't know {name} as an app of the TV, Sir."))?;
     for id in *ids {
@@ -681,14 +691,14 @@ pub async fn come(ctx: &ToolContext, then: &Value) -> Result<Option<String>, Str
         let before = in_front(&tv).await;
         key = crate::streamdeck_bridge::new_token();
         *lock(&STAGE) = Some(Stage { before, ..Stage::new(key.clone()) });
-        let sent = if start_page { launch(&tv, "browser").await.map(drop) } else { browse(vault, &tv, &format!("http://{me}:{port}/tv?k={key}")).await.map(drop) };
+        let sent = if start_page { browser_afresh(&tv).await } else { browse(vault, &tv, &format!("http://{me}:{port}/tv?k={key}")).await.map(drop) };
         if let Err(e) = sent {
             leave();
             return Err(e);
         }
     }
     if !open && !wait_until(Duration::from_secs(20), there).await {
-        let opened = if start_page { browse(vault, &tv, &format!("http://{me}:{port}/tv?k={key}")).await.map(drop) } else { launch(&tv, "browser").await.map(drop) };
+        let opened = if start_page { browse(vault, &tv, &format!("http://{me}:{port}/tv?k={key}")).await.map(drop) } else { browser_afresh(&tv).await };
         info!("[TV] {}: {opened:?}", if start_page { "No start page of his; the address" } else { "It took no address; its browser" });
         if wait_until(Duration::from_secs(15), there).await {
             let _ = crate::kit::put("tv", "start_page", &json!(!start_page));

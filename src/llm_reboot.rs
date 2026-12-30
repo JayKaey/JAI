@@ -134,6 +134,11 @@ pub struct RebootContext {
 
 static CONTEXT: OnceLock<RebootContext> = OnceLock::new();
 
+/// His language engine, for what asks it on its own ("a widget with the gold price").
+pub fn engine() -> Option<Arc<crate::runtime::LlmRuntime>> {
+    CONTEXT.get().map(|ctx| Arc::clone(&ctx.llm))
+}
+
 pub fn install(ctx: RebootContext) {
     let _ = CONTEXT.set(ctx);
 }

@@ -2022,7 +2022,7 @@ static WIDGET_LIVE: LazyLock<Regex> = LazyLock::new(|| {
 
 /// The live source a widget's subject names ("cpu load", "gpu temperature", "memory"): (source,
 /// title, unit).
-fn live_gauge(subject: &str) -> Option<(&'static str, &'static str, &'static str)> {
+pub(crate) fn live_gauge(subject: &str) -> Option<(&'static str, &'static str, &'static str)> {
     let words: Vec<&str> = subject.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty() && !matches!(*w, "load" | "usage" | "use" | "utilisation" | "utilization" | "auslastung" | "live" | "my" | "the" | "current")).collect();
     Some(match words.as_slice() {
         ["cpu"] | ["processor"] | ["prozessor"] => ("cpu", "CPU load", "%"),

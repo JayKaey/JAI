@@ -1,0 +1,178 @@
+//! What the PC plays, on Sir's phone (he, 2026-12-30: "I also want to be able to listen to the music and all trough my
+//! phone"). His page there takes it as a radio station's sound (`satellite`: `/api/sound.mp3`), which a phone goes on
+//! playing with its screen off; by word he tells the page to start or to stop.
+
+use crate::crash_guard::lock;
+use crate::pattern::{re, Regex};
+use crate::screen_recorder as recorder;
+use crate::tools::ToolContext;
+use serde_json::{json, Value};
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tracing::{info, warn};
+
+pub const TOOL: &str = "phone_sound";
+/// (Less than the TV gets: it may come over the mobile network, where an hour of it is 86 MB.)
+const MP3: &str = "-c:a libmp3lame -b:a 192k -write_xing 0 -id3v2_version 0 -flush_packets 1 -f mp3 pipe:1";
+
+/// When Sir's page on his phone last asked how things are.
+static SEEN: Mutex<Option<Instant>> = Mutex::new(None);
+
+pub fn page_seen() {
+    *lock(&SEEN) = Some(Instant::now());
+}
+
+/// "Let me listen on my phone", "put the music on my phone", "stop the sound on my phone". ("Play my music on my phone"
+/// is the phone app's, `phone_link`; without the app it comes here all the same.)
+pub fn command(text: &str) -> Option<Value> {
+    fn rule(pattern: &str) -> Regex {
+        const PHONE: &str = r"(?:on|to|onto|through|trough|over|via|from|auf|über) (?:my|the|this|mein|meinem|meinen|das|dem) (?:phone|iphone|mobile|smartphone|handy|telefon)(?:s? (?:speakers?|lautsprecher))?(?: please| too| as well| bitte)?";
+        const SOUND: &str = concat!(
+            r"(?:(?:(?:all )?(?:the|my|your|die|meine|den) )?(?:pcs? |computers? )?(?:music|musik|sounds?|audio|ton)(?: and (?:all|everything))?(?: (?:from|of|on|von|vom) (?:(?:the|my|meinem) )?(?:pc|computer))?",
+            r"|(?:the|my|this|meinen|den) (?:pc|computer)|everything(?: (?:from|on) (?:the|my) (?:pc|computer))?|(?:whats|what is) (?:playing|on)(?: here| there)?)"
+        );
+        re(&format!("^(?:{pattern})$").replace("PHONE", PHONE).replace("SOUND", SOUND))
+    }
+    static ON: LazyLock<Regex> = LazyLock::new(|| {
+        rule(concat!(
+            r"(?:i (?:also )?(?:want|need|like|d like|would like) (?:to be able )?to |id like to |let me |(?:can|could|may) i )?(?:listen|hear|play)(?: in)?(?: to)? (?:SOUND )?PHONE",
+            r"|(?:put|send|stream|route|move|bring|give me|transfer|switch|schicke?|lege?|leite|spiele?) SOUND (?:over )?PHONE|SOUND PHONE",
+            r"|(?:lass mich|ich will|ich möchte|kann ich) (?:SOUND )?PHONE (?:an)?hören"
+        ))
+    });
+    static OFF: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:stop|end|quit|turn off|switch off|mute|stopp|beende)(?: (?:listening|playing))?(?: to)?(?: SOUND)? PHONE"));
+    let s = crate::intents::normalize_phrase(text);
+    if OFF.is_match(&s) {
+        return Some(json!({ "on": false }));
+    }
+    // (Music asked for by its name starts, if none plays.)
+    ON.is_match(&s).then(|| if s.contains("musi") { json!({ "on": true, "play": "the music" }) } else { json!({ "on": true }) })
+}
+
+pub fn definition() -> Value {
+    json!({"type": "function", "function": {
+        "name": TOOL,
+        "description": "Lets Sir listen on his phone to what the PC plays: the music, a video, all its sound come out of the phone through J.A.I.'s page there. Or ends that.",
+        "parameters": {"type": "object", "properties": {
+            "on": {"type": "boolean", "description": "false: no more"},
+            "play": {"type": "string", "description": "what is to be played first, if not what plays already"}
+        }, "required": ["on"]}
+    }})
+}
+
+pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
+    if args["on"] == false {
+        ctx.stark.push_to_satellite("LISTEN|off");
+        return Ok("The sound on your phone is off, Sir.".into());
+    }
+    if !lock(&SEEN).is_some_and(|at| at.elapsed() < Duration::from_secs(12)) {
+        return Err("My page is not open on your phone, Sir.".into());
+    }
+    // ("My music" is what plays, if some does.)
+    static ANY: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:the|my|some|any|die|meine|etwas) )?(?:music|musik|sound|audio|songs?)$"));
+    let plays = crate::music::now_playing().await.is_some_and(|song| song.playing);
+    if let Some(wish) = args["play"].as_str().map(|w| w.trim().to_lowercase()).filter(|w| !w.is_empty() && !(plays && ANY.is_match(w))) {
+        let order = if ANY.is_match(&wish) { "resume the music".to_string() } else { format!("play {wish}") };
+        let (tool, args) = crate::examples::call_of(&order).ok_or_else(|| format!("I don't know how to play {wish}, Sir."))?;
+        let outcome = Box::pin(ctx.execute(&tool, &args)).await;
+        if !outcome.success {
+            return Err(outcome.output);
+        }
+    }
+    ctx.stark.push_to_satellite("LISTEN|on");
+    Ok("Your phone has the sound in a moment, Sir.".into())
+}
+
+/// A line of this PC's own, for the recorder to write to: the page's is sealed.
+fn line() -> std::io::Result<(TcpStream, tokio::net::TcpStream)> {
+    let door = TcpListener::bind(("127.0.0.1", 0))?;
+    let to = TcpStream::connect(door.local_addr()?)?;
+    let (from, who) = door.accept()?;
+    if who != to.local_addr()? {
+        return Err(std::io::Error::other("somebody else took the line"));
+    }
+    to.set_write_timeout(Some(Duration::from_secs(30)))?;
+    from.set_nonblocking(true)?;
+    Ok((to, tokio::net::TcpStream::from_std(from)?))
+}
+
+/// The sound for the page that asks for it, as long as it takes it and is `allowed` to (that phone may be logged out).
+pub async fn serve<S: AsyncWrite + Unpin>(page: &mut S, allowed: impl Fn() -> bool) {
+    let (to, mut from) = match line() {
+        Ok(both) => both,
+        Err(e) => return warn!("[PHONE] No line for its sound: {e}"),
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let until = Arc::clone(&stop);
+    let made = tokio::task::spawn_blocking(move || recorder::live(recorder::Target::Sound, MP3, &to, &until));
+    let mut some = vec![0u8; 8192];
+    // (Answered once there is something to hear.)
+    let mut got = tokio::time::timeout(Duration::from_secs(20), from.read(&mut some)).await.ok().and_then(Result::ok).unwrap_or(0);
+    let head: &[u8] = if got == 0 {
+        b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    } else {
+        info!("[PHONE] It listens to what the PC plays");
+        b"HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nAccept-Ranges: none\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n"
+    };
+    let mut takes = page.write_all(head).await.is_ok();
+    let mut looked = Instant::now();
+    while takes && got > 0 {
+        if looked.elapsed() > Duration::from_secs(5) {
+            if !allowed() {
+                break;
+            }
+            looked = Instant::now();
+        }
+        let sent = async {
+            page.write_all(&some[..got]).await?;
+            page.flush().await
+        };
+        takes = matches!(tokio::time::timeout(Duration::from_secs(30), sent).await, Ok(Ok(())));
+        got = from.read(&mut some).await.unwrap_or(0);
+    }
+    stop.store(true, Ordering::Release);
+    drop(from);
+    match made.await {
+        Ok(Err(e)) if takes => warn!("[PHONE] Its sound broke off: {e}"),
+        _ => info!("[PHONE] It listens no more"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_sound_goes_to_the_phone_by_word() {
+        for said in [
+            "Let me listen on my phone", "Let me listen to the music on my phone", "I want to listen to the music through my phone", "I also want to be able to listen to the music and all trough my phone",
+            "Put the music on my phone", "Send the sound to my phone", "Play the PC's sound on my phone", "Play the sound of the PC on my phone", "Play music through my iPhone", "Lass mich die Musik auf meinem Handy hören", "Can I hear my PC on my phone?", "Listen to everything on my phone", "Let me hear what's playing on my phone",
+        ] {
+            assert_eq!(command(said).map(|a| a["on"].clone()), Some(json!(true)), "{said}");
+        }
+        assert_eq!(command("Let me listen to the music on my phone").unwrap()["play"], "the music", "it starts if none plays");
+        // (The phone's own orders are read before: no song is called "the PC's sound" there.)
+        assert!(crate::phone_link::command("Play the PC's sound on my phone", false).is_none());
+        assert_eq!(crate::phone_link::command("Play jazz through my iPhone", false).unwrap().1["args"]["query"], "jazz");
+        for said in ["Stop the sound on my phone", "Stop the music on my phone", "Stop listening on my phone", "Turn off the sound on my phone", "Mute the sound on my phone"] {
+            assert_eq!(command(said), Some(json!({ "on": false })), "{said}");
+        }
+        for said in ["Call my phone", "Find my phone", "Ring my phone", "Send this to my phone", "What's playing", "Turn off my phone", "Mute my phone", "Listen to me", "Set a timer on my phone", "Put the songs on my phone"] {
+            assert_eq!(command(said), None, "{said}");
+        }
+    }
+
+    /// The recorder's line carries what is written to it, and ends with it.
+    #[tokio::test]
+    async fn a_line_of_his_own_carries_the_sound() {
+        let (mut to, mut from) = line().unwrap();
+        std::io::Write::write_all(&mut to, b"sound").unwrap();
+        drop(to);
+        let mut heard = Vec::new();
+        from.read_to_end(&mut heard).await.unwrap();
+        assert_eq!(heard, b"sound");
+    }
+}

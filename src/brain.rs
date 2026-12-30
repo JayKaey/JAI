@@ -5227,6 +5227,9 @@ fn sound_intent(text: &str) -> Option<Intent> {
 pub(crate) fn before_the_sound(text: &str) -> Option<(&'static str, Value)> {
     crate::telephone::command(text)
         .map(|a| (crate::telephone::TOOL, a))
+        // ("Put a clock on the TV": beside him, and no view over him.)
+        .or_else(|| crate::tiles::command(text).map(|a| (crate::tiles::TOOL, a)))
+        .or_else(|| crate::phone_sound::command(text).map(|a| (crate::phone_sound::TOOL, a)))
         // ("Turn the TV down": the TV, not the music.)
         // ("Show the party code on the TV": the guests' page, and no view of his.)
         .or_else(|| crate::party_guests::command(text).map(|a| (crate::party_guests::TOOL, a)))
