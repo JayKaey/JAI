@@ -391,6 +391,7 @@ mod tool_forge;
 mod tools;
 mod tray;
 mod tts;
+mod tv;
 mod ui_snapshot;
 mod live_shots;
 mod typos;

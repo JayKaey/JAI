@@ -1717,6 +1717,31 @@ impl Jai {
         Ok(crate::wake::canon(&heard.text))
     }
 
+    /// What a phone hears that lies in another room and listens all the time: only what calls him by his name comes back.
+    /// Nothing else is written down, not even in the log.
+    pub async fn hear_from_afar(&self, pcm: Vec<f32>) -> Result<String, String> {
+        // (After his name alone the order comes next, without it.)
+        static CALLED: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+        // (One clip after the other: the second may be the order after his name.)
+        static IN_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _turn = IN_TURN.lock().await;
+        let called = CALLED.lock().unwrap_or_else(|e| e.into_inner()).take().is_some_and(|at| at.elapsed() < Duration::from_secs(12));
+        if !called && self.inner.config.read(|c| crate::name_ear::knows(&c.wake_words)) && name_heard(&pcm).await == Verdict::No {
+            return Ok(String::new());
+        }
+        let ms = (pcm.len() / 16) as u32;
+        let heard = self.inner.stt.overhear(pcm, ms, |text| called || self.may_be_named(text)).await?;
+        let wake = self.inner.wake.read().unwrap_or_else(|e| e.into_inner()).evaluate(&heard.text);
+        let said = crate::wake::canon(&heard.text);
+        // (By the name Sir gave him, too.)
+        let said = if said.starts_with("JAI") || !wake.matched { said } else { format!("JAI, {}", wake.command) };
+        let said = said.trim_end_matches(", ").to_string();
+        if said == "JAI" {
+            *CALLED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        }
+        Ok(if called || said.starts_with("JAI") { said } else { String::new() })
+    }
+
     /// `text` in his own voice as a 24 kHz mono 16-bit WAV, rendered without playing it (the
     /// phone app's replies). None when the voice is not ready or says nothing.
     pub async fn render_wav(&self, text: String) -> Option<Vec<u8>> {

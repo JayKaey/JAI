@@ -4717,7 +4717,9 @@ pub(crate) fn on_a_monitor(text: &str) -> Option<(String, Option<Value>)> {
     });
     let c = SHOWN.captures(text)?;
     let screen = c["screen"].to_lowercase();
-    let monitor = intents::monitor_value(&screen)?;
+    // ("On my screen": wherever he opens it.)
+    let here = matches!(screen.as_str(), "my screen" | "the screen" | "my monitor" | "the monitor" | "meinem bildschirm" | "dem bildschirm" | "meinen bildschirm" | "den bildschirm");
+    let monitor = if here { Value::Null } else { intents::monitor_value(&screen)? };
     // ("Show the news on my second monitor and play some music"; not "… and the weather on my first".)
     let more = c.name("more").map_or("", |more| more.as_str());
     if ["monitor", "screen", "display", "bildschirm"].iter().any(|word| more.to_lowercase().contains(word)) {
@@ -4730,7 +4732,11 @@ pub(crate) fn on_a_monitor(text: &str) -> Option<(String, Option<Value>)> {
     let apart = ["bring", "pull", "put"].contains(&verb.as_str());
     let lifts = apart || verb.ends_with(" up");
     let what = if apart { what.strip_suffix(" up")?.to_string() } else { what };
-    if crate::focus::is_pronoun(&what) || matches!(what.as_str(), "this window" | "that window" | "dieses fenster" | "yourself" | "dich") {
+    let one_there = crate::focus::is_pronoun(&what) || matches!(what.as_str(), "this window" | "that window" | "dieses fenster" | "yourself" | "dich");
+    if here && one_there {
+        return None;
+    }
+    if one_there {
         return Some((format!("move {what} to {screen}{more}"), None));
     }
     // ("What's on my second monitor", and what each monitor has of its own.)
@@ -4748,6 +4754,9 @@ pub(crate) fn on_a_monitor(text: &str) -> Option<(String, Option<Value>)> {
     let order = if apart || lifts && a_window(tool(&as_said)) { format!("show {what}") } else { as_said };
     let starts = matches!(verb.as_str(), "open" | "start" | "starte" | "öffne");
     let read = tool(&order);
+    if here {
+        return read.filter(|(name, _)| !matches!(*name, "inspect_screen_or_selection" | "window_management" | "place_application_window" | "move_window_to_monitor")).map(|_| (order + more, None));
+    }
     match read.as_ref().map(|(name, _)| *name) {
         Some("open_application" | "open_website") => (!starts).then(|| (format!("open {what} on {screen}{more}"), None)),
         None | Some("window_management" | "place_application_window") if crate::apps::is_program(&what) => (!starts).then(|| (format!("open {what} on {screen}{more}"), None)),
@@ -5218,6 +5227,8 @@ fn sound_intent(text: &str) -> Option<Intent> {
 pub(crate) fn before_the_sound(text: &str) -> Option<(&'static str, Value)> {
     crate::telephone::command(text)
         .map(|a| (crate::telephone::TOOL, a))
+        // ("Turn the TV down": the TV, not the music.)
+        .or_else(|| crate::tv::command(text).map(|a| (crate::tv::TOOL, a)))
         .or_else(|| crate::github_install::with_what_follows(text).map(|a| (crate::github_install::TOOL, a)))
         .or_else(|| crate::call_mode::command(text).map(|a| (crate::call_mode::TOOL, a)))
         // ("Turn the music down to 20 percent when I talk": no level for now.)
@@ -6447,12 +6458,15 @@ mod tests {
             ("Bring up the game on my second monitor", "move game to my second monitor"),
             ("Show it on my second monitor", "move it to my second monitor"),
             ("Show this window on my second monitor", "move this window to my second monitor"),
+            ("Show the news on my screen", "Show the news"),
+            ("Show me a picture of a dragon on the screen", "Show me a picture of a dragon"),
+            ("Zeig mir die Nachrichten auf dem Bildschirm", "Zeig mir die Nachrichten"),
         ] {
             assert_eq!(on_a_monitor(said), Some((order.to_string(), None)), "{said}");
         }
         for as_said in [
             "Show me what's on my second monitor", "What's on my second monitor?", "Open Discord on my second monitor", "Show my desktop on my second monitor", "Show my PC stats on my second monitor",
-            "Open the calendar on my second monitor", "Show the news on my second monitor and the weather on my first monitor", "Show the news", "Show the news on my screen", "Move Discord to my second monitor", "Make the text bigger on my second monitor",
+            "Open the calendar on my second monitor", "Show the news on my second monitor and the weather on my first monitor", "Show the news", "Show it on my screen", "Show me the error on my screen", "What is on my screen?", "Move Discord to my second monitor", "Make the text bigger on my second monitor",
         ] {
             assert_eq!(on_a_monitor(as_said), None, "{as_said}");
         }

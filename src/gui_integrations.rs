@@ -205,6 +205,26 @@ fn own_discord_app(ui: &mut Ui, p: &Palette, typed: &mut [String; 2], stored: bo
     taken
 }
 
+/// Quick Connections: Sir's Samsung TV. What his click asks for (the `tv` tool's arguments).
+fn television(ui: &mut Ui, p: &Palette, tv: Option<&crate::tv::Tv>, there: bool, result: Option<(bool, String)>) -> Option<serde_json::Value> {
+    ui.add_space(6.0);
+    ui.label(RichText::new("Samsung TV (he talks from it and works it)").font(bold(12.5)).color(p.text));
+    let asked = ui
+        .horizontal_wrapped(|ui| {
+            let find = crate::holo_ui::key(ui, "Find my TV").clicked().then(|| json!({ "action": "status" }));
+            let talk = tv.is_some() && crate::holo_ui::key(ui, if there { "Talk at the PC again" } else { "Talk from the TV" }).clicked();
+            let (text, colour) = tv.map_or(("Not found yet".to_string(), p.muted), |tv| (format!("{} ({})", tv.name, tv.model), p.nominal));
+            ui.label(RichText::new(text).font(face(Face::Body, 11.0)).color(colour));
+            talk.then(|| json!({ "action": "talk", "on": !there })).or(find)
+        })
+        .inner;
+    if let Some((ok, text)) = result {
+        ui.label(RichText::new(text).font(face(Face::Body, 11.5)).color(if ok { p.accent } else { p.alert }));
+    }
+    muted(ui, "For Samsung TVs from 2016 on, in your home network. The first time, the TV asks on its screen whether J.A.I. may work it. Its setting \"Power on with mobile\" lets him wake it from its sleep.");
+    asked
+}
+
 /// Quick Connections: JAI's own telephone, an IP phone on Sir's router. True: ring Sir now.
 fn telephone(ui: &mut Ui, p: &Palette, line: &mut TelephoneSettings, typed: &mut [String; 2], stored: [bool; 2], state: Option<String>, result: Option<(bool, String)>) -> bool {
     ui.add_space(6.0);
@@ -847,6 +867,19 @@ impl Hub {
             });
         }
 
+        // ---- Sir's TV ---------------------------------------------------------------------
+        let result = lock(&self.results).get(crate::tv::TOOL).cloned();
+        if let Some(args) = television(ui, p, crate::tv::known().as_ref(), crate::tv::on_stage(), result) {
+            let (tools, results) = (tools.clone(), self.results.clone());
+            lock(&results).insert(crate::tv::TOOL, (true, "Looking for it…".into()));
+            rt.spawn(async move {
+                let out = tools.execute(crate::tv::TOOL, &args).await;
+                let line = out.output.rsplit("\nSpoken: ").next().unwrap_or(&out.output).to_string();
+                lock(&results).insert(crate::tv::TOOL, (out.success, line));
+                request_repaint();
+            });
+        }
+
         // ---- Street view (Mapillary, optional) ------------------------------------------
         section(ui, "Street view (Mapillary, optional)");
         let mapillary_stored = tools.pim.config().vault().has_secret(crate::street_view::VAULT_SERVICE, crate::vault::TOKEN);
@@ -882,6 +915,20 @@ impl Hub {
             ui.label("Port");
             ui.add(crate::holo_ui::Number::new(&mut q.satellite.port).range(1024..=65535));
         });
+        if crate::worldwide_tunnel::shut_out(q.satellite.port) {
+            ui.label(RichText::new("This PC's firewall keeps your phone and your TV out at home.").font(face(Face::Body, 11.5)).color(p.alert));
+            if crate::holo_ui::key(ui, "Let my home network in").on_hover_text("Opens this one port to your home network; the desktop asks for your password").clicked() {
+                let (port, results) = (q.satellite.port, self.results.clone());
+                rt.spawn(async move {
+                    let out = crate::worldwide_tunnel::let_in(port).await;
+                    lock(&results).insert("firewall", (out.is_ok(), out.err().unwrap_or_else(|| "Your home network may in now.".into())));
+                    request_repaint();
+                });
+            }
+        }
+        if let Some((ok, text)) = lock(&self.results).get("firewall").cloned() {
+            ui.label(RichText::new(text).font(face(Face::Body, 11.5)).color(if ok { p.accent } else { p.alert }));
+        }
         let url = crate::satellite::pairing_url(app.config());
         if self.qr.as_ref().is_none_or(|(u, _, _)| *u != url) {
             self.qr = crate::satellite::qr_matrix(&url).map(|(side, m)| (url.clone(), side, m));
@@ -1468,6 +1515,31 @@ mod tests {
             assert_eq!(visual::text_over_text(&frame), Vec::<String>::new(), "at {width} px");
             for shown in ["Telephone", "User name", "Your number", "His number", "Code", "My alarms ring", "Save and call me now", "Connected", "fritz.box"] {
                 assert!(!frame.find_text(shown).is_empty(), "{shown} is not in the hub at {width} px");
+            }
+        }
+    }
+
+    #[test]
+    fn the_tvs_part_is_shown_whole() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let p = Palette::new(&crate::interface::InterfaceSettings::default());
+        let tv = crate::tv::Tv { name: "Samsung 7 Series (55)".into(), model: "UE55TEST".into(), ..Default::default() };
+        for (width, tv, there, shown) in [
+            (540.0, Some(&tv), false, ["Samsung TV", "Find my TV", "Talk from the TV", "UE55TEST"]),
+            (400.0, Some(&tv), true, ["Samsung TV", "Find my TV", "Talk at the PC again", "UE55TEST"]),
+            (401.0, None, false, ["Samsung TV", "Find my TV", "Not found yet", "Power on with mobile"]),
+        ] {
+            let mut stage = Stage::new(egui::vec2(width + 80.0, 240.0));
+            let frame = stage.frames(4, &mut |ctx| {
+                egui::Window::new("hub").title_bar(false).fixed_pos(egui::pos2(20.0, 20.0)).fixed_size(egui::vec2(width, 180.0)).show(ctx, |ui| {
+                    television(ui, &p, tv, there, Some((true, "I'm down here now, Sir.".into())));
+                });
+            });
+            stage.raster(&frame).save(&format!("hub_tv_{width}"));
+            assert_eq!(visual::clipped_text(&frame), Vec::<String>::new(), "at {width} px");
+            assert_eq!(visual::text_over_text(&frame), Vec::<String>::new(), "at {width} px");
+            for part in shown {
+                assert!(!frame.find_text(part).is_empty(), "{part} is not in the hub at {width} px");
             }
         }
     }

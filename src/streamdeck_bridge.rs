@@ -62,7 +62,7 @@ pub fn parse_request(raw: &str, token: &str) -> Result<DeckCommand, &'static str
 }
 
 /// A fresh random token.
-fn new_token() -> String {
+pub(crate) fn new_token() -> String {
     use ring::rand::SecureRandom;
     let mut bytes = [0u8; 12];
     let _ = ring::rand::SystemRandom::new().fill(&mut bytes);

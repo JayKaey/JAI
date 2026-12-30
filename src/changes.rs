@@ -95,6 +95,13 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-30",
         name: "Calm beside your games",
         entries: &[
+            new("J.A.I. on your TV", "“Talk from the TV”: his voice and his core come out of your Samsung TV.", "tv"),
+            added("Work the TV by voice", "“Turn the TV off”, “the TV is too loud”, “open YouTube on the TV”, “switch the TV to HDMI 2”."),
+            added("An ear in another room", "Your phone's page can listen all the time now: lay it down there and say his name."),
+            better("Your phone at home", "Where the PC's firewall keeps it out, he says so and offers to let your home network in."),
+            added("Half of another monitor", "“Put Discord on the left half of my second monitor” is done in one go."),
+            fixed("Next month on the 15th", "“Remind me next month on the 15th to …” kept the words “next month” in its text."),
+            fixed("Midnight on New Year's Eve", "“Text Max happy new year at midnight”, said on the 30th, would have gone out a day early."),
             better("Quicker answers beside a game", "His voice stays loaded while you play. It was loaded again and again, seconds each time."),
             added("Back into your last game", "“Open that game I played yesterday”, “start my last game”, “starte mein letztes Spiel”."),
             added("Homework all done", "“I finished my homework”: he offers to tick off everything that was still open."),
@@ -2256,6 +2263,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "Calories, protein, carbohydrates and fat of everyday food and drink, for one piece, for several or for an amount in grams. Hold something up to the camera and ask about \"this\": he looks what it is and tells its figures.",
         say: &["Jay, how many calories does a banana have?", "Jay, how much protein is in 200 grams of rice?", "Jay, what are the nutrients in this?"],
         know: "The figures are the usual ones for 100 grams, kept on this PC; a real portion differs by a few percent, a brand by more.",
+    },
+    Explanation {
+        id: "tv",
+        title: "J.A.I. on your TV",
+        what: "He speaks from your Samsung TV over your home network, while the PC stays where it is: his voice comes out of the TV's speakers, his core and his words stand on its screen. Your phone's page is his ear down there: with \"Listen all the time\" you lay it down and say his name, and he answers from the TV. And he works the TV as its remote does: on and off, louder and quieter, YouTube or Netflix.",
+        say: &["Jay, talk from the TV.", "Jay, come back to the PC.", "Jay, turn the TV on.", "Jay, set the TV to 15.", "Jay, open YouTube on the TV."],
+        know: "For Samsung TVs from 2016 on. The first time, the TV asks on its screen whether he may. Its setting \"Power on with mobile\" lets him wake it from its sleep. His page on the TV can only listen and is closed when he comes back.",
     },
     Explanation {
         id: "telephone",

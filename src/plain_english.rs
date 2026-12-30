@@ -509,7 +509,9 @@ const READS: [fn(&mut Said) -> Option<String>; 8] = [alarm, list, calendar, cloc
 
 /// Whole sentences his rules know in other words, or took for something else: the words they know.
 pub fn known(text: &str) -> Option<String> {
-    let s = crate::intents::normalize_phrase(text);
+    // (A time keeps its colon, which goes with the other signs.)
+    static CLOCK: LazyLock<Regex> = LazyLock::new(|| re(r"\b\d{1,2}:\d\d\b"));
+    let s = CLOCK.find_iter(text).fold(crate::intents::normalize_phrase(text), |s, time| s.replacen(&time.as_str().replace(':', " "), time.as_str(), 1));
     // (Over his chess board that asks for a move, not for a game.)
     if s.starts_with("what should i play") && crate::chess::is_open() {
         return None;
@@ -519,6 +521,25 @@ pub fn known(text: &str) -> Option<String> {
     static QUIET: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:please|jai|jay)[, ]+)*(?:no (?:more )?|(?:don['’]?t|do not) show (?:me )?(?:any |the )?|keine )(?:notifications|messages|popups|pop-ups|benachrichtigungen|nachrichten) (?:while|when|whenever|wenn|während) (?:i['’]?m|i am|i|ich) (?:playing|gaming|play|in a game|spiele?|am spielen)(?: games| a game)?[.!]*$"));
     if QUIET.is_match(text.trim()) {
         return Some(if crate::vram_guard::game_now().is_some() { "turn on do not disturb while I'm playing" } else { "whenever I start a game turn on do not disturb" }.to_string());
+    }
+    // ("Put Discord on the left half of my second monitor": there first, then aside. Its bar is no window.)
+    static HALF_OF: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(open|start|öffne|starte|put|place|move|snap|send|drag|pack|packe|stell|stelle|schieb|schiebe|verschieb|verschiebe) (?:the |my |den |die |das |mein |meinen )?(.+?) (?:on|to|onto|in|into|auf|an) (?:the |die |der |den )?",
+            r"(left|right|linken?|rechten?)(?: (?:half|side|hälfte|seite|rand))? (?:of|on|from|von|vom|des|auf|am) ((?:(?:the|my|dem|meinem|den|meinen|des|meines) )?(?:[\p{L}\d]+ ?(?:monitor|screen|display|bildschirm)|(?:monitor|screen|display|bildschirm) \w+))s?$"
+        ))
+    });
+    if let Some(c) = HALF_OF.captures(&s).filter(|c| !["taskbar", "taskleiste", "panel", "dock", "orb", "core", "clock", "uhr", "widget", "mouse", "pointer", "cursor", "maus"].iter().any(|no| c[2].contains(no))) {
+        if let Some(monitor) = crate::intents::monitor_value(&c[4]).filter(|monitor| monitor != "here") {
+            let monitor = monitor.as_str().map_or(format!("monitor {monitor}"), |which| format!("the {} monitor", if which == "primary" { "main" } else { which }));
+            let (what, side) = (&c[2], if c[3].starts_with('l') { "left" } else { "right" });
+            let first = if matches!(&c[1], "open" | "start" | "öffne" | "starte") { format!("open {what} on") } else { format!("move {what} to") };
+            return Some(format!("{first} {monitor} and put {what} on the {side} half"));
+        }
+    }
+    static ON_TV: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:whats|what is) on (?:the )?(?:tv|telly|television)(?: today| tonight| now| right now| this evening)?$|^was (?:läuft|kommt)(?: denn)?(?: heute| heute abend| gerade| jetzt)? (?:im|in) (?:tv|fernsehen)$"));
+    if ON_TV.is_match(&s) {
+        return Some(crate::german::as_said(&format!("google {s}"), text));
     }
     // (Scores and dates of matches stand on Google's own page, right and up to date.)
     if let Some(question) = crate::intents::match_asked(text) {
@@ -609,7 +630,7 @@ fn in_other_words(s: &str) -> Option<String> {
     }
     // ("Remind me in March to renew my passport", "next month", "next year": on the first of it, and he says the day.)
     static FIRST: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^(remind me|erinnere? mich) (?:(?:in|im) (january|february|march|april|may|june|july|august|september|october|november|december|januar|februar|märz|mai|juni|juli|oktober|dezember)(?: (?:(?:on|am) )?(?:the |den |dem )?(\d{1,2})(?:st|nd|rd|th|ten|sten)?)?|(?:next|nächste[ns]?) (month|monat|year|jahr)) (.+)$")
+        re(r"^(remind me|erinnere? mich) (?:(?:in|im) (january|february|march|april|may|june|july|august|september|october|november|december|januar|februar|märz|mai|juni|juli|oktober|dezember)(?: (?:(?:on|am) )?(?:the |den |dem )?(\d{1,2})(?:st|nd|rd|th|ten|sten)?)?|(?:next|nächste[ns]?) (?:(?:month|monat)(?: (?:on|am) (?:the |den |dem )?(\d{1,2})(?:st|nd|rd|th|ten|sten)?)?|(year|jahr))) (.+)$")
     });
     // ("Next month on the 15th", "next year in June": a day of its own, for the rules that know it.)
     static DATED: LazyLock<Regex> = LazyLock::new(|| {
@@ -619,14 +640,14 @@ fn in_other_words(s: &str) -> Option<String> {
             r"|monday|tuesday|wednesday|thursday|friday|saturday|sunday|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)\b)"
         ))
     });
-    if let Some(c) = FIRST.captures(s).filter(|c| !DATED.is_match(&c[5])) {
-        let day = c.get(3).map_or("1", |day| day.as_str());
+    if let Some(c) = FIRST.captures(s).filter(|c| !DATED.is_match(&c[6])) {
+        let day = c.get(3).or(c.get(4)).map_or("1", |day| day.as_str());
         let month = match (c.get(2), &c[1] == "remind me") {
             (Some(month), _) => month.as_str().to_string(),
-            _ if matches!(c.get(4).map(|m| m.as_str()), Some("year" | "jahr")) => "january".into(),
+            _ if c.get(5).is_some() => "january".into(),
             _ => today.checked_add_months(chrono::Months::new(1))?.format("%B").to_string().to_lowercase(),
         };
-        return Some(if &c[1] == "remind me" { format!("remind me on {day} {month} {}", &c[5]) } else { format!("erinnere mich am {day} {month} {}", &c[5]) });
+        return Some(if &c[1] == "remind me" { format!("remind me on {day} {month} {}", &c[6]) } else { format!("erinnere mich am {day} {month} {}", &c[6]) });
     }
     // ("To buy it": he doesn't say which.)
     static BUY: LazyLock<Regex> = LazyLock::new(|| re(r"^do (?:i|we) still need to buy (?:any |some |the |more )?(\S+(?: \S+)??)(?: today| tomorrow| tonight| this week)?$"));
@@ -645,6 +666,7 @@ fn in_other_words(s: &str) -> Option<String> {
     const WUNSCH: &str = r"((?:frohes|gutes|schönes) neues(?: jahr)?|guten rutsch|alles gute(?: zum geburtstag)?|frohe (?:weihnachten|ostern))";
     // (What German strews in: "mach das mal eben kurz".)
     const MAL: &str = r"(?:(?:mal|bitte|kurz|eben|schnell|jetzt|gleich|doch|einfach|noch|gerade|grad|denn|eigentlich|hier|da) )*";
+    const NIGHT: &str = r"(?:tonight|tomorrow(?: night)?|on (?:new years (?:eve|day)|thursday|friday|\d{1,2} \p{L}+))";
     const POWER: &str = r"(?:shut down|turn off|switch off|power off|lock|restart) (?:my |the )?(?:pc|computer)";
     const TIME: &str = r"(in \S+ (?:seconds|minutes?|hours?)|at \S+(?: (?:am|pm|oclock))?)";
     const STROM: &str = r"(?:fahre?|schalte?|sperre?|starte) (?:den |meinen )?(?:pc|rechner|computer)(?: \S+)?";
@@ -658,6 +680,16 @@ fn in_other_words(s: &str) -> Option<String> {
             (r"^(?:(?:open|show|start)(?: me)? )?(?:the |my )?gestures? (?:editor|page|window)$".into(), "which gestures do I have"),
             (r"^(?:the |my )?connections$".into(), "open my integrations"),
             (r"^play (?:that|the) (?:last|previous) (?:song|one) (?:one more time|once more|again please)$".into(), "play the last song again"),
+            // (Whatever midnight he names for this one, it is the turn of the year. "Tonight at midnight" on the 30th too.)
+            (format!(r"^(?:wish|tell|send|text|message) (\S+) (?:an? )?(?:very )?happy new year (?:{NIGHT} )?at midnight(?: {NIGHT})?$"), "on 1 january at midnight text $1 happy new year"),
+            (r"^(?:wünsche?|sage?|schreibe?|schicke?) (\S+) (?:(?:heute|morgen|am freitag|an silvester) )?um mitternacht (?:einen? |ein )?((?:frohes|gutes|schönes) neues(?: jahr)?)$".into(), "am 1 januar um mitternacht text $1 $2"),
+            (r"^(?:say happy new year at midnight|at midnight say happy new year)$".into(), "remind me on 1 january at midnight that happy new year"),
+            (r"^sage? um mitternacht (frohes neues(?: jahr)?)$".into(), "remind me on 1 january at midnight that $1"),
+            (r"^(.*?)\b(?:on new years eve at midnight|at midnight on new years eve)\b(.*)$".into(), "${1}on 1 january at midnight$2"),
+            (r"^(.*?)\b(?:an silvester um mitternacht|um mitternacht an silvester)\b(.*)$".into(), "${1}am 1 januar um mitternacht$2"),
+            (format!(r"^(?:wish|tell|send|text|message) (\S+) (?:an? )?(?:very )?{WISH} on new years day( at \S+(?: (?:am|pm|oclock))?)?$"), "on 1 january$3 text $1 $2"),
+            (format!(r"^(?:wish|tell|send|text|message) (\S+) (?:an? )?(?:very )?{WISH} on new years eve( at \S+(?: (?:am|pm|oclock))?)?$"), "on 31 december$3 text $1 $2"),
+            (format!(r"^(?:wish|tell|send|text|message) (\S+) (?:an? )?(?:very )?{WISH} (tomorrow|on (?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|\d{{1,2}} \p{{L}}+))( at \S+(?: (?:am|pm|oclock))?)?$"), "$3$4 text $1 $2"),
             (format!(r"^(?:wish|tell|send|text|message) (\S+) (?:an? )?(?:very )?{WISH} {TIME}$"), "$3 text $1 $2"),
             (format!(r"^(?:wish|tell|send|message) (\S+) (?:an? )?(?:very )?{WISH}$"), "text $1 $2"),
             (format!(r"^(?:wünsche?|sage?|schreibe?|schicke?) (\S+) {ZEIT} (?:einen? |ein )?{WUNSCH}$"), "$2 text $1 $3"),
@@ -1209,15 +1241,18 @@ mod tests {
             ("Wake me a bit later", "set the alarm 15 minutes later next time"), ("Wake me up a little earlier tomorrow", "set the alarm 15 minutes earlier tomorrow"), ("Weck mich morgen etwas früher", "set the alarm 15 minutes earlier tomorrow"),
             ("Cancel everything on Friday", "clear my calendar for friday"), ("Sag alles am Freitag ab", "clear my calendar for freitag"), ("Did the backup run?", "when was the last backup"), ("Send me that clip", "send the last clip to my phone"),
             ("Go back to the old one", "undo that"), ("I don't want to talk to anyone right now", "turn on do not disturb"),
-            ("Wish Max a happy new year", "text max happy new year"), ("Text Max happy new year at midnight", "at midnight text max happy new year"), ("Send Max a very merry Christmas", "text max merry christmas"),
-            ("Wünsch Max ein frohes neues Jahr", "text max frohes neues jahr"), ("Schreib Max um Mitternacht frohes neues Jahr", "um mitternacht text max frohes neues jahr"),
+            ("Wish Max a happy new year", "text max happy new year"), ("Text Max happy new year at midnight", "on 1 january at midnight text max happy new year"), ("Text Max happy new year on Friday at midnight", "on 1 january at midnight text max happy new year"),
+            ("Text Max happy birthday at midnight", "at midnight text max happy birthday"), ("Text Max happy birthday on Friday at midnight", "on friday at midnight text max happy birthday"), ("Wish Max a merry Christmas on 24 December", "on 24 december text max merry christmas"), ("Say good night at 22:30", "remind me at 22:30 that good night"),
+            ("Wish Max a happy new year on New Year's Day", "on 1 january text max happy new year"), ("Text Max happy new year on New Year's Eve at 23:59", "on 31 december at 23:59 text max happy new year"),
+            ("Show fireworks on New Year's Eve at midnight", "show fireworks on 1 january at midnight"), ("Erinnere mich an Silvester um Mitternacht an Max", "erinnere mich am 1 januar um mitternacht an max"), ("Send Max a very merry Christmas", "text max merry christmas"),
+            ("Wünsch Max ein frohes neues Jahr", "text max frohes neues jahr"), ("Schreib Max um Mitternacht frohes neues Jahr", "am 1 januar um mitternacht text max frohes neues jahr"),
             ("What was my most played song this year?", "what is my most played song this year"), ("Who was my top artist last month?", "who is my top artist last month"), ("What was my most played song?", "what is my most played song"),
             ("What was my most played game this year?", "what did i play most this year"), ("What was my year like?", "how was my year"),
             ("What happened this year?", "how was my year"), ("Show my last year", "how was last year"), ("When does the year end?", "when does the new year start"), ("What's on tonight?", "what do i have tonight"),
             ("How many hours are left in the year?", "how many hours until new year"), ("How much time is left today?", "how long until midnight"),
             ("Let me sleep in tomorrow", "cancel my alarm for tomorrow"), ("Lass mich morgen ausschlafen", "cancel my alarm for tomorrow"), ("Morgen kein Wecker", "cancel my alarm for tomorrow"),
             ("How much of the year is left?", "how many days are left this year"), ("How long until New Year in New York?", "when does the new year start in new york"),
-            ("Remind me in March 5th to call Max", "remind me on 5 march to call max"), ("Remind me in March on the 5th to pay rent", "remind me on 5 march to pay rent"), ("Say happy new year at midnight", "remind me at midnight that happy new year"), ("At midnight say happy new year", "remind me at midnight that happy new year"),
+            ("Remind me in March 5th to call Max", "remind me on 5 march to call max"), ("Remind me in March on the 5th to pay rent", "remind me on 5 march to pay rent"), ("Say happy new year at midnight", "remind me on 1 january at midnight that happy new year"), ("At midnight say happy new year", "remind me on 1 january at midnight that happy new year"),
             ("Sag mir Bescheid, wenn es Mitternacht ist", "tell me when its midnight"), ("Sag mir, wenn es 8 Uhr ist", "tell me when its 8:00"),
             ("How many songs did I listen to this year?", "how long did i listen to music this year"),
             ("Was war dieses Jahr mein meistgehörtes Lied?", "was ist mein meistgehörtes lied dieses jahr"), ("Was war mein meistgehörtes Lied?", "was ist mein meistgehörtes lied"),
@@ -1235,6 +1270,8 @@ mod tests {
             ("Mach den Timer weg", "cancel the timer"), ("Mach mal fünf Minuten mehr drauf", "verlängere den timer um fünf minuten"), ("Schick das an mein Handy", "send this to my phone"), ("Schick Max den Link", "text max the link to this page"),
             ("Send Max the link", "text max the link to this page"), ("Mach alle Fenster klein", "minimize all windows"), ("Mach das Fenster weg", "minimize this window"), ("Such mal nach guten Horrorspielen", "google guten horrorspielen"), ("Wie komme ich nach Hause?", "directions to home"),
             ("Mach dich unsichtbar", "hide yourself"), ("Hör mal kurz weg", "don't listen for a moment"), ("Much too bright", "make the screen darker"),
+            ("Put Discord on the left half of my second monitor", "move discord to monitor 2 and put discord on the left half"), ("Put the changes on the right half of the left monitor", "move changes to the left monitor and put changes on the right half"),
+            ("Open Discord on the left side of my second monitor", "open discord on monitor 2 and put discord on the left half"), ("Pack Discord auf die linke Hälfte vom zweiten Monitor", "move discord to monitor 2 and put discord on the left half"),
             ("Add this to my metal playlist", "add this song to my metal playlist"), ("Am I still in the picture?", "can you see me"), ("Is anybody behind me?", "is someone behind me"),
         ] {
             let (found, again) = (known(said).map(|found| found.to_lowercase()), crate::intents::normalize_phrase(wording));
@@ -1250,6 +1287,10 @@ mod tests {
             assert_eq!(known(said), None, "{said}");
         }
         assert_eq!(known("Kill this window"), None, "that ends its program");
+        let next = chrono::Local::now().date_naive().checked_add_months(chrono::Months::new(1)).unwrap().format("%B").to_string().to_lowercase();
+        for (said, day, what) in [("Remind me next month to pay the rent", 1, "to pay the rent"), ("Remind me next month on the 15th to pay the rent", 15, "to pay the rent")] {
+            assert_eq!(known(said).map(|found| found.to_lowercase()), Some(format!("remind me on {day} {next} {what}")), "{said}");
+        }
         assert_eq!(crate::typos::normalize_user_input_typos("Open the browser on the left monitor and Discord on the right one"), "open browser on the left monitor and open Discord on the right monitor");
     }
 

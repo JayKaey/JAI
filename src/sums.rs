@@ -679,6 +679,12 @@ pub(crate) fn feast(name: &str, year: i32) -> Option<(&'static str, NaiveDate)> 
     Some((name, date))
 }
 
+/// Midnight on an eve is the end of it: "New Year's Eve at midnight" is the turn of the year.
+fn is_eve(name: &str) -> bool {
+    let name = name.trim_end_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    ["eve", "silvester", "heiligabend"].iter().any(|eve| name.ends_with(eve))
+}
+
 /// A feast said as a day, as the date that whoever reads days knows: "remind me on New Year's Eve
 /// to …" is "remind me on December 31st to …". Only in an order or a question about his own days
 /// ("what do people do on New Year's Eve?" stays), and never where the feast belongs to a thing
@@ -720,6 +726,8 @@ pub(crate) fn dated(text: &str, today: NaiveDate) -> Option<String> {
             if past { dates.filter(|date| *date <= today).last() } else { dates.into_iter().find(|date| *date >= today) }.map(|date| (to, date))
         })?;
         let last = words[to - 1];
+        let midnight = |word: &str| matches!(word, "midnight" | "mitternacht");
+        let date = if is_eve(last) && (midnight(&before) || words.get(to + 1).is_some_and(|word| midnight(&plain(word)))) { date.succ_opt()? } else { date };
         let tail = &last[last.trim_end_matches(|c: char| !c.is_alphanumeric()).len()..];
         if tail.is_empty() && words.get(to).is_some_and(|next| THINGS.contains(&format!(" {} ", plain(next)))) {
             return None;
@@ -1245,6 +1253,10 @@ mod tests {
         let today = day(2026, 12, 25);
         for (said, as_a_date) in [
             ("Remind me on New Year's Eve to buy fireworks", Some("Remind me on December 31st to buy fireworks")),
+            ("Remind me on New Year's Eve at midnight to call Max", Some("Remind me on January 1st at midnight to call Max")),
+            ("Remind me at midnight on New Year's Eve to call Max", Some("Remind me at midnight on January 1st to call Max")),
+            ("Erinnere mich an Silvester um Mitternacht an Max", Some("Erinnere mich am January 1st um Mitternacht an Max")),
+            ("Remind me on New Year's Day at midnight to call Max", Some("Remind me on January 1st at midnight to call Max")),
             ("Will it snow at Christmas?", Some("Will it snow on December 25th?")),
             ("set an alarm for New Year's Day at 10", Some("set an alarm on January 1st at 10")),
             ("Am I free on Easter Monday, Jay?", Some("Am I free on March 29th, Jay?")),

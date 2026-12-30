@@ -499,6 +499,7 @@ impl Drop for Here {
         crate::tts::set_voice_tap(None);
         WITH_SIR.store(false, Ordering::Release);
         crate::discord_bot::voice_back();
+        crate::tv::voice_back();
     }
 }
 

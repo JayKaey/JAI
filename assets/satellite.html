@@ -221,6 +221,7 @@
   </div>
   <div class="row"><button id="talk" class="talk">Hold to talk</button></div>
   <div class="row"><label><input id="speak" type="checkbox" checked> Read replies aloud</label></div>
+  <div class="row sir-only"><label><input id="ear" type="checkbox"> Listen all the time: lay the phone down, say his name</label></div>
 </div>
 
 <details class="card sir-only" open>
@@ -363,6 +364,7 @@ themes();
 // ---- logging in, and asking Sir for an account --------------------------------------------
 let making = false;
 function out(note) {
+  earOff(); $("ear").checked = false;
   KEY = ""; try { localStorage.removeItem("jai_satellite_key"); } catch (e) {}
   document.body.classList.add("out"); document.body.classList.remove("guest");
   $("who").textContent = "NOT LOGGED IN"; $("gNote").textContent = note || "";
@@ -508,7 +510,7 @@ async function chat(text) {
     const r = await fetch(api("/api/chat"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
     const j = await r.json();
     waiting.textContent = j.reply || j.error || "(no reply)";
-    say(j.reply);
+    if (!j.tv) say(j.reply);
   } catch (e) { waiting.textContent = "Link lost: " + e; }
   busy = false;
 }
@@ -629,6 +631,17 @@ document.querySelectorAll(".quick button[data-fill]").forEach(b => b.onclick = (
 
 // ---- hold to talk: the phone's microphone, heard by JAI's own recogniser on the PC --------
 let talk = null, press = 0;
+// To 16 kHz, 16 bit: what his recogniser hears with.
+function hearing(chunks, rate) {
+  const n = chunks.reduce((a, c) => a + c.length, 0), all = new Float32Array(n); let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
+  const step = rate / 16000, out = new Int16Array(Math.floor(n / step));
+  for (let i = 0; i < out.length; i++) {
+    const a = Math.floor(i * step), b = Math.min(n, Math.max(a + 1, Math.floor((i + 1) * step)));
+    let s = 0; for (let k = a; k < b; k++) s += all[k];
+    out[i] = Math.max(-32768, Math.min(32767, Math.round(s / (b - a) * 32767)));
+  }
+  return out;
+}
 async function talkStart() {
   if (talk || busy) return;
   const mine = ++press;
@@ -651,20 +664,13 @@ async function talkEnd() {
   t.node.disconnect(); t.stream.getTracks().forEach(x => x.stop()); t.ctx.close();
   const n = t.chunks.reduce((a, c) => a + c.length, 0);
   if (Date.now() - t.at < 350 || !n) return;   // a tap is no sentence
-  // To 16 kHz, 16 bit: what his recogniser hears with.
-  const all = new Float32Array(n); let o = 0; for (const c of t.chunks) { all.set(c, o); o += c.length; }
-  const step = t.rate / 16000, out = new Int16Array(Math.floor(n / step));
-  for (let i = 0; i < out.length; i++) {
-    const a = Math.floor(i * step), b = Math.min(n, Math.max(a + 1, Math.floor((i + 1) * step)));
-    let s = 0; for (let k = a; k < b; k++) s += all[k];
-    out[i] = Math.max(-32768, Math.min(32767, Math.round(s / (b - a) * 32767)));
-  }
+  const out = hearing(t.chunks, t.rate);
   busy = true; const mine = add("…", "sir"), waiting = add("…", "jai");
   try {
     const r = await fetch(api("/api/voice"), { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: out.buffer });
     const j = await r.json();
     mine.textContent = j.heard || "(nothing heard)";
-    waiting.textContent = j.reply || j.error || "(no reply)"; say(j.reply);
+    waiting.textContent = j.reply || j.error || "(no reply)"; if (!j.tv) say(j.reply);
   } catch (e) { mine.remove(); waiting.textContent = "Link lost: " + e; }
   busy = false;
 }
@@ -673,7 +679,53 @@ if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
   key.addEventListener("pointerdown", (e) => { e.preventDefault(); try { key.setPointerCapture(e.pointerId); } catch (x) {} talkStart(); });
   ["pointerup", "pointercancel"].forEach(n => key.addEventListener(n, talkEnd));
   key.addEventListener("contextmenu", (e) => e.preventDefault());
-} else $("talk").style.display = "none";
+} else { $("talk").style.display = "none"; $("ear").parentNode.style.display = "none"; }
+
+// ---- an ear for another room: the phone lies there and listens for his name ----------------
+// (var: `out` may ask for it before this line is reached.)
+var ear = null, earTurn = 0;
+async function earOn() {
+  const mine = ++earTurn;
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  if (mine !== earTurn) return stream.getTracks().forEach(x => x.stop());   // switched off again before it opened
+  const ctx = new (window.AudioContext || window.webkitAudioContext)(), source = ctx.createMediaStreamSource(stream), node = ctx.createScriptProcessor(4096, 1, 1);
+  let before = [], said = null, still = 0, floor = .004;
+  node.onaudioprocess = (e) => {
+    if (talk || busy) { before = []; said = null; return; }   // that key hears the same sentence
+    const x = new Float32Array(e.inputBuffer.getChannelData(0)), ms = x.length / ctx.sampleRate * 1000;
+    let s = 0; for (const v of x) s += v * v;
+    const loud = Math.sqrt(s / x.length), speech = loud > Math.max(.006, floor * 3);
+    if (!speech) floor += (loud - floor) * .05;
+    if (!said) { before.push(x); if (before.length > 5) before.shift(); if (speech) { said = before; before = []; still = 0; } return; }
+    said.push(x); still = speech ? 0 : still + ms;
+    // (A film that never falls silent becomes the floor.)
+    if (said.length * ms > 15000) floor = Math.max(floor, loud / 3); else if (still < 900) return;
+    const clip = said; said = null;
+    if (clip.length * ms > 1700) heardAfar(hearing(clip, ctx.sampleRate));
+  };
+  source.connect(node); node.connect(ctx.destination);
+  ear = { stream, ctx, node };
+  stayAwake();
+}
+// (The screen stays on, or the phone stops listening.)
+async function stayAwake() {
+  const t = ear; if (!t) return;
+  try { const lock = await navigator.wakeLock.request("screen"); if (t === ear) t.lock = lock; else lock.release(); } catch (e) {}
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") stayAwake(); });
+function earOff() {
+  earTurn++;
+  const t = ear; ear = null; if (!t) return;
+  t.node.disconnect(); t.stream.getTracks().forEach(x => x.stop()); t.ctx.close(); if (t.lock) t.lock.release();
+}
+async function heardAfar(out) {
+  try {
+    const j = await (await fetch(api("/api/voice?afar=1"), { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: out.buffer })).json();
+    if (!j.heard) return;   // not for him: nothing of it is kept
+    add(j.heard, "sir"); add(j.reply || j.error || "(no reply)", "jai"); if (!j.tv) say(j.reply);
+  } catch (e) {}
+}
+$("ear").onchange = () => { if ($("ear").checked) earOn().catch((e) => { earOff(); $("ear").checked = false; add("The microphone is not available here: " + e.message, "push"); }); else earOff(); };
 
 // ---- Stark Air-Drop -----------------------------------------------------------------
 $("dropSend").onclick = async () => {

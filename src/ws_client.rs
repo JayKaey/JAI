@@ -103,13 +103,22 @@ fn random_bytes<const N: usize>() -> [u8; N] {
 
 /// Opens `url` (`wss://` or, for the tests' mocks, `ws://`) and completes the handshake.
 pub async fn connect(url: &str) -> Result<(Reader, Writer), String> {
+    open(url, false).await
+}
+
+/// The same for a device in Sir's own network: it made its certificate itself, and nobody vouches for it.
+pub async fn connect_at_home(url: &str) -> Result<(Reader, Writer), String> {
+    open(url, true).await
+}
+
+async fn open(url: &str, at_home: bool) -> Result<(Reader, Writer), String> {
     let target = parse_url(url)?;
     let tcp = tokio::time::timeout(Duration::from_secs(10), TcpStream::connect((target.host.as_str(), target.port)))
         .await
         .map_err(|_| format!("{}:{} did not answer", target.host, target.port))?
         .map_err(|e| format!("cannot reach {}:{}: {e}", target.host, target.port))?;
     let _ = tcp.set_nodelay(true);
-    let io: Box<dyn Io> = if target.tls { Box::new(tls(&target.host, tcp).await?) } else { Box::new(tcp) };
+    let io: Box<dyn Io> = if target.tls { Box::new(tls(&target.host, tcp, at_home).await?) } else { Box::new(tcp) };
     let mut stream = BufReader::new(io);
     let key = base64::engine::general_purpose::STANDARD.encode(random_bytes::<16>());
     let default_port = if target.tls { 443 } else { 80 };
@@ -132,14 +141,41 @@ pub async fn connect(url: &str) -> Result<(Reader, Writer), String> {
     Ok(split(stream, true))
 }
 
-async fn tls(host: &str, tcp: TcpStream) -> Result<tokio_rustls::client::TlsStream<TcpStream>, String> {
+/// Takes a device's own certificate as it is.
+/// shortcut: nothing goes over such a line but the keys of a remote control; pin the certificate once more does.
+#[derive(Debug)]
+struct ItsOwn;
+
+impl rustls::client::danger::ServerCertVerifier for ItsOwn {
+    fn verify_server_cert(
+        &self,
+        _: &rustls::pki_types::CertificateDer<'_>,
+        _: &[rustls::pki_types::CertificateDer<'_>],
+        _: &rustls::pki_types::ServerName<'_>,
+        _: &[u8],
+        _: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(&self, _: &[u8], _: &rustls::pki_types::CertificateDer<'_>, _: &rustls::DigitallySignedStruct) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+    }
+
+    fn verify_tls13_signature(&self, _: &[u8], _: &rustls::pki_types::CertificateDer<'_>, _: &rustls::DigitallySignedStruct) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        rustls::crypto::ring::default_provider().signature_verification_algorithms.supported_schemes()
+    }
+}
+
+async fn tls(host: &str, tcp: TcpStream, at_home: bool) -> Result<tokio_rustls::client::TlsStream<TcpStream>, String> {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let config = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-        .with_safe_default_protocol_versions()
-        .map_err(|e| e.to_string())?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider())).with_safe_default_protocol_versions().map_err(|e| e.to_string())?;
+    let config = if at_home { config.dangerous().with_custom_certificate_verifier(Arc::new(ItsOwn)).with_no_client_auth() } else { config.with_root_certificates(roots).with_no_client_auth() };
     let name = rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|_| format!("'{host}' is not a valid host name"))?;
     tokio::time::timeout(Duration::from_secs(10), tokio_rustls::TlsConnector::from(Arc::new(config)).connect(name, tcp))
         .await

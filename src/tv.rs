@@ -1,0 +1,933 @@
+//! J.A.I. on Sir's Samsung TV, over the home network (Tizen: 2016 and later). The PC stays where it is. In the TV's own
+//! browser stands a page of his (`assets/tv.html`, served by `satellite` in the clear, with a key for this one evening
+//! that can only listen), and his voice goes there clause by clause as it is made (`tts::set_voice_tap`). He works the
+//! TV as its remote does: on, off, its volume, its apps. The first time the TV itself asks Sir whether J.A.I. may.
+//! (Sir, 2026-12-30: "i want JAi to be able to connect to my TV and talk from there".)
+
+use crate::intents::normalize_phrase;
+use crate::kit::say;
+use crate::pattern::{re, Regex};
+use crate::tools::ToolContext;
+use crate::vault::Vault;
+use crate::ws_client::{Message, Reader, Writer};
+use base64::Engine;
+use futures_util::StreamExt;
+use serde_json::{json, Value};
+use std::collections::VecDeque;
+use std::net::IpAddr;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
+use tokio::sync::broadcast;
+use tracing::{info, warn};
+
+pub const TOOL: &str = "tv";
+pub const PAGE: &str = include_str!("../assets/tv.html");
+/// What the TV gave him for its "Allow" lies in the vault.
+const VAULT_SERVICE: &str = "tv";
+const TOKEN: &str = "token";
+/// Where a Samsung TV answers: about itself, to its remote (the older ones in the clear), and for its volume (DLNA).
+const ABOUT: u16 = 8001;
+const REMOTE: u16 = 8002;
+const RENDERER: u16 = 9197;
+
+static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| reqwest::Client::builder().no_proxy().build().unwrap_or_default());
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+// ------------------------------------------------------------------------- the TV ----
+
+/// His TV as it names itself (kept in the kit's store: "tv", "mine").
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Tv {
+    pub name: String,
+    pub ip: String,
+    pub mac: String,
+    pub model: String,
+    /// It asks before anybody may work it, and wants what it gave for the yes from then on (2018 and later).
+    pub asks: bool,
+}
+
+impl Tv {
+    /// Its address at `port`. (A pretended TV has one port for everything.)
+    fn at(&self, port: u16) -> String {
+        if self.ip.contains(':') { self.ip.clone() } else { format!("{}:{port}", self.ip) }
+    }
+}
+
+/// What a TV says of itself, and whether its screen is on. None: no TV of Samsung's.
+fn read(ip: &str, v: &Value) -> Option<(Tv, bool)> {
+    let of = |key: &str| v["device"][key].as_str().unwrap_or("").trim().to_string();
+    if ![v["type"].as_str(), v["device"]["type"].as_str()].into_iter().flatten().any(|kind| kind.contains("Samsung")) {
+        return None;
+    }
+    let name = of("name").trim_start_matches("[TV]").trim().to_string();
+    let tv = Tv { name: if name.is_empty() { "Samsung TV".into() } else { name }, ip: ip.into(), mac: of("wifiMac"), model: of("modelName"), asks: of("TokenAuthSupport") == "true" };
+    Some((tv, !matches!(of("PowerState").as_str(), "standby" | "off")))
+}
+
+/// The TV at `ip`, if one answers there.
+async fn ask(ip: &str) -> Option<(Tv, bool)> {
+    let at = Tv { ip: ip.into(), ..Tv::default() }.at(ABOUT);
+    let v = HTTP.get(format!("http://{at}/api/v2/")).timeout(Duration::from_secs(2)).send().await.ok()?.json::<Value>().await.ok()?;
+    read(ip, &v)
+}
+
+/// Looks for the TV at every address of the home network. (A search by multicast stays without an answer behind a
+/// firewall: each comes from somebody who was not asked.)
+async fn sweep(wanted: &str) -> Option<(Tv, bool)> {
+    // (A test or a scripted session has a pretended one, or none.)
+    if let Ok(pretended) = std::env::var("JAI_TV") {
+        return ask(&pretended).await;
+    }
+    if crate::platform::hands_off() {
+        return None;
+    }
+    let IpAddr::V4(me) = crate::satellite::lan_ip() else { return None };
+    let [a, b, c, own] = me.octets();
+    let answers = futures_util::stream::iter((1..=254u8).filter(move |n| *n != own))
+        .map(move |n| async move {
+            let ip = format!("{a}.{b}.{c}.{n}");
+            tokio::time::timeout(Duration::from_millis(900), tokio::net::TcpStream::connect((ip.as_str(), ABOUT))).await.ok()?.ok()?;
+            ask(&ip).await
+        })
+        .buffer_unordered(64)
+        // (A second Samsung TV at home is another one, whatever address it has today.)
+        .filter_map(|found| async move { found.filter(|(tv, _)| wanted.is_empty() || tv.mac == wanted) });
+    Box::pin(answers).next().await
+}
+
+pub fn known() -> Option<Tv> {
+    serde_json::from_value(crate::kit::get("tv", "mine")?).ok()
+}
+
+/// His TV where it answers now: where it was last, else wherever it is. (A router gives its addresses anew.)
+async fn reach() -> Option<(Tv, bool)> {
+    let mine = known();
+    let mac = mine.as_ref().map_or("", |tv| tv.mac.as_str());
+    let last = match &mine {
+        Some(tv) => ask(&tv.ip).await.filter(|(found, _)| mac.is_empty() || found.mac == mac),
+        None => None,
+    };
+    let (tv, on) = match last {
+        Some(found) => found,
+        None => sweep(mac).await?,
+    };
+    if mine.as_ref() != Some(&tv) {
+        info!("[TV] {} ({}) found", tv.name, tv.model);
+        let _ = crate::kit::put("tv", "mine", &json!(tv));
+    }
+    Some((tv, on))
+}
+
+/// The packet a sleeping network card wakes at: six times 255, then sixteen times its own address.
+fn waking_packet(mac: &str) -> Option<Vec<u8>> {
+    let mac: Vec<u8> = mac.split(':').map(|part| u8::from_str_radix(part, 16).ok()).collect::<Option<_>>()?;
+    (mac.len() == 6).then(|| [0xFF; 6].into_iter().chain(mac.iter().copied().cycle().take(96)).collect())
+}
+
+/// Wakes a sleeping TV over the network (its setting "Power on with mobile").
+async fn wake(tv: &Tv) {
+    let (Some(packet), IpAddr::V4(me)) = (waking_packet(&tv.mac), crate::satellite::lan_ip()) else { return };
+    let Ok(socket) = tokio::net::UdpSocket::bind("0.0.0.0:0").await else { return };
+    let _ = socket.set_broadcast(true);
+    let [a, b, c, _] = me.octets();
+    for to in ["255.255.255.255:9".to_string(), format!("{a}.{b}.{c}.255:9")] {
+        let _ = socket.send_to(&packet, to).await;
+    }
+}
+
+const NOT_THERE: &str = "I can't find a Samsung TV in your network, Sir. A TV that is switched off doesn't answer.";
+
+/// His TV, switched on: woken and waited for if it sleeps.
+async fn awake(vault: &Vault) -> Result<Tv, String> {
+    let tv = match reach().await {
+        Some((tv, true)) => return Ok(tv),
+        Some((tv, false)) => {
+            press(vault, &tv, &["KEY_POWER"]).await?;
+            tv
+        }
+        None => known().ok_or(NOT_THERE)?,
+    };
+    for second in 0..20 {
+        // (Its card sleeps deeply at times: asked again.)
+        if second % 5 == 0 {
+            wake(&tv).await;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        if let Some((tv, true)) = ask(&tv.ip).await {
+            return Ok(tv);
+        }
+    }
+    Err("Your TV doesn't wake up over the network, Sir.".into())
+}
+
+// ---------------------------------------------------------------------- its remote ----
+
+/// A line to the TV's remote control. The first time the TV asks Sir on its screen: his answer is waited for, and what
+/// the TV gives for a yes is kept.
+async fn remote(vault: &Vault, tv: &Tv) -> Result<(Reader, Writer), String> {
+    let token = vault.secret(VAULT_SERVICE, TOKEN).filter(|_| tv.asks);
+    let name = base64::engine::general_purpose::STANDARD.encode("J.A.I.");
+    let secure = tv.asks && !tv.ip.contains(':');
+    let (scheme, at) = if secure { ("wss", tv.at(REMOTE)) } else { ("ws", tv.at(ABOUT)) };
+    let key = token.as_ref().map(|token| format!("&token={token}")).unwrap_or_default();
+    let (mut reader, writer) = crate::ws_client::connect_at_home(&format!("{scheme}://{at}/api/v2/channels/samsung.remote.control?name={name}{key}")).await.map_err(|e| {
+        warn!("[TV] {e}");
+        "Your TV doesn't let me near its remote control, Sir."
+    })?;
+    let answered = tokio::time::timeout(Duration::from_secs(if tv.asks { 45 } else { 8 }), async {
+        loop {
+            let Message::Text(said) = reader.recv().await? else { continue };
+            let said: Value = serde_json::from_str(&said).unwrap_or_default();
+            match said["event"].as_str() {
+                Some("ms.channel.connect") => return Ok(said["data"]["token"].as_str().map(str::to_string).or_else(|| said["data"]["token"].as_u64().map(|n| n.to_string()))),
+                Some("ms.channel.unauthorized") => return Err("no".to_string()),
+                Some("ms.channel.timeOut") => return Err("nobody".to_string()),
+                _ => info!("[TV] It says {}", said["event"]),
+            }
+        }
+    })
+    .await;
+    match answered {
+        Ok(Ok(given)) => {
+            if let Some(given) = given.filter(|given| token.as_ref() != Some(given)) {
+                vault.set_secret(VAULT_SERVICE, TOKEN, &given)?;
+            }
+            Ok((reader, writer))
+        }
+        Ok(Err(why)) if !matches!(why.as_str(), "no" | "nobody") => {
+            warn!("[TV] {why}");
+            Err("Your TV hung up on me, Sir.".into())
+        }
+        Ok(Err(why)) if why == "no" => Err("Your TV refused me, Sir. Its settings keep who may work it, under its external device manager.".into()),
+        _ => Err("The TV asked whether I may work it, Sir, and nobody answered there.".into()),
+    }
+}
+
+/// `messages` to the TV, one after another.
+async fn send(vault: &Vault, tv: &Tv, messages: &[Value]) -> Result<(), String> {
+    let (_reader, writer) = remote(vault, tv).await?;
+    for message in messages {
+        writer.send_text(&message.to_string()).await?;
+        // (Too fast, or closed at once, and it drops the last one.)
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let _ = writer.close(1000, "").await;
+    Ok(())
+}
+
+/// Presses keys of its remote.
+async fn press(vault: &Vault, tv: &Tv, keys: &[&str]) -> Result<(), String> {
+    let click = |key: &&str| json!({ "method": "ms.remote.control", "params": { "Cmd": "Click", "DataOfCmd": key, "Option": "false", "TypeOfRemote": "SendRemoteKey" } });
+    send(vault, tv, &keys.iter().map(click).collect::<Vec<_>>()).await
+}
+
+/// Opens the TV's browser at `url`.
+async fn browse(vault: &Vault, tv: &Tv, url: &str) -> Result<(), String> {
+    let data = json!({ "action_type": "NATIVE_LAUNCH", "appId": "org.tizen.browser", "metaTag": url });
+    send(vault, tv, &[json!({ "method": "ms.channel.emit", "params": { "event": "ed.apps.launch", "to": "host", "data": data } })]).await
+}
+
+/// The apps he knows by name, and their numbers at Samsung (the newest first).
+const APPS: &[(&str, &str, &[&str])] = &[
+    ("YouTube", "youtube|you tube", &["111299001912"]),
+    ("Netflix", "netflix", &["3201907018807", "11101200001"]),
+    ("Prime Video", "prime video|amazon prime(?: video)?|amazon video|prime", &["3201910019365", "3201512006785"]),
+    ("Disney Plus", "disney plus|disney\\+?|disney channel plus", &["3201901017640"]),
+    ("Spotify", "spotify", &["3201606009684"]),
+    ("Apple TV", "apple tv", &["3201807016597"]),
+];
+
+fn app_named(name: &str) -> Option<&'static (&'static str, &'static str, &'static [&'static str])> {
+    APPS.iter().find(|(_, words, _)| re(&format!("(?i)^(?:{words})$")).is_match(name.trim()))
+}
+
+async fn launch(tv: &Tv, name: &str) -> Result<String, String> {
+    let (called, _, ids) = app_named(name).ok_or_else(|| format!("I don't know {name} as an app of the TV, Sir."))?;
+    for id in *ids {
+        if HTTP.post(format!("http://{}/api/v2/applications/{id}", tv.at(ABOUT))).timeout(Duration::from_secs(6)).send().await.is_ok_and(|answer| answer.status().is_success()) {
+            return Ok(format!("{called} is opening on the TV, Sir."));
+        }
+    }
+    Err(format!("{called} isn't on your TV, Sir."))
+}
+
+/// One question or order about its sound (UPnP's RenderingControl): the answer's text.
+async fn sound(tv: &Tv, order: &str, more: &str) -> Result<String, String> {
+    const KIND: &str = "urn:schemas-upnp-org:service:RenderingControl:1";
+    let body = format!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body><u:{order} xmlns:u=\"{KIND}\"><InstanceID>0</InstanceID><Channel>Master</Channel>{more}</u:{order}></s:Body></s:Envelope>"
+    );
+    let request = HTTP.post(format!("http://{}/upnp/control/RenderingControl1", tv.at(RENDERER))).header("Content-Type", "text/xml; charset=\"utf-8\"").header("SOAPAction", format!("\"{KIND}#{order}\""));
+    let answer = request.body(body).timeout(Duration::from_secs(4)).send().await.map_err(|e| e.to_string())?;
+    if !answer.status().is_success() {
+        return Err(format!("HTTP {}", answer.status().as_u16()));
+    }
+    answer.text().await.map_err(|e| e.to_string())
+}
+
+fn volume_in(answer: &str) -> Option<u32> {
+    answer.split_once("<CurrentVolume>")?.1.split('<').next()?.trim().parse().ok()
+}
+
+/// Louder or quieter by `by`, or `to` a volume of its own (0 to 100).
+async fn volume(vault: &Vault, tv: &Tv, by: i64, to: Option<i64>) -> Result<String, String> {
+    let now = sound(tv, "GetVolume", "").await.ok().and_then(|answer| volume_in(&answer));
+    let goal = to.or(now.map(|now| i64::from(now) + by)).map(|goal| goal.clamp(0, 100));
+    if let Some(goal) = goal {
+        if sound(tv, "SetVolume", &format!("<DesiredVolume>{goal}</DesiredVolume>")).await.is_ok() {
+            return Ok(format!("The TV is at {goal}, Sir."));
+        }
+    }
+    // (It takes no figure: by its keys, one at a time.)
+    let steps = match (to, now) {
+        (Some(to), Some(now)) => to - i64::from(now),
+        (Some(_), None) => return Err("Your TV takes no figure from me, Sir, only louder and quieter.".into()),
+        (None, _) if by == 0 => return Err("Your TV doesn't say how loud it is, Sir.".into()),
+        (None, _) => by,
+    };
+    press(vault, tv, &vec![if steps > 0 { "KEY_VOLUP" } else { "KEY_VOLDOWN" }; steps.unsigned_abs().min(30) as usize]).await?;
+    Ok(if steps > 0 { "The TV is louder, Sir." } else { "The TV is quieter, Sir." }.into())
+}
+
+// ---------------------------------------------------------------- his voice down there ----
+
+/// While he speaks from the TV: the key that opens his page, the pieces of his voice it fetches, and the line on which
+/// it hears of each.
+struct Stage {
+    key: String,
+    clauses: VecDeque<(u64, Arc<Vec<u8>>)>,
+    next: u64,
+    news: broadcast::Sender<String>,
+    /// How many pages listen, and whether the browser lets one of them sound.
+    pages: usize,
+    sounds: bool,
+    /// When a page last said that it is there: every three seconds.
+    told: std::time::Instant,
+}
+
+static STAGE: Mutex<Option<Stage>> = Mutex::new(None);
+/// His page may be loaded anew; one that stays away longer is closed, and he speaks at the PC again.
+const GONE_AFTER: Duration = Duration::from_secs(12);
+
+/// Whether his voice comes out of the TV now.
+pub fn on_stage() -> bool {
+    lock(&STAGE).as_ref().is_some_and(|stage| stage.sounds)
+}
+
+/// Whether `key` opens the page.
+pub fn holds(key: &str) -> bool {
+    !key.is_empty() && lock(&STAGE).as_ref().is_some_and(|stage| stage.key == key)
+}
+
+/// Piece `n` of his voice, a WAV.
+pub fn clause(n: u64) -> Option<Arc<Vec<u8>>> {
+    lock(&STAGE).as_ref()?.clauses.iter().find(|(at, _)| *at == n).map(|(_, wav)| wav.clone())
+}
+
+/// A page that listens: it hears the news as long as this lives.
+pub struct Listener(pub broadcast::Receiver<String>);
+
+pub fn join() -> Option<Listener> {
+    let mut stage = lock(&STAGE);
+    let stage = stage.as_mut()?;
+    stage.pages += 1;
+    stage.told = std::time::Instant::now();
+    Some(Listener(stage.news.subscribe()))
+}
+
+/// Whether his page is still there. (A TV whose plug was pulled says no goodbye, and what is sent to it seems to arrive
+/// for minutes: his voice must not go nowhere.)
+pub fn page_lives() -> bool {
+    let silent = lock(&STAGE).as_ref().is_some_and(|stage| stage.told.elapsed() > GONE_AFTER);
+    if silent {
+        info!("[TV] His page fell silent: he speaks at the PC again");
+        leave();
+    }
+    !silent
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        let Some(key) = lock(&STAGE).as_mut().map(|stage| {
+            stage.pages = stage.pages.saturating_sub(1);
+            stage.key.clone()
+        }) else { return };
+        // (The browser was closed, or the TV switched off: his voice must not go nowhere.)
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            rt.spawn(async move {
+                tokio::time::sleep(GONE_AFTER).await;
+                if lock(&STAGE).as_ref().is_some_and(|stage| stage.key == key && stage.pages == 0) {
+                    info!("[TV] His page is closed: he speaks at the PC again");
+                    leave();
+                }
+            });
+        }
+    }
+}
+
+/// The page says whether the browser lets it sound. (Most want one press of OK first.) His voice goes there as soon as
+/// it does, and no longer than it does.
+pub fn page_says(v: &Value) {
+    let sounds = v["sound"] == true;
+    let before = match lock(&STAGE).as_mut() {
+        Some(stage) => {
+            stage.told = std::time::Instant::now();
+            std::mem::replace(&mut stage.sounds, sounds)
+        }
+        None => return,
+    };
+    if sounds != before {
+        info!("[TV] Its browser: sound {sounds}, microphone {}, {}", v["ear"], v["browser"]);
+        if sounds { voice_back() } else { voice_home() }
+    }
+}
+
+/// One clause of his voice for the TV (48 kHz mono); None: he was interrupted.
+fn put(clause: Option<&[f32]>, words: &str) {
+    let mut stage = lock(&STAGE);
+    let Some(stage) = stage.as_mut() else { return };
+    let news = match clause {
+        Some(pcm) => {
+            stage.next += 1;
+            stage.clauses.push_back((stage.next, Arc::new(crate::tts::wav_i16(pcm, crate::jai_voice_dsp::MASTER_RATE))));
+            // (Fetched within the second it is made: a long answer needs no more.)
+            while stage.clauses.len() > 40 {
+                stage.clauses.pop_front();
+            }
+            json!({ "say": stage.next, "words": words })
+        }
+        None => {
+            stage.clauses.clear();
+            json!({ "hush": stage.next })
+        }
+    };
+    let _ = stage.news.send(news.to_string());
+}
+
+/// His voice goes to the TV, and the speaker here stays silent. Also after a call, which has it while it lasts.
+pub fn voice_back() {
+    if on_stage() && !crate::telephone::with_sir() {
+        crate::tts::set_voice_tap(Some(Box::new(|clause| put(clause, &crate::tts::saying()))));
+        crate::tts::set_voice_exclusive(true);
+    }
+}
+
+/// And to the speaker at the PC again.
+fn voice_home() {
+    if !crate::telephone::with_sir() {
+        crate::tts::set_voice_tap(None);
+        crate::discord_bot::voice_back();
+    }
+}
+
+/// He speaks at the PC again. Whether he spoke from the TV.
+fn leave() -> bool {
+    let Some(stage) = lock(&STAGE).take() else { return false };
+    let _ = stage.news.send(json!({ "bye": true }).to_string());
+    if stage.sounds {
+        voice_home();
+    }
+    true
+}
+
+/// Waits until `there`, `within` at most.
+async fn wait_until(within: Duration, there: impl Fn(&Stage) -> bool) -> bool {
+    let end = tokio::time::Instant::now() + within;
+    loop {
+        match lock(&STAGE).as_ref() {
+            Some(stage) if there(stage) => return true,
+            Some(_) if tokio::time::Instant::now() < end => {}
+            _ => return false,
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// "Talk from the TV": his page in its browser, and his voice there.
+async fn come_down(ctx: &ToolContext) -> Result<String, String> {
+    let vault = ctx.pim.config().vault();
+    if on_stage() {
+        return Ok(say("I'm on the TV already.", "I'm here already, Sir."));
+    }
+    let (served, port) = ctx.config.read(|c| (c.satellite.enabled, c.satellite.port));
+    if !served {
+        return Err("The TV gets my page from the same place as your phone, Sir, and that is switched off in the connections.".into());
+    }
+    if crate::worldwide_tunnel::shut_out(port) {
+        ctx.focus.note_offer(crate::focus::PendingOffer { tool: TOOL.into(), args: json!({ "action": "let_in" }), terminate: None });
+        return Ok(say(
+            format!("This PC's firewall keeps every other device out, the TV and your phone too (port {port})."),
+            "This PC's firewall keeps the TV out, Sir. Shall I let your home network in?",
+        ));
+    }
+    let tv = awake(vault).await?;
+    leave();
+    let key = crate::streamdeck_bridge::new_token();
+    *lock(&STAGE) = Some(Stage { key: key.clone(), clauses: VecDeque::new(), next: 0, news: broadcast::channel(64).0, pages: 0, sounds: false, told: std::time::Instant::now() });
+    let me = crate::satellite::address_towards(&tv.at(ABOUT)).unwrap_or_else(crate::satellite::lan_ip);
+    let url = format!("http://{me}:{port}/tv?k={key}");
+    if let Err(e) = browse(vault, &tv, &url).await {
+        leave();
+        return Err(e);
+    }
+    if !wait_until(Duration::from_secs(30), |stage| stage.pages > 0).await {
+        leave();
+        return Err("The TV's browser didn't open my page, Sir.".into());
+    }
+    // (Its browser lets a page sound once somebody pressed OK on it: he does.)
+    for _ in 0..4 {
+        if wait_until(Duration::from_millis(1500), |stage| stage.sounds).await {
+            break;
+        }
+        press(vault, &tv, &["KEY_ENTER"]).await?;
+    }
+    if !on_stage() {
+        return Ok(say("My page is on the TV. It has no sound until OK is pressed on its remote.", "My page is on the TV, Sir, but it has no sound until OK is pressed on its remote."));
+    }
+    info!("[TV] He speaks from {}", tv.name);
+    Ok(say(format!("On the TV now ({}).", tv.name), "I'm down here now, Sir."))
+}
+
+// ------------------------------------------------------------------------ the orders ----
+
+const A_TV: &str = r"(?:(?:the|my|our|der|den|dem|mein|meinen|meinem|unser|unseren|unserem|that|this) )?(?:(?:samsung|smart|big|living room|family room|großen?|wohnzimmer) ?)*(?:tv|telly|television|fernseher|fernsehgerät)(?: set)?(?: (?:downstairs|in the living room|in my living room|unten|im wohnzimmer))?";
+
+fn rule(pattern: &str) -> Regex {
+    re(&format!("(?i)^(?:{})$", pattern.replace("TV", A_TV)))
+}
+
+/// What an order about the TV asks for.
+pub fn command(original: &str) -> Option<Value> {
+    static COME: LazyLock<Regex> = LazyLock::new(|| {
+        rule(concat!(
+            r"(?:talk|speak|answer|reply)(?: to me| with me| to us)? (?:from|on|through|via|over|out of|with) TV|(?:go|come|move|switch|jump|change)(?: your voice| yourself)?(?: over| down| downstairs)? (?:to|onto|on) TV|(?:show yourself|appear) on TV|(?:talk|speak|answer|reply)(?: to me| to us| with me)? (?:in the living room|downstairs)|come (?:with me )?(?:downstairs|(?:to|into|in) the living room)",
+            r"|(?:sprich|sprech|rede|antworte)(?: mit mir)? (?:über|aus|auf|durch|von|vom|am|im) TV(?: aus)?|(?:geh|komm|wechsel|wechsle)(?: runter| rüber)? (?:auf|zu|zum|an|in) TV|zeig dich (?:auf|am) TV|(?:sprich|rede|antworte)(?: mit mir)? (?:unten|im wohnzimmer)|komm (?:mit )?(?:nach unten|ins wohnzimmer)|komm mit runter"
+        ))
+    });
+    static BACK: LazyLock<Regex> = LazyLock::new(|| {
+        rule(concat!(
+            r"stop (?:talking|speaking|answering) (?:from|on|through|via|over) TV|(?:leave|get off|go off|come off) TV|(?:come|go) back (?:from TV|(?:to|on) (?:the |my )?(?:pc|computer|speakers?))|(?:talk|speak|answer)(?: to me)? (?:from|on|through|at) (?:the |my )?(?:pc|computer|speakers?)(?: again)?",
+            r"|(?:sprich|rede|antworte)(?: wieder)? (?:am|vom|über den|auf dem) (?:pc|computer|rechner)|(?:verlass|verlasse) TV|(?:geh|komm)(?: wieder)? (?:vom|von) TV(?: weg| runter| zurück)?|(?:geh|komm)(?: wieder)? (?:zurück )?(?:zum|auf den|an den) (?:pc|computer|rechner)(?: zurück)?"
+        ))
+    });
+    static HERE: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:talk|speak|answer)(?: to me)? (?:here|upstairs)(?: again)?|(?:sprich|rede|antworte) wieder (?:hier|oben)|(?:come|go)(?: back)? upstairs(?: again)?|(?:im|i am) (?:back )?upstairs(?: again| now)?|(?:komm|geh)(?: wieder)? (?:hoch|rauf|nach oben)|(?:ich )?bin (?:wieder )?oben"));
+    static POWER: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:turn|switch|power|put) (?:(?P<a>on|off) TV|TV (?P<b>on|off))|(?:schalt|schalte|mach|mache) TV (?P<c>an|ein|aus)|TV (?P<d>on|off|an|aus)|(?:lets |i want to |i wanna |we want to )?watch TV|(?:ich|wir) (?:will|wollen|möchten?) fernsehen"));
+    static LEVEL: LazyLock<Regex> = LazyLock::new(|| {
+        rule(concat!(
+            r"(?:(?:turn|make|set|put) )?TVs?(?: volume)?(?: a bit| a little| much| a lot)?(?: (?P<way>up|down|louder|quieter|higher|lower))?(?: a bit| a little)?(?: (?:to|at|on|by) (?P<n>\d{1,3})(?: ?%| percent)?)?",
+            r"|turn (?P<first>up|down) (?:TVs?(?: volume)?|the (?:volume|sound) (?:of|on|from) TV)(?: a bit| a little)?(?: (?:to|by) (?P<m>\d{1,3})(?: ?%| percent)?)?",
+            r"|(?:turn|set|put) the (?:volume|sound) (?:of|on|from) TV(?: (?P<there>up|down|louder|quieter))?(?: a bit| a little)?(?: (?:to|at|by) (?P<k>\d{1,3})(?: ?%| percent)?)?",
+            r"|(?:(?:mach|mache|stell|stelle|dreh|drehe) )?TV(?: etwas| ein bisschen)?(?: (?P<weg>lauter|leiser))?(?: (?:auf|um) (?P<zahl>\d{1,3})(?: ?%| prozent)?)?",
+            r"|TV is (?:way |far |a bit |much |a little )?too (?P<too>loud|quiet|low)|(?P<deaf>i cant hear) TV|TV ist (?:viel |etwas )?zu (?P<zu>laut|leise)|(?P<how>how loud|wie laut) (?:is|ist) TV"
+        ))
+    });
+    static MUTE: LazyLock<Regex> = LazyLock::new(|| rule(r"(?P<un>un)?mute TV|(?:stell|mach|schalt)e? TV (?P<stumm>stumm|wieder laut)"));
+    // (By its keys: they are the same on every Samsung TV.)
+    static CHANNEL: LazyLock<Regex> = LazyLock::new(|| {
+        rule(concat!(
+            r"(?:(?:go|switch|change|turn|set|put)(?: TV)? (?:to |on )?|give me )?(?:the )?(?P<step>next|previous|last) channel(?: on TV)?|channel (?P<way>up|down)(?: on TV)?|TV channel (?P<ways>up|down)",
+            r"|(?:(?:go|switch|change|turn|set|put)(?: TV)? (?:to |on )?)?channel (?P<n>\w+)(?: on TV)?|(?:schalte?|stelle?|geh)(?: TV)? auf (?:kanal|programm|sender) (?P<k>\w+)(?: (?:auf|am|im) TV)?|(?P<nach>nächster|voriger|letzter) (?:kanal|sender)(?: (?:auf|am|im) TV)?"
+        ))
+    });
+    static SOURCE: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:switch|change|go|turn|set|put)(?: TV)?(?: over)? (?:to|on) hdmi ?(?P<n>\w+)(?: on TV)?|(?:schalte?|stelle?|mach)(?: TV)? auf hdmi ?(?P<k>\w+)(?: (?:auf|am|im) TV)?"));
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)(?:^| ){A_TV}(?: |$)")));
+    static EARS: LazyLock<Regex> = LazyLock::new(|| {
+        rule(concat!(
+            r"(?:can you |could you )?(?:listen|hear me|listen to me|hear us)(?: to me)? (?:from|through|over|on|via|with) TV|use TVs? (?:microphone|mic)s?|(?:does|has) TV (?:have |got )?(?:a |any |built in )*(?:microphone|mic)s?",
+            r"|(?:kannst du )?(?:mich |mir )?(?:über|durch|vom|am) TV (?:hören|zuhören)|hörst du mich (?:über|durch|am) TV|hat TV (?:ein )?(?:mikrofon|mikro)"
+        ))
+    });
+    static FORGET: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:forget|unpair|disconnect(?: yourself)? from) TV|vergiss TV|trenne? dich (?:von|vom) TV"));
+    static OPEN: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:(?:open|start|launch|put on|put|show me|show|play|watch) (?P<app>.+?) on TV|(?:öffne|starte|mach|zeig|zeige) (?P<was>.+?) (?:auf|am) TV(?: an| auf)?|(?:cast|mirror|stream|send) (?P<cast>.+?) (?:to|on|onto) TV)"));
+    static KEY: LazyLock<Regex> = LazyLock::new(|| rule(r"(?P<key>pause|resume|unpause|continue|stop) (?:the (?:film|movie|video|show) on )?TV|(?:pausiere?|halte?) TV(?: an)?"));
+    static CONNECT: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:connect|pair)(?: yourself)? (?:to|with) TV|(?:verbinde? dich|kopple dich) mit TV"));
+    static STATE: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:find|look for|search for) TV|(?:is|are you connected to|can you (?:see|find|reach)|do you (?:see|know)|did i leave|(?:can you )?(?:control|work|operate)) TV(?: (?:on|off|connected|there))?|(?:such|suche|findest du|siehst du) TV|ist TV (?:an|aus|verbunden)|(?:what|which)(?: kind of| sort of)? TV (?:do i have|is (?:it|that))|was für (?:einen |ein )?TV habe? ich"));
+    let text = normalize_phrase(original);
+    let text = text.trim();
+    if COME.is_match(text) {
+        return Some(json!({ "action": "talk", "on": true }));
+    }
+    if BACK.is_match(text) || (HERE.is_match(text) && on_stage()) {
+        return Some(json!({ "action": "talk", "on": false }));
+    }
+    if let Some(c) = POWER.captures(text) {
+        let on = ["a", "b", "c", "d"].iter().find_map(|k| c.name(k)).is_none_or(|m| matches!(m.as_str().to_lowercase().as_str(), "on" | "an" | "ein"));
+        return Some(json!({ "action": if on { "on" } else { "off" } }));
+    }
+    if let Some(c) = MUTE.captures(text) {
+        let on = c.name("un").is_none() && c.name("stumm").map_or(true, |m| m.as_str().eq_ignore_ascii_case("stumm"));
+        return Some(json!({ "action": "mute", "on": on }));
+    }
+    if let Some(c) = LEVEL.captures(text) {
+        let way = ["way", "first", "there", "weg", "too", "deaf", "zu"].iter().find_map(|k| c.name(k)).map(|m| if matches!(m.as_str().to_lowercase().as_str(), "up" | "louder" | "higher" | "lauter" | "quiet" | "low" | "leise" | "i cant hear") { 1 } else { -1 });
+        let n = ["n", "m", "k", "zahl"].iter().find_map(|k| c.name(k)).and_then(|m| m.as_str().parse::<i64>().ok());
+        // ("The TV" alone is no order. "Down to 10" is a figure, "down by 10" a step.)
+        let step = text.contains(" by ") || text.contains(" um ");
+        if c.name("how").is_some() {
+            return Some(json!({ "action": "volume", "by": 0 }));
+        }
+        return match (way, n) {
+            (Some(way), Some(n)) if step => Some(json!({ "action": "volume", "by": way * n })),
+            (_, Some(n)) if !step => Some(json!({ "action": "volume", "to": n.min(100) })),
+            (Some(way), None) => Some(json!({ "action": "volume", "by": way * 4 })),
+            _ => None,
+        };
+    }
+    let figure = |m: &str| crate::reminders::number(m).filter(|n| n.fract() == 0.0 && (0.0..10_000.0).contains(n)).map(|n| n as i64);
+    if let Some(c) = CHANNEL.captures(text).filter(|_| NAMED.is_match(text)) {
+        if let Some(m) = ["step", "way", "ways", "nach"].iter().find_map(|k| c.name(k)) {
+            return Some(json!({ "action": "channel", "by": if matches!(m.as_str(), "next" | "up" | "nächster") { 1 } else { -1 } }));
+        }
+        return c.name("n").or(c.name("k")).and_then(|m| figure(m.as_str())).map(|n| json!({ "action": "channel", "to": n }));
+    }
+    if let Some(c) = SOURCE.captures(text).filter(|_| NAMED.is_match(text)) {
+        return c.name("n").or(c.name("k")).and_then(|m| figure(m.as_str())).filter(|n| (1..=4).contains(n)).map(|n| json!({ "action": "source", "to": n }));
+    }
+    if EARS.is_match(text) {
+        return Some(json!({ "action": "ears" }));
+    }
+    if FORGET.is_match(text) {
+        return Some(json!({ "action": "forget" }));
+    }
+    // (What is no app he can't put there: `run` says so. Nothing of it is a song for the PC.)
+    if let Some(name) = OPEN.captures(text).and_then(|c| c.name("app").or_else(|| c.name("was")).or_else(|| c.name("cast")).map(|m| m.as_str().to_string())) {
+        return Some(json!({ "action": "open", "app": app_named(&name).map_or(name.as_str(), |(called, _, _)| *called) }));
+    }
+    if let Some(c) = KEY.captures(text) {
+        let key = c.name("key").map_or("pause".to_string(), |m| m.as_str().to_lowercase());
+        return Some(json!({ "action": if matches!(key.as_str(), "resume" | "unpause" | "continue") { "play" } else { "pause" } }));
+    }
+    if CONNECT.is_match(text) {
+        return Some(json!({ "action": "connect" }));
+    }
+    STATE.is_match(text).then(|| json!({ "action": "status" }))
+}
+
+/// Whether a call only looks (the kit's question).
+pub fn only_looks(args: &Value) -> bool {
+    matches!(args["action"].as_str(), Some("status" | "ears")) || args["action"] == "volume" && args["by"] == 0
+}
+
+pub fn definition() -> Value {
+    json!({"type": "function", "function": {
+        "name": TOOL,
+        "description": "Sir's Samsung TV in the living room: J.A.I. talks from the TV (\"talk from the TV\", \"come back to the PC\"), turns the TV on or off, louder or quieter, mutes it, changes its channel or HDMI source, opens YouTube, Netflix or another app on the TV.",
+        "parameters": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["talk", "on", "off", "volume", "mute", "open", "pause", "play", "channel", "source", "connect", "forget", "ears", "status"]},
+            "on": {"type": "boolean", "description": "for talk and mute: true = from the TV, muted"},
+            "app": {"type": "string", "description": "YouTube, Netflix, Prime Video, Disney Plus, Spotify"},
+            "to": {"type": "integer", "description": "the volume (0 to 100), the channel or the HDMI number"},
+            "by": {"type": "integer", "description": "louder (4) or quieter (-4)"}
+        }, "required": ["action"]}
+    }})
+}
+
+pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
+    if ctx.caller.guest().is_some() {
+        return Err("The TV is Sir's to work.".into());
+    }
+    let vault = ctx.pim.config().vault();
+    let on = args["on"].as_bool().unwrap_or(true);
+    let line = match args["action"].as_str().unwrap_or("") {
+        "talk" if on => return come_down(ctx).await,
+        // (His yes to the question above; the desktop asks for the password itself.)
+        "let_in" => {
+            crate::worldwide_tunnel::let_in(ctx.config.read(|c| c.satellite.port)).await?;
+            return come_down(ctx).await;
+        }
+        "talk" => {
+            let there = leave();
+            if let (true, Some(tv)) = (there, known()) {
+                let _ = press(vault, &tv, &["KEY_EXIT"]).await;
+            }
+            if there { "I'm back at the PC, Sir." } else { "I'm speaking at the PC, Sir." }.to_string()
+        }
+        "on" => match reach().await {
+            Some((_, true)) => "Your TV is on already, Sir.".to_string(),
+            _ => {
+                awake(vault).await?;
+                "Your TV is on, Sir.".to_string()
+            }
+        },
+        "off" => match reach().await {
+            Some((tv, true)) => {
+                leave();
+                press(vault, &tv, &["KEY_POWER"]).await?;
+                "Your TV is off, Sir.".to_string()
+            }
+            _ => "Your TV is off already, Sir.".to_string(),
+        },
+        "connect" => {
+            // (The first time the TV asks Sir on its screen.)
+            let tv = awake(vault).await?;
+            remote(vault, &tv).await?;
+            format!("I'm connected with your TV, Sir ({}).", tv.name)
+        }
+        "ears" => "I've no way to listen through the TV, Sir. Your phone's page can be my ear down there.".to_string(),
+        "forget" => {
+            leave();
+            vault.clear_secret(VAULT_SERVICE, TOKEN);
+            if crate::kit::remove("tv", "mine") { "I've forgotten your TV, Sir." } else { "I know no TV of yours, Sir." }.to_string()
+        }
+        "open" if app_named(args["app"].as_str().unwrap_or("")).is_none() => {
+            return Err("I can open an app on the TV, Sir, but not choose what plays there.".into());
+        }
+        "status" => match reach().await {
+            Some((tv, true)) if on_stage() => format!("I'm speaking from your TV, Sir ({}).", tv.name),
+            Some((tv, true)) => format!("Your TV is on, Sir ({}).", tv.name),
+            Some((tv, false)) => format!("Your TV is asleep, Sir ({}).", tv.name),
+            None if known().is_some() => "Your TV is off, Sir.".to_string(),
+            None => return Err(NOT_THERE.into()),
+        },
+        action => {
+            let (tv, _) = reach().await.filter(|(_, on)| *on).ok_or("Your TV is off, Sir.")?;
+            match action {
+                "open" => launch(&tv, args["app"].as_str().unwrap_or("")).await?,
+                "volume" => volume(vault, &tv, args["by"].as_i64().unwrap_or(4), args["to"].as_i64()).await?,
+                "mute" => {
+                    if sound(&tv, "SetMute", &format!("<DesiredMute>{}</DesiredMute>", u8::from(on))).await.is_err() {
+                        press(vault, &tv, &["KEY_MUTE"]).await?;
+                    }
+                    if on { "The TV is muted, Sir." } else { "The TV has its sound back, Sir." }.to_string()
+                }
+                "pause" | "play" => {
+                    press(vault, &tv, &[if action == "pause" { "KEY_PAUSE" } else { "KEY_PLAY" }]).await?;
+                    "Done, Sir.".to_string()
+                }
+                "channel" => {
+                    let to = args["to"].as_i64().filter(|n| (0..10_000).contains(n));
+                    let keys = match to {
+                        Some(n) => n.to_string().chars().map(|digit| format!("KEY_{digit}")).chain(["KEY_ENTER".to_string()]).collect(),
+                        None => vec![if args["by"].as_i64().unwrap_or(1) < 0 { "KEY_CHDOWN" } else { "KEY_CHUP" }.to_string()],
+                    };
+                    press(vault, &tv, &keys.iter().map(String::as_str).collect::<Vec<_>>()).await?;
+                    to.map_or("Done, Sir.".to_string(), |n| format!("Channel {n}, Sir."))
+                }
+                "source" => {
+                    let n = args["to"].as_i64().unwrap_or(1).clamp(1, 4);
+                    press(vault, &tv, &[format!("KEY_HDMI{n}").as_str()]).await?;
+                    format!("HDMI {n}, Sir.")
+                }
+                other => return Err(format!("unknown action '{other}'")),
+            }
+        }
+    };
+    Ok(say(&line, &line))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    const ITSELF: &str = r#"{"device":{"OS":"Tizen","PowerState":"on","TokenAuthSupport":"true","modelName":"UE55TEST","name":"[TV] Samsung 7 Series (55)","type":"Samsung SmartTV","wifiMac":"aa:bb:cc:01:02:03"},"name":"[TV] Samsung 7 Series (55)","type":"Samsung SmartTV","version":"2.0.25"}"#;
+
+    #[test]
+    fn orders_about_the_tv_are_known() {
+        for (said, asked) in [
+            ("Talk from the TV", json!({"action": "talk", "on": true})),
+            ("Speak to me through my TV downstairs", json!({"action": "talk", "on": true})),
+            ("Go over to the Samsung TV", json!({"action": "talk", "on": true})),
+            ("Switch to the TV in the living room", json!({"action": "talk", "on": true})),
+            ("Show yourself on the TV", json!({"action": "talk", "on": true})),
+            ("Sprich über den Fernseher", json!({"action": "talk", "on": true})),
+            ("Rede vom Fernseher aus", json!({"action": "talk", "on": true})),
+            ("Komm runter zum Fernseher", json!({"action": "talk", "on": true})),
+            ("Stop talking from the TV", json!({"action": "talk", "on": false})),
+            ("Come back to the PC", json!({"action": "talk", "on": false})),
+            ("Leave the TV", json!({"action": "talk", "on": false})),
+            ("Sprich wieder am PC", json!({"action": "talk", "on": false})),
+            ("Turn on the TV", json!({"action": "on"})),
+            ("Turn the TV off", json!({"action": "off"})),
+            ("Mach den Fernseher aus", json!({"action": "off"})),
+            ("Schalte den Fernseher ein", json!({"action": "on"})),
+            ("Turn the TV down", json!({"action": "volume", "by": -4})),
+            ("Turn up the TV", json!({"action": "volume", "by": 4})),
+            ("Make the TV a bit louder", json!({"action": "volume", "by": 4})),
+            ("Set the TV volume to 20", json!({"action": "volume", "to": 20})),
+            ("Turn the TV down to 10 percent", json!({"action": "volume", "to": 10})),
+            ("Turn the TV up by 6", json!({"action": "volume", "by": 6})),
+            ("Mach den Fernseher leiser", json!({"action": "volume", "by": -4})),
+            ("Stell den Fernseher auf 15", json!({"action": "volume", "to": 15})),
+            ("Mute the TV", json!({"action": "mute", "on": true})),
+            ("Unmute the TV", json!({"action": "mute", "on": false})),
+            ("Open YouTube on the TV", json!({"action": "open", "app": "YouTube"})),
+            ("Put Netflix on the TV", json!({"action": "open", "app": "Netflix"})),
+            ("Starte Disney Plus auf dem Fernseher", json!({"action": "open", "app": "Disney Plus"})),
+            ("Pause the TV", json!({"action": "pause"})),
+            ("Is the TV on?", json!({"action": "status"})),
+            ("TV aus", json!({"action": "off"})),
+            ("Connect to my TV", json!({"action": "connect"})),
+            ("Find my Samsung TV", json!({"action": "status"})),
+            ("Verbinde dich mit meinem Fernseher", json!({"action": "connect"})),
+            ("Talk to me through the living room TV", json!({"action": "talk", "on": true})),
+            ("Come downstairs", json!({"action": "talk", "on": true})),
+            ("Komm ins Wohnzimmer", json!({"action": "talk", "on": true})),
+            ("Turn on the living room TV", json!({"action": "on"})),
+            ("I want to watch TV", json!({"action": "on"})),
+            ("Fernseher lauter", json!({"action": "volume", "by": 4})),
+            ("Turn the volume of the TV up", json!({"action": "volume", "by": 4})),
+            ("Turn down the volume on the TV", json!({"action": "volume", "by": -4})),
+            ("Set the volume of the TV to 15", json!({"action": "volume", "to": 15})),
+            ("The TV is too loud", json!({"action": "volume", "by": -4})),
+            ("I can't hear the TV", json!({"action": "volume", "by": 4})),
+            ("Der Fernseher ist zu leise", json!({"action": "volume", "by": 4})),
+            ("Next channel on the TV", json!({"action": "channel", "by": 1})),
+            ("Go to channel five on the TV", json!({"action": "channel", "to": 5})),
+            ("Schalte den Fernseher auf Kanal 12", json!({"action": "channel", "to": 12})),
+            ("Switch the TV to HDMI 2", json!({"action": "source", "to": 2})),
+            ("Go to HDMI one on the TV", json!({"action": "source", "to": 1})),
+            ("Listen through the TV", json!({"action": "ears"})),
+            ("Does my TV have a microphone?", json!({"action": "ears"})),
+            ("Forget my TV", json!({"action": "forget"})),
+            ("Put the TV on", json!({"action": "on"})),
+            ("How loud is the TV?", json!({"action": "volume", "by": 0})),
+            ("Can you control my TV?", json!({"action": "status"})),
+            ("Cast this to my TV", json!({"action": "open", "app": "this"})),
+            ("Did I leave the TV on?", json!({"action": "status"})),
+            ("What TV do I have?", json!({"action": "status"})),
+            ("Play some music on the TV", json!({"action": "open", "app": "some music"})),
+        ] {
+            assert_eq!(command(said), Some(asked), "{said}");
+        }
+        for not_his in [
+            "Turn the music down", "Talk to Max", "Turn it down", "Open YouTube", "I'm watching TV", "What's on TV tonight?", "Was läuft heute im Fernsehen?", "Buy a new TV", "How much is a Samsung TV?", "The TV",
+            "Next channel", "Go to channel five", "Come back upstairs", "I'm upstairs", "Come down", "What did they show on TV?", "I want to watch YouTube", "Set the volume to 15", "I can't hear you", "It's too loud", "Listen to this song", "Switch to HDMI 2",
+            "Come back", "Talk louder", "Show me pictures of TVs", "Open the TV cabinet", "Put a photo on the TV stand", "Go to YouTube", "Switch to the other monitor", "Remind me to turn the TV off", "Talk here",
+        ] {
+            assert_eq!(command(not_his), None, "{not_his}");
+        }
+    }
+
+    #[test]
+    fn a_tv_tells_its_name_and_whether_it_is_on() {
+        let v: Value = serde_json::from_str(ITSELF).unwrap();
+        let (tv, on) = read("192.168.1.50", &v).unwrap();
+        assert_eq!((tv.name.as_str(), tv.model.as_str(), tv.asks, on), ("Samsung 7 Series (55)", "UE55TEST", true, true));
+        assert_eq!((tv.at(ABOUT).as_str(), Tv { ip: "127.0.0.1:9".into(), ..tv.clone() }.at(REMOTE).as_str()), ("192.168.1.50:8001", "127.0.0.1:9"));
+        let mut asleep = v.clone();
+        asleep["device"]["PowerState"] = json!("standby");
+        assert_eq!(read("192.168.1.50", &asleep).map(|(_, on)| on), Some(false));
+        // (An older one says nothing of its power: it answers only while it is on.)
+        asleep["device"].as_object_mut().unwrap().remove("PowerState");
+        assert_eq!(read("192.168.1.50", &asleep).map(|(_, on)| on), Some(true));
+        for other in [json!({}), json!({"device": {"type": "Chromecast"}, "type": "Speaker"})] {
+            assert_eq!(read("192.168.1.51", &other), None);
+        }
+        let packet = waking_packet(&tv.mac).unwrap();
+        assert_eq!((packet.len(), &packet[..8], &packet[96..]), (102, &[255, 255, 255, 255, 255, 255, 0xAA, 0xBB][..], &[0xAA, 0xBB, 0xCC, 1, 2, 3][..]));
+        assert!(waking_packet("none").is_none() && waking_packet("").is_none());
+    }
+
+    /// A pretended TV: it tells of itself, takes a volume (or no figure at all), has YouTube and no other app, and gives
+    /// a token to whoever comes near its remote. What it was asked and told stands in the list.
+    async fn pretended(figures: bool) -> (Tv, Arc<Mutex<Vec<String>>>) {
+        let door = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let tv = Tv { ip: door.local_addr().unwrap().to_string(), asks: true, ..Tv::default() };
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let list = told.clone();
+        tokio::spawn(async move {
+            while let Ok((mut tcp, _)) = door.accept().await {
+                let list = list.clone();
+                tokio::spawn(async move {
+                    let mut head = [0u8; 2048];
+                    let n = tcp.peek(&mut head).await.unwrap_or(0);
+                    let first = String::from_utf8_lossy(&head[..n]).lines().next().unwrap_or("").to_string();
+                    lock(&list).push(first.clone());
+                    if first.contains("/channels/") {
+                        let (_, mut reader, writer) = crate::ws_client::accept(tcp).await.unwrap();
+                        writer.send_text(r#"{"event":"ms.channel.connect","data":{"token":"12345678"}}"#).await.unwrap();
+                        while let Ok(Message::Text(said)) = reader.recv().await {
+                            lock(&list).push(said);
+                        }
+                        return;
+                    }
+                    let mut asked = Vec::new();
+                    let mut some = [0u8; 4096];
+                    while let Ok(Ok(n @ 1..)) = tokio::time::timeout(Duration::from_millis(120), tcp.read(&mut some)).await {
+                        asked.extend_from_slice(&some[..n]);
+                    }
+                    let asked = String::from_utf8_lossy(&asked).to_string();
+                    let answer = match () {
+                        _ if first.starts_with("GET /api/v2/ ") => ITSELF.to_string(),
+                        _ if first.contains("/applications/111299001912 ") => "{\"ok\":true}".to_string(),
+                        _ if figures && asked.contains("GetVolume") => "<u:GetVolumeResponse><CurrentVolume>12</CurrentVolume></u:GetVolumeResponse>".to_string(),
+                        _ if figures && asked.contains("SetVolume") => {
+                            lock(&list).push(asked);
+                            "<u:SetVolumeResponse/>".to_string()
+                        }
+                        _ => String::new(),
+                    };
+                    let status = if answer.is_empty() { "404 Not Found" } else { "200 OK" };
+                    let _ = tcp.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()).as_bytes()).await;
+                });
+            }
+        });
+        (tv, told)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn he_works_a_tv_as_its_remote_does() {
+        let (tv, told) = pretended(true).await;
+        let vault = Vault::in_memory();
+        let (found, on) = ask(&tv.ip).await.unwrap();
+        assert!(on && found.asks && found.ip == tv.ip, "{found:?}");
+        assert_eq!(volume(&vault, &found, 4, None).await.unwrap(), "The TV is at 16, Sir.");
+        assert_eq!(volume(&vault, &found, 0, Some(30)).await.unwrap(), "The TV is at 30, Sir.");
+        assert_eq!(launch(&found, "you tube").await.unwrap(), "YouTube is opening on the TV, Sir.");
+        assert_eq!(launch(&found, "Netflix").await.unwrap_err(), "Netflix isn't on your TV, Sir.");
+        press(&vault, &found, &["KEY_MUTE"]).await.unwrap();
+        assert_eq!(vault.secret(VAULT_SERVICE, TOKEN).as_deref(), Some("12345678"), "what it gave for the yes is kept");
+        browse(&vault, &found, "http://192.168.1.10:8443/tv?k=abc").await.unwrap();
+        let told = lock(&told).clone();
+        let lines: Vec<&String> = told.iter().filter(|line| line.contains("/channels/")).collect();
+        assert!(lines.len() == 2 && !lines[0].contains("token=") && lines[1].contains("&token=12345678"), "{lines:?}");
+        for wanted in ["<DesiredVolume>16<", "<DesiredVolume>30<", "KEY_MUTE", "ed.apps.launch", "http://192.168.1.10:8443/tv?k=abc", "org.tizen.browser"] {
+            assert!(told.iter().any(|line| line.contains(wanted)), "{wanted} in {told:?}");
+        }
+        // One that takes no figure: by its keys.
+        let (tv, told) = pretended(false).await;
+        assert_eq!(volume(&vault, &tv, -3, None).await.unwrap(), "The TV is quieter, Sir.");
+        assert!(volume(&vault, &tv, 0, Some(20)).await.is_err());
+        assert_eq!(lock(&told).iter().filter(|line| line.contains("KEY_VOLDOWN")).count(), 3);
+    }
+
+    /// The same for a trial of the whole J.A.I. (`JAI_TV=<its address>` there): its address and what it is told stand in
+    /// the file `JAI_PRETEND_TV`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "a stand-in for trials"]
+    async fn a_tv_stands_in_for_a_trial() {
+        let Ok(file) = std::env::var("JAI_PRETEND_TV") else { return };
+        let (tv, told) = pretended(true).await;
+        for _ in 0..3000 {
+            let _ = std::fs::write(&file, format!("{}\n{}\n", tv.ip, lock(&told).join("\n")));
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn his_voice_goes_to_the_page_piece_by_piece() {
+        assert!(!holds("") && !holds("abc") && join().is_none());
+        assert_eq!(command("Talk here again"), None, "he does");
+        *lock(&STAGE) = Some(Stage { key: "abc".into(), clauses: VecDeque::new(), next: 0, news: broadcast::channel(64).0, pages: 0, sounds: false, told: std::time::Instant::now() });
+        assert!(holds("abc") && !holds("abd") && !on_stage());
+        let mut page = join().unwrap();
+        page_says(&json!({ "sound": true }));
+        assert!(on_stage());
+        assert_eq!(command("Talk here again"), Some(json!({"action": "talk", "on": false})));
+        put(Some(&[0.0, 0.5, -0.5, 0.0]), "Good evening, Sir.");
+        put(Some(&[0.1; 480]), "It is late.");
+        assert_eq!(serde_json::from_str::<Value>(&page.0.recv().await.unwrap()).unwrap(), json!({ "say": 1, "words": "Good evening, Sir." }));
+        let wav = clause(1).unwrap();
+        assert!(wav.starts_with(b"RIFF") && wav.len() == 44 + 8 && clause(2).unwrap().len() == 44 + 960 && clause(3).is_none());
+        let _ = page.0.recv().await;
+        put(None, "");
+        assert_eq!(page.0.recv().await.unwrap(), r#"{"hush":2}"#);
+        assert!(clause(1).is_none(), "interrupted: nothing more to fetch");
+        assert!(leave() && !leave() && !on_stage() && !holds("abc"));
+        assert_eq!(page.0.recv().await.unwrap(), r#"{"bye":true}"#);
+    }
+}

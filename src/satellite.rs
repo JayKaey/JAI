@@ -33,6 +33,13 @@ const MAX_BODY: usize = 256 * 1024;
 /// Air-Drop files and scanned pages (base64 of a phone photo or a document).
 const MAX_UPLOAD: usize = 48 * 1024 * 1024;
 
+/// This PC's own address on the way to `there` ("192.168.1.50:8001"): with a VPN it has several.
+pub fn address_towards(there: &str) -> Option<IpAddr> {
+    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect(there).ok()?;
+    socket.local_addr().ok().map(|own| own.ip())
+}
+
 /// The PC's address on the local network (the route to the internet; no packet is sent).
 /// Looked up at most once a minute (the hub shows it every frame).
 pub fn lan_ip() -> IpAddr {
@@ -43,13 +50,7 @@ pub fn lan_ip() -> IpAddr {
             return ip;
         }
     }
-    let ip = UdpSocket::bind("0.0.0.0:0")
-        .and_then(|s| {
-            s.connect("8.8.8.8:80")?;
-            s.local_addr()
-        })
-        .map(|a| a.ip())
-        .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    let ip = address_towards("8.8.8.8:80").unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
     *cache = Some((ip, std::time::Instant::now()));
     ip
 }
@@ -266,6 +267,67 @@ fn acceptor() -> Result<tokio_rustls::TlsAcceptor, String> {
     Ok(tokio_rustls::TlsAcceptor::from(Arc::new(config)))
 }
 
+// --------------------------------------------------------------- his page on the TV ----
+
+/// One request of the TV's page (`tv`), in the clear: a TV's browser warns of a certificate like this PC's. The key of
+/// this one evening opens it, and all it can do is listen: no order comes in this way.
+async fn handle_tv(mut stream: tokio::net::TcpStream, app: Jai) {
+    let Ok(Ok(req)) = tokio::time::timeout(Duration::from_secs(10), read_request(&mut stream, crate::tv::holds)).await else { return };
+    if !crate::tv::holds(req.key()) {
+        respond_json(&mut stream, "403 Forbidden", &json!({ "error": "This page is closed." })).await;
+        return;
+    }
+    match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/tv") => respond(&mut stream, "200 OK", "text/html; charset=utf-8", crate::tv::PAGE.as_bytes()).await,
+        ("GET", "/tv/voice") => match req.param("n").and_then(|n| n.parse().ok()).and_then(crate::tv::clause) {
+            Some(wav) => respond(&mut stream, "200 OK", "audio/wav", &wav).await,
+            None => respond_json(&mut stream, "404 Not Found", &json!({ "error": "gone" })).await,
+        },
+        ("POST", "/tv/ready") => {
+            crate::tv::page_says(&req.json());
+            respond_json(&mut stream, "200 OK", &json!({ "ok": true })).await;
+        }
+        ("GET", "/tv/events") => tv_events(stream, app).await,
+        _ => respond_json(&mut stream, "404 Not Found", &json!({ "error": "unknown" })).await,
+    }
+}
+
+/// What the TV's page hears of him as it happens: his colours, how he is, and each piece of his voice.
+async fn tv_events(mut stream: tokio::net::TcpStream, app: Jai) {
+    use tokio::sync::broadcast::error::RecvError;
+    let Some(mut news) = crate::tv::join() else { return };
+    let mut line = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\ndata: {}\n\n",
+        json!({ "colours": theme_colours(&crate::holo::theme()) })
+    );
+    let (mut told, mut quiet) = (String::new(), 0);
+    loop {
+        if !crate::tv::page_lives() || !line.is_empty() && (stream.write_all(line.as_bytes()).await.is_err() || stream.flush().await.is_err()) {
+            return;
+        }
+        line = tokio::select! {
+            said = news.0.recv() => match said {
+                Ok(said) => format!("data: {said}\n\n"),
+                Err(RecvError::Lagged(_)) => String::new(),
+                Err(RecvError::Closed) => return,
+            },
+            _ = tokio::time::sleep(Duration::from_millis(200)) => {
+                let state = app.hud_state().state;
+                quiet += 1;
+                if state != told {
+                    told.clone_from(&state);
+                    format!("data: {}\n\n", json!({ "state": state }))
+                } else if quiet % 15 == 0 {
+                    // (A page that is gone is noticed by what can't be sent to it.)
+                    ":\n\n".to_string()
+                } else {
+                    String::new()
+                }
+            }
+        };
+    }
+}
+
 // --------------------------------------------------------------------- the server ----
 
 struct Request {
@@ -458,6 +520,15 @@ async fn chat(app: &Jai, text: &str, audio: bool) -> Value {
     let turn = audio.then(crate::phone_link::AppTurn::begin);
     let mut reply = chat_turn(app, text).await;
     drop(turn);
+    // (He is on the TV: Sir sits before it with the phone in his hand, and hears him from there.)
+    if let Some(spoken) = reply["reply"].as_str().filter(|r| !r.is_empty() && crate::tv::on_stage()).map(str::to_string) {
+        // (Where every answer is spoken, the turn itself has said this one.)
+        if audio || app.tools().modality.get() != crate::modality::VoiceResponseMode::AlwaysSpeak {
+            app.speak_standalone(&spoken, false, crate::modality::Trigger::Forced);
+        }
+        reply["tv"] = json!(true);
+        return reply;
+    }
     if let Some(spoken) = audio.then(|| reply["reply"].as_str().unwrap_or("").to_string()).filter(|r| !r.is_empty()) {
         if let Some(wav) = app.render_wav(spoken).await {
             reply["wav"] = json!(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, wav));
@@ -472,6 +543,10 @@ fn wants_audio(req: &Request) -> bool {
 }
 
 async fn chat_turn(app: &Jai, text: &str) -> Value {
+    // (Only his name: the order comes next.)
+    if text == "JAI" {
+        return json!({ "reply": "Yes, Sir?" });
+    }
     match app.ask(text, Duration::from_secs(90)).await {
         Some(reply) => json!({ "reply": reply }),
         None => json!({ "reply": "", "error": "JAI is still working on it." }),
@@ -636,6 +711,11 @@ async fn for_account<S: AsyncWrite + Unpin>(stream: &mut S, app: &Jai, req: &Req
                 respond_json(stream, "400 Bad Request", &json!({ "error": "That was too short to be a sentence." })).await;
                 return;
             }
+            // (Listening all the time is for Sir's own rooms.)
+            if req.param("afar").is_some() {
+                respond_json(stream, "200 OK", &json!({ "heard": "" })).await;
+                return;
+            }
             let reply = match app.hear_clip(pcm).await {
                 Ok(heard) if !heard.trim().is_empty() => json!({ "heard": heard, "reply": app.guest_turn(name, &heard, "phone").await }),
                 Ok(_) => json!({ "heard": "", "reply": "", "error": "I did not catch that." }),
@@ -734,8 +814,15 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, app: Jai, peer
                 respond_json(&mut stream, "400 Bad Request", &json!({ "error": "That was too short to be a sentence." })).await;
                 return;
             }
+            // (A phone that listens all the time: what isn't for him is thrown away.)
+            let afar = req.param("afar").is_some();
+            let heard = if afar { app.hear_from_afar(pcm).await } else { app.hear_clip(pcm).await };
+            if afar && !heard.as_ref().is_ok_and(|heard| !heard.trim().is_empty()) {
+                respond_json(&mut stream, "200 OK", &json!({ "heard": "" })).await;
+                return;
+            }
             tools.stark.pulse(&["hivemind", "brain"], false);
-            match app.hear_clip(pcm).await {
+            match heard {
                 Ok(heard) if !heard.trim().is_empty() => {
                     info!("[SATELLITE] Spoken on the phone at {peer}: {heard}");
                     let mut reply = chat(&app, &heard, wants_audio(&req)).await;
@@ -1038,6 +1125,12 @@ pub fn start(app: Jai, shutdown: tokio_util::sync::CancellationToken) {
             let (app, tls) = (app.clone(), tls.clone());
             tokio::spawn(async move {
                 let _permit = permit;
+                // (The TV's page comes in the clear, through the same door: one hole in a firewall serves both.)
+                let mut head = [0u8; 8];
+                let n = tokio::time::timeout(Duration::from_secs(10), socket.peek(&mut head)).await.map_or(0, |read| read.unwrap_or(0));
+                if head[..n].starts_with(b"GET /tv") || head[..n].starts_with(b"POST /tv") {
+                    return handle_tv(socket, app).await;
+                }
                 match tls {
                     Some(acceptor) => match tokio::time::timeout(Duration::from_secs(10), acceptor.accept(socket)).await {
                         Ok(Ok(stream)) => handle(stream, app, peer).await,
@@ -1182,6 +1275,7 @@ pub fn has_certificate() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
 
     /// The iPhone app's link: the base address and key encoded, the fingerprint only when given.
     #[test]

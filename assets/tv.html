@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>J.A.I.</title><meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;cursor:none;font-family:"Barlow","SamsungOne","Segoe UI",sans-serif;color:#fff}
+canvas{position:absolute;left:0;top:0;width:100%;height:100%}
+#words{position:absolute;left:11%;right:11%;bottom:10%;text-align:center;font-size:2.7vw;line-height:1.35}
+#words p{margin:0}#words .past{opacity:.38}
+#note{position:absolute;left:0;right:0;bottom:4%;text-align:center;letter-spacing:.34em;font-size:1vw;opacity:.7}
+</style></head><body><canvas id="core"></canvas><div id="words"></div><div id="note"></div>
+<script>
+// J.A.I. on the TV: his voice, his words and his core. It only listens. (Written for the browsers of TVs since 2016:
+// no newer JavaScript than theirs.)
+(function () {
+  "use strict";
+  var key = (/[?&]k=([0-9a-f]+)/.exec(location.search) || [])[1] || "";
+  function at(path) { return path + (path.indexOf("?") < 0 ? "?" : "&") + "k=" + key; }
+  function $(id) { return document.getElementById(id); }
+  var accent = [255, 212, 0], deep = [255, 138, 0], ink = [255, 255, 255], state = "idle", away = false;
+  function rgb(hex) { var n = parseInt(String(hex).slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+  function tone(c, a) { return "rgba(" + c[0] + "," + c[1] + "," + c[2] + "," + a + ")"; }
+
+  // ---- his voice: each piece right after the one before ----------------------------------
+  var sound = new (window.AudioContext || window.webkitAudioContext)(), ear = sound.createAnalyser(), wave = new Uint8Array(512);
+  ear.fftSize = 512; ear.connect(sound.destination);
+  var turn = Promise.resolve(), playing = [], free = 0, hushed = 0;
+  function tell() {
+    var r = new XMLHttpRequest(), sounds = sound.state === "running";
+    r.open("POST", at("/tv/ready")); r.setRequestHeader("Content-Type", "application/json"); r.send(JSON.stringify({ sound: sounds, ear: !!(navigator.mediaDevices || navigator.webkitGetUserMedia), browser: navigator.userAgent }));
+    $("note").textContent = away ? "J.A.I. IS UPSTAIRS" : sounds ? "" : "PRESS OK TO HEAR ME";
+  }
+  function piece(n) {
+    return new Promise(function (done, no) {
+      var r = new XMLHttpRequest(); r.open("GET", at("/tv/voice?n=" + n)); r.responseType = "arraybuffer"; r.timeout = 8000;
+      r.onload = function () { if (r.status === 200) sound.decodeAudioData(r.response, done, no); else no(); };
+      r.onerror = r.ontimeout = no; r.send();
+    });
+  }
+  function say(n, words) {
+    var coming = piece(n); coming.catch(function () {});
+    turn = turn.then(function () { return coming; }).then(function (buffer) {
+      if (n <= hushed) return;
+      var s = sound.createBufferSource(), when = Math.max(sound.currentTime + 0.03, free);
+      s.buffer = buffer; s.connect(ear); s.start(when); free = when + buffer.duration; playing.push(s);
+      s.onended = function () { playing = playing.filter(function (p) { return p !== s; }); };
+      setTimeout(function () { if (n > hushed) show(words); }, Math.max(0, (when - sound.currentTime) * 1000));
+    }).catch(function () {});
+  }
+  function hush(n) {
+    hushed = Math.max(hushed, n); free = 0;
+    playing.forEach(function (s) { try { s.stop(); } catch (e) {} }); playing = []; show("");
+  }
+  var clear = 0;
+  function show(words) {
+    var box = $("words"), last = box.lastChild ? box.lastChild.textContent : "";
+    while (box.firstChild) box.removeChild(box.firstChild);
+    (words ? [last, words] : []).forEach(function (line, k) {
+      if (!line) return;
+      var p = document.createElement("p"); p.textContent = line; if (k === 0) p.className = "past"; box.appendChild(p);
+    });
+    clearTimeout(clear); if (words) clear = setTimeout(function () { if (!playing.length) show(""); }, 9000);
+  }
+  function unlock() { if (sound.resume) sound.resume().then(tell, tell); else tell(); }
+  ["click", "keydown", "touchend"].forEach(function (what) { document.addEventListener(what, unlock); });
+  // (The PC speaks itself again when it hears nothing of this page for twelve seconds.)
+  setInterval(function () { if (!away) tell(); }, 3000);
+
+  // ---- what he hears of the PC -------------------------------------------------------------
+  var line = new EventSource(at("/tv/events"));
+  line.onopen = function () { away = false; tell(); };
+  line.onerror = function () { if (line.readyState === 2) { away = true; tell(); } };
+  line.onmessage = function (e) {
+    var m = JSON.parse(e.data);
+    if (m.colours) { accent = rgb(m.colours.accent); deep = rgb(m.colours.deep); ink = rgb(m.colours.ink); document.body.style.color = m.colours.ink; }
+    if (m.state) state = m.state;
+    if (m.say) say(m.say, m.words || "");
+    if (m.hush !== undefined) hush(m.hush);
+    if (m.bye) { hush(1e9); away = true; line.close(); tell(); }
+  };
+
+  // ---- his core: the rings while he waits, and while he speaks his voice alone ---------------
+  var canvas = $("core"), g = canvas.getContext("2d"), level = 0, talk = 0, last = 0;
+  function size() { canvas.width = Math.min(1280, window.innerWidth); canvas.height = Math.round(canvas.width * window.innerHeight / window.innerWidth); }
+  window.addEventListener("resize", size); size();
+  function arc(x, y, r, from, to, width, colour) { g.beginPath(); g.arc(x, y, r, from, to); g.lineWidth = width; g.strokeStyle = colour; g.stroke(); }
+  function rings(x, y, r, t, a) {
+    var now = new Date(), s = now.getSeconds() + now.getMilliseconds() / 1000, up = -Math.PI / 2, turnTo = up + s / 60 * 2 * Math.PI, busy = state === "thinking" ? 1 : 0, k;
+    arc(x, y, r * 1.02, 0, 2 * Math.PI, r * .11, tone(accent, .07 * a));
+    arc(x, y, r, up, turnTo, 2.5, tone(accent, a));
+    arc(x, y, r * .78, t * (.12 + busy * .9), t * (.12 + busy * .9) + 4.4, 1.2, tone(ink, .55 * a));
+    arc(x, y, r * .6, -t * (.2 + busy * 1.3), -t * (.2 + busy * 1.3) + 2.2, 5, tone(deep, .35 * a));
+    arc(x, y, r * .6, -t * (.2 + busy * 1.3) + 3.1, -t * (.2 + busy * 1.3) + 4.3, 1.4, tone(accent, .9 * a));
+    for (k = 0; k < 60; k++) {
+      var angle = up + k / 60 * 2 * Math.PI, long = k % 5 === 0 ? .075 : .035;
+      g.beginPath(); g.moveTo(x + Math.cos(angle) * r * 1.1, y + Math.sin(angle) * r * 1.1); g.lineTo(x + Math.cos(angle) * r * (1.1 + long), y + Math.sin(angle) * r * (1.1 + long));
+      g.lineWidth = 1.2; g.strokeStyle = tone(k <= s ? accent : ink, (k <= s ? .9 : .3) * a); g.stroke();
+    }
+    var breath = .5 + .5 * Math.sin(t * 1.4), glow = g.createRadialGradient(x, y, 0, x, y, r * .46);
+    glow.addColorStop(0, tone([255, 250, 230], .95 * a)); glow.addColorStop(.12, tone(accent, .75 * a)); glow.addColorStop(.45, tone(deep, (.16 + .08 * breath) * a)); glow.addColorStop(1, tone(deep, 0));
+    g.fillStyle = glow; g.fillRect(x - r, y - r, 2 * r, 2 * r);
+  }
+  // What he said in the last second, by pitch (the newest first): as on the PC, a bright line and fine threads carry it outward.
+  var BANDS = 12, SAID = 30, said = [], freq = new Uint8Array(ear.frequencyBinCount);
+  function listen() {
+    var row = [], b, k, m;
+    ear.getByteFrequencyData(freq);
+    for (b = 0; b < BANDS; b++) {
+      m = 0;
+      for (k = Math.floor(Math.pow(64, b / BANDS)); k <= Math.pow(64, (b + 1) / BANDS); k++) m = Math.max(m, freq[k]);
+      row.push(Math.pow(m / 255, 1.7));
+    }
+    said.unshift(row); if (said.length > SAID) said.pop();
+  }
+  function soft(t) { return t * t * (3 - 2 * t); }
+  function heard(ago, pitch) {
+    var m = Math.max(0, Math.min(SAID - 1, ago * SAID)), b = Math.max(0, Math.min(1, pitch)) * (BANDS - 1), m1 = Math.floor(m), b1 = Math.floor(b);
+    function row(k) { var r = said[Math.min(k, said.length - 1)]; return r ? r[b1] + (r[Math.min(BANDS - 1, b1 + 1)] - r[b1]) * soft(b - b1) : 0; }
+    return row(m1) + (row(m1 + 1) - row(m1)) * soft(m - m1);
+  }
+  function mix(a, b, s) { return [0, 1, 2].map(function (k) { return Math.round(a[k] + (b[k] - a[k]) * s); }); }
+  function lit(shine) { return shine < .55 ? mix(deep, accent, shine / .55) : mix(accent, [255, 250, 232], Math.min(1, (shine - .55) / .45)); }
+  function voice(cx, cy, r, t, a) {
+    var STEPS = 120, LAST = 18, loud = Math.sqrt(level), body = [], i, j;
+    for (i = 0; i <= STEPS; i++) { var d = .36 * Math.abs(2 * i / STEPS - 1); body.push(.45 * loud + .29 * heard(d, .26) + .26 * heard(d, .54)); }
+    for (j = 0; j <= LAST; j++) {
+      var lead = j * 2 === LAST, trace = j % 3 === 0, q = j / LAST, z = 2 * q - 1, pitch = .06 + .86 * q, now = heard(0, pitch) * loud, hit = heard(.05 + q * .11, pitch), phase = q * 10;
+      g.beginPath();
+      for (i = 0; i <= STEPS; i++) {
+        var x = 2 * i / STEPS - 1, edge = 1 - x * x, h = heard(.36 * Math.abs(x) + .07 * q, pitch), b = body[i];
+        var peak = .7 * Math.sin((12 + 2.7 * z) * x - 5.8 * t + phase + .2 * hit) + .28 * Math.sin(23.5 * x + 8.9 * t - 2 * phase + .7 * now) + (.06 + .12 * now) * Math.sin(42.7 * x - 10 * t + phase);
+        var wave = peak * (.19 * b + .18 * h + .13 * now);
+        var fold = (.28 * b + .008) * Math.sin(8.1 * x - 4.9 * t + 2.2 * z + 1.35 * b) + (.075 * b + .018 * h) * Math.sin((16 + 2.6 * z) * x + 5.4 * t + .8 * z + .7 * hit);
+        var y = (lead ? wave : .72 * fold + .43 * wave + z * .013) * edge * edge * r;
+        if (i) g.lineTo(cx + 1.29 * x * r, cy + y); else g.moveTo(cx + 1.29 * x * r, cy + y);
+      }
+      var shine = lead ? .95 : trace ? .36 + .3 * loud + .15 * now : .17 + .13 * loud, tint = lit(shine), light = g.createLinearGradient(cx - 1.29 * r, 0, cx + 1.29 * r, 0);
+      [0, .07, .5, .93, 1].forEach(function (at, n) { light.addColorStop(at, tone(tint, a * [0, .55, 1, .55, 0][n] * (lead ? 1 : Math.min(1, shine * 1.5)))); });
+      g.strokeStyle = light;
+      // (Its glow: the same line, broad and faint.)
+      if (trace) { g.globalAlpha = lead ? .16 : .09; g.lineWidth = r * (lead ? .05 : .03); g.stroke(); g.globalAlpha = lead ? .3 : .14; g.lineWidth = r * (lead ? .018 : .012); g.stroke(); g.globalAlpha = 1; }
+      g.lineWidth = r / 405 * (lead ? 3.1 : trace ? 1.7 : 1.15); g.stroke();
+    }
+  }
+  function draw(ms) {
+    requestAnimationFrame(draw);
+    if (ms - last < 30) return;
+    var dt = Math.min(.1, (ms - last) / 1000), t = ms / 1000, w = canvas.width, h = canvas.height, sum = 0, k; last = ms;
+    ear.getByteTimeDomainData(wave); listen();
+    for (k = 0; k < wave.length; k += 4) { var d = wave[k] / 128 - 1; sum += d * d; }
+    level += (Math.min(1, Math.sqrt(sum / (wave.length / 4)) * 4.2) - level) * Math.min(1, dt * 14);
+    talk += ((playing.length && sound.currentTime < free ? 1 : 0) - talk) * Math.min(1, dt * 7);
+    g.globalCompositeOperation = "source-over"; g.fillStyle = "#000"; g.fillRect(0, 0, w, h);
+    g.globalCompositeOperation = "lighter"; g.lineJoin = "round";
+    var x = w / 2, y = h * .43, r = h * .2;
+    if (talk < .98) rings(x, y, r, t, (1 - talk) * (away ? .25 : 1));
+    if (talk > .02) voice(x, y, h * .42, t, talk);
+  }
+  requestAnimationFrame(draw);
+})();
+</script></body></html>

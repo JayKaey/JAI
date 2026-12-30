@@ -1409,6 +1409,13 @@ fn voice_exclusive() -> bool {
     TAP_EXCLUSIVE.load(Ordering::Acquire) && VOICE_TAP.lock().unwrap_or_else(|e| e.into_inner()).is_some()
 }
 
+/// The words of the clause that goes out next, for who shows them beside his voice (`tv`).
+static SAYING: Mutex<String> = Mutex::new(String::new());
+
+pub fn saying() -> String {
+    SAYING.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 fn tap_voice(clause: Option<&[f32]>) {
     if let Some(tap) = VOICE_TAP.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         tap(clause);
@@ -2953,6 +2960,7 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
                 inner.output.flushed();
                 inner.mirror.flushed();
                 inner.mirror.push_clause(&audio48);
+                SAYING.lock().unwrap_or_else(|e| e.into_inner()).clone_from(&text);
                 tap_voice(Some(&audio48));
                 let mut audio = joiner.push(resample_voice(&audio48, jai_voice_dsp::MASTER_RATE, rate), generation, rate);
                 // Sir hears him through the call: the speaker keeps the timing, not the voice.

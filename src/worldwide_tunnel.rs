@@ -76,19 +76,61 @@ fn heard(why: &str) {
     }
 }
 
+const RIGHTS: &str = "phone_link_rights";
+
+/// Whether this PC's firewall keeps the home network out at `port`: a phone at home and the TV then can't open his pages.
+/// (ufw, which CachyOS switches on. Its rules are there to read: what was granted once may have been taken back.)
+pub fn shut_out(port: u16) -> bool {
+    if !cfg!(target_os = "linux") || crate::platform::hands_off() {
+        return false;
+    }
+    let says = |path: &str, line: &str| std::fs::read_to_string(path).is_ok_and(|text| text.lines().any(|l| l.trim() == line));
+    says("/etc/ufw/ufw.conf", "ENABLED=yes")
+        && !says("/etc/default/ufw", "DEFAULT_INPUT_POLICY=\"ACCEPT\"")
+        && match std::fs::read_to_string("/etc/ufw/user.rules") {
+            Ok(rules) => !lets_in(&rules, port),
+            Err(_) => crate::kit::get(RIGHTS, "ufw").is_none(),
+        }
+}
+
+/// Whether ufw's `rules` let TCP in at `port` ("### tuple ### allow tcp 8443 0.0.0.0/0 any 192.168.1.0/24 in").
+fn lets_in(rules: &str, port: u16) -> bool {
+    rules.lines().filter_map(|line| line.strip_prefix("### tuple ### ")).any(|rule| {
+        let words: Vec<&str> = rule.split(' ').collect();
+        let holds = |part: &str| match part.split_once(':') {
+            Some((from, to)) => from.parse().is_ok_and(|from: u16| from <= port) && to.parse().is_ok_and(|to: u16| port <= to),
+            None => part == "any" || part.parse() == Ok(port),
+        };
+        words.len() > 3 && words[0].starts_with("allow") && matches!(words[1], "tcp" | "any") && words[2].split(',').any(holds) && words.iter().any(|w| *w == "in" || w.starts_with("in_"))
+    })
+}
+
+/// Lets the home network in at `port`, for good. The desktop itself asks Sir for his password (polkit).
+pub async fn let_in(port: u16) -> Result<(), String> {
+    let home = home_network(crate::satellite::lan_ip()).ok_or("This PC has no address in a home network, Sir.")?;
+    let command = rights_command(None, Some(&home), port).ok_or("There is nothing to open, Sir.")?;
+    match tokio::process::Command::new("pkexec").args(&command).status().await {
+        Ok(done) if done.success() => {
+            tracing::info!("[TUNNEL] The home network may in at port {port}");
+            let _ = crate::kit::put(RIGHTS, "ufw", &serde_json::json!(true));
+            Ok(())
+        }
+        Ok(_) => Err("The firewall stays as it was, Sir.".into()),
+        Err(e) => Err(format!("The desktop's password dialog doesn't start, Sir: {e}")),
+    }
+}
+
 /// Linux: what only root may give the phone link, asked for once through the desktop's own
 /// password dialog (polkit's `pkexec`): Funnel for Sir's user where Tailscale refused it, and the
-/// phone port open to the home network where ufw shuts it (remembered once given). True while
+/// phone port open to the home network where ufw shuts it. True while
 /// that dialog is up; Funnel is tried again the moment it is granted.
 #[cfg(target_os = "linux")]
 pub fn grant_rights(port: u16) -> bool {
-    const RIGHTS: &str = "phone_link_rights";
     if crate::platform::hands_off() {
         return false;
     }
     let user = NO_OPERATOR.load(Ordering::Relaxed).then(|| std::env::var("USER").ok()).flatten();
-    let ufw = crate::kit::get(RIGHTS, "ufw").is_none() && std::process::Command::new("systemctl").args(["is-active", "--quiet", "ufw"]).status().is_ok_and(|s| s.success());
-    let subnet = if ufw { home_network(crate::satellite::lan_ip()) } else { None };
+    let subnet = if shut_out(port) { home_network(crate::satellite::lan_ip()) } else { None };
     let Some(command) = rights_command(user.as_deref(), subnet.as_deref(), port) else { return false };
     tokio::spawn(async move {
         match tokio::process::Command::new("pkexec").args(&command).status().await {
@@ -110,7 +152,6 @@ pub fn grant_rights(port: u16) -> bool {
 }
 
 /// The home network of an address on it (its /24), for ufw; None off a private IPv4 network.
-#[cfg(any(target_os = "linux", test))]
 fn home_network(ip: std::net::IpAddr) -> Option<String> {
     match ip {
         std::net::IpAddr::V4(v4) if v4.is_private() => {
@@ -124,7 +165,6 @@ fn home_network(ip: std::net::IpAddr) -> Option<String> {
 /// The one root command (for `pkexec`) that gives what is missing: `user` as Tailscale's
 /// operator, and `port` open to `subnet` in ufw. The values travel as the script's arguments,
 /// never inside it. None when nothing is missing.
-#[cfg(any(target_os = "linux", test))]
 fn rights_command(user: Option<&str>, subnet: Option<&str>, port: u16) -> Option<Vec<String>> {
     const SCRIPT: &str = r#"if [ -n "$1" ]; then tailscale set --operator="$1" || exit 1; fi; if [ -n "$2" ]; then ufw allow from "$2" to any port "$3" proto tcp comment 'J.A.I. phone link' || exit 1; fi"#;
     if user.is_none() && subnet.is_none() {
@@ -857,6 +897,18 @@ mod tests {
         assert!(!stands_in(&settings("auto"), false, false, 2), "no Tailscale: the quick tunnel is all there is");
         for chosen in ["cloudflare", "tailscale"] {
             assert!(!stands_in(&settings(chosen), false, true, 2), "{chosen}, as Sir chose it");
+        }
+    }
+
+    #[test]
+    fn the_firewalls_rules_tell_whether_a_phone_gets_in() {
+        let kde = "### tuple ### allow udp 1714:1764 0.0.0.0/0 any 0.0.0.0/0 KDE%20Connect - in\n### tuple ### allow tcp 1714:1764 0.0.0.0/0 any 0.0.0.0/0 KDE%20Connect - in\n";
+        assert!(!lets_in(kde, 8443) && lets_in(kde, 1720) && !lets_in("", 8443));
+        for rule in ["allow tcp 8443 0.0.0.0/0 any 192.168.1.0/24 in comment=4a2e412e492e", "allow any 8443 0.0.0.0/0 any 0.0.0.0/0 in", "allow tcp 80,8443 0.0.0.0/0 any 0.0.0.0/0 in", "allow any any 0.0.0.0/0 any 192.168.1.0/24 in_enp3s0"] {
+            assert!(lets_in(&format!("{kde}### tuple ### {rule}\n"), 8443), "{rule}");
+        }
+        for rule in ["deny tcp 8443 0.0.0.0/0 any 0.0.0.0/0 in", "allow udp 8443 0.0.0.0/0 any 0.0.0.0/0 in", "allow tcp 8443 0.0.0.0/0 any 0.0.0.0/0 out", "allow tcp 844 0.0.0.0/0 any 0.0.0.0/0 in"] {
+            assert!(!lets_in(&format!("### tuple ### {rule}\n"), 8443), "{rule}");
         }
     }
 

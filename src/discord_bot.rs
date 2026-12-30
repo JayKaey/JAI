@@ -1363,6 +1363,10 @@ impl Host for AppHost {
         Box::pin(async move { stt.transcribe_unwritten(pcm, voiced_ms).await.ok().map(|t| t.text) })
     }
     fn voice_tap(&self, sink: Option<mpsc::UnboundedSender<Audio>>) {
+        // (In a call with Sir, and on his TV, his voice stays there: `voice_back` takes it again afterwards.)
+        if crate::telephone::with_sir() || crate::tv::on_stage() {
+            return;
+        }
         crate::tts::set_voice_tap(sink.map(|tx| -> crate::tts::VoiceTap {
             Box::new(move |clause: Option<&[f32]>| {
                 let _ = tx.send(match clause {
@@ -1373,7 +1377,9 @@ impl Host for AppHost {
         }));
     }
     fn voice_exclusive(&self, on: bool) {
-        crate::tts::set_voice_exclusive(on);
+        if !crate::telephone::with_sir() && !crate::tv::on_stage() {
+            crate::tts::set_voice_exclusive(on);
+        }
     }
     fn speak(&self, line: String) {
         let generation = self.tts.generation();

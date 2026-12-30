@@ -3199,6 +3199,38 @@ says in a call.
 hat ein Apfel?": the usual figures of 88 foods and drinks, kept in the program (`foods.rs`), for a piece of
 ordinary size, for several, or by weight. "What are the nutrients in this?" looks what you hold up first.
 
+## Samsung TV
+
+J.A.I. can speak from a Samsung TV (2016 and later) in your home network while the PC stands somewhere
+else (`tv.rs`). "Talk from the TV", "go over to the TV" or "sprich über den Fernseher": he wakes the TV
+if it sleeps, opens a page of his in its browser, and from then on his voice comes out of the TV and
+no longer out of the PC; his core and his words stand on its screen. "Come back to the PC" ends it, and
+so does closing the page.
+
+**The first time** the TV itself asks on its screen whether J.A.I. may work it; what it gives him for
+your yes is sealed in the vault. To be woken from its sleep the TV needs its setting "Power on with
+mobile" (Settings → General → Network → Expert settings). Its name and its button stand in the
+connections, under Samsung TV.
+
+**He works it** as its remote does: "turn the TV on", "turn the TV down", "set the TV to 15", "mute the
+TV", "pause the TV", "next channel on the TV", "switch the TV to HDMI 2", "open YouTube on the TV" (also
+Netflix, Prime Video, Disney Plus, Spotify and Apple TV), "is the TV on?". What plays in an app he can't
+choose, and the TV's own microphone he can't hear with. "Forget my TV" ends the connection.
+
+**You talk to him down there** on your phone's page or app: what you say there he answers from the TV
+while he is on it. With "Listen all the time" on the phone's page you lay the phone down and say his
+name, as at the PC. The page sends what it hears to your PC over your home network; there it is thrown
+away at once unless somebody calls him, and nothing of it is written down.
+
+**The page** (`assets/tv.html`) is served beside the phone page, on the same port and without
+encryption, because the TV's browser warns of a certificate like this PC's. A key made for that one
+evening opens it; all it can do is listen to him, and it is closed as soon as he comes back. Nothing
+else is served without encryption.
+
+**A firewall on the PC** can keep the TV and your phone out. On Linux he reads ufw's rules, says so
+and asks whether to let your home network in; the desktop then asks for your password. The same
+button stands in the connections, under Mobile satellite.
+
 ## Files to your phone
 
 "Send this to my phone" sends the clipboard, "send my last screenshot to my phone" or "send my newest
