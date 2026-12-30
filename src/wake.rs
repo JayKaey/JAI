@@ -1324,6 +1324,17 @@ mod tests {
         }
     }
 
+    /// A developer tool: `JAI_SAYS="Jay is it raining.|J" cargo test what_calls_him -- --ignored --nocapture` tells
+    /// what each sentence is to him.
+    #[test]
+    #[ignore]
+    fn what_calls_him() {
+        for said in std::env::var("JAI_SAYS").unwrap_or_default().split('|').filter(|said| !said.is_empty()) {
+            let found = matcher().evaluate(said);
+            println!("{said:45} {} '{}'  canon '{}'  order {}", found.matched, found.command, canon(said), said.split_once(' ').is_some_and(|(_, rest)| his_order(rest)));
+        }
+    }
+
     #[test]
     fn other_people_called_jay_and_soundalikes_do_not_wake_him() {
         let m = matcher();

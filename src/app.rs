@@ -1732,7 +1732,8 @@ impl Jai {
         let ms = (pcm.len() / 16) as u32;
         let heard = self.inner.stt.overhear(pcm, ms, |text| called || self.may_be_named(text)).await?;
         let wake = self.inner.wake.read().unwrap_or_else(|e| e.into_inner()).evaluate(&heard.text);
-        let said = crate::wake::canon(&heard.text);
+        // ("Jay." alone is often written "J": the small ear has heard his name in it.)
+        let said = if crate::wake::real_name_word(&heard.text) { "JAI".to_string() } else { crate::wake::canon(&heard.text) };
         // (By the name Sir gave him, too.)
         let said = if said.starts_with("JAI") || !wake.matched { said } else { format!("JAI, {}", wake.command) };
         let said = said.trim_end_matches(", ").to_string();

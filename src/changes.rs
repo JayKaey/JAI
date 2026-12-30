@@ -100,6 +100,7 @@ pub const RELEASES: &[Release] = &[
             added("An ear in another room", "Your phone's page can listen all the time now: lay it down there and say his name."),
             better("Your phone at home", "Where the PC's firewall keeps it out, he says so and offers to let your home network in."),
             added("Half of another monitor", "“Put Discord on the left half of my second monitor” is done in one go."),
+            fixed("“Jay” alone, heard in another room", "The phone in the living room often missed his bare name. Now “Yes, Sir?” comes back."),
             fixed("Next month on the 15th", "“Remind me next month on the 15th to …” kept the words “next month” in its text."),
             fixed("Midnight on New Year's Eve", "“Text Max happy new year at midnight”, said on the 30th, would have gone out a day early."),
             better("Quicker answers beside a game", "His voice stays loaded while you play. It was loaded again and again, seconds each time."),

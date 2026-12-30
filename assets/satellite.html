@@ -701,7 +701,7 @@ async function earOn() {
     // (A film that never falls silent becomes the floor.)
     if (said.length * ms > 15000) floor = Math.max(floor, loud / 3); else if (still < 900) return;
     const clip = said; said = null;
-    if (clip.length * ms > 1700) heardAfar(hearing(clip, ctx.sampleRate));
+    if (clip.length * ms > 1500) heardAfar(hearing(clip, ctx.sampleRate));
   };
   source.connect(node); node.connect(ctx.destination);
   ear = { stream, ctx, node };
