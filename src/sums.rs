@@ -38,6 +38,58 @@ fn until_the_clock(said: &str) -> Option<String> {
     Some(format!("{}, Sir.", crate::pim::capitalise(&crate::reminders::spoken_duration((secs + 30) / 60 * 60))))
 }
 
+/// "How many hours until New Year?", "how many seconds until midnight?", and on the day before it "how long until New
+/// Year?" (he said "1 day" eight minutes before it, 2026-12-30): by the clock, to the midnight that day begins with.
+pub fn until_the_day(said: &str, now: chrono::NaiveDateTime) -> Option<String> {
+    static ASKED: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?:how (?:many (?P<en>hours|minutes|seconds|days)|long|much time)|wie (?:viele? (?P<de>stunden|minuten|sekunden|tage)|lange|viel zeit))",
+            r"(?: (?:is it|is there|are there|do (?:i|we) have|is left|are left|left|ist es|sind es|haben wir|noch))*) (?:until|till|to|before|bis(?: zum| zur| zu)?) (?:the |dem |der )?(?P<day>\S.*)$"
+        ))
+    });
+    let said = said.trim().trim_end_matches(['?', '.', '!', ' ']).to_lowercase().replace(['’', '\''], "");
+    let c = ASKED.captures(&said)?;
+    let (day, today) = (&c["day"], now.date());
+    // (Not "New Year in Sydney".)
+    static TURN: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:new years?(?: day)?|next year|neujahr(?:stag)?|(?:neue[ns]?|nächste[ns]?) jahr|jahreswechsel)(?: (?:starts|begins|comes|is here|still|now|noch|beginnt|anfängt))?)$"));
+    let turn = TURN.is_match(day) || day.parse() == Ok(today.year() + 1);
+    let midnight = matches!(day, "midnight" | "mitternacht" | "tomorrow" | "morgen");
+    // (Days are counted as days, up to the last one: `calc`.)
+    let unit = c.name("en").or(c.name("de")).map(|unit| unit.as_str()).filter(|unit| !matches!(*unit, "days" | "tage"));
+    // ("Until Friday at 6 pm" is that hour; "until Friday evening" none.)
+    let hour = match unit {
+        Some(_) if day.contains(" at ") || day.contains(" um ") => Some(crate::pim::parse_datetime(day, now).filter(|(at, timed)| *timed && *at > now)?.0),
+        _ => None,
+    };
+    let date = match day {
+        _ if hour.is_some() => hour?.date(),
+        _ if midnight => today.succ_opt()?,
+        _ if turn => NaiveDate::from_ymd_opt(today.year() + 1, 1, 1)?,
+        // ("Until 8" and "until 18 Uhr" are hours of the day.)
+        _ if day.starts_with(|first: char| first.is_ascii_digit()) => return None,
+        _ if unit.is_none() => return None,
+        _ if ["morning", "noon", "evening", "night", "morgen", "mittag", "abend", "nacht"].iter().any(|part| day.contains(part)) || [" am", " pm", "uhr"].iter().any(|end| day.ends_with(end)) => return None,
+        _ => crate::calc::parse_date(day, today, Some(today)).map(|found| found.0).or_else(|| crate::pim::parse_day(day, today))?,
+    };
+    if date == today && hour.is_none() {
+        return Some("That is today, Sir.".into());
+    }
+    let left = (hour.unwrap_or(date.and_time(NaiveTime::MIN)) - now).num_seconds();
+    let some = |n: i64, unit: &str| format!("{n} {unit}{}", if n == 1 { "" } else { "s" });
+    let long = match unit {
+        _ if left <= 0 => return None,
+        Some("seconds" | "sekunden") => some(left, "second"),
+        Some("minutes" | "minuten") => some(left / 60, "minute"),
+        Some(_) if left >= 86_400 => some(left / 3600, "hour"),
+        // ("How long until 2027?")
+        None if date != today.succ_opt()? => return day.parse::<i32>().is_ok().then(|| format!("{}, Sir.", some((date - today).num_days(), "day"))),
+        // (The last minute of the year.)
+        _ if left < 60 => some(left, "second"),
+        _ => crate::reminders::spoken_duration(left / 60 * 60),
+    };
+    Some(format!("{}, Sir.", crate::pim::capitalise(&long)))
+}
+
 /// "Where is it already 2027?", "where is New Year first?", "wo ist schon Neujahr?"
 fn new_year_round(said: &str, now: DateTime<FixedOffset>) -> Option<String> {
     /// How far the clocks are ahead of Greenwich at the turn of the year, in minutes, the first to get there first.
@@ -1042,6 +1094,36 @@ mod tests {
             assert!(line.ends_with(", Sir.") && line.contains(['h', 'm']), "{line}");
         }
         assert_eq!(until_the_clock("how long until dinner"), None);
+        let at = |text: &str| chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S").unwrap();
+        for (now, said, told) in [
+            ("2026-12-31 23:52:00", "How long until New Year?", Some("8 minutes, Sir.")),
+            ("2026-12-31 23:59:30", "How long until 2027?", Some("30 seconds, Sir.")),
+            ("2026-12-29 15:00:00", "How long until 2027?", Some("3 days, Sir.")),
+            ("2026-12-31 18:30:00", "How long is it until the new year?", Some("5 hours and 30 minutes, Sir.")),
+            ("2026-12-31 18:30:00", "Wie lange noch bis Neujahr?", Some("5 hours and 30 minutes, Sir.")),
+            ("2026-12-31 18:30:00", "How many seconds until midnight?", Some("19800 seconds, Sir.")),
+            ("2026-12-31 18:30:00", "How many minutes until New Year?", Some("330 minutes, Sir.")),
+            ("2026-12-30 15:00:00", "How many hours until New Year's Day?", Some("33 hours, Sir.")),
+            ("2026-12-30 15:00:00", "How many hours until Friday?", Some("33 hours, Sir.")),
+            ("2026-12-30 15:00:00", "Wie viele Stunden sind es noch bis Silvester?", Some("9 hours, Sir.")),
+            ("2026-12-31 22:00:00", "How long until tomorrow?", Some("2 hours, Sir.")),
+            // ("Wie lange noch bis Neujahr?" comes here as this one.)
+            ("2026-12-31 20:10:00", "wie viele tage sind es noch bis neujahr", Some("3 hours and 50 minutes, Sir.")),
+            ("2026-12-31 18:30:00", "Wie viele Stunden sind es noch bis Silvester?", Some("That is today, Sir.")),
+            ("2026-12-31 18:30:00", "How many hours until Thursday?", Some("That is today, Sir.")),
+            // (Days ahead, they are counted as days, and an hour of the day by the clock.)
+            ("2026-12-30 15:00:00", "How long until New Year?", None),
+            ("2026-12-30 15:00:00", "How many days until New Year?", None),
+            ("2026-12-31 18:30:00", "How long until Christmas?", None),
+            ("2026-12-31 18:30:00", "How many hours until 8?", None),
+            ("2026-12-31 18:30:00", "How many hours until dinner?", None),
+            ("2026-12-31 20:10:00", "How long until New Year in Sydney?", None),
+            ("2026-12-31 20:10:00", "How many hours until New Year in New York?", None),
+            ("2026-12-30 15:00:00", "How many hours until Friday at 6 pm?", Some("51 hours, Sir.")),
+            ("2026-12-30 15:00:00", "How many minutes until Friday evening?", None),
+        ] {
+            assert_eq!(until_the_day(said, at(now)).as_deref(), told, "{now} {said}");
+        }
         let early = NaiveTime::from_hms_opt(6, 40, 20).unwrap();
         for (said, told) in [
             ("what time is it in five hours", "In 5 hours it is 11:40, Sir."),

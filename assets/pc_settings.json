@@ -1,7 +1,7 @@
 [
   {
     "id": "clock.seconds", "os": "kde",
-    "subject": "clock|uhr|task ?bar|taskleiste", "aspect": "seconds?|sekunden?",
+    "subject": "clock|uhr|task ?bar|taskleiste", "aspect": "seconds|sekunden?",
     "choices": [["off", "hide\\w*|remove\\w*|no|without|ohne|off|aus|weg|ausblend\\w*", 0], ["in its tooltip", "tool ?tip|hover\\w*", 1], ["on", "show\\w*|on|an|ein|with|mit|add|display\\w*|anzeig\\w*|einblend\\w*", 2]],
     "default": 1, "done": "The clock's seconds are {} now, Sir.",
     "say": ["show seconds on the clock", "hide the seconds on my clock", "zeig die Sekunden in der Uhr an"],
@@ -156,7 +156,7 @@
   },
   {
     "id": "clock.seconds", "os": "windows",
-    "subject": "clock|uhr|task ?bar|taskleiste", "aspect": "seconds?|sekunden?",
+    "subject": "clock|uhr|task ?bar|taskleiste", "aspect": "seconds|sekunden?",
     "choices": [["off", "hide\\w*|remove\\w*|no|without|ohne|off|aus|weg|ausblend\\w*", 0], ["on", "show\\w*|on|an|ein|with|mit|add|display\\w*|anzeig\\w*|einblend\\w*", 1]],
     "default": 0, "done": "The clock's seconds are {} now, Sir.",
     "say": ["show seconds on the clock", "hide the seconds on my clock", "zeig die Sekunden in der Uhr an"],

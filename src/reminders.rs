@@ -38,6 +38,8 @@ pub fn spoken_when(due: DateTime<Local>, now: DateTime<Local>) -> String {
     let days = (due.date_naive() - now.date_naive()).num_days();
     match days {
         0 => format!("at {time}"),
+        // (The one that comes: "tomorrow at 00:00" could be the next.)
+        1 if (due.hour(), due.minute()) == (0, 0) => "at midnight".into(),
         1 if crate::pim::is_tomorrow(due.date_naive(), now.naive_local()) => format!("tomorrow at {time}"),
         1..=6 => format!("on {} at {time}", due.format("%A")),
         _ => format!("on {} at {time}", due.format("%-d %B")),
@@ -76,6 +78,11 @@ fn a_reminder_for_rain_knows_what_it_is_about() {
     assert_eq!(if_it_rains("den Regenschirm, falls es regnet"), Some("den Regenschirm"));
     assert_eq!(if_it_rains("check if it rains in the film"), None);
     assert_eq!(if_it_rains("buy milk"), None);
+}
+
+/// What is said when a reminder falls due. ("At midnight say happy new year": just that.)
+fn told_now(what: &str) -> String {
+    crate::light_talk::said_aloud(&format!("say {what}")).filter(|line| line.ends_with(", Sir.")).unwrap_or_else(|| format!("Sir, a reminder: {what}."))
 }
 
 /// Sir's own words turned towards him: "stretch my legs" → "stretch your legs".
@@ -1993,7 +2000,7 @@ impl ReminderStore {
                         } else if missed {
                             format!("Sir, while I was offline you asked to be reminded {}: {what}.", spoken_when(r.due(), now))
                         } else {
-                            format!("Sir, a reminder: {what}.")
+                            told_now(&what)
                         };
                         info!("[REMIND] Due: #{} '{}'", r.id, r.text);
                         rang(Rang::Reminder(r.text.clone()));
@@ -2569,7 +2576,7 @@ mod tests {
             ("Remind me every hour tomorrow until six to drink", "29 09:00", "every hour until tomorrow at 18:00", "drink", false),
             ("Remind me every hour tomorrow from nine to five to drink", "29 09:00", "every hour until tomorrow at 17:00", "drink", false),
             ("Remind me tomorrow at ten every hour to drink", "29 10:00", "every hour until tomorrow at 22:00", "drink", false),
-            ("Remind me every 30 minutes this evening to drink", "28 18:00", "every 30 minutes until tomorrow at 00:00", "drink", false),
+            ("Remind me every 30 minutes this evening to drink", "28 18:00", "every 30 minutes until midnight", "drink", false),
             ("Remind me every hour on Monday to drink", "4 09:00", "every hour until 4 January at 22:00", "drink", false),
             ("Erinnere mich übermorgen jede Stunde ans Trinken", "30 09:00", "every hour until Wednesday at 22:00", "Trinken", false),
             ("Remind me hourly to drink.", "28 15:10", "every hour", "drink", false),
@@ -2878,6 +2885,9 @@ mod tests {
         assert_eq!(addressed_to_sir("stretch my legs"), "stretch your legs");
         assert_eq!(addressed_to_sir("call me, I'm late for my train."), "call you, you're late for your train.");
         assert_eq!(addressed_to_sir("den Tee"), "den Tee");
+        assert_eq!(told_now("happy new year"), "Happy new year, Sir.");
+        assert_eq!(told_now("buy bread"), "Sir, a reminder: buy bread.");
+        assert_eq!(told_now("good luck message to Max"), "Sir, a reminder: good luck message to Max.");
     }
 
     #[test]

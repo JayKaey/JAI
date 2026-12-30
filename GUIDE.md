@@ -557,7 +557,8 @@ free, so while his black is see-through and he has been quiet for two minutes hi
 the card for it (the first answer after that takes longer while they load again).
 
 "Make Discord full screen" is about Discord, "full screen" alone about the window in front, and
-neither ever about him; "move Discord to another monitor" takes it to the next one. A window he
+neither ever about him; "move Discord to another monitor" takes it to the next one. "Show the news on my second
+monitor", "count down to New Year on the other screen" and "show Discord on the left monitor" open it right there. A window he
 opens or moves goes where it covers none of the others (on a full monitor, where it covers the
 least), and a moved one slides there quickly instead of jumping.
 
@@ -1495,6 +1496,7 @@ the note" closes that too. "What's on the board?" names his board, blocks, windo
 "Count down to New Year" opens a clock with the time that is left: seconds on the outer ring, minutes
 and hours on the two inside it. The last ten seconds stand large and tick; at midnight fireworks go up
 for a minute and a half over the year's figures, with their sound, and he wishes a happy new year.
+"Wish Max a happy new year at midnight" waits until then and asks before the message goes out.
 "Show me fireworks" has them at once, "stop the fireworks" ends them. "When does the new year start in
 New York?" and "when is it midnight in Tokyo?" are answered with the time it is here then, and "where is
 it already 2027?" with the places midnight has reached and the next one. "Add learn
@@ -3480,7 +3482,7 @@ Small helpers with no model and no network, in English and German:
 | "What are the lyrics to Nightrider" | he offers to play it, with its words on |
 | "Tell me a joke", "give me a riddle", "tell me a fun fact" | one from a hand-picked list, none twice before all were told; "another one" brings the next; your guess, or "I give up", ends the riddle |
 | "What week is it", "welche Kalenderwoche haben wir" | the calendar week (ISO 8601) and its Monday and Sunday |
-| "What day of the week is Halloween", "is the 24th of December a Thursday", "how long until midnight" | a feast is its next one; hours and minutes until a time |
+| "What day of the week is Halloween", "is the 24th of December a Thursday", "how long until midnight", "how many hours until New Year" | a feast is its next one; hours and minutes until a time |
 | "Half of 250", "add 19 percent to 250", "what percentage is 30 of 120", "the average of 4, 8 and 15", "5 feet 11 in centimetres", "is 97 prime" | everyday sums, worked out exactly instead of guessed by the model |
 | "What time is it in five hours", "what is 2 hours 45 minutes before 7 am", "how long is it from 9:40 to 13:15", "a film starts at 20:15 and runs 142 minutes, when does it end", "when do I have to leave to be there at 8 if it takes 45 minutes" | times of day, added up; two times without am or pm are the nearest pair |
 | "How long does it take to drive 120 km at 80 km/h", "how fast is 90 km in 45 minutes", "how long does a 50 GB download take at 100 megabits" | a way, a speed and a time: two of them make the third |
@@ -3541,7 +3543,8 @@ take the language model a few seconds.
 
 - **Alarms.** "Wake me at 6:30 every weekday", "set an alarm for 7 on Saturday to call Max",
   "wake me tomorrow at quarter to 8 with playlist Morning", "wake me with Highway to Hell at seven", "weck mich jeden Werktag um halb sieben".
-  A time may be said in words anywhere: "half past six", "seven fifteen", "viertel vor acht".
+  A time may be said in words anywhere: "half past six", "seven fifteen", "viertel vor acht", "ten to midnight",
+  "shortly after midnight".
   So may a date, a feast or your school days: "on January 3rd at 9", "on New Year's Day at 10", "on
   school days at 6:30". "Make sure I'm up by six" and "don't let me sleep past seven" set one, "I need
   to get up at ten" is offered. "Cancel my alarm for tomorrow" and "don't wake me tomorrow" leave out

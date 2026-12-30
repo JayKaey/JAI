@@ -100,6 +100,14 @@ pub const RELEASES: &[Release] = &[
             added("Homework all done", "“I finished my homework”: he offers to tick off everything that was still open."),
             added("When was that again?", "Right after a reminder or an alarm: “when's that due?”, “not now, in two hours”."),
             better("Wake me a bit later", "“Wake me earlier tomorrow” moves your alarm instead of setting a second one."),
+            new("Straight to another monitor", "“Show the news on my second monitor”: it opens there. Discord as well.", "on_a_monitor"),
+            fixed("“Move the changes to my second monitor”", "On Linux, his window often stayed where it was, though he said it had moved."),
+            fixed("Ten to midnight", "A reminder for “ten to midnight” rang at ten. Alarms, music and quiet hours did the same."),
+            fixed("How long until New Year?", "On the last day he counts hours and minutes. “How many hours until Friday?” works as well."),
+            added("Happy New Year, Max!", "“Wish Max a happy new year at midnight” waits until then and asks before it sends."),
+            better("Your year in music", "“How many songs did I hear this year?” and “Was war mein meistgehörtes Lied?” work as well."),
+            better("Remind me in March", "“In March”, “next month” and “next year”: on the first of it, and he says which day."),
+            fixed("How do I get a nether portal?", "He made that up. The portal, the Nether, netherite, obsidian and a saddle are known now."),
             better("Loosely spoken English", "“Put me something chill on”, “who texted me last?”, “did the backup run?” and thirty more."),
             fixed("Names he made up", "“Not now, in two hours” set a play limit for Fortnite. He only uses names you said."),
             fixed("Who won the last World Cup?", "He named the wrong country. Now he reads the winner in the article on that very year."),
@@ -2193,6 +2201,13 @@ pub const RELEASES: &[Release] = &[
 
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
+    Explanation {
+        id: "on_a_monitor",
+        title: "Straight to another monitor",
+        what: "Whatever he shows can be sent to a monitor in the same breath: the news, the weather, a picture, a map, your clips, the countdown to the new year. It opens there and not in the middle of your main monitor. A program is opened or brought there, and what stands somewhere already is moved.",
+        say: &["Jay, show the news on my second monitor.", "Jay, count down to New Year on the other screen.", "Jay, show Discord on the left monitor.", "Jay, zeig die Nachrichten auf dem zweiten Monitor."],
+        know: "The second, the other, the left, the right or \"monitor 2\". With one monitor only, it opens there.",
+    },
     Explanation {
         id: "school_alarm",
         title: "Up in time for school",

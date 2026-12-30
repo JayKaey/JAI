@@ -1178,6 +1178,17 @@ impl Brain {
             Some(Err(line)) => (text, Some(Intent::Answer(line))),
             None => (text, at_hand),
         };
+        // "Show the news on my second monitor": the order is "show the news", and what opens for it stands there.
+        let (text, there) = match if picks && at_hand.is_none() { on_a_monitor(&text) } else { None } {
+            Some((order, monitor)) => {
+                info!("[NLU] '{text}': '{order}'{}", if monitor.is_some() { ", on that monitor" } else { "" });
+                (order, monitor)
+            }
+            None => (text, None),
+        };
+        if his_turn {
+            crate::wallpaper::open_on(there);
+        }
         // "Did you mean: create a protocol called 'no think', Sir?" (`ask_first`): yes carries
         // the call out, no drops it. Anything else dropped it just now, and is this turn's
         // order as it stands.
@@ -4694,6 +4705,67 @@ pub(crate) fn fast_as_said(text: &str) -> Option<Fast> {
     fast_before_the_parser(text).or_else(|| intents::parse_as_said(text).map(Fast::Intent))
 }
 
+/// "Show the news on my second monitor", "count down to New Year on the other screen": the order without its place, and
+/// the monitor what opens for it is to stand on (`wallpaper::open_on`). No monitor: a program is opened there, and what
+/// stands somewhere already is moved, by the rules that know those orders. (He described the screen, 2026-12-30.)
+pub(crate) fn on_a_monitor(text: &str) -> Option<(String, Option<Value>)> {
+    static SHOWN: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::pattern::re(concat!(
+            r"(?i)^(?:(?:please|can you|could you|bitte|kannst du) )*(?P<verb>show|display|open|(?:bring|pull|put)(?: up)?|start|count ?down|zeige?|öffne|starte?|zähle?)(?: (?:me|us|mir|uns|mal))* (?P<what>.+?)",
+            r" (?:on|onto|auf) (?P<screen>(?:(?:the|my|den|dem|meinen|meinem) )?(?:[\p{L}\d]+ ?(?:monitor|screen|display|bildschirm)|(?:monitor|screen|display|bildschirm) \w+))(?: (?:please|bitte|an))?(?P<more>,? (?:and|then|und|dann) .+?)?[.!?]*$"
+        ))
+    });
+    let c = SHOWN.captures(text)?;
+    let screen = c["screen"].to_lowercase();
+    let monitor = intents::monitor_value(&screen)?;
+    // ("Show the news on my second monitor and play some music"; not "… and the weather on my first".)
+    let more = c.name("more").map_or("", |more| more.as_str());
+    if ["monitor", "screen", "display", "bildschirm"].iter().any(|word| more.to_lowercase().contains(word)) {
+        return None;
+    }
+    let what = c["what"].to_lowercase();
+    let what = ["the ", "my ", "your ", "den ", "die ", "das ", "meinen ", "meine ", "mein "].iter().find_map(|the| what.strip_prefix(the)).unwrap_or(&what).to_string();
+    // ("Bring Discord up on my second monitor"; without its "up" it is moved there: `intents::monitor_command`.)
+    let verb = c["verb"].to_lowercase();
+    let apart = ["bring", "pull", "put"].contains(&verb.as_str());
+    let lifts = apart || verb.ends_with(" up");
+    let what = if apart { what.strip_suffix(" up")?.to_string() } else { what };
+    if crate::focus::is_pronoun(&what) || matches!(what.as_str(), "this window" | "that window" | "dieses fenster" | "yourself" | "dich") {
+        return Some((format!("move {what} to {screen}{more}"), None));
+    }
+    // ("What's on my second monitor", and what each monitor has of its own.)
+    if ["what", "was ", "desktop", "schreibtisch", "wallpaper", "hintergrund", "background", "taskbar", "taskleiste", "panel", "window", "fenster"].iter().any(|word| what.starts_with(word)) {
+        return None;
+    }
+    let tool = |said: &str| match fast_as_said(said).or_else(|| another_way(said).map(|(_, found)| found)) {
+        Some(Fast::Intent(Intent::Tool { name, args })) => Some((name, args)),
+        // (The weather is a read, no order of the parser's.)
+        Some(Fast::Route(route)) => Some((route.tool, route.args)),
+        _ => None,
+    };
+    let as_said = text[..c.name("what")?.end()].to_string();
+    let a_window = |found: Option<(&str, Value)>| matches!(found, None | Some(("window_management" | "place_application_window" | "move_window_to_monitor", _)));
+    let order = if apart || lifts && a_window(tool(&as_said)) { format!("show {what}") } else { as_said };
+    let starts = matches!(verb.as_str(), "open" | "start" | "starte" | "öffne");
+    let read = tool(&order);
+    match read.as_ref().map(|(name, _)| *name) {
+        Some("open_application" | "open_website") => (!starts).then(|| (format!("open {what} on {screen}{more}"), None)),
+        None | Some("window_management" | "place_application_window") if crate::apps::is_program(&what) => (!starts).then(|| (format!("open {what} on {screen}{more}"), None)),
+        // ("Bring the game up on my second monitor": a window, nothing he shows.)
+        None | Some("window_management" | "place_application_window") if lifts => Some((format!("move {what} to {screen}{more}"), None)),
+        Some("window_management" | "place_application_window") => None,
+        // (A game he starts: its window is put there by the rule for programs.)
+        _ if starts && tool(text).is_some_and(|(name, _)| name == "place_application_window") && !read.as_ref().is_some_and(|(name, args)| crate::tools::stays_inside(name, args)) => None,
+        // (Its tool takes the monitor itself; or it stands there already.)
+        _ if tool(text).is_some_and(|(name, args)| {
+            !matches!(name, "place_application_window" | "inspect_screen_or_selection") && !(lifts && name == "move_window_to_monitor") && !(args["monitor"].is_null() && args["target_monitor"].is_null())
+        }) => None,
+
+        _ if crate::own_windows::open(&what) => Some((format!("move {what} to {screen}{more}"), None)),
+        _ => Some((order + more, Some(monitor))),
+    }
+}
+
 /// Whether `order` is one he carries out at once and in which nothing has to be spelled: no
 /// name, no title, no text of Sir's, only words the tool's own definition holds, and figures
 /// that sound like no other ("what time is it?", "volume 20", "cancel the timer"; not "fifteen",
@@ -6350,6 +6422,42 @@ mod tests {
 
     /// What the router is sent for a sentence stays a few hundred tokens (its instructions are
     /// the same every time, so the processor reads only the brief anew), on its own slot.
+    #[test]
+    fn what_he_shows_stands_on_the_monitor_sir_names() {
+        for (said, order, monitor) in [
+            ("Show the news on my second monitor", "Show the news", json!(2)),
+            ("Count down to New Year on my second monitor", "Count down to New Year", json!(2)),
+            ("Show fireworks on the other screen", "Show fireworks", json!("other")),
+            ("Can you show me my screen time on the left monitor?", "Can you show me my screen time", json!("left")),
+            ("Show me a picture of a dragon on monitor 2", "Show me a picture of a dragon", json!(2)),
+            ("Show the clock on my second monitor", "Show the clock", json!(2)),
+            ("Show the news on the 2nd screen and play some music", "Show the news and play some music", json!(2)),
+            ("Open the settings on my second monitor", "Open the settings", json!(2)),
+            ("Zeig die Nachrichten auf dem zweiten Monitor", "Zeig die Nachrichten", json!(2)),
+            ("Bring up the news on my second monitor", "Bring up the news", json!(2)),
+            ("Pull up the weather on my second monitor", "show weather", json!(2)),
+        ] {
+            assert_eq!(on_a_monitor(said), Some((order.to_string(), Some(monitor))), "{said}");
+        }
+        for (said, order) in [
+            ("Show Discord on my second monitor", "open discord on my second monitor"),
+            ("Bring up Discord on the left screen", "open discord on the left screen"),
+            ("Bring Discord up on my second monitor", "open discord on my second monitor"),
+            ("Bring the game up on my second monitor", "move game to my second monitor"),
+            ("Bring up the game on my second monitor", "move game to my second monitor"),
+            ("Show it on my second monitor", "move it to my second monitor"),
+            ("Show this window on my second monitor", "move this window to my second monitor"),
+        ] {
+            assert_eq!(on_a_monitor(said), Some((order.to_string(), None)), "{said}");
+        }
+        for as_said in [
+            "Show me what's on my second monitor", "What's on my second monitor?", "Open Discord on my second monitor", "Show my desktop on my second monitor", "Show my PC stats on my second monitor",
+            "Open the calendar on my second monitor", "Show the news on my second monitor and the weather on my first monitor", "Show the news", "Show the news on my screen", "Move Discord to my second monitor", "Make the text bigger on my second monitor",
+        ] {
+            assert_eq!(on_a_monitor(as_said), None, "{as_said}");
+        }
+    }
+
     #[test]
     fn the_routers_request_is_a_few_hundred_tokens() {
         let defs = crate::tools::definitions_with(Vec::new());

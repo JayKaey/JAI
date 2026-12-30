@@ -7577,16 +7577,22 @@ fn arrange_window(ctx: &egui::Context, id: &str, other: Option<&str>, a: &crate:
                 send(ViewportCommand::Fullscreen(false));
                 wc::note_window_fullscreen(id, false);
             }
+            // (X11 tells egui no titles: there it is the window that stands where this view's does. With the empty
+            // title he moved whichever of his was in front, or none, 2026-12-30.)
+            let title = info.title.clone().filter(|title| !title.is_empty()).or_else(|| {
+                let at = [inner.min.x, inner.min.y, inner.max.x, inner.max.y].map(|p| (p * ppp).round() as i32);
+                Some(crate::own_windows::nearest(&crate::own_windows::list(), at)?.title.clone())
+            });
             match a.action {
                 // By its title, in pixels: it glides there, onto another monitor too, and off
                 // his other windows (`own_windows`). (Sent there in one step until 2026-11-21;
                 // Sir: "they shouldnt teleport but instead they should slide".)
                 Action::Move | Action::Resize => {
                     let position = a.position.or((a.action == Action::Move && a.size.is_none()).then_some(wc::Position::Centre));
-                    crate::own_windows::arrange(info.title.as_deref()?, position, a.size)?;
+                    crate::own_windows::arrange(&title?, position, a.size)?;
                 }
                 Action::ToMonitor => {
-                    crate::own_windows::to_monitor(info.title.as_deref()?, a.monitor.as_ref()?)?.ok()?;
+                    crate::own_windows::to_monitor(&title?, a.monitor.as_ref()?)?.ok()?;
                 }
                 _ => {
                     let other = other.filter(|o| *o != id)?;

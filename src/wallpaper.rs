@@ -1276,12 +1276,24 @@ static CLICKED: Mutex<Option<(Instant, (i32, i32))>> = Mutex::new(None);
 /// How long after such a press a window that opens counts as opened by it.
 const CLICK_COUNTS: Duration = Duration::from_secs(3);
 
+/// The monitor Sir named in the order going on ("show the news on my second monitor"), and since when.
+static NAMED: Mutex<Option<(Instant, serde_json::Value)>> = Mutex::new(None);
+/// How long after such an order (a search, pictures to be fetched) a window that opens counts as opened by it.
+const ORDER_COUNTS: Duration = Duration::from_secs(30);
+
+/// What opens from now on stands on this monitor (None: where it always does).
+pub fn open_on(monitor: Option<serde_json::Value>) {
+    *lock(&NAMED) = monitor.map(|monitor| (Instant::now(), monitor));
+}
+
 /// Notes a press in a window of his (every window's first pass looks: `gui::pace_by_the_screen`).
 pub fn note_click() {
     #[cfg(windows)]
     let at = crate::win32_desktop::cursor();
     #[cfg(not(windows))]
     let at = crate::x11::pointer().map(|(x, y, _)| (x, y));
+    // (What he clicks open is no part of the order before it.)
+    open_on(None);
     if let Some(at) = at {
         *lock(&CLICKED) = Some((Instant::now(), at));
     }
@@ -1294,6 +1306,10 @@ pub fn note_click() {
 pub fn monitor_for_windows(monitors: &[crate::monitors::Monitor]) -> Option<crate::monitors::Monitor> {
     if let Some(own) = crate::gui::test_session_monitor() {
         return monitors.iter().find(|m| m.index == own).cloned();
+    }
+    let named = lock(&NAMED).as_ref().filter(|(when, _)| when.elapsed() < ORDER_COUNTS).map(|(_, monitor)| monitor.clone());
+    if let Some(on) = named.and_then(|named| crate::monitors::resolve(&named, crate::monitors::primary(monitors).map(|m| m.index), monitors)) {
+        return monitors.iter().find(|m| m.index == on).cloned();
     }
     let clicked = (*lock(&CLICKED)).filter(|(when, _)| when.elapsed() < CLICK_COUNTS).map(|(_, at)| at);
     let game = crate::hud_feel::game_in_front().then(|| in_front(monitors)).flatten();

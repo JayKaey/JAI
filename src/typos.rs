@@ -451,6 +451,10 @@ pub fn normalize_user_input_typos(text: &str) -> String {
     if let Some(order) = asked_politely(text) {
         return order;
     }
+    // ("Ten to midnight" is 23:50.)
+    if let Some(timed) = crate::plain_english::round_twelve(text) {
+        return normalize_user_input_typos(&timed);
+    }
     // ("At five p. m." is one word; a feast is the date it falls on.)
     static HALF: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)\b(\d{1,2}(?::\d\d)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|thirty|forty[ -]five|o['’]?clock)\s*\b([ap])(?:\.\s?|\s+)m\b\.?"));
     if HALF.is_match(text) {

@@ -2253,6 +2253,7 @@ fn span_words(secs: i64) -> String {
 pub(crate) fn clock(due: DateTime<Local>, now: DateTime<Local>) -> String {
     match (due.date_naive() - now.date_naive()).num_days() {
         0 => due.format("%H:%M").to_string(),
+        1 if due.time() == NaiveTime::MIN => "midnight".into(),
         1 if crate::pim::is_tomorrow(due.date_naive(), now.naive_local()) => format!("{} tomorrow", due.format("%H:%M")),
         1..=6 => format!("{} on {}", due.format("%H:%M"), due.format("%A")),
         _ => format!("{} on {}", due.format("%H:%M"), crate::calc::spoken_date(due.date_naive(), now.date_naive())),

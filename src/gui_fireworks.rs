@@ -215,7 +215,7 @@ fn body(ui: &mut Ui) {
 }
 
 pub(super) fn show(ctx: &egui::Context) {
-    let title = if fireworks::now().is_some_and(|(_, year)| year.is_some()) { "New Year" } else { "Fireworks" }.to_string();
+    let title = if fireworks::now().is_some_and(|(_, year)| year.is_some()) { "New Year countdown" } else { "Fireworks" }.to_string();
     super::OwnView { id: ID, title, size: [1180.0, 740.0], least: [420.0, 320.0], block: [900.0, 560.0], open: fireworks::is_open, close: fireworks::close, body }.show(ctx);
 }
 

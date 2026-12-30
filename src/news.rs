@@ -139,11 +139,11 @@ fn home(dial: &str) -> &'static Country {
 }
 
 static ASKED: LazyLock<Regex> = LazyLock::new(|| {
-    let ask = r"(?:(?:can|could|would|will) you (?:please )?|please |(?:kannst|könntest|koenntest) du (?:mir )?(?:bitte )?|bitte )?(?:give me|get me|tell me|read me|read|show me|bring me|brief me on|catch me up on|update me on|check|what are|what(?:'s| s|s| is)|any|gib mir|zeig mir|lies mir|lies|sag mir|erzähl mir|erzähle mir|was sind|was gibt(?: es|s| s) für|wie lauten|ich (?:will|möchte|moechte|hätte gerne?))?";
+    let ask = r"(?:(?:can|could|would|will) you (?:please )?|please |(?:kannst|könntest|koenntest) du (?:mir )?(?:bitte )?|bitte )?(?:give me|get me|tell me|read me|read|show(?: me)?|open(?: up)?|pull up|bring up|put on|bring me|brief me on|catch me up on|update me on|check|what are|what(?:'s| s|s| is)|any|gib mir|zeige?(?: mir)?|öffne|lies mir|lies|sag mir|erzähl mir|erzähle mir|was sind|was gibt(?: es|s| s) für|wie lauten|ich (?:will|möchte|moechte|hätte gerne?))?";
     let article = r"(?:(?:a|an|the|einen|eine|nen|den|die|das) )?";
     let overview = r"(?:(?:quick|short|brief|little|kurzen|kurze|kleinen|kleine|schnellen) )?(?:(?:overview|summary|rundown|round ?up|update|digest|überblick|ueberblick|zusammenfassung|übersicht|uebersicht) (?:of|on|about|über|ueber|zu|von|der|den) )?";
     let qualifier = r"(?:(?:most important|important|main|top|latest|biggest|big|current|today(?:'s| s|s)|wichtigsten|wichtigen|aktuellen|neuesten|heutigen|größten|groessten) )*";
-    let news = r"(?:news headlines|news|headlines|top stories|nachrichtenüberblick|nachrichten|schlagzeilen|meldungen)";
+    let news = r"(?:news headlines|news|headlines|top stories|nachrichtenüberblick|nachrichten|schlagzeilen|meldungen)(?: window)?";
     let when = r"(?: (?:today|right now|of the day|please|heute|von heute|des tages|bitte|gerade|jetzt|vor))*";
     let place = r"(?: (?:from|in|for|of|about|out of|on|aus|von|für|fuer|über|ueber) (?P<place>.+?))?";
     let elsewhere = r"what(?:'s| s|s| is) (?:happening|going on|new) in (?P<there>.+?)|was (?:ist|passiert|geht) (?:gerade |heute |so )*in (?P<dort>.+?) (?:los|vor)|was gibt(?: es|s| s) (?:neues|neuigkeiten) (?:aus|in) (?P<drueben>.+?)";
@@ -172,7 +172,7 @@ pub fn command(s: &str) -> Option<Value> {
 pub fn topic(s: &str, original: &str) -> Option<Value> {
     static ABOUT: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
-            r"^(?:(?:give me|get me|tell me|read me|read|show me|find|find me|any|is there any|are there any|what(?:'s| s|s| is|re| are)|gib mir|zeig mir|lies mir|gibt es|was sind) )?(?:the |some |die )?(?:latest |newest |new |recent |neuesten |aktuellen )?(?:news|headlines|nachrichten|neuigkeiten|schlagzeilen) (?:about|on|regarding|über|zum|zur|zu) (?P<a>.+?)",
+            r"^(?:(?:give me|get me|tell me|read me|read|show(?: me)?|open|find|find me|any|is there any|are there any|what(?:'s| s|s| is|re| are)|gib mir|zeig mir|lies mir|gibt es|was sind) )?(?:the |some |die )?(?:latest |newest |new |recent |neuesten |aktuellen )?(?:news|headlines|nachrichten|neuigkeiten|schlagzeilen) (?:about|on|regarding|über|zum|zur|zu) (?P<a>.+?)",
             r"$|^what(?:'s| s|s| is) (?:the latest|new) (?:on|about|with) (?P<b>.+?)$|^was gibt(?: es|'s|s| s) neues (?:über|zum|zur|zu|von der|vom|von) (?P<c>.+?)$",
         ))
         .expect("topic pattern")
@@ -181,7 +181,7 @@ pub fn topic(s: &str, original: &str) -> Option<Value> {
     let trimmed = [" right now", " today", " at the moment", " please", " gerade", " heute", " bitte"].iter().fold(s.as_str(), |s, tail| s.strip_suffix(tail).unwrap_or(s));
     // "News from Berlin", "Nachrichten aus Musterstadt", "what's in the news about Tesla?"
     static FROM: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?:(?:give me|get me|tell me|read me|read|show me|find me|what(?:'s| s|s| is| are)|gib mir|zeig mir|lies mir|was sind) )?(?:the |die )?(?:latest |newest |recent |neuesten |aktuellen )?(?:news|headlines|nachrichten|schlagzeilen) (?:from|out of|aus) (?P<d>.+?)$|^what(?:'s| s|s| is) in the (?:news|papers|headlines) (?:about|on) (?P<e>.+?)$").expect("from pattern")
+        Regex::new(r"^(?:(?:give me|get me|tell me|read me|read|show(?: me)?|open|find me|what(?:'s| s|s| is| are)|gib mir|zeig mir|lies mir|was sind) )?(?:the |die )?(?:latest |newest |recent |neuesten |aktuellen )?(?:news|headlines|nachrichten|schlagzeilen) (?:from|out of|aus) (?P<d>.+?)$|^what(?:'s| s|s| is) in the (?:news|papers|headlines) (?:about|on) (?P<e>.+?)$").expect("from pattern")
     });
     let from = FROM.captures(trimmed);
     let (found, place) = match ABOUT.captures(trimmed) {
@@ -466,6 +466,10 @@ mod tests {
     fn news_is_asked_for_in_his_words() {
         let country = |s: &str| command(s).map(|a| (a["country"].as_str().unwrap_or("home").to_string(), a["language"].as_str().unwrap_or("").to_string()));
         for (said, place, language) in [
+            ("show the news", "home", "en"),
+            ("open the news window", "home", "en"),
+            ("put on the news", "home", "en"),
+            ("zeig die nachrichten", "home", "de"),
             ("give me an overview of the most important news from germany", "Germany", "en"),
             ("Give me an overview of the most important news from Germany.", "Germany", "en"),
             ("what are the most important news in germany right now?", "Germany", "en"),

@@ -593,7 +593,10 @@ pub fn command(s: &str) -> Option<Value> {
         if let Some(c) = COUNT.captures(s) {
             let what = c.name("en").or_else(|| c.name("de"))?.as_str();
             static THAT: LazyLock<Regex> = LazyLock::new(|| re(&format!("^{THIS}$")));
-            let what = if THAT.is_match(what) { Some(json!({})) } else { whom(what) };
+            // ("How often did I hear …": what follows is music. What he "played" may be a game, and "from Max" is none.)
+            let heard = if c.name("de").is_some() { s.contains("gehört") } else { !s.contains(" play") };
+            let music = heard && !["from ", "about ", "of ", "that ", "von ", "davon"].iter().any(|word| what.starts_with(word)) && !matches!(what, "you" | "me" | "him" | "her" | "them" | "us" | "it" | "that" | "dich" | "mich" | "ihn" | "sie");
+            let what = if THAT.is_match(what) { Some(json!({})) } else { whom(what).or_else(|| music.then(|| json!({ "song": what }))) };
             if let Some(what) = what {
                 return Some(at(with(args("count"), what), None));
             }
@@ -642,6 +645,15 @@ pub fn definition() -> Value {
 
 const TOO_LITTLE: &str = "I have not heard enough of your music for that yet, Sir.";
 
+/// Whether `who` (`music::compact`) is one of these artists: "Queen" is not "Queens of the Stone Age".
+fn sings(artists: &str, who: &str) -> bool {
+    let own = |name: &str| {
+        let name = crate::music::compact(name);
+        name == who || name.strip_prefix("the") == Some(who) || who.strip_prefix("the") == Some(name.as_str())
+    };
+    own(artists) || artists.split([',', ';', '&', '/']).chain(artists.split(" feat")).chain(artists.split(" and ")).any(own)
+}
+
 /// The song in the player now, as he remembers it, else as the player tells.
 async fn current() -> Option<Heard> {
     if let Some(song) = with(|s| s.on.as_ref().map(|on| on.song.clone())) {
@@ -685,7 +697,8 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
             let (what, found): (String, Vec<Heard>) = match (&song, &artist) {
                 (None, Some(artist)) => {
                     let who = crate::music::compact(artist);
-                    (artist.clone(), rows.into_iter().filter(|row| crate::music::compact(&row.artist).contains(&who)).collect())
+                    let (whole, part): (Vec<Heard>, Vec<Heard>) = rows.into_iter().filter(|row| crate::music::compact(&row.artist).contains(&who)).partition(|row| sings(&row.artist, &who));
+                    (artist.clone(), if whole.is_empty() { part } else { whole })
                 }
                 _ => {
                     let this = match &song {
@@ -694,8 +707,14 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
                     };
                     let (title, one) = (key(&this.title, ""), key(&this.title, &this.artist));
                     let same = |row: &Heard| if this.artist.is_empty() { key(&row.title, "") == title } else { key(&row.title, &row.artist) == one };
-                    let found: Vec<Heard> = rows.into_iter().filter(same).collect();
-                    (found.first().map_or(this.title.clone(), |row| crate::music_lyrics::clean_title(&row.title)), found)
+                    // (Somebody he heard who is not in Sir's library.)
+                    let who = crate::music::compact(&this.title);
+                    let by = |row: &Heard| song.is_some() && this.artist.is_empty() && !who.is_empty() && sings(&row.artist, &who);
+                    let (titled, sung): (Vec<Heard>, Vec<Heard>) = rows.into_iter().filter(|row| same(row) || by(row)).partition(same);
+                    match (titled.first(), sung.first()) {
+                        (None, Some(row)) => (row.artist.clone(), sung),
+                        (first, _) => (first.map_or(this.title.clone(), |row| crate::music_lyrics::clean_title(&row.title)), titled),
+                    }
                 }
             };
             if args["action"] != "count" {
@@ -740,11 +759,13 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
             Ok(say(format!("{songs} {told}{by}."), format!("{songs} {told}, Sir{by}.")))
         }
         "time" => {
-            let secs: i64 = rows().iter().map(|row| row.secs).sum();
+            let rows = rows();
+            let secs: i64 = rows.iter().map(|row| row.secs).sum();
             if secs < 60 {
                 return Err(nothing());
             }
-            let line = format!("{} of music {told}", crate::reminders::spoken_duration(secs));
+            let songs = if rows.len() == 1 { "One song".to_string() } else { format!("{} songs", rows.len()) };
+            let line = format!("{songs}, {} of music {told}", crate::reminders::spoken_duration(secs));
             Ok(say(format!("{}.", crate::pim::capitalise(&line)), format!("{}, Sir.", crate::pim::capitalise(&line))))
         }
         "play" => {
@@ -926,6 +947,11 @@ mod tests {
 
     #[test]
     fn what_he_asks_about_his_music_is_understood() {
+        // (Water is drunk, not heard, and "from Max" is nobody's music.)
+        for said in ["wie oft habe ich heute wasser getrunken", "wie oft habe ich max angerufen", "how often did i hear from max", "how often did i listen to you"] {
+            assert_eq!(command(said), None, "{said}");
+        }
+        assert!(sings("Queen, David Bowie", "queen") && sings("The Beatles", "beatles") && !sings("Queens of the Stone Age", "queen"));
         let asks = |said: &str| command(&crate::intents::normalize_phrase(said));
         for (said, args) in [
             ("What was the last song?", json!({"action": "last"})),

@@ -64,6 +64,7 @@ pub fn step() -> bool {
     glides.retain(|(hwnd, from, to, since)| {
         // (With the interface's animations off it is simply there.)
         let t = if crate::gui::motion_enabled() { since.elapsed().as_secs_f32() / GLIDE.as_secs_f32() } else { 1.0 };
+
         desk::place(*hwnd, between(*from, *to, t));
         t < 1.0
     });
@@ -162,6 +163,11 @@ pub fn find(name: &str) -> Option<OwnWindow> {
     }
     // (Its whole name before a part of it: "console" among "Text Console" and "Console log".)
     own.iter().find(|w| words_of(&w.title) == words_of(name)).or_else(|| own.iter().find(|w| names(&w.title, name))).cloned()
+}
+
+/// The one of `windows` that stands at `rect` (left, top, right, bottom), or nearest to it: it may just be gliding.
+pub fn nearest(windows: &[OwnWindow], rect: [i32; 4]) -> Option<&OwnWindow> {
+    windows.iter().min_by_key(|w| w.rect.iter().zip(rect).map(|(a, b)| (a - b).abs()).sum::<i32>())
 }
 
 #[cfg(test)]
@@ -547,6 +553,16 @@ mod tests {
         for (title, name) in [("Text Console \u{2014} J.A.I.", "discord"), ("Changes \u{2014} J.A.I.", "exchange"), ("Changes \u{2014} J.A.I.", ""), ("History \u{2014} J.A.I.", "the window"), ("Text Console \u{2014} J.A.I.", "console text"), ("Text Console \u{2014} J.A.I.", "the text"), ("Discord Audio \u{2014} J.A.I.", "discord"), ("News \u{2014} J.A.I.", "the new window")] {
             assert!(!names(title, name), "{name:?} is not {title:?}");
         }
+    }
+
+    #[test]
+    fn a_window_without_a_title_is_known_by_where_it_stands() {
+        let window = |hwnd, title: &str, rect| OwnWindow { hwnd, title: title.into(), rect };
+        let his = [window(1, "NEWS", [670, 320, 1250, 759]), window(2, "Changes", [610, 220, 1310, 860]), window(3, "Settings", [2570, 200, 3190, 880])];
+        for (at, title) in [([610, 220, 1310, 860], "Changes"), ([640, 224, 1340, 864], "Changes"), ([2570, 200, 3190, 880], "Settings"), ([671, 320, 1251, 759], "NEWS")] {
+            assert_eq!(nearest(&his, at).map(|w| w.title.as_str()), Some(title), "{at:?}");
+        }
+        assert!(nearest(&[], [0, 0, 1, 1]).is_none());
     }
 
     #[test]

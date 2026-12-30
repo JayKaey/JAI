@@ -269,6 +269,8 @@ pub(crate) fn route(text: &str) -> Option<(String, Value)> {
     };
     let alone = crate::reasons::order_alone(text);
     let text = alone.as_deref().unwrap_or(text);
+    let there = crate::brain::on_a_monitor(text);
+    let text = there.as_ref().map_or(text, |(order, _)| order.as_str());
     // (A question only reads, whatever took it for an order: `beyond_the_question`.)
     let asked = |(tool, args): (String, Value)| (tool.starts_with('(') || !crate::intents::beyond_the_question(text, &tool, &args)).then_some((tool, args));
     let instead = || crate::intents::parse(text).and_then(|intent| asked(of(&intent)));

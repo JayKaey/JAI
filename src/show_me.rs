@@ -135,13 +135,17 @@ pub fn pick(text: &str) -> Option<Intent> {
             subject = rest.trim().to_string();
         }
     }
-    let mut moving = false;
+    let (mut moving, mut asked) = (false, false);
     if let Some(how) = HOW_IT_GOES.captures(&subject) {
-        moving = how.name("moves").is_some();
+        (moving, asked) = (how.name("moves").is_some(), true);
         subject = how["s"].to_string();
     }
     let words: Vec<&str> = subject.split_whitespace().collect();
     let bare = strip_article(&subject);
+    // ("Show me Discord": in front, or started.)
+    if !draw && !asked && !subject.starts_with("a ") && !subject.starts_with("an ") && crate::apps::is_program(&bare) {
+        return Some(Intent::Tool { name: "open_application", args: json!({ "app_name": bare }) });
+    }
     if bare.is_empty()
         || ARTICLES.contains(&bare.as_str())
         || words.len() > 5
@@ -285,6 +289,10 @@ mod tests {
 
     #[test]
     fn what_is_his_sirs_or_nothing_at_all_is_left_alone() {
+        for said in ["show me how a computer works", "show me a computer", "show me a garbage can", "show me how paint works"] {
+            assert!(!matches!(pick(said), Some(Intent::Tool { name: "open_application", .. })), "{said}");
+        }
+        assert!(matches!(pick("Show me Discord"), Some(Intent::Tool { name: "open_application", .. })));
         for said in [
             "show me my calendar", "show me the weather", "show me how to tie a tie", "show me what you can do", "show me that",
             "show me something cool", "show me the files in my downloads", "zeig mir deine Einstellungen", "show me the way",

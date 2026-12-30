@@ -908,7 +908,7 @@ pub fn try_answer(text: &str) -> Option<String> {
     let plain = plain_question(text);
     let text = plain.as_str();
     let today = chrono::Local::now().date_naive();
-    if let Some(line) = answer_dates(text, today).or_else(|| crate::sums::answer(text, today)).or_else(|| crate::countries::answer(text)) {
+    if let Some(line) = crate::sums::until_the_day(text, chrono::Local::now().naive_local()).or_else(|| answer_dates(text, today)).or_else(|| crate::sums::answer(text, today)).or_else(|| crate::countries::answer(text)) {
         return Some(line);
     }
     if let Some(line) = answer_motion(text).or_else(|| answer_conversion(text)) {

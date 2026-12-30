@@ -370,6 +370,12 @@ pub fn normalize(name: &str) -> String {
     words.join(" ").trim_end_matches(".exe").trim_matches('.').to_string()
 }
 
+/// Whether `name` is a program by its own name, not by a word that sounds like it.
+pub fn is_program(name: &str) -> bool {
+    let q = normalize(name);
+    APPS.iter().any(|s| s.processes != ["systemsettings"] && (s.id == q || s.aliases.contains(&q.as_str())))
+}
+
 pub fn find_spec(name: &str) -> Option<&'static AppSpec> {
     let q = normalize(name);
     if q.is_empty() {

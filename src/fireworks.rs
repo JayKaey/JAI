@@ -191,13 +191,15 @@ pub fn mix(out: &mut [f32], rate: u32, clear: bool) -> bool {
 
 /// "Count down to New Year", "New Year's countdown", "show me fireworks", "stop the fireworks".
 pub fn command(s: &str) -> Option<Value> {
-    const LEAD: &str = r"^(?:(?:please|bitte) )?(?:(?:start|begin|show(?: me| us)?|open|give me|do|make|launch|light|let off|set off|i want(?: to see)?|starte?|zeige?(?: mir| uns)?|mache?|öffne) )?(?:(?:the|a|an|some|your|my|den|das|ein|einen|etwas) )?";
+    const LEAD: &str = r"^(?:(?:please|bitte) )?(?:(?:start|begin|show(?: me| us)?|open|give me|do|make|launch|light|let off|set off|put on|(?:let'?s )?(?:have|see)|i want(?: to see)?|starte?|zeige?(?: mir| uns)?|mache?|öffne) )?(?:(?:the|a|an|some|your|my|den|das|ein|einen|etwas) )?";
     const YEAR: &str = r"(?:(?:the |das |zum |zu |ins )?(?:new year'?s?(?: day)?|neujahr|neuen? jahr|jahreswechsel|turn of the year)|(?:the year )?(?P<year>20\d\d))";
     static COUNT: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"{LEAD}(?:count ?down (?:to|until|till|for|bis|zu|zum) {YEAR}|(?:new year'?s?|neujahrs?|silvester)[ -]?count ?down)$|^zähle? (?:die (?:zeit|stunden|sekunden) )?bis (?:neujahr|zum neuen jahr)(?: (?:runter|herunter))?$")));
     static FIRE: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"{LEAD}(?:fireworks?(?: show| display)?|feuerwerk)$")));
     static END: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:stop|end|close|cancel|turn off|beende|stoppe?|schließe?|mach) (?:the |my |das |den )?(?:fireworks?(?: show)?|feuerwerk|(?:new year'?s?|neujahrs?|silvester)[ -]?count ?down)(?: aus| zu)?$"));
     let s = s.trim().trim_end_matches(['?', '.', '!']).trim();
-    if END.is_match(s) {
+    // (While it stands there "the countdown" is this one.)
+    static THIS_ONE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:stop|close|end|cancel|hide|beende|stoppe?|schließe?) (?:the |den )?count ?down$"));
+    if END.is_match(s) || is_open() && THIS_ONE.is_match(s) {
         return Some(json!({"action": "end_show"}));
     }
     if FIRE.is_match(s) {
@@ -253,6 +255,9 @@ mod tests {
             assert_eq!(command(said), Some(json!({"action": "fireworks"})), "{said}");
         }
         assert_eq!(command("stop the fireworks"), Some(json!({"action": "end_show"})));
+        for said in ["put on some fireworks", "lets have some fireworks", "start the fireworks"] {
+            assert_eq!(command(said), Some(json!({"action": "fireworks"})), "{said}");
+        }
         for said in ["count down to new years eve", "count down to 2099", "play fireworks by katy perry", "when is new year", "buy fireworks", "count down from ten", "show me the new year photos"] {
             assert_eq!(command(said), None, "{said}");
         }

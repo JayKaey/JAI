@@ -70,11 +70,17 @@ const KNOW: &[(&str, &[&str], &[&str], &str)] = &[
     ("find", &["heart of the sea", "herz des meeres"], &[], "In buried treasure, Sir. The maps to it lie in shipwrecks and ocean ruins."),
     ("find", &["totem of undying", "totem der unsterblichkeit"], &["totem"], "From evokers, Sir, in woodland mansions and in raids."),
     ("find", &["netherite upgrade", "netherite template", "netherite upgrade template"], &["smithing template"], "In bastions, Sir, surely in the treasure room. Seven diamonds and a block of netherrack make a second one of it."),
-    ("find", &[], &["slime", "slimes", "slimeballs", "slimeball", "schleim"], "In swamps at night, Sir, most of all at full moon, and in some chunks below Y 40."),
+    ("find", &[], &["slime", "slimes", "slime balls", "slime ball", "slimeballs", "slimeball", "schleim"], "In swamps at night, Sir, most of all at full moon, and in some chunks below Y 40."),
     ("find", &[], &["trident", "dreizack"], "From drowned who carry one, Sir. Looting raises the chance."),
     ("find", &[], &["mending"], "From a librarian, Sir: put a lectern beside a villager without work, and break and place it again until the book is on offer."),
     ("find", &[], &["sponge", "sponges", "schwämme"], "From elder guardians, Sir, and in some rooms of ocean monuments."),
-    ("find", &[], &["nether"], "Build a frame of obsidian four wide and five high, Sir, and light it with flint and steel. The corners may stay empty."),
+    ("find", &["nether"], &[], "Build a frame of obsidian four wide and five high, Sir, and light it with flint and steel. The corners may stay empty."),
+    ("find", &["netherite", "netherite ingot", "netherite ingots", "netherit"], &[], "Ancient debris lies deep in the Nether, Sir, most of it at height 15. Four scraps of it from the furnace and four gold ingots make one ingot."),
+    ("find", &["obsidian"], &[], "Pour water over still lava, Sir, and mine it with a diamond pickaxe."),
+    ("find", &[], &["saddle", "saddles", "sattel"], "In the chests of dungeons, nether fortresses and villages, Sir, by fishing, or from a master leatherworker."),
+    ("find", &[], &["beacon", "beacons"], "Five glass, three obsidian and a nether star, Sir. The star comes from the Wither."),
+    ("find", &[], &["experience", "experience fast", "xp", "xp fast", "erfahrung"], "A mob farm is the quickest, Sir. Trading with villagers, smelting and nether quartz give plenty as well."),
+    ("count", &["nether portal", "netherportal"], &["portal"], "Ten blocks, Sir, or fourteen with the corners."),
     ("make", &["nether portal", "netherportal"], &["portal"], "A frame of obsidian four wide and five high, Sir, lit with flint and steel. The corners may stay empty."),
     ("light", &["nether portal", "netherportal"], &["portal"], "With flint and steel, Sir, or a fire charge."),
     ("light", &[], &["beacon"], "On a pyramid of iron, gold, emerald, diamond or netherite blocks, Sir: nine for the smallest, 164 for the largest, with open sky above. Then give it an ingot or a gem."),
@@ -99,8 +105,9 @@ fn know_how(s: &str, ours: bool) -> Option<Value> {
     static ASKED: LazyLock<Regex> = LazyLock::new(|| {
         re(concat!(
             r"^(?:(?:how (?:do|can|should|would) (?:i|you|we)(?: best| easily)?|how to|what do (?:i|you|we) need to|whats the (?:best|easiest) way to|where (?:do|can) (?:i|you|we)) (?P<do>beat|kill|defeat|fight|slay|survive|win against|find|get to|get|locate|reach|tame|breed|cure|heal|make|build|light|open|activate|power)",
+            r"|(?P<count>how (?:much|many)(?: blocks of| blocks)?(?: obsidian)? do (?:i|you|we) need for|wie ?viel obsidian brauche ich für)|(?P<make>what do (?:i|you|we) need for|how big is|was brauche ich für|wie groß ist)|wie (?:komme|kommt) (?:ich|man) (?:in|ins|zu|zum|zur)",
             r"|(?:wie|wo) (?P<tu>besiege|besiegt|töte|tötet|bekämpfe|finde|findet|bekomme|bekommt|kriege|zähme|zähmt|züchte|vermehre|heile|baue|baut|aktiviere) (?:ich|man)|(?P<is>where (?:is|are)|wo (?:ist|sind)))",
-            r" (?:an? |the |some |einen? |den |die |das )?(?P<what>[\p{L} ]+?)$",
+            r" (?:an? |the |some |ein(?:en?)? |den |die |das )?(?P<what>[\p{L} ]+?)$",
         ))
     });
     let c = ASKED.captures(s)?;
@@ -111,10 +118,14 @@ fn know_how(s: &str, ours: bool) -> Option<Value> {
         "cure" | "heal" | "heile" => "cure",
         "make" | "build" | "baue" | "baut" => "make",
         "light" | "open" | "activate" | "power" | "aktiviere" => "light",
+        _ if c.name("count").is_some() => "count",
+        _ if c.name("make").is_some() => "make",
         _ => "find",
     };
     let what = &c["what"];
-    let at = KNOW.iter().position(|(how, alone, with, _)| *how == way && (alone.contains(&what) || ours && with.contains(&what)))?;
+    let known = |way: &str| KNOW.iter().position(|(how, alone, with, _)| *how == way && (alone.contains(&what) || ours && with.contains(&what)));
+    // ("How do I get a nether portal?" is how to build one.)
+    let at = known(way).or_else(|| if way == "find" { known("make") } else { None })?;
     Some(json!({"action": "craft", "know": at}))
 }
 
@@ -229,13 +240,14 @@ mod tests {
         let alone = |said: &str| command(said, false).and_then(|args| answer(&args));
         for (said, begins) in [
             ("how do i beat the ender dragon", "Shoot the crystals"), ("wie besiege ich den enderdrachen", "Shoot the crystals"), ("where do i find an ancient city", "Under high mountains"),
-            ("how do i get an elytra", "In the ships"), ("how do i make a nether portal", "A frame of obsidian"), ("how do i find a nether fortress", "Walk the Nether"),
+            ("how do i get an elytra", "In the ships"), ("how do i make a nether portal", "A frame of obsidian"), ("how do i get a nether portal", "A frame of obsidian"), ("what do i need for a nether portal", "A frame of obsidian"), ("wie baue ich ein netherportal", "A frame of obsidian"),
+            ("how do i get to the nether", "Build a frame"), ("wie komme ich in den nether", "Build a frame"), ("how do i get netherite", "Ancient debris"), ("how do i get obsidian", "Pour water"), ("how many obsidian do i need for a nether portal", "Ten blocks"), ("how do i find a nether fortress", "Walk the Nether"),
             ("how can i cure a zombie villager", "Throw a splash potion"), ("whats the best way to kill the wither", "Fight it deep"),
         ] {
             assert!(alone(said).is_some_and(|line| line.starts_with(begins)), "{said}: {:?}", alone(said));
         }
         for (said, begins) in [
-            ("how do i tame a cat", "With raw cod"), ("how do i breed villagers", "They need a free bed"), ("how do i get to the end", "Throw eyes of ender"), ("how do i get to the nether", "Build a frame"),
+            ("how do i tame a cat", "With raw cod"), ("how do i breed villagers", "They need a free bed"), ("how do i get to the end", "Throw eyes of ender"), ("how do i get a saddle", "In the chests"),
             ("how do i find diamonds", "Diamonds are"), ("how do i activate a beacon", "On a pyramid"), ("where is the stronghold", "Throw eyes"),
         ] {
             assert!(told(said).is_some_and(|line| line.starts_with(begins)), "{said}: {:?}", told(said));

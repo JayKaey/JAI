@@ -5342,6 +5342,10 @@ static PLAY_SOMETHING: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^{PLAY_O
 /// ("can you play a specific playlist?").
 fn playlist_name(raw: &str) -> Option<String> {
     let mut name = raw.trim().trim_end_matches(['.', ',', '!', '?']).trim();
+    // ("Play a workout playlist"; "A Night Out" may be a playlist's own name.)
+    if let Some(rest) = ["a ", "an ", "some ", "eine "].iter().find_map(|p| name.strip_prefix(p)).filter(|_| crate::music::called(name).is_none()) {
+        name = rest;
+    }
     // ("my playlist called jace rock": every lead-in, in whatever order.)
     while let Some(rest) = ["called ", "named ", "namens ", "titled ", "my ", "the ", "meine ", "die ", "playlist ", "play list "].iter().find_map(|p| name.strip_prefix(p)) {
         name = rest.trim();

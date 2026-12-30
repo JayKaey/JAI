@@ -533,7 +533,101 @@ pub fn known(text: &str) -> Option<String> {
     in_other_words(&s).filter(|wording| *wording != s).map(|wording| crate::german::as_said(&wording, text))
 }
 
+/// "Ten to midnight", "half past midnight", "kurz vor Mitternacht", "an hour before noon": the time by the clock. (He
+/// was to remind at ten, "midnight to go outside", 2026-12-30.) "From ten to midnight" is a span, "2 Minutes to
+/// Midnight" after "play" a song, and what somebody is to be told stays as it was said.
+pub fn round_twelve(text: &str) -> Option<String> {
+    static ORDER: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"(?i)^(?:(?:please|bitte|jai|jay|hey|ok(?:ay)?|can you|could you|kannst du)[, ]+)*(?:remind|wake|set|turn|switch|play|pause|stop|start|mute|unmute|lock|shut|restart|open|close|add|put|create|schedule|lower|raise|record|clip|show|do not disturb|don['’]?t disturb",
+            r"|be quiet|stay quiet|erinner|weck|stell|mach|schalt|spiel|pausier|stopp|öffne|schließ|trag|füg|sperr|fahr|lass|nicht stören|sei (?:still|ruhig|leise)|at |um |(?:shortly|just|right|kurz) (?:before|after|vor|nach))"
+        ))
+    });
+    static NOTE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:notes?|notiz(?:en)?)\b"));
+    static TOLD: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"(?i)^(?:(?:please|bitte|jai|jay|hey|ok(?:ay)?|can you|could you|kannst du)[, ]+)*(?:text|message|send|write|tell(?P<me> me\b)?|say|ask|answer|reply|translate|spell|search|google|look up|find|schreib|sag|schick|antwort|frag|notier|übersetz|such)")
+    });
+    static ROUND: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"(?i)\b(?:(?P<title>play|spiele?|queue|put on|start|starte|open|öffne|watch|sing|song|film|movie|video|track|lied|called|listen to|hear|add|of) )?(?:(?P<at>at|by|until|till|for|about|around|um|gegen|bis) )?",
+            r"(?:(?P<soon>shortly|just|right|kurz|gleich|direkt)|(?P<fourth>a quarter of an hour|(?:eine )?viertelstunde)|(?P<n>half an|an?|eine halbe|eine[rn]?|a quarter|twenty[ -]five|\d{1,2}|\p{L}+)(?P<unit> (?:minutes?|hours?|minuten?|stunden?))?)",
+            r" (?P<side>to|before|past|after|vor|nach) (?:(?P<what>midnight|noon|midday|mitternacht)|(?:the |dem )?(?P<year>new year(?:['’]?s)?(?: day)?|neujahr|neuen jahr|jahreswechsel))\b"
+        ))
+    });
+    // ("Play Iron Maiden 2 Minutes to Midnight"; "play some music five minutes to midnight" is a time.)
+    static TITLED: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:play|queue|put on|watch|hear|listen|sing|song|film|movie|video|album|spiele?|hören?|schauen?|lied)\b(?P<what>.*)$"));
+    static ANY: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:music|musik|songs|lieder|something|etwas|playlist|radio|it|that|this|das|es)\b"));
+    let order = ORDER.is_match(text);
+    if !ROUND.is_match(text) || NOTE.is_match(text) || !order && TOLD.captures(text).is_some_and(|told| told.name("me").is_none()) {
+        return None;
+    }
+    let timed = |c: &regex::Captures| {
+        let (said_at, side) = (c.name("at").map(|at| at.as_str()), c["side"].to_lowercase());
+        let at = said_at.map(str::to_lowercase);
+        let at = at.as_deref();
+        let hours = c.name("unit").map(|unit| unit.as_str().trim_start().starts_with(['h', 'H', 's', 'S']));
+        let minutes = match (c.name("n").map(|n| n.as_str().to_lowercase()).as_deref(), hours) {
+            (None, _) => if c.name("soon").is_some() { 5 } else { 15 },
+            (Some("half an" | "eine halbe"), Some(true)) | (Some("half"), None) => 30,
+            (Some("quarter" | "a quarter" | "viertel"), None) => 15,
+            (Some("twenty-five" | "twenty five" | "fünfundzwanzig"), _) => 25,
+            (Some(n), hours) => crate::reminders::number(n)? as i64 * if hours == Some(true) { 60 } else { 1 },
+        };
+        let bare = hours.is_none() && c.name("n").is_some();
+        let before = matches!(side.as_str(), "to" | "before" | "vor");
+        // ("At ten before midnight" is ten o'clock, "by 20 after midnight" how much, "for an hour before midnight" how long.)
+        let how_much = matches!(side.as_str(), "after" | "nach") && !matches!(at, Some("at" | "um"));
+        let named = at.is_none() && c.name("unit").is_some() && matches!(side.as_str(), "to" | "past") && TITLED.captures(&text[..c.get(0)?.start()]).is_some_and(|before| !ANY.is_match(&before["what"]));
+        let no_time = named || !order && at.is_none() || if bare { at.is_none() || minutes > 30 || side == "before" || how_much } else { at == Some("for") };
+        if c.name("title").is_some() || no_time || !(1..=660).contains(&minutes) || c.name("year").is_some() && (bare || !before) {
+            return None;
+        }
+        let noon = c.name("what").is_some_and(|what| ["noon", "midday"].contains(&what.as_str().to_lowercase().as_str()));
+        let clock = (if noon { 720 } else { 0 } + if before { -minutes } else { minutes }).rem_euclid(1440);
+        let german = matches!(side.as_str(), "vor" | "nach");
+        let day = match c.name("year") {
+            Some(_) if german => "am 31. Dezember ",
+            Some(_) => "on 31 December ",
+            None => "",
+        };
+        Some(format!("{day}{} {}:{:02}", said_at.unwrap_or(if german { "um" } else { "at" }), clock / 60, clock % 60))
+    };
+    let out = ROUND.replace_all(text, |c: &regex::Captures| timed(c).unwrap_or_else(|| c[0].to_string())).into_owned();
+    (out != text).then_some(out)
+}
+
 fn in_other_words(s: &str) -> Option<String> {
+    use chrono::Datelike;
+    let today = chrono::Local::now().date_naive();
+    let last_day = today.format("%m-%d").to_string() == "12-31";
+    // (On the last day of the year they are the same.)
+    if matches!(s, "count down to midnight" | "countdown to midnight" | "start the countdown to midnight" | "zähl bis mitternacht" | "zähl bis mitternacht runter" | "zähl bis mitternacht herunter") {
+        return Some(if last_day { "count down to new year" } else { "set a timer until midnight" }.into());
+    }
+    if last_day && (matches!(s, "tell me when its new year" | "tell me when its the new year" | "let me know when its new year" | "sag mir wenn neujahr ist") || s == format!("tell me when its {}", today.year() + 1)) {
+        return Some("tell me when its midnight".into());
+    }
+    // ("Remind me in March to renew my passport", "next month", "next year": on the first of it, and he says the day.)
+    static FIRST: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(remind me|erinnere? mich) (?:(?:in|im) (january|february|march|april|may|june|july|august|september|october|november|december|januar|februar|märz|mai|juni|juli|oktober|dezember)(?: (?:(?:on|am) )?(?:the |den |dem )?(\d{1,2})(?:st|nd|rd|th|ten|sten)?)?|(?:next|nächste[ns]?) (month|monat|year|jahr)) (.+)$")
+    });
+    // ("Next month on the 15th", "next year in June": a day of its own, for the rules that know it.)
+    static DATED: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?:on|at|in|by|the|am|im|um|den|dem|gegen) )*(?:\d|(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|twentieth|thirtieth|last|ersten|zweiten|dritten|letzten",
+            r"|january|february|march|april|may|june|july|august|september|october|november|december|januar|februar|märz|mai|juni|juli|oktober|dezember|spring|summer|autumn|winter|sommer|herbst|frühling",
+            r"|monday|tuesday|wednesday|thursday|friday|saturday|sunday|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)\b)"
+        ))
+    });
+    if let Some(c) = FIRST.captures(s).filter(|c| !DATED.is_match(&c[5])) {
+        let day = c.get(3).map_or("1", |day| day.as_str());
+        let month = match (c.get(2), &c[1] == "remind me") {
+            (Some(month), _) => month.as_str().to_string(),
+            _ if matches!(c.get(4).map(|m| m.as_str()), Some("year" | "jahr")) => "january".into(),
+            _ => today.checked_add_months(chrono::Months::new(1))?.format("%B").to_string().to_lowercase(),
+        };
+        return Some(if &c[1] == "remind me" { format!("remind me on {day} {month} {}", &c[5]) } else { format!("erinnere mich am {day} {month} {}", &c[5]) });
+    }
     // ("To buy it": he doesn't say which.)
     static BUY: LazyLock<Regex> = LazyLock::new(|| re(r"^do (?:i|we) still need to buy (?:any |some |the |more )?(\S+(?: \S+)??)(?: today| tomorrow| tonight| this week)?$"));
     const WHICH: [&str; 11] = ["it", "that", "them", "this", "these", "those", "this one", "that one", "anything", "something", "everything"];
@@ -547,6 +641,8 @@ fn in_other_words(s: &str) -> Option<String> {
         return Some(format!("how many hours did i play {game}"));
     }
     const GAME: &str = r"(?:the |my |this )?game";
+    const WISH: &str = r"(happy (?:new year|birthday|easter|holidays)|merry christmas)";
+    const WUNSCH: &str = r"((?:frohes|gutes|schönes) neues(?: jahr)?|guten rutsch|alles gute(?: zum geburtstag)?|frohe (?:weihnachten|ostern))";
     // (What German strews in: "mach das mal eben kurz".)
     const MAL: &str = r"(?:(?:mal|bitte|kurz|eben|schnell|jetzt|gleich|doch|einfach|noch|gerade|grad|denn|eigentlich|hier|da) )*";
     const POWER: &str = r"(?:shut down|turn off|switch off|power off|lock|restart) (?:my |the )?(?:pc|computer)";
@@ -562,6 +658,34 @@ fn in_other_words(s: &str) -> Option<String> {
             (r"^(?:(?:open|show|start)(?: me)? )?(?:the |my )?gestures? (?:editor|page|window)$".into(), "which gestures do I have"),
             (r"^(?:the |my )?connections$".into(), "open my integrations"),
             (r"^play (?:that|the) (?:last|previous) (?:song|one) (?:one more time|once more|again please)$".into(), "play the last song again"),
+            (format!(r"^(?:wish|tell|send|text|message) (\S+) (?:an? )?(?:very )?{WISH} {TIME}$"), "$3 text $1 $2"),
+            (format!(r"^(?:wish|tell|send|message) (\S+) (?:an? )?(?:very )?{WISH}$"), "text $1 $2"),
+            (format!(r"^(?:wünsche?|sage?|schreibe?|schicke?) (\S+) {ZEIT} (?:einen? |ein )?{WUNSCH}$"), "$2 text $1 $3"),
+            (format!(r"^(?:wünsche?|sage?|schreibe?|schicke?) (\S+) (?:einen? |ein )?{WUNSCH}$"), "text $1 $2"),
+            (r"^(?:whats|what is|what was|which was|which is) (?:my|the) (?:most played game|game i (?:have )?played (?:the )?most)$".into(), "what did i play most"),
+            (r"^(?:whats|what is|what was|which was|which is) (?:my|the) (?:most played game|game i (?:have )?played (?:the )?most) (?:of )?((?:this|last) (?:year|month|week))$".into(), "what did i play most $1"),
+            (r"^(what|who|which) (?:was|were) my (most (?:played|heard|listened(?: to)?)|top) (songs?|tracks?|bands?|artists?|singers?|albums?)( (?:this|last) (?:year|month|week))?$".into(), "$1 is my $2 $3$4"),
+            (r"^(?:what|how) (?:was|has) my year (?:like|been(?: like)?)$".into(), "how was my year"),
+            (r"^(?:what(?: all)? happened this year|show my year)$".into(), "how was my year"),
+            (r"^(?:what(?: all)? happened last year|show(?: me)? (?:my )?last year)$".into(), "how was last year"),
+            (r"^when does (?:the|this) year end$".into(), "when does the new year start"),
+            (r"^how (?:much time|many (?:hours|minutes|seconds)) (?:is |are |do we have )?(?:still )?left (?:in |of )?(?:the|this) year$|^wie (?:lange|viele stunden) (?:geht|hat|dauert) das jahr noch$".into(), "how many hours until new year"),
+            (r"^how (?:much time|many hours) (?:is |are |do i have )?(?:still )?left (?:today|in the day|of the day)$".into(), "how long until midnight"),
+            (r"^how much of (?:the|this) year is (?:still )?left$".into(), "how many days are left this year"),
+            (r"^how (?:long|many hours|much time)(?: is it| is left| left)? (?:until|till|to|before) (?:the )?new years?(?: day)? in (.+)$".into(), "when does the new year start in $1"),
+            (r"^say ((?:happy|merry|good|goodnight|goodbye|hello|hi|welcome|cheers|congratulations)(?: .+?)?|.+ (?:is|are) .+?) (at (?:midnight|noon|\d{1,2}(?::\d\d)?(?: ?(?:am|pm))?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?: oclock)?)$".into(), "remind me $2 that $1"),
+            (r"^whats (?:on|going on|happening) (tonight|this evening)$".into(), "what do i have $1"),
+            (r"^(?:let me|i want to|id like to|i would like to) sleep (?:in|late|long) tomorrow$|^(?:lass mich|ich (?:will|möchte)) morgen (?:ausschlafen|lange schlafen)$|^morgen kein(?:en)? wecker$|^kein(?:en)? wecker morgen$".into(), "cancel my alarm for tomorrow"),
+            (r"^sag(?: mir)?(?: bescheid)? wenn es mitternacht ist$".into(), "tell me when its midnight"),
+            (r"^sag(?: mir)?(?: bescheid)? wenn es (\d{1,2})(?: uhr)? ist$".into(), "tell me when its ${1}:00"),
+            (r"^sag(?: mir)?(?: bescheid)? wenn es (\d{1,2}:\d\d)(?: uhr)? ist$".into(), "tell me when its $1"),
+            (r"^how many (?:songs|tracks) (?:did|have) i (?:listen(?:ed)? to|hear[d]?|play(?:ed)?)( .+)?$".into(), "how long did i listen to music$1"),
+            (r"^wie ?viele (?:lieder|songs) habe ich (?:gehört|angehört)$".into(), "wie viel musik habe ich gehört"),
+            (r"^wie ?viele (?:lieder|songs) habe ich (dieses jahr|diesen monat|diese woche|heute) (?:gehört|angehört)$".into(), "wie viel musik habe ich $1 gehört"),
+            (r"^(?:was|welches) (?:war|ist) (?:dieses jahr )?mein(?:e?s)? (?:meist ?gespieltes spiel|lieblingsspiel)(?: dieses jahr| in diesem jahr)?$|^(?:was|welches spiel) habe ich (?:dieses jahr |in diesem jahr )?am (?:meisten|häufigsten|öftesten) gespielt$".into(), "what did i play most this year"),
+            (r"^(?:was|wer|welches|welche) (?:war|ist) (dieses jahr|letztes jahr|diesen monat|letzten monat|diese woche) (meine? meist ?(?:gehörte|gespielte)[nrs]? (?:lied|song|band|künstler|album))$".into(), "was ist $2 $1"),
+            (r"^(?:was|wer|welches|welche) war (meine? meist ?(?:gehörte|gespielte)[nrs]? (?:lied|song|band|künstler|album)(?: .+)?)$".into(), "was ist $1"),
+            (r"^(welche[nrs]? (?:lied|song|band|künstler|album)) habe ich (dieses jahr|letztes jahr|diesen monat|letzten monat|diese woche) am (?:meisten|häufigsten|öftesten) (?:gehört|gespielt)$".into(), "$1 habe ich am meisten gehört $2"),
             (r"^(?:make (?:it|the music) )?half as loud$".into(), "turn the music down by half"),
             (r"^(?:halve|halbiere?) (?:the |die )?(volume|music|lautstärke|musik)$".into(), "turn the $1 down by half"),
             (r"^double (?:the )?(volume|music)$".into(), "turn the $1 up by double"),
@@ -738,7 +862,7 @@ fn in_other_words(s: &str) -> Option<String> {
             (r"^(?:show|display|open)(?: me)? (?:a|the) (?:timer|countdown) (?:for|of) (.+?)(?: on (?:the|my) screen)?$".into(), "set a timer for $1"),
             (r"^(?:show|put|throw|pull|bring|give|get)(?: me)?(?: up)? (?:a|the) (.+?)[ -](second|minute|hour)s? (?:timer|countdown)(?: up)?(?: on (?:the|my) screen)?$".into(), "set a timer for $1 ${2}s"),
             (r"^((?:in|at|tomorrow at) (?:[\w:]+ ){1,4}?)(?:say|tell (?:me|us|everyone|everybody|them)|announce|let (?:me|us|everyone) know) that (.+)$".into(), "remind me ${1}that $2"),
-            (r"^((?:in|at|tomorrow at) (?:[\w:]+ ){1,4}?)say (.+ (?:is|are|has|have|was|we|you|its|time)(?: .+)?)$".into(), "remind me ${1}that $2"),
+            (r"^((?:in|at|tomorrow at) (?:[\w:]+ ){1,4}?)say (.+ (?:is|are|has|have|was|we|you|its|time)(?: .+)?|(?:happy|merry|good|goodnight|goodbye|hello|hi|welcome|cheers|congratulations)(?: .+)?)$".into(), "remind me ${1}that $2"),
             (r"^(?:show(?: me)?|bring up|pull up|open|give me) the (?:report on the weather|weather report)$".into(), "show me the weather"),
             (r"^(?:where (?:are|is)|wheres|wo sind) (?:my|meine) (downloads|documents|pictures|photos|screenshots|videos)(?: folder)?$".into(), "open my $1 folder"),
             (r"^(?:open|pull|bring|put|throw)(?: up)? (?:me )?(?:the |a )?(?:weather|forecast)(?: report| forecast)? (?:in|for) (.+)$".into(), "show me the weather in $1"),
@@ -1085,6 +1209,20 @@ mod tests {
             ("Wake me a bit later", "set the alarm 15 minutes later next time"), ("Wake me up a little earlier tomorrow", "set the alarm 15 minutes earlier tomorrow"), ("Weck mich morgen etwas früher", "set the alarm 15 minutes earlier tomorrow"),
             ("Cancel everything on Friday", "clear my calendar for friday"), ("Sag alles am Freitag ab", "clear my calendar for freitag"), ("Did the backup run?", "when was the last backup"), ("Send me that clip", "send the last clip to my phone"),
             ("Go back to the old one", "undo that"), ("I don't want to talk to anyone right now", "turn on do not disturb"),
+            ("Wish Max a happy new year", "text max happy new year"), ("Text Max happy new year at midnight", "at midnight text max happy new year"), ("Send Max a very merry Christmas", "text max merry christmas"),
+            ("Wünsch Max ein frohes neues Jahr", "text max frohes neues jahr"), ("Schreib Max um Mitternacht frohes neues Jahr", "um mitternacht text max frohes neues jahr"),
+            ("What was my most played song this year?", "what is my most played song this year"), ("Who was my top artist last month?", "who is my top artist last month"), ("What was my most played song?", "what is my most played song"),
+            ("What was my most played game this year?", "what did i play most this year"), ("What was my year like?", "how was my year"),
+            ("What happened this year?", "how was my year"), ("Show my last year", "how was last year"), ("When does the year end?", "when does the new year start"), ("What's on tonight?", "what do i have tonight"),
+            ("How many hours are left in the year?", "how many hours until new year"), ("How much time is left today?", "how long until midnight"),
+            ("Let me sleep in tomorrow", "cancel my alarm for tomorrow"), ("Lass mich morgen ausschlafen", "cancel my alarm for tomorrow"), ("Morgen kein Wecker", "cancel my alarm for tomorrow"),
+            ("How much of the year is left?", "how many days are left this year"), ("How long until New Year in New York?", "when does the new year start in new york"),
+            ("Remind me in March 5th to call Max", "remind me on 5 march to call max"), ("Remind me in March on the 5th to pay rent", "remind me on 5 march to pay rent"), ("Say happy new year at midnight", "remind me at midnight that happy new year"), ("At midnight say happy new year", "remind me at midnight that happy new year"),
+            ("Sag mir Bescheid, wenn es Mitternacht ist", "tell me when its midnight"), ("Sag mir, wenn es 8 Uhr ist", "tell me when its 8:00"),
+            ("How many songs did I listen to this year?", "how long did i listen to music this year"),
+            ("Was war dieses Jahr mein meistgehörtes Lied?", "was ist mein meistgehörtes lied dieses jahr"), ("Was war mein meistgehörtes Lied?", "was ist mein meistgehörtes lied"),
+            ("Welches Lied habe ich dieses Jahr am meisten gehört?", "welches lied habe ich am meisten gehört dieses jahr"), ("Welches Spiel habe ich dieses Jahr am meisten gespielt?", "what did i play most this year"),
+            ("Remind me in March to renew my passport", "remind me on 1 march to renew my passport"), ("Remind me next year to buy lemonade", "remind me on 1 january to buy lemonade"), ("Erinnere mich im Januar an die Steuer", "erinnere mich am 1 januar an die steuer"),
             ("Can you like make it a bit less loud?", "turn the volume down a bit"), ("Yo, what time is it over in Tokyo right now?", "what time is it in tokyo"), ("Put me something chill on", "play something chill"),
             ("The fan is going crazy", "why is my pc so loud"), ("When did I last restart?", "how long has the pc been on"), ("Move over there", "you're in the way"), ("Play the song I always listen to", "play my most played song"), ("What changed in the last update?", "what's new with you"), ("Did you see my phone?", "have you seen my phone"),
             ("Show me the last picture you took", "show me my pictures"), ("What did I just copy?", "what's in my clipboard"), ("Who texted me last?", "read my last message"), ("Do I still need tomatoes?", "is tomatoes on my shopping list"), ("Do I still need to buy milk today?", "is milk on my shopping list"),
@@ -1187,6 +1325,46 @@ mod tests {
     }
 
     /// What only sounds like one of them, or says a word more than he knows, is left alone.
+    #[test]
+    fn ten_to_midnight_is_an_hour_of_the_clock() {
+        for (said, meant) in [
+            ("Remind me at five to midnight to open the lemonade", "Remind me at 23:55 to open the lemonade"),
+            ("Remind me at quarter to midnight to call Max", "Remind me at 23:45 to call Max"),
+            ("Remind me at half past midnight to go to bed", "Remind me at 0:30 to go to bed"),
+            ("Remind me at five past midnight to call Max", "Remind me at 0:05 to call Max"),
+            ("Remind me one minute before midnight to go outside", "Remind me at 23:59 to go outside"),
+            ("Remind me shortly before midnight to go outside", "Remind me at 23:55 to go outside"),
+            ("Set an alarm for twenty-five to midnight", "Set an alarm for 23:35"),
+            ("Turn the music off at one minute to midnight", "Turn the music off at 23:59"),
+            ("Lock the PC half an hour after midnight", "Lock the PC at 0:30"),
+            ("Do not disturb until ten to midnight", "Do not disturb until 23:50"),
+            ("At ten to midnight, turn the music down", "At 23:50, turn the music down"),
+            ("Remind me at quarter to noon to eat", "Remind me at 11:45 to eat"),
+            ("Remind me an hour before noon to eat", "Remind me at 11:00 to eat"),
+            ("Weck mich um zehn vor Mitternacht", "Weck mich um 23:50"),
+            ("Mach die Musik kurz vor Mitternacht aus", "Mach die Musik um 23:55 aus"),
+            ("Erinnere mich eine Viertelstunde vor Mitternacht ans Feuerwerk", "Erinnere mich um 23:45 ans Feuerwerk"),
+            ("Lower the music five minutes before midnight", "Lower the music at 23:55"),
+            ("Tell me at ten to midnight to go outside", "Tell me at 23:50 to go outside"),
+            ("What's the weather at half past midnight?", "What's the weather at 0:30?"),
+            ("AT TEN TO MIDNIGHT TURN THE MUSIC DOWN", "AT 23:50 TURN THE MUSIC DOWN"),
+            ("Play some music five minutes to midnight", "Play some music at 23:55"),
+            ("Remind me two minutes to midnight to go outside", "Remind me at 23:58 to go outside"),
+            ("Remind me ten minutes before New Year to go outside", "Remind me on 31 December at 23:50 to go outside"),
+            ("Erinnere mich zehn Minuten vor Neujahr ans Feuerwerk", "Erinnere mich am 31. Dezember um 23:50 ans Feuerwerk"),
+        ] {
+            assert_eq!(round_twelve(said).as_deref(), Some(meant), "{said}");
+            assert_eq!(round_twelve(meant), None, "{meant}");
+        }
+        for same in [
+            "Do not disturb from ten to midnight", "Play 2 Minutes to Midnight", "Play Five Minutes to Midnight in the kitchen", "Text Max that I'm home shortly after midnight", "Remind me at midnight to call Max",
+            "Make a note that the film ends shortly before midnight", "Add a note: home shortly after midnight", "Remind me at ten before midnight to call Max", "Remind me two days before New Year to buy lemonade",
+            "What is 2 Minutes to Midnight about?", "Turn the volume from 20 to 50", "Lock the PC for an hour before midnight", "Turn the volume down by 20 after midnight", "Tell Max I'm there at ten to midnight", "Schreib Max, dass ich um zehn vor Mitternacht komme",
+        ] {
+            assert_eq!(round_twelve(same), None, "{same}");
+        }
+    }
+
     #[test]
     fn ordinary_talk_is_no_order() {
         for said in [

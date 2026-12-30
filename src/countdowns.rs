@@ -39,7 +39,8 @@ pub fn command(s: &str) -> Option<Value> {
     }
     if let Some(c) = DROP.captures(s) {
         let what = ["what", "what2", "what3"].iter().find_map(|g| c.name(g))?.as_str();
-        return Some(json!({"action": "delete", "name": key_of(what)}));
+        // ("Stop the countdown" is a timer's.)
+        return Some(key_of(what)).filter(|name| !name.is_empty()).map(|name| json!({"action": "delete", "name": name}));
     }
     let c = SET.captures(s)?;
     let what = ["what", "what2", "what3"].iter().find_map(|g| c.name(g))?.as_str().trim();
@@ -146,6 +147,10 @@ pub fn run(args: &Value) -> Result<String, String> {
             Ok(say(format!("The countdown to {name} is gone, Sir."), "Done, Sir."))
         }
         _ => {
+            // (On the last day of the year "the countdown" is that one.)
+            if ahead(today).is_empty() && today.format("%m-%d").to_string() == "12-31" {
+                return crate::fireworks::run(&json!({"action": "new_year"}));
+            }
             if ahead(today).is_empty() {
                 return Ok(say("You have no countdowns, Sir.", "You have no countdowns, Sir."));
             }
@@ -177,6 +182,7 @@ mod tests {
         assert_eq!(command("show my countdowns"), Some(json!({"action": "show"})));
         assert_eq!(command("delete the countdown to my exam"), Some(json!({"action": "delete", "name": "exam"})));
         assert_eq!(command("cancel the exam countdown"), Some(json!({"action": "delete", "name": "exam"})));
+        assert_eq!(command("stop the countdown"), None, "a timer's");
 
         let in_five = (today + chrono::Duration::days(5)).format("%Y-%m-%d").to_string();
         run(&json!({"action": "set", "name": "exam", "mine": true, "date": in_five})).unwrap();
