@@ -169,7 +169,7 @@ fn monitors() -> Vec<(String, String)> {
 pub(super) fn show(ctx: &egui::Context, config: &ConfigStore) {
     let viewport = ViewportId::from_hash_of("jai_background_window");
     // (Closed while it was its own window: it plays its exit first.)
-    if !super::detached_keep(ctx, viewport, is_open()) {
+    if !super::detached_keep(ctx, ID, viewport, is_open()) {
         crate::hud_dock::forget(ID);
         return;
     }

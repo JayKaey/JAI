@@ -95,6 +95,19 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-31",
         name: "An evening at the ball",
         entries: &[
+            new("Your phone is the TV's remote", "On and off, arrows, volume, channels and the TV's apps, Netflix among them.", "tv_remote"),
+            better("The touchpad has a PC side and a TV side", "On the TV a swipe moves the choice and a tap is OK. One key opens the Earth there."),
+            added("Zoom with two fingers on the touchpad", "Pages, maps and pictures on your PC get larger and smaller, as on the phone itself."),
+            new("His windows on your phone", "They open on your phone, drawn for its screen, and your fingers work them.", "phone_windows"),
+            better("His windows fit your TV", "They fill the whole screen in large type, without the keys nobody can press there."),
+            better("Long lists on the TV move by themselves", "What is longer than its screen goes down slowly, rests, and comes up again."),
+            better("“Show it on the TV” is what came up last", "His window or the answer he just gave you, no longer whatever program is in front."),
+            better("Ask on your phone, see it on your phone", "What you ask for on the phone's page opens there and leaves the PC's screen alone."),
+            better("The phone's page renews itself", "After an update of his it loads itself anew. You need not close and open it any more."),
+            better("More ways to say it to the TV", "“Go to Netflix on the TV”, “volume up on the TV”, “Fernseher ausschalten” and the like work."),
+            better("His windows on your phone, asked for", "“Open the Earth on my phone” and “can I see the mixer on my phone?” show his window there."),
+            better("He passes a line on to the room", "“Wish everyone a happy new year”, “tell everyone that dinner is ready”: he says it aloud."),
+            fixed("The Earth does not stay dark", "When its pictures fail to come, he asks for them again by himself after some seconds."),
             fixed("What sits on a word moves with it", "The balls in “Big Balls”, the stitches in “Dr. Stein” and all the like follow their letters."),
             new("“Big Balls” is a grand ball", "The song becomes one evening at a palace, and a golden ball hops from word to word.", "party_lyrics_ball"),
         ],
@@ -2410,9 +2423,23 @@ pub const EXPLANATIONS: &[Explanation] = &[
         know: "The sound is a few seconds late, so it suits no film you watch on the PC. The PC keeps playing too; how loud it is there does not matter. Over the mobile network an hour takes about 86 MB. An iPhone wants a tap on the switch itself, not a word alone.",
     },
     Explanation {
+        id: "tv_remote",
+        title: "Your phone is the TV's remote",
+        what: "Under Control, TV your phone's page shows whether the TV is on, which app is open there and how loud it is, and one key turns it on or off. Remote has the arrows with OK, Back, Home, Source, the volume, the channels and the figures. The line below writes into the field that is open on the TV. Apps lists what he knows and your TV has: Netflix, YouTube, the Mediatheken and more. A tap opens it.",
+        say: &["Jay, open Netflix on the TV.", "Jay, switch the TV to channel 7.", "Jay, schalte den Fernseher aus."],
+        know: "To be turned on from afar the TV needs its own setting Power On with Mobile, in the expert settings of its network. Apps he does not know are reached with Home and the arrows.",
+    },
+    Explanation {
+        id: "phone_windows",
+        title: "His windows on your phone",
+        what: "Under Control, Windows the phone's page lists his windows: the Earth, your home network, the disk map, chess, your clips, the mixer, the settings and more. A tap brings one over. The PC draws it anew for the phone: upright, sharp, with keys large enough for a finger. You drag, zoom with two fingers and type as in any app. From there it goes on to the TV or back to the PC with one key.",
+        say: &["Jay, show me the Earth on my phone.", "Jay, put the disk map on my phone.", "Jay, zeig mir die Erde auf meinem Handy."],
+        know: "The phone's page has to be open for the spoken order. A window stands on one screen at a time. One that you open from inside another lies over it, and the phone's way back leads to the first. Accounts, sign-ins, the voice set-up and the pictures of your cameras stay on the PC.",
+    },
+    Explanation {
         id: "touch",
         title: "Steering by touch",
-        what: "TOUCH on your phone's page steers what stands on your screen or your TV. The Earth: drag to turn it, two fingers to zoom, twist to rotate it, push both up to tilt it. Pictures, 3D models and his mind go the same way. Choose PC there, and the phone is a touchpad with a keyboard: tap to click, two fingers to scroll.",
+        what: "TOUCH on your phone's page steers what stands on your screen or your TV; two keys at the top switch between them. The Earth: drag to turn it, two fingers to zoom, twist to rotate it, push both up to tilt it. Pictures, 3D models and his mind go the same way. On the PC the phone is also a touchpad with a keyboard: tap to click, two fingers to scroll or to zoom. On the TV it is the remote: swipe to choose, tap for OK.",
         say: &["Jay, show me the Earth."],
         know: "The TV shows your fingers' work at once, not seconds later as a film does. The phone shows no picture of its own: a single tap on the Earth does nothing, two taps go closer.",
     },
@@ -4432,7 +4459,7 @@ pub fn explanation(id: &str) -> Option<&'static Explanation> {
 // ----------------------------------------------------------------------------- asking ----
 
 static SHOW: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?:(?:show|open)\s+(?:me\s+)?(?:the\s+|your\s+)?(?:changes|change\s*log|changelog|release\s+notes|list\s+of\s+changes|update\s+history)|what\s+(?:has\s+)?changed\s+(?:in|about|with)\s+you|what\s+is\s+new\s+(?:in|about|with)\s+you|(?:the\s+)?changes\s+list|change\s*log|was\s+hat\s+sich\s+geändert|zeig\s+(?:mir\s+)?die\s+änderungen)$").expect("a valid phrase")
+    Regex::new(r"^(?:(?:show|open)\s+(?:me\s+)?(?:the\s+|your\s+)?(?:changes(?:\s+(?:page|list))?|change\s*log|changelog|release\s+notes|list\s+of\s+changes|update\s+history)|what\s+(?:has\s+)?changed\s+(?:in|about|with)\s+you|what\s+is\s+new\s+(?:in|about|with)\s+you|(?:the\s+)?changes\s+list|change\s*log|was\s+hat\s+sich\s+geändert|zeig\s+(?:mir\s+)?die\s+änderungen)$").expect("a valid phrase")
 });
 static EXPLAIN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:explain|how\s+does|how\s+do\s+i\s+use|tell\s+me\s+about|erkläre?(?:\s+mir)?)\s+(?:the\s+|your\s+|my\s+|a\s+|den\s+|die\s+|das\s+)?(.+?)(?:\s+(?:work|works|feature|funktion))?$").expect("a valid phrase")
@@ -4589,8 +4616,8 @@ fn list(ui: &mut egui::Ui) {
             let ui = lock(&UI);
             (ui.search.clone(), ui.only)
         };
-        let mut asked: Option<&'static str> = None;
-        {
+        let (mut asked, phone): (Option<&'static str>, _) = (None, crate::gui::far::phone());
+        if !crate::gui::far::tv() {
             // (Wrapped: on a phone's screen the kinds stand under the field.)
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("FIND").font(face(Face::Label, 9.0)).color(muted));
@@ -4598,12 +4625,20 @@ fn list(ui: &mut egui::Ui) {
                 ui.add_space(10.0);
                 for (label, kind) in [("ALL", None), ("NEW", Some(Kind::New)), ("BETTER", Some(Kind::Better)), ("FIXED", Some(Kind::Fixed))] {
                     let lit = only == kind;
+                    if phone {
+                        if crate::holo_ui::key_on(ui, label, lit).clicked() {
+                            only = kind;
+                        }
+                        continue;
+                    }
                     if ui.add(egui::Label::new(RichText::new(format!("{label}")).font(face(Face::Label, 9.0)).color(if lit { accent } else { muted })).sense(Sense::click())).clicked() {
                         only = kind;
                     }
                 }
             });
             ui.add_space(6.0);
+        }
+        {
             crate::holo_block::faded(ui, egui::ScrollArea::vertical().auto_shrink([false; 2]), |ui| {
                 let mut shown = 0;
                 for release in RELEASES {
@@ -4629,8 +4664,13 @@ fn list(ui: &mut egui::Ui) {
                         ui.horizontal_wrapped(|ui| {
                             ui.add_sized([54.0, 16.0], egui::Label::new(RichText::new(entry.kind.tag()).font(face(Face::Label, 8.5)).color(tag_colour)).halign(egui::Align::LEFT));
                             ui.label(RichText::new(entry.title).color(ink).font(face(Face::Strong, 14.0)));
-                            if let Some(id) = entry.explain {
-                                let link = ui.add(egui::Label::new(RichText::new("HOW IT WORKS").font(face(Face::Label, 8.5)).color(accent).underline()).sense(Sense::click())).on_hover_text("Opens the explanation in a window of its own");
+                            if let Some(id) = entry.explain.filter(|_| !crate::gui::far::tv()) {
+                                // (No room beside a long title, as on a phone: it stands under the title, whole.)
+                                if ui.available_size_before_wrap().x < 100.0 {
+                                    ui.end_row();
+                                    ui.add_space(62.0);
+                                }
+                                let link = ui.add(egui::Label::new(RichText::new("HOW IT WORKS").font(face(Face::Label, 8.5)).color(accent).underline()).extend().sense(Sense::click())).on_hover_text("Opens the explanation in a window of its own");
                                 if link.clicked() {
                                     asked = Some(id);
                                 }
@@ -4639,7 +4679,11 @@ fn list(ui: &mut egui::Ui) {
                         // (A plain row: a line that wraps stays under its own start, not the tag's.)
                         ui.horizontal(|ui| {
                             ui.add_space(62.0);
-                            ui.add(egui::Label::new(RichText::new(entry.what).color(muted).font(face(Face::Body, 12.5))).wrap());
+                            // (A finger needs more than the small words: the whole line explains itself there.)
+                            let sense = if phone && entry.explain.is_some() { Sense::click() } else { Sense::hover() };
+                            if ui.add(egui::Label::new(RichText::new(entry.what).color(muted).font(face(Face::Body, 12.5))).wrap().sense(sense)).clicked() {
+                                asked = entry.explain;
+                            }
                         });
                         ui.add_space(4.0);
                     }
@@ -4749,6 +4793,7 @@ mod tests {
         assert!(matching(latest, "2026-11-13 dictation", None).len() == 1, "a date finds its day");
         assert_eq!(command("show the changes"), Some(json!({"action": "show"})));
         assert_eq!(command("what has changed about you"), Some(json!({"action": "show"})));
+        assert_eq!(command("open the changes page"), Some(json!({"action": "show"})));
         // (Questions about the world and about what just happened are not about this list.)
         for said in ["what has changed", "what changed", "what is a monitor", "how does the ear work", "what is the internet", "explain the rules of chess"] {
             assert_eq!(command(said), None, "{said}");

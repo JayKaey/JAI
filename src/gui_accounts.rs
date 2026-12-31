@@ -487,7 +487,7 @@ fn place(ui: &mut Ui, view: &mut View, a: &Account, own: bool, change: &dyn Fn(&
 /// without windows).
 pub(super) fn show(ctx: &egui::Context) {
     let viewport = ViewportId::from_hash_of("jai_accounts");
-    if !super::detached_keep(ctx, viewport, OPEN.load(Ordering::Acquire)) {
+    if !super::detached_keep(ctx, ID, viewport, OPEN.load(Ordering::Acquire)) {
         crate::hud_dock::forget(ID);
         return;
     }

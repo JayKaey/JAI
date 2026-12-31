@@ -16,8 +16,8 @@ fn draw(ui: &Ui, r: Rect, review: &Review, grown: f32, at: Option<Pos2>) {
     let lit_up = r.expand(super::OWN_MARGIN);
     let (t, p) = (holo::theme(), ui.painter().with_clip_rect(lit_up));
     let strip = Rect::from_min_max(pos2(r.left() + 24.0, r.bottom() - 0.20 * r.height()), pos2(r.right() - 24.0, r.bottom() - 30.0));
-    let beside = r.width() > 700.0;
-    let dial = Rect::from_min_max(r.min, pos2(if beside { r.left() + 0.56 * r.width() } else { r.right() }, strip.top() - 14.0));
+    let (beside, below) = (r.width() > 700.0, super::far::phone());
+    let dial = Rect::from_min_max(r.min, pos2(if beside { r.left() + 0.56 * r.width() } else { r.right() }, (strip.top() - 14.0).min(if below { r.top() + r.width() } else { f32::MAX })));
     let centre = dial.center();
     let wide = (dial.width().min(dial.height()) * 0.5 - 26.0).max(60.0);
     let inner = 0.47 * wide;
@@ -80,10 +80,11 @@ fn draw(ui: &Ui, r: Rect, review: &Review, grown: f32, at: Option<Pos2>) {
     holo::text(&p, centre - vec2(0.0, 0.06 * inner), Align2::CENTER_CENTER, Face::Figure, &crate::earth::group_digits(i64::from(number)), (inner * 0.50 / 4.0).round() * 4.0, t.ink());
     holo::text(&p, centre + vec2(0.0, 0.36 * inner), Align2::CENTER_CENTER, Face::Label, &what, (inner * 0.10).clamp(8.0, 13.0).round(), t.accent());
 
-    if beside {
-        let (left, right) = (dial.right() + 20.0, r.right() - 30.0);
-        let step = ((dial.height() - 24.0) / review.rows.len() as f32).min(46.0);
-        let mut y = centre.y - step * review.rows.len() as f32 / 2.0;
+    if beside || below {
+        let (left, right) = if below { (r.left() + 10.0, r.right() - 10.0) } else { (dial.right() + 20.0, r.right() - 30.0) };
+        let room = if below { strip.top() - 14.0 - dial.bottom() } else { dial.height() - 24.0 };
+        let step = (room / review.rows.len() as f32).min(46.0);
+        let mut y = if below { dial.bottom() } else { centre.y - step * review.rows.len() as f32 / 2.0 };
         for (what, much) in &review.rows {
             holo::text(&p, pos2(left, y + step / 2.0), Align2::LEFT_CENTER, Face::Label, what, 10.0, holo::a(t.ink(), 0.70));
             holo::text(&p, pos2(right, y + step / 2.0), Align2::RIGHT_CENTER, Face::Figure, much, 20.0, t.ink());
@@ -129,5 +130,15 @@ mod tests {
             assert_eq!(visual::text_over_text(&frame), Vec::<String>::new(), "{name}");
             assert_eq!(!frame.find_text("ORDERS").is_empty(), at.is_none(), "{name}");
         }
+        // On his phone the figures stand under the clock.
+        let mut stage = Stage::new(vec2(390.0, 700.0));
+        let frame = stage.frames(2, &mut |ctx| {
+            super::super::far::drawn_for(super::super::far::Seat::Phone, || {
+                egui::CentralPanel::default().show(ctx, |ui| draw(ui, Rect::from_min_size(pos2(14.0, 8.0), vec2(362.0, 684.0)), &review, 1.0, None));
+            });
+        });
+        stage.raster(&frame).save("phone_look_back");
+        assert_eq!((visual::text_over_text(&frame), visual::cut_sideways(&frame)), Default::default());
+        assert!(review.rows.iter().all(|(_, much)| !frame.find_text(much).is_empty()));
     }
 }

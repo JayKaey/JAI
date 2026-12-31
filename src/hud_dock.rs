@@ -195,6 +195,8 @@ pub fn adopt(id: &str) -> bool {
 }
 
 pub(crate) fn adopt_as(id: &str, own: bool) -> bool {
+    // (On Sir's phone or his TV it fills the screen.)
+    let far = crate::gui::far::far();
     with(|s| {
         if s.seen.insert(id.to_string()) {
             s.touched.insert(id.to_string(), Instant::now());
@@ -204,7 +206,7 @@ pub(crate) fn adopt_as(id: &str, own: bool) -> bool {
             s.windows.insert(id.to_string());
         }
     });
-    own
+    own && !far
 }
 
 /// Block `id` has finished its exit: off the board at once, not only from the next frame (a
@@ -217,8 +219,11 @@ pub fn off_board(id: &str) {
 }
 
 /// A window that closed: forgotten, so opening it again starts inside the HUD (and it is off
-/// the board at once).
+/// the board at once). (Not one that only left the PC for another screen.)
 pub fn forget(id: &str) {
+    if crate::gui::far::far() || crate::gui::far::away(id) {
+        return;
+    }
     off_board(id);
     crate::holo_block::set_lamp(id, crate::holo_block::Lamp::Rest);
     with(|s| {
@@ -743,6 +748,17 @@ static OVERLAP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 /// The emblem's rect and the board's visible blocks this frame.
 pub fn publish_obstacles(orb: Option<Rect>, board: Vec<Rect>) {
     *lock(&OBSTACLES) = (orb, board);
+}
+
+/// Every view that is open, on whatever screen, as `(id, title)`.
+pub fn open_views() -> Vec<(String, String)> {
+    let mut all = open_blocks();
+    all.extend(open_windows());
+    with(|s| all.retain(|(id, _)| !s.closing.contains_key(id)));
+    let mut seen = HashSet::new();
+    all.retain(|(id, _)| seen.insert(id.clone()));
+    all.sort_by(|a, b| a.1.cmp(&b.1));
+    all
 }
 
 /// The blocks on the board right now: (id, title), the one opened first first.

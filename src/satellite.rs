@@ -12,17 +12,18 @@
 //! (`COOKIE`, `accounts::log_in_page`), and no link opens anything by itself. The iPhone app alone carries the pairing key
 //! (`X-JAI-Key`) from its own code in the pairing window.
 //!
-//! Endpoints: `GET /satellite`, `POST /api/location`, `POST /api/chat`, `GET /api/state`,
+//! Endpoints: `GET /satellite`, `POST /api/location`, `POST /api/chat`, `GET /api/state`, `GET /api/view` (a view of his, drawn for the phone),
 //! `POST /api/whatsapp/incoming` (bridge webhooks), `GET /satellite/cert.der`.
 
 use crate::accounts::Caller;
 use crate::app::Jai;
 use crate::config::ConfigStore;
 use crate::location_engine::PhoneSample;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tracing::{debug, info, warn};
@@ -622,7 +623,7 @@ fn same_token(a: &str, b: &str) -> bool {
 /// Where the page's own files are served from (fonts, icon): no pairing key needed.
 const STATIC: &str = "/satellite/static/";
 /// The report board's id in the phone's list of what is open.
-const REPORT_BOARD: &str = "board";
+use crate::gui::far::BOARD as REPORT_BOARD;
 
 /// One of the page's own files: (content type, bytes).
 fn static_asset(path: &str) -> Option<(&'static str, Vec<u8>)> {
@@ -638,16 +639,17 @@ fn static_asset(path: &str) -> Option<(&'static str, Vec<u8>)> {
     }
 }
 
-/// What is on his board right now, for the phone: each block's id, title and first words.
+/// What of his is open right now, for the phone: each view's id, title and first words, the screen it stands on (`on`),
+/// and whether the phone can show it (`goes`).
 fn board() -> Vec<Value> {
     let first_words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect::<String>();
     let mut items: Vec<Value> = Vec::new();
     if crate::hud_board::is_active() {
-        items.push(json!({ "id": REPORT_BOARD, "title": "Report board", "text": first_words(&crate::hud_board::live_context()) }));
+        items.push(json!({ "id": REPORT_BOARD, "title": crate::gui::far::name(REPORT_BOARD), "text": first_words(&crate::hud_board::live_context()), "on": crate::gui::far::screen_of(REPORT_BOARD), "goes": true }));
     }
-    for (id, title) in crate::hud_dock::open_blocks() {
+    for (id, title) in crate::gui::far::views().into_iter().filter(|(id, _)| id != REPORT_BOARD) {
         let text = crate::hud_dock::block_content(&id).map(|t| first_words(&t)).unwrap_or_default();
-        items.push(json!({ "id": id, "title": title, "text": text }));
+        items.push(json!({ "id": id, "title": crate::gui::far::plain(&title), "text": text, "on": crate::gui::far::screen_of(&id), "goes": crate::gui::far::goes(&id) }));
     }
     items
 }
@@ -681,6 +683,38 @@ async fn chat(app: &Jai, text: &str, audio: bool) -> Value {
     if let Some(spoken) = audio.then(|| reply["reply"].as_str().unwrap_or("").to_string()).filter(|r| !r.is_empty()) {
         if let Some(wav) = app.render_wav(spoken).await {
             reply["wav"] = json!(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, wav));
+        }
+    }
+    reply
+}
+
+/// … for a page that shows his views itself (`"views": true`): what the order opens comes up there and on none of the PC's
+/// screens, or, while he talks from the TV, on that. ("Show me …" fetches one that was open before, too.)
+async fn chat_there(app: &Jai, text: &str, req: &Request) -> Value {
+    use crate::gui::far::{self, Seat};
+    static AT_THE_PC: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:on|at|to|onto) (?:my|the|this) (?:(?:first|second|third|other|left|right|main|upper|lower|top|middle|upright) )?(?:pc|computer|monitor|screen|desktop|laptop)\b|\b(?:monitor|screen) \d\b|\b(?:am|auf dem|auf meinem|auf den|auf meinen) (?:\w+en )?(?:pc|computer|rechner|monitor|bildschirm)\b"));
+    static HERE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)[ ,]*\b(?:(?:on|to|onto) (?:my|the|this) (?:phone|iphone|handy|smartphone)|(?:aufs|ans|(?:auf|an) (?:mein|meinem|dem|das)) (?:handy|telefon|iphone|smartphone))\b"));
+    static SHOWS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:show|open|display|bring|put|pull up|let me see|zeige?|öffne)(?: (?:me|up|mir))? (?:(?:the|my|your|die|den|das|meine?|deine?) )?(?P<what>.+)$"));
+    let audio = wants_audio(req);
+    if !(req.json()["views"] == true || req.param("views").is_some()) || AT_THE_PC.is_match(&text.to_lowercase()) {
+        return chat(app, text, audio).await;
+    }
+    // (What the phone's own orders read keeps its "on my phone".)
+    let (here, said) = (HERE.is_match(text), crate::intents::normalize_phrase(text));
+    let own = || crate::phone_windows::command(text).is_some() || crate::phone_sound::command(text).is_some() || crate::phone_link::command(text, false).is_some();
+    let order = if here && SHOWS.is_match(&said) && !own() { HERE.replace(text, "") } else { text.into() };
+    let errand = far::Errand::order();
+    let mut reply = chat(app, &order, audio).await;
+    let shows = SHOWS.captures(&crate::intents::normalize_phrase(&order)).map(|c| c["what"].to_string());
+    let again = shows.as_deref().and_then(crate::phone_windows::stands);
+    let seat = if crate::tv::on_stage() && !here { Seat::Tv } else { Seat::Phone };
+    if let Some(id) = errand.opened(seat, again.as_deref()).await {
+        if seat == Seat::Tv {
+            let did = app.tools().execute(crate::tv::TOOL, &json!({ "action": "show", "what": "window", "view": id })).await;
+            info!("[SATELLITE] {id} on the TV: {}", if did.success { "done" } else { "not possible" });
+        } else {
+            // (`now`: he asked to see it. Else it waits for a tap.)
+            reply["view"] = json!({ "id": id, "title": far::name(&id), "now": shows.is_some() });
         }
     }
     reply
@@ -912,7 +946,7 @@ async fn for_account<S: AsyncWrite + Unpin>(stream: &mut S, app: &Jai, req: &Req
             crate::accounts::seen(db, name, device(req, req.key()));
             let fix = location.guest_fix(name);
             let paused = crate::accounts::get(db, name).and_then(|a| a.paused());
-            respond_json(stream, "200 OK", &json!({ "role": "guest", "name": name, "state": "idle", "paused": paused, "gps": fix.map(|f| json!({ "lat": f.lat, "lon": f.lon, "accuracy": f.accuracy_m, "address": f.address })) })).await;
+            respond_json(stream, "200 OK", &json!({ "role": "guest", "version": env!("CARGO_PKG_VERSION"), "name": name, "state": "idle", "paused": paused, "gps": fix.map(|f| json!({ "lat": f.lat, "lon": f.lon, "accuracy": f.accuracy_m, "address": f.address })) })).await;
         }
         ("POST", "/api/logout") => {
             crate::accounts::logout(db, req.key());
@@ -1041,8 +1075,8 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
             let _ = crate::accounts::phones_out(&db, |phone| Some(&phone.id) == here.as_ref());
             respond_with(&mut stream, "200 OK", "application/json; charset=utf-8", b"{\"ok\":true}", &logged_in("")).await;
         }
-        // Its touch screen: a line that stays open while that shows (`touch`).
-        ("GET", "/api/touch") => {
+        // Its touch screen, and a view of his on it: a line that stays open while that shows (`touch`, `gui_far`).
+        ("GET", "/api/touch" | "/api/view") => {
             // (From the page itself: another site's page could ask for such a line as well.)
             let own = req.header("Origin").and_then(|from| from.split_once("://")).is_some_and(|(_, host)| Some(host) == req.header("Host"));
             let Some(key) = req.header("Sec-WebSocket-Key").filter(|_| own) else {
@@ -1051,9 +1085,13 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
             match crate::ws_client::answered(stream, key).await {
                 Ok((from, to)) => {
                     // (A phone that is logged out steers no more, whatever its line is doing.)
-                    let (app, db, kept, paired) = (app.clone(), db.clone(), req.cookie().to_string(), req.header("X-JAI-Key").unwrap_or("").to_string());
-                    let still = move || crate::accounts::sirs(&db, &kept).is_some() || same_token(&paired, &app.config().read(|c| c.satellite.token.clone()));
-                    crate::touch::serve(from, to, still).await;
+                    let (jai, db, kept, paired) = (app.clone(), db.clone(), req.cookie().to_string(), req.header("X-JAI-Key").unwrap_or("").to_string());
+                    let still = move || crate::accounts::sirs(&db, &kept).is_some() || same_token(&paired, &jai.config().read(|c| c.satellite.token.clone()));
+                    if req.path == "/api/view" {
+                        crate::gui::far::serve(from, to, app.clone(), still).await;
+                    } else {
+                        crate::touch::serve(from, to, app.clone(), still, req.param("tv").is_some()).await;
+                    }
                 }
                 Err(e) => debug!("[TOUCH] {e}"),
             }
@@ -1076,7 +1114,7 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
             match heard {
                 Ok(heard) if !heard.trim().is_empty() => {
                     info!("[SATELLITE] Spoken on the phone at {peer}: {heard}");
-                    let mut reply = chat(&app, &heard, wants_audio(&req)).await;
+                    let mut reply = chat_there(&app, &heard, &req).await;
                     reply["heard"] = json!(heard);
                     respond_json(&mut stream, "200 OK", &reply).await;
                 }
@@ -1091,8 +1129,8 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
                 crate::hud_board::close_board()
             } else if crate::jai_views::is_panel(&id) {
                 crate::jai_views::close_panel(&id).is_some()
-            } else if crate::hud_dock::open_blocks().iter().any(|(open, _)| *open == id) {
-                crate::hud_dock::begin_close(&id);
+            } else if let Some((docked, _)) = crate::hud_dock::open_views().into_iter().find(|(docked, _)| crate::gui::far::view_of(docked.clone()) == id) {
+                crate::hud_dock::begin_close(&docked);
                 true
             } else {
                 false
@@ -1121,7 +1159,7 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
             }
             info!("[SATELLITE] Chat from {peer}: {text}");
             tools.stark.pulse(&["hivemind", "brain"], false);
-            let reply = chat(&app, &text, wants_audio(&req)).await;
+            let reply = chat_there(&app, &text, &req).await;
             respond_json(&mut stream, "200 OK", &reply).await;
         }
         // The phone app (`phone_link`): its status and heartbeat, the actions the PC has for it
@@ -1180,6 +1218,7 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
                 "200 OK",
                 &json!({
                     "role": "sir",
+                    "version": env!("CARGO_PKG_VERSION"),
                     "name": crate::accounts::admin(&db).map(|a| a.name),
                     "touch": crate::touch::views(),
                     "state": hud.state,
@@ -1196,6 +1235,7 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
                     "protocols": tools.protocols.list().iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
                     "wake_relay_url": tools.config.read(|c| c.satellite.wake_relay_url.clone()),
                     "board": board(),
+                    "views": crate::gui::far::closed(),
                     "lists": lists(tools.widgets.widgets()),
                     "core": core_now(&app),
                     "tv": { "known": crate::tv::known().is_some(), "there": crate::tv::on_stage(), "shows": crate::tv_show::now()["show"]["kind"] },

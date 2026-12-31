@@ -73,6 +73,8 @@ pdf-extract = "0.7"
 
 # HUD board photo and gallery blocks: PNG / JPEG / WebP decoding into egui textures.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+# What goes to the phone's page as he draws it (`gui_far`): three times as quick as `image` packs it.
+jpeg-encoder = { version = "0.6", features = ["simd"] }
 # Block World's words of light and of blocks: the party's fonts rasterised (`mc_text`).
 ab_glyph = "0.2"
 # The chess pieces and arrows at every size, and a program's icon where it is an SVG.

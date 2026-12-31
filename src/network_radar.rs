@@ -1833,6 +1833,11 @@ pub(crate) fn default_gateway() -> Option<Ipv4Addr> {
     pick_adapter(native::adapters()).map(|adapter| adapter.gateway)
 }
 
+/// The network card that answers at `ip` in the home network, as this PC last heard of it.
+pub(crate) fn card_at(ip: Ipv4Addr) -> Option<String> {
+    native::adapters().iter().find_map(|adapter| native::neighbour_mac(adapter.if_index, ip)).map(|mac| fmt_mac(&mac))
+}
+
 /// The name `ip` has on the network (reverse DNS and whatever the system resolver adds).
 pub(crate) fn host_name(ip: Ipv4Addr) -> Option<String> {
     native::reverse_name(ip)

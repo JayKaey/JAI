@@ -95,7 +95,8 @@ pub(super) fn show(ctx: &egui::Context, rt: &Handle) {
         }
         known.clone()
     };
-    for id in ids {
+    // (On a far screen the one it shows.)
+    for id in ids.into_iter().filter(|id| super::far::shows(id)) {
         if !host(ctx, rt, pictures(&id)) {
             super::lock(&PICTURE_IDS).retain(|k| *k != id);
         }
@@ -109,9 +110,9 @@ pub(super) fn show(ctx: &egui::Context, rt: &Handle) {
 fn host(ctx: &egui::Context, rt: &Handle, b: Block) -> bool {
     let viewport = ViewportId::from_hash_of(format!("jai_{}", b.id));
     // (Closed while it was a window of its own: it plays its exit first.)
-    if !super::detached_keep(ctx, viewport, (b.open)()) {
+    if !super::detached_keep(ctx, &b.id, viewport, (b.open)()) {
         crate::hud_dock::forget(&b.id);
-        return false;
+        return (b.open)();
     }
     if !crate::hud_dock::adopt(&b.id) {
         let action = super::hud_block_window(ctx, &b.id, b.title, b.size, |ui| (b.body)(ui, rt));
@@ -155,7 +156,18 @@ struct Tex {
     used: Instant,
 }
 
-static TEXTURES: LazyLock<Mutex<HashMap<String, Tex>>> = LazyLock::new(Default::default);
+/// (Each screen's own: a texture belongs to what draws it.)
+static TEXTURES: LazyLock<Mutex<HashMap<(super::far::Seat, String), Tex>>> = LazyLock::new(Default::default);
+
+/// Whether `id` is one of these blocks.
+pub(super) fn holds(id: &str) -> bool {
+    id == cameras().id || id == street().id || super::lock(&PICTURE_IDS).iter().any(|known| known == id)
+}
+
+/// A far screen shows them no more, and its textures go.
+pub(super) fn forget_textures(seat: super::far::Seat) {
+    super::lock(&TEXTURES).retain(|(on, _), _| *on != seat);
+}
 
 /// The texture of picture `key` (made or updated from its latest frame), and its size in pixels.
 fn texture(ctx: &egui::Context, key: &str) -> Option<(TextureHandle, Vec2)> {
@@ -163,7 +175,8 @@ fn texture(ctx: &egui::Context, key: &str) -> Option<(TextureHandle, Vec2)> {
     let size = vec2(frame.image.size[0] as f32, frame.image.size[1] as f32);
     let mut textures = super::lock(&TEXTURES);
     let now = Instant::now();
-    match textures.get_mut(key) {
+    let slot = (super::far::seat(), key.to_string());
+    match textures.get_mut(&slot) {
         Some(t) => {
             if t.version != frame.version {
                 t.handle.set((*frame.image).clone(), TextureOptions::LINEAR);
@@ -174,7 +187,7 @@ fn texture(ctx: &egui::Context, key: &str) -> Option<(TextureHandle, Vec2)> {
         }
         None => {
             let handle = ctx.load_texture(key, (*frame.image).clone(), TextureOptions::LINEAR);
-            textures.insert(key.to_string(), Tex { version: frame.version, handle: handle.clone(), used: now });
+            textures.insert(slot, Tex { version: frame.version, handle: handle.clone(), used: now });
             Some((handle, size))
         }
     }
@@ -183,6 +196,9 @@ fn texture(ctx: &egui::Context, key: &str) -> Option<(TextureHandle, Vec2)> {
 /// Textures nobody drew for 20 s are let go; the decoded pictures, the board's too, after an
 /// hour (looked at once a minute).
 fn forget_unused_textures() {
+    if super::far::far() {
+        return;
+    }
     super::lock(&TEXTURES).retain(|_, t| t.used.elapsed() < Duration::from_secs(20));
     static SWEPT: Mutex<Option<Instant>> = Mutex::new(None);
     let mut swept = super::lock(&SWEPT);
@@ -352,7 +368,7 @@ fn pictures_body(ui: &mut Ui, rt: &Handle, id: &str) {
             }
         });
     });
-    let strip_h = if n > 1 { 70.0 } else { 0.0 };
+    let strip_h = if n > 1 && !super::far::tv() { 70.0 } else { 0.0 };
     let avail = ui.available_size();
     let main_h = (avail.y - strip_h - 26.0).max(120.0);
     let (rect, _) = ui.allocate_exact_size(vec2(avail.x, main_h), Sense::hover());
@@ -386,7 +402,12 @@ fn pictures_body(ui: &mut Ui, rt: &Handle, id: &str) {
             let shown = full.clone().or_else(|| texture(ui.ctx(), &pic.thumb_key()));
             match shown {
                 Some((tex, px)) => {
-                    framed(ui, rect, egui::Id::new(("jai_picture_frame", id)), hash_of(&pic.full_key()), &tex, px);
+                    let frame = framed(ui, rect, egui::Id::new(("jai_picture_frame", id)), hash_of(&pic.full_key()), &tex, px);
+                    // (A finger that swipes over a whole picture turns to the next one.)
+                    let way = if super::far::phone() && frame.drag_stopped() { ui.input(|i| i.pointer.velocity()) } else { Vec2::ZERO };
+                    if way.x.abs() > 250.0_f32.max(2.0 * way.y.abs()) && ui.data(|d| d.get_temp::<ZoomPan>(frame.id)).is_none_or(|zp| zp.zoom < 1.05) {
+                        crate::image_viewer::step(Some(id), if way.x < 0.0 { 1 } else { -1 });
+                    }
                     if full.is_none() {
                         tag(&ui.painter_at(rect), rect.right_top() + vec2(-8.0, 8.0), Align2::RIGHT_TOP, "LOADING FULL RESOLUTION", super::strip_muted());
                     }
@@ -409,14 +430,14 @@ fn pictures_body(ui: &mut Ui, rt: &Handle, id: &str) {
     ui.horizontal(|ui| {
         if let Some(pic) = &current {
             muted(ui, pic.credit());
-            if !pic.page.is_empty() {
+            if !pic.page.is_empty() && !super::far::tv() {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     crate::holo_ui::link_to(ui, RichText::new("SOURCE PAGE").font(super::strip_font()).color(accent()), &pic.page);
                 });
             }
         }
     });
-    if n > 1 {
+    if strip_h > 0.0 {
         strip(ui, &album, id);
     }
 }
@@ -490,7 +511,7 @@ fn cameras_body(ui: &mut Ui, _rt: &Handle) {
         return;
     }
     // One camera large, the others beside it.
-    let side = if view.cams.len() > 1 && rect.width() > 620.0 { 230.0 } else { 0.0 };
+    let side = if view.cams.len() > 1 && rect.width() > 620.0 && !super::far::tv() { 230.0 } else { 0.0 };
     let main = Rect::from_min_max(rect.min, pos2(rect.right() - side - if side > 0.0 { 8.0 } else { 0.0 }, rect.bottom()));
     if let Some((cam, km)) = view.current() {
         camera_frame(ui, main, cam, *km, view.index + 1, false, false);

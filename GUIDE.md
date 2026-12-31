@@ -1983,14 +1983,30 @@ Four screens, by a tap below or a swipe:
   `web/`, `assets/core.wasm`). Tap the round key and speak: he answers when you stop. Held, it listens
   until you let go. He answers in his own voice, made on the PC sentence by sentence; the phone's own
   voice only steps in when that one doesn't come. "Hands-free" makes the phone his ear in another room.
-- **Touch:** your fingers steer what stands on the PC's screen or on your TV. On a view of his (the
-  Earth, a picture, a 3D model, his mind) one finger drags, two zoom, twist and tilt, and two taps go
-  closer. With "PC" chosen the phone is a touchpad with a keyboard. While you steer, the TV shows
+- **Touch:** your fingers steer what stands on the PC's screen or on your TV; two keys at the top switch
+  between them. On the PC the phone is a touchpad with a keyboard: drag to move the pointer, tap to click,
+  two fingers scroll, and two that open or close make a page, a map or a picture there larger or smaller.
+  On the TV it is the remote: a swipe moves the choice, a tap is OK, two fingers go back, or up and down for
+  the volume. A view of his (the Earth, a picture, a 3D model, his mind) has a key of its own on the side of
+  the screen it stands on: one finger drags, two zoom, twist and tilt, two taps go closer, and "To the TV" or
+  "To the PC" moves it over. "Earth" opens the Earth there. While you steer, the TV shows
   single pictures that come at once instead of the film, which is two or three seconds behind.
 - **Control:** what plays, with its cover, its place in the song and the keys for it; the keys for
-  your TV; lock, sleep, wake and your protocols; your widgets.
-- **More:** files to and from the phone, the board, your lists, a note, the scanner, colours for the
+  your TV; his windows (below); lock, sleep, wake and your protocols; your widgets.
+- **More:** files to and from the phone, your lists, a note, the scanner, colours for the
   phone alone, the phones that are logged in, and a new password (every other phone then logs in again).
+
+**His windows on the phone** (`gui_far.rs`). Control, Windows lists what is open and what he can open there:
+the Earth, your home network, the disk map, chess, your clips, the mixer, the settings, the Feature Lab, these
+changes. A tap brings the window over; "show me the Earth on my phone" does the same by word, and what you ask
+for on the page itself opens on the page. The PC draws it anew for the phone, upright and as fine as the phone's
+own screen: what stands side by side on the PC stands one below the other, and every key is large enough for a
+finger. Drag, zoom with two fingers, press long for the right mouse button; a tap into a text field brings the
+phone's keyboard. What opens from inside a window ("how it works" in the changes) lies over it, and the phone's
+way back leads to the first. A window stands on one screen at a time. The keys above it send it to the TV or back to the
+PC, "Back" closes it, or gives it back to the PC if it came from there. Whatever only makes sense at the PC stays
+there: accounts, sign-ins, the voice set-up, target practice. So do the pictures of your cameras. A line of the phone network shows it a little coarser
+while something moves, and sharp again as soon as it rests.
 
 **The PC's sound on the phone.** The switch "Listen on this phone" (Control, Music) or "let me listen to
 the music on my phone" sends what the PC plays there: the music player's sound, or while it is silent
@@ -3320,8 +3336,17 @@ connections, under Samsung TV.
 
 **He works it** as its remote does: "turn the TV on", "turn the TV down", "set the TV to 15", "mute the
 TV", "pause the TV", "next channel on the TV", "switch the TV to HDMI 2", "open YouTube on the TV" (also
-Netflix, Prime Video, Disney Plus, Spotify and Apple TV), "press OK on the TV", "go back on the TV", "is the
-TV on?". "Forget my TV" ends the connection.
+Netflix, Prime Video, Disney Plus, Spotify, Apple TV, the ARD and ZDF Mediathek, Joyn, RTL+, DAZN and some
+more), "press OK on the TV", "go back on the TV", "is the TV on?". "Forget my TV" ends the connection.
+
+**Your phone is its remote.** Under Control, TV the phone's page says whether the TV is on, which app is open
+there and how loud it is, and one key turns it on or off. "Remote" has the arrows with OK, Back, Home, Source,
+the volume, the channels and, behind "1 2 3", the figures of a channel; an arrow or a volume key that is held goes
+on by itself. The line below writes into the field that is open on the TV, a search for example. "Apps" shows
+which of the apps he knows are on your TV; a tap opens one. "Show" brings him, your music or your screen there.
+The keys go to this PC and from here to the TV, so they work away from home, too. What you write goes to the TV
+and is kept nowhere. A TV on a cable sleeps with another network card than the one it names: he learns it while
+the TV is on, so the very first time it may have to be turned on by hand.
 
 **With the TV's remote alone.** Once he was there, the TV's browser knows him: open it on the TV, choose his
 page (it stands among the recent ones, or make it the start page) and press OK, and he comes, with no word to
@@ -3344,8 +3369,12 @@ he comes back into it by himself. Two things a Samsung TV asks for first:
 
 **What stands on the PC, on the TV** (`tv_show.rs`). "Show my screen on the TV" (or "my second monitor",
 "this window", "Discord"): a live film of it with the PC's sound, as large as the TV takes (1920 × 1080)
-and a second or two behind. "Show the news on the TV", "move the Earth to my TV": a view of his
-own he opens here for it. What he only says, such as the weather, stands there in large letters. "Show my holiday pictures on the
+and a second or two behind. "Show the news on the TV", "move the Earth to my TV": a view of his own he draws for
+the TV itself, over its whole screen, in large type and without the keys nobody can press there; nothing of it
+stands on the PC meanwhile. "Move it to my PC" brings it back. A list that is longer than the screen goes down by
+itself, slowly, rests at its end and comes up again. What he only says, such as the weather, stands
+there in large letters. "Show it on the TV" is what came up last: a window of his (within two minutes), or what he
+has just told you, before a video that waits in the browser or the program in front. "Show my holiday pictures on the
 TV", "show the pictures from yesterday on the TV": they take turns, and "next picture on the TV" turns to the next. "Put the timer on the TV", "show the time on the
 TV", "put happy birthday on the TV". "Count down to New Year on the TV" shows the last minute in large
 figures, then the year and fireworks. "Take that off the TV" ends it. While he speaks, a film is quieter.

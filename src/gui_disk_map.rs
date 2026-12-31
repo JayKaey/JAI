@@ -106,9 +106,11 @@ fn body(ui: &mut Ui, _rt: &Handle) {
 /// without windows).
 pub(super) fn show(ctx: &egui::Context, rt: &Handle) {
     // (Closed while it was its own window: it plays its exit first.)
-    if !super::detached_keep(ctx, ViewportId::from_hash_of("jai_disk_map"), crate::disk_map::is_open()) {
+    if !super::detached_keep(ctx, ID, ViewportId::from_hash_of("jai_disk_map"), crate::disk_map::is_open()) {
         crate::hud_dock::forget(ID);
-        super::lock(&LAST).take();
+        if !crate::disk_map::is_open() {
+            super::lock(&LAST).take();
+        }
         return;
     }
     if !crate::hud_dock::adopt(ID) {
@@ -248,7 +250,11 @@ struct Metrics {
 
 impl Metrics {
     fn new(size: Vec2) -> Self {
-        let s = (size.x / 1090.0).min(size.y / 650.0).clamp(0.75, 1.3);
+        let s = match super::far::seat() {
+            super::far::Seat::Pc => (size.x / 1090.0).min(size.y / 650.0).clamp(0.75, 1.3),
+            super::far::Seat::Phone => 1.1,
+            super::far::Seat::Tv => 1.2,
+        };
         Self { s, head: (25.0 * s).max(18.0), mono: (10.5 * s).max(9.5), small: (9.5 * s).max(9.0), label: (11.5 * s).max(10.0), tile: (11.0 * s).max(9.5), big: (21.0 * s).max(15.0) }
     }
 }
@@ -400,18 +406,22 @@ fn draw_panel(ui: &mut Ui, snap: &Snapshot) -> Option<Action> {
 
     // DISK MAP, and LIVE on the right.
     let head = display(m.head);
-    let top = Rect::from_min_size(rect.min, vec2(rect.width(), row_h(&ctx, &head)));
+    // (The phone's page has the name above the picture.)
+    let phone = super::far::phone();
+    let top = Rect::from_min_size(rect.min, vec2(rect.width(), if phone { 0.0 } else { row_h(&ctx, &head) }));
     let live = mono(m.mono);
     let live_rect = Rect::from_min_max(pos2(top.right() - measure(&ctx, "LIVE", &live).x - 2.0, top.top()), pos2(top.right() - 2.0, top.bottom()));
     let mut title_end = top.right();
-    if put(&p, live_rect, "LIVE", &live, ink(), Align2::RIGHT_CENTER, false).is_some() {
+    if !phone && put(&p, live_rect, "LIVE", &live, ink(), Align2::RIGHT_CENTER, false).is_some() {
         let dot = 3.5 * m.s;
         let pulse = if scanning { 0.45 + 0.55 * (0.5 + 0.5 * (now * 5.0).sin() as f32) } else { 1.0 };
         let centre = pos2(live_rect.left() - dot - 5.0 * m.s, live_rect.center().y);
         p.circle_filled(centre, dot, crate::holo::theme().accent().gamma_multiply(pulse));
         title_end = centre.x - dot - 12.0 * m.s;
     }
-    put(&p, Rect::from_min_max(top.min, pos2(title_end, top.bottom())), "DISK MAP", &head, ink(), Align2::LEFT_CENTER, false);
+    if !phone {
+        put(&p, Rect::from_min_max(top.min, pos2(title_end, top.bottom())), "DISK MAP", &head, ink(), Align2::LEFT_CENTER, false);
+    }
 
     // "SCANNING C:\" or "C:\ · 223 GB · 1,336,317 FILES · 315,942 FOLDERS".
     let sub_font = mono(m.mono);
@@ -439,12 +449,13 @@ fn draw_panel(ui: &mut Ui, snap: &Snapshot) -> Option<Action> {
     if main.height() >= 48.0 && main.width() >= 120.0 {
         let gap = 14.0 * m.s;
         let side_w = if main.width() >= 560.0 { (main.width() * 0.29).clamp(200.0, 330.0) } else { 0.0 };
-        let map = if side_w > 0.0 { Rect::from_min_max(main.min, pos2(main.right() - side_w - gap, main.bottom())) } else { main };
+        let half = main.top() + main.height() * 0.54;
+        let map = if phone { Rect::from_min_max(main.min, pos2(main.right(), half)) } else if side_w > 0.0 { Rect::from_min_max(main.min, pos2(main.right() - side_w - gap, main.bottom())) } else { main };
         let (clicked, animating) = draw_map(ui, &p, map, snap, &m, now, &c);
         action = action.or(clicked);
         moving |= animating;
-        if side_w > 0.0 {
-            let side = Rect::from_min_max(pos2(main.right() - side_w, main.top()), main.max);
+        if side_w > 0.0 || phone {
+            let side = if phone { Rect::from_min_max(pos2(main.left(), half + gap), main.max) } else { Rect::from_min_max(pos2(main.right() - side_w, main.top()), main.max) };
             action = action.or(draw_side(ui, &p, side, snap, &m, now, &c));
         }
     }
@@ -553,8 +564,11 @@ fn footer(p: &Painter, area: Rect, snap: &Snapshot, font: &FontId, c: &Colours) 
     if st.cloud_bytes > 0 {
         parts.push(format!("{} IN THE CLOUD", dm::format_size(st.cloud_bytes)));
     }
-    parts.push("CLICK: OPEN".to_string());
-    parts.push("RIGHT-CLICK: BACK".to_string());
+    match super::far::seat() {
+        super::far::Seat::Pc => parts.extend(["CLICK: OPEN".to_string(), "RIGHT-CLICK: BACK".to_string()]),
+        super::far::Seat::Phone => parts.push("TAP: OPEN".to_string()),
+        super::far::Seat::Tv => {}
+    }
     put_parts(p, area, &parts, font, super::strip_muted(), Align2::LEFT_CENTER);
 }
 
@@ -1166,11 +1180,12 @@ fn draw_side(ui: &mut Ui, p: &Painter, side: Rect, snap: &Snapshot, m: &Metrics,
     let ctx = ui.ctx().clone();
     let gap = 10.0 * m.s;
     let button_font = mono(m.mono);
-    let button_h = row_h(&ctx, &button_font) + 10.0 * m.s;
+    let (phone, tv) = (super::far::phone(), super::far::tv());
+    let button_h = if tv { -gap } else if phone { 42.0 } else { row_h(&ctx, &button_font) + 10.0 * m.s };
     let buttons = Rect::from_min_max(pos2(side.left(), side.bottom() - button_h), side.max);
-    let mut action = draw_buttons(ui, p, buttons, snap, &button_font, m, c);
+    let mut action = if tv { None } else { draw_buttons(ui, p, buttons, snap, &button_font, m, c) };
     let room = Rect::from_min_max(side.min, pos2(side.right(), buttons.top() - gap));
-    let d = (side.width() * 0.38).clamp(56.0, 118.0).min(room.height() * 0.32);
+    let d = if phone { 0.0 } else { (side.width() * 0.38).clamp(56.0, 118.0).min(room.height() * 0.32) };
     let mut y = room.top();
     if d >= 44.0 {
         ring_block(p, Rect::from_min_size(room.min, vec2(room.width(), d)), snap, m, now, c);
@@ -1456,9 +1471,12 @@ fn largest(ui: &mut Ui, p: &Painter, area: Rect, snap: &Snapshot, m: &Metrics, c
 /// `< BACK`, `EXPLORER` and `RESCAN`: outlined, with a short accent on the top edge.
 fn draw_buttons(ui: &mut Ui, p: &Painter, area: Rect, snap: &Snapshot, font: &FontId, m: &Metrics, c: &Colours) -> Option<Action> {
     let gap = 6.0 * m.s;
-    let w = (area.width() - 2.0 * gap) / 3.0;
     let ready = matches!(snap.phase, Phase::Scanning | Phase::Done | Phase::Failed);
-    let buttons = [("< BACK", !snap.view.is_empty(), Action::Back), ("EXPLORER", ready && !snap.demo, Action::Explorer), ("RESCAN", ready, Action::Rescan)];
+    let mut buttons = vec![("< BACK", !snap.view.is_empty(), Action::Back), ("EXPLORER", ready && !snap.demo, Action::Explorer), ("RESCAN", ready, Action::Rescan)];
+    if super::far::phone() {
+        buttons.remove(1); // (that one opens on the PC)
+    }
+    let w = (area.width() - (buttons.len() - 1) as f32 * gap) / buttons.len() as f32;
     let mut action = None;
     for (i, (label, enabled, act)) in buttons.into_iter().enumerate() {
         let r = Rect::from_min_size(pos2(area.left() + i as f32 * (w + gap), area.top()), vec2(w, area.height()));

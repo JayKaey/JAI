@@ -15,7 +15,7 @@ use tokio::runtime::Handle;
 use tracing::warn;
 
 /// The block's id on the board.
-const ID: &str = "audio_mixer";
+pub(super) const ID: &str = "audio_mixer";
 const TITLE: &str = "Mixer // every channel";
 /// How often the channels are read while the block is open.
 const READ_EVERY: Duration = Duration::from_millis(500);
@@ -67,11 +67,20 @@ fn refresh(rt: &Handle) {
     });
 }
 
-/// One channel: its name, its fader, its level and its mute key.
-fn row(ui: &mut Ui, channel: &mut Channel, rt: &Handle) {
-    let touched = || *lock(&LAST_TOUCH) = Some(Instant::now());
+fn touched() {
+    *lock(&LAST_TOUCH) = Some(Instant::now());
+}
+
+fn name(ui: &mut Ui, channel: &Channel) {
     ui.label(RichText::new(channel.label.to_uppercase()).font(crate::holo::font(Face::Label, 9.0)).color(strip_ink()));
-    ui.spacing_mut().slider_width = FADER_WIDTH;
+}
+
+fn percent(ui: &mut Ui, channel: &Channel) {
+    ui.label(RichText::new(format!("{:>3} %", channel.percent)).font(crate::holo::font(Face::Mono, 11.0)).color(strip_muted()));
+}
+
+fn fader(ui: &mut Ui, channel: &mut Channel, rt: &Handle, wide: f32) {
+    ui.spacing_mut().slider_width = wide;
     let mut level = f32::from(channel.percent);
     if ui.add(crate::holo_ui::Slider::new(&mut level, 0.0..=100.0).show_value(false)).changed() {
         channel.percent = level.round() as u8;
@@ -79,7 +88,9 @@ fn row(ui: &mut Ui, channel: &mut Channel, rt: &Handle) {
         let (target, percent) = (channel.target.clone(), channel.percent);
         rt.spawn(async move { crate::audio_mixer::slide(&target, percent).await });
     }
-    ui.label(RichText::new(format!("{:>3} %", channel.percent)).font(crate::holo::font(Face::Mono, 11.0)).color(strip_muted()));
+}
+
+fn mute(ui: &mut Ui, channel: &mut Channel, rt: &Handle) {
     if crate::holo_ui::key_on(ui, if channel.muted { "MUTED" } else { "MUTE" }, channel.muted).clicked() {
         channel.muted = !channel.muted;
         touched();
@@ -94,7 +105,6 @@ fn row(ui: &mut Ui, channel: &mut Channel, rt: &Handle) {
             }
         });
     }
-    ui.end_row();
 }
 
 fn body(ui: &mut Ui, rt: &Handle) {
@@ -109,10 +119,48 @@ fn body(ui: &mut Ui, rt: &Handle) {
     crate::holo_block::faded(ui, egui::ScrollArea::both().auto_shrink([false; 2]), |ui| rows(ui, &mut channels, rt));
 }
 
+/// On the TV, where nobody moves a fader: each across the whole screen, as high as their number allows.
+fn levels(ui: &mut Ui, channels: &[Channel]) {
+    let t = crate::holo::theme();
+    let high = (ui.available_height() / channels.len() as f32 - ui.spacing().item_spacing.y).clamp(38.0, 72.0);
+    for channel in channels {
+        let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), high), egui::Sense::hover());
+        let (p, mid) = (ui.painter(), r.center().y);
+        let name = crate::holo::galley_within(p, Face::Label, &channel.label, 14.0, t.ink(), r.width() * 0.30);
+        p.galley(egui::pos2(r.left(), mid - name.size().y / 2.0), name, t.ink());
+        let bar = egui::Rect::from_min_max(egui::pos2(r.left() + r.width() * 0.33, mid - high * 0.17), egui::pos2(r.right() - 110.0, mid + high * 0.17));
+        let (level, colour) = if channel.muted { ("MUTED".to_string(), t.muted()) } else { (format!("{} %", channel.percent), t.accent()) };
+        crate::holo_kit::cells(p, bar, f32::from(channel.percent) / 100.0, 60, colour, 1.0);
+        crate::holo::text(p, r.right_center(), egui::Align2::RIGHT_CENTER, Face::Figure, &level, 22.0, if channel.muted { t.muted() } else { t.ink() });
+    }
+}
+
+/// The channels, each a name, a fader, a level and a mute key. (On the phone the fader has a line of its own.)
 fn rows(ui: &mut Ui, channels: &mut [Channel], rt: &Handle) {
+    if super::far::tv() {
+        return levels(ui, channels);
+    }
+    if super::far::phone() {
+        for channel in channels.iter_mut() {
+            ui.horizontal(|ui| {
+                name(ui, channel);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    mute(ui, channel, rt);
+                    percent(ui, channel);
+                });
+            });
+            fader(ui, channel, rt, ui.available_width() - 12.0);
+            ui.add_space(14.0);
+        }
+        return;
+    }
     egui::Grid::new("mixer_channels").num_columns(4).spacing([12.0, 8.0]).show(ui, |ui| {
         for channel in channels.iter_mut() {
-            row(ui, channel, rt);
+            name(ui, channel);
+            fader(ui, channel, rt, FADER_WIDTH);
+            percent(ui, channel);
+            mute(ui, channel, rt);
+            ui.end_row();
         }
     });
 }
@@ -120,7 +168,7 @@ fn rows(ui: &mut Ui, channels: &mut [Channel], rt: &Handle) {
 /// Registers the mixer while it is open (a window of its own; a block on the board in a session without windows).
 pub(super) fn show(ctx: &egui::Context, rt: &Handle) {
     // (Closed while it was its own window: it plays its exit first.)
-    if !super::detached_keep(ctx, ViewportId::from_hash_of("jai_audio_mixer"), OPEN.load(Ordering::Acquire)) {
+    if !super::detached_keep(ctx, ID, ViewportId::from_hash_of("jai_audio_mixer"), OPEN.load(Ordering::Acquire)) {
         crate::hud_dock::forget(ID);
         return;
     }

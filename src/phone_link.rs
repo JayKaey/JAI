@@ -159,7 +159,7 @@ pub fn action_of(id: u64, text: &str) -> Option<Value> {
             }
         }
     }
-    if ["AIRDROP|", "SCAN|", "LISTEN|"].iter().any(|page| text.starts_with(page)) {
+    if ["AIRDROP|", "SCAN|", "LISTEN|", "VIEW|"].iter().any(|page| text.starts_with(page)) {
         return None;
     }
     Some(json!({ "id": id, "kind": "show", "args": { "text": text } }))
@@ -601,6 +601,10 @@ pub fn command(text: &str, from_app: bool) -> Option<(&'static str, Value)> {
     }
     if let Some(m) = re!(r"(?i)^(?:open|launch|start|öffne|öffnen|starte)\s+(?:the\s+|die\s+|den\s+|das\s+)?(.+?)(?:\s+app)?$").captures(c) {
         let app = m[1].trim();
+        // ("Open the Earth on my phone": a window of his own, and no app.)
+        if marked && !PHONE_APPS.contains(&app.to_lowercase().as_str()) && crate::phone_windows::command(text).is_some() {
+            return None;
+        }
         if marked || PHONE_APPS.contains(&app.to_lowercase().as_str()) {
             return tool("open_app", json!({ "app": app }));
         }
@@ -838,6 +842,8 @@ mod tests {
         assert_eq!(t("navigate to Musterstadt on my phone"), Some(("maps".into(), json!({ "destination": "Musterstadt", "mode": null }))));
         assert_eq!(t("take me to Musterstadt on foot on my phone"), Some(("maps".into(), json!({ "destination": "Musterstadt", "mode": "walking" }))));
         assert_eq!(t("open Spotify on my phone"), Some(("open_app".into(), json!({ "app": "Spotify" }))));
+        assert_eq!(t("open the settings app on my phone"), Some(("open_app".into(), json!({ "app": "settings" }))));
+        assert_eq!((t("open the Earth on my phone"), t("Öffne den Mixer auf meinem Handy"), t("open the settings on my phone")), (None, None, None), "his own windows");
         assert_eq!(t("skip the song on my phone"), Some(("music".into(), json!({ "cmd": "next" }))));
         assert_eq!(t("play Back in Black on my phone"), Some(("music".into(), json!({ "cmd": "play", "query": "Back in Black" }))));
         assert_eq!(t("copy https://example.com to my phone"), Some(("clipboard".into(), json!({ "text": "https://example.com" }))));

@@ -11,7 +11,7 @@ use crate::workshop::{self, Answer, View};
 use eframe::egui::{self, Frame, Margin, RichText, Ui, ViewportBuilder, ViewportClass, ViewportCommand, ViewportId};
 use std::time::Duration;
 
-const ID: &str = "workshop";
+pub(super) const ID: &str = "workshop";
 
 fn heading(v: &View) -> String {
     format!("Workshop // {}", crate::crash_guard::clip(&v.task, 48))
@@ -98,7 +98,7 @@ fn body(ui: &mut Ui) {
             holo_ui::item(ui, format!("{mark} · {step}"), status == "in_progress");
         }
     }
-    let footer = crate::holo_kit::KEY_H * 2.0 + 30.0;
+    let footer = crate::holo_ui::key_h() * 2.0 + 30.0;
     let area = egui::ScrollArea::vertical().max_height((ui.available_height() - footer).max(80.0)).auto_shrink([false, false]).stick_to_bottom(true);
     crate::holo_block::faded(ui, area, |ui| {
         if v.steps.is_empty() && v.live.is_empty() && v.thinking.is_empty() && v.report.is_empty() {
@@ -172,7 +172,7 @@ fn body(ui: &mut Ui) {
 /// The window while the workshop is open (a block on the board in a session without windows).
 pub(super) fn show(ctx: &egui::Context) {
     let viewport = ViewportId::from_hash_of("jai_workshop");
-    if !super::detached_keep(ctx, viewport, workshop::is_open()) {
+    if !super::detached_keep(ctx, ID, viewport, workshop::is_open()) {
         crate::hud_dock::forget(ID);
         return;
     }

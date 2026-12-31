@@ -1464,9 +1464,12 @@ struct Grid {
 /// more than the screen can take as it is has its last large blocks (charts, maps, videos) made
 /// ordinary ones. Every block gets a place as long as the screen has one cell for each.
 fn grid(report: &Report, area: Rect, research: bool) -> Grid {
-    let reserve = 1 + usize::from(research);
+    // (On the TV no emblem stands beside it: few blocks have the whole screen.)
+    let emblem = !far::far();
+    let least = if emblem { 3 } else { 1 };
+    let reserve = usize::from(emblem) + usize::from(research);
     let max_cols = (((area.width() + GRID_GAP) / (MIN_CELL[0] + GRID_GAP)).floor() as usize).clamp(2, 6);
-    let max_rows = (((area.height() + GRID_GAP) / (MIN_CELL[1] + GRID_GAP)).floor() as usize).clamp(3, 8);
+    let max_rows = (((area.height() + GRID_GAP) / (MIN_CELL[1] + GRID_GAP)).floor() as usize).clamp(least, 8);
     let mut sizes: Vec<(usize, usize)> = report.blocks.iter().map(Block::cells).collect();
     let demand = |sizes: &[(usize, usize)]| sizes.iter().map(|(w, h)| w * h).sum::<usize>() + reserve;
     // More than the screen holds: the last large blocks give up their extra cells.
@@ -1476,10 +1479,10 @@ fn grid(report: &Report, area: Rect, research: bool) -> Grid {
             None => break,
         }
     }
-    let mut rows = demand(&sizes).div_ceil(max_cols).clamp(3, max_rows);
+    let mut rows = demand(&sizes).div_ceil(max_cols).clamp(least, max_rows);
     loop {
-        let cols = demand(&sizes).div_ceil(rows).clamp(3.min(max_cols), max_cols);
-        let mut reserved = vec![(cols - 1, rows - 1)];
+        let cols = demand(&sizes).div_ceil(rows).max(sizes.iter().map(|(w, _)| *w).max().unwrap_or(1)).clamp(least.min(max_cols), max_cols);
+        let mut reserved = if emblem { vec![(cols - 1, rows - 1)] } else { Vec::new() };
         if research {
             reserved.push((0, rows - 1));
         }
@@ -1512,11 +1515,53 @@ fn grid(report: &Report, area: Rect, research: bool) -> Grid {
 /// Each block is as big as what it shows (`natural_size`) inside its cell(s), drawn towards the
 /// middle of the board.
 pub fn layout(report: &Report, area: Rect, research: bool) -> Vec<Option<Rect>> {
+    if far::phone() {
+        return column(report, area);
+    }
     cells(report, area, research)
         .into_iter()
         .zip(&report.blocks)
         .map(|(slot, block)| slot.map(|slot| towards_centre(slot, natural_size(block, slot.size(), picture_size(block)), area)))
         .collect()
+}
+
+
+/// On the phone they stand one below the other, each as wide as it is.
+fn column(report: &Report, area: Rect) -> Vec<Option<Rect>> {
+    let (wide, mut y) = (area.width(), area.top());
+    let place = |block: &Block| {
+        // (A text is as long as it is; what fills its room has proportions of its own.)
+        let high = match &block.kind {
+            BlockKind::NoteStack { .. } | BlockKind::MediaCard { .. } => 2000.0,
+            BlockKind::BarChart { bars, .. } => (90.0 + 30.0 * bars.len() as f32).clamp(wide * 0.7, wide * 1.4),
+            _ => wide * 0.8,
+        };
+        let known = picture_size(block).or(Some([4, 3]));
+        let high = natural_size(block, vec2(wide, high), known).y;
+        let at = Rect::from_min_size(pos2(area.left(), y), vec2(wide, high));
+        y = at.bottom() + 14.0;
+        Some(at)
+    };
+    report.blocks.iter().map(place).collect()
+}
+
+/// How high the board is on a phone `wide` points across.
+pub fn height_on_the_phone(wide: f32) -> f32 {
+    let b = board();
+    let shown = b.shown.as_ref().map_or(0.0, |shown| column(&shown.report, Rect::from_min_size(Pos2::ZERO, vec2(wide, 0.0))).iter().flatten().last().map_or(0.0, |r| r.bottom()));
+    shown + if b.research.is_some() { RESEARCH_BLOCK_SIZE[1] + 14.0 } else { 0.0 }
+}
+
+pub fn block_count() -> usize {
+    board().shown.as_ref().map_or(1, |shown| shown.report.blocks.len())
+}
+
+/// What the board is about, while there is one, and when that came up.
+pub fn topic() -> Option<(String, Instant)> {
+    let b = board();
+    let shown = b.shown.as_ref().map(|shown| (shown.report.topic.clone(), shown.at));
+    let research = b.research.as_ref().map(|r| (r.topic.clone(), r.started));
+    shown.into_iter().chain(research).max_by_key(|(_, at)| *at)
 }
 
 /// The grid cell(s) of each block: the room it may take.
@@ -1552,7 +1597,7 @@ pub fn natural_size(block: &Block, cell: Vec2, picture: Option<[usize; 2]>) -> V
     let size = match &block.kind {
         BlockKind::NoteStack { notes } => {
             // The longest page decides, so turning the pages never resizes the block.
-            let paged = if notes.len() > 1 { 22.0 } else { 0.0 };
+            let paged = if notes.len() > 1 { page_key_h() - 4.0 } else { 0.0 };
             let chars = notes.iter().map(|n| n.body.chars().count()).max().unwrap_or(0);
             let head = notes.iter().map(|n| n.headline.chars().count()).max().unwrap_or(0);
             // A few words need no full cell's width.
@@ -1627,7 +1672,7 @@ pub fn spotlight_rect(area: Rect) -> Rect {
 /// The research block's rectangle beside a report: its reserved bottom-left grid cell (no wider
 /// than the column, no taller than the row), else the full-size block.
 pub fn research_rect_for(report: Option<&Report>, area: Rect) -> Rect {
-    let Some(report) = report else { return research_rect(area) };
+    let Some(report) = report.filter(|_| !far::phone()) else { return research_rect(area) };
     let grid = grid(report, area, true);
     let cw = (area.width() - GRID_GAP * (grid.cols as f32 - 1.0)) / grid.cols as f32;
     let rh = (area.height() - GRID_GAP * (grid.rows as f32 - 1.0)) / grid.rows as f32;
@@ -1637,7 +1682,7 @@ pub fn research_rect_for(report: Option<&Report>, area: Rect) -> Rect {
 
 /// The research block's rectangle (bottom-left of the board).
 pub fn research_rect(area: Rect) -> Rect {
-    Rect::from_min_size(pos2(area.left(), area.bottom() - RESEARCH_BLOCK_SIZE[1]), vec2(RESEARCH_BLOCK_SIZE[0], RESEARCH_BLOCK_SIZE[1]))
+    Rect::from_min_size(pos2(area.left(), area.bottom() - RESEARCH_BLOCK_SIZE[1]), vec2(RESEARCH_BLOCK_SIZE[0].min(area.width()), RESEARCH_BLOCK_SIZE[1]))
 }
 
 /// Where the research block is `age` seconds after the agent started: it flies in from the left
@@ -1991,13 +2036,18 @@ fn subject_of(report: &Report, index: usize, front: usize) -> crate::hud_suggest
 
 /// The `[ < PREV ]` / `[ NEXT > ]` keys of a stacked block (88 × 26 px in its bottom corners).
 fn nav_keys(front: Rect) -> [Rect; 2] {
-    let (w, h) = (PAGE_KEY[0], PAGE_KEY[1]);
+    let (w, h) = (PAGE_KEY[0], page_key_h());
     let y = front.bottom() - 8.0 - h;
     [Rect::from_min_size(pos2(front.left() + 8.0, y), vec2(w, h)), Rect::from_min_size(pos2(front.right() - 8.0 - w, y), vec2(w, h))]
 }
 
 /// The page keys' size (the least a `[ < PREV ]` / `[ NEXT > ]` hitbox may be is 84 × 24 px).
 pub const PAGE_KEY: [f32; 2] = [88.0, 26.0];
+
+/// … and under a finger.
+fn page_key_h() -> f32 {
+    if far::phone() { 40.0 } else { PAGE_KEY[1] }
+}
 
 /// Where the `[ < PREV ]` and `[ NEXT > ]` keys of the board's first stacked block are inside
 /// `area` right now (the spotlight's when that block is maximised). None without a stack.
@@ -2072,7 +2122,7 @@ fn header_key_hit(p: &Painter, block: &Block, front: usize, slot: Rect, pointer:
         _ => None,
     };
     let r = front_rect(slot, stack);
-    if r.width() < KEYS_FROM {
+    if r.width() < KEYS_FROM || far::far() {
         return None;
     }
     let [close, pin] = header_keys(p, r);
@@ -2093,6 +2143,7 @@ fn front_rect(slot: Rect, stack: Option<(usize, usize)>) -> Rect {
     Rect::from_min_max(pos2(body.left(), body.top() + 4.0 * depth), pos2(body.right() - 4.0 * depth, body.bottom()))
 }
 
+use crate::gui::far;
 use crate::holo::{self, a, lit, mix, stroke, Face, Light};
 use crate::{holo_frame, holo_kit};
 
@@ -2159,13 +2210,13 @@ fn frame(p: &Painter, slot: Rect, block: &Block, index: Option<usize>, active: b
     let clock = p.ctx().input(|i| i.time);
     let focus = p.ctx().animate_bool_with_time(egui::Id::new(("jai_board_focus", &block.label, index)), active, crate::holo_motion::TOUCH);
     // (Its keys' room is kept free of the title.)
-    let shown_keys = keys.filter(|_| r.width() >= KEYS_FROM).map_or(0, |_| if r.width() >= PIN_FROM { 2 } else { 1 });
+    let shown_keys = keys.filter(|_| r.width() >= KEYS_FROM && !far::far()).map_or(0, |_| if r.width() >= PIN_FROM { 2 } else { 1 });
     let key_rects = header_keys(p, r);
     let keys_left = if shown_keys > 0 { key_rects[shown_keys - 1].left() - 8.0 } else { r.right() - holo_frame::PAD };
     let tab = index.map(|i| format!("{:02}", i + 1)).unwrap_or_default();
     let laid = holo_frame::plate(p, r, &holo_frame::Plate { index: &tab, title: &block.label, focus, open, alpha: 1.0, clock, reserve: r.right() - holo_frame::PAD - keys_left + 18.0 });
     let shown = laid.content;
-    let inner = if stack.is_some_and(|(_, n)| n > 1) { Rect::from_min_max(laid.body.min, laid.body.max - vec2(0.0, PAGE_KEY[1] + 2.0)) } else { laid.body };
+    let inner = if stack.is_some_and(|(_, n)| n > 1) { Rect::from_min_max(laid.body.min, laid.body.max - vec2(0.0, page_key_h() + 2.0)) } else { laid.body };
     if shown <= 0.003 {
         return (inner, 0.0);
     }
@@ -2381,6 +2432,14 @@ impl BoardView {
         (click, animating)
     }
 
+    /// It stands on another screen: its windows go.
+    pub fn put_away(&mut self) {
+        for (viewport, card) in self.cards.drain() {
+            crate::gui::piece_window_gone(viewport);
+            crate::own_windows::hold(&card.title, false);
+        }
+    }
+
     /// Paints the research block, the board (cascade, spotlight, collapse) and handles clicks.
     /// Returns what a click did and whether something is still animating.
     pub fn paint(&mut self, ui: &mut Ui, area: Rect, rt: &tokio::runtime::Handle) -> (Option<BoardClick>, bool) {
@@ -2477,7 +2536,7 @@ impl BoardView {
                     }
                     continue;
                 }
-                if spot_shown == Some(i) {
+                if spot_shown == Some(i) && !far::phone() {
                     continue;
                 }
                 // Cascade: 30 ms per block, each with its entrance.
@@ -2505,7 +2564,8 @@ impl BoardView {
                     animating = true;
                 }
                 // Every block moves with the mouse (drag anywhere on it); a click still maximises.
-                let response = ui.interact(r, ui.id().with(("hud_block", i)), Sense::click_and_drag());
+                // (On a phone the finger that drags scrolls the board.)
+                let response = ui.interact(r, ui.id().with(("hud_block", i)), if far::phone() { Sense::click() } else { Sense::click_and_drag() });
                 if response.drag_started() {
                     self.drag_from = Some((i, self.moved.get(&i).copied().unwrap_or_default()));
                 }
@@ -2557,6 +2617,13 @@ impl BoardView {
                     let _ = turn_page(key.unwrap_or(Page::Next));
                     animating = true;
                     click = Some(BoardClick::Flipped);
+                } else if response.clicked() && far::phone() {
+                    // (It is as large as it gets there. A video plays on the phone itself.)
+                    if let BlockKind::MediaCard { images, .. } = &block.kind {
+                        if let Some(id) = images.first().and_then(|url| youtube_id(url)) {
+                            ui.ctx().open_url(egui::OpenUrl::new_tab(format!("https://www.youtube.com/watch?v={id}")));
+                        }
+                    }
                 } else if response.clicked() && spot.is_none() {
                     let mut b = board();
                     b.spotlight = Some((i, Instant::now()));
@@ -2570,7 +2637,7 @@ impl BoardView {
             }
             // The spotlight frame, gliding between the block's grid slot and the centre. (A
             // block in a window of its own grows where it stands.)
-            if let Some(i) = spot_shown.filter(|_| !own) {
+            if let Some(i) = spot_shown.filter(|_| !own && !far::phone()) {
                 let from = rects[i].unwrap_or_else(|| spotlight_rect(area).shrink(120.0));
                 let r = lerp_rect(from, spotlight_rect(area), spot_t);
                 let backdrop = painter.clone();
@@ -3386,6 +3453,38 @@ mod tests {
             sources: vec!["https://store.steampowered.com".into(); 42],
             id: None,
         }
+    }
+
+    /// On his phone the blocks stand one below the other, each as wide as the phone, with nothing cut off; on the TV they
+    /// fill the screen.
+    #[test]
+    fn a_report_fits_his_phone_and_his_tv() {
+        let _guard = test_lock();
+        present(report());
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        far::drawn_for(far::Seat::Phone, || {
+            let high = height_on_the_phone(360.0);
+            let all: Vec<Rect> = layout(&report(), Rect::from_min_size(Pos2::ZERO, vec2(360.0, high)), false).into_iter().flatten().collect();
+            assert_eq!(all.len(), report().blocks.len());
+            assert!(all.windows(2).all(|two| two[0].bottom() < two[1].top()), "{all:?}");
+            assert!(all.iter().all(|r| r.width() == 360.0 && r.height() > 60.0) && high > 700.0, "{high} {all:?}");
+            let mut view = BoardView::default();
+            let cut = crate::visual_ui_verifier::on_a_phone("board", &mut |ui| {
+                egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
+                    let wide = ui.available_width();
+                    let (area, _) = ui.allocate_exact_size(vec2(wide, height_on_the_phone(wide)), egui::Sense::hover());
+                    view.paint(ui, area, rt.handle());
+                });
+            });
+            assert_eq!(cut, Vec::<String>::new());
+        });
+        far::drawn_for(far::Seat::Tv, || {
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(720.0, 400.0));
+            let all: Vec<Rect> = layout(&report(), screen, false).into_iter().flatten().collect();
+            assert_eq!(all.len(), report().blocks.len(), "every block has its place there");
+            assert!(all.iter().all(|r| screen.contains_rect(*r)), "{all:?}");
+        });
+        close_board();
     }
 
     #[test]

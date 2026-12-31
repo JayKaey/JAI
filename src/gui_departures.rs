@@ -192,7 +192,7 @@ fn body(ui: &mut Ui, rt: &Handle) {
 
 /// Registers the board while it is open (a window of its own, or a block in a session without windows).
 pub(super) fn show(ctx: &egui::Context, rt: &Handle) {
-    if !super::detached_keep(ctx, ViewportId::from_hash_of(VIEWPORT), transit::is_open()) {
+    if !super::detached_keep(ctx, ID, ViewportId::from_hash_of(VIEWPORT), transit::is_open()) {
         crate::hud_dock::forget(ID);
         return;
     }

@@ -233,6 +233,12 @@ pub const CURVE_SEGMENTS: usize = 200;
 pub(super) fn show_simulations(ctx: &egui::Context, host: &WidgetHost) {
     static SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let lab = &host.app.tools().stark.simlab;
+    if super::far::far() {
+        if let Some(sim) = lab.list().into_iter().find(|sim| super::far::shows(&dock_key(&sim.id))) {
+            in_a_block(ctx, host, &sim);
+        }
+        return;
+    }
     let revision = lab.revision();
     let changed = SEEN.swap(revision, std::sync::atomic::Ordering::AcqRel) != revision;
     let sims = lab.list();
@@ -242,21 +248,11 @@ pub(super) fn show_simulations(ctx: &egui::Context, host: &WidgetHost) {
         let mut guard = RUNTIMES.lock().unwrap_or_else(|e| e.into_inner());
         guard.get_or_insert_with(HashMap::new).retain(|id, _| sims.iter().any(|s| s.id == *id) || leaving.contains(id));
     }
-    let p = Palette::new(&host.app.config().read(|c| c.interface.clone()));
     let open_ids: Vec<String> = sims.iter().map(|s| s.id.clone()).collect();
     let mut shown_now: Vec<(Simulation, ViewportBuilder)> = Vec::new();
     for sim in sims {
-        let key = dock_key(&sim.id);
-        if !crate::hud_dock::adopt(&key) {
-            let title = format!("{} — Simulation Lab", sim.title);
-            let action = super::hud_block_window(ctx, &key, &title, [900.0, 560.0], |ui| draw_body(ui, &p, &sim, host));
-            if action.close {
-                lab.close(&sim.id);
-                crate::hud_dock::forget(&key);
-            }
-            if !sim.paused {
-                super::smooth_frame(ctx);
-            }
+        if !crate::hud_dock::adopt(&dock_key(&sim.id)) {
+            in_a_block(ctx, host, &sim);
             continue;
         }
         if changed {
@@ -271,8 +267,10 @@ pub(super) fn show_simulations(ctx: &egui::Context, host: &WidgetHost) {
             .with_transparent(false)
             .with_decorations(false);
         let builder = super::for_test_session(builder);
-        // (Asked for again while it was leaving: it stays.)
-        super::detached_keep(ctx, viewport_id(&sim.id), true);
+        // (Asked for again while it was leaving: it stays. While it is on his phone or his TV it does not.)
+        if !super::detached_keep(ctx, &dock_key(&sim.id), viewport_id(&sim.id), true) {
+            continue;
+        }
         shown_now.push((sim.clone(), builder.clone()));
         let (host, id) = (host.clone(), sim.id.clone());
         ctx.show_viewport_deferred(viewport_id(&sim.id), builder, move |ctx, class| {
@@ -283,7 +281,7 @@ pub(super) fn show_simulations(ctx: &egui::Context, host: &WidgetHost) {
     // window goes; one that went back into the HUD leaves at once.
     let before = std::mem::take(&mut *SHOWN.lock().unwrap_or_else(|e| e.into_inner()));
     for (sim, builder) in before {
-        if shown_now.iter().any(|(s, _)| s.id == sim.id) || open_ids.contains(&sim.id) || !super::detached_keep(ctx, viewport_id(&sim.id), false) {
+        if shown_now.iter().any(|(s, _)| s.id == sim.id) || open_ids.contains(&sim.id) || !super::detached_keep(ctx, &dock_key(&sim.id), viewport_id(&sim.id), false) {
             continue;
         }
         let (host, id) = (host.clone(), sim.id.clone());
@@ -293,6 +291,21 @@ pub(super) fn show_simulations(ctx: &egui::Context, host: &WidgetHost) {
         shown_now.push((sim, builder));
     }
     *SHOWN.lock().unwrap_or_else(|e| e.into_inner()) = shown_now;
+}
+
+/// A simulation inside the HUD, a block, or the one a far screen shows.
+fn in_a_block(ctx: &egui::Context, host: &WidgetHost, sim: &Simulation) {
+    let p = Palette::new(&host.app.config().read(|c| c.interface.clone()));
+    let key = dock_key(&sim.id);
+    let title = format!("{} — Simulation Lab", sim.title);
+    let action = super::hud_block_window(ctx, &key, &title, [900.0, 560.0], |ui| draw_body(ui, &p, sim, host));
+    if action.close {
+        host.app.tools().stark.simlab.close(&sim.id);
+        crate::hud_dock::forget(&key);
+    }
+    if !sim.paused {
+        super::smooth_frame(ctx);
+    }
 }
 
 /// The simulations in windows of their own shown in the last frame, as they were (with their
@@ -349,6 +362,14 @@ fn sim_frame(ctx: &egui::Context, class: ViewportClass, host: &WidgetHost, id: &
 /// The control column's width and the plot canvas inside `avail` (side by side; the controls
 /// take at most 40 % of a narrow block).
 pub(super) fn split_layout(avail: Rect) -> (Rect, Rect) {
+    if super::far::phone() {
+        // (What moves above what sets it.)
+        let half = avail.top() + avail.height() * 0.56;
+        return (Rect::from_min_max(pos2(avail.left(), half + 12.0), avail.max), Rect::from_min_max(avail.min, pos2(avail.right(), half)));
+    }
+    if super::far::tv() {
+        return (Rect::from_min_size(avail.min, egui::Vec2::ZERO), avail);
+    }
     let controls_w = 250.0f32.min(avail.width() * 0.4).max(150.0);
     let controls = Rect::from_min_size(avail.min, vec2(controls_w, avail.height()));
     let plot = Rect::from_min_max(pos2(avail.left() + controls_w + 12.0, avail.top()), avail.max);
@@ -379,12 +400,14 @@ fn draw_body(ui: &mut egui::Ui, p: &Palette, sim: &Simulation, host: &WidgetHost
         return;
     }
     let (controls_rect, plot_rect) = split_layout(avail);
-    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(controls_rect), |ui| {
-        ui.set_width(controls_rect.width());
-        // (Nothing of the column runs under the plot: it ended cut off there.)
-        ui.set_clip_rect(controls_rect.intersect(ui.clip_rect()));
-        crate::holo_block::faded(ui, egui::ScrollArea::vertical().id_salt(("sim_controls", &sim.id)).max_height(controls_rect.height()), |ui| controls(ui, p, sim, host));
-    });
+    if controls_rect.is_positive() {
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(controls_rect), |ui| {
+            ui.set_width(controls_rect.width());
+            // (Nothing of the column runs under the plot: it ended cut off there.)
+            ui.set_clip_rect(controls_rect.intersect(ui.clip_rect()));
+            crate::holo_block::faded(ui, egui::ScrollArea::vertical().id_salt(("sim_controls", &sim.id)).max_height(controls_rect.height()), |ui| controls(ui, p, sim, host));
+        });
+    }
     let deep = sim.three_d && matches!(sim.kind, SimKind::Gravity | SimKind::Ripples | SimKind::Surface);
     let held = deep || sim.kind == SimKind::Function;
     let response = ui.allocate_rect(plot_rect, if held { Sense::click_and_drag() } else { Sense::hover() });

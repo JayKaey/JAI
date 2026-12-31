@@ -2981,6 +2981,8 @@ fn panel_args(text: &str, s: &str, up: PanelsUp) -> Option<Value> {
             r"|^(?:who|whos|what|whats|which|how\s+many)\s+(?:devices?\s+|else\s+|other\s+devices\s+)?(?:is\s+|are\s+|s\s+)?(?:connected\s+to|on|in)\s+(?:my|the|our)\s+(?:home\s+)?(?:network|wifi|wi-fi|wlan|lan)$",
             // "Show me the devices on my network".
             r"|^(?:show|show\s+me|list|find|give\s+me)\s+(?:me\s+)?(?:all\s+)?(?:the\s+)?(?:devices|gadgets)\s+(?:on|in|connected\s+to)\s+(?:my|the|our)\s+(?:home\s+)?(?:network|wifi|wi-fi|wlan|lan)$",
+            // "Show me the home network", "zeig mir das Heimnetz": so the phone's page calls it.
+            r"|^(?:(?:open|show|pull\s+up|bring\s+up|display)\s+(?:me\s+)?|(?:zeige?|öffne|oeffne)\s+(?:mir\s+)?)(?:the\s+|my\s+|our\s+|das\s+|mein\s+|unser\s+)?(?:(?:home\s+|local\s+)?network|heimnetz|heimnetzwerk|netzwerk)$",
             // "Open the network radar", "radar".
             r"|^(?:(?:open|open\s+up|show|show\s+me|pull\s+up|bring\s+up|display|launch|start|run|zeig|zeig\s+mir|zeige|zeige\s+mir|öffne|oeffne|starte)\s+(?:me\s+|mir\s+)?(?:the\s+|my\s+|das\s+|den\s+)?)?(?:network\s+radar|radar|netzwerkradar|netzwerk\s+radar|network\s+map|netzwerkkarte|wireless(?:\s+(?:networks?|devices))?|(?:wifi|wi-fi|wlan)\s+(?:networks?|devices|radar))$",
             // German: "scanne mein Netzwerk", "Netzwerk prüfen", "wer ist in meinem WLAN?".
@@ -9596,6 +9598,9 @@ mod tests {
         for text in [
             "Hey JAI, check check the network.",
             "Check the network",
+            "Show me the home network",
+            "Open my network",
+            "Zeig mir mein Heimnetz",
             "scan my network",
             "Scan my home network for devices",
             "Who's on my wifi?",

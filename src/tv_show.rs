@@ -23,6 +23,8 @@ enum Film {
     Live(recorder::Target),
     /// The party lyrics, drawn for the TV itself (`gui_party_tv`).
     Lyrics,
+    /// A view of his own, by the dock's name for it: laid out and drawn for the TV (`gui_far`).
+    View(String),
     File(PathBuf),
 }
 
@@ -47,8 +49,22 @@ static NOT_QUICK: AtomicU64 = AtomicU64::new(0);
 /// What Sir steers from his phone while something of this PC stands there live (`touch::steers`).
 pub fn steered() -> Option<&'static str> {
     let show = lock();
-    let live = matches!(&show.film, Some((Film::Live(target), _)) if !matches!(target, recorder::Target::Sound));
-    if live && NOT_QUICK.load(Ordering::Acquire) != show.turn { crate::touch::steers() } else { None }
+    if NOT_QUICK.load(Ordering::Acquire) == show.turn {
+        return None;
+    }
+    match &show.film {
+        Some((Film::Live(target), _)) if !matches!(target, recorder::Target::Sound) => crate::touch::steers(),
+        Some((Film::View(_), _)) => crate::touch::steers().filter(|by| *by == "view"),
+        _ => None,
+    }
+}
+
+/// The view of his that stands there, drawn for the TV: the dock's name for it.
+pub fn view() -> Option<String> {
+    match &lock().film {
+        Some((Film::View(id), _)) => Some(id.clone()),
+        _ => None,
+    }
 }
 
 /// Whether something of his stands on the TV.
@@ -58,15 +74,20 @@ pub fn stands() -> bool {
 
 /// Puts something there, or takes it away (null): its number.
 fn put(what: Value, film: Option<Film>, pictures: Vec<PathBuf>) -> u64 {
-    let turn = {
+    let next = if let Some(Film::View(id)) = &film { id.clone() } else { String::new() };
+    let (turn, before) = {
         let mut show = lock();
-        if let Some((_, stop)) = &show.film {
+        let before = show.film.take();
+        if let Some((_, stop)) = &before {
             stop.store(true, Ordering::Release);
         }
         show.turn += 1;
         (show.what, show.film, show.pictures) = (what, film.map(|film| (film, Arc::default())), pictures);
-        show.turn
+        (show.turn, before)
     };
+    if let Some((Film::View(id), _)) = before.filter(|(film, _)| !matches!(film, Film::View(id) if *id == next)) {
+        crate::gui::far::off_the_tv(&id);
+    }
     crate::tv::tell(&now());
     turn
 }
@@ -137,7 +158,7 @@ static LYRICS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:the|my|our|die|den
 /// asked for as something that plays.
 pub fn asked(name: &str, plays: bool) -> Value {
     const HIS: &str = r"(?:(?:my|the|this|that|our|all|some|an?|meine?[mnrs]?|unsere?|den|die|das|dies(?:e[nrs]?)?|etwas|eine?[nr]?) )*";
-    static THIS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:this|that|it|das|dies(?:es)?|es)|(?:this|that|the|das|dieses) (?:youtube )?(?:video|film|movie|clip))$"));
+    static THIS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?P<it>this|that|it|das|dies(?:es)?|es)|(?:this|that|the|das|dieses) (?:youtube )?(?:video|film|movie|clip))$"));
     static SCREEN: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^{HIS}(?:(?:whole|entire|ganzen?|pcs?|computers?) )*(?:(?P<which>second|third|first|other|left|right|main|primary|zweiten?|andere[nr]?|linken?|rechten?) )?(?:screen|desktop|display|monitor|pc|computer|bildschirm|schreibtisch|rechner)$|^what (?:you|i|we) see$|^what im (?:doing|seeing|looking at|playing)$|^was (?:du siehst|ich (?:sehe|mache))$")));
     // ("Play my party playlist": here, and its sound goes there.)
     static LIST: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:playlists?|albums?|wiedergabeliste)\b"));
@@ -153,8 +174,8 @@ pub fn asked(name: &str, plays: bool) -> Value {
     static ABOUT: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?P<own>my|the|mein|das|den) )?(?:(?:an?|some|ein(?:en)?|etwas) )?(?:(?:good|funny|nice|new|latest|music|youtube) )*(?:videos?|song|clip|movie|film|lied|musikvideo)(?: (?:of|about|on|from|by|called|named|with|über|von|mit|namens))? (?P<t>.+)$"));
     static ANY: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:an?|some|ein(?:en)?|etwas) )?(?:videos?|film|movie|clip|something|anything|irgendwas)$"));
     let name = name.trim();
-    if THIS.is_match(name) {
-        return json!({ "action": "watch", "this": true });
+    if let Some(c) = THIS.captures(name) {
+        return if c.name("it").is_some() { json!({ "action": "watch", "this": true }) } else { json!({ "action": "watch", "this": true, "video": true }) };
     }
     // ("Start the party lyrics on the TV".)
     if LYRICS.is_match(name) {
@@ -254,30 +275,39 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
 
 /// A view of his own ("the weather", "pictures of cats"), opened here by its own order: what it shows and what he says
 /// to it, or why it does not open.
-async fn opened(ctx: &ToolContext, name: &str) -> Option<Result<(Option<recorder::Target>, String), String>> {
+async fn opened(ctx: &ToolContext, name: &str) -> Option<Result<(Option<Film>, String), String>> {
     let titles = || crate::own_windows::list().into_iter().map(|w| w.title).collect::<Vec<_>>();
     let before = titles();
+    let errand = crate::gui::far::Errand::begin();
     // (Or an order said another way: "show the weather" is "what's the weather". What is no view of his: "Minecraft" that
     // isn't running would open its page.)
     let his = |tool: &str| !matches!(tool, crate::tv::TOOL | "open_website" | "open_application" | "window_management");
     let (tool, call) = ["show", "open"].iter().find_map(|verb| {
-        let order = format!("{verb} {name}");
-        let call = crate::examples::call_of(&order).or_else(|| crate::brain::another_way(&order).and_then(|(wording, _)| crate::examples::call_of(&wording)));
-        call.filter(|(tool, _)| his(tool))
+        crate::gui::far::call_of(&format!("{verb} {name}")).filter(|(tool, _)| his(tool))
     })?;
     let did = Box::pin(ctx.execute(&tool, &call)).await;
     if !did.success {
         return Some(Err(did.output));
     }
+    if let Some(id) = errand.opened(crate::gui::far::Seat::Tv, None).await {
+        // (That it is open is no news before the TV that shows it.)
+        let said = if matches!(tool.as_str(), "open_jai_view" | "configure_interface") { say("It is on the TV.", "On the TV, Sir.") } else { did.output };
+        return Some(Ok((Some(Film::View(id)), said)));
+    }
     for _ in 0..25 {
         if let Some(title) = titles().into_iter().find(|title| !before.contains(title)) {
             // (It unfolds first.)
             tokio::time::sleep(Duration::from_millis(600)).await;
-            return Some(Ok((recorder::of_his(&title), did.output)));
+            return Some(Ok((recorder::of_his(&title).map(Film::Live), did.output)));
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     Some(Ok((None, did.output)))
+}
+
+/// A film of something of his own, as the page is told of it.
+fn his_own() -> Value {
+    json!({ "kind": "film", "live": true, "his": true })
 }
 
 async fn show(ctx: &ToolContext, args: &Value) -> Result<String, String> {
@@ -311,6 +341,11 @@ async fn show(ctx: &ToolContext, args: &Value) -> Result<String, String> {
                 crate::party_lyrics::off_tv(back);
                 return Ok(if back { say("The party lyrics are back on your PC.", "They're back on your PC, Sir.") } else { say("The party lyrics are off the TV.", "Done, Sir.") });
             }
+            if let Some(id) = view().filter(|_| args["back"] == true) {
+                crate::gui::far::home(&id);
+                clear();
+                return Ok(say("It is back on your PC.", "It's back on your PC, Sir."));
+            }
             if stands() {
                 clear();
                 return Ok(say("Taken off the TV.", "Done, Sir."));
@@ -333,7 +368,9 @@ async fn show(ctx: &ToolContext, args: &Value) -> Result<String, String> {
                     }
                     return Ok(say("The party lyrics are on the TV.", "They're on the TV, Sir."));
                 }
-                (json!({ "kind": "film", "live": true, "his": true }), Some(Film::Lyrics), Vec::new(), String::new())
+                (his_own(), Some(Film::Lyrics), Vec::new(), String::new())
+            } else if let Some(id) = args["view"].as_str().map(str::to_string).or_else(|| crate::gui::far::meant(of).filter(|_| !of.is_empty()).map(|(id, _)| id)) {
+                (his_own(), Some(Film::View(id)), Vec::new(), "On the TV, Sir.".to_string())
             } else if what == "music" {
                 // (Where nothing plays yet, his player starts.)
                 if !crate::music::now_playing().await.is_some_and(|p| p.playing) {
@@ -364,18 +401,14 @@ async fn show(ctx: &ToolContext, args: &Value) -> Result<String, String> {
                     }
                     Err(e) if of_this_pc => return Err(e),
                     Err(_) => match opened(ctx, of).await {
-                        Some(Ok((Some(target), said))) => {
+                        Some(Ok((Some(film), said))) => {
                             answer = Some(said);
-                            let (value, film, pictures) = live(target, true);
-                            (value, film, pictures, String::new())
+                            (his_own(), Some(film), Vec::new(), String::new())
                         }
                         // (Nothing to see: it is said.)
                         // (Words alone, as the weather is: they stand there in large while he says them.)
                         Some(Ok((None, said))) => {
-                            let words = said.rsplit_once("\nSpoken: ").map_or(said.as_str(), |(_, line)| line).trim().to_string();
-                            if words.chars().count() < 25 {
-                                return Ok(said);
-                            }
+                            let Some(words) = in_words(&said) else { return Ok(said) };
                             answer = Some(said);
                             (json!({ "kind": "sign", "text": words }), None, Vec::new(), String::new())
                         }
@@ -420,7 +453,13 @@ async fn show(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         }
         other => return Err(format!("unknown show '{other}'")),
     };
-    let instead = crate::tv::come(ctx, args).await?;
+    let comes = crate::tv::come(ctx, args).await;
+    let his = if let Some(Film::View(id)) = &film { Some(id.clone()) } else { None };
+    if let Some(id) = &his {
+        // (A TV that does not answer: the view stays with him, or comes up there.)
+        if comes.is_ok() && crate::tv::is_open() { crate::gui::far::to_the_tv(id) } else if crate::gui::far::seat_of(id) == Some(crate::gui::far::Seat::Tv) { crate::gui::far::home(id) }
+    }
+    let instead = comes?;
     if crate::tv::is_open() {
         let theirs = matches!(film, Some(Film::Lyrics));
         if theirs {
@@ -558,20 +597,54 @@ async fn announce(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     Ok(if aloud { say(format!("Said on the TV: {text}"), &text) } else { say("The TV gives me no sound yet: the words stand on its screen.", "The TV gives me no sound yet, Sir. Your words stand on its screen.") })
 }
 
+/// What he says with this answer, if it is long enough to stand on the TV by itself.
+fn in_words(said: &str) -> Option<String> {
+    let words = said.rsplit_once("\nSpoken: ").map_or(said, |(_, line)| line).trim();
+    (words.chars().count() >= 25).then(|| words.to_string())
+}
+
+/// What a tool of his has just told Sir, and when: "show it on the TV" may mean that.
+static TOLD: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+
+pub(crate) fn told(said: &str) {
+    // (More than one line, and none that is spoken, is for the model.)
+    let words = Some(said).filter(|said| !said.contains('\n') || said.contains("\nSpoken: ")).and_then(in_words);
+    *crate::crash_guard::lock(&TOLD) = words.map(|words| (Instant::now(), words));
+}
+
 /// "Play Thunderstruck on the TV", "put this video on the TV": a video of his own on his page there, else YouTube's in
 /// the TV's app.
 async fn watch(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     let mut topic = args["topic"].as_str().unwrap_or("").to_string();
-    // ("Move it to my TV": the window of his that he opened just now, before a video that plays beside it.)
-    let latest = if args["move"] == true && args["this"] == true { ctx.focus.jai_window_is_latest().and_then(|id| ctx.widgets.find_window_named(&id)) } else { None };
-    if let Some(window) = latest.filter(|w| crate::own_windows::find(&w.title).is_some()) {
-        return Box::pin(show(ctx, &json!({ "action": "show", "what": "window", "of": window.title }))).await;
+    // ("Show it on the TV": the window of his that came up just now, or what he has just told Sir, before a video that
+    // waits beside it. Else the view that stands on his phone, however long: what is to move stands somewhere, so that
+    // one before the words.)
+    let (mut words, mut there) = (None, None);
+    if args["this"] == true && args["video"] != true {
+        let lately = Duration::from_secs(if args["move"] == true { 600 } else { 120 });
+        let said = crate::crash_guard::lock(&TOLD).clone().filter(|(at, _)| at.elapsed() < Duration::from_secs(60));
+        let own = crate::gui::far::latest(lately).filter(|(id, at)| {
+            let since = *at + Duration::from_secs(3);
+            crate::gui::far::goes(id) && ctx.focus.nothing_since(since) && said.as_ref().is_none_or(|(told, _)| *told < since) && crate::gui::far::seat_of(id) != Some(crate::gui::far::Seat::Tv)
+        });
+        if let Some((id, _)) = own {
+            return Box::pin(show(ctx, &json!({ "action": "show", "what": "window", "view": id }))).await;
+        }
+        there = crate::gui::far::out_there(crate::gui::far::Seat::Tv);
+        words = said.map(|(_, words)| words).filter(|_| there.is_none() || args["move"] != true);
     }
     let (id, title, at) = if args["this"] == true {
-        match playing().await {
+        match playing(words.is_none() && there.is_none()).await {
             Some(found) => found,
-            // (No video of YouTube's plays here: he means what he has before him.)
-            None => return Box::pin(show(ctx, &json!({ "action": "show", "what": "window", "of": "window" }))).await,
+            // (No video of YouTube's plays here: he means what he was told, else that view, else what he has before him.)
+            None => {
+                let what = match (words, there) {
+                    (Some(words), _) => json!({ "action": "show", "what": "sign", "text": words }),
+                    (_, Some(view)) => json!({ "action": "show", "what": "window", "view": view }),
+                    _ => json!({ "action": "show", "what": "window", "of": "window" }),
+                };
+                return Box::pin(show(ctx, &what)).await;
+            }
         }
     } else if topic.is_empty() {
         return crate::missing::run(&json!({ "question": "Which one, Sir?", "orders": ["play {} on the TV"], "tool": crate::tv::TOOL }));
@@ -604,18 +677,19 @@ async fn watch(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     Ok(say(format!("On the TV: {title}"), "It's playing on the TV, Sir."))
 }
 
-/// The video of YouTube's that plays here: its number, its title as its player says it, and how far it is (seconds).
-async fn playing() -> Option<(String, String, u32)> {
+/// The video of YouTube's that plays here (or `waits`): its number, its title as its player says it, and how far it is
+/// (seconds).
+async fn playing(waits: bool) -> Option<(String, String, u32)> {
     #[cfg(target_os = "linux")]
     {
         let all = tokio::task::spawn_blocking(crate::media::mpris::all).await.ok()?;
         let video = |p: &&crate::media::mpris::Info| crate::hud_board::youtube_id(&p.uri).is_some();
-        if let Some(p) = all.iter().filter(video).find(|p| p.playing).or_else(|| all.iter().find(video)) {
+        if let Some(p) = all.iter().filter(video).find(|p| p.playing).or_else(|| all.iter().find(video).filter(|_| waits)) {
             return Some((crate::hud_board::youtube_id(&p.uri)?, p.title.clone(), p.position.unwrap_or(0.0) as u32));
         }
     }
     // (Where the browser doesn't say its address: the video of that name.)
-    let p = crate::music::now_playing().await.filter(crate::situations::is_video)?;
+    let p = crate::music::now_playing().await.filter(|p| (waits || p.playing) && crate::situations::is_video(p))?;
     let found = crate::board_research::youtube_videos(&format!("{} {}", p.title, p.artist)).await;
     Some((found.into_iter().next()?.0, p.title, p.position.unwrap_or(0.0) as u32))
 }
@@ -646,8 +720,10 @@ pub async fn film(mut page: tokio::net::TcpStream, n: &str, from: f32) {
             Film::Live(target) => recorder::live(target, recorder::LIVE, &to, &stop),
             #[cfg(any(windows, target_os = "linux"))]
             Film::Lyrics => crate::gui::party_tv::film(&to, &stop),
+            #[cfg(any(windows, target_os = "linux"))]
+            Film::View(id) => crate::gui::party_tv::film_of(&id, &to, &stop),
             #[cfg(not(any(windows, target_os = "linux")))]
-            Film::Lyrics => Err("no screen here".to_string()),
+            Film::Lyrics | Film::View(_) => Err("no screen here".to_string()),
             Film::File(path) => of_a_file(&path, from, &to, &stop),
         }
     })
@@ -674,11 +750,11 @@ pub async fn quick(mut page: tokio::net::TcpStream, n: &str) {
     let found = {
         let show = lock();
         match &show.film {
-            Some((Film::Live(target), stop)) if show.turn.to_string() == n => by.map(|by| (target.clone(), Arc::clone(stop), show.turn, by)),
+            Some((film, stop)) if show.turn.to_string() == n => by.map(|by| (film.clone(), Arc::clone(stop), show.turn, by)),
             _ => None,
         }
     };
-    let Some((target, stop, turn, by)) = found else {
+    let Some((film, stop, turn, by)) = found else {
         let _ = page.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
         return;
     };
@@ -698,7 +774,14 @@ pub async fn quick(mut page: tokio::net::TcpStream, n: &str) {
             unsafe { libc::setsockopt(to.as_raw_fd(), libc::SOL_SOCKET, libc::SO_SNDBUF, std::ptr::from_ref(&room).cast(), size_of::<libc::c_int>() as libc::socklen_t) };
         }
         let since = std::time::Instant::now();
-        match recorder::quick(&target, by == "pc", &to, || !stop.load(Ordering::Acquire) && crate::touch::steers() == Some(by)) {
+        let goes_on = || !stop.load(Ordering::Acquire) && crate::touch::steers() == Some(by);
+        let end = match &film {
+            Film::Live(target) => recorder::quick(target, by == "pc", &to, goes_on),
+            #[cfg(any(windows, target_os = "linux"))]
+            Film::View(_) => crate::gui::party_tv::quick(&to, goes_on),
+            _ => Err("nothing to steer".to_string()),
+        };
+        match end {
             Ok(()) => info!("[TV] Quick pictures for his fingers, {} s", since.elapsed().as_secs()),
             Err(e) => {
                 warn!("[TV] No quick pictures: {e}");
@@ -773,6 +856,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_answer_can_stand_on_the_tv() {
+        assert_eq!(in_words("Weather: 3\nSpoken: Minus 2 to 9 degrees over the week, Sir.").as_deref(), Some("Minus 2 to 9 degrees over the week, Sir."));
+        assert_eq!(in_words("Rain today, and sun until Friday, Sir.").as_deref(), Some("Rain today, and sun until Friday, Sir."));
+        assert_eq!(in_words("Done.\nSpoken: Done, Sir."), None, "too short to stand there by itself");
+    }
+
+    #[test]
     fn what_is_to_stand_there_is_read() {
         let window = |of: &str| json!({"action": "show", "what": "window", "of": of});
         let shown = |what: &str| json!({"action": "show", "what": what});
@@ -798,7 +888,7 @@ mod tests {
             ("the weather", window("weather")),
             ("the pizza timer", json!({"action": "show", "what": "timer", "of": "pizza"})),
             ("this", json!({"action": "watch", "this": true})),
-            ("this video", json!({"action": "watch", "this": true})),
+            ("this video", json!({"action": "watch", "this": true, "video": true})),
             ("this picture", pictures("this", "")),
             ("my pictures", pictures("pictures", "")),
             ("my holiday pictures", pictures("", "holiday")),

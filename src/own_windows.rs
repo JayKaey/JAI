@@ -291,6 +291,11 @@ pub fn arrange(name: &str, position: Option<Position>, size: Option<Size>) -> Op
 /// that monitor (`monitor`: 1, 2, "left", "next" …), at its own size, or the free spot nearest
 /// it. None: none of his windows is called that.
 pub fn to_monitor(name: &str, monitor: &serde_json::Value) -> Option<Result<String, String>> {
+    // (One on his phone or his TV comes back to where it last stood here.)
+    if let Some((id, title)) = crate::gui::far::meant(name).filter(|(id, _)| crate::gui::far::away(id)) {
+        crate::gui::far::home(&id);
+        return Some(Ok(format!("My window '{title}' is back on this PC.\nSpoken: It's back on your PC, Sir.")));
+    }
     let window = find(name)?;
     let monitors = crate::monitors::recent();
     let [l, t, r, b] = window.rect;

@@ -11,7 +11,7 @@ use crate::{holo_kit, holo_ui};
 use eframe::egui::{self, pos2, vec2, Align2, Frame, Margin, Rect, RichText, Sense, Ui, ViewportBuilder, ViewportClass, ViewportCommand, ViewportId};
 use std::time::Duration;
 
-const ID: &str = "github_install";
+pub(super) const ID: &str = "github_install";
 const SIZE: [f32; 2] = [600.0, 680.0];
 
 fn heading(v: &View) -> String {
@@ -151,7 +151,7 @@ fn body(ui: &mut Ui) {
         }
     }
     ui.add_space(8.0);
-    let footer = holo_kit::KEY_H + 18.0;
+    let footer = crate::holo_ui::key_h() + 18.0;
     let said = if v.output.is_empty() { 0.0 } else { (ui.available_height() * 0.3).clamp(70.0, 190.0) };
     holo_ui::head(ui, "STEPS");
     let area = egui::ScrollArea::vertical().id_salt("github_steps").max_height((ui.available_height() - footer - said - 24.0).max(60.0)).auto_shrink([false, false]).stick_to_bottom(true);
@@ -166,7 +166,7 @@ fn body(ui: &mut Ui) {
         });
     }
     ui.add_space(6.0);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if v.state == State::Working {
             if holo_ui::key_alert(ui, "STOP").on_hover_text("Ends it and takes away what is there of it").clicked() {
                 install::stop();
@@ -196,7 +196,7 @@ fn body(ui: &mut Ui) {
 /// The window while the installer is open (a block on the board in a session without windows).
 pub(super) fn show(ctx: &egui::Context) {
     let viewport = ViewportId::from_hash_of("jai_github_install");
-    if !super::detached_keep(ctx, viewport, install::is_open()) {
+    if !super::detached_keep(ctx, ID, viewport, install::is_open()) {
         crate::hud_dock::forget(ID);
         return;
     }

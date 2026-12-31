@@ -400,7 +400,7 @@ fn privacy_block(ctx: &egui::Context) {
         ui.add_space(6.0);
         crate::holo_block::faded(ui, egui::ScrollArea::vertical().auto_shrink([false; 2]), |ui| {
             for row in &rows {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     // (A column of its own width, its words at the left edge.)
                     ui.allocate_ui_with_layout(egui::vec2(196.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.add(egui::Label::new(RichText::new(row.what).color(ink).font(crate::holo::font(Face::Body, 14.0))).truncate());

@@ -23,7 +23,7 @@ pub struct Clip {
     pub bytes: u64,
     /// Its length in seconds, once ffmpeg has looked (0: it could not).
     pub secs: Option<f64>,
-    pub image: Option<ColorImage>,
+    pub image: Option<std::sync::Arc<ColorImage>>,
     pub texture: Option<TextureHandle>,
 }
 
@@ -168,7 +168,7 @@ fn read() {
             };
             view(|shelf| {
                 if let Some(clip) = shelf.clips.iter_mut().find(|clip| clip.film == film) {
-                    (clip.secs, clip.image) = (Some(secs.unwrap_or(0.0)), image);
+                    (clip.secs, clip.image) = (Some(secs.unwrap_or(0.0)), image.map(std::sync::Arc::new));
                 }
             });
             told();

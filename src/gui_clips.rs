@@ -9,7 +9,7 @@ use crate::holo_ui;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Frame, Margin, Rect, RichText, Ui, Vec2, ViewportBuilder, ViewportClass, ViewportCommand, ViewportId};
 use serde_json::{json, Value};
 
-const ID: &str = "clips";
+pub(super) const ID: &str = "clips";
 /// A card is at least this wide.
 const CARD: f32 = 216.0;
 const GAP: f32 = 12.0;
@@ -48,7 +48,7 @@ fn body(ui: &mut Ui, act: &dyn Fn(Value)) {
     let ctx = ui.ctx().clone();
     let shelf = clip_shelf::view(|shelf| {
         for clip in shelf.clips.iter_mut().filter(|clip| clip.texture.is_none()) {
-            clip.texture = clip.image.take().map(|image| ctx.load_texture("clip", image, egui::TextureOptions::LINEAR));
+            clip.texture = clip.image.clone().map(|image| ctx.load_texture("clip", image, egui::TextureOptions::LINEAR));
         }
         shelf.clone()
     });
@@ -57,7 +57,12 @@ fn body(ui: &mut Ui, act: &dyn Fn(Value)) {
     let more = if shelf.all > shelf.clips.len() { format!(" · THE {} NEWEST", shelf.clips.len()) } else { String::new() };
     ui.label(RichText::new(format!("{} CLIPS · {}{more}", shelf.all, human_size(shelf.bytes).to_uppercase())).font(holo::font(Face::Label, 9.0)).color(strip_ink()));
     ui.add_space(8.0);
-    let foot = crate::holo_kit::KEY_H + if shelf.said.is_empty() { 36.0 } else { 56.0 };
+    // (On the phone its keys need three rows; the TV has none.)
+    let foot = match super::far::seat() {
+        super::far::Seat::Pc => crate::holo_ui::key_h() + if shelf.said.is_empty() { 36.0 } else { 56.0 },
+        super::far::Seat::Phone => 3.0 * (crate::holo_ui::key_h() + 6.0) + if shelf.said.is_empty() { 14.0 } else { 34.0 },
+        super::far::Seat::Tv => 0.0,
+    };
     let height = (ui.available_height() - foot).max(120.0);
     if shelf.clips.is_empty() {
         let r = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height));
@@ -86,8 +91,11 @@ fn body(ui: &mut Ui, act: &dyn Fn(Value)) {
             });
         }
     });
+    if super::far::tv() {
+        return;
+    }
     ui.add_space(8.0);
-    ui.horizontal(|ui| match shelf.edit.clone() {
+    ui.horizontal_wrapped(|ui| match shelf.edit.clone() {
         Some(mut edit) => {
             let entered = match &mut edit {
                 Edit::Name(name) => {
@@ -124,7 +132,7 @@ fn body(ui: &mut Ui, act: &dyn Fn(Value)) {
                     clip_shelf::view(|shelf| shelf.edit = Some(edit));
                 }
             }
-            if holo_ui::key(ui, "FOLDER").clicked() {
+            if !super::far::phone() && holo_ui::key(ui, "FOLDER").clicked() {
                 act(json!({ "action": "folder" }));
             }
             if holo_ui::key_alert(ui, "DELETE").on_hover_text(format!("Into the {}", crate::duplicates::BIN)).clicked() {
@@ -139,9 +147,12 @@ fn body(ui: &mut Ui, act: &dyn Fn(Value)) {
 
 pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &tokio::runtime::Handle) {
     let viewport = ViewportId::from_hash_of("jai_clips");
-    if !super::detached_keep(ctx, viewport, clip_shelf::is_open()) {
+    if !super::detached_keep(ctx, ID, viewport, clip_shelf::is_open()) {
         crate::hud_dock::forget(ID);
-        clip_shelf::clear();
+        // (On its way to another screen it is still open.)
+        if !clip_shelf::is_open() {
+            clip_shelf::clear();
+        }
         return;
     }
     if clip_shelf::news() {
@@ -211,7 +222,7 @@ mod tests {
                 let hill = 0.55 + 0.18 * ((x * 3.0 + n as f32).sin() + 0.4 * (x * 11.0 + n as f32 * 2.0).sin());
                 if y > hill { Color32::from_rgb((30.0 + 40.0 * x) as u8, (44.0 + 60.0 * (1.0 - y)) as u8, 38) } else { Color32::from_rgb((40.0 + 150.0 * y) as u8, (60.0 + 100.0 * y) as u8, (110.0 + 70.0 * (1.0 - y)) as u8) }
             };
-            let image = secs.is_some().then(|| egui::ColorImage { size: [w, h], pixels: (0..w * h).map(point).collect() });
+            let image = secs.is_some().then(|| std::sync::Arc::new(egui::ColorImage { size: [w, h], pixels: (0..w * h).map(point).collect() }));
             Clip { film: std::path::Path::new("/clips").join(name).join("clip.mp4"), at: chrono::DateTime::from_timestamp(1_798_000_000 - n as i64 * 5400, 0).unwrap().into(), bytes: 31_457_280 + n as u64 * 9_000_000, secs, image, texture: None }
         };
         let clips = vec![

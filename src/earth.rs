@@ -2432,6 +2432,8 @@ pub struct Earth {
     pub readings: crate::earth_weather::Shown,
     /// The globe on the GPU: how its base textures are coming along, and its clipmaps.
     gpu_fetch: [Fetch; 5],
+    /// When one of them could not be had.
+    gpu_missed: Option<Instant>,
     gpu_busy: bool,
     gpu_historic: Option<NaiveDate>,
     pub clips: [ClipFeed; 2],
@@ -2616,6 +2618,7 @@ impl Earth {
             tilt_to: None,
             readings: Default::default(),
             gpu_fetch: Default::default(),
+            gpu_missed: None,
             gpu_busy: false,
             gpu_historic: None,
             clips: Default::default(),
@@ -3239,6 +3242,7 @@ impl Earth {
                     Ok(()) => Fetch::Ready,
                     Err(e) => {
                         warn!("[EARTH] No {slot:?} texture for the globe: {e}");
+                        self.gpu_missed = Some(Instant::now());
                         Fetch::Failed(e)
                     }
                 };
@@ -3516,6 +3520,9 @@ impl Earth {
         if gl::failed() || self.gpu_busy {
             return;
         }
+        if self.gpu_missed.is_some_and(|at| at.elapsed() > Duration::from_secs(12)) {
+            self.ask_again();
+        }
         if self.historic != self.gpu_historic && !matches!(self.gpu_fetch[gl::Slot::Historic as usize], Fetch::Loading) {
             self.gpu_fetch[gl::Slot::Historic as usize] = Fetch::Idle;
         }
@@ -3543,6 +3550,18 @@ impl Earth {
                 deliver(Arrival::GpuBase(slot, result));
             });
             return;
+        }
+    }
+
+    /// What could not be had is asked for once more: a hiccup of the line leaves no dark globe. (Not a date's imagery:
+    /// that day may have none.)
+    fn ask_again(&mut self) {
+        self.gpu_missed = None;
+        for slot in [gl::Slot::Day, gl::Slot::Mask, gl::Slot::Night, gl::Slot::Relief] {
+            let fetch = &mut self.gpu_fetch[slot as usize];
+            if matches!(fetch, Fetch::Failed(_)) {
+                *fetch = Fetch::Idle;
+            }
         }
     }
 
@@ -3658,7 +3677,8 @@ impl Earth {
             let day = gl::Slot::Day as usize;
             return match (&self.gpu_fetch[day], gl::ready(gl::Slot::Day)) {
                 (_, true) => self.flights_note.map(str::to_string),
-                (Fetch::Failed(_), false) => Some("OFFLINE \u{b7} NO IMAGERY".into()),
+                // (It is asked for again in a moment: `ask_again`.)
+                (Fetch::Failed(_), false) => Some("NO IMAGERY YET".into()),
                 _ => Some("ACQUIRING IMAGERY..".into()),
             };
         }
@@ -3731,9 +3751,9 @@ pub fn close() {
     set_open(false);
 }
 
-/// The closed Earth has left the screen (its exit included): its textures leave the GPU.
-pub fn let_go() {
-    if !is_open() {
+/// The closed Earth has left the screen (its exit included), or went to another one (`moves`): its textures leave the GPU.
+pub fn let_go(moves: bool) {
+    if moves || !is_open() {
         state().release_gpu();
     }
 }
@@ -4654,7 +4674,7 @@ async fn act(action: Action, offline: bool) -> (String, String) {
         }
         Action::View3d(true) => {
             state().set_3d(true);
-            ("3D: the camera leans back over the ground.".into(), "Here it is in 3D, Sir. The right mouse button tilts and turns it.".into())
+            ("3D: the camera leans back over the ground.".into(), "Here it is in 3D, Sir.".into())
         }
         Action::View3d(false) => {
             state().set_3d(false);
@@ -5301,7 +5321,7 @@ async fn buildings(place: Option<String>, offline: bool) -> (String, String) {
     let over = hit.map(|h| format!(" of {}", h.name)).unwrap_or_default();
     (
         format!("Buildings{over}: block models from OpenStreetMap's outlines and heights, in 3D."),
-        format!("The houses{over} are standing, Sir. The right mouse button tilts and turns the view."),
+        format!("The houses{over} are standing, Sir."),
     )
 }
 
@@ -5571,6 +5591,18 @@ mod tests {
 
     fn near(a: f64, b: f64, eps: f64) -> bool {
         (a - b).abs() <= eps
+    }
+
+    #[test]
+    fn a_picture_that_failed_is_asked_for_again() {
+        let mut earth = Earth::new();
+        for slot in [gl::Slot::Day, gl::Slot::Historic] {
+            earth.arrive(Arrival::GpuBase(slot, Err("no answer".into())));
+        }
+        assert!(earth.gpu_missed.is_some());
+        earth.ask_again();
+        assert_eq!((&earth.gpu_fetch[gl::Slot::Day as usize], earth.gpu_missed), (&Fetch::Idle, None));
+        assert!(matches!(earth.gpu_fetch[gl::Slot::Historic as usize], Fetch::Failed(_)));
     }
 
     /// The tile of zoom level `z` that holds a point (x east, y south, both from 0).
@@ -6597,7 +6629,7 @@ mod tests {
         go(json!({"view": "earth", "action": "zoom_in"}));
         assert!(state().tour.is_none());
         close();
-        let_go();
+        let_go(false);
         assert!(state().me.is_some(), "the fix stays for the session");
     }
 

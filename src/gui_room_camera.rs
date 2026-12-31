@@ -23,6 +23,7 @@ use tokio::runtime::Handle;
 
 static PANEL: Mutex<Option<Panel>> = Mutex::new(None);
 
+
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }

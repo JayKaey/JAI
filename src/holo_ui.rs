@@ -2,6 +2,7 @@
 //! the keyboard, and paints itself with `holo_kit`. Panels are laid out with these; egui's own
 //! buttons, checkboxes, sliders and combo boxes are not used.
 
+use crate::gui::far::{self, Seat};
 use crate::holo::{self, a, mix, Face};
 use crate::holo_kit as kit;
 use eframe::egui::{self, emath::Numeric, pos2, vec2, Align2, Color32, Rect, Response, Sense, Shape, Stroke, Ui, WidgetInfo, WidgetText, WidgetType};
@@ -10,6 +11,51 @@ use std::ops::RangeInclusive;
 /// A row of a menu or a list.
 pub const ROW_H: f32 = 22.0;
 const BODY: f32 = 13.5;
+
+/// How high a key is: a finger needs more room than a pointer.
+pub fn key_h() -> f32 {
+    match far::seat() {
+        Seat::Phone => 38.0,
+        _ => kit::KEY_H,
+    }
+}
+
+/// … and a row that is pressed.
+pub fn row_h() -> f32 {
+    match far::seat() {
+        Seat::Phone => 40.0,
+        _ => ROW_H,
+    }
+}
+
+/// On the TV nobody can press or type anything: what only a hand can work is left out there, and takes no room.
+pub fn left_out(ui: &mut Ui) -> Option<Response> {
+    (far::seat() == Seat::Tv).then(|| {
+        let id = ui.next_auto_id();
+        ui.skip_ahead_auto_ids(1);
+        ui.interact(Rect::from_min_size(ui.cursor().min, egui::Vec2::ZERO), id, Sense::hover())
+    })
+}
+
+/// What a control stands at, where only that is of use (the TV): plain words.
+pub fn says(ui: &mut Ui, text: &str) -> Response {
+    ui.label(egui::RichText::new(text).font(holo::font(Face::Body, BODY)).color(holo::theme().ink()))
+}
+
+/// … and a switch: its words behind a mark that is full while it is on.
+fn marked(ui: &mut Ui, on: bool, text: &str) -> Response {
+    let t = holo::theme();
+    let galley = ui.painter().layout(text.to_string(), holo::font(Face::Body, BODY), if on { t.muted() } else { t.ink() }, (ui.available_width() - 22.0).max(80.0));
+    let (rect, response) = ui.allocate_exact_size(vec2(22.0 + galley.size().x, galley.size().y.max(ROW_H)), Sense::hover());
+    let mark = Rect::from_center_size(pos2(rect.left() + 6.0, rect.center().y), vec2(9.0, 9.0));
+    if on {
+        ui.painter().rect_filled(mark, 0.0, t.accent());
+    } else {
+        ui.painter().rect_stroke(mark, 0.0, Stroke::new(1.0_f32, t.muted()));
+    }
+    ui.painter().galley(pos2(rect.left() + 22.0, rect.center().y - galley.size().y / 2.0), galley, t.ink());
+    response
+}
 
 /// How far the pointer (or the keyboard's focus) has lit a control, 0-1.
 fn hot(ui: &Ui, r: &Response) -> f32 {
@@ -36,9 +82,12 @@ pub fn key(ui: &mut Ui, label: impl Into<WidgetText>) -> Response {
 
 /// A key that shows whether its thing is chosen (a tab, a mode): solid while it is.
 pub fn key_on(ui: &mut Ui, label: impl Into<WidgetText>, on: bool) -> Response {
+    if let Some(none) = left_out(ui) {
+        return none;
+    }
     let label = plain(label);
     let width = kit::key_width(ui.painter(), &label);
-    let (rect, response) = ui.allocate_exact_size(vec2(width, kit::KEY_H), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, key_h()), Sense::click());
     response.widget_info(|| WidgetInfo::selected(WidgetType::Button, ui.is_enabled(), on, &label));
     if ui.is_rect_visible(rect) {
         kit::key(ui.painter(), rect, &label, hot(ui, &response), response.is_pointer_button_down_on(), on, alpha(ui));
@@ -48,8 +97,11 @@ pub fn key_on(ui: &mut Ui, label: impl Into<WidgetText>, on: bool) -> Response {
 
 /// A key in the alert colour: it ends, deletes or shuts something down.
 pub fn key_alert(ui: &mut Ui, label: impl Into<WidgetText>) -> Response {
+    if let Some(none) = left_out(ui) {
+        return none;
+    }
     let label = plain(label);
-    let (rect, response) = ui.allocate_exact_size(vec2(kit::key_width(ui.painter(), &label), kit::KEY_H), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(kit::key_width(ui.painter(), &label), key_h()), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), &label));
     if ui.is_rect_visible(rect) {
         kit::key_tinted(ui.painter(), rect, &label, hot(ui, &response), response.is_pointer_button_down_on(), false, alpha(ui), Some(holo::theme().alert()));
@@ -60,10 +112,13 @@ pub fn key_alert(ui: &mut Ui, label: impl Into<WidgetText>) -> Response {
 /// A switch with what it switches written beside it.
 pub fn toggle(ui: &mut Ui, on: &mut bool, text: impl Into<WidgetText>) -> Response {
     let text = plain(text);
+    if far::tv() {
+        return if text.is_empty() { says(ui, if *on { "ON" } else { "OFF" }) } else { marked(ui, *on, &text) };
+    }
     let t = holo::theme();
     let wrap = (ui.available_width() - 44.0).max(80.0);
     let galley = ui.painter().layout(text.clone(), holo::font(Face::Body, BODY), Color32::WHITE, wrap);
-    let size = vec2(if text.is_empty() { 34.0 } else { 44.0 + galley.size().x }, galley.size().y.max(kit::KEY_H));
+    let size = vec2(if text.is_empty() { 34.0 } else { 44.0 + galley.size().x }, galley.size().y.max(key_h()));
     let (rect, mut response) = ui.allocate_exact_size(size, Sense::click());
     if response.clicked() {
         *on = !*on;
@@ -73,7 +128,7 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, text: impl Into<WidgetText>) -> Respon
     if ui.is_rect_visible(rect) {
         let slide = ui.ctx().animate_bool_with_time(response.id.with("holo_on"), *on, 0.14);
         let (lit, fade) = (hot(ui, &response), alpha(ui));
-        kit::toggle(ui.painter(), Rect::from_min_size(rect.min, vec2(34.0, kit::KEY_H)), slide, lit, fade);
+        kit::toggle(ui.painter(), Rect::from_min_size(rect.min, vec2(34.0, key_h())), slide, lit, fade);
         let ink = a(mix(t.muted(), t.ink(), 0.5 + 0.5 * slide.max(lit)), fade);
         ui.painter().galley(pos2(rect.left() + 44.0, rect.center().y - galley.size().y / 2.0), galley, ink);
     }
@@ -146,13 +201,16 @@ fn figure(value: f64, step: f64, integral: bool) -> String {
 
 impl egui::Widget for Slider<'_> {
     fn ui(mut self, ui: &mut Ui) -> Response {
+        if let Some(none) = left_out(ui) {
+            return none;
+        }
         let t = holo::theme();
         let (lo, hi) = (*self.range.start(), *self.range.end());
         let track_w = ui.spacing().slider_width.max(120.0);
         let value_w = if self.show_value { 58.0 } else { 0.0 };
         let text = (!self.text.is_empty()).then(|| holo::galley(ui.painter(), Face::Body, &self.text, BODY, Color32::WHITE));
         let text_w = text.as_ref().map_or(0.0, |g| g.size().x + 8.0);
-        let (rect, mut response) = ui.allocate_exact_size(vec2(track_w + value_w + text_w, kit::KEY_H), Sense::click_and_drag());
+        let (rect, mut response) = ui.allocate_exact_size(vec2(track_w + value_w + text_w, key_h()), Sense::click_and_drag());
         crate::room_camera::takes_hold(&response, true, 0.0);
         let track = Rect::from_min_size(pos2(rect.left() + 4.0, rect.top()), vec2(track_w - 8.0, rect.height()));
         let mut value = (self.get_set)(None);
@@ -262,14 +320,18 @@ impl<'a> Number<'a> {
 
 impl egui::Widget for Number<'_> {
     fn ui(mut self, ui: &mut Ui) -> Response {
+        if let Some(none) = left_out(ui) {
+            return none;
+        }
         let t = holo::theme();
         let (lo, hi) = (*self.range.start(), *self.range.end());
         let mut value = (self.get_set)(None);
         let fit = |v: f64, integral: bool| (if integral { v.round() } else { v }).clamp(lo, hi);
         let shown = format!("{}{}{}", self.prefix, self.shown(value), self.suffix);
         let width = (holo::galley(ui.painter(), Face::Mono, &shown, 12.0, Color32::WHITE).size().x + 18.0).max(46.0);
-        let (rect, mut response) = ui.allocate_exact_size(vec2(width, kit::KEY_H), Sense::click_and_drag());
+        let (rect, mut response) = ui.allocate_exact_size(vec2(width, key_h()), Sense::click_and_drag());
         crate::room_camera::takes_hold(&response, true, 0.0);
+        far::field(rect, &self.shown(value));
         let edit_id = response.id.with("holo_number_edit");
         let drag_id = response.id.with("holo_number_drag");
         // Typing: a click turns it into a line of text until Enter or a click elsewhere.
@@ -350,10 +412,13 @@ impl Picker {
 
     /// Draws it; `list` fills what drops under it (`item`, `option`) while it is open.
     pub fn show_ui<R>(self, ui: &mut Ui, list: impl FnOnce(&mut Ui) -> R) -> egui::InnerResponse<Option<R>> {
+        if far::tv() {
+            return egui::InnerResponse::new(None, says(ui, &self.text));
+        }
         let t = holo::theme();
         let natural = holo::galley(ui.painter(), Face::Body, &self.text, BODY, Color32::WHITE).size().x + 34.0;
         let width = self.width.unwrap_or(natural.max(110.0)).max(60.0);
-        let (rect, response) = ui.allocate_exact_size(vec2(width, kit::KEY_H), Sense::click());
+        let (rect, response) = ui.allocate_exact_size(vec2(width, key_h()), Sense::click());
         let popup = ui.make_persistent_id(self.id);
         if response.clicked() {
             ui.memory_mut(|m| m.toggle_popup(popup));
@@ -397,7 +462,7 @@ pub fn device(ui: &mut Ui, name: &str, on: bool) -> Response {
 
 fn item_row(ui: &mut Ui, text: String, on: bool, g: std::sync::Arc<egui::Galley>, width: f32) -> Response {
     let t = holo::theme();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, ROW_H), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, row_h()), Sense::click());
     response.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, ui.is_enabled(), on, &text));
     if ui.is_rect_visible(rect) {
         let (lit, fade) = (hot(ui, &response), alpha(ui));
@@ -426,8 +491,11 @@ pub fn option<T: PartialEq>(ui: &mut Ui, current: &mut T, value: T, text: impl I
 
 /// A menu row that switches something: its name left, the switch right.
 pub fn item_toggle(ui: &mut Ui, text: &str, on: bool) -> Response {
+    if far::tv() {
+        return marked(ui, on, text);
+    }
     let t = holo::theme();
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width().max(160.0), ROW_H), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width().max(160.0), row_h()), Sense::click());
     response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), on, text));
     if ui.is_rect_visible(rect) {
         let (lit, fade) = (hot(ui, &response), alpha(ui));
@@ -475,12 +543,18 @@ pub fn bar(ui: &mut Ui, share: f32, width: f32) -> Response {
 /// A line to type into (egui's own editing): a slot on a hairline that lights while it has
 /// the keyboard. Pass the `TextEdit` with its options; its frame is ours.
 pub fn slot(ui: &mut Ui, edit: egui::TextEdit<'_>) -> Response {
+    if let Some(none) = left_out(ui) {
+        return none;
+    }
     let t = holo::theme();
     // (The colour that overrides every other would make its sample look typed.)
     let over = ui.visuals_mut().override_text_color.take();
-    let response = ui.add(edit.frame(false).margin(egui::Margin::symmetric(6.0, 3.0)));
+    let tall = if far::far() { 8.0 } else { 3.0 };
+    let shown = edit.frame(false).margin(egui::Margin::symmetric(6.0, tall)).show(ui);
     ui.visuals_mut().override_text_color = over;
+    let response = shown.response;
     let rect = response.rect;
+    far::field(rect, shown.galley.text());
     if ui.is_rect_visible(rect) {
         let lit = ui.ctx().animate_bool_with_time(response.id.with("holo_slot"), response.has_focus(), crate::holo_motion::TOUCH).max(hot(ui, &response) * 0.4);
         let p = ui.painter();
@@ -503,7 +577,7 @@ pub fn fold<R>(ui: &mut Ui, salt: impl std::hash::Hash, title: &str, open_at_fir
     let t = holo::theme();
     let id = ui.make_persistent_id(("holo_fold", salt));
     let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, open_at_first);
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width().max(80.0), ROW_H), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width().max(80.0), row_h()), Sense::click());
     if response.clicked() {
         state.toggle(ui);
     }
@@ -527,6 +601,9 @@ pub fn fold<R>(ui: &mut Ui, salt: impl std::hash::Hash, title: &str, open_at_fir
 
 /// A word that is a link: underlined in the accent, the hand over it.
 pub fn link(ui: &mut Ui, text: impl Into<WidgetText>) -> Response {
+    if let Some(none) = left_out(ui) {
+        return none;
+    }
     let text = plain(text);
     let t = holo::theme();
     let g = holo::galley(ui.painter(), Face::Body, &text, BODY, Color32::WHITE);
@@ -582,8 +659,11 @@ pub fn link_to(ui: &mut Ui, text: impl Into<WidgetText>, url: impl ToString) -> 
 /// A colour: a leaning swatch that opens its three sliders (hue, saturation, light) and shows
 /// its hex. Returns the swatch's response, marked changed when a slider moved.
 pub fn colour(ui: &mut Ui, rgb: &mut [u8; 3]) -> Response {
+    if let Some(none) = left_out(ui) {
+        return none;
+    }
     let t = holo::theme();
-    let (rect, mut response) = ui.allocate_exact_size(vec2(34.0, kit::KEY_H), Sense::click());
+    let (rect, mut response) = ui.allocate_exact_size(vec2(34.0, key_h()), Sense::click());
     let popup = response.id.with("holo_colour");
     if response.clicked() {
         ui.memory_mut(|m| m.toggle_popup(popup));
@@ -636,9 +716,12 @@ pub fn keys_that_fit(p: &egui::Painter, labels: &[(&str, bool, &str)], row: f32,
 pub fn keys_at(ui: &mut Ui, id: egui::Id, right: f32, mid: f32, labels: &[(&str, bool, &str)], alpha: f32) -> (Option<usize>, f32) {
     let mut clicked = None;
     let mut x = right;
+    if far::seat() == Seat::Tv {
+        return (None, right);
+    }
     for (k, (label, on, hint)) in labels.iter().enumerate() {
         let width = kit::key_width(ui.painter(), label);
-        let rect = Rect::from_min_size(pos2(x - width, mid - kit::KEY_H / 2.0), vec2(width, kit::KEY_H));
+        let rect = Rect::from_min_size(pos2(x - width, mid - key_h() / 2.0), vec2(width, key_h()));
         let response = ui.interact(rect, id.with(("key", k)), Sense::click());
         kit::key(ui.painter(), rect, label, hot(ui, &response), response.is_pointer_button_down_on(), *on, alpha);
         if response.clicked() {

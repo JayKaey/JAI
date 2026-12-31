@@ -4,7 +4,7 @@
 //! Theme Studio, the Feature Lab and the Integrations hub is found here; the deeper tools open
 //! from their row. "Open settings", VIEW → ALL SETTINGS.
 
-use super::{lock, strip_font, strip_ink, strip_muted, ts};
+use super::{far, lock, strip_font, strip_ink, strip_muted, ts};
 use std::sync::Mutex;
 use crate::holo::{self, Face};
 use crate::config::JaiConfig;
@@ -107,7 +107,7 @@ macro_rules! warning {
 }
 
 static ROWS: [Row; 79 + cfg!(target_os = "linux") as usize] = [
-    row("LOOK", "Theme", "The HUD's colours: one click on a swatch changes them.", "colour color palette gold cyan red green farbe farben design", Control::Theme),
+    row("LOOK", "Theme", "The colours of everything he shows.", "colour color palette gold cyan red green farbe farben design", Control::Theme),
     row("LOOK", "Your own theme", "Build a theme from your own colours, name it and save it.", "theme studio custom create", Control::Open(Tool::ThemeStudio, "THEME STUDIO")),
     // (Only Plasma takes a whole colour scheme from him: no row where nothing would read it.)
     #[cfg(target_os = "linux")]
@@ -266,6 +266,15 @@ pub fn has(what: &str) -> bool {
     what.len() > 2 && rows().any(|row| answers(row, what))
 }
 
+/// Whether a row is of any use on the screen it is drawn for: what comes up beside the keyboard alone is no row of the
+/// phone's, and the TV opens nothing.
+fn useful(row: &Row) -> bool {
+    match row.control {
+        Control::Open(tool, _) => !far::far() || far::phone() && matches!(tool, Tool::FeatureLab | Tool::Mixer | Tool::Missed | Tool::Protocols),
+        _ => true,
+    }
+}
+
 /// A size one step on (`up`) or back, kept between `least` and `most`: steps of five percent.
 fn stepped(value: f32, up: bool, least: f32, most: f32) -> f32 {
     let step = ((value * 20.0).round() + if up { 1.0 } else { -1.0 }) / 20.0;
@@ -280,6 +289,9 @@ fn switch(ui: &mut Ui, on: bool) -> bool {
 
 /// A key (`lit`: it stands for what is chosen now).
 fn key(ui: &mut Ui, label: &str, lit: bool) -> bool {
+    if far::tv() && lit {
+        crate::holo_ui::says(ui, label);
+    }
     crate::holo_ui::key_on(ui, label, lit).clicked()
 }
 
@@ -300,11 +312,16 @@ fn body(ui: &mut Ui, iface: &InterfaceSettings, flags: &[bool]) -> Option<Out> {
     let mut out = None;
     let text_id = egui::Id::new("jai_settings_search");
     let mut needle = ui.data(|d| d.get_temp::<String>(text_id)).unwrap_or_default();
-    search(ui, &mut needle);
-    ui.add_space(6.0);
+    // (On the TV everything stands, for nobody types or presses there.)
+    if far::tv() {
+        needle.clear();
+    } else {
+        search(ui, &mut needle);
+        ui.add_space(6.0);
+    }
     // The groups as keys: one click shows a group alone, ALL shows everything. (Wrapped: a phone's
     // screen takes them in two lines.)
-    ui.horizontal_wrapped(|ui| {
+    let mut groups = |ui: &mut Ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         if key(ui, "ALL", needle.trim().is_empty()) {
             needle.clear();
@@ -314,10 +331,13 @@ fn body(ui: &mut Ui, iface: &InterfaceSettings, flags: &[bool]) -> Option<Out> {
                 needle = group.to_lowercase();
             }
         }
-    });
+    };
+    if !far::tv() {
+        ui.horizontal_wrapped(&mut groups);
+    }
     ui.data_mut(|d| d.insert_temp(text_id, needle.clone()));
     ui.add_space(4.0);
-    let shown: Vec<&Row> = rows().filter(|r| answers(r, &needle)).collect();
+    let shown: Vec<&Row> = rows().filter(|r| useful(r) && answers(r, &needle)).collect();
     if shown.is_empty() {
         let room = ui.available_rect_before_wrap();
         crate::holo_block::empty(ui, room, "No setting answers to that. Try another word.");
@@ -420,6 +440,9 @@ fn body(ui: &mut Ui, iface: &InterfaceSettings, flags: &[bool]) -> Option<Out> {
                         // What is typed is kept until the field is left, then it is the setting.
                         let id = egui::Id::new(("jai_settings_text", row.name));
                         let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| get(iface));
+                        if far::tv() {
+                            crate::holo_ui::says(ui, &text);
+                        }
                         let field = crate::holo_ui::slot(ui, egui::TextEdit::singleline(&mut text).desired_width(130.0).font(FontId::proportional(ts(13.5))).text_color(strip_ink()));
                         if field.has_focus() {
                             ui.data_mut(|d| d.insert_temp(id, text));

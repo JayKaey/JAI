@@ -1,9 +1,10 @@
-//! The party lyrics on Sir's TV: drawn for it alone, as large as it is and sixty times a second, with the song's sound, as
-//! the film his page plays there two seconds behind (`tv_show`). Their window on this PC has no part in it. The sound
-//! tells the time, and each picture is drawn for its own moment, however late a game lets it be drawn: so they move
-//! evenly there.
+//! The party lyrics on Sir's TV, and any view of his (`far`): drawn for it alone, as large as it is and sixty times a
+//! second, with the song's sound, as the film his page plays there two seconds behind (`tv_show`). Their window on this PC
+//! has no part in it. The sound tells the time, and each picture is drawn for its own moment, however late a game lets it
+//! be drawn: so they move evenly there.
 
 use super::{paint, stage, styles, Motion, Style};
+use crate::gui::far::{self, Seat};
 use crate::crash_guard::lock;
 use crate::holo;
 use crate::mc_render::{Fbo, Program};
@@ -19,7 +20,7 @@ use std::path::Path;
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
-use std::sync::Mutex;
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tokio::runtime::Handle;
 
@@ -126,12 +127,106 @@ pub(crate) fn film(to: &TcpStream, stop: &AtomicBool) -> Result<Option<String>, 
         crate::lyric_ear::show(app, rt);
         crate::music_lyrics::timed()
     };
-    filmed(rt, &song, &|| Style::now(app.config()), heard, &party_lyrics::still_on_tv, to, stop)
+    let style = || Style::now(app.config());
+    filmed(|gl| Words::new(gl, rt, &song, &style), heard, &party_lyrics::still_on_tv, to, stop)
+}
+
+/// View `id` of his, laid out for the TV, to the page at the other end of `to`: until `stop`, until it is closed (why) or
+/// until nobody takes it any more.
+pub(crate) fn film_of(id: &str, to: &TcpStream, stop: &AtomicBool) -> Result<Option<String>, String> {
+    filmed(|gl| Ok(Box::new(View { scene: far::Scene::new(gl, id, Seat::Tv, |_| ())?, id, over: false })), heard, &|| far::seat_of(id) == Some(Seat::Tv), to, stop)
 }
 
 type Song<'a> = &'a (dyn Fn() -> Option<Timed> + Sync);
 
-fn filmed(rt: &Handle, song: Song, style: &(dyn Fn() -> Style + Sync), sound: impl FnOnce() -> Result<Sound, String>, goes_on: &dyn Fn() -> bool, to: &TcpStream, stop: &AtomicBool) -> Result<Option<String>, String> {
+/// What the TV shows, picture after picture, on the thread whose OpenGL context is current.
+trait Drawing {
+    /// The picture that is due `due` seconds into the film and comes `late` (s), into the framebuffer that is bound: whether
+    /// it stands still. None: there are no more.
+    fn next(&mut self, due: f64, late: f64) -> Option<bool>;
+    fn end(self: Box<Self>);
+}
+
+struct Words<'a> {
+    gl: Arc<glow::Context>,
+    ctx: egui::Context,
+    painter: egui_glow::Painter,
+    motion: Motion,
+    began: Instant,
+    rt: &'a Handle,
+    song: Song<'a>,
+    style: &'a (dyn Fn() -> Style + Sync),
+}
+
+impl<'a> Words<'a> {
+    fn new(gl: Arc<glow::Context>, rt: &'a Handle, song: Song<'a>, style: &'a (dyn Fn() -> Style + Sync)) -> Result<Box<dyn Drawing + 'a>, String> {
+        let ctx = egui::Context::default();
+        holo::install_fonts(&ctx);
+        let painter = egui_glow::Painter::new(gl.clone(), "", None, true).map_err(|_| "I couldn't open the lyrics renderer.")?;
+        Ok(Box::new(Self { gl, ctx, painter, motion: Motion::default(), began: Instant::now(), rt, song, style }))
+    }
+}
+
+impl Drawing for Words<'_> {
+    fn next(&mut self, due: f64, late: f64) -> Option<bool> {
+        let (rect, size) = (Rect::from_min_size(Pos2::ZERO, vec2(SIZE[0] as f32, SIZE[1] as f32)), SIZE.map(|side| side as u32));
+        let (style, mut paused) = ((self.style)(), false);
+        let (rt, song, motion, began) = (self.rt, self.song, &mut self.motion, self.began);
+        let input = egui::RawInput { screen_rect: Some(rect), time: Some(due), predicted_dt: 1.0 / RATE as f32, ..Default::default() };
+        let output = self.ctx.run(input, |ctx| {
+            let when = |paused| (began + Duration::from_secs_f64(due), if paused { 0.0 } else { -late as f32 });
+            paused = stage(ctx, rt, &style, song(), motion, when, |shown| paint(&ctx.layer_painter(egui::LayerId::background()), rect, shown));
+        });
+        let shapes = self.ctx.tessellate(output.shapes, output.pixels_per_point);
+        self.painter.clear(size, [0., 0., 0., 1.]);
+        self.painter.paint_and_update_textures(size, output.pixels_per_point, &shapes, &output.textures_delta);
+        Some(paused)
+    }
+
+    fn end(mut self: Box<Self>) {
+        styles::world::release_gl(&self.gl);
+        self.painter.destroy();
+    }
+}
+
+/// A view of his.
+struct View<'a> {
+    scene: far::Scene,
+    id: &'a str,
+    over: bool,
+}
+
+impl View<'_> {
+    /// How large the screen is in its points, and how many pixels one of them is.
+    fn size(&self) -> (egui::Vec2, f32) {
+        let fine = far::fine(self.id);
+        (vec2(SIZE[0] as f32, SIZE[1] as f32) / fine, fine)
+    }
+}
+
+impl Drawing for View<'_> {
+    fn next(&mut self, _: f64, _: f64) -> Option<bool> {
+        let (size, fine) = self.size();
+        let pause = self.scene.draw(size, fine, Vec::new());
+        self.over = pause.is_none();
+        pause.map(|pause| pause > Duration::from_millis(45) && crate::touch::steers() != Some("view"))
+    }
+
+    fn end(self: Box<Self>) {
+        let stands = || crate::tv_show::view().as_deref() == Some(self.id);
+        if self.over || !stands() {
+            let (size, _) = self.size();
+            return self.scene.end(size, false);
+        }
+        // (The TV's page went and may come again: the view waits for it.)
+        self.scene.rest();
+        if crate::tv_show::view().as_deref() != Some(self.id) {
+            far::off_the_tv(self.id);
+        }
+    }
+}
+
+fn filmed<'a>(make: impl FnOnce(Arc<glow::Context>) -> Result<Box<dyn Drawing + 'a>, String> + Send, sound: impl FnOnce() -> Result<Sound, String>, goes_on: &dyn Fn() -> bool, to: &TcpStream, stop: &AtomicBool) -> Result<Option<String>, String> {
     let ffmpeg = crate::features::find_tool("ffmpeg").ok_or("ffmpeg is missing")?;
     let door = TcpListener::bind("127.0.0.1:0").and_then(|door| door.set_nonblocking(true).map(|()| door)).map_err(|e| e.to_string())?;
     let port = door.local_addr().map_err(|e| e.to_string())?.port();
@@ -142,7 +237,7 @@ fn filmed(rt: &Handle, song: Song, style: &(dyn Fn() -> Style + Sync), sound: im
     let errors = std::fs::File::create(&log).map_or_else(|_| Stdio::null(), Stdio::from);
     let (mut writer, gone) = recorder::sent(Command::new(&ffmpeg).args(told(&form, port, encoder)).stdin(Stdio::piped()).stderr(errors), Some(to))?;
     let pipe = writer.stdin.take().ok_or("no pipe")?;
-    tracing::info!("[TV] The party lyrics are drawn for it ({})", encoder.split(' ').find(|word| word.contains("264")).unwrap_or(""));
+    tracing::info!("[TV] What it shows is drawn for it ({})", encoder.split(' ').find(|word| word.contains("264")).unwrap_or(""));
     let (clock, over) = (&Mutex::new(None), &AtomicBool::new(false));
     std::thread::scope(|threads| {
         let (pictures, drawn) = sync_channel(2);
@@ -152,11 +247,19 @@ fn filmed(rt: &Handle, song: Song, style: &(dyn Fn() -> Style + Sync), sound: im
             listen(next, second, door, clock, over);
             over.store(true, Ordering::Release);
         });
-        let drawing = threads.spawn(move || {
-            let end = draw(rt, song, style, clock, over, &pictures, &empty);
+        let drawing = std::thread::Builder::new().stack_size(far::DEEP).spawn_scoped(threads, move || {
+            let end = draw(make, clock, over, &pictures, &empty);
             over.store(true, Ordering::Release);
             end
         });
+        let drawing = match drawing {
+            Ok(drawing) => drawing,
+            Err(e) => {
+                over.store(true, Ordering::Release);
+                recorder::finish(&mut writer, Duration::ZERO);
+                return Err(e.to_string());
+            }
+        };
         let mut followed: Option<Instant> = None;
         let end = loop {
             if followed.is_none_or(|at| at.elapsed() > Duration::from_secs(1)) {
@@ -167,10 +270,11 @@ fn filmed(rt: &Handle, song: Song, style: &(dyn Fn() -> Style + Sync), sound: im
             if stop.load(Ordering::Acquire) || gone.load(Ordering::Acquire) {
                 break Ok(None);
             }
+            let ended = over.load(Ordering::Acquire) || !matches!(writer.try_wait(), Ok(None));
             if !goes_on() {
-                break Ok(Some("They are off".to_string()));
+                break Ok(Some("It is closed".to_string()));
             }
-            if over.load(Ordering::Acquire) || !matches!(writer.try_wait(), Ok(None)) {
+            if ended {
                 break Err(recorder::fault(&log));
             }
         };
@@ -235,17 +339,14 @@ fn listen(mut next: impl FnMut() -> Option<Vec<u8>>, second: usize, door: TcpLis
     }
 }
 
-/// Draws them, picture after picture, until it is `over` or nobody takes them.
-fn draw(rt: &Handle, song: Song, style: &dyn Fn() -> Style, clock: &Mutex<Option<Clock>>, over: &AtomicBool, pictures: &SyncSender<(Vec<u8>, u64)>, empty: &Receiver<Vec<u8>>) -> Result<(), String> {
+/// Draws the pictures, one after the other, until it is `over`, the last one is drawn or nobody takes them.
+fn draw<'a>(make: impl FnOnce(Arc<glow::Context>) -> Result<Box<dyn Drawing + 'a>, String>, clock: &Mutex<Option<Clock>>, over: &AtomicBool, pictures: &SyncSender<(Vec<u8>, u64)>, empty: &Receiver<Vec<u8>>) -> Result<(), String> {
     crate::party_gl::render(|gl| {
-        let ctx = egui::Context::default();
-        holo::install_fonts(&ctx);
-        let mut painter = egui_glow::Painter::new(gl.clone(), "", None, true).map_err(|_| "I couldn't open the lyrics renderer.")?;
-        let (rect, size) = (Rect::from_min_size(Pos2::ZERO, vec2(SIZE[0] as f32, SIZE[1] as f32)), SIZE.map(|side| side as u32));
+        let mut film = make(gl.clone())?;
         let result = (|| {
             // SAFETY: this thread's own context, current here until it is closed.
             let mut card = unsafe { Card::new(&gl)? };
-            let (mut motion, began, mut told) = (Motion::default(), Instant::now(), 0);
+            let mut told = 0;
             while !over.load(Ordering::Acquire) {
                 let Some(now) = lock(clock).as_ref().map(|clock| clock.at(Instant::now())) else {
                     std::thread::sleep(Duration::from_millis(5));
@@ -256,23 +357,17 @@ fn draw(rt: &Handle, song: Song, style: &dyn Fn() -> Style, clock: &Mutex<Option
                     std::thread::sleep(Duration::from_secs_f64((due - now).min(0.1)));
                     continue;
                 }
-                let (style, mut paused) = (style(), false);
-                let input = egui::RawInput { screen_rect: Some(rect), time: Some(due), predicted_dt: 1.0 / RATE as f32, ..Default::default() };
-                let output = ctx.run(input, |ctx| {
-                    let when = |paused| (began + Duration::from_secs_f64(due), if paused { 0.0 } else { (due - now) as f32 });
-                    paused = stage(ctx, rt, &style, song(), &mut motion, when, |shown| paint(&ctx.layer_painter(egui::LayerId::background()), rect, shown));
-                });
-                let shapes = ctx.tessellate(output.shapes, output.pixels_per_point);
-                let stands = stands_for(now - due, paused);
+                // SAFETY: as above.
+                unsafe { card.picture.bind(&gl) };
+                let Some(still) = film.next(due, now - due) else { break };
+                let stands = stands_for(now - due, still);
                 // SAFETY: as above.
                 let back = unsafe {
-                    card.picture.bind(&gl);
-                    painter.clear(size, [0., 0., 0., 1.]);
-                    painter.paint_and_update_textures(size, output.pixels_per_point, &shapes, &output.textures_delta);
+                    card.quick(&gl)?;
                     card.pack(&gl, stands, || empty.try_recv().unwrap_or_else(|_| vec![0; (PACKED[0] * PACKED[1]) as usize]))
                 };
                 if told < 10 && unsafe { gl.get_error() } != glow::NO_ERROR {
-                    return Err("The graphics card couldn't draw the party lyrics.".to_string());
+                    return Err("The graphics card couldn't draw it.".to_string());
                 }
                 told += stands;
                 if back.is_some_and(|picture| pictures.send(picture).is_err()) {
@@ -281,10 +376,44 @@ fn draw(rt: &Handle, song: Song, style: &dyn Fn() -> Style, clock: &Mutex<Option
             }
             Ok(())
         })();
-        styles::world::release_gl(&gl);
-        painter.destroy();
+        film.end();
         result
     })
+}
+
+/// While Sir's fingers steer what is drawn: until when single pictures are wanted besides the film, which one there is and
+/// it itself. (The film is seconds behind on the TV; these come at once, over it.)
+type Quick = (Option<Instant>, u64, Arc<Vec<u8>>);
+static QUICK: std::sync::LazyLock<(Mutex<Quick>, Condvar)> = std::sync::LazyLock::new(Default::default);
+const QUICK_SIZE: [i32; 2] = [1280, 720];
+
+/// Hands them `to` the TV for as long as it `goes_on`.
+pub(crate) fn quick(mut to: &TcpStream, goes_on: impl Fn() -> bool) -> Result<(), String> {
+    let (quick, comes) = &*QUICK;
+    let (first, began) = (lock(quick).1, Instant::now());
+    let mut seen = first;
+    while goes_on() {
+        let picture = {
+            let mut q = lock(quick);
+            q.0 = Some(Instant::now() + Duration::from_millis(500));
+            if q.1 == seen {
+                q = comes.wait_timeout(q, Duration::from_millis(100)).unwrap_or_else(|e| e.into_inner()).0;
+            }
+            if q.1 == seen {
+                if seen == first && began.elapsed() > Duration::from_secs(5) {
+                    return Err("nothing is drawn".to_string());
+                }
+                continue;
+            }
+            seen = q.1;
+            q.2.clone()
+        };
+        let head = format!("--jai\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n", picture.len());
+        if [head.as_bytes(), &picture, b"\r\n"].iter().any(|part| to.write_all(part).is_err()) {
+            break;
+        }
+    }
+    Ok(())
 }
 
 const CORNERS: &str = "void main() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4.0 - 1.0, 0.0, 1.0); }";
@@ -318,6 +447,8 @@ struct Card {
     /// How long the picture on each of them stands.
     stand: [u64; 3],
     drawn: usize,
+    /// The picture smaller, for `quick`, and when that was last asked for.
+    small: Option<(Fbo, Instant)>,
 }
 
 impl Card {
@@ -339,7 +470,29 @@ impl Card {
             ways,
             stand: [0; 3],
             drawn: 0,
+            small: None,
         })
+    }
+
+    /// Hands on what was just drawn as a single picture, where one is wanted (thirty a second at the most).
+    unsafe fn quick(&mut self, gl: &glow::Context) -> Result<(), String> {
+        let (quick, comes) = &*QUICK;
+        let now = Instant::now();
+        if lock(quick).0.is_none_or(|until| until < now) || self.small.as_ref().is_some_and(|(_, last)| last.elapsed() < Duration::from_millis(33)) {
+            return Ok(());
+        }
+        if self.small.is_none() {
+            self.small = Some((Fbo::new(gl, QUICK_SIZE, (glow::RGBA8 as i32, glow::RGBA, glow::UNSIGNED_BYTE), false)?, now));
+        }
+        let Some((small, last)) = &mut self.small else { return Ok(()) };
+        *last = now;
+        self.picture.copy_into(gl, small);
+        let [w, h] = QUICK_SIZE.map(|side| side as usize);
+        let picture = far::jpeg(&small.pixels(gl), w, [0, 0, w, h], 74)?;
+        let mut q = lock(quick);
+        (q.1, q.2) = (q.1 + 1, Arc::new(picture));
+        comes.notify_all();
+        Ok(())
     }
 
     /// Packs the picture and sends it on its way, and takes the one that has come back meanwhile into `room`.
@@ -438,7 +591,7 @@ mod tests {
         let taken = std::thread::spawn(move || std::io::copy(&mut door.accept().unwrap().0, &mut std::fs::File::create(file).unwrap()).unwrap());
         let rt = tokio::runtime::Runtime::new().unwrap();
         let until = move || began.elapsed().as_secs() < seconds;
-        let end = filmed(rt.handle(), &song, &style, || Ok(sound), &until, &to, &AtomicBool::new(false));
+        let end = filmed(|gl| Words::new(gl, rt.handle(), &song, &style), || Ok(sound), &until, &to, &AtomicBool::new(false));
         drop(to);
         println!("{end:?}, {} bytes", taken.join().unwrap());
         assert!(end.is_ok());

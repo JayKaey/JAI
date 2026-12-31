@@ -219,7 +219,7 @@ pub(super) fn installer(ctx: &egui::Context, rt: &Handle, config: &ConfigStore) 
 /// without windows).
 pub(super) fn show(ctx: &egui::Context, rt: &Handle, config: &ConfigStore) {
     let viewport = ViewportId::from_hash_of("jai_login");
-    if !super::detached_keep(ctx, viewport, OPEN.load(Ordering::Acquire)) {
+    if !super::detached_keep(ctx, ID, viewport, OPEN.load(Ordering::Acquire)) {
         crate::hud_dock::forget(ID);
         return;
     }

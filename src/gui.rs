@@ -126,6 +126,9 @@ mod model3d_view;
 /// The HUD drawn without a window (the live self-test and the exhaustive verifier).
 #[path = "gui_offscreen.rs"]
 pub(crate) mod offscreen;
+/// His windows on Sir's phone and on his TV.
+#[path = "gui_far.rs"]
+pub(crate) mod far;
 
 use crate::app::Jai;
 use crate::holo::{self, Face};
@@ -1015,6 +1018,7 @@ impl Hud {
         *lock(&SHARED.wake) = Some(tx);
         let model = Arc::new(Mutex::new(HudModel::default()));
         feed_model(&app, &rt, &model);
+        let _ = far::HOME.set((app.clone(), rt.clone(), model.clone()));
         SHARED.running.store(true, Ordering::Release);
         Self { app, rt, model, wake }
     }
@@ -5323,26 +5327,18 @@ impl HudApp {
             self.centre_covered = iface.orb_aside || crate::hud_dock::centre_covered(screen, &board_rects) || crate::hud_dock::stage_covers_centre(screen) || (!self.as_background() && stage_window_covers_centre(ctx, screen));
             // The board fades out while the core sphere fades in over it.
             let core_t = ctx.animate_bool_with_time(egui::Id::new("hud_core_view"), self.core_open, crate::holo_motion::ARRIVE);
-            if core_t < 1.0 {
+            // (On Sir's phone or his TV it stands there.)
+            let board_here = far::here(far::BOARD, crate::hud_board::is_active());
+            far::stood(far::BOARD, board_here);
+            if far::away(far::BOARD) {
+                self.board.put_away();
+            } else if core_t < 1.0 && (board_here || !crate::hud_board::is_active()) {
                 let (board_click, board_moving) = ui.scope(|ui| {
                     ui.set_opacity(1.0 - core_t);
                     self.board.paint(ui, area, &self.rt)
                 })
                 .inner;
-                match board_click {
-                    // A video tile clicked in the spotlight: the board has already opened it.
-                    Some(crate::hud_board::BoardClick::Watched(url)) => info!("[HUD] Video tile → {url}"),
-                    // A key of the suggestion bar: its tool call, as it stands. (The board's own
-                    // actions teach the bar where they are carried out; the others here.)
-                    Some(crate::hud_board::BoardClick::Suggested(kind, key)) => {
-                        info!("[HUD] Suggestion [ {} ] → {} {}", key.label, key.tool, key.args);
-                        if key.tool != "hud_board" {
-                            crate::hud_suggestions::learned(kind, key.label);
-                        }
-                        self.run_calls(vec![(key.tool, key.args)]);
-                    }
-                    _ => {}
-                }
+                self.board_clicked(board_click);
                 if board_moving {
                     smooth_frame(ctx);
                 }
@@ -6007,11 +6003,16 @@ impl HudApp {
 
     fn run_calls(&self, calls: Vec<(&'static str, serde_json::Value)>) {
         let (tools, app) = (self.app.tools().clone(), self.app.clone());
+        // (Pressed on Sir's phone: what opens, opens there.)
+        let errand = far::phone().then(far::Errand::begin);
         self.rt.spawn(async move {
             for (name, args) in calls {
                 let o = tools.execute(name, &args).await;
                 let line = o.output.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("Done.");
                 app.notice(format!("{} // {}", name.replace('_', " ").to_uppercase(), crate::crash_guard::clip(line, 140)));
+            }
+            if let Some(errand) = errand {
+                errand.followed().await;
             }
         });
     }
@@ -6552,6 +6553,31 @@ impl HudApp {
         true
     }
 
+    /// The settings panel ("open settings", VIEW → ALL SETTINGS): what it sets and opens.
+    fn settings(&mut self, ctx: &egui::Context, iface: &InterfaceSettings) {
+        match settings_panel::show(ctx, iface, self.app.config().read(settings_panel::flags)) {
+            Some(settings_panel::Out::Set(next)) => self.set_interface(*next),
+            Some(settings_panel::Out::Flag(set, on)) => self.app.config().update(|c| set(c, on)),
+            Some(settings_panel::Out::Open(tool)) => {
+                use settings_panel::Tool;
+                match tool {
+                    Tool::Devices => self.drawer_open = true,
+                    Tool::ThemeStudio => show_theme_studio(true),
+                    Tool::Screens => self.screens_open = true,
+                    Tool::Hub => self.hub.open = true,
+                    Tool::FeatureLab => show_features(true),
+                    Tool::Mixer => show_mixer(true),
+                    Tool::Hotkeys => show_hotkeys(),
+                    Tool::Protocols => show_protocols(None),
+                    Tool::Background => show_background_window(),
+                    Tool::VoiceSetup => crate::hud_feel::apply(&serde_json::json!({"voice_setup": true})),
+                    Tool::Missed => crate::hud_feel::apply(&serde_json::json!({"missed": true})),
+                }
+            }
+            None => {}
+        }
+    }
+
     fn open_history(&mut self, open: bool) {
         self.history_open = open;
         if open {
@@ -6969,28 +6995,7 @@ impl HudApp {
             let spec = serde_json::json!({ "name": t.name, "core_primary": hex(t.core_primary), "core_secondary": hex(t.core_secondary), "window_border": hex(t.window_border), "background_tint": hex(t.background_tint) });
             self.configure_look(&iface, serde_json::json!({ "create_theme": spec }));
         }
-        // The settings panel ("open settings", VIEW → ALL SETTINGS): what it sets and opens.
-        match settings_panel::show(ctx, &iface, self.app.config().read(settings_panel::flags)) {
-            Some(settings_panel::Out::Set(next)) => self.set_interface(*next),
-            Some(settings_panel::Out::Flag(set, on)) => self.app.config().update(|c| set(c, on)),
-            Some(settings_panel::Out::Open(tool)) => {
-                use settings_panel::Tool;
-                match tool {
-                    Tool::Devices => self.drawer_open = true,
-                    Tool::ThemeStudio => show_theme_studio(true),
-                    Tool::Screens => self.screens_open = true,
-                    Tool::Hub => self.hub.open = true,
-                    Tool::FeatureLab => show_features(true),
-                    Tool::Mixer => show_mixer(true),
-                    Tool::Hotkeys => show_hotkeys(),
-                    Tool::Protocols => show_protocols(None),
-                    Tool::Background => show_background_window(),
-                    Tool::VoiceSetup => crate::hud_feel::apply(&serde_json::json!({"voice_setup": true})),
-                    Tool::Missed => crate::hud_feel::apply(&serde_json::json!({"missed": true})),
-                }
-            }
-            None => {}
-        }
+        self.settings(ctx, &iface);
         // "What did I miss?": the notifications of the last hours.
         crate::hud_notify::show(ctx);
         // The kit's blocks: the notebook, the hearing log, the coach, the privacy board, the
@@ -7254,6 +7259,9 @@ const AWAY_AFTER_SECS: u64 = 120;
 /// Windows is asked once a second; a scripted session is always watched (its frames are counted
 /// on).
 fn nobody_watching() -> bool {
+    if far::far() {
+        return false;
+    }
     static STARTED: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
     static ASK_AGAIN_MS: AtomicU64 = AtomicU64::new(0);
     static UNWATCHED: AtomicBool = AtomicBool::new(false);
@@ -8300,6 +8308,9 @@ const BLOCK_HEADER: f32 = 24.0;
 
 /// The glass of an in-app tool block, opaque (a window of its own cannot be see-through).
 fn block_slate() -> Color32 {
+    if far::far() {
+        return Color32::BLACK;
+    }
     let t = crate::holo::theme();
     crate::holo::mix(t.void(), t.ink(), 0.035)
 }
@@ -8317,6 +8328,9 @@ static HUD_TURNS: Mutex<Vec<(ViewportId, u64)>> = Mutex::new(Vec::new());
 /// "dock it back" waited 10 s for its next frame). Such a window skips a beat whenever the HUD
 /// has not drawn since its own last frame: the two take turns.
 pub(super) fn next_animation_frame(ctx: &egui::Context) {
+    if far::far() {
+        return ctx.request_repaint();
+    }
     let (viewport, hud) = (ctx.viewport_id(), ROOT_FRAMES.load(Ordering::Acquire));
     let waiting = viewport != ViewportId::ROOT && {
         let mut turns = lock(&HUD_TURNS);
@@ -8497,7 +8511,7 @@ fn keep_above_hud(ctx: &egui::Context) {
 /// (`Context::embed_viewports`). (Sir, 2026-11-14: "all windows that Jay opens including the
 /// briefing should be real windows like Discord", "not only in-app windows".)
 pub(crate) fn piece_window(ctx: &egui::Context, viewport: ViewportId, title: &str, place: Rect, body: impl FnOnce(&mut Ui)) -> bool {
-    detached_keep(ctx, viewport, true);
+    detached_keep(ctx, "", viewport, true);
     let builder = egui::ViewportBuilder::default().with_title(title).with_app_id("jai").with_decorations(false).with_position(place.min).with_inner_size(place.size()).with_min_inner_size([200.0, 110.0]);
     let (mut body, mut closed) = (Some(body), false);
     ctx.show_viewport_immediate(viewport, for_test_session(builder), |ctx, _class| {
@@ -8701,6 +8715,7 @@ pub(super) fn detached_title_bar(ui: &mut Ui, ctx: &egui::Context, id: &str, tit
     // Feature Lab, the mixer or the theme studio in a window closed by their key and by no
     // word, and as the desktop's background they always stand in one.
     lock(&DETACHED_MOTIONS).named.entry(ctx.viewport_id()).or_insert_with(|| (format!("window:{title}"), title.to_string()));
+    far::bears(id, title);
     detached_bar(ui, ctx, id, title)
 }
 
@@ -9055,7 +9070,7 @@ impl OwnView {
     fn show(self, ctx: &egui::Context) {
         let Self { id, title, size, least, block, open, close, body } = self;
         let viewport = ViewportId::from_hash_of(("jai view", id));
-        if !detached_keep(ctx, viewport, open()) {
+        if !detached_keep(ctx, id, viewport, open()) {
             crate::hud_dock::forget(id);
             return;
         }
@@ -9092,8 +9107,18 @@ impl OwnView {
 
 /// Whether a detached window's viewport is shown this frame: while its module has it open, and
 /// for its exit once its module closed it (by voice, "close the windows", the tray) while it
-/// was up. Call it where `show` returns for a closed window.
-pub(super) fn detached_keep(ctx: &egui::Context, viewport: ViewportId, open: bool) -> bool {
+/// was up. Call it where `show` returns for a closed window. (`id`: its name with the dock. While it
+/// is on Sir's phone or his TV no window of it stands here, `far`.)
+pub(super) fn detached_keep(ctx: &egui::Context, id: &str, viewport: ViewportId, open: bool) -> bool {
+    if far::far() {
+        return open;
+    }
+    let stands = kept(ctx, viewport, far::here(id, open));
+    far::stood(id, stands);
+    stands
+}
+
+fn kept(ctx: &egui::Context, viewport: ViewportId, open: bool) -> bool {
     let mut motions = lock(&DETACHED_MOTIONS);
     if open {
         // Asked for again while it was leaving: it stays (and shows again, should Windows'
@@ -9172,6 +9197,9 @@ fn detached_motion(ctx: &egui::Context) -> WindowMotion {
 /// rect is published so the emblem knows whether the centre is covered
 /// (`hud_dock::block_rects`).
 pub(super) fn hud_block_window(ctx: &egui::Context, id: &str, title: &str, size: [f32; 2], body: impl FnOnce(&mut Ui)) -> BlockAction {
+    if far::far() {
+        return far::block(ctx, id, title, body);
+    }
     let mut action = BlockAction::default();
     // Closing ("close the feature lab", its [ CLOSE ], the menu) or minimising
     // ("minimise it"): the block plays its exit, then leaves the board that way.
@@ -9906,12 +9934,13 @@ pub(crate) fn own_block(ctx: &egui::Context, id: &str, title: &str, size: [f32; 
     use std::hash::{Hash, Hasher};
     let viewport = ViewportId::from_hash_of(format!("jai_block_{id}"));
     if !crate::hud_dock::adopt(id) || ctx.embed_viewports() {
-        crate::hud_dock::window_gone(id);
-        detached_keep(ctx, viewport, true);
-        return open && hud_block_window(ctx, id, title, size, |ui| body(ui)).close;
+        if !far::far() {
+            crate::hud_dock::window_gone(id);
+        }
+        return open && detached_keep(ctx, id, viewport, true) && hud_block_window(ctx, id, title, size, |ui| body(ui)).close;
     }
     // (Closed by its view (`open` false): it plays its exit, then goes.)
-    if !detached_keep(ctx, viewport, open) {
+    if !detached_keep(ctx, id, viewport, open) {
         // (Its [ CLOSE ] seen again in its exit's last frame is no close of its next opening.)
         lock(&CLOSED_BY_KEY).retain(|v| *v != viewport);
         return false;
@@ -9969,11 +9998,14 @@ pub(crate) fn block(ctx: &egui::Context, id: &str, title: &str, size: [f32; 2], 
     // (Where the HUD has no windows of its own to give, an offscreen session, it is drawn as
     // a block on the board.)
     if !crate::hud_dock::adopt(id) || ctx.embed_viewports() {
-        crate::hud_dock::window_gone(id);
-        detached_keep(ctx, viewport, true);
-        return hud_block_window(ctx, id, title, size, body).close;
+        if !far::far() {
+            crate::hud_dock::window_gone(id);
+        }
+        return detached_keep(ctx, id, viewport, true) && hud_block_window(ctx, id, title, size, body).close;
     }
-    detached_keep(ctx, viewport, true);
+    if !detached_keep(ctx, id, viewport, true) {
+        return false;
+    }
     let builder = block_builder(title, size);
     // In a window of its own it is still one of his blocks: "close the windows", "close it" and
     // its name mean it too (`hud_dock::close_named`, `close_all_blocks`).
@@ -10000,6 +10032,7 @@ pub(crate) fn block(ctx: &egui::Context, id: &str, title: &str, size: [f32; 2], 
     });
     if closed {
         crate::hud_dock::window_gone(id);
+        far::stood(id, false);
         lock(&DETACHED_MOTIONS).forget(viewport);
     }
     closed
@@ -10169,7 +10202,7 @@ fn screens_menu(ui: &mut Ui, monitors: &[crate::monitors::Monitor], spanning: bo
             // Its name with its key (or the mark that the HUD stands on it) at the row's end,
             // then where it lies on the desk, on a line of its own.
             ui.horizontal(|ui| {
-                ui.set_min_height(holo_kit::KEY_H);
+                ui.set_min_height(crate::holo_ui::key_h());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if here == Some(m.index) {
                         chip(ui, "HUD IS HERE", holo::theme().accent());
@@ -12509,7 +12542,7 @@ mod tests {
             motions.leaving.insert(viewport, (then, true));
             motions.told.insert(viewport, then);
         }
-        assert!(detached_keep(&ctx, viewport, true));
+        assert!(detached_keep(&ctx, "", viewport, true));
         assert!(!lock(&DETACHED_MOTIONS).leaving.contains_key(&viewport), "its exit is over: it is drawn as a window again");
         lock(&DETACHED_MOTIONS).forget(viewport);
     }
@@ -12783,7 +12816,7 @@ mod tests {
         // draws a frame of its own.)
         let frame = || {
             let mut closed = false;
-            detached_keep(&ctx, ViewportId::ROOT, true);
+            detached_keep(&ctx, "", ViewportId::ROOT, true);
             let _ = ctx.run(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| closed = detached_title_bar(ui, ctx, "features", "Feature Lab // every system"));
             });

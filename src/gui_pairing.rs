@@ -44,7 +44,7 @@ pub(super) fn close_in_app() {
 /// the board in a session without windows).
 pub(super) fn show(ctx: &egui::Context, host: &WidgetHost) {
     // (Closed while it was its own window: it plays its exit first.)
-    if !super::detached_keep(ctx, viewport_id(), OPEN.load(Ordering::Acquire)) {
+    if !super::detached_keep(ctx, "pairing", viewport_id(), OPEN.load(Ordering::Acquire)) {
         crate::hud_dock::forget("pairing");
         return;
     }

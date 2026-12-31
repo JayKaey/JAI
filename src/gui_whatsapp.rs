@@ -218,7 +218,7 @@ fn body(ui: &mut Ui, desk: &Desk) {
 /// without windows).
 pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &tokio::runtime::Handle) {
     let viewport = ViewportId::from_hash_of("jai_whatsapp");
-    if !super::detached_keep(ctx, viewport, is_open()) {
+    if !super::detached_keep(ctx, ID, viewport, is_open()) {
         crate::hud_dock::forget(ID);
         return;
     }

@@ -746,6 +746,18 @@ pub fn wheel(notches: f64) -> Result<(), String> {
     mouse(MOUSEEVENTF_WHEEL, 0., 0., notches * -120.)
 }
 
+/// The wheel with Ctrl held: what lies under the pointer gets larger, or smaller.
+pub fn zoom(notches: f64) -> Result<(), String> {
+    let ctrl = |flags| {
+        // SAFETY: one valid INPUT with matching element size.
+        unsafe { SendInput(&[key_input(windows::Win32::UI::Input::KeyboardAndMouse::VK_CONTROL, flags)], std::mem::size_of::<INPUT>() as i32) }
+    };
+    ctrl(KEYBD_EVENT_FLAGS(0));
+    let done = wheel(notches);
+    ctrl(KEYEVENTF_KEYUP);
+    done
+}
+
 /// Types `text` into whatever has the keyboard focus, as Unicode key strokes (a line break is
 /// Shift+Enter: a new line in an editor and in a chat alike, where Enter alone would send the
 /// half-written message): the letters arrive whatever keyboard layout is set. How many characters

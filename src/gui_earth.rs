@@ -11,6 +11,7 @@
 //! flat map), the tour's caption, the legend, the scale, the control column and, after an area
 //! query, the drawer of results under the map.
 
+use super::far::{self, Seat};
 use super::{stroke, strip_ink, strip_muted};
 use crate::earth::{self as model, Bbox, Camera, Earth, EventKind, Flight, FlatView, GeoEvent, GlobeView, Iss, Layer, Look, Outlook, Overlay, Quake, TileKey, TileLayer, Tilt};
 use crate::earth_gl as gl;
@@ -82,16 +83,26 @@ const MAX_LABELS: usize = 48;
 /// The highest the camera stands for his home's mark to show (a country in view).
 const HOME_MARK_MAX_KM: f64 = 2_500.0;
 
+/// As large as it is read from there: the TV stands across the room.
+fn sized(size: f32) -> f32 {
+    super::ts(size)
+        * match far::seat() {
+            Seat::Pc => 1.0,
+            Seat::Phone => 1.1,
+            Seat::Tv => 1.3,
+        }
+}
+
 fn mono(size: f32) -> FontId {
-    crate::holo::font(crate::holo::Face::Mono, super::ts(size))
+    crate::holo::font(crate::holo::Face::Mono, sized(size))
 }
 
 fn display(size: f32) -> FontId {
-    crate::holo::font(crate::holo::Face::Figure, super::ts(size))
+    crate::holo::font(crate::holo::Face::Figure, sized(size))
 }
 
 fn strong(size: f32) -> FontId {
-    crate::holo::font(crate::holo::Face::Strong, super::ts(size))
+    crate::holo::font(crate::holo::Face::Strong, sized(size))
 }
 
 use crate::holo::mix;
@@ -154,10 +165,11 @@ struct Layout {
 impl Layout {
     fn new(full: Rect, drawer: bool, credits_h: f32) -> Self {
         let credits = Rect::from_min_max(pos2(full.left(), full.bottom() - credits_h), full.max);
-        let above = credits.top() - 4.0;
+        let above = if credits_h > 0.0 { credits.top() - 4.0 } else { full.bottom() };
         let room = (above - full.top()).max(0.0);
         let (bottom, drawer) = if drawer {
-            let h = (room * 0.28).clamp(80.0, 190.0).min(room * 0.5);
+            let (share, most) = if far::far() { (0.38, 300.0) } else { (0.28, 190.0) };
+            let h = (room * share).clamp(80.0, most).min(room * 0.5);
             (above - h - 6.0, Some(Rect::from_min_max(pos2(full.left(), above - h), pos2(full.right(), above))))
         } else {
             (above, None)
@@ -313,8 +325,11 @@ fn view_with(ui: &mut Ui, st: &mut Earth, rt: &Handle, fetch: bool) {
         return;
     }
     let ink = ink();
-    let credits = ui.painter().layout(credits_line(st), mono(11.0), strip_muted(), full.width());
-    let lay = Layout::new(full, st.area.is_some(), credits.size().y);
+    // (On the TV the map goes from edge to edge, and what is written keeps off them. On the phone it fills the screen, and
+    // whom the pictures are from stands under the layers.)
+    let (seat, edge) = (far::seat(), if far::seat() == Seat::Tv { 20.0 } else { 0.0 });
+    let credits = ui.painter().layout(credits_line(st), mono(if edge > 0.0 { 8.0 } else { 11.0 }), strip_muted(), full.width() - 2.0 * edge);
+    let lay = Layout::new(full, st.area.is_some(), if seat == Seat::Phone { 0.0 } else { credits.size().y + edge * 0.4 });
     ui.allocate_rect(full, Sense::hover());
     let map_resp = ui.interact(lay.map, ui.id().with("earth_map"), Sense::click_and_drag());
     if handle_input(&ctx, st, &Geo::new(st.cam, st.tilt, lay.map), &map_resp, now, dt) {
@@ -357,10 +372,22 @@ fn view_with(ui: &mut Ui, st: &mut Earth, rt: &Handle, fetch: bool) {
 
     let controls = controls_layout(lay.map, geo.flat.heading.abs() > 0.01);
     let search = search_rect(lay.map);
+    // (Where the cards stand: beside the PC's keys, between the phone's, and off the TV's edges.)
+    let within = match seat {
+        Seat::Pc => Rect::from_min_max(lay.map.min + vec2(10.0, 10.0), pos2(controls.area.left() - 6.0, lay.map.bottom() - 10.0)),
+        Seat::Phone => Rect::from_min_max(pos2(lay.map.left() + 10.0, search.map_or(lay.map.top(), |r| r.bottom()) + 10.0), pos2(lay.map.right() - 10.0, controls.area.top() - 6.0)),
+        Seat::Tv => lay.map.shrink(edge),
+    };
     let mut placer = Placer { bounds: lay.map.shrink(4.0), taken: [Some(controls.area), search.map(|r| r.expand(4.0))].into_iter().flatten().collect() };
-    let cards = plan_cards(&painter, st, &geo, &controls, &mut placer, &ink);
-    let mut picker = Picker { pointer: map_resp.hover_pos(), best: None };
-    let tour_card = plan_tour_card(&painter, st, &geo, &mut placer);
+    let cards = plan_cards(&painter, st, &geo, within, &mut placer, &ink);
+    // (A finger covers what it touches and is gone at once: what it touched is told for a while.)
+    let touched = egui::Id::new("earth_touched");
+    if seat == Seat::Phone && (moving || map_resp.clicked()) {
+        ctx.data_mut(|d| d.insert_temp(touched, map_resp.interact_pointer_pos().filter(|_| map_resp.clicked()).map(|at| (at, now))));
+    }
+    let told = ctx.data(|d| d.get_temp::<Option<(Pos2, f64)>>(touched)).flatten().filter(|(_, since)| now - since < 8.0);
+    let mut picker = Picker { pointer: map_resp.hover_pos().or(told.map(|(at, _)| at)), best: None };
+    let tour_card = plan_tour_card(&painter, st, &geo, within, &mut placer);
     // The hologram's street names, then the houses once the map is down at street level (what
     // their roofs say keeps off the cards, the keys and the names).
     if st.look == Look::Holo && st.overlays.labels {
@@ -379,6 +406,9 @@ fn view_with(ui: &mut Ui, st: &mut Earth, rt: &Handle, fetch: bool) {
     if let Some(rect) = search {
         search_field(ui, st, rect, rt);
     }
+    if seat == Seat::Phone && ctx.data(|d| d.get_temp::<bool>(egui::Id::new(LAYERS))).unwrap_or_default() {
+        layers(ui, st, Rect::from_min_max(lay.map.min, pos2(lay.map.right(), controls.area.top() - 4.0)), rt, &ink);
+    }
     context_menu(&ctx, st, rt);
     // live layers (C1): a click picks a satellite or a train (or lets go).
     if map_resp.clicked() && !controls.area.contains(map_resp.interact_pointer_pos().unwrap_or_default()) {
@@ -387,11 +417,15 @@ fn view_with(ui: &mut Ui, st: &mut Earth, rt: &Handle, fetch: bool) {
     if let (Some((_, hover)), Some(at)) = (picker.best, picker.pointer) {
         callout(&painter, &hover, at, lay.map, &ink);
     }
-    crate::holo::outline(&painter, &crate::holo::plate(lay.map, [0.0; 4]), ink.border);
+    if seat == Seat::Pc {
+        crate::holo::outline(&painter, &crate::holo::plate(lay.map, [0.0; 4]), ink.border);
+    }
     if let Some(rect) = lay.drawer {
         drawer(ui, rect, st, &ink);
     }
-    ui.painter().galley(lay.credits.min, credits, strip_muted());
+    if seat != Seat::Phone {
+        ui.painter().galley(lay.credits.min + vec2(edge, 0.0), credits, strip_muted());
+    }
 
     let resting = !moving && now - st.still_since >= model::REST_SECS;
     let outlook = Outlook { lat: st.cam.lat, lon: st.cam.lon, alt: st.cam.alt, bbox: geo.bbox(st.cam), resting };
@@ -1115,7 +1149,8 @@ impl Picker {
     fn consider(&mut self, at: Pos2, r: f32, what: impl FnOnce() -> Hover) {
         let Some(pointer) = self.pointer else { return };
         let d = (pointer - at).length();
-        if d <= r.max(6.0) + 3.0 && self.best.as_ref().is_none_or(|(best, _)| d < *best) {
+        let near = if far::far() { 14.0 } else { 3.0 };
+        if d <= r.max(6.0) + near && self.best.as_ref().is_none_or(|(best, _)| d < *best) {
             self.best = Some((d, what()));
         }
     }
@@ -1564,6 +1599,8 @@ enum Icon {
     Buildings,
     /// The ground leaned back: 3D.
     Tilt,
+    /// Sheets, one over the other: what lies on the map.
+    Layers,
 }
 
 impl Icon {
@@ -1663,6 +1700,14 @@ impl Icon {
                 p.add(Shape::closed_line(vec![pos2(c.x - s, near), pos2(c.x - s * 0.45, far), pos2(c.x + s * 0.45, far), pos2(c.x + s, near)], line));
                 p.line_segment([pos2(c.x - s * 0.725, c.y), pos2(c.x + s * 0.725, c.y)], line);
                 p.line_segment([pos2(c.x, near), pos2(c.x, far)], line);
+            }
+            Icon::Layers => {
+                for k in 0..3 {
+                    let c = c + vec2(0.0, s * (0.5 - 0.5 * k as f32));
+                    let sheet = [vec2(-s, 0.0), vec2(0.0, -s * 0.5), vec2(s, 0.0), vec2(0.0, s * 0.5)].map(|d| c + d);
+                    // (Of the lower ones the front edges show.)
+                    p.add(if k == 2 { Shape::closed_line(sheet.to_vec(), line) } else { Shape::line(vec![sheet[0], sheet[3], sheet[2]], line) });
+                }
             }
             Icon::Radar => {
                 for k in 1..=3 {
@@ -1811,9 +1856,9 @@ fn elided(p: &Painter, text: &str, font: FontId, colour: Color32, max_width: f32
     p.layout_job(job)
 }
 
-/// The cards over the map, each where it fits: the info card top left, the place top right
-/// (left of the controls), the imagery's state, the legend bottom left, the scale bottom right.
-fn plan_cards(p: &Painter, st: &Earth, geo: &Geo, controls: &Controls, placer: &mut Placer, ink: &Ink) -> Cards {
+/// The cards over the map, each where it fits `within` its edges: the info card top left, the place top
+/// right, the imagery's state, the legend bottom left, the scale bottom right.
+fn plan_cards(p: &Painter, st: &Earth, geo: &Geo, within: Rect, placer: &mut Placer, ink: &Ink) -> Cards {
     let map = geo.map;
     let mut list: Vec<Card> = Vec::new();
     let compact = map.height() < 250.0;
@@ -1828,7 +1873,7 @@ fn plan_cards(p: &Painter, st: &Earth, geo: &Geo, controls: &Controls, placer: &
     }
     rows.push(vec![Piece::with(Icon::Dot(ink.accent), text(model::coords_label(st.cam.lat, st.cam.lon), mono(11.0), strip_ink()))]);
     rows.push(vec![Piece::with(Icon::UpDown, text(model::distance_label(st.cam.alt), mono(11.0), strip_ink()))]);
-    let info = Card::new(rows, map.min + vec2(10.0, 10.0), Align2::LEFT_TOP, true);
+    let info = Card::new(rows, within.min, Align2::LEFT_TOP, true);
     let info_rect = placer.take(info.rect).then_some(info.rect);
     if info_rect.is_some() {
         list.push(info);
@@ -1838,7 +1883,7 @@ fn plan_cards(p: &Painter, st: &Earth, geo: &Geo, controls: &Controls, placer: &
     let flat = geo.flatness >= 0.5;
     let name_width = (map.width() * 0.4).clamp(110.0, 260.0);
     let name = st.place.as_ref().map(|place| place.name(flat)).filter(|n| !n.trim().is_empty());
-    let right = pos2(controls.area.left() - 6.0, map.top() + 10.0);
+    let right = within.right_top();
     let place = if flat && (name.is_some() || st.weather.is_some()) {
         let mut rows = vec![vec![Piece::text(elided(p, name.as_deref().unwrap_or("\u{2014}"), strong(13.0), white_ink(), name_width))]];
         rows.push(vec![Piece::text(text(format!("{} {}", local.format("%H:%M"), model::utc_offset_label(offset)), mono(11.0), strip_muted()))]);
@@ -1869,11 +1914,11 @@ fn plan_cards(p: &Painter, st: &Earth, geo: &Geo, controls: &Controls, placer: &
     // How the imagery is doing (or "ZOOM IN FOR FLIGHTS", the day or the radar's time shown).
     if let Some(status) = st.status(p.ctx().input(|i| i.time)) {
         let rows = vec![vec![Piece::text(text(status, mono(11.0), ink.accent))]];
-        let mut spots = vec![(pos2(map.center().x, map.top() + 10.0), Align2::CENTER_TOP)];
+        let mut spots = vec![(pos2(map.center().x, within.top()), Align2::CENTER_TOP)];
         if let Some(info) = info_rect {
             spots.push((pos2(info.left(), info.bottom() + 6.0), Align2::LEFT_TOP));
         }
-        spots.push((pos2(map.center().x, map.bottom() - 10.0), Align2::CENTER_BOTTOM));
+        spots.push((pos2(map.center().x, within.bottom()), Align2::CENTER_BOTTOM));
         if let Some(card) = spots.into_iter().map(|(at, align)| Card::new(rows.clone(), at, align, false)).find(|c| placer.fits(c.rect)) {
             placer.take(card.rect);
             list.push(card);
@@ -1885,12 +1930,12 @@ fn plan_cards(p: &Painter, st: &Earth, geo: &Geo, controls: &Controls, placer: &
     let scale = model::nice_scale(geo.proj().px_per_km(), max_px).and_then(|(km, px)| {
         let label = text(model::distance_label(km), mono(11.0), strip_ink());
         let size = vec2((px as f32).max(label.size().x) + 12.0, label.size().y + 14.0);
-        let rect = Align2::RIGHT_BOTTOM.anchor_size(pos2(controls.area.left() - 6.0, map.bottom() - 10.0), size);
+        let rect = Align2::RIGHT_BOTTOM.anchor_size(within.max, size);
         placer.take(rect).then_some(Scale { rect, px: px as f32, label })
     });
     let legend = legend(p, st);
     if !legend.is_empty() {
-        let at = pos2(map.left() + 10.0, map.bottom() - 10.0);
+        let at = within.left_bottom();
         let half = legend.len().div_ceil(2);
         let tries = [vec![legend.clone()], vec![legend[..half].to_vec(), legend[half..].to_vec()]];
         if let Some(card) = tries.into_iter().map(|rows| Card::new(rows, at, Align2::LEFT_BOTTOM, false)).find(|c| placer.fits(c.rect)) {
@@ -1902,18 +1947,18 @@ fn plan_cards(p: &Painter, st: &Earth, geo: &Geo, controls: &Controls, placer: &
 }
 
 /// The world tour's caption at the bottom of the map: the stop, what it is, where.
-fn plan_tour_card(p: &Painter, st: &Earth, geo: &Geo, placer: &mut Placer) -> Option<Card> {
+fn plan_tour_card(p: &Painter, st: &Earth, geo: &Geo, within: Rect, placer: &mut Placer) -> Option<Card> {
     let tour = st.tour.as_ref()?;
     let stop = tour.current()?;
     let map = geo.map;
-    let width = (map.width() * 0.5).clamp(140.0, 420.0);
+    let width = (map.width() * if far::far() { 0.8 } else { 0.5 }).clamp(140.0, 420.0);
     let head = format!("WORLD TOUR {}/{} \u{b7} {}", tour.index + 1, tour.stops.len(), stop.kind.label());
     let rows = vec![
         vec![Piece::text(p.layout_no_wrap(head, mono(11.0), strip_muted()))],
         vec![Piece::text(elided(p, &stop.title, strong(13.0), white_ink(), width))],
         vec![Piece::text(elided(p, &stop.caption, mono(11.0), strip_ink(), width))],
     ];
-    let spots = [(pos2(map.center().x, map.bottom() - 10.0), Align2::CENTER_BOTTOM), (pos2(map.center().x, map.bottom() - 60.0), Align2::CENTER_BOTTOM), (pos2(map.center().x, map.top() + 40.0), Align2::CENTER_TOP)];
+    let spots = [(pos2(map.center().x, within.bottom()), Align2::CENTER_BOTTOM), (pos2(map.center().x, within.bottom() - 50.0), Align2::CENTER_BOTTOM), (pos2(map.center().x, within.top() + 30.0), Align2::CENTER_TOP)];
     let card = spots.into_iter().map(|(at, align)| Card::new(rows.clone(), at, align, true)).find(|c| placer.fits(c.rect))?;
     placer.take(card.rect);
     Some(card)
@@ -1995,7 +2040,14 @@ enum Control {
     Layer(Layer),
     Overlay(Overlay),
     Satellite,
+    /// What lies on the map, by name (on the phone, which has no room for a key each).
+    Layers,
 }
+
+/// Under Sir's thumb on the phone; what else the PC has keys for, his fingers do or `layers` holds.
+const ON_THE_PHONE: [Control; 5] = [Control::Home, Control::Locate, Control::Tilt, Control::Satellite, Control::Layers];
+/// The layers are open there.
+const LAYERS: &str = "earth_layers";
 
 const CONTROLS: [Control; 16] = [
     Control::ZoomIn,
@@ -2038,6 +2090,25 @@ impl Control {
             Control::Overlay(Overlay::Clouds) => Icon::Cloud,
             Control::Overlay(Overlay::Buildings) => Icon::Buildings,
             Control::Satellite => Icon::Globe,
+            Control::Layers => Icon::Layers,
+        }
+    }
+
+    /// Its name among the layers.
+    fn name(self) -> &'static str {
+        match self {
+            Control::Layer(Layer::Quakes) => "Earthquakes",
+            Control::Layer(Layer::Storms) => "Storms",
+            Control::Layer(Layer::Fires) => "Wildfires",
+            Control::Layer(Layer::Iss) => "Space station",
+            Control::Layer(Layer::Flights) => "Aircraft",
+            Control::Layer(Layer::Cameras) => "Cameras",
+            Control::Overlay(Overlay::Labels) => "Names",
+            Control::Overlay(Overlay::Terrain) => "Mountains",
+            Control::Overlay(Overlay::Radar) => "Rain",
+            Control::Overlay(Overlay::Clouds) => "Clouds",
+            Control::Overlay(Overlay::Buildings) => "Houses",
+            _ => "",
         }
     }
 
@@ -2056,6 +2127,46 @@ impl Control {
             Control::Overlay(Overlay::Clouds) => "Live cloud cover: infrared from GOES and Himawari (NASA GIBS)",
             Control::Overlay(Overlay::Buildings) => "The houses as block models at street level (OpenFreeMap, OpenStreetMap)",
             Control::Satellite => "The photo globe; again for the holographic one",
+            Control::Layers => "What lies on the map",
+        }
+    }
+
+    /// Whether what it switches is on.
+    fn on(self, st: &Earth) -> bool {
+        match self {
+            Control::Layer(layer) => st.layers.get(layer),
+            Control::Overlay(overlay) => st.overlays.get(overlay),
+            Control::Locate => st.me.is_some(),
+            Control::Satellite => st.look == Look::Satellite,
+            Control::Tilt => st.in_3d(),
+            _ => false,
+        }
+    }
+
+    /// Pressed.
+    fn press(self, st: &mut Earth, rt: &Handle, ctx: &egui::Context) {
+        let on = self.on(st);
+        match self {
+            Control::ZoomIn => st.zoom_by(1.0 / model::ZOOM_STEP),
+            Control::ZoomOut => st.zoom_by(model::ZOOM_STEP),
+            Control::Home => {
+                st.area = None;
+                st.go_home();
+            }
+            Control::Locate => model::locate_in_background(rt),
+            Control::Tilt => st.set_3d(!on),
+            Control::Layer(layer) => st.layers.set(layer, !on),
+            Control::Overlay(overlay) => {
+                st.overlays.set(overlay, !on);
+                if overlay == Overlay::Radar {
+                    st.radar_since = f64::NAN;
+                }
+            }
+            Control::Satellite => st.set_look(if on { Look::Holo } else { Look::Satellite }),
+            Control::Layers => ctx.data_mut(|d| {
+                let open: &mut bool = d.get_temp_mut_or_default(egui::Id::new(LAYERS));
+                *open = !*open;
+            }),
         }
     }
 }
@@ -2071,6 +2182,25 @@ struct Controls {
 fn controls_layout(map: Rect, turned: bool) -> Controls {
     const GAP: f32 = 5.0;
     const GROUP: f32 = 8.0;
+    match far::seat() {
+        // (Nobody can press a key there; which way north is, is worth knowing.)
+        Seat::Tv => {
+            let needle = turned.then(|| Rect::from_min_size(map.right_bottom() - vec2(56.0, 104.0), vec2(36.0, 36.0)));
+            let none = Rect::from_min_size(map.right_top(), Vec2::ZERO);
+            return Controls { area: needle.map_or(none, |r| r.expand(8.0)), buttons: Vec::new(), needle };
+        }
+        Seat::Phone => {
+            const SIZE: f32 = 46.0;
+            let n = ON_THE_PHONE.len() + turned as usize;
+            let step = ((map.width() - 24.0 - SIZE) / (n - 1) as f32).min(SIZE + 16.0);
+            let first = pos2(map.center().x - (step * (n - 1) as f32 + SIZE) / 2.0, map.bottom() - 12.0 - SIZE);
+            let mut places = (0..n).map(|k| Rect::from_min_size(first + vec2(step * k as f32, 0.0), vec2(SIZE, SIZE)));
+            let needle = turned.then(|| places.next()).flatten();
+            let area = Rect::from_min_max(pos2(map.left(), first.y - 6.0), map.max);
+            return Controls { area, buttons: ON_THE_PHONE.into_iter().zip(places).collect(), needle };
+        }
+        Seat::Pc => {}
+    }
     let avail = (map.height() - 20.0).max(30.0);
     let n = CONTROLS.len();
     let size_for = |cols: usize| {
@@ -2114,14 +2244,7 @@ fn paint_controls(ui: &mut Ui, p: &Painter, st: &mut Earth, controls: &Controls,
     }
     for &(control, rect) in &controls.buttons {
         let resp = ui.interact(rect, ui.id().with(("earth_control", control)), Sense::click());
-        let on = match control {
-            Control::Layer(layer) => st.layers.get(layer),
-            Control::Overlay(overlay) => st.overlays.get(overlay),
-            Control::Locate => st.me.is_some(),
-            Control::Satellite => st.look == Look::Satellite,
-            Control::Tilt => st.in_3d(),
-            _ => false,
-        };
+        let on = control.on(st);
         let (c, r) = (rect.center(), rect.width() / 2.0);
         let icon = if on {
             p.circle_filled(c, r, ink.accent);
@@ -2132,30 +2255,60 @@ fn paint_controls(ui: &mut Ui, p: &Painter, st: &mut Earth, controls: &Controls,
         };
         control.icon().paint(p, c, r * 0.5, Some(icon));
         if resp.on_hover_text(control.hint()).clicked() {
-            match control {
-                Control::ZoomIn => st.zoom_by(1.0 / model::ZOOM_STEP),
-                Control::ZoomOut => st.zoom_by(model::ZOOM_STEP),
-                Control::Home => {
-                    st.area = None;
-                    st.go_home();
-                }
-                Control::Locate => model::locate_in_background(rt),
-                Control::Tilt => st.set_3d(!on),
-                Control::Layer(layer) => st.layers.set(layer, !on),
-                Control::Overlay(overlay) => {
-                    st.overlays.set(overlay, !on);
-                    if overlay == Overlay::Radar {
-                        st.radar_since = f64::NAN;
-                    }
-                }
-                Control::Satellite => st.set_look(if on { Look::Holo } else { Look::Satellite }),
-            }
+            control.press(st, rt, ui.ctx());
         }
     }
 }
 
-/// Where the search field stands: the middle of the map's top edge (none on a narrow map).
+/// The layers on Sir's phone, `above` its keys: each by its name, solid while it is on, and whom their pictures are from.
+fn layers(ui: &mut Ui, st: &mut Earth, above: Rect, rt: &Handle, ink: &Ink) {
+    const GAP: f32 = 6.0;
+    const INSET: f32 = 12.0;
+    let all = &CONTROLS[GROUP_STARTS[0]..CONTROLS.len() - 1];
+    let columns = if above.width() > 560.0 { 5 } else { 2 };
+    let credits = ui.painter().layout(credits_line(st), mono(8.0), strip_muted(), above.width() - 2.0 * INSET);
+    let rows = all.len().div_ceil(columns) as f32;
+    // (A phone on its side has little height, less yet with results below the map.)
+    let around = 2.0 * INSET + 6.0 + credits.size().y;
+    let row = ((above.height() - around) / rows - GAP).clamp(30.0, 44.0);
+    let height = around + rows * (row + GAP);
+    let sheet = Rect::from_min_max(pos2(above.left(), above.bottom() - height), above.max);
+    // (What lies under it is not touched through it.)
+    ui.interact(sheet, ui.id().with("earth_layers"), Sense::click_and_drag());
+    let p = ui.painter_at(above);
+    p.rect_filled(sheet, 0.0, crate::holo::a(crate::holo::theme().void(), 0.94));
+    crate::holo::rule(&p, sheet.left_top(), sheet.right_top(), ink.border);
+    let wide = (sheet.width() - 2.0 * INSET - GAP * (columns - 1) as f32) / columns as f32;
+    for (n, layer) in all.iter().enumerate() {
+        let at = vec2((n % columns) as f32 * (wide + GAP), (n / columns) as f32 * (row + GAP));
+        let rect = Rect::from_min_size(sheet.min + vec2(INSET, INSET) + at, vec2(wide, row));
+        let resp = ui.interact(rect, ui.id().with(("earth_layer", layer)), Sense::click());
+        let on = layer.on(st);
+        let shape = crate::holo::plate(rect, [0.0, 0.0, 8.0, 0.0]);
+        if on {
+            crate::holo::fill(&p, &shape, ink.accent);
+        } else {
+            crate::holo::outline(&p, &shape, if resp.is_pointer_button_down_on() { ink.accent } else { ink.border });
+        }
+        let colour = if on { crate::holo::theme().void() } else { strip_ink() };
+        layer.icon().paint(&p, pos2(rect.left() + 22.0, rect.center().y), 9.0, Some(colour));
+        let name = elided(&p, layer.name(), strong(13.0), colour, rect.width() - 46.0);
+        p.galley(pos2(rect.left() + 40.0, rect.center().y - name.size().y / 2.0), name, colour);
+        if resp.clicked() {
+            layer.press(st, rt, ui.ctx());
+        }
+    }
+    p.galley(pos2(sheet.left() + INSET, sheet.bottom() - INSET - credits.size().y), credits, strip_muted());
+}
+
+/// Where the search field stands: the middle of the map's top edge (none on a narrow map), and from edge to edge on the
+/// phone.
 fn search_rect(map: Rect) -> Option<Rect> {
+    match far::seat() {
+        Seat::Tv => return None,
+        Seat::Phone => return Some(Align2::CENTER_TOP.anchor_size(map.center_top() + vec2(0.0, 10.0), vec2((map.width() - 20.0).min(420.0), 42.0))),
+        Seat::Pc => {}
+    }
     (map.width() >= 760.0 && map.height() >= 260.0).then(|| Rect::from_center_size(pos2(map.center().x, map.top() + 24.0), vec2((map.width() * 0.26).clamp(200.0, 280.0), 26.0)))
 }
 
@@ -2163,8 +2316,9 @@ fn search_rect(map: Rect) -> Option<Rect> {
 /// under the field for a few seconds.
 fn search_field(ui: &mut Ui, st: &mut Earth, rect: Rect, rt: &Handle) {
     crate::holo_frame::card(ui.painter(), rect, 0.0, 1.0);
-    let mut child = ui.new_child(UiBuilder::new().max_rect(rect.shrink2(vec2(4.0, 1.0))));
-    let edit = egui::TextEdit::singleline(&mut st.search).hint_text("FIND A PLACE").font(mono(12.0)).desired_width(rect.width() - 20.0);
+    let (size, line) = if far::far() { (15.0, 34.0) } else { (12.0, rect.height() - 2.0) };
+    let mut child = ui.new_child(UiBuilder::new().max_rect(Rect::from_center_size(rect.center(), vec2(rect.width() - 8.0, line))));
+    let edit = egui::TextEdit::singleline(&mut st.search).hint_text("FIND A PLACE").font(mono(size)).desired_width(rect.width() - 20.0);
     let resp = crate::holo_ui::slot(&mut child, edit).on_hover_text("Type a place and press Enter: the Earth flies there");
     if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
         let name = std::mem::take(&mut st.search).trim().to_string();
@@ -2210,13 +2364,15 @@ fn context_menu(ctx: &egui::Context, st: &mut Earth, rt: &Handle) {
         }
         5 => st.path.clear(),
         k => {
+            // (Asked on the phone, it is answered there.)
+            let seat = far::seat();
             rt.spawn(async move {
                 model::mark_spot(lat, lon).await;
                 match k {
-                    1 => crate::gui::ask("how far is that?"),
-                    2 => crate::gui::ask("what time is it there?"),
-                    3 => crate::gui::ask("what's the weather there?"),
-                    _ => crate::gui::prefill_console("Remember this place as ".into()),
+                    1 => far::ask(seat, "how far is that?"),
+                    2 => far::ask(seat, "what time is it there?"),
+                    3 => far::ask(seat, "what's the weather there?"),
+                    _ => far::begin_with(seat, "Remember this place as "),
                 }
             });
         }
@@ -2233,16 +2389,21 @@ fn drawer(ui: &mut Ui, rect: Rect, st: &mut Earth, ink: &Ink) {
     let shape = crate::holo::plate(rect, [0.0; 4]);
     crate::holo::fill(&p, &shape, card());
     crate::holo::outline(&p, &shape, ink.border);
-    let header = Rect::from_min_size(rect.min, vec2(rect.width(), 24.0));
+    let (head_h, close_h, row_h) = match far::seat() {
+        Seat::Pc => (24.0, 18.0, 18.0),
+        Seat::Phone => (40.0, 40.0, 34.0),
+        Seat::Tv => (32.0, 0.0, 24.0),
+    };
+    let header = Rect::from_min_size(rect.min, vec2(rect.width(), head_h));
     let mid = header.center().y;
     p.circle_filled(pos2(header.left() + 12.0, mid), 3.5, ink.accent);
     let title = p.layout_no_wrap(area.header(), mono(11.0), ink.accent);
     let title_right = header.left() + 22.0 + title.size().x;
     p.galley(pos2(header.left() + 22.0, mid - title.size().y / 2.0), title, ink.accent);
-    let close = Rect::from_center_size(pos2(header.right() - 14.0, mid), vec2(18.0, 18.0));
+    let close = Rect::from_center_size(pos2(header.right() - close_h / 2.0 - 5.0, mid), vec2(close_h, close_h));
     let close_resp = ui.interact(close, ui.id().with("earth_area_close"), Sense::click());
     let x_ink = stroke(1.4, if close_resp.hovered() { ink.accent } else { strip_ink() });
-    let k = 4.5;
+    let k = close_h.min(24.0) / 4.0;
     p.line_segment([close.center() + vec2(-k, -k), close.center() + vec2(k, k)], x_ink);
     p.line_segment([close.center() + vec2(-k, k), close.center() + vec2(k, -k)], x_ink);
     let count = area.results.as_ref().map(|list| format!("{} FOUND  ", list.len())).unwrap_or_default();
@@ -2267,7 +2428,7 @@ fn drawer(ui: &mut Ui, rect: Rect, st: &mut Earth, ink: &Ink) {
             crate::holo_block::faded_into(&mut child, egui::ScrollArea::vertical().id_salt("earth_area_rows").auto_shrink([false; 2]), card(), |ui| {
                 let width = ui.available_width();
                 for q in list {
-                    let (row, resp) = ui.allocate_exact_size(vec2(width, 18.0), Sense::click());
+                    let (row, resp) = ui.allocate_exact_size(vec2(width, row_h), Sense::click());
                     let p = ui.painter();
                     if resp.hovered() {
                         p.rect_filled(row, 0.0, ink.accent.gamma_multiply(0.12));
@@ -2374,15 +2535,27 @@ fn body(ui: &mut Ui, rt: &Handle) {
     }
 }
 
+/// It leaves a far screen: `gl` and what of it is there go with that.
+pub(super) fn leaves(gl: &eframe::glow::Context) {
+    crate::earth::forget_waker();
+    LET_GO.store(true, Ordering::Release);
+    crate::earth::let_go(true);
+    gl::release_now(gl);
+}
+
 /// Registers the Earth while it is open (a window of its own; a block on the board in a session without windows).
 pub(super) fn show(ctx: &egui::Context, rt: &Handle) {
     // (Closed while it was its own window: it plays its exit first, then its textures go.)
-    if !super::detached_keep(ctx, ViewportId::from_hash_of("jai_earth"), crate::earth::is_open()) {
+    if !super::detached_keep(ctx, ID, ViewportId::from_hash_of("jai_earth"), crate::earth::is_open()) {
+        // (Another screen draws it by now, and it is that one's.)
+        if super::far::begun(ID) {
+            return;
+        }
         // (Its window is not shown from this frame on: what arrives now wakes no window.)
         crate::earth::forget_waker();
         crate::hud_dock::forget(ID);
         if !LET_GO.swap(true, Ordering::AcqRel) {
-            crate::earth::let_go();
+            crate::earth::let_go(super::far::away(ID));
         }
         // (The globe's GPU textures go in a paint callback: the GL context is the painter's.)
         if gl::release_pending() {

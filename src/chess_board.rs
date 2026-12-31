@@ -7,7 +7,7 @@
 use crate::chess::{self, Clock, Game, CLOCKS};
 use crate::chess_engine::{mate_in, Kind, Move, Opponent, Position, OPPONENTS};
 use crate::chess_look::{self as look, arrows, Look, Mark, Pieces, Stuff, BOARDS, INKS, MOVES, SETS};
-use crate::gui::{DeepBoard, DeepMan};
+use crate::gui::{far::Seat, DeepBoard, DeepMan};
 use crate::chess_openings::Lesson;
 use crate::chess_puzzles::{Puzzle, State};
 use crate::chess_review::{self as review, Class, Review, CLASSES};
@@ -170,19 +170,34 @@ fn body(ui: &mut Ui) {
     let beside = whole.width() > COLUMN + 260.0;
     // (In a puzzle it would tell him too much.)
     let bar = if g.review.is_some() || look.bar && (g.puzzle.is_none() || g.ended.is_some()) { BAR + 6.0 } else { 0.0 };
-    let room = (if beside { whole.width() - COLUMN - 16.0 } else { whole.width() } - bar).min(whole.height() - 2.0 * PLAYER);
+    // (On the TV the players stand in the column too, and the board is as high as the screen. The look back at a game
+    // names them itself, and needs the whole column there.)
+    let tv = crate::gui::far::seat() == Seat::Tv;
+    let looked = tv && hand.page == Page::Review && g.review.is_some();
+    let line = if tv { 0.0 } else { PLAYER };
+    let room = (if beside { whole.width() - COLUMN - 16.0 } else { whole.width() } - bar).min(whole.height() - 2.0 * line);
     // Whole pixels, so that no square is a hair wider than the next.
     let side = ((room * ppp / 8.0).floor() / ppp).max(16.0) * 8.0;
-    let corner = pos2(holo::snap(whole.left() + bar, ppp), holo::snap(whole.top() + PLAYER, ppp));
+    let corner = pos2(holo::snap(whole.left() + bar, ppp), holo::snap(whole.top() + line, ppp));
     let squares = Rect::from_min_size(corner, vec2(side, side));
-    let under = Rect::from_min_size(squares.left_bottom(), vec2(side, PLAYER));
-    let column = if beside { Rect::from_min_max(pos2(squares.right() + 16.0, whole.top()), whole.max) } else { Rect::from_min_max(under.left_bottom() + vec2(0.0, 6.0), whole.max) };
+    let (mut over, mut under) = (Rect::from_min_size(squares.min - vec2(0.0, PLAYER), vec2(side, PLAYER)), Rect::from_min_size(squares.left_bottom(), vec2(side, PLAYER)));
+    let mut column = if beside { Rect::from_min_max(pos2(squares.right() + 16.0, whole.top()), whole.max) } else { Rect::from_min_max(under.left_bottom() + vec2(0.0, 6.0), whole.max) };
+
+    if tv {
+        column.max.y = squares.bottom();
+        (over, under) = (Rect::from_min_max(column.min, pos2(column.right(), column.top() + PLAYER)), Rect::from_min_max(pos2(column.left(), column.bottom() - PLAYER), column.max));
+        if !looked {
+            column = column.shrink2(vec2(0.0, PLAYER + 12.0));
+        }
+    }
 
     let shown = hand.back.unwrap_or(g.moves.len());
     let below = g.white != g.turned;
     let small = Pieces::new(ui.ctx(), "small", &look, 32.0 * ppp);
-    player(ui, &g, shown, !below, Rect::from_min_size(squares.min - vec2(0.0, PLAYER), vec2(side, PLAYER)), &look, &small);
-    player(ui, &g, shown, below, under, &look, &small);
+    if !looked {
+        player(ui, &g, shown, !below, over, &look, &small);
+        player(ui, &g, shown, below, under, &look, &small);
+    }
     if bar > 0.0 {
         balance(ui, g.after(shown), Rect::from_min_size(pos2(whole.left(), squares.top()), vec2(BAR, side)), below);
     }
@@ -1049,12 +1064,18 @@ fn own_game(ui: &mut Ui) {
 /// keys that go through them; a click on one shows how it stood.
 fn list(ui: &mut Ui, g: &Game, hand: &mut Hand) {
     let (t, shown) = (holo::theme(), hand.back.unwrap_or(g.moves.len()));
-    let keys = 2.0 * crate::holo_kit::KEY_H + 26.0;
+    // (The TV has none.)
+    let keys = if crate::gui::far::tv() { 0.0 } else { 2.0 * crate::holo_ui::key_h() + 26.0 };
     let area = egui::ScrollArea::vertical().id_salt("moves").max_height((ui.available_height() - keys).max(60.0)).auto_shrink([false, false]).stick_to_bottom(g.review.is_none());
     holo_block::faded(ui, area, |ui| {
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
         if g.written.is_empty() {
-            said(ui, "Click a piece and where it goes, or say \"knight to f3\". The right mouse button draws arrows and marks squares; with Shift, Ctrl or Alt in other colours.", Face::Body, 13.0, t.muted());
+            let how = match crate::gui::far::seat() {
+                Seat::Pc => "Click a piece and where it goes, or say \"knight to f3\". The right mouse button draws arrows and marks squares; with Shift, Ctrl or Alt in other colours.",
+                Seat::Phone => "Tap a piece, then where it goes.",
+                Seat::Tv => "",
+            };
+            said(ui, how, Face::Body, 13.0, t.muted());
         }
         for (i, pair) in g.written.chunks(2).enumerate() {
             ui.horizontal(|ui| {
@@ -1193,7 +1214,7 @@ fn opponents(ui: &mut Ui, g: &Game, hand: &mut Hand, look: &Look) {
     let small = Pieces::new(ui.ctx(), "small", look, 32.0 * ui.ctx().pixels_per_point());
     said(ui, "Choose your opponent", Face::Head, 16.0, t.ink());
     ui.add_space(6.0);
-    let keys = 2.0 * crate::holo_kit::KEY_H + 26.0;
+    let keys = 2.0 * crate::holo_ui::key_h() + 26.0;
     let area = egui::ScrollArea::vertical().id_salt("opponents").max_height((ui.available_height() - keys).max(60.0)).auto_shrink([false, false]);
     holo_block::faded(ui, area, |ui| {
         ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
@@ -1256,7 +1277,7 @@ fn looks(ui: &mut Ui, hand: &mut Hand, was: Look) {
     let t = holo::theme();
     let mut new = was.clone();
     let ppp = ui.ctx().pixels_per_point();
-    let area = egui::ScrollArea::vertical().id_salt("look").max_height((ui.available_height() - crate::holo_kit::KEY_H - 14.0).max(60.0)).auto_shrink([false, false]);
+    let area = egui::ScrollArea::vertical().id_salt("look").max_height((ui.available_height() - crate::holo_ui::key_h() - 14.0).max(60.0)).auto_shrink([false, false]);
     holo_block::faded(ui, area, |ui| {
         said(ui, "The board", Face::Head, 16.0, t.ink());
         ui.add_space(4.0);
@@ -1671,6 +1692,20 @@ mod tests {
         for text in ["Clara", "You", "Book", "PLAY FROM HERE", "COPY", "BACK"] {
             assert!(!frame.find_text(text).is_empty(), "{text} is not beside the board");
         }
+        // On his TV every part of it stays on the screen, and the moves have room.
+        crate::gui::far::drawn_for(Seat::Tv, || {
+            TO_REVIEW.store(true, Ordering::Release);
+            let (screen, seen) = (vec2(960.0, 540.0), RefCell::default());
+            let mut stage = Stage::new(screen);
+            let frame = stage.frames(STILL, &mut self::window(&seen));
+            assert_eq!(seen.borrow().page, Page::Review);
+            picture(&stage, &frame, "tv_chess_review");
+            assert_eq!(visual::cut_sideways(&frame), Vec::<String>::new());
+            for text in ["Clara", "You", "Book", "e4", "Nf3"] {
+                let at = frame.find_text(text);
+                assert!(at.first().is_some_and(|r| Rect::from_min_size(Pos2::ZERO, screen).contains_rect(*r)), "{text}: {at:?}");
+            }
+        });
         // Through it with the arrow key: the sign on the board, the words, and the better move.
         let mut frame = frame;
         for (back, name) in [(1, "blunder"), (6, "mistake"), (18, "book")] {

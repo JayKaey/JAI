@@ -11,7 +11,7 @@ use crate::holo_ui;
 use eframe::egui::{self, Frame, Margin, RichText, Ui, ViewportBuilder, ViewportClass, ViewportCommand, ViewportId};
 use std::time::Duration;
 
-const ID: &str = "duplicates";
+pub(super) const ID: &str = "duplicates";
 /// The groups drawn, at most (the rest waste less: these come first).
 const SHOWN: usize = 200;
 
@@ -27,7 +27,7 @@ fn body(ui: &mut Ui) {
     ui.label(RichText::new(format!("{} GROUPS · {copies} COPIES · {} WASTED", v.groups.len(), human_size(wasted).to_uppercase())).font(holo::font(Face::Label, 9.0)).color(strip_ink()));
     ui.label(RichText::new(v.folder.display().to_string()).font(holo::font(Face::Mono, 11.0)).color(strip_muted()));
     ui.add_space(6.0);
-    let footer = crate::holo_kit::KEY_H + 34.0;
+    let footer = crate::holo_ui::key_h() + 34.0;
     if v.scanning || v.groups.is_empty() {
         let r = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), (ui.available_height() - footer).max(60.0)));
         crate::holo_block::empty(ui, r, if v.scanning { "Reading the files and comparing those of the same size." } else { "No duplicates here: every file is the only one of its kind." });
@@ -36,7 +36,9 @@ fn body(ui: &mut Ui) {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
     } else {
-        ui.label(RichText::new("Switch on the copies that are to go. The last of each stays.").font(holo::font(Face::Body, 12.0)).color(strip_muted()));
+        if !super::far::tv() {
+            ui.label(RichText::new("Switch on the copies that are to go. The last of each stays.").font(holo::font(Face::Body, 12.0)).color(strip_muted()));
+        }
         let area = egui::ScrollArea::vertical().max_height((ui.available_height() - footer).max(60.0)).auto_shrink([false, false]);
         crate::holo_block::faded(ui, area, |ui| {
             for (i, group) in v.groups.iter().take(SHOWN).enumerate() {
@@ -59,7 +61,7 @@ fn body(ui: &mut Ui) {
     }
     ui.add_space(6.0);
     let freed: u64 = v.groups.iter().map(|g| g.size * g.files.iter().filter(|f| v.ticked.contains(*f)).count() as u64).sum();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let label = format!("MOVE {} TO THE {}", v.ticked.len(), duplicates::BIN.to_uppercase());
         if ui.add_enabled_ui(!v.ticked.is_empty(), |ui| holo_ui::key_alert(ui, label)).inner.clicked() {
             std::thread::spawn(duplicates::trash_ticked);
@@ -78,7 +80,7 @@ fn body(ui: &mut Ui) {
 pub(super) fn show(ctx: &egui::Context) {
     let viewport = ViewportId::from_hash_of("jai_duplicates");
     // (Closed while it was its own window: it plays its exit first.)
-    if !super::detached_keep(ctx, viewport, duplicates::is_open()) {
+    if !super::detached_keep(ctx, ID, viewport, duplicates::is_open()) {
         crate::hud_dock::forget(ID);
         return;
     }

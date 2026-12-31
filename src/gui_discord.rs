@@ -12,7 +12,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tokio::runtime::Handle;
 
-const ID: &str = "discord_audio";
+pub(super) const ID: &str = "discord_audio";
 const AUTO: &str = "Auto (Wave Link / Discord)";
 
 static OPEN: AtomicBool = AtomicBool::new(false);
@@ -49,6 +49,10 @@ fn devices() -> Vec<String> {
 /// A device picker: `AUTO` or one of the outputs; the new choice when Sir picks one.
 fn picker(ui: &mut Ui, id: &str, current: Option<&str>, devices: &[String]) -> Option<Option<String>> {
     let mut picked = None;
+    if super::far::tv() {
+        ui.label(RichText::new(current.unwrap_or(AUTO)).font(crate::holo::font(Face::Body, 13.0)).color(strip_ink()));
+        return None;
+    }
     crate::holo_ui::Picker::from_id_salt(id).width(300.0).selected_text(current.unwrap_or(AUTO)).show_ui(ui, |ui| {
         if crate::holo_ui::item(ui, AUTO, current.is_none()).clicked() {
             picked = Some(None);
@@ -71,7 +75,7 @@ fn meter(ui: &mut Ui, level: f32) {
     let db = (20.0 * level.max(1e-5).log10()).clamp(-60.0, 0.0);
     ui.horizontal(|ui| {
         ui.label(RichText::new("CALL HEARS").font(label()).color(strip_muted()));
-        crate::holo_ui::bar(ui, (db + 60.0) / 60.0, 220.0);
+        crate::holo_ui::bar(ui, (db + 60.0) / 60.0, if super::far::phone() { 160.0 } else { 220.0 });
         ui.label(RichText::new(format!("{db:.1} dB")).font(crate::holo::font(Face::Mono, 11.0)).color(strip_ink()));
     });
 }
@@ -90,13 +94,21 @@ fn body(ui: &mut Ui, tools: &ToolContext, rt: &Handle) {
         ui.label(RichText::new(format!("HIS ACCOUNT: {}{call}{unread}", s.link.to_uppercase())).font(label()).color(strip_ink()));
     }
     ui.add_space(6.0);
-    egui::Grid::new("discord_routing").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
+    // (On the phone each stands under its name.)
+    let phone = super::far::phone();
+    egui::Grid::new("discord_routing").num_columns(if phone { 1 } else { 2 }).spacing([10.0, 8.0]).show(ui, |ui| {
         ui.label(RichText::new("INJECTION TARGET").font(label()).color(strip_ink()));
+        if phone {
+            ui.end_row();
+        }
         if let Some(next) = picker(ui, "discord_injection", target.as_deref(), &devices) {
             crate::discord_bridge::set_injection_target(&tools.config, next);
         }
         ui.end_row();
         ui.label(RichText::new("LISTEN SOURCE").font(label()).color(strip_ink()));
+        if phone {
+            ui.end_row();
+        }
         if let Some(next) = picker(ui, "discord_listen", source.as_deref(), &devices) {
             crate::discord_bridge::set_listen_source(&tools.config, next);
         }
@@ -138,7 +150,7 @@ fn body(ui: &mut Ui, tools: &ToolContext, rt: &Handle) {
 /// Registers the block while it is open: a window of its own (a block on the board in a session without windows).
 pub(super) fn show(ctx: &egui::Context, tools: &ToolContext, rt: &Handle) {
     // (Closed while it was its own window: it plays its exit first.)
-    if !super::detached_keep(ctx, ViewportId::from_hash_of("jai_discord_audio"), OPEN.load(Ordering::Acquire)) {
+    if !super::detached_keep(ctx, ID, ViewportId::from_hash_of("jai_discord_audio"), OPEN.load(Ordering::Acquire)) {
         crate::hud_dock::forget(ID);
         return;
     }

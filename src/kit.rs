@@ -119,6 +119,7 @@ pub const TOOLS: &[&str] = &[
     crate::party_guests::TOOL,
     crate::tiles::TOOL,
     crate::phone_sound::TOOL,
+    crate::phone_windows::TOOL,
 ];
 
 /// "What's my next lesson?", "wann ist meine nächste Stunde?": WebUntis, without the model.
@@ -346,6 +347,7 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::party_guests::TOOL => crate::party_guests::run(ctx, args).await,
         crate::tiles::TOOL => crate::tiles::run(ctx, args).await,
         crate::phone_sound::TOOL => crate::phone_sound::run(ctx, args).await,
+        crate::phone_windows::TOOL => crate::phone_windows::run(ctx, args).await,
         crate::kit_quick::TOOL => crate::kit_quick::run(args).await,
         crate::loans::TOOL => crate::loans::run(args),
         crate::how_i_work::TOOL => crate::how_i_work::run(ctx, args),
@@ -641,9 +643,12 @@ pub fn show(ctx: &eframe::egui::Context) {
     crate::kit_insight::show(ctx);
     crate::changes::show(ctx);
     crate::chess_board::show(ctx);
-    crate::gui_target_practice::show(ctx);
-    crate::gui_light_pen::show(ctx);
-    crate::dark_screens::show(ctx);
+    // (These lie over the PC's own screens.)
+    if !crate::gui::far::far() {
+        crate::gui_target_practice::show(ctx);
+        crate::gui_light_pen::show(ctx);
+        crate::dark_screens::show(ctx);
+    }
 }
 
 #[cfg(test)]

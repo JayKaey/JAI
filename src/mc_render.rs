@@ -468,6 +468,22 @@ impl Fbo {
         Ok(made)
     }
 
+    /// This picture into one of another size.
+    pub(crate) unsafe fn copy_into(&self, gl: &glow::Context, to: &Fbo) {
+        gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(self.fbo));
+        gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(to.fbo));
+        gl.blit_framebuffer(0, 0, self.size[0], self.size[1], 0, 0, to.size[0], to.size[1], glow::COLOR_BUFFER_BIT, glow::LINEAR);
+    }
+
+    /// What it holds, the lowest row first, four bytes a pixel.
+    pub(crate) unsafe fn pixels(&self, gl: &glow::Context) -> Vec<u8> {
+        let mut pixels = vec![0; (self.size[0] * self.size[1] * 4) as usize];
+        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.fbo));
+        gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
+        gl.read_pixels(0, 0, self.size[0], self.size[1], glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(&mut pixels));
+        pixels
+    }
+
     pub(crate) unsafe fn free(self, gl: &glow::Context) {
         gl.delete_framebuffer(self.fbo);
         gl.delete_texture(self.colour);

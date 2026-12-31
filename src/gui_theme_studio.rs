@@ -98,7 +98,7 @@ fn body(ui: &mut Ui) {
 /// without windows); the theme Sir saved this frame, if any.
 pub(super) fn show(ctx: &egui::Context) -> Option<CustomTheme> {
     // (Closed while it was its own window: it plays its exit first.)
-    if !super::detached_keep(ctx, ViewportId::from_hash_of("jai_theme_studio"), OPEN.load(Ordering::Acquire)) {
+    if !super::detached_keep(ctx, ID, ViewportId::from_hash_of("jai_theme_studio"), OPEN.load(Ordering::Acquire)) {
         crate::hud_dock::forget(ID);
         return lock(&SAVED).take();
     }

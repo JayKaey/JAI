@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
 /// The window's id among his views.
-const ID: &str = "protocols";
+pub(super) const ID: &str = "protocols";
 const TITLE: &str = "Protocols // when it happens, I do";
 static OPEN: AtomicBool = AtomicBool::new(false);
 /// The list's width.
@@ -88,6 +88,8 @@ struct Steps {
 #[derive(Default)]
 struct Form {
     chosen: Chosen,
+    /// On the phone: what was chosen has the screen (else the list has it).
+    open: bool,
     /// The protocol as it was put on the form.
     was: Option<Protocol>,
     name: String,
@@ -194,7 +196,7 @@ impl Form {
 
     /// Something else is chosen on the left: what was on the form is let go.
     fn choose(&mut self, chosen: Chosen) {
-        *self = Form { chosen, ..Form::default() };
+        *self = Form { chosen, open: true, ..Form::default() };
     }
 
     /// A start of the kind being added: kept, or why not.
@@ -286,6 +288,7 @@ fn make(f: &mut Form, store: &ProtocolStore) {
     match made {
         Ok(p) => {
             f.load(Some(&p));
+            f.open = true;
             f.said = (format!("The {} is saved. Change what you like below.", protocols::display_name(&p.name)), false);
         }
         Err(e) => f.said = (e, true),
@@ -391,6 +394,7 @@ fn list(ui: &mut Ui, f: &mut Form, desk: &Desk, rules: &[(String, When, String)]
     let t = holo::theme();
     if holo_ui::key(ui, "NEW PROTOCOL").clicked() {
         f.load(None);
+        f.open = true;
     }
     ui.add_space(4.0);
     let entry = |ui: &mut Ui, name: &str, under: &str, on: bool| -> bool {
@@ -406,6 +410,7 @@ fn list(ui: &mut Ui, f: &mut Form, desk: &Desk, rules: &[(String, When, String)]
         for p in all {
             if entry(ui, &protocols::display_name(&p.name), &starts(p), f.chosen == Chosen::Protocol(p.name.clone())) {
                 f.load(Some(p));
+                f.open = true;
             }
         }
         ui.add_space(6.0);
@@ -793,6 +798,7 @@ fn rule_view(ui: &mut Ui, f: &mut Form, rules: &[(String, When, String)], key: &
     ui.horizontal(|ui| {
         if holo_ui::key(ui, "MAKE IT A PROTOCOL").clicked() {
             f.load(None);
+            f.open = true;
             f.when = vec![when.line()];
             f.steps.add(then);
             f.from_rule = Some(key.to_string());
@@ -851,6 +857,7 @@ fn body(ui: &mut Ui, desk: &Desk) {
     if let Some(name) = WANTED.lock().unwrap_or_else(|e| e.into_inner()).take() {
         let found = desk.store.get(&name);
         f.load(found.as_ref());
+        f.open = true;
         if found.is_none() {
             f.name = name;
         }
@@ -859,16 +866,43 @@ fn body(ui: &mut Ui, desk: &Desk) {
     if f.untouched() {
         let now = desk.store.get(&f.name);
         if now != f.was {
-            let sentence = std::mem::take(&mut f.sentence);
+            let (sentence, open) = (std::mem::take(&mut f.sentence), f.open);
             f.load(now.as_ref());
-            f.sentence = sentence;
+            (f.sentence, f.open) = (sentence, open);
         }
     }
     let (rules, mut all) = (kit_notes::rules(), desk.store.list());
     // (Sir's own stand first.)
     all.sort_by_key(|p| protocols::built_in(&p.name));
+    // (A long THEN I DO runs past the window's foot: it has a scroll of its own, top to bottom like the list.)
+    let side = |ui: &mut Ui, f: &mut Form| {
+        crate::holo_block::faded(ui, egui::ScrollArea::vertical().id_salt("protocol_side").auto_shrink([false; 2]), |ui| match f.chosen.clone() {
+            Chosen::Rule(key) => rule_view(ui, f, &rules, &key),
+            Chosen::Claps | Chosen::Knock => reaction(ui, f, desk, &rules, &all),
+            Chosen::New | Chosen::Protocol(_) => editor(ui, f, desk),
+        });
+    };
+    // On the phone the list and what is chosen take turns.
+    if super::far::phone() {
+        if f.open {
+            if holo_ui::key(ui, "ALL PROTOCOLS").clicked() {
+                f.open = false;
+            }
+            holo_ui::rule(ui);
+            side(ui, &mut f);
+        } else {
+            in_a_sentence(ui, &mut f, desk);
+            holo_ui::rule(ui);
+            list(ui, &mut f, desk, &rules, &all);
+        }
+        return;
+    }
     in_a_sentence(ui, &mut f, desk);
     ui.add_space(2.0);
+    if super::far::tv() {
+        list(ui, &mut f, desk, &rules, &all);
+        return;
+    }
     hearing(ui);
     holo_ui::rule(ui);
     ui.horizontal_top(|ui| {
@@ -877,16 +911,7 @@ fn body(ui: &mut Ui, desk: &Desk) {
             list(ui, &mut f, desk, &rules, &all);
         });
         ui.add_space(14.0);
-        // (Its own scroll, top to bottom like the list: a long THEN I DO runs past the window's foot.)
-        ui.vertical(|ui| {
-            crate::holo_block::faded(ui, egui::ScrollArea::vertical().id_salt("protocol_side").auto_shrink([false; 2]), |ui| {
-                match f.chosen.clone() {
-                    Chosen::Rule(key) => rule_view(ui, &mut f, &rules, &key),
-                    Chosen::Claps | Chosen::Knock => reaction(ui, &f, desk, &rules, &all),
-                    Chosen::New | Chosen::Protocol(_) => editor(ui, &mut f, desk),
-                }
-            });
-        });
+        ui.vertical(|ui| side(ui, &mut f));
     });
 }
 
@@ -895,7 +920,7 @@ fn body(ui: &mut Ui, desk: &Desk) {
 pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &tokio::runtime::Handle) {
     let viewport = ViewportId::from_hash_of("jai_protocols");
     // (Closed while it was its own window: it plays its exit first.)
-    if !super::detached_keep(ctx, viewport, is_open()) {
+    if !super::detached_keep(ctx, ID, viewport, is_open()) {
         crate::hud_dock::forget(ID);
         return;
     }

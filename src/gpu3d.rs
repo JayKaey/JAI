@@ -80,6 +80,16 @@ pub fn holds_gpu_memory() -> bool {
     HOLDS.load(Ordering::Acquire)
 }
 
+/// The studio leaves the screen that `gl` draws for, on its thread: what it holds there goes at once.
+pub fn release_now(gl: &glow::Context) {
+    RELEASE.store(false, Ordering::Release);
+    if let Some(r) = RENDERER.lock().ok().and_then(|mut r| r.take()) {
+        unsafe { r.destroy(gl) };
+        info!("[3D] Freed the studio's GPU memory.");
+    }
+    HOLDS.store(false, Ordering::Release);
+}
+
 /// Frees the GPU memory on the next frame of any HUD window.
 pub fn release() {
     RELEASE.store(true, Ordering::Release);
@@ -113,16 +123,7 @@ pub fn callback(rect: egui::Rect, frame: Frame) -> egui::PaintCallback {
 
 /// A callback that only frees the GPU memory (drawn when the studio is closed).
 pub fn release_callback(rect: egui::Rect) -> egui::PaintCallback {
-    let cb = egui_glow::CallbackFn::new(move |_info, painter| {
-        RELEASE.store(false, Ordering::Release);
-        if let Ok(mut r) = RENDERER.lock() {
-            if let Some(r) = r.take() {
-                unsafe { r.destroy(painter.gl()) };
-                info!("[3D] Freed the studio's GPU memory.");
-            }
-        }
-        HOLDS.store(false, Ordering::Release);
-    });
+    let cb = egui_glow::CallbackFn::new(move |_info, painter| release_now(painter.gl()));
     egui::PaintCallback { rect, callback: Arc::new(cb) }
 }
 

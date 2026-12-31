@@ -744,6 +744,12 @@ fn position(spec: &NativeWindowSpec, native_ppp: f32) -> Option<egui::Pos2> {
 /// Registers every JAI window with egui (each root frame); egui creates, patches and closes
 /// the native windows to match.
 pub(super) fn show_windows(ctx: &egui::Context, host: &WidgetHost) {
+    if super::far::far() {
+        if let Some(spec) = host.app.tools().widgets.windows().into_iter().find(|w| super::far::shows(&w.id)) {
+            in_a_block(ctx, host, &spec);
+        }
+        return;
+    }
     static SEEN_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     /// Raise counters already applied: a window Sir asked for again comes to the front (a resize
     /// or a live update never steals the focus, e.g. from a game).
@@ -775,30 +781,7 @@ pub(super) fn show_windows(ctx: &egui::Context, host: &WidgetHost) {
     let mut shown_now: Vec<(NativeWindowSpec, ViewportBuilder)> = Vec::new();
     for spec in windows {
         if !crate::hud_dock::adopt(&spec.id) {
-            // Inside the HUD: a block.
-            let (p, _look) = window_palette(host, &spec.style);
-            let hud_scale = TEXT_SCALE.with(|s| s.get());
-            TEXT_SCALE.with(|s| s.set(spec.style.font_scale));
-            let mut fast = false;
-            // What the block says, for `Copy Content`, the exports and the search across blocks
-            // (stored again only when it changes).
-            let text: Vec<&str> = spec.blocks.iter().flat_map(|b| [b.title.as_str(), b.body.as_str()]).filter(|s| !s.trim().is_empty()).collect();
-            crate::hud_dock::describe_block(&spec.id, &text.join("\n"));
-            // A live window's light: all is well, or (the system's figures) something runs hot.
-            if !spec.live_kinds().is_empty() {
-                let t = host.app.telemetry();
-                let hot = spec.live_kinds().contains(&"pc_stats") && (t.cpu_usage_pct > 85.0 || t.ram_usage_pct > 90.0 || t.gpu.as_ref().and_then(|g| g.temperature_c).is_some_and(|c| c >= 80.0));
-                crate::holo_block::set_lamp(&spec.id, if hot { crate::holo_block::Lamp::Warn } else { crate::holo_block::Lamp::Good });
-            }
-            let action = super::hud_block_window(ctx, &spec.id, &spec.title, [spec.width, spec.height], |ui| {
-                fast = window_content(ui, &p, &spec, host);
-            });
-            TEXT_SCALE.with(|s| s.set(hud_scale));
-            if action.close {
-                engine.window_closed_by_user(&spec.id);
-                crate::hud_dock::forget(&spec.id);
-            }
-            ctx.request_repaint_after(Duration::from_millis(if fast { 1000 } else { 700 }));
+            in_a_block(ctx, host, &spec);
             continue;
         }
         if changed {
@@ -822,8 +805,10 @@ pub(super) fn show_windows(ctx: &egui::Context, host: &WidgetHost) {
             super::placed_by_order();
         }
         let builder = super::for_test_session(builder);
-        // (Asked for again while it was leaving: it stays.)
-        super::detached_keep(ctx, viewport_id(&spec.id), true);
+        // (Asked for again while it was leaving: it stays. While it is on his phone or his TV it does not.)
+        if !super::detached_keep(ctx, &spec.id, viewport_id(&spec.id), true) {
+            continue;
+        }
         shown_now.push((spec.clone(), builder.clone()));
         let (host, id) = (host.clone(), spec.id.clone());
         ctx.show_viewport_deferred(viewport_id(&spec.id), builder, move |ctx, class| {
@@ -834,7 +819,7 @@ pub(super) fn show_windows(ctx: &egui::Context, host: &WidgetHost) {
     // back into the HUD leaves at once, as the panels' windows do.
     let before = std::mem::take(&mut *SHOWN.lock().unwrap_or_else(|e| e.into_inner()));
     for (spec, builder) in before {
-        if shown_now.iter().any(|(s, _)| s.id == spec.id) || open_ids.contains(&spec.id) || !super::detached_keep(ctx, viewport_id(&spec.id), false) {
+        if shown_now.iter().any(|(s, _)| s.id == spec.id) || open_ids.contains(&spec.id) || !super::detached_keep(ctx, &spec.id, viewport_id(&spec.id), false) {
             continue;
         }
         let (host, id) = (host.clone(), spec.id.clone());
@@ -844,6 +829,34 @@ pub(super) fn show_windows(ctx: &egui::Context, host: &WidgetHost) {
         shown_now.push((spec, builder));
     }
     *SHOWN.lock().unwrap_or_else(|e| e.into_inner()) = shown_now;
+}
+
+/// A window inside the HUD, a block, or the one a far screen shows.
+fn in_a_block(ctx: &egui::Context, host: &WidgetHost, spec: &NativeWindowSpec) {
+    let engine = &host.app.tools().widgets;
+    let (p, _look) = window_palette(host, &spec.style);
+    let hud_scale = TEXT_SCALE.with(|s| s.get());
+    TEXT_SCALE.with(|s| s.set(spec.style.font_scale * if super::far::seat() == super::far::Seat::Phone { 1.15 } else { 1.0 }));
+    let mut fast = false;
+    // What the block says, for `Copy Content`, the exports and the search across blocks
+    // (stored again only when it changes).
+    let text: Vec<&str> = spec.blocks.iter().flat_map(|b| [b.title.as_str(), b.body.as_str()]).filter(|s| !s.trim().is_empty()).collect();
+    crate::hud_dock::describe_block(&spec.id, &text.join("\n"));
+    // A live window's light: all is well, or (the system's figures) something runs hot.
+    if !spec.live_kinds().is_empty() {
+        let t = host.app.telemetry();
+        let hot = spec.live_kinds().contains(&"pc_stats") && (t.cpu_usage_pct > 85.0 || t.ram_usage_pct > 90.0 || t.gpu.as_ref().and_then(|g| g.temperature_c).is_some_and(|c| c >= 83.0));
+        crate::holo_block::set_lamp(&spec.id, if hot { crate::holo_block::Lamp::Warn } else { crate::holo_block::Lamp::Good });
+    }
+    let action = super::hud_block_window(ctx, &spec.id, &spec.title, [spec.width, spec.height], |ui| {
+        fast = window_content(ui, &p, spec, host);
+    });
+    TEXT_SCALE.with(|s| s.set(hud_scale));
+    if action.close {
+        engine.window_closed_by_user(&spec.id);
+        crate::hud_dock::forget(&spec.id);
+    }
+    ctx.request_repaint_after(Duration::from_millis(if fast { 1000 } else { 700 }));
 }
 
 /// One frame of a JAI window.
@@ -1002,7 +1015,7 @@ fn window_bar(ui: &mut Ui, class: ViewportClass, p: &Palette, spec: &NativeWindo
     let mut closed = false;
     ui.horizontal(|ui| {
         // (As tall as its keys, so nothing moves when they come.)
-        ui.set_min_height(crate::holo_kit::KEY_H);
+        ui.set_min_height(crate::holo_ui::key_h());
         // (In a window of its own: the number, title and lamp every window of his wears.)
         if class == ViewportClass::Embedded {
             ui.add(egui::Label::new(RichText::new(&spec.title).font(bold(16.0)).color(p.accent).extra_letter_spacing(1.5)).selectable(false));

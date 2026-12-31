@@ -109,7 +109,7 @@ pub(super) fn show(ctx: &egui::Context, app: &Jai, rt: &Handle) {
     }
     show_sign_in(ctx, app.config(), rt);
     let viewport = ViewportId::from_hash_of("jai_admin");
-    if !super::detached_keep(ctx, viewport, OPEN.load(Ordering::Acquire)) {
+    if !super::detached_keep(ctx, ID, viewport, OPEN.load(Ordering::Acquire)) {
         crate::hud_dock::forget(ID);
         return;
     }
@@ -268,7 +268,7 @@ fn show_sign_in(ctx: &egui::Context, config: &ConfigStore, rt: &Handle) {
     }
     let viewport = ViewportId::from_hash_of("jai_admin_sign_in");
     let title = if form().as_ref().is_some_and(|f| f.setup) { "Admin // your account" } else { "Admin // Sir's sign-in" };
-    if !super::detached_keep(ctx, viewport, form().is_some()) {
+    if !super::detached_keep(ctx, ASK_ID, viewport, form().is_some()) {
         crate::hud_dock::forget(ASK_ID);
         return;
     }

@@ -290,6 +290,14 @@ pub fn wheel(notches: f64) -> Result<(), String> {
     fake(|fake| fake.axis(0, notches * 15.))
 }
 
+/// The wheel with Ctrl held: what lies under the pointer gets larger, or smaller.
+pub fn zoom(notches: f64) -> Result<(), String> {
+    const CTRL: u32 = 29;
+    key(CTRL, true)?;
+    let done = wheel(notches);
+    key(CTRL, false).and(done)
+}
+
 impl Dispatch<wl_registry::WlRegistry, ()> for Watch {
     fn event(watch: &mut Self, registry: &wl_registry::WlRegistry, event: wl_registry::Event, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
         let wl_registry::Event::Global { name, interface, version } = event else { return };

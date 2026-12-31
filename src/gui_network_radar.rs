@@ -3,7 +3,7 @@
 //! cards, the device list, the latency chart and the speed test on the right. The data comes
 //! from `crate::network_radar`; this file draws it and turns clicks into actions.
 
-use super::{stroke, block_slate, strip_ink, strip_muted};
+use super::{far, stroke, block_slate, strip_ink, strip_muted};
 use crate::holo::{self, Face};
 use crate::network_radar::{self as radar, Device, Kind, Phase, Series, Snapshot, Speed};
 use eframe::egui::text::{LayoutJob, TextFormat, TextWrapping};
@@ -92,7 +92,7 @@ fn body(ui: &mut Ui, rt: &Handle) {
 /// Registers the radar while it is open (a window of its own; a block on the board in a session without windows).
 pub(super) fn show(ctx: &egui::Context, rt: &Handle) {
     // (Closed while it was its own window: it plays its exit first.)
-    if !super::detached_keep(ctx, ViewportId::from_hash_of("jai_network_radar"), crate::network_radar::is_open()) {
+    if !super::detached_keep(ctx, ID, ViewportId::from_hash_of("jai_network_radar"), crate::network_radar::is_open()) {
         crate::hud_dock::forget(ID);
         return;
     }
@@ -218,6 +218,8 @@ struct View {
     tab: Tab,
     /// The first device row shown (the wheel scrolls whole rows).
     scroll: usize,
+    /// How far a finger has pushed the list since its last whole row.
+    pushed: f32,
     /// What the block's text was last made from.
     described: Option<(u64, usize, Phase, usize)>,
 }
@@ -415,7 +417,7 @@ impl Pen<'_> {
     /// A clickable spot; a right-click on any of them closes the radar.
     fn click(&self, rect: Rect, salt: impl std::hash::Hash, actions: &mut Actions) -> egui::Response {
         let response = self.ui.interact(rect, self.id.with(salt), Sense::click());
-        if response.secondary_clicked() {
+        if response.secondary_clicked() && !far::far() {
             actions.close = true;
         }
         response
@@ -435,7 +437,11 @@ fn draw(ui: &mut Ui, snap: &Snapshot, view: &mut View) -> Actions {
     let pen = Pen {
         ui,
         p: ui.painter_at(rect),
-        k: (rect.width() / DESIGN.x).min(rect.height() / DESIGN.y).clamp(0.5, 1.6),
+        k: match far::seat() {
+            far::Seat::Pc => (rect.width() / DESIGN.x).min(rect.height() / DESIGN.y).clamp(0.5, 1.6),
+            far::Seat::Phone => 1.05,
+            far::Seat::Tv => 1.15,
+        },
         ink: Ink::now(),
         id: ui.id().with("network_radar"),
         now,
@@ -450,8 +456,12 @@ fn draw(ui: &mut Ui, snap: &Snapshot, view: &mut View) -> Actions {
     let top = header_bottom + pen.px(10.0);
     let body = Rect::from_min_max(pos2(inner.left(), top), pos2(inner.right(), footer_top.max(top + 40.0)));
     let split = body.left() + body.width() * 0.47;
-    let left = Rect::from_min_max(body.min, pos2(split, body.bottom()));
-    let right = Rect::from_min_max(pos2(split + pen.px(16.0), body.top()), body.max);
+    let (mut left, mut right) = (Rect::from_min_max(body.min, pos2(split, body.bottom())), Rect::from_min_max(pos2(split + pen.px(16.0), body.top()), body.max));
+    if far::phone() {
+        // (The scope above the list.)
+        let half = body.top() + (body.height() * 0.46).min(body.width());
+        (left, right) = (Rect::from_min_max(body.min, pos2(body.right(), half)), Rect::from_min_max(pos2(body.left(), half + pen.px(12.0)), body.max));
+    }
     let card = selected(snap, view).map(|_| details_rect(&pen, left));
     let floating = scope(&pen, left, snap, view, card, &mut actions);
     column(&pen, right, snap, view, &mut actions);
@@ -478,19 +488,23 @@ fn subtitle(snap: &Snapshot) -> String {
 /// The title, LIVE and the status line; the y of the accent line under them.
 fn header(pen: &Pen, area: Rect, snap: &Snapshot, view: &mut View) -> f32 {
     let ink = pen.ink;
-    let live = pen.text("LIVE", pen.label(9.5, 8.0), crate::holo::theme().accent(), pen.px(1.5), area.width());
-    let title_width = (area.width() - live.size().x - pen.px(48.0)).max(40.0);
-    let title = pen.text("NETWORK RADAR", holo::font(Face::Head, pen.size(34.0, 20.0)), ink.text, pen.px(1.2), title_width);
-    let title_rect = pen.put(title, area.left_top(), Align2::LEFT_TOP);
-    let live_rect = pen.put(live, pos2(area.right(), title_rect.center().y), Align2::RIGHT_CENTER);
-    let pulse = 0.55 + 0.45 * (0.5 + 0.5 * (pen.now * 3.2).sin() as f32);
-    let dot = pos2(live_rect.left() - pen.px(10.0), live_rect.center().y);
-    let r = pen.size(4.0, 3.0);
-    pen.p.circle_filled(dot, r + 3.0, crate::holo::theme().accent().gamma_multiply(0.15 * pulse));
-    pen.p.circle_filled(dot, r, crate::holo::theme().accent().gamma_multiply(pulse));
+    let mut y = area.top();
+    // (The phone's page has the name above the picture.)
+    if !far::phone() {
+        let live = pen.text("LIVE", pen.label(9.5, 8.0), crate::holo::theme().accent(), pen.px(1.5), area.width());
+        let title_width = (area.width() - live.size().x - pen.px(48.0)).max(40.0);
+        let title = pen.text("NETWORK RADAR", holo::font(Face::Head, pen.size(34.0, 20.0)), ink.text, pen.px(1.2), title_width);
+        let title_rect = pen.put(title, area.left_top(), Align2::LEFT_TOP);
+        let live_rect = pen.put(live, pos2(area.right(), title_rect.center().y), Align2::RIGHT_CENTER);
+        let pulse = 0.55 + 0.45 * (0.5 + 0.5 * (pen.now * 3.2).sin() as f32);
+        let dot = pos2(live_rect.left() - pen.px(10.0), live_rect.center().y);
+        let r = pen.size(4.0, 3.0);
+        pen.p.circle_filled(dot, r + 3.0, crate::holo::theme().accent().gamma_multiply(0.15 * pulse));
+        pen.p.circle_filled(dot, r, crate::holo::theme().accent().gamma_multiply(pulse));
+        y = title_rect.bottom() + pen.px(3.0);
+    }
     let font = pen.mono(11.0, 9.0);
     view.subtitle.set(snap.phase, &subtitle(snap), pen.now);
-    let y = title_rect.bottom() + pen.px(3.0);
     view.subtitle.paint(pen, pos2(area.left(), y), &font, ink.text.gamma_multiply(0.85), pen.px(1.2), area.width());
     let bottom = y + pen.row(&font) + pen.px(8.0);
     pen.p.line_segment([pos2(area.left(), bottom), pos2(area.right(), bottom)], stroke(1.0, ink.border));
@@ -524,7 +538,11 @@ fn footer_texts(snap: &Snapshot) -> Vec<String> {
 fn footer(pen: &Pen, area: Rect, snap: &Snapshot, view: &mut View) -> f32 {
     let font = pen.mono(10.5, 9.0);
     let spacing = pen.px(1.0);
-    let variants = footer_texts(snap);
+    let mut variants = footer_texts(snap);
+    if far::far() {
+        // (No mouse there.)
+        variants.iter_mut().for_each(|line| *line = line.split(" \u{b7} ").filter(|part| !part.contains("CLICK")).collect::<Vec<_>>().join(" \u{b7} "));
+    }
     let text = variants.iter().find(|t| pen.measure(t, &font, spacing) <= area.width()).or(variants.last()).cloned().unwrap_or_default();
     view.footer.set(snap.phase, &text, pen.now);
     let top = area.bottom() - pen.row(&font);
@@ -912,7 +930,8 @@ fn column(pen: &Pen, area: Rect, snap: &Snapshot, view: &mut View, actions: &mut
     }
     top += list_header(pen, Rect::from_min_max(pos2(area.left(), top), area.max), snap, actions) + pen.px(6.0);
     let tabs_h = tabs_height(pen, area.height());
-    let fits_both = area.bottom() - top - tabs_h - gap >= row_height(pen) * 2.0;
+    // (On the TV the devices have all of it: the two cards say how fast the line is.)
+    let fits_both = !far::tv() && area.bottom() - top - tabs_h - gap >= row_height(pen) * 2.0;
     let list_bottom = if fits_both { area.bottom() - tabs_h - gap } else { area.bottom() };
     device_list(pen, Rect::from_min_max(pos2(area.left(), top), pos2(area.right(), list_bottom)), snap, view, actions);
     if fits_both {
@@ -975,27 +994,34 @@ fn internet_card(pen: &Pen, rect: Rect, snap: &Snapshot) {
     card(pen, rect, "INTERNET", &radar::INTERNET_HOST.to_string(), &big, colour, &sub);
 }
 
+/// So much more room something to press takes under a finger.
+fn finger(more: f32) -> f32 {
+    if far::phone() { more } else { 0.0 }
+}
+
 /// "DEVICES · 6 ONLINE" and the RESCAN button; its height.
 fn list_header(pen: &Pen, area: Rect, snap: &Snapshot, actions: &mut Actions) -> f32 {
     let ink = pen.ink;
     let sweeping = snap.sweeping();
     let word = pen.text(if sweeping { "SWEEPING" } else { "RESCAN" }, pen.label(8.5, 8.0), if sweeping { ink.muted } else { ink.text }, pen.px(0.6), 200.0);
     let icon = pen.size(10.0, 8.0);
-    let button_size = vec2(word.size().x + icon + pen.px(26.0), word.size().y + pen.px(8.0));
+    let button_size = if far::tv() { Vec2::ZERO } else { vec2(word.size().x + icon + pen.px(26.0), word.size().y + pen.px(8.0) + finger(16.0)) };
     let title = pen.text("DEVICES", pen.label(8.5, 8.0), ink.muted, pen.px(0.6),(area.width() - button_size.x - pen.px(12.0)).max(30.0));
     let h = title.size().y.max(button_size.y);
     let mid = area.top() + h / 2.0;
     let title_rect = pen.put(title, pos2(area.left(), mid), Align2::LEFT_CENTER);
     let button = Rect::from_center_size(pos2(area.right() - button_size.x / 2.0, mid), button_size);
-    let response = pen.click(button, "rescan", actions).on_hover_cursor(if sweeping { CursorIcon::Default } else { CursorIcon::PointingHand });
-    let lit = response.hovered() && !sweeping;
-    pen.p.rect_filled(button, Rounding::ZERO, if lit { ink.accent.gamma_multiply(0.18) } else { holo::a(holo::theme().void(), 0.9) });
-    holo::outline(&pen.p, &holo::plate(button, [0.0; 4]), if lit { ink.accent } else { ink.border });
-    let spin = if sweeping { (pen.now * 240.0).rem_euclid(360.0) as f32 } else { 0.0 };
-    rescan_icon(&pen.p, pos2(button.left() + pen.px(9.0) + icon / 2.0, mid), icon / 2.0, if sweeping { ink.muted } else { ink.accent }, spin);
-    pen.put(word, pos2(button.right() - pen.px(9.0), mid), Align2::RIGHT_CENTER);
-    if response.clicked() && !sweeping {
-        actions.rescan = true;
+    if !far::tv() {
+        let response = pen.click(button, "rescan", actions).on_hover_cursor(if sweeping { CursorIcon::Default } else { CursorIcon::PointingHand });
+        let lit = response.hovered() && !sweeping;
+        pen.p.rect_filled(button, Rounding::ZERO, if lit { ink.accent.gamma_multiply(0.18) } else { holo::a(holo::theme().void(), 0.9) });
+        holo::outline(&pen.p, &holo::plate(button, [0.0; 4]), if lit { ink.accent } else { ink.border });
+        let spin = if sweeping { (pen.now * 240.0).rem_euclid(360.0) as f32 } else { 0.0 };
+        rescan_icon(&pen.p, pos2(button.left() + pen.px(9.0) + icon / 2.0, mid), icon / 2.0, if sweeping { ink.muted } else { ink.accent }, spin);
+        pen.put(word, pos2(button.right() - pen.px(9.0), mid), Align2::RIGHT_CENTER);
+        if response.clicked() && !sweeping {
+            actions.rescan = true;
+        }
     }
     let count = if sweeping { format!("\u{b7} {} FOUND", snap.devices.len()) } else { format!("\u{b7} {} ONLINE", snap.devices.len()) };
     let room = button.left() - title_rect.right() - pen.px(18.0);
@@ -1015,7 +1041,7 @@ fn rescan_icon(p: &Painter, c: Pos2, r: f32, colour: Color32, spin: f32) {
 }
 
 fn row_height(pen: &Pen) -> f32 {
-    2.0 * pen.px(4.0) + pen.row(&pen.bold(13.5, 10.5)) + pen.px(1.0) + pen.row(&pen.plain(11.0, 9.0))
+    2.0 * pen.px(4.0) + pen.row(&pen.bold(13.5, 10.5)) + pen.px(1.0) + pen.row(&pen.plain(11.0, 9.0)) + finger(8.0)
 }
 
 /// The device rows (whole rows only; the wheel scrolls them).
@@ -1044,6 +1070,17 @@ fn device_list(pen: &Pen, area: Rect, snap: &Snapshot, view: &mut View, actions:
         } else if wheel > 0.5 {
             view.scroll = view.scroll.saturating_sub(1);
         }
+        // (A finger pushes it, row by row.)
+        if far::phone() {
+            view.pushed += pen.ui.input(|i| if i.pointer.primary_down() { i.pointer.delta().y } else { 0.0 });
+            let rows = (view.pushed / row_h).trunc();
+            view.pushed -= rows * row_h;
+            view.scroll = view.scroll.saturating_add_signed(-rows as isize);
+        }
+    }
+    if overflow && far::tv() {
+        // (Nobody scrolls there: it goes on by itself, row by row, and rests at its start and its end.)
+        view.scroll = ((pen.now / 2.0) as usize % (shown - fits + 5)).saturating_sub(2);
     }
     view.scroll = view.scroll.min(shown.saturating_sub(fits));
     let width = if overflow { area.width() - pen.px(10.0) } else { area.width() };
@@ -1122,18 +1159,21 @@ fn legend_height(pen: &Pen) -> f32 {
 
 fn tabs_height(pen: &Pen, column: f32) -> f32 {
     let chart = (column * 0.2).clamp(48.0, pen.px(120.0).max(48.0));
-    pen.row(&pen.mono(11.0, 9.0)) + pen.px(8.0) + pen.px(8.0) + legend_height(pen) + pen.px(8.0) + chart
+    pen.row(&pen.mono(11.0, 9.0)) + pen.px(8.0) + finger(14.0) + pen.px(8.0) + legend_height(pen) + pen.px(8.0) + chart
 }
 
 /// LATENCY | SPEED TEST and what the chosen one shows.
 fn tabs(pen: &Pen, area: Rect, snap: &Snapshot, view: &mut View, actions: &mut Actions) {
     let ink = pen.ink;
     let font = pen.mono(11.0, 9.0);
-    let tab_h = pen.row(&font) + pen.px(8.0);
+    let tab_h = pen.row(&font) + pen.px(8.0) + finger(14.0);
     let pad = pen.px(8.0);
     let mut x = area.left();
     for (tab, word) in [(Tab::Latency, "LATENCY"), (Tab::Speed, "SPEED TEST")] {
         let active = view.tab == tab;
+        if far::tv() && !active {
+            continue;
+        }
         let g = pen.text(word, font.clone(), if active { ink.text } else { ink.muted }, pen.px(1.4), area.width() / 2.0);
         let rect = Rect::from_min_size(pos2(x, area.top()), vec2(g.size().x + 2.0 * pad, tab_h));
         let response = pen.click(rect, ("tab", word), actions).on_hover_cursor(CursorIcon::PointingHand);

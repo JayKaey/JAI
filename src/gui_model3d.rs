@@ -591,11 +591,20 @@ fn body(ui: &mut Ui, rt: &Handle) {
     footer(ui, &snap);
 }
 
+/// The picture beside a model belongs to the screen that drew it.
+pub(super) fn forget_preview() {
+    lock(&PREVIEW).take();
+}
+
 /// Registers the studio while it is open (a window of its own; a block on the board in a session
 /// without windows); once closed, the GPU memory goes on the next frame.
 pub(super) fn show(ctx: &egui::Context, rt: &Handle) {
     let viewport = ViewportId::from_hash_of(VIEWPORT);
-    if !super::detached_keep(ctx, viewport, studio::is_open()) {
+    if !super::detached_keep(ctx, ID, viewport, studio::is_open()) {
+        // (Another screen draws it by now, and it is that one's.)
+        if super::far::begun(ID) {
+            return;
+        }
         crate::hud_dock::forget(ID);
         lock(&DESCRIBED).clear();
         if gpu3d::holds_gpu_memory() {

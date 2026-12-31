@@ -17,7 +17,9 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// A vertical scroll area whose content fades into the block at an edge it goes on past, with
 /// a slim mark of where it stands: rows are never cut off hard.
 pub fn faded<R>(ui: &mut Ui, area: egui::ScrollArea, add: impl FnOnce(&mut Ui) -> R) -> egui::scroll_area::ScrollAreaOutput<R> {
-    faded_into(ui, area, holo::theme().glass(), add)
+    // (On a far screen a view stands on black.)
+    let fill = if crate::gui::far::far() { Color32::BLACK } else { holo::theme().glass() };
+    faded_into(ui, area, fill, add)
 }
 
 /// [`faded`] on a surface of another `fill`.
@@ -44,7 +46,60 @@ pub fn faded_into<R>(ui: &mut Ui, area: egui::ScrollArea, fill: Color32, add: im
     let t = holo::theme();
     p.rect_filled(Rect::from_min_size(pos2(holo::snap(r.right() - 2.0, ppp), r.top()), vec2(1.0 / ppp, r.height())), Rounding::ZERO, holo::a(t.ink(), 0.10));
     p.rect_filled(Rect::from_min_size(pos2(holo::snap(r.right() - 3.0, ppp), y), vec2(3.0 / ppp, h)), Rounding::ZERO, holo::a(t.accent(), 0.85));
+    if crate::gui::far::tv() {
+        drift(ui, out.id, out.state, full - inner.height());
+    }
     out
+}
+
+/// Where a list on the TV is on its way.
+#[derive(Clone, Copy, Default)]
+struct Drift {
+    /// It stands still until then (egui's seconds).
+    rests: f64,
+    up: bool,
+    /// It has moved by itself. (One that keeps to its end, a log, never does.)
+    went: bool,
+}
+
+impl Drift {
+    /// How far down it stands `dt` seconds later, of `most`.
+    fn step(&mut self, now: f64, dt: f32, at: f32, most: f32) -> f32 {
+        /// It rests so long at its start and its end, and passes so many points a second.
+        const RESTS: f64 = 6.0;
+        const PACE: f32 = 26.0;
+        if self.rests == 0.0 || !self.up && !self.went && at > 0.0 && at >= most - 60.0 {
+            self.rests = now + RESTS;
+        }
+        if now < self.rests {
+            return at;
+        }
+        self.went = true;
+        let end = if self.up { 0.0 } else { most };
+        let to = (at + dt * if self.up { -(60.0 * PACE).max(most / 1.5) } else { PACE }).clamp(0.0, most);
+        if to == end {
+            (self.up, self.rests) = (!self.up, now + RESTS);
+        }
+        to
+    }
+}
+
+/// Nobody scrolls at the TV: what is longer than its screen goes down by itself, slowly, and up again. While Sir steers it
+/// with his phone it is his.
+fn drift(ui: &Ui, id: egui::Id, mut state: egui::scroll_area::State, most: f32) {
+    let (now, dt, his) = ui.input(|i| (i.time, i.stable_dt.min(0.1), i.pointer.any_down() || i.smooth_scroll_delta.y != 0.0));
+    let mut way: Drift = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    if his {
+        way.rests = now + 20.0;
+    }
+    state.offset.y = way.step(now, dt, state.offset.y, most);
+    state.store(ui.ctx(), id);
+    ui.data_mut(|d| d.insert_temp(id, way));
+    if way.rests > now {
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(way.rests - now));
+    } else {
+        ui.ctx().request_repaint();
+    }
 }
 
 // -------------------------------------------------------------------------------- title ----
@@ -381,6 +436,22 @@ pub fn failed_on(p: &Painter, r: Rect, what: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_list_on_the_tv_goes_down_and_up_by_itself() {
+        let (mut way, mut at, mut lowest, mut back) = (Drift::default(), 0.0, 0.0_f32, false);
+        for frame in 0..40 * 60 {
+            let now = 1.0 + f64::from(frame) / 60.0;
+            at = way.step(now, 1.0 / 60.0, at, 300.0);
+            assert!(now > 6.9 || at == 0.0, "it rests first");
+            lowest = lowest.max(at);
+            back |= lowest == 300.0 && at == 0.0;
+        }
+        assert!(lowest == 300.0 && back, "{lowest} {at}");
+        // A log keeps to its end.
+        let mut log = Drift::default();
+        assert!((0..2000).all(|frame| log.step(1.0 + f64::from(frame) / 60.0, 1.0 / 60.0, 300.0, 300.0) == 300.0));
+    }
     use eframe::egui::Vec2;
 
     #[test]

@@ -25,6 +25,11 @@ pub fn page_seen() {
     *lock(&SEEN) = Some(Instant::now());
 }
 
+/// Whether it is open there right now.
+pub fn page_open() -> bool {
+    lock(&SEEN).is_some_and(|at| at.elapsed() < Duration::from_secs(12))
+}
+
 /// "Let me listen on my phone", "put the music on my phone", "stop the sound on my phone". ("Play my music on my phone"
 /// is the phone app's, `phone_link`; without the app it comes here all the same.)
 pub fn command(text: &str) -> Option<Value> {
@@ -68,7 +73,7 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         ctx.stark.push_to_satellite("LISTEN|off");
         return Ok("The sound on your phone is off, Sir.".into());
     }
-    if !lock(&SEEN).is_some_and(|at| at.elapsed() < Duration::from_secs(12)) {
+    if !page_open() {
         return Err("My page is not open on your phone, Sir.".into());
     }
     // ("My music" is what plays, if some does.)

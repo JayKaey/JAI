@@ -634,6 +634,18 @@ pub fn release_pending() -> bool {
     s.release && s.gpu.is_some()
 }
 
+/// The Earth leaves the screen that `gl` draws for, on its thread: what it holds there goes at once.
+pub fn release_now(gl: &glow::Context) {
+    release(gl, &mut shared());
+}
+
+/// The screen that drew it did not let go of its textures in time: they are left to it.
+pub fn abandon() {
+    let mut s = shared();
+    s.gpu = None;
+    (s.release, s.ready) = (false, [false; 5]);
+}
+
 /// The GPU memory the globe holds (bytes): its textures and its clipmaps (mips included).
 fn held_bytes(g: &Gpu) -> usize {
     let atlas = g.atlas.iter().flatten().count() * (CLIP_N * TILE_PX).pow(2) as usize * 4 * 4 / 3;

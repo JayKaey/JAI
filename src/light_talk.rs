@@ -260,11 +260,14 @@ pub fn said_aloud(said: &str) -> Option<String> {
     // ("Greet Max.")
     static GREET: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:please|now|jai|jay)[, ]+)*(?:greet|begrüß(?:e)?|grüß(?:e)?) (?P<who>\p{L}+(?: (?:and|und) \p{L}+)?)(?:,? please)?[.!]*$"));
     let greeted = GREET.captures(said.trim()).filter(|c| !matches!(c["who"].to_lowercase().as_str(), "him" | "her" | "them" | "me" | "guests" | "visitors" | "ihn" | "sie" | "mich" | "gäste")).map(|c| format!("say hello to {}", &c["who"]));
+    let first_up = |s: &str| s.chars().take(1).flat_map(char::to_uppercase).chain(s.chars().skip(1)).collect::<String>();
+    if let Some(line) = for_the_room(said.trim()) {
+        return Some(format!("{}.", first_up(&line)));
+    }
     let line = SAY.captures(greeted.as_deref().unwrap_or(said.trim()))?["line"].to_string();
     if OTHER.is_match(&line) || line.rsplit_once(" in ").is_some_and(|(_, tongue)| crate::translate::language(tongue).is_some()) {
         return None;
     }
-    let first_up = |s: &str| s.chars().take(1).flat_map(char::to_uppercase).chain(s.chars().skip(1)).collect::<String>();
     let joins = |word: &str| matches!(word, "and" | "und");
     // ("Say hello to my friend Max", "… to my brother Tom": by their name.)
     static KIN: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?P<what>.+ to )my (?:best )?(?:friend|brother|sister|buddy|cousin|guest|teacher|neighbour|neighbor|girlfriend|boyfriend|uncle|aunt) (?P<who>\p{L}+(?: and \p{L}+)?)$"));
@@ -278,6 +281,52 @@ pub fn said_aloud(said: &str) -> Option<String> {
         None => line,
     };
     Some(format!("{}.", first_up(&line)))
+}
+
+/// "Wish everyone a happy new year", "tell everyone that dinner is ready", "repeat after me: cheers", "wünsch allen ein
+/// frohes neues Jahr": the line he says aloud, to whoever is in the room.
+fn for_the_room(said: &str) -> Option<String> {
+    static ROOM: LazyLock<Regex> = LazyLock::new(|| {
+        const WHO: &str = r"(?:(?:every(?:one|body)|all of (?:us|you|them)|you all|them all)(?: here| in the room)?|(?:(?:my|our|the) )?(?:friends|guests|family|kids|children|others|guys|boys|girls))";
+        const WEM: &str = r"(?:allen(?: hier)?|den (?:kindern|anderen|gästen|jungs|mädels)|(?:meinen|unseren) (?:freunden|gästen|kindern)|(?:meiner|unserer) familie)";
+        re(&format!(
+            concat!(
+                r"(?i)^(?:(?:please|now|just|then|jai|jay|bitte|(?:can|could|will|would) you|kannst du|könntest du)[, ]+)*(?:",
+                r"wish (?:{who}|us(?: all)?) (?:an? )?(?P<wish>(?:very )?(?:happy|merry|good|great|nice|wonderful|all the best) ?.*?)",
+                r"|(?:tell {who},?(?: that)?|let {who} know,?(?: that)?|announce(?: to {who},?)? that) (?P<tell>.+?)|repeat after me[,:.]? (?P<echo>.+?)",
+                r"|wünsche? (?:{wem}|uns(?: allen)?) (?:ein(?:en|e)? )?(?P<wunsch>.+?)|sage? (?:{wem}|laut),? (?:dass (?P<dass>.+?)|(?:ein(?:en|e)? )?(?P<sag>(?:frohe|fröhliche|gute|schöne|herzlich|alles gute|hallo|willkommen|prost|tschüss|auf wiedersehen).*?))",
+                r")(?:,? (?:please|bitte))?[.!?]*$"
+            ),
+            who = WHO,
+            wem = WEM
+        ))
+    });
+    // (What Sir says of himself is not true of him, what they are to do is a request, and Discord is another room.)
+    static OWN: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:not )?to|about|what|which|how|why|who|when|where|if|whether|(?:(?:a|an|some) )?(?:\w+ )?(?:jokes?|story|stories|riddles?|facts?|poem))\b|\b(?:i|i['’]?(?:m|ll|ve|d)|me|my)\b"));
+    static ELSEWHERE: LazyLock<Regex> = LazyLock::new(|| {
+        const THERE: &str = r"(?:in|on|over|via|by) (?:the |my |our )?(?:discord|whatsapp|call|voice|(?:group |voice )?chat|server|channel|group";
+        re(&format!(r"(?i)^{THERE}|phone|text|message|e?-?mail)\b|\b{THERE})$"))
+    });
+    // (A line says something: "the truth" alone is asked of him.)
+    static SAYS: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"(?i)['’](?:s|re|ll)\b|\b(?:is|are|was|were|will|has|have|can|cant|should|must|starts?|begins?|comes?|ends?|goes|needs?|leaves?|arrived?|arrives|won|lost|works?|opens?|closes?|love|miss)\b|\b(?:to go|left)$",
+            r"|^(?:happy|merry|good|hello|hi|welcome|cheers|thanks|thank you|bye|goodbye|congratulations)\b"
+        ))
+    });
+    let c = ROOM.captures(said)?;
+    let of = |name: &str| c.name(name).map(|m| m.as_str()).filter(|line| !ELSEWHERE.is_match(line));
+    if let Some(wish) = of("wish").filter(|wish| !wish.rsplit_once(" in ").is_some_and(|(_, tongue)| crate::translate::language(tongue).is_some())) {
+        return Some(format!("{wish}, everyone"));
+    }
+    if let Some(wish) = of("wunsch").filter(|wish| !matches!(wish.to_lowercase().as_str(), "was" | "etwas" | "glück")) {
+        return Some(format!("{wish}, zusammen"));
+    }
+    // ("Repeat after me in French: bonjour" is a translation.)
+    let foreign = |line: &&str| line.strip_prefix("in ").and_then(|rest| rest.split([':', ',', ' ']).next()).is_some_and(|tongue| crate::translate::language(tongue).is_some());
+    // ("Tell everyone that …" introduces a sentence, whatever its verb.)
+    let that = c.name("tell").is_some_and(|line| said[..line.start()].trim_end().to_lowercase().ends_with(" that"));
+    of("tell").filter(|line| !OWN.is_match(line) && (SAYS.is_match(line) || that && line.split_whitespace().count() > 2)).or(of("echo").filter(|line| !foreign(line))).or(of("sag")).map(str::to_string).or_else(|| of("dass").map(crate::whatsapp_client::main_clause))
 }
 
 /// A guess at the riddle he asked, or "" for "I give up".
@@ -432,10 +481,31 @@ mod tests {
             ("say hi to my friends", "Hi, everyone."),
             ("Say hello to my mum", "Hello."),
             ("say cheese", "Cheese."),
+            ("Wish everyone a happy new year!", "Happy new year, everyone."),
+            ("Please wish my guests a very happy new year", "Very happy new year, everyone."),
+            ("Wünsch allen ein frohes neues Jahr", "Frohes neues Jahr, zusammen."),
+            ("Tell everyone that dinner is ready", "Dinner is ready."),
+            ("Let everyone know the pizza is here", "The pizza is here."),
+            ("Repeat after me: happy new year", "Happy new year."),
+            ("Repeat after me. One, two, three.", "One, two, three."),
+            ("Can you wish everyone a happy new year?", "Happy new year, everyone."),
+            ("Wish everyone all the best for the new year", "All the best for the new year, everyone."),
+            ("Could you tell everyone that dinner is ready?", "Dinner is ready."),
+            ("Tell everyone, dinner is ready.", "Dinner is ready."),
+            ("Tell the kids it's time to eat", "It's time to eat."),
+            ("Tell everyone one minute to go!", "One minute to go."),
+            ("Tell everyone the game starts again", "The game starts again."),
+            ("Tell everyone that the taxi waits outside", "The taxi waits outside."),
+            ("Tell everyone that grandma is on the phone", "Grandma is on the phone."),
+            ("Announce to everyone that the food is here", "The food is here."),
+            ("Sag allen, dass das Essen fertig ist", "Das Essen ist fertig."),
+            ("Sag allen ein frohes neues Jahr", "Frohes neues Jahr."),
+            ("Sag allen gute Nacht", "Gute Nacht."),
         ] {
             assert_eq!(said_aloud(said).as_deref(), Some(line), "{said}");
         }
-        for other in ["say something", "say something funny", "say that again", "say it louder", "say good evening in French", "say my name", "what did you say", "say when", "they say he is good"] {
+        for other in ["Tell us which team won", "Tell everyone that funny story about the cat", "Tell us a funny joke that is clean", "Tell the kids not to run, it's slippery", "Tell everyone on Discord that dinner is ready", "Tell everyone in the group chat that the party starts at eight",
+            "Let the guys know on Discord that we're starting", "Wish my friends a happy birthday in the group chat", "Repeat after me in French: bonjour", "Wünsch uns was", "say something", "say something funny", "say that again", "say it louder", "say good evening in French", "say my name", "what did you say", "say when", "they say he is good", "Tell everyone I'm busy", "Tell everyone about my day", "Tell us a joke", "Wish me luck", "Tell my friends to come over", "Tell us the answer", "Tell everyone the truth", "Tell us the rules", "Sag uns gute Witze", "Tell everyone in Discord that dinner is ready", "Wish everyone a happy new year in French"] {
             assert_eq!(said_aloud(other), None, "{other}");
         }
     }

@@ -49,18 +49,16 @@ pub fn snapshot() -> GuardianSnapshot {
     state().read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-fn notify(app: &Jai, message: String) {
+/// Into the page's list of notices, and no further: Sir asked for none of them.
+fn notify(message: String) {
     let mut current = state().write().unwrap_or_else(|e| e.into_inner());
     let id = current.notifications.back().map_or(1, |e| e.id + 1);
-    current.notifications.push_back(PagerEvent { id, timestamp: chrono::Local::now().to_rfc3339(), message: message.clone() });
+    current.notifications.push_back(PagerEvent { id, timestamp: chrono::Local::now().to_rfc3339(), message });
     while current.notifications.len() > 100 { current.notifications.pop_front(); }
-    drop(current);
-    app.tools().stark.push_to_satellite(&message);
 }
 
 /// Observe only actual changes after startup. A process exiting does not imply success.
 pub fn start(app: Jai, shutdown: CancellationToken) {
-    let worker_app = app.clone();
     let worker_shutdown = shutdown.clone();
     std::thread::spawn(move || {
         let mut system = System::new();
@@ -76,7 +74,9 @@ pub fn start(app: Jai, shutdown: CancellationToken) {
             for (pid, process) in crate::diagnostics::programs(&system) {
                 let name = process.name().to_string_lossy().to_string();
                 let plain = name.to_lowercase().trim_end_matches(".exe").to_string();
-                if matches!(plain.as_str(), "cargo" | "rustc" | "python" | "python3" | "ffmpeg" | "curl" | "wget" | "robocopy" | "node") {
+                // (What he started himself, a film for the TV, ends without a word to Sir.)
+                let his = process.parent().is_some_and(|parent| parent.as_u32() == std::process::id());
+                if !his && matches!(plain.as_str(), "cargo" | "rustc" | "python" | "python3" | "ffmpeg" | "curl" | "wget" | "robocopy" | "node") {
                     running.insert((pid.as_u32(), process.start_time()), name.clone());
                 }
                 rows.push(ProcessInfo { pid: pid.as_u32(), name, cpu_percent: process.cpu_usage() / system.cpus().len().max(1) as f32, memory_mb: process.memory() / 1024 / 1024 });
@@ -91,7 +91,7 @@ pub fn start(app: Jai, shutdown: CancellationToken) {
             if initialized {
                 for (identity, name) in &jobs {
                     if !running.contains_key(identity) {
-                        notify(&worker_app, format!("Process finished: {name} (PID {}). Exit status was not captured.", identity.0));
+                        notify(format!("Process finished: {name} (PID {}). Exit status was not captured.", identity.0));
                     }
                 }
             }
@@ -110,7 +110,7 @@ pub fn start(app: Jai, shutdown: CancellationToken) {
                             if *size != meta.len() || *stamp != modified { *size = meta.len(); *stamp = modified; *stable = 0; }
                             else if *stable < 3 && !partial {
                                 *stable += 1;
-                                if *stable == 3 { notify(&worker_app, format!("Download folder: {name} is stable ({} bytes).", meta.len())); }
+                                if *stable == 3 { notify(format!("Download folder: {name} is stable ({} bytes).", meta.len())); }
                             }
                         }
                     }
@@ -144,7 +144,7 @@ pub fn start(app: Jai, shutdown: CancellationToken) {
                 event = events.recv() => match event {
                     Ok(crate::hud::HudEvent::ToolLog { tool, success, .. }) => {
                         if matches!(tool.as_str(), "run_shell_command" | "download_or_extract_media" | "run_sandbox_calculation_or_script") {
-                            notify(&app, format!("{tool} {}.", if success { "completed successfully" } else { "reported a failure" }));
+                            notify(format!("{tool} {}.", if success { "completed successfully" } else { "reported a failure" }));
                         }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,

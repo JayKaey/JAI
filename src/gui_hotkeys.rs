@@ -180,7 +180,7 @@ fn body(ui: &mut Ui, config: &ConfigStore) {
 pub(super) fn show(ctx: &egui::Context, config: &ConfigStore) {
     let viewport = ViewportId::from_hash_of("jai_hotkeys");
     // (Closed while it was its own window: it plays its exit first.)
-    if !super::detached_keep(ctx, viewport, OPEN.load(Ordering::Acquire)) {
+    if !super::detached_keep(ctx, ID, viewport, OPEN.load(Ordering::Acquire)) {
         crate::hud_dock::forget(ID);
         return;
     }

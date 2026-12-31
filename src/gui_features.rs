@@ -129,7 +129,7 @@ const SIDE_EFFECTS: &[&str] = &[
 ];
 
 /// The block's id on the board.
-const ID: &str = "features";
+pub(super) const ID: &str = "features";
 
 /// A probe's outcome: (passed, milliseconds, first line of the result); `None` while it runs.
 type Outcome = Option<(bool, u64, String)>;
@@ -301,10 +301,13 @@ fn body(ui: &mut Ui, app: &crate::app::Jai, rt: &Handle) {
     let total: usize = groups.iter().map(|(_, t)| t.len()).sum();
     let mut filter = FILTER.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let (running, tally) = (suite::running(), suite::summary());
-    // (Wrapped: on a phone's screen the key and the tally stand under the filter.)
+    // (On a far screen no suite is started, and on the phone the filter is as wide as that.)
+    let far = super::far::far();
     ui.horizontal_wrapped(|ui| {
-        crate::holo_ui::slot(ui, egui::TextEdit::singleline(&mut filter).hint_text("Filter features…").desired_width(240.0));
-        if chip(ui, if running { "TESTING…" } else { "TEST ALL PROBES" })
+        let wide = if super::far::phone() { ui.available_width() - 12.0 } else { 240.0 };
+        crate::holo_ui::slot(ui, egui::TextEdit::singleline(&mut filter).hint_text("Filter features…").desired_width(wide));
+        if !far
+            && chip(ui, if running { "TESTING…" } else { "TEST ALL PROBES" })
             .on_hover_text("The live self-test: every pipeline, every route through the real brain (dry run), every tool and the HUD, each against its latency budget. Nothing is sent, said or changed.")
             .clicked()
             && !running
@@ -315,7 +318,7 @@ fn body(ui: &mut Ui, app: &crate::app::Jai, rt: &Handle) {
             });
         }
         let line = if tally.total == 0 {
-            format!("{total} FEATURES · LIVE SUITE NOT RUN YET")
+            format!("{total} FEATURES{}", if far { "" } else { " · LIVE SUITE NOT RUN YET" })
         } else {
             format!("{total} FEATURES · {} PROBES · {} PASS · {} FAIL · {} SLOW · {} SKIP{}", tally.total, tally.pass, tally.fail, tally.slow, tally.skip, if running { " · RUNNING" } else { "" })
         };
@@ -433,7 +436,7 @@ fn row(ui: &mut Ui, tools: &ToolContext, rt: &Handle, name: &str, description: &
 /// on the board in a session without windows).
 pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &Handle) {
     // (Closed while it was its own window: it plays its exit first.)
-    if !super::detached_keep(ctx, ViewportId::from_hash_of("jai_feature_lab"), is_open()) {
+    if !super::detached_keep(ctx, ID, ViewportId::from_hash_of("jai_feature_lab"), is_open()) {
         crate::hud_dock::forget(ID);
         return;
     }

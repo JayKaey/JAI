@@ -491,9 +491,10 @@ fn hearing_block(ctx: &egui::Context) {
                     editing = Some((clip.id, clip.meant.clone()));
                 }
                 if let Some((id, text)) = editing.as_mut().filter(|(id, _)| *id == clip.id) {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new("I MEANT").font(crate::holo::font(Face::Label, 9.0)).color(accent));
-                        let field = crate::holo_ui::slot(ui, egui::TextEdit::singleline(text).desired_width(360.0).font(crate::holo::font(Face::Body, 13.5)));
+                        let wide = 360.0_f32.min(ui.available_width() - 16.0);
+                        let field = crate::holo_ui::slot(ui, egui::TextEdit::singleline(text).desired_width(wide).font(crate::holo::font(Face::Body, 13.5)));
                         let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         if crate::holo_ui::key(ui, RichText::new("TEACH").font(crate::holo::font(Face::Label, 9.0))).clicked() || enter {
                             taught = Some((*id, clip.heard.clone(), text.trim().to_string()));

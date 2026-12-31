@@ -93,7 +93,7 @@ async fn screenshot() -> Result<PathBuf, String> {
 /// Datei Rechnung.pdf aufs Handy": the file or folder he names, as `beam_to_device` takes it.
 pub fn command(text: &str) -> Option<Value> {
     static SEND: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^(?:send|beam|push|transfer|copy|move|put|share|get|schicke?|sende|übertrage?|kopiere?) (?:me |mir )?(?P<what>.+?) (?:over )?(?:to|on|onto|auf|aufs|an) (?:(?:my|the|mein|meine|das) )?(?:phone|iphone|handy|smartphone|tablet|ipad|mobile)$")
+        re(r"^(?:send|beam|push|transfer|copy|move|put|share|get|bring|schicke?|sende|übertrage?|kopiere?) (?:me |mir )?(?P<what>.+?) (?:over )?(?:to|on|onto|auf|aufs|an) (?:(?:my|the|mein|meine|das) )?(?:phone|iphone|handy|smartphone|tablet|ipad|mobile)$")
     });
     static NEWEST: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:my |the |meinen? |den |das )?(?:last|latest|newest|most recent|letzte[ns]?|neueste[ns]?) (?:(?P<shot>screenshot|bildschirmfoto)(?: i took| i made)?|(?P<clip>clip)|download(?:ed file)?)$|^(?:that|this|the|diesen|den) (?:(?P<that>screenshot|bildschirmfoto)|(?P<clip2>clip))$"));
     // ("The last clip": what the instant replay saved last.)

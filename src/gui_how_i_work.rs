@@ -149,7 +149,9 @@ fn draw(ui: &Ui, r: Rect, turn: Option<&Turn>, facts: &Facts, clock: f32, now: u
     let (t, p) = (holo::theme(), ui.painter().with_clip_rect(r.expand(super::OWN_MARGIN)));
     let r = r.shrink2(vec2(10.0, 4.0));
     let heading = turn.map_or("Nothing was asked since I was started.".to_string(), |turn| format!("\u{201C}{}\u{201D}", turn.words));
-    let words = holo::galley_within(&p, Face::Body, &heading, 17.0, t.ink(), r.width() - 170.0);
+    // (On the phone it runs from top to bottom.)
+    let phone = super::far::phone();
+    let words = holo::galley_within(&p, Face::Body, &heading, 17.0, t.ink(), r.width() - if phone { 80.0 } else { 170.0 });
     p.galley(r.left_top() + vec2(0.0, 2.0), words.clone(), t.ink());
     if let Some(turn) = turn {
         holo::text(&p, r.right_top() + vec2(0.0, 12.0), Align2::RIGHT_CENTER, Face::Figure, &turn.at.format("%H:%M:%S").to_string(), 14.0, t.muted());
@@ -157,15 +159,23 @@ fn draw(ui: &Ui, r: Rect, turn: Option<&Turn>, facts: &Facts, clock: f32, now: u
 
     let strip = Rect::from_min_max(pos2(r.left(), r.bottom() - 96.0), r.max);
     let field = Rect::from_min_max(pos2(r.left(), r.top() + words.size().y.min(48.0) + 22.0), pos2(r.right(), strip.top() - 12.0));
-    let wide = ((field.width() - 4.0 * 30.0) / 5.0).min(176.0);
-    let step = vec2((field.width() - wide) / 4.0, (field.height() - HIGH) / 2.0);
+    let (along_x, along_y) = if phone { (2.0, 4.0) } else { (4.0, 2.0) };
+    let wide = ((field.width() - along_x * if phone { 8.0 } else { 30.0 }) / (along_x + 1.0)).min(176.0);
+    let step = vec2((field.width() - wide) / along_x, (field.height() - HIGH) / along_y);
     let at = |node: Node| {
         let (column, row) = node.place();
+        let (column, row) = if phone { (row, column) } else { (column, row) };
         Rect::from_min_size(field.min + vec2(column * step.x, row * step.y), vec2(wide, HIGH))
     };
     let answered = turn.and_then(Turn::answered);
     let mut light = Light::glowing(&p, "how-i-work", r.expand(super::OWN_MARGIN), 240);
-    let ways = ways(at, turn);
+    let ways = if phone {
+        // (The same ways, with across and down in each other's place.)
+        let turned = |r: Rect| Rect::from_min_max(pos2(r.min.y, r.min.x), pos2(r.max.y, r.max.x));
+        ways(|node| turned(at(node)), turn).into_iter().map(|(points, lit)| (points.into_iter().map(|p| pos2(p.y, p.x)).collect(), lit)).collect()
+    } else {
+        ways(at, turn)
+    };
     for (points, _) in ways.iter().filter(|(_, lit)| !lit) {
         holo::path(&p, points, holo::a(t.ink(), 0.20));
     }
@@ -280,6 +290,26 @@ mod tests {
                 assert_eq!(visual::text_over_text(&frame), Vec::<String>::new(), "{name}{wide}");
                 assert!(!frame.find_text("TALK").is_empty(), "{name}{wide}");
             }
+        }
+    }
+
+    /// On his phone it runs from top to bottom, and every name in it is whole.
+    #[test]
+    fn how_i_work_fits_a_phone() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let facts = Facts { whisper: "large-v3-turbo-q5_0".into(), model: "Qwen3.5-2B-Q4_K_M".into(), voice: "bm_george".into(), tools: 412 };
+        let [rule, talk, _] = work::samples();
+        for (name, turn) in [("rule", Some(&rule)), ("talk", Some(&talk)), ("nothing", None)] {
+            let mut stage = Room::new(vec2(390.0, 700.0));
+            let frame = stage.frames(2, &mut |ctx| {
+                super::super::far::drawn_for(super::super::far::Seat::Phone, || {
+                    egui::CentralPanel::default().show(ctx, |ui| draw(ui, Rect::from_min_size(pos2(14.0, 8.0), vec2(362.0, 684.0)), turn, &facts, 0.8, 900, None));
+                });
+            });
+            stage.raster(&frame).save(&format!("phone_how_i_work_{name}"));
+            assert_eq!(visual::text_over_text(&frame), Vec::<String>::new(), "{name}");
+            assert_eq!(visual::cut_sideways(&frame), Vec::<String>::new(), "{name}");
+            assert!(["EARS", "WRITTEN", "RULES", "ORDERS", "TALK", "TOOLS", "VOICE"].iter().all(|part| !frame.find_text(part).is_empty()), "{name}");
         }
     }
 
