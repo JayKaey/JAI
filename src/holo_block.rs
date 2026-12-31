@@ -24,7 +24,14 @@ pub fn faded<R>(ui: &mut Ui, area: egui::ScrollArea, add: impl FnOnce(&mut Ui) -
 
 /// [`faded`] on a surface of another `fill`.
 pub fn faded_into<R>(ui: &mut Ui, area: egui::ScrollArea, fill: Color32, add: impl FnOnce(&mut Ui) -> R) -> egui::scroll_area::ScrollAreaOutput<R> {
-    let out = area.show(ui, add);
+    // (egui's own bar shows only under the pointer: this one here stands for it.)
+    let bar = ui.spacing().scroll;
+    ui.spacing_mut().scroll = egui::style::ScrollStyle { dormant_handle_opacity: 0.0, active_handle_opacity: 0.0, ..bar };
+    let out = area.show(ui, |ui| {
+        ui.spacing_mut().scroll = bar;
+        add(ui)
+    });
+    ui.spacing_mut().scroll = bar;
     let (inner, offset, full) = (out.inner_rect, out.state.offset.y, out.content_size.y);
     if full <= inner.height() + 1.0 || inner.height() < 30.0 {
         return out;

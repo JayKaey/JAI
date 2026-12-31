@@ -751,7 +751,7 @@ static REMOVE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:remove|delete|lösche
 static SAYS_ACCOUNT: LazyLock<Regex> = LazyLock::new(|| re(r"\baccount\b|\bkonto\b|\btime\s*out\b"));
 static CLOSES: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:close|hide|schlie)"));
 static PHONES_OUT: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:log\s*out\s+(?:of\s+)?(?:all|every)(?:\s+of)?(?:\s+(?:my|the))?\s+(?:phones?|devices?|browsers?)|log\s+(?:all|every)(?:\s+of)?(?:\s+(?:my|the))?\s+(?:phones?|devices?|browsers?)\s+out|log\s+me\s+out\s+(?:everywhere|on\s+(?:all|every)(?:\s+(?:my|the))?\s+(?:phones?|devices?))|melde?\s+(?:alle(?:\s+meine)?\s+(?:handys|geräte|telefone)|mich\s+überall)\s+ab)$")
+    re(r"^(?:log\s*out\s+(?:of\s+)?(?:all|every)(?:\s+of)?(?:\s+(?:my|the))?\s+(?:phones?|ipads?|devices?|browsers?)|log\s+(?:all|every)(?:\s+of)?(?:\s+(?:my|the))?\s+(?:phones?|ipads?|devices?|browsers?)\s+out|log\s+me\s+out\s+(?:everywhere|on\s+(?:all|every)(?:\s+(?:my|the))?\s+(?:phones?|ipads?|devices?))|melde?\s+(?:alle(?:\s+meine)?\s+(?:handys|geräte|telefone)|mich\s+überall)\s+ab)$")
 });
 
 /// Every account name read or made since J.A.I. started (lower case).

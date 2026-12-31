@@ -1575,7 +1575,7 @@ async fn show(args: &Value) -> Result<String, String> {
     let local = str_arg(args, &["local"]).and_then(|k| LocalAsk::parse(k, &query));
     let path = str_arg(args, &["path", "file"]).map(|p| PathBuf::from(p.trim().trim_matches('"')));
     if let Some(ask) = path.map(LocalAsk::Path).or(local) {
-        return show_local(ask).await;
+        return show_local(ask, args["as"].as_str().map(|title| (query, title))).await;
     }
     if query.is_empty() {
         return Err("Which picture, Sir?".into());
@@ -1659,14 +1659,20 @@ fn prefetch(pictures: &[Picture], index: usize) {
     }
 }
 
-async fn show_local(ask: LocalAsk) -> Result<String, String> {
-    let label = ask.label();
-    let pictures = if offline() {
+/// (`made`: a picture he made himself is shown by what it is, without those that lie beside it.)
+async fn show_local(ask: LocalAsk, made: Option<(String, &str)>) -> Result<String, String> {
+    let mut label = ask.label();
+    let mut pictures = if offline() {
         demo_local(&ask)
     } else {
         let ask2 = ask.clone();
         tokio::task::spawn_blocking(move || collect_local(&ask2)).await.map_err(|e| e.to_string())??
     };
+    if let Some((name, title)) = made {
+        pictures.truncate(1);
+        label = name;
+        pictures[0] = Picture { title: title.into(), creator: String::new(), source: String::new(), ..pictures[0].clone() };
+    }
     let n = pictures.len();
     let first = pictures[0].clone();
     prefetch(&pictures, 0);
@@ -2176,6 +2182,11 @@ mod tests {
         assert_eq!(block_ids().len(), MAX_BLOCKS - 1);
         close();
         assert!(!is_open());
+        // A code he drew himself: called what it says, and alone.
+        rt.block_on(show(&json!({"path": "/tmp/x/qr_1.png", "query": "QR code", "as": "hello world"}))).unwrap();
+        let a = album_of(None);
+        assert_eq!((a.label.as_str(), a.items.len(), a.items[0].title.as_str()), ("QR code", 1, "hello world"));
+        close();
     }
 
     #[test]

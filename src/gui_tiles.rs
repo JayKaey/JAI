@@ -5,7 +5,7 @@ use crate::crash_guard::lock;
 use crate::holo::{self, a, Face};
 use crate::tiles::{self, Tile, Widget};
 use chrono::{Duration as Span, Utc};
-use eframe::egui::{self, pos2, vec2, Align2, Pos2, Rect, Sense, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, Pos2, Rect, Sense, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -117,7 +117,7 @@ fn dress(ctx: &egui::Context, w: &Widget) {
 }
 
 fn window(ctx: &egui::Context, name: &str) {
-    let Some((w, tile, _)) = lock(&SHOWN).1.iter().find(|(w, ..)| w.name == name).cloned() else { return };
+    let Some((w, tile, size)) = lock(&SHOWN).1.iter().find(|(w, ..)| w.name == name).cloned() else { return };
     egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| {
         let all = ui.max_rect();
         let response = ui.interact(all, egui::Id::new("widget"), Sense::drag());
@@ -142,6 +142,7 @@ fn window(ctx: &egui::Context, name: &str) {
                 tiles::put_away(name);
             }
         }
+        resizes(ui, all, &w, size, over);
     });
     rests(ctx, name);
     // A clock ticks by itself: beside a game only with the minutes.
@@ -150,6 +151,28 @@ fn window(ctx: &egui::Context, name: &str) {
         let now = Utc::now().timestamp_millis();
         let step = if running || !crate::hud_feel::game_in_front() { 1000 } else { 60_000 };
         ctx.request_repaint_after(Duration::from_millis((step - now.rem_euclid(step)) as u64 + 15));
+    }
+}
+
+/// By its lower right corner Sir draws it larger or smaller; its shape stays.
+fn resizes(ui: &egui::Ui, all: Rect, w: &Widget, size: Vec2, over: bool) {
+    let id = egui::Id::new("widget_size");
+    let response = ui.interact(Rect::from_min_max(all.max - Vec2::splat(20.0), all.max), id, Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeNwSe);
+    let whole = size / w.size;
+    if response.dragged() || response.drag_stopped() {
+        let at = response.interact_pointer_pos().map_or(size, |at| at - all.min);
+        // (How far beside the corner he took hold of it.)
+        if response.drag_started() {
+            ui.data_mut(|d| d.insert_temp(id, size - at));
+        }
+        let beside: Vec2 = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+        tiles::sized(&w.name, (at + beside).dot(whole) / whole.length_sq().max(1.0), response.drag_stopped());
+    }
+    if over || response.dragged() {
+        let (t, corner) = (holo::theme(), all.max - Vec2::splat(4.5));
+        for arm in [5.0, 9.0] {
+            holo::path(ui.painter(), &[corner - vec2(arm, 0.0), corner - vec2(0.0, arm)], if response.hovered() || response.dragged() { t.hot() } else { t.muted() });
+        }
     }
 }
 
@@ -228,6 +251,18 @@ fn on_a_screen([x, y]: [i32; 2], size: Vec2) -> [i32; 2] {
     monitors.iter().min_by_key(|m| away(m)).map_or([x, y], |m| { let [l, t, r, b] = m.work; [x.min(r - w - 20).max(l + 20), y.min(b - h - 20).max(t + 20)] })
 }
 
+/// Where it stands whole on its monitor, once it was made larger. (One that Sir drew off its edge by hand stays there.)
+pub fn kept_whole(w: &Widget) -> Option<[i32; 2]> {
+    let size = lock(&SHOWN).1.iter().find(|(was, ..)| was.name == w.name).map(|(was, _, size)| *size * (w.size / was.size) * crate::gui::points_scale())?;
+    whole_at(w.at?, [size.x as i32, size.y as i32])
+}
+
+fn whole_at([x, y]: [i32; 2], [w, h]: [i32; 2]) -> Option<[i32; 2]> {
+    let monitors = crate::monitors::recent();
+    let [l, t, r, b] = monitors.iter().find(|m| { let [l, t, r, b] = m.rect; (l..r).contains(&(x + 20)) && (t..b).contains(&(y + 20)) })?.work;
+    Some([x.min(r - w).max(l), y.min(b - h).max(t)])
+}
+
 /// Whether his windows hide the widget (on the desktop, where it goes).
 pub fn covered(name: &str) -> bool {
     let Some(w) = tiles::all().into_iter().find(|w| w.name == name && !w.front) else { return false };
@@ -251,6 +286,17 @@ fn paint(p: &egui::Painter, at: Pos2, tile: &Tile, k: f32) -> f32 {
         p.galley(pos2(left, y), label, muted);
         holo::rule(p, pos2(left + w + 9.0 * k, y + h / 2.0), pos2(right, y + h / 2.0), a(t.ink(), 0.13));
         y += h + 9.0 * k;
+    }
+    if let Some((texture, size)) = cover(p.ctx(), &tile.cover) {
+        // (A film's wide picture keeps its shape, as far as it is no strip.)
+        let r = Rect::from_min_size(pos2(left, y), vec2(inner, inner / (size.x / size.y.max(1.0)).clamp(1.0, 1.8)));
+        let (uv, corners) = (crate::hud_board::cover_uv([size.x as usize, size.y as usize], r), holo::plate(r, [0.0, 0.0, 14.0 * k, 0.0]));
+        let mut mesh = egui::Mesh::with_texture(texture);
+        mesh.vertices = corners.iter().map(|at| egui::epaint::Vertex { pos: *at, uv: uv.lerp_inside((*at - r.min) / r.size()), color: a(Color32::WHITE, seen) }).collect();
+        (2..corners.len() as u32).for_each(|n| mesh.add_triangle(0, n - 1, n));
+        p.add(mesh);
+        holo::outline(p, &corners, a(t.ink(), 0.22 * seen));
+        y = r.bottom() + 10.0 * k;
     }
     if let Some(ahead) = tile.clock {
         let now = Utc::now().naive_utc() + Span::seconds(ahead.into());
@@ -314,6 +360,25 @@ fn paint(p: &egui::Painter, at: Pos2, tile: &Tile, k: f32) -> f32 {
     y + 10.0 * k - at.y
 }
 
+/// The song's picture as a texture of this context, and how large it is.
+fn cover(ctx: &egui::Context, of: &str) -> Option<(egui::TextureId, Vec2)> {
+    if of.is_empty() {
+        return None;
+    }
+    let id = egui::Id::new("widget_cover");
+    let kept: Option<(String, egui::TextureHandle)> = ctx.data(|d| d.get_temp(id));
+    let there = kept.as_ref().filter(|(was, _)| was == of).map(|(_, handle)| handle.clone());
+    let handle = match there {
+        Some(handle) => handle,
+        None => {
+            let handle = ctx.load_texture("widget_cover", egui::ImageData::Color(tiles::cover(of)?), egui::TextureOptions::LINEAR);
+            ctx.data_mut(|d| d.insert_temp(id, (of.to_string(), handle.clone())));
+            handle
+        }
+    };
+    Some((handle.id(), handle.size_vec2()))
+}
+
 /// "4:05", "1:02:30".
 fn left_until(ms: i64) -> String {
     let s = (ms.max(0) + 500) / 1000;
@@ -324,7 +389,6 @@ fn left_until(ms: i64) -> String {
 mod tests {
     use super::*;
     use crate::tiles::Row;
-    use eframe::egui::Color32;
     use crate::visual_ui_verifier as visual;
 
     #[test]
@@ -343,6 +407,7 @@ mod tests {
         crate::monitors::pretend(Some(vec![crate::monitors::Monitor { index: 1, name: "A".into(), rect: [0, 0, 1920, 1080], work: [0, 0, 1920, 1040], primary: true }]));
         assert_eq!(on_a_screen([1600, 40], vec2(240.0, 150.0)), [1600, 40]);
         assert_eq!(on_a_screen([3000, 40], vec2(240.0, 150.0)), [1660, 40], "its monitor is off");
+        assert_eq!((whole_at([1660, 40], [476, 300]), whole_at([100, 900], [476, 300]), whole_at([100, 40], [476, 300]), whole_at([3000, 40], [476, 300])), (Some([1444, 40]), Some([100, 740]), Some([100, 40]), None));
         crate::monitors::pretend(None);
         assert_eq!((left_until(245_000), left_until(3_750_400), left_until(-5)), ("4:05".into(), "1:02:30".into(), "0:00".into()));
     }
@@ -359,10 +424,10 @@ mod tests {
             Tile { label: "Next".into(), rows: vec![row("11:00", "Call with Max", None), row("14:30", "Dentist", None), row("Thu 08:00", "Physics · 204", None)], ..Tile::default() },
             Tile { label: "This PC".into(), rows: vec![row("Processor", "12 %", Some(0.12)), row("Graphics card", "64 % · 58°", Some(0.64)), row("Memory", "14 of 31 GB", Some(0.45))], ..Tile::default() },
             Tile { label: "bitcoin price".into(), big: "82,300.50 €".into(), line: "Up 1.2 % since yesterday.".into(), ..Tile::default() },
-            Tile { label: "Now playing".into(), line: "A song with a rather long name that needs two lines".into(), rows: vec![row("The band", "", None)], ..Tile::default() },
+            Tile { label: "Now playing".into(), cover: tiles::tests::a_cover([300, 300]), line: "A song with a rather long name that needs two lines".into(), rows: vec![row("The band", "", None)], ..Tile::default() },
             Tile { label: "quote of the day".into(), line: "Small steps, taken daily, carry you further than one great leap.".into(), old: true, ..Tile::default() },
         ];
-        let mut stage = visual::Stage::new(vec2(1080.0, 560.0));
+        let mut stage = visual::Stage::new(vec2(1080.0, 760.0));
         let frame = stage.frames(2, &mut |ctx| {
             let p = ctx.layer_painter(egui::LayerId::background());
             p.rect_filled(ctx.screen_rect(), 0.0, Color32::BLACK);
@@ -372,7 +437,7 @@ mod tests {
             for (n, tile) in tiles.iter().enumerate() {
                 let k = if n == 6 { 1.25 } else { 1.0 };
                 let size = vec2(WIDE * k, paint(&ghost, Pos2::ZERO, tile, k));
-                if y + size.y > 540.0 {
+                if y + size.y > 740.0 {
                     (x, y) = (x + WIDE + 24.0, 20.0);
                 }
                 let at = Rect::from_min_size(pos2(x, y), size);

@@ -93,8 +93,24 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 pub const RELEASES: &[Release] = &[
     Release {
         date: "2026-12-31",
-        name: "An evening at the ball",
+        name: "The last evening of the year",
         entries: &[
+            new("J.A.I. fits your iPad", "His page and his windows use its whole screen, held upright, sideways or split in two.", "on_ipad"),
+            added("“On my iPad”", "His windows and the PC's sound come to the iPad when you name it, as to the phone."),
+            better("Every screen gets a page of its size", "A phone held sideways, a split screen and a laptop have a layout of their own now."),
+            better("He counts down to midnight aloud", "The last ten seconds in his own voice, on the PC or the TV, and he greets the New Year."),
+            better("The New Year's countdown, said your way", "“Count down the last ten seconds of the year out loud” and “start the countdown” open it."),
+            added("TV channels by their name", "“Switch to ZDF.” He asks for a channel's number once; the remote keeps a key for each."),
+            added("Your song and your game of the year", "“What was my song of the year?”, “what was my game of the year?”: from what he noted."),
+            added("Minutes before midnight", "“Turn the music off five minutes before midnight”, “no notifications until the new year”."),
+            better("His words on the TV are easy to read", "Over a film or a picture they stand on a dark ground now."),
+            better("Music under the countdown", "On the TV it plays on under the countdown, the clock or pictures, and waits for his count."),
+            better("The cover in the music widget", "Its picture stands above the song's name, on the PC and on the TV."),
+            added("Widgets by their corner", "Drag a widget's lower right corner to make it larger or smaller on your PC."),
+            fixed("One clock on the PC", "The clock widget no longer stands beside the desktop's own clock: there is just the one."),
+            fixed("His windows on the phone, whole", "Chess, departures, PC stats and more fit now, also in a browser with its bars showing."),
+            fixed("“I mention it once”", "Gone from what he says late at night. That comes once a night now, also after a restart."),
+            fixed("The line you write to him in", "On the phone's page it is as wide as the screen again."),
             new("Your phone is the TV's remote", "On and off, arrows, volume, channels and the TV's apps, Netflix among them.", "tv_remote"),
             better("The touchpad has a PC side and a TV side", "On the TV a swipe moves the choice and a tap is OK. One key opens the Earth there."),
             added("Zoom with two fingers on the touchpad", "Pages, maps and pictures on your PC get larger and smaller, as on the phone itself."),
@@ -2434,7 +2450,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
         title: "His windows on your phone",
         what: "Under Control, Windows the phone's page lists his windows: the Earth, your home network, the disk map, chess, your clips, the mixer, the settings and more. A tap brings one over. The PC draws it anew for the phone: upright, sharp, with keys large enough for a finger. You drag, zoom with two fingers and type as in any app. From there it goes on to the TV or back to the PC with one key.",
         say: &["Jay, show me the Earth on my phone.", "Jay, put the disk map on my phone.", "Jay, zeig mir die Erde auf meinem Handy."],
-        know: "The phone's page has to be open for the spoken order. A window stands on one screen at a time. One that you open from inside another lies over it, and the phone's way back leads to the first. Accounts, sign-ins, the voice set-up and the pictures of your cameras stay on the PC.",
+        know: "The page has to be open on the phone for the spoken order. A window stands on one screen at a time. One that you open from inside another lies over it, and the phone's way back leads to the first. Accounts, sign-ins, the voice set-up and the pictures of your cameras stay on the PC.",
+    },
+    Explanation {
+        id: "on_ipad",
+        title: "J.A.I. on your iPad",
+        what: "Open the page's address in the iPad's browser, log in once and put it on the home screen. The keys that stand below on a phone stand at the side there, and what has room stands side by side: his core beside your talk, the remote beside the TV's apps, the cover beside the music's keys. His windows are drawn for its size: the disk map with its lists beside it, the radar beside its devices. In half a screen it is a phone's page again.",
+        say: &["Jay, show me the Earth on my iPad.", "Jay, let me listen to the music on my iPad.", "Jay, zeig mir den Mixer auf meinem iPad."],
+        know: "“Pair my phone” shows the address for the iPad too. With a keyboard or a trackpad two fingers scroll and zoom there as well. The page stays open on the phone and the iPad at once, but one window stands on one of them. What moves in a large window is a little coarser until it rests.",
     },
     Explanation {
         id: "touch",
@@ -2446,7 +2469,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "phone_login",
         title: "Your phone logs in once",
-        what: "The phone page opens with the name and the password of the account you made on this PC. After that the phone stays logged in. A link alone opens nothing for anybody, and many wrong passwords shut the door for a while. MORE, then Logged-in phones, shows every phone that is in, logs it out and changes your password.",
+        what: "The phone page opens with the name and the password of the account you made on this PC. After that the phone stays logged in. A link alone opens nothing for anybody, and many wrong passwords shut the door for a while. MORE, then Logged-in devices, shows every phone and iPad that is in, logs it out and changes your password.",
         say: &["Jay, log out all my phones."],
         know: "The password is not kept on the phone: it holds a key that no script and no other page can read. Friends with an account of their own see their own page and never your PC's keys. The iPhone app is paired by its own code in the pairing window.",
     },
@@ -2495,9 +2518,9 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "new_year",
         title: "New Year, counted down",
-        what: "A window with the time that is left: the outer ring counts the seconds, the two rings inside it the minutes and the hours. The last ten seconds stand large and tick, and at midnight fireworks go up over the year's figures, with their sound, while he wishes you a happy new year.",
+        what: "A window with the time that is left: the outer ring counts the seconds, the two rings inside it the minutes and the hours. The last ten seconds stand large, he counts them aloud, and at midnight fireworks go up over the year's figures, with their sound, while he wishes you a happy new year. On the TV it is the same.",
         say: &["Jay, count down to New Year", "Jay, show me fireworks", "Jay, stop the fireworks"],
-        know: "The window can be made as large as the screen; the fireworks fill it. They last a minute and a half.",
+        know: "The window can be made as large as the screen; the fireworks fill it. They last a minute and a half. While his voice is muted the seconds tick.",
     },
     Explanation {
         id: "school_maths",
@@ -4619,7 +4642,7 @@ fn list(ui: &mut egui::Ui) {
         let (mut asked, phone): (Option<&'static str>, _) = (None, crate::gui::far::phone());
         if !crate::gui::far::tv() {
             // (Wrapped: on a phone's screen the kinds stand under the field.)
-            ui.horizontal_wrapped(|ui| {
+            crate::holo_ui::keys(ui, |ui| {
                 ui.label(RichText::new("FIND").font(face(Face::Label, 9.0)).color(muted));
                 crate::holo_ui::slot(ui, egui::TextEdit::singleline(&mut search).desired_width(220.0).hint_text("a word, a date").font(face(Face::Body, 13.5)));
                 ui.add_space(10.0);
@@ -4737,6 +4760,7 @@ mod tests {
     #[test]
     fn the_list_fits_a_phone() {
         assert_eq!(crate::visual_ui_verifier::on_a_phone("changes", &mut |ui| list(ui)), Vec::<String>::new());
+        assert_eq!(crate::visual_ui_verifier::on_an_ipad("changes", &mut |ui| list(ui)), Vec::<String>::new());
         let how = EXPLANATIONS.iter().max_by_key(|e| e.title.len()).unwrap();
         assert_eq!(crate::visual_ui_verifier::on_a_phone("changes_explained", &mut |ui| explained(ui, how)), Vec::<String>::new());
     }

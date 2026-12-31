@@ -449,13 +449,14 @@ fn draw_panel(ui: &mut Ui, snap: &Snapshot) -> Option<Action> {
     if main.height() >= 48.0 && main.width() >= 120.0 {
         let gap = 14.0 * m.s;
         let side_w = if main.width() >= 560.0 { (main.width() * 0.29).clamp(200.0, 330.0) } else { 0.0 };
-        let half = main.top() + main.height() * 0.54;
-        let map = if phone { Rect::from_min_max(main.min, pos2(main.right(), half)) } else if side_w > 0.0 { Rect::from_min_max(main.min, pos2(main.right() - side_w - gap, main.bottom())) } else { main };
+        // (Held upright: the map above, the lists below.)
+        let (upright, half) = (super::far::upright(), main.top() + main.height() * 0.54);
+        let map = if upright { Rect::from_min_max(main.min, pos2(main.right(), half)) } else if side_w > 0.0 { Rect::from_min_max(main.min, pos2(main.right() - side_w - gap, main.bottom())) } else { main };
         let (clicked, animating) = draw_map(ui, &p, map, snap, &m, now, &c);
         action = action.or(clicked);
         moving |= animating;
-        if side_w > 0.0 || phone {
-            let side = if phone { Rect::from_min_max(pos2(main.left(), half + gap), main.max) } else { Rect::from_min_max(pos2(main.right() - side_w, main.top()), main.max) };
+        if side_w > 0.0 || upright {
+            let side = if upright { Rect::from_min_max(pos2(main.left(), half + gap), main.max) } else { Rect::from_min_max(pos2(main.right() - side_w, main.top()), main.max) };
             action = action.or(draw_side(ui, &p, side, snap, &m, now, &c));
         }
     }
@@ -1185,7 +1186,7 @@ fn draw_side(ui: &mut Ui, p: &Painter, side: Rect, snap: &Snapshot, m: &Metrics,
     let buttons = Rect::from_min_max(pos2(side.left(), side.bottom() - button_h), side.max);
     let mut action = if tv { None } else { draw_buttons(ui, p, buttons, snap, &button_font, m, c) };
     let room = Rect::from_min_max(side.min, pos2(side.right(), buttons.top() - gap));
-    let d = if phone { 0.0 } else { (side.width() * 0.38).clamp(56.0, 118.0).min(room.height() * 0.32) };
+    let d = if super::far::narrow() { 0.0 } else { (side.width() * 0.38).clamp(56.0, 118.0).min(room.height() * 0.32) };
     let mut y = room.top();
     if d >= 44.0 {
         ring_block(p, Rect::from_min_size(room.min, vec2(room.width(), d)), snap, m, now, c);
@@ -1351,20 +1352,14 @@ fn file_types(p: &Painter, area: Rect, snap: &Snapshot, m: &Metrics, c: &Colours
     y - area.top()
 }
 
-/// One entry of the legend: the type's colour, its name and its size (the size goes first when
-/// both do not fit).
+/// One entry of the legend: the type's colour, its name and its size (the name is cut where both do not fit).
 fn legend_cell(p: &Painter, cell: Rect, k: Category, bytes: u64, font: &FontId, m: &Metrics) {
-    let ctx = p.ctx().clone();
     let sw = (7.0 * m.s).round().max(5.0);
     p.rect_filled(Rect::from_center_size(pos2(cell.left() + sw / 2.0, cell.center().y), vec2(sw, sw)), Rounding::ZERO, rgb(k.rgb()));
     let text = Rect::from_min_max(pos2(cell.left() + sw + 5.0 * m.s, cell.top()), cell.max);
     let size = dm::format_size(bytes);
-    if measure(&ctx, k.label(), font).x + 6.0 + measure(&ctx, &size, font).x <= text.width() {
-        put(p, text, k.label(), font, super::strip_ink(), Align2::LEFT_CENTER, false);
-        put(p, text, &size, font, super::strip_muted(), Align2::RIGHT_CENTER, false);
-    } else {
-        put(p, text, k.label(), font, super::strip_ink(), Align2::LEFT_CENTER, true);
-    }
+    let taken = put(p, text, &size, font, super::strip_muted(), Align2::RIGHT_CENTER, false).map_or(0.0, |r| r.width() + 6.0);
+    put(p, Rect::from_min_max(text.min, pos2(text.right() - taken, text.bottom())), k.label(), font, super::strip_ink(), Align2::LEFT_CENTER, true);
 }
 
 /// LARGEST IN …: the items of the folder on screen (while reading: of the root so far) with a
@@ -1380,7 +1375,11 @@ fn largest(ui: &mut Ui, p: &Painter, area: Rect, snap: &Snapshot, m: &Metrics, c
     let ctx = ui.ctx().clone();
     let title_font = bold(m.label);
     let title_h = row_h(&ctx, &title_font);
-    if area.height() < title_h {
+    let font = mono(m.small);
+    let line_h = row_h(&ctx, &font);
+    let bar_h = (3.0 * m.s).max(2.0);
+    // (No title over nothing.)
+    if area.height() < title_h + 5.0 * m.s + line_h + 2.0 + bar_h {
         return None;
     }
     let (here, rows): (String, Vec<Row>) = match (snap.phase, snap.tree.as_deref()) {
@@ -1430,9 +1429,6 @@ fn largest(ui: &mut Ui, p: &Painter, area: Rect, snap: &Snapshot, m: &Metrics, c
     let title_row = Rect::from_min_size(area.min, vec2(area.width(), title_h));
     let title = fit(&ctx, &here, &title_font, area.width() - measure(&ctx, prefix, &title_font).x, true).map_or_else(|| "LARGEST".to_string(), |name| format!("{prefix}{name}"));
     put(p, title_row, &title, &title_font, c.accent, Align2::LEFT_CENTER, false);
-    let font = mono(m.small);
-    let line_h = row_h(&ctx, &font);
-    let bar_h = (3.0 * m.s).max(2.0);
     let step = line_h + 2.0 + bar_h + 5.0 * m.s;
     let most = rows.iter().map(|r| r.bytes).max().unwrap_or(1).max(1);
     let mut y = title_row.bottom() + 5.0 * m.s;

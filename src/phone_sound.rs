@@ -18,23 +18,37 @@ pub const TOOL: &str = "phone_sound";
 /// (Less than the TV gets: it may come over the mobile network, where an hour of it is 86 MB.)
 const MP3: &str = "-c:a libmp3lame -b:a 192k -write_xing 0 -id3v2_version 0 -flush_packets 1 -f mp3 pipe:1";
 
-/// When Sir's page on his phone last asked how things are.
-static SEEN: Mutex<Option<Instant>> = Mutex::new(None);
+/// When Sir's page last asked how things are: on his phone, and on his iPad.
+static SEEN: Mutex<[Option<Instant>; 2]> = Mutex::new([None; 2]);
 
-pub fn page_seen() {
-    *lock(&SEEN) = Some(Instant::now());
+/// An iPad and any other tablet are one to him.
+pub(crate) fn is_pad(at: &str) -> bool {
+    matches!(at, "iPad" | "tablet")
 }
 
-/// Whether it is open there right now.
-pub fn page_open() -> bool {
-    lock(&SEEN).is_some_and(|at| at.elapsed() < Duration::from_secs(12))
+/// `at`: what it stands on, as the page says it.
+pub fn page_seen(at: &str) {
+    if at != "computer" {
+        lock(&SEEN)[usize::from(is_pad(at))] = Some(Instant::now());
+    }
+}
+
+/// Whether it is open right now on his "phone", or on his "iPad".
+pub fn page_open(on: &str) -> bool {
+    lock(&SEEN)[usize::from(is_pad(on))].is_some_and(|at| at.elapsed() < Duration::from_secs(12))
+}
+
+/// Which of the two he means.
+pub(crate) fn meant(text: &str) -> &'static str {
+    static PAD: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:(?P<pad>ipad)|tablet)s?\b"));
+    PAD.captures(text).map_or("phone", |c| if c.name("pad").is_some() { "iPad" } else { "tablet" })
 }
 
 /// "Let me listen on my phone", "put the music on my phone", "stop the sound on my phone". ("Play my music on my phone"
 /// is the phone app's, `phone_link`; without the app it comes here all the same.)
 pub fn command(text: &str) -> Option<Value> {
     fn rule(pattern: &str) -> Regex {
-        const PHONE: &str = r"(?:on|to|onto|through|trough|over|via|from|auf|über) (?:my|the|this|mein|meinem|meinen|das|dem) (?:phone|iphone|mobile|smartphone|handy|telefon)(?:s? (?:speakers?|lautsprecher))?(?: please| too| as well| bitte)?";
+        const PHONE: &str = r"(?:on|to|onto|through|trough|over|via|from|auf|über) (?:my|the|this|mein|meinem|meinen|das|dem|diesem) (?:phone|iphone|mobile|smartphone|handy|telefon|ipad(?: pro| mini| air)?|tablet)(?:s? (?:speakers?|lautsprecher))?(?: please| too| as well| bitte)?";
         const SOUND: &str = concat!(
             r"(?:(?:(?:all )?(?:the|my|your|die|meine|den) )?(?:pcs? |computers? )?(?:music|musik|sounds?|audio|ton)(?: and (?:all|everything))?(?: (?:from|of|on|von|vom) (?:(?:the|my|meinem) )?(?:pc|computer))?",
             r"|(?:the|my|this|meinen|den) (?:pc|computer)|everything(?: (?:from|on) (?:the|my) (?:pc|computer))?|(?:whats|what is) (?:playing|on)(?: here| there)?)"
@@ -50,11 +64,20 @@ pub fn command(text: &str) -> Option<Value> {
     });
     static OFF: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:stop|end|quit|turn off|switch off|mute|stopp|beende)(?: (?:listening|playing))?(?: to)?(?: SOUND)? PHONE"));
     let s = crate::intents::normalize_phrase(text);
-    if OFF.is_match(&s) {
-        return Some(json!({ "on": false }));
+    let mut call = if OFF.is_match(&s) {
+        json!({ "on": false })
+    } else if !ON.is_match(&s) {
+        return None;
+    } else if s.contains("musi") {
+        // (Music asked for by its name starts, if none plays.)
+        json!({ "on": true, "play": "the music" })
+    } else {
+        json!({ "on": true })
+    };
+    if is_pad(meant(&s)) {
+        call["where"] = json!(meant(&s));
     }
-    // (Music asked for by its name starts, if none plays.)
-    ON.is_match(&s).then(|| if s.contains("musi") { json!({ "on": true, "play": "the music" }) } else { json!({ "on": true }) })
+    Some(call)
 }
 
 pub fn definition() -> Value {
@@ -63,18 +86,20 @@ pub fn definition() -> Value {
         "description": "Lets Sir listen on his phone to what the PC plays: the music, a video, all its sound come out of the phone through J.A.I.'s page there. Or ends that.",
         "parameters": {"type": "object", "properties": {
             "on": {"type": "boolean", "description": "false: no more"},
+            "where": {"type": "string", "enum": ["phone", "iPad"]},
             "play": {"type": "string", "description": "what is to be played first, if not what plays already"}
         }, "required": ["on"]}
     }})
 }
 
 pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
+    let on = meant(args["where"].as_str().unwrap_or(""));
     if args["on"] == false {
-        ctx.stark.push_to_satellite("LISTEN|off");
-        return Ok("The sound on your phone is off, Sir.".into());
+        ctx.stark.push_to_satellite(&format!("LISTEN|{on}|off"));
+        return Ok(format!("The sound on your {on} is off, Sir."));
     }
-    if !page_open() {
-        return Err("My page is not open on your phone, Sir.".into());
+    if !page_open(on) {
+        return Err(format!("My page is not open on your {on}, Sir."));
     }
     // ("My music" is what plays, if some does.)
     static ANY: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:the|my|some|any|die|meine|etwas) )?(?:music|musik|sound|audio|songs?)$"));
@@ -87,8 +112,8 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
             return Err(outcome.output);
         }
     }
-    ctx.stark.push_to_satellite("LISTEN|on");
-    Ok("Your phone has the sound in a moment, Sir.".into())
+    ctx.stark.push_to_satellite(&format!("LISTEN|{on}|on"));
+    Ok(format!("Your {on} has the sound in a moment, Sir."))
 }
 
 /// A line of this PC's own, for the recorder to write to: the page's is sealed.

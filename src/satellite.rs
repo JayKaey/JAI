@@ -316,6 +316,15 @@ async fn handle_tv(mut stream: tokio::net::TcpStream, app: Jai, peer: SocketAddr
             Some(wav) => respond(&mut stream, "200 OK", "audio/wav", &wav).await,
             None => respond_json(&mut stream, "404 Not Found", &json!({ "error": "gone" })).await,
         },
+        // (What he counts down to New Year with; and what the PC's clock says, for the page to go by.)
+        ("GET", "/tv/count") => {
+            let clock = || chrono::Utc::now().timestamp_millis();
+            let asked = clock();
+            let wav = crate::fireworks::piece(req.param("n").and_then(|n| n.parse().ok()).unwrap_or(usize::MAX)).await;
+            let status = if wav.is_some() { "200 OK" } else { "404 Not Found" };
+            // (The middle of the time it took: the page reckons from the middle of its own.)
+            respond_with(&mut stream, status, "audio/wav", &wav.unwrap_or_default(), &format!("X-At: {}\r\n", (asked + clock()) / 2)).await
+        }
         ("POST", "/tv/ready") => {
             crate::tv::page_says(&req.json());
             respond_json(&mut stream, "200 OK", &json!({ "ok": true })).await;
@@ -327,7 +336,7 @@ async fn handle_tv(mut stream: tokio::net::TcpStream, app: Jai, peer: SocketAddr
             Some(jpeg) => respond(&mut stream, "200 OK", "image/jpeg", &jpeg).await,
             None => respond_json(&mut stream, "404 Not Found", &json!({ "error": "no such picture" })).await,
         },
-        ("GET", "/tv/cover") => match crate::tv_show::cover().await {
+        ("GET", "/tv/cover") => match crate::music::cover_now().await {
             Some(picture) => respond(&mut stream, "200 OK", "image/jpeg", &picture).await,
             None => respond_json(&mut stream, "404 Not Found", &json!({ "error": "no cover" })).await,
         },
@@ -692,19 +701,27 @@ async fn chat(app: &Jai, text: &str, audio: bool) -> Value {
 /// screens, or, while he talks from the TV, on that. ("Show me …" fetches one that was open before, too.)
 async fn chat_there(app: &Jai, text: &str, req: &Request) -> Value {
     use crate::gui::far::{self, Seat};
-    static AT_THE_PC: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:on|at|to|onto) (?:my|the|this) (?:(?:first|second|third|other|left|right|main|upper|lower|top|middle|upright) )?(?:pc|computer|monitor|screen|desktop|laptop)\b|\b(?:monitor|screen) \d\b|\b(?:am|auf dem|auf meinem|auf den|auf meinen) (?:\w+en )?(?:pc|computer|rechner|monitor|bildschirm)\b"));
-    static HERE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)[ ,]*\b(?:(?:on|to|onto) (?:my|the|this) (?:phone|iphone|handy|smartphone)|(?:aufs|ans|(?:auf|an) (?:mein|meinem|dem|das)) (?:handy|telefon|iphone|smartphone))\b"));
+    static AT_THE_PC: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:on|at|to|onto) (?:my|the|this) (?:(?:first|second|third|other|left|right|main|upper|lower|top|middle|upright) )?(?:pc|computer|monitor|screen|desktop|laptop)\b|\b(?:monitor|screen) \d\b|\boff (?:my|the|this) (?:phone|iphone|mobile|ipad|tablet)\b|\b(?:am|auf dem|auf meinem|auf den|auf meinen|aufn|an den) (?:\w+en )?(?:pc|computer|rechner|monitor|bildschirm)\b"));
+    static HERE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)[ ,]*\b(?:(?:on|to|onto) (?:my|the|this) (?:phone|iphone|handy|smartphone|ipad(?: pro| mini| air)?|tablet)|(?:aufs|ans|(?:auf|an) (?:mein|meinem|dem|das|diesem|dieses)) (?:handy|telefon|iphone|smartphone|ipad(?: pro| mini| air)?|tablet))\b"));
     static SHOWS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:show|open|display|bring|put|pull up|let me see|zeige?|öffne)(?: (?:me|up|mir))? (?:(?:the|my|your|die|den|das|meine?|deine?) )?(?P<what>.+)$"));
     let audio = wants_audio(req);
     if !(req.json()["views"] == true || req.param("views").is_some()) || AT_THE_PC.is_match(&text.to_lowercase()) {
-        return chat(app, text, audio).await;
+        let since = std::time::Instant::now();
+        let reply = chat(app, text, audio).await;
+        far::ordered(since);
+        return reply;
     }
+    // (He may name the other one of his pages: "on my iPad", said to the phone. What opens comes up there, if it is open.)
+    let at = req.json()["at"].as_str().map(str::to_string).or_else(|| req.param("at").map(str::to_string)).unwrap_or_default();
+    let mine = |on: &str| at != "computer" && crate::phone_sound::is_pad(on) == crate::phone_sound::is_pad(&at);
+    let other = HERE.find(text).map(|m| crate::phone_sound::meant(m.as_str())).filter(|on| !mine(on) && crate::phone_sound::page_open(on));
     // (What the phone's own orders read keeps its "on my phone".)
     let (here, said) = (HERE.is_match(text), crate::intents::normalize_phrase(text));
     let own = || crate::phone_windows::command(text).is_some() || crate::phone_sound::command(text).is_some() || crate::phone_link::command(text, false).is_some();
     let order = if here && SHOWS.is_match(&said) && !own() { HERE.replace(text, "") } else { text.into() };
-    let errand = far::Errand::order();
+    let (errand, since) = (far::Errand::order(), std::time::Instant::now());
     let mut reply = chat(app, &order, audio).await;
+    far::ordered(since);
     let shows = SHOWS.captures(&crate::intents::normalize_phrase(&order)).map(|c| c["what"].to_string());
     let again = shows.as_deref().and_then(crate::phone_windows::stands);
     let seat = if crate::tv::on_stage() && !here { Seat::Tv } else { Seat::Phone };
@@ -712,10 +729,15 @@ async fn chat_there(app: &Jai, text: &str, req: &Request) -> Value {
         if seat == Seat::Tv {
             let did = app.tools().execute(crate::tv::TOOL, &json!({ "action": "show", "what": "window", "view": id })).await;
             info!("[SATELLITE] {id} on the TV: {}", if did.success { "done" } else { "not possible" });
+        } else if let Some(on) = other {
+            app.tools().stark.push_to_satellite(&format!("VIEW|{id}|{}|{on}", far::name(&id)));
         } else {
             // (`now`: he asked to see it. Else it waits for a tap.)
             reply["view"] = json!({ "id": id, "title": far::name(&id), "now": shows.is_some() });
         }
+    } else if far::at_the_pc(since) {
+        // (One of those that stay there: his cameras, what asks for a password.)
+        reply["note"] = json!("It is on the PC's screen.");
     }
     reply
 }
@@ -771,7 +793,8 @@ fn show_requests() {
 fn device(req: &Request, key: &str) -> crate::accounts::Device {
     let body = req.json();
     let agent = req.header("User-Agent").unwrap_or("");
-    let label = body["device"].as_str().map(str::to_string).unwrap_or_else(|| {
+    // (An iPad's browser calls itself a Mac's: the page knows better.)
+    let label = body["device"].as_str().or(req.param("at").filter(|at| *at == "iPad")).map(str::to_string).unwrap_or_else(|| {
         ["iPhone", "iPad", "Android", "Windows", "Mac", "Linux"].iter().find(|k| agent.contains(*k)).map_or("Browser", |k| *k).to_string()
     });
     crate::accounts::Device {
@@ -810,7 +833,7 @@ async fn open_to_anyone<S: AsyncWrite + Unpin>(stream: &mut S, req: &Request, db
                 "start_url": "/satellite",
                 "scope": "/satellite",
                 "display": "standalone",
-                "orientation": "portrait",
+                "orientation": "any",
                 "background_color": void,
                 "theme_color": void,
                 "icons": [
@@ -1192,18 +1215,14 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
         ("GET", "/api/sound.mp3") => crate::phone_sound::serve(&mut stream, || matches!(caller(&req, &token, &db), Some(Caller::Sir))).await,
         // The cover of what plays.
         ("GET", "/api/cover") => {
-            let cover = match crate::music::now_playing().await {
-                Some(now) => crate::music::cover(&now.app, &now.title).await,
-                None => None,
-            };
-            match cover {
+            match crate::music::cover_now().await {
                 Some(picture) => respond(&mut stream, "200 OK", "image/jpeg", &picture).await,
                 None => respond_json(&mut stream, "404 Not Found", &json!({ "error": "no cover" })).await,
             }
         }
         ("GET", "/api/state") => {
             let since: u64 = req.param("since").and_then(|s| s.parse().ok()).unwrap_or(0);
-            crate::phone_sound::page_seen();
+            crate::phone_sound::page_seen(req.param("at").unwrap_or("phone"));
             // (Asking the players takes a moment: only for the page with their keys.)
             let music = if req.param("music").is_some() { crate::music::now_playing().await } else { None };
             let music = music.map(|m| {
@@ -1230,7 +1249,7 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
                     "telemetry": app.telemetry(),
                     "guardian": crate::remote_guardian::snapshot(),
                     "tunnel": crate::worldwide_tunnel::snapshot(),
-                    "widgets": crate::tiles::told(),
+                    "widgets": crate::tiles::told(&tools),
                     "workout": tools.workout.snapshot(tools.pim.calendar()).ok(),
                     "protocols": tools.protocols.list().iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
                     "wake_relay_url": tools.config.read(|c| c.satellite.wake_relay_url.clone()),

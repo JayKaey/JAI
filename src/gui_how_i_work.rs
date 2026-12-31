@@ -52,7 +52,8 @@ impl Node {
             Self::Ears => "voice detection".into(),
             Self::Whisper => format!("Whisper {}", facts.whisper),
             Self::Rules => "no language model".into(),
-            Self::Orders | Self::Talk => facts.model.clone(),
+            // ("unsloth/Qwen3.5-2B-GGUF")
+            Self::Orders | Self::Talk => facts.model.rsplit('/').next().unwrap_or_default().trim_end_matches("-GGUF").to_string(),
             Self::Tools => format!("one of {}", facts.tools),
             Self::Voice => facts.voice.clone(),
         }
@@ -150,22 +151,25 @@ fn draw(ui: &Ui, r: Rect, turn: Option<&Turn>, facts: &Facts, clock: f32, now: u
     let r = r.shrink2(vec2(10.0, 4.0));
     let heading = turn.map_or("Nothing was asked since I was started.".to_string(), |turn| format!("\u{201C}{}\u{201D}", turn.words));
     // (On the phone it runs from top to bottom.)
-    let phone = super::far::phone();
+    let phone = super::far::upright();
     let words = holo::galley_within(&p, Face::Body, &heading, 17.0, t.ink(), r.width() - if phone { 80.0 } else { 170.0 });
     p.galley(r.left_top() + vec2(0.0, 2.0), words.clone(), t.ink());
     if let Some(turn) = turn {
         holo::text(&p, r.right_top() + vec2(0.0, 12.0), Align2::RIGHT_CENTER, Face::Figure, &turn.at.format("%H:%M:%S").to_string(), 14.0, t.muted());
     }
 
-    let strip = Rect::from_min_max(pos2(r.left(), r.bottom() - 96.0), r.max);
+    // (On a phone held sideways the account stands beside the time, and the stages are lower.)
+    let low = r.height() < 360.0;
+    let strip = Rect::from_min_max(pos2(r.left(), r.bottom() - if low { 52.0 } else { 96.0 }), r.max);
     let field = Rect::from_min_max(pos2(r.left(), r.top() + words.size().y.min(48.0) + 22.0), pos2(r.right(), strip.top() - 12.0));
     let (along_x, along_y) = if phone { (2.0, 4.0) } else { (4.0, 2.0) };
     let wide = ((field.width() - along_x * if phone { 8.0 } else { 30.0 }) / (along_x + 1.0)).min(176.0);
-    let step = vec2((field.width() - wide) / along_x, (field.height() - HIGH) / along_y);
+    let high = HIGH.min((field.height() - 8.0 * along_y) / (along_y + 1.0));
+    let step = vec2((field.width() - wide) / along_x, (field.height() - high) / along_y);
     let at = |node: Node| {
         let (column, row) = node.place();
         let (column, row) = if phone { (row, column) } else { (column, row) };
-        Rect::from_min_size(field.min + vec2(column * step.x, row * step.y), vec2(wide, HIGH))
+        Rect::from_min_size(field.min + vec2(column * step.x, row * step.y), vec2(wide, high))
     };
     let answered = turn.and_then(Turn::answered);
     let mut light = Light::glowing(&p, "how-i-work", r.expand(super::OWN_MARGIN), 240);
@@ -198,7 +202,7 @@ fn draw(ui: &Ui, r: Rect, turn: Option<&Turn>, facts: &Facts, clock: f32, now: u
         p.add(egui::Shape::convex_polygon(shape.clone(), t.void(), egui::Stroke::NONE));
         p.add(egui::Shape::convex_polygon(shape.clone(), holo::a(t.ink(), if over { 0.08 } else { 0.035 }), egui::Stroke::NONE));
         holo::outline(&p, &shape, if part { holo::a(t.accent(), 0.95) } else { holo::a(t.ink(), if over { 0.6 } else { 0.32 }) });
-        let inside = rect.shrink2(vec2(10.0, 8.0));
+        let inside = rect.shrink2(vec2(10.0, 8.0 - (HIGH - high).clamp(0.0, 12.0) * 0.35));
         holo::text(&p, inside.left_top() + vec2(0.0, 5.0), Align2::LEFT_CENTER, Face::Label, node.title(), 9.0, if part { t.accent() } else { t.muted() });
         let figure = turn.map_or("\u{2014}".to_string(), |turn| node.reads(turn));
         holo::text(&p, inside.left_center() + vec2(0.0, 2.0), Align2::LEFT_CENTER, Face::Figure, &figure, 17.0, if part { t.ink() } else { t.muted() });
@@ -210,7 +214,7 @@ fn draw(ui: &Ui, r: Rect, turn: Option<&Turn>, facts: &Facts, clock: f32, now: u
     // (Under way the picture is newer than the moment it was asked for: nothing runs past the end of the scale.)
     let last = turn.map(Turn::stages).unwrap_or_default().iter().map(|(.., to)| *to).max().unwrap_or(0);
     let total = answered.unwrap_or(now).max(last).max(100);
-    let line = Rect::from_min_max(pos2(strip.left(), strip.top() + 20.0), pos2(strip.right(), strip.top() + 29.0));
+    let line = Rect::from_min_max(pos2(strip.left(), strip.top() + 20.0), pos2(if low { strip.center().x } else { strip.right() }, strip.top() + 29.0));
     let x = |ms: u64| line.left() + line.width() * ms as f32 / total as f32;
     holo::rule(&p, line.left_bottom() + vec2(0.0, 5.0), line.right_bottom() + vec2(0.0, 5.0), holo::a(t.ink(), 0.30));
     let every = [50, 100, 250, 500, 1000, 2500, 5000, 10_000, 30_000, 60_000].into_iter().find(|every| total / every <= 8).unwrap_or(120_000);
@@ -243,7 +247,8 @@ fn draw(ui: &Ui, r: Rect, turn: Option<&Turn>, facts: &Facts, clock: f32, now: u
     // What the stage under the pointer does, else where the time went.
     let told = pointer.and_then(|on| NODES.into_iter().find(|node| at(*node).contains(on))).map(|node| node.does().to_string());
     let told = told.or_else(|| turn.and_then(Turn::account).map(|account| format!("{account}."))).unwrap_or_default();
-    holo::wrapped(&p, pos2(strip.left(), strip.bottom() - 37.0), strip.width(), Face::Body, &told, 14.0, holo::a(t.ink(), 0.82), 2);
+    let at = if low { pos2(line.right() + 24.0, strip.top() + 8.0) } else { pos2(strip.left(), strip.bottom() - 37.0) };
+    holo::wrapped(&p, at, strip.right() - at.x, Face::Body, &told, 14.0, holo::a(t.ink(), 0.82), 2);
 }
 
 fn body(ui: &mut Ui) {
@@ -311,6 +316,7 @@ mod tests {
             assert_eq!(visual::cut_sideways(&frame), Vec::<String>::new(), "{name}");
             assert!(["EARS", "WRITTEN", "RULES", "ORDERS", "TALK", "TOOLS", "VOICE"].iter().all(|part| !frame.find_text(part).is_empty()), "{name}");
         }
+        assert_eq!(visual::on_an_ipad("how_i_work", &mut |ui| draw(ui, ui.max_rect(), Some(&rule), &facts, 0.8, 900, None)), Vec::<String>::new());
     }
 
     #[test]

@@ -16,8 +16,9 @@ fn draw(ui: &Ui, r: Rect, review: &Review, grown: f32, at: Option<Pos2>) {
     let lit_up = r.expand(super::OWN_MARGIN);
     let (t, p) = (holo::theme(), ui.painter().with_clip_rect(lit_up));
     let strip = Rect::from_min_max(pos2(r.left() + 24.0, r.bottom() - 0.20 * r.height()), pos2(r.right() - 24.0, r.bottom() - 30.0));
-    let (beside, below) = (r.width() > 700.0, super::far::phone());
-    let dial = Rect::from_min_max(r.min, pos2(if beside { r.left() + 0.56 * r.width() } else { r.right() }, (strip.top() - 14.0).min(if below { r.top() + r.width() } else { f32::MAX })));
+    let below = super::far::upright();
+    let beside = r.width() > 700.0 && !below;
+    let dial = Rect::from_min_max(r.min, pos2(if beside { r.left() + 0.56 * r.width() } else { r.right() }, (strip.top() - 14.0 - if below { 34.0 * review.rows.len() as f32 } else { 0.0 }).min(if below { r.top() + r.width() } else { f32::MAX })));
     let centre = dial.center();
     let wide = (dial.width().min(dial.height()) * 0.5 - 26.0).max(60.0);
     let inner = 0.47 * wide;
@@ -140,5 +141,6 @@ mod tests {
         stage.raster(&frame).save("phone_look_back");
         assert_eq!((visual::text_over_text(&frame), visual::cut_sideways(&frame)), Default::default());
         assert!(review.rows.iter().all(|(_, much)| !frame.find_text(much).is_empty()));
+        assert_eq!(visual::on_an_ipad("look_back", &mut |ui| draw(ui, ui.max_rect(), &review, 1.0, None)), Vec::<String>::new());
     }
 }

@@ -400,21 +400,32 @@ fn privacy_block(ctx: &egui::Context) {
         ui.add_space(6.0);
         crate::holo_block::faded(ui, egui::ScrollArea::vertical().auto_shrink([false; 2]), |ui| {
             for row in &rows {
-                ui.horizontal_wrapped(|ui| {
-                    // (A column of its own width, its words at the left edge.)
-                    ui.allocate_ui_with_layout(egui::vec2(196.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(RichText::new(row.what).color(ink).font(crate::holo::font(Face::Body, 14.0))).truncate());
-                    });
-                    if let Some(key) = row.delete {
-                        let sure = asked.is_some_and(|(k, _)| k == key);
-                        let label = if sure { "SURE?" } else { "DELETE" };
-                        let colour = if sure { crate::holo::theme().warn() } else { muted };
-                        if crate::holo_ui::key(ui, RichText::new(label).font(crate::holo::font(Face::Label, 9.0)).color(colour)).on_hover_text("Click twice to delete").clicked() {
-                            clicked = Some(key);
-                        }
+                let name = |ui: &mut egui::Ui| _ = ui.add(egui::Label::new(RichText::new(row.what).color(ink).font(crate::holo::font(Face::Body, 14.0))).truncate());
+                let detail = |ui: &mut egui::Ui| _ = ui.label(RichText::new(&row.detail).color(muted).font(crate::holo::font(Face::Body, 13.0)));
+                let mut delete = |ui: &mut egui::Ui| {
+                    let Some(key) = row.delete else { return };
+                    let sure = asked.is_some_and(|(k, _)| k == key);
+                    let label = if sure { "SURE?" } else { "DELETE" };
+                    let colour = if sure { crate::holo::theme().warn() } else { muted };
+                    if crate::holo_ui::key(ui, RichText::new(label).font(crate::holo::font(Face::Label, 9.0)).color(colour)).on_hover_text("Click twice to delete").clicked() {
+                        clicked = Some(key);
                     }
-                    ui.label(RichText::new(&row.detail).color(muted).font(crate::holo::font(Face::Body, 13.0)));
-                });
+                };
+                if row.delete.is_some() && crate::gui::far::phone() {
+                    // (Its keys are taller than a line: what is kept stands under its name there.)
+                    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), crate::holo_ui::key_h()), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        delete(ui);
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), name);
+                    });
+                    detail(ui);
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        // (A column of its own width, its words at the left edge.)
+                        ui.allocate_ui_with_layout(egui::vec2(196.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), name);
+                        delete(ui);
+                        detail(ui);
+                    });
+                }
                 ui.add_space(4.0);
             }
         });

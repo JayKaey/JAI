@@ -323,7 +323,6 @@ pub fn clipped_text(frame: &Frame) -> Vec<String> {
 /// Text a narrow screen cuts off at the side: rows that stand in the height of the rectangle
 /// they are clipped to but run out of it to the left or right, where scrolling up and down
 /// brings nothing back. One sentence per galley.
-#[cfg(test)]
 pub fn cut_sideways(frame: &Frame) -> Vec<String> {
     let mut findings = Vec::new();
     for text in &frame.texts {
@@ -342,12 +341,30 @@ pub fn cut_sideways(frame: &Frame) -> Vec<String> {
 #[cfg(test)]
 pub fn on_a_phone(name: &str, body: &mut dyn FnMut(&mut egui::Ui)) -> Vec<String> {
     let _look = holo_theme::look_for_pictures();
-    let mut stage = Stage::new(vec2(411.0, 794.0));
+    let frame = on_a_screen(&format!("phone_{name}"), vec2(411.0, 794.0), body);
+    cut_sideways(&frame)
+}
+
+#[cfg(test)]
+fn on_a_screen(name: &str, size: Vec2, body: &mut dyn FnMut(&mut egui::Ui)) -> Frame {
+    let mut stage = Stage::new(size);
     let frame = stage.frames(4, &mut |ctx| {
         egui::CentralPanel::default().frame(egui::Frame::none().inner_margin(12.0)).show(ctx, |ui| body(ui));
     });
-    stage.raster(&frame).save(&format!("phone_{name}"));
-    cut_sideways(&frame)
+    stage.raster(&frame).save(name);
+    frame
+}
+
+/// What is cut off or drawn over something else on his iPad, held sideways and upright (`ipad_<name>_….png`).
+#[cfg(test)]
+pub fn on_an_ipad(name: &str, body: &mut dyn FnMut(&mut egui::Ui)) -> Vec<String> {
+    use crate::gui::far::{drawn_at, zoom, Seat};
+    let _look = holo_theme::look_for_pictures();
+    let held = [("sideways", vec2(1180.0, 750.0)), ("upright", vec2(820.0, 1110.0))];
+    held.into_iter().map(|(way, size)| (way, size / zoom(size))).flat_map(|(way, size)| {
+        let frame = drawn_at(Seat::Phone, size, || on_a_screen(&format!("ipad_{name}_{way}"), size, body));
+        [cut_sideways(&frame), text_over_text(&frame)].concat()
+    }).collect()
 }
 
 /// How much of the lower of two text rows another row must cover before the two count as drawn

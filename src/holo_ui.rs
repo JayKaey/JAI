@@ -20,6 +20,12 @@ pub fn key_h() -> f32 {
     }
 }
 
+/// A row of keys with words between them, all about one middle line; it wraps.
+pub fn keys<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let (size, layout) = (egui::vec2(ui.available_width(), key_h()), egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true));
+    ui.allocate_ui_with_layout(size, layout, add).inner
+}
+
 /// … and a row that is pressed.
 pub fn row_h() -> f32 {
     match far::seat() {
@@ -553,7 +559,8 @@ pub fn slot(ui: &mut Ui, edit: egui::TextEdit<'_>) -> Response {
     let shown = edit.frame(false).margin(egui::Margin::symmetric(6.0, tall)).show(ui);
     ui.visuals_mut().override_text_color = over;
     let response = shown.response;
-    let rect = response.rect;
+    // (egui tells the room of the words alone: a line right under them ran through a "g".)
+    let rect = response.rect.expand2(egui::vec2(6.0, tall));
     far::field(rect, shown.galley.text());
     if ui.is_rect_visible(rect) {
         let lit = ui.ctx().animate_bool_with_time(response.id.with("holo_slot"), response.has_focus(), crate::holo_motion::TOUCH).max(hot(ui, &response) * 0.4);

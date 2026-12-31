@@ -57,10 +57,10 @@ fn body(ui: &mut Ui, act: &dyn Fn(Value)) {
     let more = if shelf.all > shelf.clips.len() { format!(" · THE {} NEWEST", shelf.clips.len()) } else { String::new() };
     ui.label(RichText::new(format!("{} CLIPS · {}{more}", shelf.all, human_size(shelf.bytes).to_uppercase())).font(holo::font(Face::Label, 9.0)).color(strip_ink()));
     ui.add_space(8.0);
-    // (On the phone its keys need three rows; the TV has none.)
+    // (On a phone held upright its keys need three rows; the TV has none.)
     let foot = match super::far::seat() {
         super::far::Seat::Pc => crate::holo_ui::key_h() + if shelf.said.is_empty() { 36.0 } else { 56.0 },
-        super::far::Seat::Phone => 3.0 * (crate::holo_ui::key_h() + 6.0) + if shelf.said.is_empty() { 14.0 } else { 34.0 },
+        super::far::Seat::Phone => (if super::far::narrow() { 3.0 } else { 1.0 }) * (crate::holo_ui::key_h() + 6.0) + if shelf.said.is_empty() { 14.0 } else { 34.0 },
         super::far::Seat::Tv => 0.0,
     };
     let height = (ui.available_height() - foot).max(120.0);

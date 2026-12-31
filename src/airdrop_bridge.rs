@@ -113,7 +113,7 @@ pub fn command(text: &str) -> Option<Value> {
         let name = crate::ways::as_said(text, c.name("a").or(c.name("b"))?.as_str());
         c.name("at").and_then(|at| place(at.as_str())).map_or(name.clone(), |at| format!("{at}/{name}"))
     };
-    Some(json!({"content": content, "file": true, "target": "phone"}))
+    Some(json!({"content": content, "file": true, "target": crate::phone_sound::meant(s.rsplit(' ').next().unwrap_or(""))}))
 }
 
 const PLACES: [&str; 6] = ["Desktop", "Downloads", "Documents", "Pictures", "Videos", "Music"];
@@ -180,6 +180,7 @@ pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, Strin
             "Open the satellite on your phone, Sir, and use the Air-Drop panel. Text and links open here, photos can be read straight into my clipboard.",
         ));
     }
+    let device = crate::phone_sound::meant(&target);
     let content = str_arg(args, &["content", "text", "file"]).unwrap_or("clipboard").to_string();
     let stark = &tools.stark;
     let drop = &stark.features.airdrop;
@@ -194,12 +195,12 @@ pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, Strin
         let shot = screenshot().await?;
         let s = drop.share(shot);
         stark.push_to_satellite(&file_card(s.id, &s.name));
-        (format!("Screenshot beamed to the satellite ({}).", s.name), "Screenshot sent to your phone, Sir.".to_string())
+        (format!("Screenshot beamed to the satellite ({}).", s.name), format!("Screenshot sent to your {device}, Sir."))
     } else if let Some(path) = crate::features::resolve_path(&content).filter(|p| p.is_file()) {
         let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         let s = drop.share(path);
         stark.push_to_satellite(&file_card(s.id, &s.name));
-        (format!("File beamed to the satellite: {} ({:.1} MB). The phone shows a download card.", s.name, size as f64 / 1_048_576.0), format!("{} is on its way to your phone, Sir.", s.name))
+        (format!("File beamed to the satellite: {} ({:.1} MB). The {device} shows a download card.", s.name, size as f64 / 1_048_576.0), format!("{} is on its way to your {device}, Sir.", s.name))
     } else {
         let text = match lower.as_str() {
             "clipboard" | "this" | "that" | "it" => crate::clipboard::read().await.map_err(|e| format!("I couldn't read the clipboard: {e}"))?,
@@ -218,11 +219,11 @@ pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, Strin
         if let Some(path) = crate::features::resolve_path(text.trim_matches('"')).filter(|p| p.is_file()) {
             let s = drop.share(path);
             stark.push_to_satellite(&file_card(s.id, &s.name));
-            (format!("File beamed: {}", s.name), format!("{} is on its way to your phone, Sir.", s.name))
+            (format!("File beamed: {}", s.name), format!("{} is on its way to your {device}, Sir.", s.name))
         } else {
             stark.push_to_satellite(&text);
             let kind = if text.starts_with("http") { "link" } else { "text" };
-            (format!("Beamed {} characters of {kind} to the satellite:\n{}", text.chars().count(), text.chars().take(400).collect::<String>()), format!("The {kind} is on your phone, Sir."))
+            (format!("Beamed {} characters of {kind} to the satellite:\n{}", text.chars().count(), text.chars().take(400).collect::<String>()), format!("The {kind} is on your {device}, Sir."))
         }
     };
     stark.pulse(&["brain", "airdrop", "hivemind"], false);
@@ -291,11 +292,11 @@ pub async fn receive(tools: &ToolContext, body: &Value) -> Value {
 pub fn tool_definition() -> Value {
     json!({"type": "function", "function": {
         "name": "beam_to_device",
-        "description": "Stark Air-Drop: send content to Sir's phone (mobile satellite) — content \"clipboard\", \"selection\", \"screenshot\", a file path, or literal text/link. target \"pc\" explains how to send from the phone to the PC (photos can be read into the clipboard).",
+        "description": "Stark Air-Drop: send content to Sir's phone or iPad (mobile satellite) — content \"clipboard\", \"selection\", \"screenshot\", a file path, or literal text/link. target \"pc\" explains how to send from the phone to the PC (photos can be read into the clipboard).",
         "parameters": {"type": "object", "properties": {
             "content": {"type": "string"},
             "file": {"type": "boolean", "description": "content names a file or a folder of his, \"the last screenshot\", \"the last download\" or \"the selected files\""},
-            "target": {"type": "string", "enum": ["phone", "pc"]}
+            "target": {"type": "string", "enum": ["phone", "iPad", "pc"]}
         }, "required": ["content"]}
     }})
 }
@@ -306,6 +307,8 @@ mod tests {
 
     #[test]
     fn a_named_file_or_folder_goes_to_the_phone() {
+        assert_eq!(command("Send my newest download to my iPad").unwrap()["target"], "iPad");
+        assert_eq!(command("Send my newest download to my iPhone").unwrap()["target"], "phone");
         let content = |said: &str| command(said).map(|args| args["content"].as_str().unwrap_or("").to_string());
         for (said, what) in [
             ("Send the folder Projects from my desktop to my phone", "Desktop/Projects"),
@@ -314,6 +317,7 @@ mod tests {
             ("Send my last screenshot to my phone", "the last screenshot"),
             ("Send my newest download to my iPhone", "the last download"),
             ("Send these files to my phone", "the selected files"),
+            ("Send my last screenshot to my iPad", "the last screenshot"),
             ("Schick den Ordner Projekte vom Schreibtisch auf mein Handy", "Desktop/Projekte"),
             ("Schick den Ordner Projekte auf mein Handy", "Projekte"),
         ] {

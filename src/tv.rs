@@ -451,6 +451,84 @@ const LINE_KEPT: Duration = Duration::from_secs(20);
 
 /// What Sir does on his phone's remote: `{"key": "up"}`, `{"write": "…"}` into the line the TV has open, `{"app": "Netflix"}`,
 /// `{"power": true}`.
+/// The channels that go by a name here, and how each is said. (Which number it has only Sir's own list knows.)
+pub(crate) const CHANNELS: [(&str, &str); 31] = [
+    ("Das Erste", "ard|(?:das )?erste programm|das erste"),
+    ("ZDF", "zdf|(?:das )?zweite programm|das zweite"),
+    ("RTL", "rtl"),
+    ("SAT.1", r"sat[ .]?(?:1|eins|one)"),
+    ("ProSieben", r"pro ?(?:sieben|7|seven)"),
+    ("VOX", "vox"),
+    ("Kabel Eins", "kabel ?(?:eins|1|one)"),
+    ("RTL ZWEI", "rtl ?(?:zwei|2|two)"),
+    ("arte", "arte"),
+    ("3sat", "(?:3|drei) ?sat"),
+    ("KiKA", r"ki\.?ka|kinderkanal"),
+    ("SUPER RTL", "super ?rtl"),
+    ("NDR", "ndr"),
+    ("WDR", "wdr"),
+    ("BR", "br fernsehen|bayerisches fernsehen"),
+    ("SWR", "swr"),
+    ("MDR", "mdr"),
+    ("HR", "hr fernsehen|hessen fernsehen"),
+    ("RBB", "rbb"),
+    ("ntv", "n-? ?tv"),
+    ("WELT", "welt tv|n24"),
+    ("DMAX", "d-?max"),
+    ("TLC", "tlc"),
+    ("sixx", "sixx"),
+    ("ProSieben MAXX", "pro ?(?:sieben|7|seven) maxx?"),
+    ("SPORT1", "sport ?(?:1|eins|one)"),
+    ("Eurosport", "euro ?sport(?: 1)?"),
+    ("Nickelodeon", "nickelodeon"),
+    ("Disney Channel", "disney channel"),
+    ("zdfneo", "zdf ?neo"),
+    ("phoenix", "phoenix tv"),
+];
+/// The store's kind for them: a channel's name and its number on Sir's TV.
+const NUMBERS: &str = "tv_channel";
+
+fn channels() -> Vec<(String, i64)> {
+    let mut all: Vec<(String, i64)> = crate::kit::list(NUMBERS).into_iter().filter_map(|(name, n, _)| Some((name, n.as_i64()?))).collect();
+    all.sort_by_key(|(_, n)| *n);
+    all
+}
+
+/// The channel somebody means: one Sir has named, else one that goes by that name here.
+fn channel_named(said: &str) -> Option<String> {
+    static KNOWN: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| CHANNELS.iter().map(|(name, said)| (*name, re(&format!("(?i)^(?:{said})$")))).collect());
+    let said = said.trim();
+    let his = channels().into_iter().map(|(name, _)| name).find(|name| name.to_lowercase() == said.to_lowercase());
+    his.or_else(|| KNOWN.iter().find(|(name, way)| way.is_match(said) || name.eq_ignore_ascii_case(said)).map(|(name, _)| name.to_string()))
+}
+
+/// Keeps a channel's number; 0 forgets it.
+fn number_is(name: &str, n: i64) -> Result<(), String> {
+    let name = channel_named(name).unwrap_or_else(|| name.trim().chars().take(24).collect());
+    if name.is_empty() || !(0..10_000).contains(&n) {
+        return Err("A channel has a name and a number, Sir.".into());
+    }
+    if n == 0 {
+        crate::kit::remove(NUMBERS, &name);
+        return Ok(());
+    }
+    crate::kit::put(NUMBERS, &name, &json!(n))
+}
+
+/// Presses a channel's number, or goes one on (`by`).
+async fn to_channel(vault: &Vault, tv: &Tv, to: Option<i64>, by: i64) -> Result<(), String> {
+    // (An app takes no channel: back to the TV's own programme first.)
+    if page_there() || in_front(tv).await.is_some() {
+        press(vault, tv, &["KEY_TV"]).await?;
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+    }
+    let keys = match to {
+        Some(n) => n.to_string().chars().map(|digit| format!("KEY_{digit}")).chain(["KEY_ENTER".to_string()]).collect(),
+        None => vec![if by < 0 { "KEY_CHDOWN" } else { "KEY_CHUP" }.to_string()],
+    };
+    press(vault, tv, &keys.iter().map(String::as_str).collect::<Vec<_>>()).await
+}
+
 pub async fn by_hand(vault: &Vault, said: &Value) -> Result<(), String> {
     match said["power"].as_bool() {
         Some(true) => return awake(vault).await.map(drop),
@@ -459,6 +537,12 @@ pub async fn by_hand(vault: &Vault, said: &Value) -> Result<(), String> {
     }
     if let Some(app) = said["app"].as_str() {
         return launch(&switched_on().await?, app).await.map(drop);
+    }
+    if let Some(name) = said["name"].as_str() {
+        return number_is(name, said["number"].as_i64().unwrap_or(0));
+    }
+    if let Some(n) = said["channel"].as_i64().filter(|n| (1..10_000).contains(n)) {
+        return to_channel(vault, &switched_on().await?, Some(n), 1).await;
     }
     // (A text goes into the line that is open there, and the TV's keyboard closes.)
     let messages = match said["write"].as_str() {
@@ -530,7 +614,7 @@ pub async fn state() -> Value {
     };
     let (apps, level) = tokio::join!(apps_there(&tv), sound(&tv, "GetVolume", ""));
     let apps: Vec<Value> = apps.into_iter().map(|(name, front)| json!({ "name": name, "front": front })).collect();
-    json!({ "known": true, "name": tv.name, "on": true, "volume": level.ok().and_then(|answer| volume_in(&answer)), "apps": apps })
+    json!({ "known": true, "name": tv.name, "on": true, "volume": level.ok().and_then(|answer| volume_in(&answer)), "apps": apps, "channels": channels().into_iter().map(|(name, number)| json!({ "name": name, "number": number })).collect::<Vec<_>>() })
 }
 
 /// One at a time turns it on or off: the key for both is the same one.
@@ -1145,11 +1229,11 @@ pub fn command(original: &str) -> Option<Value> {
     // (Whose sound it is to be there. "Play the music through my TV" is no song of that name.)
     static MUSIC: LazyLock<Regex> = LazyLock::new(|| {
         rule(concat!(
-            r"(?:(?:i|we) (?:want|wanna|would like|d like)(?: to)?(?: be able to)? |id like to |(?:can|could|may) i |lets |let me )?(?:play|put|move|route|send|switch|bring|get|start)(?: me| us)? (?:(?:the|my|some|this|all) )*(?:music|songs?|sound|audio|musics sound)(?: (?:out|over))? (?:(?:through|over|via|out of|from|on|onto|to|with) TV|in the living room|downstairs)",
+            r"(?:(?:i|we) (?:want|wanna|would like|d like)(?: to)?(?: be able to)? |id like to |(?:can|could|may) i |lets |let me )?(?:play|put|move|route|send|switch|bring|get|start)(?: me| us)? (?:(?:the|my|some|this|all) )*(?:(?:pc|computer)s? )?(?:music|songs?|sound|audio|musics sound)(?: (?:of|from) (?:my|the) (?:pc|computer))?(?: (?:out|over))? (?:(?:through|over|via|out of|from|on|onto|to|with) TV|in the living room|downstairs)",
             r"|(?:(?:the|my|some) )?music (?:(?:through|over|via|on|onto|to|from) TV|in the living room|downstairs)|play (?:the song |what |whats |whatever )(?:that |which )?(?:is |s )?playing(?: here| now| right now| at the moment)? (?:through|over|on) TV",
             r"|(?:die |meine |etwas )?musik (?:(?:über|auf|am|aus) TV|im wohnzimmer|unten)(?: an)?|(?:spiele?|mach|starte?)(?: mir| uns)? (?:(?:die|meine|etwas) )?musik (?:im wohnzimmer|unten)(?: an| ab)?",
-            r"|(?:let|have|make|i want|id like|i want to hear)(?: (?:the|my|some))? (?:music|song|sound|audio|musics sound)(?: to)?(?: (?:play|come|sound|run|be))?(?: out)? (?:from|on|through|over|via|out of|of) TV",
-            r"|(?:spiele?|lass|leg|schick)(?: (?:die|meine|den|das))? (?:musik|lied|ton) (?:über|aus|auf|durch|am|vom) TV(?: laufen| kommen| spielen| ab| abspielen)?"
+            r"|(?:let|have|make) TV play (?:what|whatever) (?:(?:my|the) (?:pc|computer) (?:plays|is playing)|is playing(?: here| on my pc)?)|(?:let|have|make|i want|id like|i want to hear)(?: (?:the|my|some))? (?:(?:pc|computer)s? )?(?:music|song|sound|audio|musics sound)(?: (?:of|from) (?:my|the) (?:pc|computer))?(?: to)?(?: (?:play|come|sound|run|be))?(?: out)? (?:from|on|through|over|via|out of|of) TV",
+            r"|(?:spiele?|lass|leg|schick)(?: (?:die|meine|den|das))? (?:musik|lied|ton)(?: (?:vom|von meinem|meines) (?:pc|computer|rechner)s?)? (?:über|aus|auf|durch|am|vom) TV(?: laufen| kommen| spielen| ab| abspielen)?"
         ))
     });
     static CONNECT: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:connect|pair)(?: yourself)? (?:to|with) TV|(?:verbinde? dich|kopple dich) mit TV"));
@@ -1255,6 +1339,9 @@ pub fn command(original: &str) -> Option<Value> {
         };
     }
     let figure = |m: &str| crate::reminders::number(m).filter(|n| n.fract() == 0.0 && (0.0..10_000.0).contains(n)).map(|n| n as i64);
+    if let Some(args) = by_its_name(text, &figure) {
+        return Some(args);
+    }
     if let Some(c) = CHANNEL.captures(text).filter(|_| NAMED.is_match(text)) {
         if let Some(m) = ["step", "way", "ways", "nach"].iter().find_map(|k| c.name(k)) {
             return Some(json!({ "action": "channel", "by": if matches!(m.as_str(), "next" | "up" | "nächster") { 1 } else { -1 } }));
@@ -1352,8 +1439,56 @@ fn is_it(name: &str) -> bool {
 }
 
 /// Whether a call only looks (the kit's question).
+/// "Switch to ZDF", "schalt auf ProSieben", "ZDF is channel 2 on my TV", "what number is RTL on the TV?".
+fn by_its_name(text: &str, figure: &dyn Fn(&str) -> Option<i64>) -> Option<Value> {
+    const N: &str = r"(?:channel|number|nummer|programm(?:platz)?|sender|kanal|sendeplatz|platz)";
+    // (What his answer to "Which number is ZDF?" begins with: "channel two", "it's on two".)
+    const BEFORE: &str = r"(?:(?:its|it is|is|on|at|number|channel|nummer|kanal|programm|sender|platz|es ist|ist|auf|die|der|the) )*";
+    static WAYS: LazyLock<[Regex; 4]> = LazyLock::new(|| {
+        let names = format!("(?:{})", CHANNELS.iter().flat_map(|(name, said)| [regex::escape(name), said.to_string()]).collect::<Vec<_>>().join("|"));
+        [
+            rule(&format!(r"(?:(?:go|switch|change|turn|tune|zap|flip)(?: TV| it| (?:the )?channel)?(?: over| back)? (?:to|onto)|(?:put|turn|switch)(?: TV)? on|(?:(?:i want to|lets|let us|can we) )?(?:watch|see)|(?:schalte?|stelle?|geh|wechsle?)(?: TV)?(?: um| zurück)? (?:aufs?|zum?)(?: das| den)?|(?:schalte?|mache?)(?: mir)?) (?:(?:the )?{N} )?(?P<ch>{names})(?: {N})?(?: (?:um|an|ein|live))?(?: (?:(?:on|at|auf|an|am|im) )?TV)?(?:,? {N} {BEFORE}(?P<n>\w+))?")),
+            rule(&format!(r"put (?P<ch>{names}) on(?: TV)?|TV (?:auf|to) (?P<ch2>{names})(?: (?:schalten|stellen|umschalten))?|(?P<ch3>{names}) (?:einschalten|anschalten|anmachen)")),
+            rule(&format!(r"(?:(?:on|auf|an|am) TV,? )?(?P<ch>{names}) (?:is|has|ist|hat|liegt|läuft)(?: (?:on|at|auf|der|the|now|jetzt))* (?:(?P<loose>number|nummer|platz)|{N}) {BEFORE}(?P<n>\w+)(?: (?:on|at|auf|an|am) TV)?")),
+            rule(&format!(r"(?:(?:what|which) {N}(?: (?:is|has|on TV is))|(?:auf )?(?:welche[rmsn]?|was für ein(?:e[rn]?)?) {N} (?:ist|hat|liegt)) (?P<ch>{names})(?: on)?(?: (?:on|at|auf|an|am) TV)?")),
+        ]
+    });
+    let named = NAMED.is_match(text);
+    // (Not told that the TV is meant, "RTL" is a channel only where he knows a TV.)
+    if !named && !cfg!(test) && known().is_none() {
+        return None;
+    }
+    // (Where no TV is named "HR" may be an office, Phoenix a city, "TLC" and "NDR" something to hear, "das Erste" the first
+    // of some things.)
+    static LOOSE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:go|put|turn|change|geh|mache?|(?:(?:i want to|lets|let us|can we) )?see)\b"));
+    static ELSE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:hr|br|welt|phoenix|tlc|[nwsm]dr|rbb|das (?:erste|zweite))$"));
+    let loose = !named && LOOSE.is_match(text);
+    let ch = |c: &regex::Captures| {
+        let said = c.name("ch").or(c.name("ch2")).or(c.name("ch3"))?.as_str();
+        (!loose || !ELSE.is_match(said)).then(|| channel_named(said))?
+    };
+    if let Some(c) = WAYS[0].captures(text).or_else(|| WAYS[1].captures(text)) {
+        let mut args = json!({ "action": "channel", "name": ch(&c)? });
+        if let Some(n) = c.name("n") {
+            args["to"] = json!(figure(n.as_str())?);
+        }
+        return Some(args);
+    }
+    // ("RTL is number one": of the TV that is only where one is named.)
+    if let Some(c) = WAYS[2].captures(text).filter(|c| named || c.name("loose").is_none()) {
+        return Some(json!({ "action": "channel", "name": ch(&c)?, "to": figure(&c["n"])?, "only": "note" }));
+    }
+    if let Some(c) = WAYS[3].captures(text) {
+        return Some(json!({ "action": "channel", "name": ch(&c)?, "only": "tell" }));
+    }
+    // ("Switch to Comedy on the TV": a name of his own.)
+    static ANY: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:go|switch|change|turn|schalte?|stelle?)(?: TV)? (?:to|auf|zu) (?P<ch>.+?)(?: (?:on|at|auf|an|am) TV)?"));
+    let any = ANY.captures(text).filter(|_| named)?["ch"].to_lowercase();
+    channels().into_iter().find(|(name, _)| name.to_lowercase() == any).map(|(name, _)| json!({ "action": "channel", "name": name }))
+}
+
 pub fn only_looks(args: &Value) -> bool {
-    matches!(args["action"].as_str(), Some("status" | "ears")) || args["action"] == "volume" && args["by"] == 0
+    matches!(args["action"].as_str(), Some("status" | "ears")) || args["action"] == "volume" && args["by"] == 0 || args["only"] == "tell"
 }
 
 pub fn definition() -> Value {
@@ -1369,6 +1504,7 @@ pub fn definition() -> Value {
             "topic": {"type": "string", "description": "for watch: the video"},
             "text": {"type": "string", "description": "for say and sign: the words"},
             "to": {"type": "integer", "description": "the volume (0 to 100), the channel or the HDMI number"},
+            "name": {"type": "string", "description": "for channel: its name, such as ZDF or RTL"},
             "by": {"type": "integer", "description": "louder (4) or quieter (-4)"}
         }, "required": ["action"]}
     }})
@@ -1380,6 +1516,28 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     }
     let vault = ctx.pim.config().vault();
     let on = args["on"].as_bool().unwrap_or(true);
+    // (A channel by its name: the number it has on this TV Sir tells once.)
+    let mut args = args.clone();
+    if let Some(name) = args["name"].as_str().filter(|_| args["action"] == "channel").map(|name| channel_named(name).unwrap_or_else(|| name.to_string())) {
+        let known = channels().into_iter().find(|(kept, _)| *kept == name).map(|(_, n)| n);
+        match (args["to"].as_i64(), known, args["only"].as_str()) {
+            (Some(n), ..) => number_is(&name, n)?,
+            (None, Some(n), Some(_)) => {
+                let line = format!("Number {n}, Sir.");
+                return Ok(say(&line, &line));
+            }
+            (None, Some(n), None) => args["to"] = json!(n),
+            (None, None, only) => {
+                let order = if only.is_some() { format!("{name} is channel {{}} on the TV") } else { format!("switch the TV to {name}, channel {{}}") };
+                return crate::missing::run(&json!({ "question": format!("Which number is {name} on your TV, Sir?"), "orders": [order], "tool": TOOL }));
+            }
+        }
+        if args["only"] == "note" {
+            let line = format!("{name} is number {}. Noted, Sir.", args["to"]);
+            return Ok(say(&line, &line));
+        }
+    }
+    let args = &args;
     let line = match args["action"].as_str().unwrap_or("") {
         "app" => return crate::tv_app::order(&vault, ctx.config.read(|c| c.satellite.port)).await,
         "store" => {
@@ -1498,18 +1656,13 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
                     "Done, Sir.".to_string()
                 }
                 "channel" => {
-                    // (An app takes no channel: back to the TV's own programme first.)
-                    if page_there() || in_front(&tv).await.is_some() {
-                        press(vault, &tv, &["KEY_TV"]).await?;
-                        tokio::time::sleep(Duration::from_millis(2500)).await;
-                    }
                     let to = args["to"].as_i64().filter(|n| (0..10_000).contains(n));
-                    let keys = match to {
-                        Some(n) => n.to_string().chars().map(|digit| format!("KEY_{digit}")).chain(["KEY_ENTER".to_string()]).collect(),
-                        None => vec![if args["by"].as_i64().unwrap_or(1) < 0 { "KEY_CHDOWN" } else { "KEY_CHUP" }.to_string()],
-                    };
-                    press(vault, &tv, &keys.iter().map(String::as_str).collect::<Vec<_>>()).await?;
-                    to.map_or("Done, Sir.".to_string(), |n| format!("Channel {n}, Sir."))
+                    to_channel(vault, &tv, to, args["by"].as_i64().unwrap_or(1)).await?;
+                    match (args["name"].as_str(), to) {
+                        (Some(name), _) => format!("{name}, Sir."),
+                        (None, Some(n)) => format!("Channel {n}, Sir."),
+                        (None, None) => "Done, Sir.".to_string(),
+                    }
                 }
                 "source" => {
                     let n = args["to"].as_i64().unwrap_or(1).clamp(1, 4);
@@ -1581,6 +1734,10 @@ mod tests {
             ("Disconnect from my TV", json!({"action": "talk", "on": false})),
             ("Close your TV view", json!({"action": "talk", "on": false})),
             ("Play the music through my TV", json!({"action": "show", "what": "music"})),
+            ("Play my PC's sound on the TV", json!({"action": "show", "what": "music"})),
+            ("Put the sound of my PC on the TV", json!({"action": "show", "what": "music"})),
+            ("Let the TV play what my PC plays", json!({"action": "show", "what": "music"})),
+            ("Spiel den Ton vom PC auf dem Fernseher ab", json!({"action": "show", "what": "music"})),
             ("Play my music on the TV", json!({"action": "show", "what": "music"})),
             ("Let the music come from the TV", json!({"action": "show", "what": "music"})),
             ("Spiel die Musik über den Fernseher", json!({"action": "show", "what": "music"})),
@@ -1600,6 +1757,28 @@ mod tests {
             ("Der Fernseher ist zu leise", json!({"action": "volume", "by": 4})),
             ("Next channel on the TV", json!({"action": "channel", "by": 1})),
             ("Go to channel five on the TV", json!({"action": "channel", "to": 5})),
+            ("Switch to ZDF on the TV", json!({"action": "channel", "name": "ZDF"})),
+            ("Switch to ZDF", json!({"action": "channel", "name": "ZDF"})),
+            ("Schalt auf ProSieben", json!({"action": "channel", "name": "ProSieben"})),
+            ("Schalte den Fernseher auf RTL 2", json!({"action": "channel", "name": "RTL ZWEI"})),
+            ("Put ZDF on", json!({"action": "channel", "name": "ZDF"})),
+            ("Switch it to ZDF", json!({"action": "channel", "name": "ZDF"})),
+            ("Change channel to RTL", json!({"action": "channel", "name": "RTL"})),
+            ("Let's watch ZDF", json!({"action": "channel", "name": "ZDF"})),
+            ("Schalt auf das Zweite", json!({"action": "channel", "name": "ZDF"})),
+            ("ZDF einschalten", json!({"action": "channel", "name": "ZDF"})),
+            ("Switch to Phoenix", json!({"action": "channel", "name": "phoenix"})),
+            ("Switch the TV to ZDF, channel number two", json!({"action": "channel", "name": "ZDF", "to": 2})),
+            ("VOX is channel channel two on the TV", json!({"action": "channel", "name": "VOX", "to": 2, "only": "note"})),
+            ("VOX is channel it's on seven on the TV", json!({"action": "channel", "name": "VOX", "to": 7, "only": "note"})),
+            ("Put on Sat 1 on the TV", json!({"action": "channel", "name": "SAT.1"})),
+            ("I want to watch ARD", json!({"action": "channel", "name": "Das Erste"})),
+            ("Mach RTL an", json!({"action": "channel", "name": "RTL"})),
+            ("Switch the TV to ZDF, channel two", json!({"action": "channel", "name": "ZDF", "to": 2})),
+            ("ZDF is channel 2 on my TV", json!({"action": "channel", "name": "ZDF", "to": 2, "only": "note"})),
+            ("RTL ist auf Programm vier", json!({"action": "channel", "name": "RTL", "to": 4, "only": "note"})),
+            ("What number is VOX on the TV?", json!({"action": "channel", "name": "VOX", "only": "tell"})),
+            ("Open the ZDF Mediathek on the TV", json!({"action": "open", "app": "ZDF Mediathek"})),
             ("Schalte den Fernseher auf Kanal 12", json!({"action": "channel", "to": 12})),
             ("Switch the TV to HDMI 2", json!({"action": "source", "to": 2})),
             ("Go to HDMI one on the TV", json!({"action": "source", "to": 1})),
@@ -1632,7 +1811,7 @@ mod tests {
             ("Continue on the TV", json!({"action": "play"})),
             ("Go on on the TV", json!({"action": "play"})),
             ("Go on the TV", json!({"action": "talk", "on": true})),
-            ("Start the countdown on the TV", json!({"action": "show", "what": "countdown"})),
+            ("Start the countdown on the TV", json!({"action": "show", "what": if crate::fireworks::last_day(chrono::Local::now().date_naive()) { "new_year" } else { "countdown" }})),
             ("Share my screen with the TV", json!({"action": "show", "what": "window", "of": "screen"})),
             ("Turn on fireworks on the TV", json!({"action": "show", "what": "fireworks"})),
             ("Sag unten Bescheid, dass das Essen fertig ist", json!({"action": "say", "text": "Das Essen ist fertig."})),

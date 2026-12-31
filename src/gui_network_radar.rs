@@ -457,7 +457,7 @@ fn draw(ui: &mut Ui, snap: &Snapshot, view: &mut View) -> Actions {
     let body = Rect::from_min_max(pos2(inner.left(), top), pos2(inner.right(), footer_top.max(top + 40.0)));
     let split = body.left() + body.width() * 0.47;
     let (mut left, mut right) = (Rect::from_min_max(body.min, pos2(split, body.bottom())), Rect::from_min_max(pos2(split + pen.px(16.0), body.top()), body.max));
-    if far::phone() {
+    if far::upright() {
         // (The scope above the list.)
         let half = body.top() + (body.height() * 0.46).min(body.width());
         (left, right) = (Rect::from_min_max(body.min, pos2(body.right(), half)), Rect::from_min_max(pos2(body.left(), half + pen.px(12.0)), body.max));
@@ -480,7 +480,8 @@ fn subtitle(snap: &Snapshot) -> String {
         (_, None) => "LOCATING THE NETWORK..".to_string(),
         (phase, Some(a)) => {
             let state = if matches!(phase, Phase::Locating | Phase::Sweeping) { "SWEEPING".to_string() } else { format!("{} ONLINE", snap.devices.len()) };
-            format!("{} \u{b7} GATEWAY {} \u{b7} {state}", a.subnet(), a.gateway)
+            // (A phone has room for what counts.)
+            if far::narrow() { format!("{} \u{b7} {state}", a.subnet()) } else { format!("{} \u{b7} GATEWAY {} \u{b7} {state}", a.subnet(), a.gateway) }
         }
     }
 }
@@ -754,10 +755,17 @@ fn scope(pen: &Pen, area: Rect, snap: &Snapshot, view: &mut View, card: Option<R
     p.circle_stroke(c, cr, stroke(1.5, ink.hot));
     glyph(p, Kind::ThisPc, c, cr * 0.55, ink.hot);
     let mut centre = Vec::new();
-    let tag = pen.text("THIS PC", pen.label(8.5, 8.0), ink.text, pen.px(0.6), 120.0);
-    let tag_rect = pen.put(tag, c + vec2(0.0, cr + pen.px(4.0)), Align2::CENTER_TOP);
-    centre.push(tag_rect);
-    if let Some(a) = &snap.adapter {
+    // (On a scope this small the devices stand where its name would: his PC is the first in the list below.)
+    let small = r < 90.0 && snap.devices.len() > 8;
+    let tag_rect = if small {
+        Rect::from_center_size(c, Vec2::splat(2.0 * cr))
+    } else {
+        let tag = pen.text("THIS PC", pen.label(8.5, 8.0), ink.text, pen.px(0.6), 120.0);
+        let tag_rect = pen.put(tag, c + vec2(0.0, cr + pen.px(4.0)), Align2::CENTER_TOP);
+        centre.push(tag_rect);
+        tag_rect
+    };
+    if let Some(a) = snap.adapter.as_ref().filter(|_| !small) {
         let g = pen.text(&a.ip.to_string(), pen.mono(9.5, 8.5), ink.muted, 0.0, 160.0);
         centre.push(pen.put(g, pos2(c.x, tag_rect.bottom() + 1.0), Align2::CENTER_TOP));
     }
@@ -953,7 +961,10 @@ fn card(pen: &Pen, rect: Rect, caption: &str, corner: &str, big: &str, big_colou
     let caption_rect = pen.put(caption, inner.left_top(), Align2::LEFT_TOP);
     let room = inner.width() - caption_rect.width() - pen.px(8.0);
     if !corner.is_empty() && room > 16.0 {
-        pen.put(pen.text(corner, pen.mono(10.5, 9.5), ink.accent, pen.px(0.6), room), inner.right_top(), Align2::RIGHT_TOP);
+        let written = |text: &str, room: f32| pen.text(text, pen.mono(10.5, 9.5), ink.accent, pen.px(0.6), room);
+        // ("ROUTER <1 ms": where that is too long, the figure alone.)
+        let whole = written(corner, f32::INFINITY).size().x <= room;
+        pen.put(written(if whole { corner } else { corner.split_once(' ').map_or(corner, |(_, figure)| figure) }, room), inner.right_top(), Align2::RIGHT_TOP);
     }
     if big.is_empty() {
         return;
@@ -988,7 +999,7 @@ fn internet_card(pen: &Pen, rect: Rect, snap: &Snapshot) {
     };
     let sub = match (&snap.speed, &snap.adapter) {
         (Speed::Done { mbps, .. }, _) => format!("Speed test {}", radar::fmt_mbps(*mbps)),
-        (_, Some(a)) => format!("Via gateway {}", a.gateway),
+        (_, Some(a)) => format!("Via {}{}", if far::phone() { "" } else { "gateway " }, a.gateway),
         _ => String::new(),
     };
     card(pen, rect, "INTERNET", &radar::INTERNET_HOST.to_string(), &big, colour, &sub);

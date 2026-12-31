@@ -786,8 +786,10 @@ impl Jai {
             while llm.changed().await.is_ok() {
                 let status = llm.borrow_and_update().clone();
                 if status.phase != phase {
-                    phase = status.phase;
+                    let before = std::mem::replace(&mut phase, status.phase);
                     match phase {
+                        // (That it is there after every start is no news.)
+                        Phase::Ready if before == Phase::Starting => {}
                         Phase::Ready => app.emit(HudEvent::Notice { message: format!("Language engine ready ({}).", status.detail) }),
                         Phase::Installing => app.emit(HudEvent::Notice { message: format!("Language engine: {}", status.detail) }),
                         Phase::Unavailable => app.emit(HudEvent::Error { message: format!("Language engine: {}", status.detail) }),
@@ -3109,7 +3111,7 @@ impl Jai {
         let text = crate::wake::canon(&text);
         // An order past the late hour: one dry remark a night about the time (said after the answer).
         if !quiet && brain.is_none() {
-            if let Some(line) = crate::speech_gate::late_night(chrono::Local::now().naive_local()) {
+            if let Some(line) = crate::speech_gate::late_night(chrono::Local::now().naive_local(), &text) {
                 crate::announcements::say(line);
             }
         }

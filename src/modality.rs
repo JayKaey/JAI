@@ -406,6 +406,13 @@ impl ModalityStore {
 
     /// The decision for a turn triggered by `trigger` with Sir's words `text`.
     pub fn gate(&self, trigger: Trigger, text: &str) -> VoiceGate {
+        let gate = self.would(trigger, text);
+        self.aloud.store(gate.speaks(), Ordering::Release);
+        gate
+    }
+
+    /// What it would be, for who asks without a turn.
+    pub fn would(&self, trigger: Trigger, text: &str) -> VoiceGate {
         use chrono::Timelike;
         let mode = self.get();
         let needs_fullscreen = matches!(&mode, VoiceResponseMode::CustomCondition(c) if Condition::parse(c) == Condition::MuteWhenFullscreen);
@@ -417,9 +424,7 @@ impl ModalityStore {
         };
         // (On the phone there is nothing to read.)
         let trigger = if crate::telephone::with_sir() { Trigger::Forced } else { trigger };
-        let gate = gate(&mode, trigger, &ctx);
-        self.aloud.store(gate.speaks(), Ordering::Release);
-        gate
+        gate(&mode, trigger, &ctx)
     }
 
     /// Whether the answer to the order that is being carried out is spoken.

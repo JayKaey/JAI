@@ -299,9 +299,10 @@ fn key(ui: &mut Ui, label: &str, lit: bool) -> bool {
 fn search(ui: &mut Ui, needle: &mut String) {
     ui.horizontal(|ui| {
         let (tag, _) = ui.allocate_exact_size(vec2(56.0, 22.0), Sense::hover());
-        holo::text(ui.painter(), tag.left_center(), Align2::LEFT_CENTER, Face::Label, "SEARCH", 8.0, strip_muted());
         let edit = egui::TextEdit::singleline(needle).hint_text("a word: night, voice, colour …").desired_width(ui.available_width()).font(FontId::proportional(ts(13.5))).text_color(strip_ink());
         let response = crate::holo_ui::slot(ui, edit);
+        // (Level with the field: a phone's is higher than the word.)
+        holo::text(ui.painter(), egui::pos2(tag.left(), response.rect.center().y), Align2::LEFT_CENTER, Face::Label, "SEARCH", 8.0, strip_muted());
         if FOCUS.swap(false, Ordering::AcqRel) {
             response.request_focus();
         }
@@ -459,10 +460,12 @@ fn body(ui: &mut Ui, iface: &InterfaceSettings, flags: &[bool]) -> Option<Out> {
                         // rule of its own light.
                         ui.spacing_mut().item_spacing.x = 3.0;
                         let own = crate::theme_store::custom_themes();
+                        // (For a finger as large as the row has room for them.)
+                        let side = if far::far() { ((ui.available_width() + 3.0) / (own.len().min(6) + crate::holo_theme::PRESETS.len()) as f32 - 3.0).clamp(18.0, 34.0) } else { 22.0 };
                         let swatches = own.iter().rev().take(6).map(|t| (t.key(), t.name.clone(), t.theme()));
                         for (name, label, palette) in swatches.chain(crate::holo_theme::PRESETS.iter().rev().map(|(name, _, look)| (name.to_string(), crate::holo_theme::label(name), *look))) {
                             let palette = &palette;
-                            let (rect, response) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+                            let (rect, response) = ui.allocate_exact_size(vec2(side, side), Sense::click());
                             let chosen = iface.hud_palette == name;
                             let p = ui.painter();
                             let swatch = rect.shrink2(vec2(1.0, if response.hovered() || chosen { 2.0 } else { 5.0 }));
@@ -644,6 +647,7 @@ mod tests {
     fn the_settings_fit_a_phone() {
         let (iface, flags) = (InterfaceSettings::default(), flags(&crate::config::JaiConfig::default()));
         assert_eq!(crate::visual_ui_verifier::on_a_phone("settings", &mut |ui| drop(body(ui, &iface, &flags))), Vec::<String>::new());
+        assert_eq!(crate::visual_ui_verifier::on_an_ipad("settings", &mut |ui| drop(body(ui, &iface, &flags))), Vec::<String>::new());
         // (Every row passes under the screen once: scrolled a screen at a time.)
         for group in GROUPS {
             let cut = crate::visual_ui_verifier::on_a_phone(&format!("settings_{}", group.to_lowercase()), &mut |ui| {

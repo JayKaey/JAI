@@ -297,7 +297,8 @@ pub(super) fn show_simulations(ctx: &egui::Context, host: &WidgetHost) {
 fn in_a_block(ctx: &egui::Context, host: &WidgetHost, sim: &Simulation) {
     let p = Palette::new(&host.app.config().read(|c| c.interface.clone()));
     let key = dock_key(&sim.id);
-    let title = format!("{} — Simulation Lab", sim.title);
+    // (On a phone's screen its own name is enough.)
+    let title = if super::far::far() || sim.title == "Simulation Lab" { sim.title.clone() } else { format!("{} — Simulation Lab", sim.title) };
     let action = super::hud_block_window(ctx, &key, &title, [900.0, 560.0], |ui| draw_body(ui, &p, sim, host));
     if action.close {
         host.app.tools().stark.simlab.close(&sim.id);
@@ -362,7 +363,7 @@ fn sim_frame(ctx: &egui::Context, class: ViewportClass, host: &WidgetHost, id: &
 /// The control column's width and the plot canvas inside `avail` (side by side; the controls
 /// take at most 40 % of a narrow block).
 pub(super) fn split_layout(avail: Rect) -> (Rect, Rect) {
-    if super::far::phone() {
+    if super::far::upright() {
         // (What moves above what sets it.)
         let half = avail.top() + avail.height() * 0.56;
         return (Rect::from_min_max(pos2(avail.left(), half + 12.0), avail.max), Rect::from_min_max(avail.min, pos2(avail.right(), half)));
@@ -380,7 +381,7 @@ fn draw_body(ui: &mut egui::Ui, p: &Palette, sim: &Simulation, host: &WidgetHost
     let lab = &host.app.tools().stark.simlab;
     // (The window's bar, or the block's frame, already wears the title and CLOSE: once is enough,
     // Sir's screenshot of 2026-11-22 had both twice.)
-    ui.horizontal_wrapped(|ui| {
+    crate::holo_ui::keys(ui, |ui| {
         if !sim.title.eq_ignore_ascii_case(sim.kind.label()) {
             super::chip(ui, sim.kind.label(), p.deep);
         }
@@ -480,7 +481,7 @@ fn draw_body(ui: &mut egui::Ui, p: &Palette, sim: &Simulation, host: &WidgetHost
 fn controls(ui: &mut egui::Ui, p: &Palette, sim: &Simulation, host: &WidgetHost) {
     let lab = &host.app.tools().stark.simlab;
     ui.label(RichText::new("PARAMETERS").font(crate::holo::font(Face::Label, 9.0)).color(p.muted).extra_letter_spacing(1.0));
-    ui.spacing_mut().slider_width = 150.0;
+    ui.spacing_mut().slider_width = if super::far::phone() { (ui.available_width() - 70.0).max(150.0) } else { 150.0 };
     for prm in &sim.params {
         let Param { name, label, value, min, max, unit } = prm.clone();
         let mut v = value;
@@ -840,9 +841,11 @@ fn draw_pendulum(painter: &egui::Painter, rect: Rect, p: &Palette, sim: &Simulat
         rt.theta += h / 6.0 * (k1t + 2.0 * k2t + 2.0 * k3t + k4t);
         rt.omega += h / 6.0 * (k1o + 2.0 * k2o + 2.0 * k3o + k4o);
     }
-    let pivot = pos2(rect.center().x, rect.top() + rect.height() * 0.12);
-    let scale = (rect.height() * 0.78).min(rect.width() * 0.42) / 10.0f32.max(l as f32 * 1.05).min(10.5);
-    let len = l as f32 * scale;
+    let energy = 0.5 * (l * rt.omega).powi(2) + g * l * (1.0 - rt.theta.cos());
+    let told = readout(painter, rect, 8.0, &format!("θ = {:+.1}°   ω = {:+.2} rad/s   E/m = {:.2} J/kg   t = {:.1} s", rt.theta.to_degrees(), rt.omega, energy, rt.t), p.text);
+    let pivot = pos2(rect.center().x, rect.top() + (rect.height() * 0.12).max(told + 20.0));
+    // (Not to scale: a short one would be a dot beneath its beam, and a longer one still hangs lower.)
+    let len = (rect.bottom() - pivot.y - 24.0).min(rect.width() * 0.44) * (l as f32 / 10.0).min(1.0).sqrt();
     let bob = pivot + vec2(rt.theta.sin() as f32, rt.theta.cos() as f32) * len;
     if dt > 0.0 {
         rt.trail.push((bob.x as f64, bob.y as f64));
@@ -859,8 +862,6 @@ fn draw_pendulum(painter: &egui::Painter, rect: Rect, p: &Palette, sim: &Simulat
     painter.circle_filled(pivot, 4.0, p.muted);
     painter.circle_filled(bob, 14.0, p.accent);
     painter.circle_stroke(bob, 18.0, stroke(1.0, p.accent.gamma_multiply(0.5)));
-    let energy = 0.5 * (l * rt.omega).powi(2) + g * l * (1.0 - rt.theta.cos());
-    readout(painter, rect, 8.0, &format!("θ = {:+.1}°   ω = {:+.2} rad/s   E/m = {:.2} J/kg   t = {:.1} s", rt.theta.to_degrees(), rt.omega, energy, rt.t), p.text);
 }
 
 fn draw_collision(painter: &egui::Painter, rect: Rect, p: &Palette, sim: &Simulation, rt: &mut Runtime, dt: f64) {

@@ -345,27 +345,29 @@ fn pictures_body(ui: &mut Ui, rt: &Handle, id: &str) {
     let album = crate::image_viewer::album_of(Some(id));
     let current = album.current().cloned();
     let n = album.items.len();
-    ui.horizontal(|ui| {
-        let title = current.as_ref().map(|p| p.title.clone()).unwrap_or_default();
-        ui.add(egui::Label::new(RichText::new(format!("{} // {}", album.label.to_uppercase(), title)).font(super::strip_font()).color(accent())).truncate());
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if current.as_ref().is_some_and(|p| p.local.is_none()) && chip(ui, "SAVE", "Save the full picture to Pictures\\JAI") {
-                let id = id.to_string();
-                rt.spawn(async move {
-                    if let Err(e) = crate::image_viewer::save_current(Some(&id)).await {
-                        crate::image_viewer::set_note(Some(&id), &e);
-                    }
-                });
-            }
-            if n > 1 {
-                if chip(ui, "NEXT", "Next picture (→)") {
-                    crate::image_viewer::step(Some(id), 1);
+    // (The keys first: a long title takes only what they leave.)
+    let row = vec2(ui.available_width(), crate::holo_ui::key_h());
+    ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
+        if current.as_ref().is_some_and(|p| p.local.is_none()) && chip(ui, "SAVE", "Save the full picture to Pictures\\JAI") {
+            let id = id.to_string();
+            rt.spawn(async move {
+                if let Err(e) = crate::image_viewer::save_current(Some(&id)).await {
+                    crate::image_viewer::set_note(Some(&id), &e);
                 }
-                ui.label(RichText::new(format!("{} / {n}", album.index + 1)).font(super::strip_font()).color(super::strip_ink()));
-                if chip(ui, "PREV", "Previous picture (←)") {
-                    crate::image_viewer::step(Some(id), -1);
-                }
+            });
+        }
+        if n > 1 {
+            if chip(ui, "NEXT", "Next picture (→)") {
+                crate::image_viewer::step(Some(id), 1);
             }
+            ui.label(RichText::new(format!("{} / {n}", album.index + 1)).font(super::strip_font()).color(super::strip_ink()));
+            if chip(ui, "PREV", "Previous picture (←)") {
+                crate::image_viewer::step(Some(id), -1);
+            }
+        }
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            let title = current.as_ref().map(|p| p.title.clone()).unwrap_or_default();
+            ui.add(egui::Label::new(RichText::new(format!("{} // {}", album.label.to_uppercase(), title)).font(super::strip_font()).color(accent())).truncate());
         });
     });
     let strip_h = if n > 1 && !super::far::tv() { 70.0 } else { 0.0 };
@@ -429,12 +431,13 @@ fn pictures_body(ui: &mut Ui, rt: &Handle, id: &str) {
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         if let Some(pic) = &current {
-            muted(ui, pic.credit());
-            if !pic.page.is_empty() && !super::far::tv() {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            // (The link first: the line beside it is cut where it begins.)
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if !pic.page.is_empty() && !super::far::tv() {
                     crate::holo_ui::link_to(ui, RichText::new("SOURCE PAGE").font(super::strip_font()).color(accent()), &pic.page);
-                });
-            }
+                }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| muted(ui, pic.credit()));
+            });
         }
     });
     if strip_h > 0.0 {
@@ -688,12 +691,12 @@ fn street_body(ui: &mut Ui, _rt: &Handle) {
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         let far = scene.target.map(|t| crate::earth::haversine_km(t, (shot.lat, shot.lon)) * 1000.0).map(|m| format!(" · {m:.0} m from {}", scene.label)).unwrap_or_default();
-        muted(ui, format!("{}{far}{}", shot.credit(), if shot.pano { " · drag to look around, wheel to zoom" } else { "" }));
-        if !shot.page.is_empty() {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if !shot.page.is_empty() {
                 crate::holo_ui::link_to(ui, RichText::new("SOURCE PAGE").font(super::strip_font()).color(accent()), &shot.page);
-            });
-        }
+            }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| muted(ui, format!("{}{far}{}", shot.credit(), if shot.pano { " · drag to look around, wheel to zoom" } else { "" })));
+        });
     });
 }
 

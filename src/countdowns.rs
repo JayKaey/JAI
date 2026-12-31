@@ -148,7 +148,7 @@ pub fn run(args: &Value) -> Result<String, String> {
         }
         _ => {
             // (On the last day of the year "the countdown" is that one.)
-            if ahead(today).is_empty() && today.format("%m-%d").to_string() == "12-31" {
+            if ahead(today).is_empty() && crate::fireworks::last_day(today) {
                 return crate::fireworks::run(&json!({"action": "new_year"}));
             }
             if ahead(today).is_empty() {
@@ -176,7 +176,7 @@ mod tests {
         assert!(date >= today && date.format("%m-%d").to_string() == "03-12", "the next 12 March: {date}");
         assert_eq!(command("count down to christmas").map(|a| a["name"].clone()), Some(json!("christmas")));
         assert_eq!(command("zähle die tage bis zu meiner prüfung am 12. märz").map(|a| a["name"].clone()), Some(json!("prüfung")));
-        for not in ["count down from ten", "count down to midnight", "countdown to launch", "count the days"] {
+        for not in ["count down from ten", "countdown to launch", "count the days"] {
             assert_eq!(command(not), None, "{not}");
         }
         assert_eq!(command("show my countdowns"), Some(json!({"action": "show"})));

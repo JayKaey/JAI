@@ -105,10 +105,10 @@
   input.switch::after { content:""; position:absolute; left:4px; top:4px; width:18px; height:18px; background:var(--muted); transition:transform .22s var(--fast), background .18s; } input.switch:checked { background:var(--accent); border-color:var(--accent); } input.switch:checked::after { background:#000; transform:translateX(22px); }
 
   /* ---- music, the TV, the PC: one at a time ---- */
-  .choose { display:flex; gap:30px; margin-bottom:20px; } #parts { gap:0; justify-content:space-between; } .choose button { position:relative; min-height:46px; font-size:18px; color:var(--muted); } .choose button.on { color:var(--text); }
+  .choose { display:flex; gap:30px; margin-bottom:20px; } #parts { gap:0; justify-content:space-between; } .choose button { position:relative; min-height:46px; font-size:18px; color:var(--muted); } .choose button::before { content:""; position:absolute; inset:0 -9px; } .choose button.on { color:var(--text); }
   .choose button.on::after { content:""; position:absolute; left:0; right:0; bottom:5px; height:2px; background:var(--accent); }
   .part { display:none; } .part.on { display:block; }
-  .tile { display:flex; min-height:60px; align-items:center; gap:10px; border-bottom:1px solid var(--rule); } .tile span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .tile { display:flex; min-height:60px; align-items:center; gap:10px; border-bottom:1px solid var(--rule); } .tile span { flex:1; min-width:0; padding:6px 0; line-height:1.2; overflow-wrap:anywhere; }
   .tile button { min-width:58px; min-height:44px; border:1px solid var(--edge); font-size:15px; color:var(--muted); } .tile button.on { border-color:var(--accent); background:var(--accent); color:#000; }
   #cover { width:min(58%, calc(var(--h,800px) * .21)); aspect-ratio:1; margin:0 auto 20px; display:grid; place-items:center; color:var(--muted); background:center/cover no-repeat rgba(var(--ink),.06); clip-path:polygon(0 0, 100% 0, 100% calc(100% - 20px), calc(100% - 20px) 100%, 0 100%); } #cover svg.i { width:44px; height:44px; stroke-width:1; } #cover.in svg { display:none; }
   #song { text-align:center; font:400 23px/1.25 var(--head); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; } #artist { min-height:24px; margin-top:4px; text-align:center; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -128,6 +128,7 @@
   #dpad button:nth-child(2) { inset:32% auto auto 0; width:31%; height:36%; } #dpad button:nth-child(4) { inset:32% 0 auto auto; width:31%; height:36%; } #dpad button:nth-child(5) { inset:auto auto 0 32%; }
   #dpad button:nth-child(2) svg { transform:rotate(-90deg); } #dpad button:nth-child(4) svg { transform:rotate(90deg); } #dpad button:nth-child(5) svg,svg.down { transform:rotate(180deg); }
   #dpad button:nth-child(3) { inset:32%; width:auto; height:auto; border-radius:50%; background:var(--accent); color:#000; font:400 20px/1 var(--head); }
+  #tvNaming[hidden] { display:none; } #tvNames { display:flex; flex-wrap:wrap; justify-content:center; gap:6px 10px; margin:2px 0 14px; } #tvNames button { min-height:44px; padding:0 14px; font-size:16px; border:1px solid var(--edge); border-radius:22px; } #tvNames button:last-child { color:var(--muted); border-color:transparent; } #tvNumber { flex:0 0 70px; text-align:center; }
   #figures { display:grid; grid-template-columns:repeat(3,1fr); max-width:290px; margin:0 auto 14px; } #figures[hidden] { display:none; } #figures button { min-height:58px; font:300 28px/1 var(--figure); } #figures .word { font:400 15px/1 var(--body); color:var(--muted); }
   .under { display:flex; gap:8px; margin-bottom:6px; } .under button { flex:1 1 auto; min-width:0; min-height:46px; padding:0 4px; border:1px solid var(--edge); font-size:15px; white-space:nowrap; }
   #tv-remote .level { min-height:60px; margin:0; border-bottom:0; } #tv-remote .level button { width:48px; height:48px; display:grid; place-items:center; } #tv-remote .level svg.i { width:22px; height:22px; } #tv-remote .writes { border-top:1px solid var(--rule); padding-top:4px; }
@@ -166,6 +167,41 @@
   body.out #entry { display:flex; } body.out main,body.out #dock,body.out #line,body.out #tabs,body.out #who { display:none !important; }
   body.wait #dock,body.wait #line,body.wait #tabs,body.wait #s-talk { visibility:hidden; }
   body.guest .sir-only,body:not(.guest) .guest-only { display:none !important; }
+  /* wide> */
+  /* ---- a tablet, a laptop, a phone held sideways: the tabs stand at his side, and the column is as wide as what is on it ---- */
+  @media (min-width:640px), (min-width:560px) and (max-height:480px) {
+    :root { --side:32px; --rail:calc(96px + env(safe-area-inset-left)); --low:max(22px, env(safe-area-inset-bottom)); }
+    body { --col:1080px; max-width:none; padding-left:var(--rail); } body.sub { --col:640px; } body[data-on=touch] { --col:9999px; } body.out,body[data-on=view] { --col:9999px; padding-left:0; }
+    header,.screen { padding-inline:max(var(--side), calc((100% - var(--col)) / 2)); padding-right:max(var(--side), env(safe-area-inset-right), calc((100% - var(--col)) / 2)); }
+    #tabs { position:absolute; inset:0 auto 0 0; width:var(--rail); flex-direction:column; justify-content:center; gap:8px; padding:calc(env(safe-area-inset-top) + 70px) 0 70px env(safe-area-inset-left); border:0; border-right:1px solid var(--rule); background:none; pointer-events:none; }
+    #tabs button { flex:0 1 84px; min-height:50px; pointer-events:auto; } #tabs button.on::before { top:calc(50% - 20px); right:-1px; width:2px; height:40px; }
+    body:not([data-on=view]) #emblem { position:fixed; left:calc(env(safe-area-inset-left) + 26px); top:calc(env(safe-area-inset-top) + 14px); margin:0; }
+    #log { width:100%; max-width:744px; align-self:center; } #line { width:100%; max-width:744px; margin:0 auto; padding-bottom:var(--low); }
+    #dock { width:100%; max-width:440px; margin:0 auto; padding-bottom:var(--low); }
+    #toast { left:calc(50% + var(--rail) / 2); right:auto; bottom:var(--low); width:max-content; max-width:min(560px, calc(100% - 180px)); transform:translate(-50%, 12px); } #toast.on { transform:translate(-50%, 0); } body.out #toast,body[data-on=view] #toast { left:50%; } body[data-on=talk] #toast { bottom:130px; }
+    #s-touch { display:grid; grid-template:auto 1fr auto / auto 1fr; gap:14px 44px; padding-bottom:var(--low); } #pad,#padWrites,#where.hidden + #views { grid-column:1/-1; }
+    .choose { gap:36px; } .choose button { min-width:44px; } #parts { gap:36px; justify-content:flex-start; } #cover { width:min(340px, calc(var(--h,800px) * .3)); }
+    #toOpen,#themes,#tiles { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px,1fr)); column-gap:48px; align-content:start; } #tiles { grid-template-columns:repeat(auto-fill, minmax(min(300px,100%),1fr)); }
+    #s-more { display:grid; grid-template:auto 1fr / repeat(2, minmax(0,1fr)); column-gap:56px; align-content:start; } #s-more > :first-child { grid-row:1 / span 2; }
+    #p-tv:not(.off) #tv-apps.on { grid-template-columns:repeat(auto-fill, minmax(170px,1fr)); }
+    #entry { width:100%; max-width:484px; margin:0 auto; }
+  }
+  /* ---- and with room for two columns: what is worked beside what it is about ---- */
+  @media (min-width:1000px), (min-width:560px) and (max-height:480px) {
+    .chats[data-on=talk]:not(.out) { display:grid; grid-template:auto 1fr auto / repeat(2, minmax(0,1fr)); } .chats[data-on=talk] header,.chats[data-on=talk] main { grid-column:1/-1; }
+    .chats #s-talk { flex-direction:row; } .chats #stage,.chats #log { flex:1 1 50%; min-width:0; max-width:none; } .chats #log { align-self:stretch; max-height:none; padding-inline:20px max(var(--side), env(safe-area-inset-right)); } .chats #log .msg:first-child { margin-top:auto; } #log:not(:empty) { display:flex; flex-direction:column; } .msg { flex:none; }
+    .chats[data-on=talk]:not(.deaf) #dock { display:grid; grid-area:3/1; } .chats[data-on=talk] #line { display:flex; grid-area:3/2; align-self:center; max-width:none; padding-inline:20px max(var(--side), env(safe-area-inset-right)); } .chats #write { visibility:hidden; }
+    .part.on { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); column-gap:clamp(28px,5vw,64px); align-content:start; }
+    #p-music { grid-template-rows:repeat(7, auto) 1fr; } #p-music > * { grid-column:2; } #cover { grid-area:1 / 1 / 9 / 2; width:100%; max-width:calc(var(--h,800px) * .56); align-self:start; justify-self:center; margin:4px 0 0; }
+    #openNow.hidden + .rows,#tvHead,#p-pc .figures { grid-column:1/-1; }
+    #p-tv:not(.off) { grid-template:auto auto 1fr / min(380px,52%) minmax(0,1fr); } #p-tv:not(.off) #tv-remote { display:block; grid-area:2 / 1 / 4 / 2; } #tvParts,#tv-apps,#tv-show { grid-column:2; } #p-tv:not(.off) #tv-remote.on ~ #tv-apps { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(170px,46%),1fr)); gap:12px; align-content:start; }
+    #tvParts [data-of=remote] { display:none; } #tvParts [data-of=remote].on + button { color:var(--text); } #tvParts [data-of=remote].on + button::after { content:""; position:absolute; left:0; right:0; bottom:5px; height:2px; background:var(--accent); }
+    .off #tvHead { grid-column:1; } .off #tv-show { grid-row:1; }
+    #p-pc { grid-template-rows:repeat(5, auto) 1fr; } #p-pc > :not(.figures) { grid-column:2; } #p-pc > .rows { grid-area:2 / 1 / 7 / 2; } #p-pc .pair { margin-top:0; }
+    #p-widgets { grid-template-rows:repeat(3, auto) 1fr; } #p-widgets > * { grid-column:2; } #tiles { grid-area:1 / 1 / 5 / 2; }
+    #entry { flex-direction:row; align-items:stretch; gap:40px; max-width:1000px; } #gateSpot,#gate { flex:1 1 0; min-width:0; } #gate { max-height:100%; overflow-y:auto; margin:auto 0; }
+  }
+  /* <wide */
   @media (max-height:600px) { #cover { width:130px; } #state { margin-bottom:8px; } }
   @media (prefers-reduced-motion: reduce) { *,*::before,*::after { animation:none !important; transition:none !important; } }
 </style>
@@ -237,7 +273,7 @@
   <div id="gKeyRow" class="hidden"><input id="gKey" type="text" inputmode="numeric" placeholder="The key on Sir's screen" maxlength="7" autocomplete="one-time-code"></div>
   <div id="gNote" class="note"></div>
   <button id="gGo" type="submit" class="main">Log in</button>
-  <p class="note" style="margin:0 0 6px;text-align:center">This phone stays logged in.</p>
+  <p class="note" style="margin:0 0 6px;text-align:center">This <span class="me">phone</span> stays logged in.</p>
   <button id="gSwitch" type="button">No account yet? Create one</button>
   <a href="/install">J.A.I. for your Windows PC</a>
 </form></div>
@@ -269,7 +305,7 @@
     </div>
     <div class="level"><button data-q="Volume down" aria-label="Quieter">&minus;</button>Volume<button data-q="Volume up" aria-label="Louder">+</button></div>
     <div class="rows">
-      <label><svg class="i"><use href="#i-hear"/></svg><span id="hearLine">Listen on this phone</span><input id="listen" class="switch" type="checkbox"></label>
+      <label><svg class="i"><use href="#i-hear"/></svg><span id="hearLine">Listen on this <span class="me">phone</span></span><input id="listen" class="switch" type="checkbox"></label>
       <button data-q="Play the music through my TV"><svg class="i"><use href="#i-tv"/></svg>Play it on the TV</button>
       <button data-q="Sleep timer 30 minutes"><svg class="i"><use href="#i-moon"/></svg>Stop in 30 minutes</button>
     </div>
@@ -287,6 +323,8 @@
       <div class="under"><button data-tv="back">Back</button><button data-tv="home">Home</button><button data-tv="mute">Mute</button><button data-tv="source">Source</button><button id="tvFigures">1 2 3</button></div>
       <div class="level"><button data-tv="quieter" aria-label="TV quieter">&minus;</button><span id="tvLevel">Volume</span><button data-tv="louder" aria-label="TV louder">+</button></div>
       <div class="level"><button data-tv="last channel" aria-label="Previous channel"><svg class="i down"><use href="#i-way"/></svg></button>Channel<button data-tv="next channel" aria-label="Next channel"><svg class="i"><use href="#i-way"/></svg></button></div>
+      <div id="tvNames"></div>
+      <form id="tvNaming" class="writes" hidden><input type="text" id="tvName" placeholder="ZDF, RTL, …" aria-label="The channel's name" autocomplete="off" maxlength="24"><input type="text" id="tvNumber" inputmode="numeric" placeholder="No." aria-label="Its number on your TV" autocomplete="off" maxlength="4" enterkeyhint="done"><button aria-label="Keep this channel"><svg class="i"><use href="#i-enter"/></svg></button></form>
       <form id="tvWrites" class="writes"><input type="text" id="tvText" placeholder="Write on the TV" aria-label="Write on the TV" autocomplete="off" enterkeyhint="send"><button aria-label="Send it to the TV"><svg class="i"><use href="#i-enter"/></svg></button></form>
     </div>
     <div id="tv-apps" class="of-tv"></div>
@@ -346,13 +384,13 @@
 
     <button data-open="lists"><svg class="i"><use href="#i-list"/></svg>Lists<svg class="i end"><use href="#i-go"/></svg></button>
   </div>
-  <div class="rows"><h2>This phone</h2>
+  <div class="rows"><h2>This <span class="me">phone</span></h2>
     <button class="sir-only" data-open="scan"><svg class="i"><use href="#i-scan"/></svg>Scan a code or a page<svg class="i end"><use href="#i-go"/></svg></button>
     <button class="sir-only" data-open="gym"><svg class="i"><use href="#i-gym"/></svg>Workout<svg class="i end"><use href="#i-go"/></svg></button>
     <button data-open="where"><svg class="i"><use href="#i-pin"/></svg>Where I am<svg class="i end"><use href="#i-go"/></svg></button>
     <label><svg class="i"><use href="#i-voice"/></svg>Read answers aloud<input id="speak" class="switch" type="checkbox" checked></label>
     <button data-open="look"><svg class="i"><use href="#i-look"/></svg>Colours<svg class="i end"><use href="#i-go"/></svg></button>
-    <button class="sir-only" data-open="account"><svg class="i"><use href="#i-lock"/></svg>Logged-in phones<svg class="i end"><use href="#i-go"/></svg></button>
+    <button class="sir-only" data-open="account"><svg class="i"><use href="#i-lock"/></svg>Logged-in devices<svg class="i end"><use href="#i-go"/></svg></button>
     <button class="guest-only logout"><svg class="i"><use href="#i-off"/></svg>Log out</button>
   </div>
   <p id="acct" class="note guest-only"></p>
@@ -394,13 +432,13 @@
 <section id="s-account" class="screen">
   <div id="phones"></div><p id="mine" class="note"></p><p id="short" class="note hidden">Your password is short. A longer one keeps strangers out better.</p>
   <button id="othersOut" class="main hidden">Log out all the others</button>
-  <div class="rows"><button data-open="password"><svg class="i"><use href="#i-lock"/></svg>Change your password<svg class="i end"><use href="#i-go"/></svg></button><button class="logout"><svg class="i"><use href="#i-off"/></svg>Log out on this phone</button></div>
+  <div class="rows"><button data-open="password"><svg class="i"><use href="#i-lock"/></svg>Change your password<svg class="i end"><use href="#i-go"/></svg></button><button class="logout"><svg class="i"><use href="#i-off"/></svg><span>Log out on this <span class="me">phone</span></span></button></div>
 </section>
 <section id="s-password" class="screen">
   <form id="pw">
     <input id="pwOld" type="password" placeholder="Password now" aria-label="Password now" autocomplete="current-password" maxlength="20" enterkeyhint="next">
     <input id="pwNew" type="password" placeholder="New password" aria-label="New password" autocomplete="new-password" minlength="8" maxlength="20" enterkeyhint="go">
-    <p id="pwNote" class="note">8 to 20 characters. Every other phone has to log in again.</p>
+    <p id="pwNote" class="note">8 to 20 characters. All your other devices have to log in again.</p>
     <button class="main">Change it</button>
   </form>
 </section>
@@ -425,6 +463,13 @@
 <script>
 const THEME = "__JAI_THEME__";
 const $ = (id) => document.getElementById(id);
+// (What this page stands on, in plain words: an iPad calls itself a Mac, and so does an iPhone that is told to.)
+const AGENT = navigator.userAgent, SMALL = Math.min(screen.width, screen.height) < 500;
+const MINE = /iPad|Macintosh/.test(AGENT) && navigator.maxTouchPoints > 1 ? (SMALL ? "phone" : "iPad") : /Android(?!.*Mobile)/.test(AGENT) ? "tablet" : /Mobi/.test(AGENT) ? "phone"
+  // (A large tablet asks for the pages of a computer.)
+  : /Linux/.test(AGENT) && navigator.maxTouchPoints > 1 && matchMedia("(pointer: coarse)").matches ? (SMALL ? "phone" : "tablet") : "computer";
+document.querySelectorAll(".me").forEach(e => { e.textContent = MINE; });
+const kind = (at) => at === "tablet" ? "iPad" : at, forMe = (to) => !to || kind(to) === kind(MINE);
 // (Who is logged in here lies in a cookie that no script reads. Older pages kept a key and links held one: both go.)
 let inside = false;
 try { localStorage.removeItem("jai_satellite_key"); history.replaceState(null, "", "/satellite"); } catch (e) {}
@@ -489,7 +534,7 @@ $("gate").onsubmit = async (e) => {
   const size = (t, what) => t.length < 3 || t.length > 20 ? what + " has 3 to 20 characters." : "";
   const why = size(name, "A name") || (asked ? "" : size(password, "A password"));
   if (why) { $("gNote").textContent = why; return; }
-  const [path, body] = !making ? ["/api/login", { name, password, page: true }] : asked ? ["/api/signup/finish", { name, key: $("gKey").value.replace(/\D/g, ""), page: true }] : ["/api/signup", { name, password }];
+  const [path, body] = !making ? ["/api/login", { name, password, page: true, ...(MINE === "iPad" ? { device: MINE } : {}) }] : asked ? ["/api/signup/finish", { name, key: $("gKey").value.replace(/\D/g, ""), page: true, ...(MINE === "iPad" ? { device: MINE } : {}) }] : ["/api/signup", { name, password }];
   $("gGo").disabled = true;
   try {
     const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -508,7 +553,7 @@ async function phones(gone) {
     const all = gone ? await post("/api/phones", { id: gone }) : await (await fetch("/api/phones")).json();
     $("phones").replaceChildren(...(all.phones || []).map(p => {
       const row = document.createElement("div"), about = document.createElement("div"), name = document.createElement("b"), when = document.createElement("span"); row.className = "block";
-      name.textContent = p.label; when.textContent = p.here ? "This phone" : "Last here on " + new Date(p.seen * 1000).toLocaleString([], { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+      name.textContent = p.label; when.textContent = p.here ? "This " + MINE : "Last here on " + new Date(p.seen * 1000).toLocaleString([], { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
       about.append(name, when); row.append(about);
       if (!p.here) { const key = document.createElement("button"); key.textContent = "Log out"; key.onclick = () => phones(p.id); row.append(key); }
       return row;
@@ -518,7 +563,7 @@ async function phones(gone) {
 }
 $("othersOut").onclick = () => phones("others");
 $("pw").onsubmit = async (e) => {
-  e.preventDefault(); $("pwNote").textContent = "8 to 20 characters. Every other phone has to log in again.";
+  e.preventDefault(); $("pwNote").textContent = "8 to 20 characters. All your other devices have to log in again.";
   try { await post("/api/password", { old: $("pwOld").value, new: $("pwNew").value }); $("pw").reset(); show("account"); toast("Your password is changed."); } catch (x) { $("pwNote").textContent = x.message; }
 };
 let since = 0, lastSent = 0, pending = null, busy = false, song = null, hears = false, told = false;
@@ -526,7 +571,7 @@ let workout = null, restDeadline = 0, restNotified = 0;
 
 function add(text, cls) {
   const d = document.createElement("div");
-  d.className = "msg " + cls + (text === "…" ? " wait" : ""); d.textContent = text; $("log").appendChild(d);
+  d.className = "msg " + cls + (text === "…" ? " wait" : ""); d.textContent = text; $("log").appendChild(d); document.body.classList.add("chats");
   place(); $("log").scrollTop = $("log").scrollHeight;
   return d;
 }
@@ -536,8 +581,8 @@ function put(d, text) { d.classList.remove("wait"); d.textContent = text; place(
 function pushed(text, old) {
   if (text.startsWith("ACT|")) return; // an order for the iPhone app, not for this page
   if (old && /^(SCAN|LISTEN|VIEW)\|/.test(text)) return; // what he did here before the page was opened anew
-  if (text.startsWith("VIEW|")) { const [, id, title] = text.split("|"); if (inside) look(id, title); return; }   // a window of his, brought here by word
-  if (text.startsWith("LISTEN|")) { listen(text.endsWith("on")); return; }
+  if (text.startsWith("VIEW|")) { const [, id, title, to] = text.split("|"); if (inside && forMe(to)) look(id, title); return; }   // a window of his, brought here by word
+  if (text.startsWith("LISTEN|")) { const said = text.split("|"); if (forMe(said.length > 2 && said[1])) listen(text.endsWith("on")); return; }
   if (text.startsWith("AIRDROP|")) {
     const [, id, name] = text.split("|");
     const d = add("", "push"); d.classList.add("drop");
@@ -643,7 +688,7 @@ function pieces(text) {
   return out;
 }
 async function spoken(text) {
-  const r = await fetch("/api/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, views: true }) });
+  const r = await fetch("/api/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, views: true, at: MINE }) });
   if (!r.ok) throw new Error("no voice");
   const wav = await r.arrayBuffer(); return new Promise((ok, no) => audio.decodeAudioData(wav, ok, no));
 }
@@ -678,7 +723,7 @@ function plainly(text) {
 
 // ---- what the PC plays, on this phone: a station with one listener, which goes on with the screen off --------------
 var held = false, tries = 0, again = 0, stood = 0, heardAt = 0;
-const HEAR = "Listen on this phone";
+const HEAR = "Listen on this " + MINE;
 function listen(wanted) {
   hears = wanted; held = false; stood = 0; clearTimeout(again); radio.pause();
   $("listen").checked = wanted; $("hearLine").textContent = wanted ? "The sound is coming" : HEAR;
@@ -727,7 +772,7 @@ async function chat(text) {
   hush(); busy = true; add(text, "sir"); $("text").value = ""; $("text").blur();
   const waiting = add("…", "jai");
   try {
-    const r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, views: true }) });
+    const r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, views: true, at: MINE }) });
     const j = await r.json();
     put(waiting, j.reply || j.error || "Done.");
     if (!j.tv) say(j.reply); if (on === "view") toast(j.reply || j.error || "Done."); shows(j);
@@ -741,7 +786,7 @@ async function order(key) {
   if (key.classList.contains("works")) return;
   if (held && key.dataset.q === "Resume the music") listen(true);
   key.classList.add("works");
-  try { const j = await post("/api/chat", { text: key.dataset.q, views: true }); toast(j.reply || j.error || "Done."); shows(j); } catch (e) { toast("Link lost."); }
+  try { const j = await post("/api/chat", { text: key.dataset.q, views: true, at: MINE }); toast(j.reply || j.error || "Done."); shows(j); } catch (e) { toast("Link lost."); }
   key.classList.remove("works"); setTimeout(poll, 300);
 }
 
@@ -794,7 +839,7 @@ function onFix(p) {
 }
 
 function onGpsError(e) {
-  $("gpsErr").textContent = !window.isSecureContext ? "A phone gives its position to an https address alone." : e && e.code === 1 ? "This phone keeps its position from the page." : "This phone doesn't know where it is right now.";
+  $("gpsErr").textContent = !window.isSecureContext ? "A browser gives the position to an https address alone." : e && e.code === 1 ? "This " + MINE + " keeps its position from the page." : "This " + MINE + " doesn't know where it is right now.";
 }
 
 if ("geolocation" in navigator) {
@@ -805,7 +850,7 @@ if ("geolocation" in navigator) {
 
 // ---- his windows: those that are open, on whatever screen, and those that can be opened here --------------------
 function renderBoard(items, more) {
-  const now = JSON.stringify([items, more]), where = { pc: "On the PC", phone: "On this phone", tv: "On the TV" };
+  const now = JSON.stringify([items, more]), where = (on) => on === "pc" ? "On the PC" : on === "tv" ? "On the TV" : (on === MINE ? "On this " : "On your ") + on;
   if ($("board").dataset.now === now) return;
   $("board").dataset.now = now; $("openNow").classList.toggle("hidden", !items.length);
   $("toOpen").replaceChildren(...more.map(v => {
@@ -815,7 +860,7 @@ function renderBoard(items, more) {
   $("board").replaceChildren(...items.map(b => {
     const row = document.createElement("div"); row.className = "block";
     const text = document.createElement("div"), title = document.createElement("b"), words = document.createElement("span");
-    title.textContent = b.title; words.textContent = where[b.on] || "On the PC"; text.append(title, words);
+    title.textContent = b.title; words.textContent = where(b.on || "pc"); text.append(title, words);
     if (b.goes) { text.setAttribute("role", "button"); text.tabIndex = 0; text.onclick = () => look(b.id, b.title); text.onkeydown = (e) => { if (e.key === "Enter") look(b.id, b.title); }; }
     const close = document.createElement("button"); close.textContent = "Close";
     close.onclick = async () => { close.disabled = true; try { await post("/api/board", { id: b.id }); } catch (e) {} setTimeout(poll, 400); };
@@ -857,7 +902,7 @@ async function poll() {
   if (document.body.classList.contains("out")) return;
   flows();
   try {
-    const r = await fetch("/api/state?since=" + since + (on === "control" || hears ? "&music=1" : ""));
+    const r = await fetch("/api/state?since=" + since + "&at=" + MINE + (on === "control" || hears ? "&music=1" : ""));
     // (A key no longer known: logged out on the PC, or the account is gone.)
     if (r.status === 403) { out("Logged out."); return; }
     const j = await r.json();
@@ -957,7 +1002,7 @@ async function talkEnd(nothing) {
   const out = hearing(t.chunks, t.rate);
   busy = true; const mine = add("…", "sir"), waiting = add("…", "jai");
   try {
-    const r = await fetch("/api/voice?views=1", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: out.buffer });
+    const r = await fetch("/api/voice?views=1&at=" + MINE, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: out.buffer });
     const j = await r.json();
     put(mine, j.heard || "(nothing heard)");
     put(waiting, j.reply || j.error || "Done."); if (!j.tv) say(j.reply); if (on === "view") toast(j.reply || j.error || "I did not catch that."); shows(j);
@@ -1021,7 +1066,7 @@ function earOff() {
 }
 async function heardAfar(out) {
   try {
-    const j = await (await fetch("/api/voice?afar=1&views=1", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: out.buffer })).json();
+    const j = await (await fetch("/api/voice?afar=1&views=1&at=" + MINE, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: out.buffer })).json();
     if (!j.heard) return;   // not for him: nothing of it is kept
     add(j.heard, "sir"); add(j.reply || j.error || "Done.", "jai"); if (!j.tv) say(j.reply); shows(j);
   } catch (e) {}
@@ -1029,7 +1074,14 @@ async function heardAfar(out) {
 $("ear").onchange = () => { if ($("ear").checked) earOn().catch((e) => { earOff(); $("ear").checked = false; add("The microphone is not available here: " + e.message, "push"); }); else earOff(); };
 
 // ---- his three screens, and the pages behind the last one --------------------------------------------
-const TABS = ["talk", "touch", "control", "more"], TITLES = { talk: "J.A.I.", touch: "Touch", control: "Control", more: "More", lists: "Lists", send: "Send to the PC", scan: "Scan", gym: "Workout", where: "Where I am", look: "Colours", account: "Logged-in phones", password: "Your password" };
+const TABS = ["talk", "touch", "control", "more"], TITLES = { talk: "J.A.I.", touch: "Touch", control: "Control", more: "More", lists: "Lists", send: "Send to the PC", scan: "Scan", gym: "Workout", where: "Where I am", look: "Colours", account: "Logged-in devices", password: "Your password" };
+// (A long title gets smaller before it is cut.)
+function titled(text) {
+  const h = $("title"); h.style.fontSize = ""; h.textContent = text;
+  if (on !== "talk" && h.scrollWidth > h.clientWidth) h.style.fontSize = Math.max(15, Math.floor(parseFloat(getComputedStyle(h).fontSize) * h.clientWidth / h.scrollWidth)) + "px";
+}
+// (Also when the keys beside it come or go.)
+new ResizeObserver(() => requestAnimationFrame(() => titled($("title").textContent))).observe($("title"));
 var on = "talk", came = "more";
 function show(name, back) {
   if (document.body.classList.contains("guest") && !["talk", "more", "where", "look"].includes(name)) name = "talk";
@@ -1037,7 +1089,7 @@ function show(name, back) {
   // (The phone's own way back leads to the list, not out of the page.)
   if (deeper && !back && TABS.includes(on)) { came = on; history.pushState(null, ""); }
   const wide = (on === "view") !== (name === "view");
-  on = document.body.dataset.on = name; document.body.classList.toggle("sub", deeper); $("title").textContent = TITLES[name];
+  on = document.body.dataset.on = name; document.body.classList.toggle("sub", deeper); titled(TITLES[name]);
   document.querySelectorAll(".screen").forEach(s => s.classList.toggle("on", s.id === "s-" + name));
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.to === (deeper ? came : name)));
   if (name !== "talk" && !$("text").value.trim()) document.body.classList.remove("writes");
@@ -1100,6 +1152,7 @@ function tvIs(now) {
   $("tvPower").hidden = !tv.known; $("tvPower").disabled = tvTurns !== null; $("tvPower").lastElementChild.textContent = live ? "Turn it off" : "Turn it on"; $("p-tv").classList.toggle("off", !!tvNow && !live);
   if (now && tvPart !== "show" && !live) hisApp();
   $("tvLevel").textContent = tv.volume == null ? "Volume" : "Volume " + tv.volume;
+  const his = JSON.stringify(tv.channels || []); if ($("tvNames").dataset.now !== his) { $("tvNames").dataset.now = his; $("tvNames").replaceChildren(...(tv.channels || []).map(c => channelKey(c.name, () => { if (toTv({ channel: c.number })) toast(c.name); })), channelKey("+ Channel", () => { const hidden = $("tvNaming").hidden = !$("tvNaming").hidden; if (!hidden) $("tvName").focus(); })); }
   const apps = JSON.stringify(tv.apps || null); if ($("tv-apps").dataset.now === apps) return; $("tv-apps").dataset.now = apps;
   $("tv-apps").replaceChildren(...(tv.apps || []).map(a => { const b = document.createElement("button"); b.textContent = plus(a.name); b.classList.toggle("on", a.front); b.onclick = () => { toTv({ app: a.name }); toast(plus(a.name) + " opens"); }; return b; }));
   if (!$("tv-apps").children.length) { const p = document.createElement("p"); p.textContent = tv.apps ? "None of the apps he knows is on it." : ""; $("tv-apps").append(p); }
@@ -1113,6 +1166,11 @@ function tvShow(name) {
 document.querySelectorAll("#tvParts button").forEach(b => b.onclick = () => tvShow(b.dataset.of));
 try { tvPart = localStorage.getItem("jai_tv") || tvPart; } catch (e) {} tvShow($("tv-" + tvPart) ? tvPart : "remote"); tvIs();
 $("tvFigures").onclick = () => { const figures = $("figures").hidden; $("figures").hidden = !figures; $("dpad").hidden = figures; $("tvFigures").textContent = figures ? "Arrows" : "1 2 3"; };
+function channelKey(name, does) { const b = document.createElement("button"); b.type = "button"; b.textContent = name; b.onclick = does; return b; }
+// (An empty number takes a channel away that stands there.)
+$("tvNaming").onsubmit = (e) => { e.preventDefault(); const name = $("tvName").value.trim(), number = +$("tvNumber").value || 0, there = ((tvNow || {}).channels || []).some(c => c.name.toLowerCase() === name.toLowerCase());
+  if (!name || !number && !there) { toast(name ? "Which number has it on your TV?" : "Which channel?"); $(name ? "tvNumber" : "tvName").focus(); return; }
+  if (toTv({ name: name, number: number })) { toast(number ? name + " is number " + number : name + " is taken away"); $("tvName").value = $("tvNumber").value = ""; $("tvNaming").hidden = true; } };
 $("tvWrites").onsubmit = (e) => { e.preventDefault(); const text = $("tvText").value; if (text && toTv({ write: text })) { $("tvText").value = ""; $("tvText").blur(); } };
 // (One that is held goes on by itself. A finger that moves the page presses nothing.)
 document.querySelectorAll("[data-tv]").forEach(b => {
@@ -1144,6 +1202,17 @@ function fingers() {
 pad.onpointerdown = (e) => { e.preventDefault(); $("padText").blur(); try { pad.setPointerCapture(e.pointerId); } catch (x) {} const tip = document.createElement("i"); tip.className = "tip"; pad.append(tip); down.set(e.pointerId, { x: e.clientX, y: e.clientY, tip }); fingers(); };
 pad.onpointermove = (e) => { const p = down.get(e.pointerId); if (p) { p.x = e.clientX; p.y = e.clientY; if (!due) due = requestAnimationFrame(fingers); } };
 pad.onpointerup = pad.onpointercancel = (e) => { const p = down.get(e.pointerId); if (!p) return; if (due) fingers(); p.tip.remove(); down.delete(e.pointerId); fingers(); };
+// (A wheel, or the trackpad of an iPad's keyboard, is two fingers here: over a view of his they pinch, else they are drawn.)
+let rolled = null, rolls = 0;
+pad.addEventListener("wheel", (e) => {
+  e.preventDefault(); if (down.size && !rolled) return;
+  const step = e.deltaY * (e.deltaMode ? 24 : 1), lay = () => { for (const side of [-1, 1]) down.set(side - 5, { x: rolled.x + side * rolled.wide, y: rolled.y, tip: { style: {}, remove() {} } }); };
+  // (They are set down before they move: one step of a wheel is no tap.)
+  if (!rolled) { rolled = { x: e.clientX, y: e.clientY, wide: 90 }; lay(); fingers(); }
+  if (e.ctrlKey || $("padWrites").classList.contains("hidden")) rolled.wide = Math.max(30, Math.min(500, rolled.wide * Math.exp(-step / 300))); else { rolled.x -= e.deltaX; rolled.y -= step; }
+  lay(); if (!due) due = requestAnimationFrame(fingers);
+  clearTimeout(rolls); rolls = setTimeout(() => { rolled = null; down.delete(-6); down.delete(-4); fingers(); }, 320);
+}, { passive: false });
 document.querySelectorAll("#padWrites [data-key]").forEach(b => b.onclick = () => tell({ key: b.dataset.key }));
 $("padWrites").onsubmit = (e) => { e.preventDefault(); const text = $("padText").value; if (!text) return; if (!wire || wire.readyState !== 1) return toast("No connection to the PC"); tell($("padWrites").classList.contains("tv") ? { tv: { write: text } } : { type: text }); $("padText").value = ""; };
 $("steer").onclick = () => show("touch");
@@ -1151,7 +1220,9 @@ $("steer").onclick = () => show("touch");
 // ---- a window of his on this phone: the PC draws it for this very screen, and the fingers work it -----------------
 var line = null, shown = null, slots = [], drawing = Promise.resolve(), soon = 0; const hand = new Map(), glass = $("glass");
 const ask = (words) => { if (line && line.readyState === 1) line.send(JSON.stringify(words)); };
-const room = () => { const r = $("s-view").getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), dpr: Math.min(3, window.devicePixelRatio || 1) }; };
+// (He draws 1600 points at most: on a larger screen each of them is a little larger.)
+var grown = 1;
+const room = () => { const r = $("s-view").getBoundingClientRect(); grown = Math.max(1, r.width / 1600, r.height / 1600); return { w: Math.round(r.width / grown), h: Math.round(r.height / grown), dpr: Math.min(3, (window.devicePixelRatio || 1) * grown), at: MINE }; };
 var before = [];   // (the windows it was opened from: each waits beneath it, and the way back leads there)
 function look(id, title, back) {
   if (shown && shown.id === id) return;
@@ -1163,6 +1234,7 @@ function look(id, title, back) {
 }
 // (An order of his opened a window: he sees it here, at once where he asked to, else with a tap below the answer.)
 function shows(j) {
+  if (j.note) toast(j.note);
   if (!j.view) return;
   if (j.view.now || on === "view") { look(j.view.id, j.view.title); return; }
   const b = document.createElement("button"); b.className = "opens"; b.textContent = "Show " + j.view.title; b.onclick = () => look(j.view.id, j.view.title);
@@ -1184,7 +1256,7 @@ function watched() {
     if (line !== mine) return;
     const j = JSON.parse(e.data);
     if (j.fields) slots = j.fields;
-    if (j.title) { TITLES.view = j.title; if (on === "view") $("title").textContent = j.title; }
+    if (j.title) { TITLES.view = j.title; if (on === "view") titled(j.title); }
     if (j.note) toast(j.note);
     if (j.ask) chat(j.ask);
     if (j.view) look(j.view.id, j.view.title);
@@ -1210,18 +1282,23 @@ const reached = () => line && line.readyState === 1 || (toast("No connection to 
 $("toPc").onclick = () => { if (reached()) { leaves("pc"); toast("It is on the PC."); } };
 $("toTv").onclick = () => { if (reached()) { ask({ leave: "tv" }); toast("One moment"); } };   // (it stays here until the TV has it)
 function pointed() {
-  cancelAnimationFrame(soon); soon = 0; const r = glass.getBoundingClientRect(), tenth = (v) => Math.round(10 * v) / 10;
+  cancelAnimationFrame(soon); soon = 0; const r = glass.getBoundingClientRect(), tenth = (v) => Math.round(10 * v / grown) / 10;
   ask({ t: Math.round(performance.now()), f: [...hand].map(([id, p]) => [id, tenth(p.x - r.left), tenth(p.y - r.top)]) });
 }
 glass.onpointerdown = (e) => { e.preventDefault(); try { glass.setPointerCapture(e.pointerId); } catch (x) {} hand.set(e.pointerId, { x: e.clientX, y: e.clientY }); pointed(); setTimeout(() => { if (hand.has(e.pointerId)) pointed(); }, 540); };   // (one that rests says so)
 glass.onpointermove = (e) => { const p = hand.get(e.pointerId); if (p) { p.x = e.clientX; p.y = e.clientY; if (!soon) soon = requestAnimationFrame(pointed); } };
 glass.onpointerup = glass.onpointercancel = (e) => { if (!hand.has(e.pointerId)) return; if (soon) pointed(); hand.delete(e.pointerId); pointed(); };
 glass.oncontextmenu = (e) => e.preventDefault();
+// (A mouse, or the trackpad of an iPad's keyboard.)
+glass.addEventListener("wheel", (e) => {
+  e.preventDefault(); const r = glass.getBoundingClientRect();
+  ask({ wheel: [e.deltaX, e.deltaY].map(d => -d * (e.deltaMode ? 24 : 1) / grown), pinch: e.ctrlKey, over: [(e.clientX - r.left) / grown, (e.clientY - r.top) / grown] });
+}, { passive: false });
 // (A phone brings its keyboard up for the very touch alone.)
 glass.onclick = (e) => {
-  const r = glass.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, t = $("glassText"), at = slots.find(([a, b, w, h]) => x >= a && x <= a + w && y >= b && y <= b + h);
+  const r = glass.getBoundingClientRect(), x = (e.clientX - r.left) / grown, y = (e.clientY - r.top) / grown, t = $("glassText"), at = slots.find(([a, b, w, h]) => x >= a && x <= a + w && y >= b && y <= b + h);
   if (!at) { t.blur(); return; }
-  t.value = at[4]; t.style.top = Math.max(0, at[1]) + "px"; t.focus(); t.setSelectionRange(t.value.length, t.value.length);
+  t.value = at[4]; t.style.top = Math.max(0, at[1] * grown) + "px"; t.focus(); t.setSelectionRange(t.value.length, t.value.length);
 };
 $("glassText").oninput = () => ask({ type: $("glassText").value });
 $("glassText").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); ask({ key: "enter" }); $("glassText").blur(); } };
@@ -1254,7 +1331,7 @@ function place() {
   touched = performance.now();
   if (!big || out) return;
   const { x, y, r } = goal, key = $("coreKey").style, box = $("stage").getBoundingClientRect();
-  key.left = x - r + "px"; key.top = y - r - (box.top - all.top) + "px"; key.width = key.height = 2 * r + "px";
+  key.left = x - r - (box.left - all.left) + "px"; key.top = y - r - (box.top - all.top) + "px"; key.width = key.height = 2 * r + "px";
 }
 function frame(ms) {
   requestAnimationFrame(frame);
@@ -1321,7 +1398,7 @@ function stopScan() {
   $("scanBox").style.display = "none";
 }
 async function startScan() {
-  if (!("BarcodeDetector" in window)) { $("scanNote").textContent = "This browser can't read codes live (use Chrome on Android, or the Document mode)."; return; }
+  if (!("BarcodeDetector" in window)) { $("scanNote").textContent = "This browser can't read codes. A page of text works."; return; }
   try {
     const detector = new BarcodeDetector();
     scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });

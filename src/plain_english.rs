@@ -537,9 +537,20 @@ pub fn known(text: &str) -> Option<String> {
             return Some(format!("{first} {monitor} and put {what} on the {side} half"));
         }
     }
-    static ON_TV: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:whats|what is) on (?:the )?(?:tv|telly|television)(?: today| tonight| now| right now| this evening)?$|^was (?:läuft|kommt)(?: denn)?(?: heute| heute abend| gerade| jetzt)? (?:im|in) (?:tv|fernsehen)$"));
-    if ON_TV.is_match(&s) {
-        return Some(crate::german::as_said(&format!("google {s}"), text));
+    // (A programme's hour and a channel's evening stand there as well.)
+    static ON_TV: LazyLock<Regex> = LazyLock::new(|| {
+        const DAY: &str = "(?: today| tonight| now| right now| this evening| tomorrow| on new years (?:eve|day)| heute| heute abend| heute nacht| gerade| jetzt| morgen| morgen abend| an silvester| an neujahr)";
+        let on = format!("(?:tv|telly|television|fernsehen|fernseher|ersten|zweiten|{})", crate::tv::CHANNELS.iter().map(|(_, said)| *said).collect::<Vec<_>>().join("|"));
+        re(&format!(
+            r"^(?:(?:show|tell) me )?(?:whats|what is) on (?:the )?{on}{DAY}?$|^was (?:läuft|kommt)(?: denn)?{DAY}? (?:im|in|auf|bei) (?:dem )?{on}{DAY}?$|^(?:when|what time) (?:does|is|will) (?P<a>.+) (?:(?:come|run|air|start|begin|shown|coming|running|starting)(?: up)? )?on (?:the )?{on}{DAY}?$|^wann (?:kommt|läuft|beginnt|fängt)(?: denn)?{DAY}? (?P<b>.+) (?:im|auf|bei) (?:dem )?{on}{DAY}?(?: an)?$|^wann (?:kommt|läuft|beginnt)(?: denn)?{DAY}? (?:im|auf|bei) (?:dem )?{on}{DAY}? (?P<c>.+)$|^(?:when|what time) (?:does|is|will) dinner for one(?: (?:come|run|air|start|begin|be|shown|coming|running|starting))?(?: on)?{DAY}?$|^wann (?:kommt|läuft|beginnt)(?: denn)?{DAY}? dinner for one{DAY}?$"
+        ))
+    });
+    // (He himself, and what is his, stand in no programme: "when will the party lyrics start on the TV?".)
+    static HIS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:you|he|it|that|this|jai|du|er|es|das)(?: (?:(?:be|com|run|air|start|begin|show|go)\w*|to|back|up|again|next|wieder|denn|noch|mal))*$|^(?:the|my|your|die|der|das|meine?) (?:party ?lyrics|lyrics|music|musik|timer|count ?down|clock|uhr|earth|erde|weather|wetter|pictures?|bild(?:er)?|widgets?|window|fenster|app)\b"));
+    let what = |c: &regex::Captures| ["a", "b", "c"].iter().find_map(|name| c.name(name)).is_some_and(|what| HIS.is_match(what.as_str()));
+    if ON_TV.captures(&s).is_some_and(|c| !what(&c)) {
+        let asked = s.trim_start_matches("show me ").trim_start_matches("tell me ");
+        return Some(crate::german::as_said(&format!("google {asked}"), text));
     }
     // (Scores and dates of matches stand on Google's own page, right and up to date.)
     if let Some(question) = crate::intents::match_asked(text) {
@@ -621,6 +632,10 @@ fn in_other_words(s: &str) -> Option<String> {
     use chrono::Datelike;
     let today = chrono::Local::now().date_naive();
     let last_day = today.format("%m-%d").to_string() == "12-31";
+    static BEST_GAME: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:whats|what is|what was|which was|which is) my (?:(?:top|favou?rite|best) )?game of the year$|^was war mein (?:lieblings)?spiel des jahres$"));
+    if BEST_GAME.is_match(s) {
+        return Some(format!("what did i play most {}", crate::look_back::of_the_year(today)));
+    }
     // (On the last day of the year they are the same.)
     if matches!(s, "count down to midnight" | "countdown to midnight" | "start the countdown to midnight" | "zähl bis mitternacht" | "zähl bis mitternacht runter" | "zähl bis mitternacht herunter") {
         return Some(if last_day { "count down to new year" } else { "set a timer until midnight" }.into());
@@ -700,12 +715,15 @@ fn in_other_words(s: &str) -> Option<String> {
             (format!(r"^(?:wünsche?|sage?|schreibe?|schicke?) (\S+) {ZEIT} (?:einen? |ein )?{WUNSCH}$"), "$2 text $1 $3"),
             (format!(r"^(?:wünsche?|sage?|schreibe?|schicke?) (\S+) (?:einen? |ein )?{WUNSCH}$"), "text $1 $2"),
             (r"^(?:whats|what is|what was|which was|which is) (?:my|the) (?:most played game|game i (?:have )?played (?:the )?most)$".into(), "what did i play most"),
+            (r"^(?:whats|what is|what was|which was|which is) my (?:(?:top|favou?rite|best) )?game (?:of )?this year$|^was war mein (?:lieblings)?spiel dieses jahr$".into(), "what did i play most this year"),
             (r"^(?:whats|what is|what was|which was|which is) (?:my|the) (?:most played game|game i (?:have )?played (?:the )?most) (?:of )?((?:this|last) (?:year|month|week))$".into(), "what did i play most $1"),
             (r"^(what|who|which) (?:was|were) my (most (?:played|heard|listened(?: to)?)|top) (songs?|tracks?|bands?|artists?|singers?|albums?)( (?:this|last) (?:year|month|week))?$".into(), "$1 is my $2 $3$4"),
             (r"^(?:what|how) (?:was|has) my year (?:like|been(?: like)?)$".into(), "how was my year"),
             (r"^(?:what(?: all)? happened this year|show my year)$".into(), "how was my year"),
             (r"^(?:what(?: all)? happened last year|show(?: me)? (?:my )?last year)$".into(), "how was last year"),
             (r"^when does (?:the|this) year end$".into(), "when does the new year start"),
+            (r"^is it (?:already |nearly |almost )?midnight(?: yet| already| soon)?$".into(), "how long until midnight"),
+            (r"^ist es (?:schon |bald |gleich )?mitternacht$".into(), "wie lange noch bis mitternacht"),
             (r"^how (?:much time|many (?:hours|minutes|seconds)) (?:is |are |do we have )?(?:still )?left (?:in |of )?(?:the|this) year$|^wie (?:lange|viele stunden) (?:geht|hat|dauert) das jahr noch$".into(), "how many hours until new year"),
             (r"^how (?:much time|many hours) (?:is |are |do i have )?(?:still )?left (?:today|in the day|of the day)$".into(), "how long until midnight"),
             (r"^how much of (?:the|this) year is (?:still )?left$".into(), "how many days are left this year"),
@@ -1137,7 +1155,25 @@ mod tests {
 
     /// Whole sentences that ended with the language model, or with the wrong order.
     #[test]
+    fn what_comes_on_tv_is_looked_up() {
+        let looks = |said: &str| known(said).is_some_and(|wording| wording.to_lowercase().starts_with("google w"));
+        for said in [
+            "What's on TV tonight?", "What's on TV on New Year's Eve?", "Show me what is on TV", "Was läuft an Silvester im Fernsehen?", "Was läuft heute Abend im Ersten?",
+            "Wann kommt im Fernsehen Dinner for One?", "Wann kommt Dinner for One auf dem Fernseher?", "Wann kommt das Traumschiff im ZDF?", "When does the news start on ZDF?",
+        ] {
+            assert!(looks(said), "{said}: {:?}", known(said));
+        }
+        for said in ["When will the party lyrics start on the TV?", "When will you be on the TV?", "When does it start on TV?", "Wann kommt es im Fernsehen?", "When is it coming on TV?", "When will it be shown on TV?", "When is it going to be on TV?", "Wann kommt es wieder im Fernsehen?"] {
+            assert!(!looks(said), "{said}");
+        }
+    }
+
+    #[test]
     fn an_order_in_other_words_is_the_order_he_knows() {
+        let day = |y, m, d| crate::look_back::of_the_year(chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap());
+        assert_eq!((day(2026, 12, 31), day(2027, 1, 1), day(2027, 1, 7), day(2027, 1, 8)), ("this year", "last year", "last year", "this year"));
+        assert_eq!(in_other_words("is it midnight yet").as_deref(), Some("how long until midnight"));
+        assert_eq!(in_other_words("what was my game of the year").unwrap(), format!("what did i play most {}", crate::look_back::of_the_year(chrono::Local::now().date_naive())));
         for (said, meant) in [
             ("Show me the gesture list", "which gestures do i have"),
             ("Noch mal von vorne", "start this song over"),
@@ -1280,7 +1316,7 @@ mod tests {
             ("Show fireworks on New Year's Eve at midnight", "show fireworks on 1 january at midnight"), ("Erinnere mich an Silvester um Mitternacht an Max", "erinnere mich am 1 januar um mitternacht an max"), ("Send Max a very merry Christmas", "text max merry christmas"),
             ("Wünsch Max ein frohes neues Jahr", "text max frohes neues jahr"), ("Schreib Max um Mitternacht frohes neues Jahr", "am 1 januar um mitternacht text max frohes neues jahr"),
             ("What was my most played song this year?", "what is my most played song this year"), ("Who was my top artist last month?", "who is my top artist last month"), ("What was my most played song?", "what is my most played song"),
-            ("What was my most played game this year?", "what did i play most this year"), ("What was my year like?", "how was my year"),
+            ("What was my most played game this year?", "what did i play most this year"), ("What was my game this year?", "what did i play most this year"), ("What was my year like?", "how was my year"),
             ("What happened this year?", "how was my year"), ("Show my last year", "how was last year"), ("When does the year end?", "when does the new year start"), ("What's on tonight?", "what do i have tonight"),
             ("How many hours are left in the year?", "how many hours until new year"), ("How much time is left today?", "how long until midnight"),
             ("Let me sleep in tomorrow", "cancel my alarm for tomorrow"), ("Lass mich morgen ausschlafen", "cancel my alarm for tomorrow"), ("Morgen kein Wecker", "cancel my alarm for tomorrow"),

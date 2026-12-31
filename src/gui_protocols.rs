@@ -320,11 +320,19 @@ fn entered(ui: &Ui, line: &egui::Response) -> bool {
 /// can go.
 fn in_a_sentence(ui: &mut Ui, f: &mut Form, desk: &Desk) {
     let t = holo::theme();
-    ui.horizontal(|ui| {
+    // (A phone held upright has room for the line only under its name.)
+    let narrow = crate::gui::far::phone() && ui.available_width() < 500.0;
+    if narrow {
         text(ui, "NEW, IN A SENTENCE", Face::Label, 8.5, t.accent());
+    }
+    holo_ui::keys(ui, |ui| {
+        if !narrow {
+            text(ui, "NEW, IN A SENTENCE", Face::Label, 8.5, t.accent());
+        }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let made = holo_ui::key(ui, "MAKE IT").clicked();
-            let typed = holo_ui::slot(ui, egui::TextEdit::singleline(&mut f.sentence).hint_text("when I clap twice and say party time, play my party playlist").desired_width(f32::INFINITY));
+            let example = if narrow { "when I clap twice, pause the music" } else { "when I clap twice and say party time, play my party playlist" };
+            let typed = holo_ui::slot(ui, egui::TextEdit::singleline(&mut f.sentence).hint_text(example).desired_width(f32::INFINITY));
             if (made || entered(ui, &typed)) && !f.sentence.trim().is_empty() {
                 make(f, desk.store);
             }
@@ -480,7 +488,7 @@ fn kind(line: &str) -> &'static str {
 
 /// What can be added: the kind he chooses is asked for under it.
 fn kinds(ui: &mut Ui, f: &mut Form, all: impl Iterator<Item = (Adding, &'static str)>) {
-    ui.horizontal_wrapped(|ui| {
+    holo_ui::keys(ui, |ui| {
         text(ui, "ADD", Face::Label, 8.0, strip_muted());
         for (adding, label) in all {
             if holo_ui::key_on(ui, label, f.adding == adding).clicked() {
@@ -883,7 +891,7 @@ fn body(ui: &mut Ui, desk: &Desk) {
         });
     };
     // On the phone the list and what is chosen take turns.
-    if super::far::phone() {
+    if super::far::narrow() {
         if f.open {
             if holo_ui::key(ui, "ALL PROTOCOLS").clicked() {
                 f.open = false;

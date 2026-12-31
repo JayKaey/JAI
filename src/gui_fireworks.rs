@@ -156,11 +156,12 @@ fn clock(ui: &Ui, r: Rect, left: f64, year: i32) {
     let (figures, share) = match secs {
         s if last => (s.to_string(), 1.05),
         s if s < 60 => (s.to_string(), 0.85),
-        s if s < 3600 => (format!("{}:{:02}", s / 60, s % 60), 0.56),
-        s => (format!("{}:{:02}:{:02}", s % 86_400 / 3600, s / 60 % 60, s % 60), 0.40),
+        s if s < 3600 => (format!("{}:{:02}", s / 60, s % 60), 0.60),
+        s => (format!("{}:{:02}:{:02}", s % 86_400 / 3600, s / 60 % 60, s % 60), 0.43),
     };
-    // (In steps, or a window drawn larger would cut a new set of figures at every width.)
-    let size = ((wide * share / 8.0).round() * 8.0).max(16.0);
+    // (Inside the arcs of the hour and the day. In steps, or a window drawn larger would cut a new set of figures at
+    // every width.)
+    let size = (((wide - if left > 60.0 { 27.0 } else { 0.0 }) * share / 4.0).floor() * 4.0).max(16.0);
     let ink = if last { holo::mix(t.ink(), t.accent(), (1.0 - since).powi(2)) } else { t.ink() };
     holo::text(p, centre, Align2::CENTER_CENTER, Face::Figure, &figures, size, ink);
     let small = (wide * 0.055).clamp(10.0, 18.0).round();
@@ -215,7 +216,7 @@ fn body(ui: &mut Ui) {
 }
 
 pub(super) fn show(ctx: &egui::Context) {
-    let title = if fireworks::now().is_some_and(|(_, year)| year.is_some()) { "New Year countdown" } else { "Fireworks" }.to_string();
+    let title = if fireworks::now().is_some_and(|(_, year)| year.is_some()) { "New Year" } else { "Fireworks" }.to_string();
     super::OwnView { id: ID, title, size: [1180.0, 740.0], least: [420.0, 320.0], block: [900.0, 560.0], open: fireworks::is_open, close: fireworks::close, body }.show(ctx);
 }
 

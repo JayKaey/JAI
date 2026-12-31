@@ -301,10 +301,10 @@ fn body(ui: &mut Ui, app: &crate::app::Jai, rt: &Handle) {
     let total: usize = groups.iter().map(|(_, t)| t.len()).sum();
     let mut filter = FILTER.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let (running, tally) = (suite::running(), suite::summary());
-    // (On a far screen no suite is started, and on the phone the filter is as wide as that.)
+    // (On a far screen no suite is started, and on a phone the filter is as wide as that.)
     let far = super::far::far();
     ui.horizontal_wrapped(|ui| {
-        let wide = if super::far::phone() { ui.available_width() - 12.0 } else { 240.0 };
+        let wide = if super::far::narrow() { ui.available_width() - 12.0 } else { 240.0 };
         crate::holo_ui::slot(ui, egui::TextEdit::singleline(&mut filter).hint_text("Filter features…").desired_width(wide));
         if !far
             && chip(ui, if running { "TESTING…" } else { "TEST ALL PROBES" })

@@ -273,8 +273,9 @@ pub fn route_text(text: &str) -> Option<Route> {
     ]) || ws.iter().any(|w| matches!(w.as_str(), "4g" | "5g" | "lte" | "cellular" | "unterwegs"));
     let use_jai = has_phrase(&lower, &["use you", "use jai", "reach you", "talk to you", "access you", "dich nutzen", "dich benutzen", "dich erreichen", "jai nutzen", "jai benutzen"]);
     if ((phone
-        && (ws.iter().any(|w| matches!(w.as_str(), "link" | "linked" | "linking" | "pair" | "paired" | "pairing" | "qr"))
-            || has_phrase(&lower, &["use you", "connect", "satellite", "set up", "setup", "verbind", "koppel", "benutz", "nutzen", "talk to you", "access you", "on my phone", "from my phone", "auf meinem handy", "mit meinem handy", "auf dem handy", "am handy"])
+        && (use_jai
+            || ws.iter().any(|w| matches!(w.as_str(), "link" | "linked" | "linking" | "pair" | "paired" | "pairing" | "qr"))
+            || has_phrase(&lower, &["use you", "connect", "satellite", "set up", "setup", "verbind", "koppel", "benutz", "nutzen", "talk to you", "access you", "on my phone", "from my phone", "get you on", "get jai on", "auf meinem handy", "mit meinem handy", "auf dem handy", "am handy"])
             || lower.contains("mobile link")
             || anywhere))
         || (anywhere && use_jai)
@@ -1376,8 +1377,14 @@ mod tests {
             "Use JAI outside my Wi-Fi",
             "Wie kann ich dich unterwegs auf dem Handy nutzen?",
             "Can I reach you from anywhere over 4G?",
+            "How do I get you on my iPad?",
+            "Can I use Jai on my iPad?",
+            "Kann ich dich auf meinem iPad benutzen?",
         ] {
             assert_eq!(tool(text), Some("show_mobile_satellite_instructions"), "{text}");
+        }
+        for text in ["Netflix doesn't work on my iPad", "I watched a great film on my tablet yesterday", "Ich habe gestern am iPad gezockt"] {
+            assert_eq!(tool(text), None, "{text}");
         }
         assert_eq!(tool("open spotify"), None);
         assert_eq!(tool("open my calendar"), None);

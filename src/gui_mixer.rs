@@ -141,8 +141,10 @@ fn rows(ui: &mut Ui, channels: &mut [Channel], rt: &Handle) {
         return levels(ui, channels);
     }
     if super::far::phone() {
-        for channel in channels.iter_mut() {
-            ui.horizontal(|ui| {
+        let one = |ui: &mut Ui, channel: &mut Channel| {
+            // (As high as its key, so that the name stands level with it.)
+            let row = egui::vec2(ui.available_width(), crate::holo_ui::key_h());
+            ui.allocate_ui_with_layout(row, egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 name(ui, channel);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     mute(ui, channel, rt);
@@ -151,6 +153,16 @@ fn rows(ui: &mut Ui, channels: &mut [Channel], rt: &Handle) {
             });
             fader(ui, channel, rt, ui.available_width() - 12.0);
             ui.add_space(14.0);
+        };
+        if super::far::narrow() {
+            channels.iter_mut().for_each(|channel| one(ui, channel));
+        } else {
+            // (An iPad has room for two beside each other.)
+            let beside = std::mem::replace(&mut ui.spacing_mut().item_spacing.x, 32.0);
+            ui.columns(2, |sides| {
+                sides.iter_mut().for_each(|side| side.spacing_mut().item_spacing.x = beside);
+                channels.iter_mut().enumerate().for_each(|(n, channel)| one(&mut sides[n % 2], channel));
+            });
         }
         return;
     }
@@ -233,5 +245,6 @@ mod tests {
         for shown in ["MASTER", "DISCORD", "100 %", "5 %", "MUTED", "MUTE"] {
             assert!(!frame.find_text(shown).is_empty(), "{shown} is not on the block");
         }
+        assert_eq!(visual::on_an_ipad("mixer", &mut |ui| rows(ui, &mut channels, runtime.handle())), Vec::<String>::new());
     }
 }

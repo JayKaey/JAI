@@ -259,15 +259,28 @@ fn late_line_at(now: NaiveDateTime, from: u8, said: &mut String) -> Option<Strin
         return None;
     }
     *said = night;
-    Some(if hour == 0 { "It is gone midnight, Sir. I mention it once.".to_string() } else { format!("It is gone {} in the morning, Sir. I mention it once, and not again tonight.", late_words(hour)) })
+    Some(if hour == 0 { "It is gone midnight, Sir.".to_string() } else { format!("It is gone {} in the morning, Sir.", late_words(hour)) })
 }
 
-/// Sir ordered something: said (once a night) when it is very late. Not in a test session.
-pub fn late_night(now: NaiveDateTime) -> Option<String> {
+/// Who asks for the time knows how late it is.
+fn asks_the_time(order: &str) -> bool {
+    static TIME: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"(?i)\b(?:time|late|clock|uhr|uhrzeit|spät)\b"));
+    TIME.is_match(order)
+}
+
+/// Sir ordered something: said when it is very late, once a night, however often J.A.I. was started in it. Not in a test
+/// session.
+pub fn late_night(now: NaiveDateTime, order: &str) -> Option<String> {
     if crate::platform::hands_off() {
         return None;
     }
-    late_line_at(now, LATE_HOUR.load(Ordering::Acquire), &mut LATE_SAID.lock().unwrap_or_else(|e| e.into_inner()))
+    let mut said = LATE_SAID.lock().unwrap_or_else(|e| e.into_inner());
+    if said.is_empty() {
+        *said = crate::kit::get("speech", "late_night").and_then(|night| night.as_str().map(String::from)).unwrap_or_default();
+    }
+    let line = late_line_at(now, LATE_HOUR.load(Ordering::Acquire), &mut said)?;
+    let _ = crate::kit::put("speech", "late_night", &serde_json::json!(*said));
+    (!asks_the_time(order)).then_some(line)
 }
 
 #[cfg(test)]
@@ -341,11 +354,13 @@ mod tests {
         assert_eq!(late_line_at(at(10, 2), 0, &mut said), None, "switched off");
         assert_eq!(late_line_at(at(10, 9), 2, &mut said), None, "morning");
         let line = late_line_at(at(10, 2), 2, &mut said).expect("a line");
-        assert!(line.contains("two in the morning") && line.contains("Sir"), "{line}");
+        assert_eq!(line, "It is gone two in the morning, Sir.");
         assert_eq!(late_line_at(at(10, 3), 2, &mut said), None, "once the night");
         assert!(late_line_at(at(11, 3), 2, &mut said).is_some(), "the next night again");
         let mut said = String::new();
         assert_eq!(late_line_at(at(10, 23), 2, &mut said), None, "evening is no late night");
+        assert!(["What time is it?", "How late is it?", "Wie spät ist es?", "Wie viel Uhr ist es?"].into_iter().all(asks_the_time));
+        assert!(!asks_the_time("Set a timer for ten minutes") && !asks_the_time("Play some music"));
     }
 
     #[test]

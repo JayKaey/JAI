@@ -335,7 +335,7 @@ async fn wifi_qr(ctx: &ToolContext) -> Result<String, String> {
     let path = qr_png(&wifi_code(&name, &password))?;
     #[cfg(unix)]
     let _ = std::fs::set_permissions(&path, <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o600));
-    crate::image_viewer::run_tool(ctx, &json!({"path": path, "query": "QR code"})).await?;
+    crate::image_viewer::run_tool(ctx, &json!({"path": path, "query": "QR code", "as": name})).await?;
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(600)).await;
         let _ = std::fs::remove_file(path);
@@ -401,7 +401,8 @@ async fn this_wifi() -> Result<(String, String), String> {
 /// `text` as a code on the screen, for a phone's camera.
 pub(crate) async fn show_code(ctx: &ToolContext, text: &str) -> Result<(), String> {
     let path = qr_png(text)?;
-    crate::image_viewer::run_tool(ctx, &json!({"path": path, "query": "QR code"})).await.map(|_| ())
+    let title: String = text.chars().take(120).collect();
+    crate::image_viewer::run_tool(ctx, &json!({"path": path, "query": "QR code", "as": title})).await.map(|_| ())
 }
 
 async fn qr(ctx: &ToolContext, args: &Value) -> Result<String, String> {

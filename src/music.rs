@@ -3069,6 +3069,12 @@ pub async fn cover(app: &str, title: &str) -> Option<Vec<u8>> {
     }
 }
 
+/// The cover of what plays now.
+pub async fn cover_now() -> Option<Vec<u8>> {
+    let now = now_playing().await?;
+    cover(&now.app, &now.title).await
+}
+
 /// What is playing now (the system's current media session).
 pub async fn now_playing() -> Option<NowPlaying> {
     let now = sessions().await.into_iter().max_by_key(|s| (s.playing, s.app.to_lowercase().contains("spotify") || s.app.to_lowercase().contains("sonora")));

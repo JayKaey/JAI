@@ -75,7 +75,7 @@ fn meter(ui: &mut Ui, level: f32) {
     let db = (20.0 * level.max(1e-5).log10()).clamp(-60.0, 0.0);
     ui.horizontal(|ui| {
         ui.label(RichText::new("CALL HEARS").font(label()).color(strip_muted()));
-        crate::holo_ui::bar(ui, (db + 60.0) / 60.0, if super::far::phone() { 160.0 } else { 220.0 });
+        crate::holo_ui::bar(ui, (db + 60.0) / 60.0, if super::far::narrow() { 160.0 } else { 220.0 });
         ui.label(RichText::new(format!("{db:.1} dB")).font(crate::holo::font(Face::Mono, 11.0)).color(strip_ink()));
     });
 }
@@ -95,7 +95,7 @@ fn body(ui: &mut Ui, tools: &ToolContext, rt: &Handle) {
     }
     ui.add_space(6.0);
     // (On the phone each stands under its name.)
-    let phone = super::far::phone();
+    let phone = super::far::narrow();
     egui::Grid::new("discord_routing").num_columns(if phone { 1 } else { 2 }).spacing([10.0, 8.0]).show(ui, |ui| {
         ui.label(RichText::new("INJECTION TARGET").font(label()).color(strip_ink()));
         if phone {

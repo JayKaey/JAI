@@ -308,7 +308,7 @@ fn line_chart(ui: &mut Ui, series: &[f64], unit: &str, min: Option<f64>, max: Op
 // ------------------------------------------------------------------------- markdown ----
 
 /// `**bold**` and `` `code` `` inside a line.
-fn inline(job: &mut LayoutJob, text: &str, size: f32, base: Color32, accent: Color32, code_bg: Color32, heading: bool) {
+fn inline(job: &mut LayoutJob, text: &str, size: f32, base: Color32, accent: Color32, heading: bool) {
     let family = if heading { super::bold_family() } else { egui::FontFamily::Proportional };
     let mut bold_on = heading;
     let mut code_on = false;
@@ -318,7 +318,7 @@ fn inline(job: &mut LayoutJob, text: &str, size: f32, base: Color32, accent: Col
             return;
         }
         let format = if code_on {
-            TextFormat { font_id: FontId::monospace(size - 1.0), color: accent, background: code_bg, ..Default::default() }
+            TextFormat { font_id: FontId::monospace(size - 1.0), color: accent, ..Default::default() }
         } else {
             TextFormat {
                 font_id: FontId::new(size, if bold_on { super::bold_family() } else { family.clone() }),
@@ -388,7 +388,7 @@ pub(super) fn markdown_view(ui: &mut Ui, p: &Palette, markdown: &str, accent: Co
         if !prefix.is_empty() {
             job.append(prefix, if prefix.starts_with('•') { (line.len() - trimmed.len()) as f32 * 4.0 } else { 0.0 }, TextFormat { font_id: FontId::proportional(size), color: accent, ..Default::default() });
         }
-        inline(&mut job, text, size, colour, accent, p.well_solid, heading);
+        inline(&mut job, text, size, colour, accent, heading);
         ui.label(job);
         if heading {
             ui.add_space(2.0);
@@ -510,6 +510,23 @@ fn ring(ui: &mut Ui, size: f32, fraction: f32, colour: Color32, big: &str, small
     crate::holo_kit::gauge(ui.painter(), rect.center(), size * 0.40, share, big, small, colour, 1.0);
 }
 
+/// Ring gauges beside each other, as many in a row as there is room for; those left over stand in the middle.
+fn rings(ui: &mut Ui, all: &[(f32, Color32, String, &str)]) {
+    const GAP: f32 = 8.0;
+    let width = ui.available_width();
+    let in_a_row = (((width + GAP) / (100.0 + GAP)) as usize).clamp(1, all.len().max(1));
+    let size = ((width + GAP) / in_a_row as f32 - GAP).min(190.0);
+    for row in all.chunks(in_a_row) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            ui.add_space((width + GAP - row.len() as f32 * (size + GAP)) / 2.0);
+            for (share, colour, big, small) in row {
+                ring(ui, size, *share, *colour, big, small);
+            }
+        });
+    }
+}
+
 /// A titled part of a live window (the kit's unboxed section: a tick, its name, a rule).
 fn section(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
     super::card(ui, title, |_| {}, body);
@@ -518,29 +535,23 @@ fn section(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
 /// CPU (overall gauge + every core), RAM + swap, GPU load / temperature / VRAM, with history.
 fn pc_stats_view(ui: &mut Ui, p: &Palette, app: &Jai, window: &str) {
     let t = app.telemetry();
-    let width = ui.available_width();
-    let wide = width >= 520.0;
-    let gauge = (width / if wide { 4.4 } else { 2.6 }).clamp(90.0, 190.0);
     let cpu_hist = history(ui, (window, "cpu"), t.cpu_usage_pct);
     let gpu = t.gpu.clone();
     let gpu_hist = gpu.as_ref().and_then(|g| g.utilization_pct).map(|u| history(ui, (window, "gpu"), u));
-    // Headline gauges, as many per row as fit.
-    ui.horizontal_wrapped(|ui| {
-        ring(ui, gauge, t.cpu_usage_pct / 100.0, capacity_colour(p, t.cpu_usage_pct), &format!("{:.0}%", t.cpu_usage_pct), "CPU");
-        ring(ui, gauge, t.ram_usage_pct / 100.0, capacity_colour(p, t.ram_usage_pct), &format!("{:.0}%", t.ram_usage_pct), "RAM");
-        if let Some(g) = &gpu {
-            let load = g.utilization_pct.unwrap_or(0.0);
-            ring(ui, gauge, load / 100.0, capacity_colour(p, load), &format!("{load:.0}%"), "GPU");
-            if let Some(temp) = g.temperature_c {
-                let hot = if temp >= 83.0 { p.alert } else if temp >= 75.0 { p.warn } else { p.accent };
-                ring(ui, gauge, (temp / 100.0).clamp(0.0, 1.0), hot, &format!("{temp:.0}°"), "GPU °C");
-            }
+    let load = |pct: f32, name| (pct / 100.0, capacity_colour(p, pct), format!("{pct:.0}%"), name);
+    let mut gauges = vec![load(t.cpu_usage_pct, "CPU"), load(t.ram_usage_pct, "RAM")];
+    if let Some(g) = &gpu {
+        gauges.push(load(g.utilization_pct.unwrap_or(0.0), "GPU"));
+        if let Some(temp) = g.temperature_c {
+            let hot = if temp >= 83.0 { p.alert } else if temp >= 75.0 { p.warn } else { p.accent };
+            gauges.push((temp / 100.0, hot, format!("{temp:.0}°"), "GPU °C"));
         }
-        if let Some(c) = t.cpu_temp_c {
-            let hot = if c >= 90.0 { p.alert } else if c >= 80.0 { p.warn } else { p.accent };
-            ring(ui, gauge, (c / 105.0).clamp(0.0, 1.0), hot, &format!("{c:.0}°"), "CPU °C");
-        }
-    });
+    }
+    if let Some(c) = t.cpu_temp_c {
+        let hot = if c >= 90.0 { p.alert } else if c >= 80.0 { p.warn } else { p.accent };
+        gauges.push((c / 105.0, hot, format!("{c:.0}°"), "CPU °C"));
+    }
+    rings(ui, &gauges);
     ui.add_space(6.0);
     section(ui, &format!("CPU · {} · {} THREADS{}", t.cpu_name.trim().to_uppercase(), t.cpu_cores, if t.cpu_freq_mhz > 0 { format!(" · {:.2} GHz", t.cpu_freq_mhz as f32 / 1000.0) } else { String::new() }), |ui| {
         line_chart(ui, &cpu_hist, "%", Some(0.0), Some(100.0), (ui.available_width() * 0.16).clamp(48.0, 110.0), true, p.accent);

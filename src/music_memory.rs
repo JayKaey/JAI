@@ -499,6 +499,19 @@ pub(crate) fn with_time(s: &str) -> Option<(String, String)> {
 
 /// `s`: the fast path's normalised phrase ("whats the last song").
 pub fn command(s: &str) -> Option<Value> {
+    // ("My song of the year", "my favourite band this month": the one he heard the most. Without a time it is a matter of taste.)
+    static OF_THE_YEAR: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?P<ask>(?:whats|whos|what (?:is|are|was|were)|who (?:is|are|was|were)|which (?:is|are|was|were)|play|play me|was (?:ist|sind|war|waren)|wer (?:ist|sind|war|waren)|spiele?) (?:my|meine?n?)) (?:(?:(?P<top>top(?: \w+)?)|number one|favou?rite|best|liebste[nrs]?|bestes?|besten)[ -])?(?:lieblings)?(?P<of>songs?|tracks?|music|artists?|bands?|singers?|albums?|alben|lied(?:er)?|künstler|sänger)(?: (?:of the year|des jahres)|(?P<when> (?:so far |of )?(?:this|last|dieses|diesen|letztes|letzten) (?:year|month|week|jahr|monat)))$")
+    });
+    let plain = OF_THE_YEAR.captures(s).map(|c| {
+        let when = c.name("when").map_or(crate::look_back::of_the_year(Local::now().date_naive()), |when| when.as_str().trim_start().trim_start_matches("of "));
+        format!("{} {} {} {when}", &c["ask"], c.name("top").map_or("top", |top| top.as_str()), c["of"].replace("alben", "albums"))
+    });
+    known(plain.as_deref().unwrap_or(s))
+}
+
+/// … in the words he reads it by.
+fn known(s: &str) -> Option<Value> {
     // (THIS: the song that plays.)
     const THIS: &str = r"(?:(?:this|that|the|diese[ns]?|das|den) (?:song|track|tune|one|lied|titel|stück)|this|that|it|es|das)";
     static LAST: LazyLock<[Regex; 3]> = LazyLock::new(|| {
@@ -539,7 +552,7 @@ pub fn command(s: &str) -> Option<Value> {
     });
     static PLAY: LazyLock<Regex> = LazyLock::new(|| {
         re(concat!(
-            r"^(?:play|put on|spiele?)(?: me| mir)? (?:(?P<top>(?:my |the |some of my |meine )?(?:most (?:played|heard|listened(?: to)?)(?: (?:songs?|tracks?|music))?|top (?:\w+ )?(?:songs|tracks|lieder)|favou?rites?(?: (?:songs?|tracks?|music))?|(?:meistgehörten|meistgespielten|liebsten) (?:lieder|songs)|lieblings(?:lieder|songs|musik)))",
+            r"^(?:play|put on|spiele?)(?: me| mir)? (?:(?P<top>(?:my |the |some of my |meine? )?(?:most (?:played|heard|listened(?: to)?)(?: (?:songs?|tracks?|music))?|top (?:\w+ )?(?:songs?|tracks?|lied(?:er)?)|favou?rites?(?: (?:songs?|tracks?|music))?|(?:meistgehörten|meistgespielten|liebsten) (?:lieder|songs)|lieblings(?:lieder|songs|musik)))",
             r"|(?P<heard>(?:the (?:songs?|music) (?:from|of)|what|the (?:songs|music)(?: that)?|was|die (?:lieder|musik|songs) von)(?: i| ich)?(?: (?:listened to|heard|played|gehört habe))?)",
             r"|(?P<old>(?:something|songs?|music|a song|some songs)(?: that)? i (?:havent|have not) (?:heard|listened to|played) (?:in|for) (?:a (?:long )?while|ages|a long time|months|weeks|some time)|an? old (?:favou?rite|song i like)|something old i (?:like|love)|(?:etwas|was|lieder)(?: das| die)? ich (?:schon )?(?:lange|ewig) nicht (?:mehr )?gehört habe))$"
         ))
@@ -1048,6 +1061,7 @@ mod tests {
         }
         assert!(sings("Queen, David Bowie", "queen") && sings("The Beatles", "beatles") && !sings("Queens of the Stone Age", "queen"));
         let asks = |said: &str| command(&crate::intents::normalize_phrase(said));
+        let year = crate::look_back::of_the_year(Local::now().date_naive());
         for (said, args) in [
             ("What was the last song?", json!({"action": "last"})),
             ("What song was playing before this?", json!({"action": "last"})),
@@ -1063,6 +1077,18 @@ mod tests {
             ("Wann habe ich das Lied zum ersten Mal gehört?", json!({"action": "first_heard"})),
             ("How often have I listened to anything by Judas Priest this month?", json!({"action": "count", "artist": "judas priest", "when": "this month"})),
             ("Which song do I play the most?", json!({"action": "top", "of": "song"})),
+            ("What was my song of the year?", json!({"action": "top", "of": "song", "when": year})),
+            ("Who was my artist of the year?", json!({"action": "top", "of": "artist", "when": year})),
+            ("What are my top songs of the year?", json!({"action": "top", "of": "song", "when": year})),
+            ("What were my top ten songs of the year?", json!({"action": "top", "of": "song", "when": year})),
+            ("Was waren meine Top-Songs des Jahres?", json!({"action": "top", "of": "song", "when": year})),
+            ("What was my song of this year?", json!({"action": "top", "of": "song", "when": "this year"})),
+            ("What was my favourite band last month?", json!({"action": "top", "of": "artist", "when": "last month"})),
+            ("Play my songs of the year", json!({"action": "play", "when": year, "which": "top"})),
+            ("Play my song of the year", json!({"action": "play", "when": year, "which": "top"})),
+            ("Spiele mein Lied des Jahres", json!({"action": "play", "when": year, "which": "top"})),
+            ("Was war mein Lied des Jahres?", json!({"action": "top", "of": "song", "when": year})),
+            ("Was war mein Lieblingslied dieses Jahr?", json!({"action": "top", "of": "song", "when": "dieses jahr"})),
             ("What are my most played songs this week?", json!({"action": "top", "of": "song", "when": "this week"})),
             ("Who do I listen to the most?", json!({"action": "top", "of": "artist"})),
             ("What band did I listen to most last month?", json!({"action": "top", "of": "artist", "when": "last month"})),

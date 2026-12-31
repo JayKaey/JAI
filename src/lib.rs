@@ -1545,6 +1545,9 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
         stark: stark::StarkSystems::open(&cfg.memory_db_path),
         caller: accounts::Caller::Sir,
     };
+    // (He counts the year's last seconds aloud, unless his voice is off.)
+    let (counts, modality) = (tts.clone(), tools.modality.clone());
+    fireworks::counts_with(move |word| counts.render(word, std::time::Duration::from_secs(12)), move || !modality.would(modality::Trigger::System, "").speaks());
     let stark_tools = tools.clone();
     let brain = brain::Brain::new(store.clone(), tools, Arc::clone(&llm));
     // Zero-VRAM standby: idle takes his ears and voice off the GPU; a hotkey or a word

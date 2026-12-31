@@ -1526,9 +1526,13 @@ pub fn layout(report: &Report, area: Rect, research: bool) -> Vec<Option<Rect>> 
 }
 
 
-/// On the phone they stand one below the other, each as wide as it is.
+/// On the phone they stand one below the other, each as wide as it is. An iPad has room for two or three beside each other.
 fn column(report: &Report, area: Rect) -> Vec<Option<Rect>> {
-    let (wide, mut y) = (area.width(), area.top());
+    const GAP: f32 = 14.0;
+    let sides = ((area.width() + GAP) / 400.0).floor().min(report.blocks.len() as f32).clamp(1.0, 3.0);
+    let wide = ((area.width() - GAP * (sides - 1.0)) / sides).min(640.0);
+    let left = area.center().x - (wide * sides + GAP * (sides - 1.0)) / 2.0;
+    let mut ends = vec![area.top(); sides as usize];
     let place = |block: &Block| {
         // (A text is as long as it is; what fills its room has proportions of its own.)
         let high = match &block.kind {
@@ -1538,8 +1542,10 @@ fn column(report: &Report, area: Rect) -> Vec<Option<Rect>> {
         };
         let known = picture_size(block).or(Some([4, 3]));
         let high = natural_size(block, vec2(wide, high), known).y;
-        let at = Rect::from_min_size(pos2(area.left(), y), vec2(wide, high));
-        y = at.bottom() + 14.0;
+        // (Where the most room is left.)
+        let side = (0..ends.len()).min_by(|a, b| ends[*a].total_cmp(&ends[*b])).unwrap_or(0);
+        let at = Rect::from_min_size(pos2(left + side as f32 * (wide + GAP), ends[side]), vec2(wide, high));
+        ends[side] = at.bottom() + GAP;
         Some(at)
     };
     report.blocks.iter().map(place).collect()
@@ -1548,7 +1554,7 @@ fn column(report: &Report, area: Rect) -> Vec<Option<Rect>> {
 /// How high the board is on a phone `wide` points across.
 pub fn height_on_the_phone(wide: f32) -> f32 {
     let b = board();
-    let shown = b.shown.as_ref().map_or(0.0, |shown| column(&shown.report, Rect::from_min_size(Pos2::ZERO, vec2(wide, 0.0))).iter().flatten().last().map_or(0.0, |r| r.bottom()));
+    let shown = b.shown.as_ref().map_or(0.0, |shown| column(&shown.report, Rect::from_min_size(Pos2::ZERO, vec2(wide, 0.0))).iter().flatten().fold(0.0, |low, r| r.bottom().max(low)));
     shown + if b.research.is_some() { RESEARCH_BLOCK_SIZE[1] + 14.0 } else { 0.0 }
 }
 
@@ -1730,7 +1736,7 @@ pub fn youtube_id(url: &str) -> Option<String> {
 pub const PHOTO_TILT: f32 = 0.08;
 
 /// The texture rect that crops an image of `size` to fill `r` (centred).
-fn cover_uv(size: [usize; 2], r: Rect) -> Rect {
+pub(crate) fn cover_uv(size: [usize; 2], r: Rect) -> Rect {
     let (iw, ih) = (size[0].max(1) as f32, size[1].max(1) as f32);
     let (rw, rh) = (r.width().max(1.0), r.height().max(1.0));
     let (mut u, mut v) = (1.0, 1.0);
@@ -2818,7 +2824,9 @@ impl BoardView {
                         self.paint_image_tilted(&p, photo, url, rt);
                     }
                     if images.len() > 1 {
-                        holo_kit::chip(&p, photo.right_bottom() - vec2(74.0, 20.0), &format!("{} PHOTOS", images.len()), t.ink(), true, 1.0);
+                        let count = format!("{} PHOTOS", images.len());
+                        let wide = holo::galley(&p, Face::Label, &count, 8.0, t.ink()).size().x + 12.0;
+                        holo_kit::chip(&p, photo.right_bottom() - vec2(wide + 6.0, 20.0), &count, t.ink(), true, 1.0);
                     }
                 }
                 holo::wrapped(&p, pos2(inner.left(), inner.bottom() - 13.0), inner.width(), Face::Label, caption, 8.0, a(t.ink(), 0.85), 1);
@@ -3215,6 +3223,9 @@ fn paint_map(p: &Painter, r: Rect, place: &str, lat: f64, lon: f64, span: f64, r
     job.wrap.overflow_character = Some('…');
     let galley = p.layout_job(job);
     let (left, bottom) = (r.left() + 14.0, r.bottom() - 30.0);
+    // (On dark ground, or the streets run through the words.)
+    holo::fade(&p, r.left(), r.right(), bottom - 4.0, bottom - galley.size().y - 26.0, t.void());
+    p.rect_filled(Rect::from_min_max(pos2(r.left(), bottom - 4.0), r.max), Rounding::ZERO, t.void());
     p.galley(pos2(left, bottom - galley.size().y), galley, t.ink());
     holo::text(&p, pos2(left, bottom + 4.0), Align2::LEFT_TOP, Face::Mono, &format!("{lat:.4}° N  {lon:.4}° E"), 10.5, t.muted());
 }
@@ -3468,16 +3479,22 @@ mod tests {
             assert_eq!(all.len(), report().blocks.len());
             assert!(all.windows(2).all(|two| two[0].bottom() < two[1].top()), "{all:?}");
             assert!(all.iter().all(|r| r.width() == 360.0 && r.height() > 60.0) && high > 700.0, "{high} {all:?}");
-            let mut view = BoardView::default();
-            let cut = crate::visual_ui_verifier::on_a_phone("board", &mut |ui| {
-                egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
-                    let wide = ui.available_width();
-                    let (area, _) = ui.allocate_exact_size(vec2(wide, height_on_the_phone(wide)), egui::Sense::hover());
-                    view.paint(ui, area, rt.handle());
-                });
-            });
-            assert_eq!(cut, Vec::<String>::new());
+            // On an iPad there are two beside each other, and none over another.
+            let all: Vec<Rect> = layout(&report(), Rect::from_min_size(Pos2::ZERO, vec2(1156.0, height_on_the_phone(1156.0))), false).into_iter().flatten().collect();
+            assert!(all[0].top() == all[1].top() && all.iter().enumerate().all(|(n, r)| r.right() <= 1156.0 && !all[..n].iter().any(|other| other.intersects(*r))), "{all:?}");
         });
+        // (Its blocks come up by the clock on the wall: until they stand.)
+        std::thread::sleep(Duration::from_millis(1800));
+        let mut view = BoardView::default();
+        let mut paints = |ui: &mut egui::Ui| {
+            egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
+                let wide = ui.available_width();
+                let (area, _) = ui.allocate_exact_size(vec2(wide, height_on_the_phone(wide)), egui::Sense::hover());
+                view.paint(ui, area, rt.handle());
+            });
+        };
+        assert_eq!(far::drawn_for(far::Seat::Phone, || crate::visual_ui_verifier::on_a_phone("board", &mut paints)), Vec::<String>::new());
+        assert_eq!(crate::visual_ui_verifier::on_an_ipad("board", &mut paints), Vec::<String>::new());
         far::drawn_for(far::Seat::Tv, || {
             let screen = Rect::from_min_size(Pos2::ZERO, vec2(720.0, 400.0));
             let all: Vec<Rect> = layout(&report(), screen, false).into_iter().flatten().collect();

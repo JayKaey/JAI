@@ -1029,6 +1029,8 @@ Only music players are watched, never what a browser plays.
   "how long did I listen to music this week?", "was lief gestern Abend?"
 - "How often have I heard this song?", "what are my most played songs this month?", "who do I listen
   to the most?" Lists open in a window. His day ends at five in the morning, as yours may.
+- "What was my song of the year?", "my artists of the year", "play my songs of the year", "my top songs last
+  month"; and "what was my game of the year?" for the games. All of it from what he noted on this PC.
 - "Play my most played songs", "play what I listened to yesterday", "play something I haven't heard
   in a while", "play something like this": the last looks at what stands beside the song in your own
   playlists, the shorter the list the more it says, with at most five songs of one artist.
@@ -1512,10 +1514,13 @@ the start; "put some widgets on the TV" adds your day.
 - **On the TV** they stand left and right of him on his page (see [Samsung TV](#samsung-tv)) and make room for a
   film, a picture, a sign, the large clock or the quiz.
 - **On the desktop** each is a small window of its own under your other windows (`gui_tiles.rs`). Drag it where you
-  want it: it stays there. The cross in its corner takes it away.
-- **By word:** "move the weather widget to the top left", "make the widgets on the TV bigger", "keep the clock
-  widget in front" (above your windows; "behind my windows" again), "take the weather widget off the TV",
-  "hide the widgets", "show my widgets", "what widgets are there?".
+  want it: it stays there. Its lower right corner makes it larger or smaller, the cross in the upper one takes it
+  away. The clock is the desktop's own where that stands: there is never a second one.
+- **The music** has the song's cover above its title, on the PC and on the TV.
+- **By word:** "move the weather widget to the top left", "make the widgets on the TV bigger", "make the music widget
+  twice as big", "make the weather widget normal size again", "keep the clock widget in front" (above your windows;
+  "behind my windows" again), "take the weather widget off the TV", "hide the widgets", "show my widgets", "what
+  widgets are there?". The TV and the PC each have a size of their own.
 - **On your phone** they are on his page under CONTROL, Widgets: a key each for the TV and the PC, and a line for a
   new one.
 
@@ -1536,8 +1541,11 @@ mean the latest one of that kind. "… in a new window" gives a note a window of
 the note" closes that too. "What's on the board?" names his board, blocks, windows and widgets.
 
 "Count down to New Year" opens a clock with the time that is left: seconds on the outer ring, minutes
-and hours on the two inside it. The last ten seconds stand large and tick; at midnight fireworks go up
-for a minute and a half over the year's figures, with their sound, and he wishes a happy new year.
+and hours on the two inside it. The last ten seconds stand large and he counts them aloud (they tick while his
+voice is muted); at midnight fireworks go up for a minute and a half over the year's figures, with their sound,
+and he wishes a happy new year. On the last day of the year "start the countdown" and "count down the last ten
+seconds out loud" mean the same. On the TV the countdown stands over your music, which plays on and
+gets quieter while he counts.
 "Wish Max a happy new year at midnight" waits until then and asks before the message goes out.
 "Show me fireworks" has them at once, "stop the fireworks" ends them. "When does the new year start in
 New York?" and "when is it midnight in Tokyo?" are answered with the time it is here then, and "where is
@@ -1973,7 +1981,7 @@ on the PC (Accounts), once per phone and browser; after that the phone stays log
 itself opens nothing. What the phone keeps is a key in a cookie that no script can read and no other
 page can use, and J.A.I. keeps only its fingerprint. Wrong passwords are counted: a handful for one
 name within ten minutes, and thirty a day from outside your home, whoever they come from; then the
-door is shut for a while, out there alone: at home you get in all the same. The PC notes quietly when a phone logs in. More, Logged-in phones lists them
+door is shut for a while, out there alone: at home you get in all the same. The PC notes quietly when a phone logs in. More, Logged-in devices lists them
 and logs one out, or all but this one; so do the Accounts window and "log out all my phones". Friends
 with an account of their own get their own page, without your PC's keys.
 
@@ -2006,7 +2014,20 @@ phone's keyboard. What opens from inside a window ("how it works" in the changes
 way back leads to the first. A window stands on one screen at a time. The keys above it send it to the TV or back to the
 PC, "Back" closes it, or gives it back to the PC if it came from there. Whatever only makes sense at the PC stays
 there: accounts, sign-ins, the voice set-up, target practice. So do the pictures of your cameras. A line of the phone network shows it a little coarser
-while something moves, and sharp again as soon as it rests.
+while something moves, and sharp again as soon as it rests. Every window fits the low page of a browser with its bars
+showing as well as the whole screen of the page on your home screen, upright and sideways; "close it", said to
+the phone, closes the one that stands there and nothing on the PC. (For the workshop: with `JAI_LAYOUT=1` the log
+names whatever a window cuts off or lays over something else on a far screen.)
+
+**On an iPad** (or another tablet, a laptop, a phone held sideways) the page has a layout of its own: the four keys
+stand at the left side with his core above them, and what has room stands side by side: his core beside your talk,
+where a line to write in is always there, the cover beside the music's keys, the remote beside the TV's apps, the
+settings of More in two columns. In a narrow half of a split screen it is the phone's page. His windows are drawn
+for the iPad's size too: a phone gets one thing below the other, an iPad held sideways gets them beside each other,
+as on the PC, a report's cards in two or three columns. "Show me the Earth on my iPad" and "let me listen to the music on
+my iPad" name it; "on my phone" means the phone. With a keyboard and trackpad on the iPad, two fingers scroll and
+zoom on the touch page and in his windows. Open the address that "pair my phone" shows in its browser and log in
+once, as on the phone.
 
 **The PC's sound on the phone.** The switch "Listen on this phone" (Control, Music) or "let me listen to
 the music on my phone" sends what the PC plays there: the music player's sound, or while it is silent
@@ -3338,6 +3359,9 @@ connections, under Samsung TV.
 TV", "pause the TV", "next channel on the TV", "switch the TV to HDMI 2", "open YouTube on the TV" (also
 Netflix, Prime Video, Disney Plus, Spotify, Apple TV, the ARD and ZDF Mediathek, Joyn, RTL+, DAZN and some
 more), "press OK on the TV", "go back on the TV", "is the TV on?". "Forget my TV" ends the connection.
+"Switch to ZDF" or "put RTL on" presses the channel's number; where a channel stands only your TV knows, so he
+asks once ("Which number is ZDF on your TV, Sir?") and keeps it. "ZDF is channel 2 on my TV" tells him at once, "what
+number is VOX on the TV?" asks him, and your phone's remote gets a key for every channel he knows.
 
 **Your phone is its remote.** Under Control, TV the phone's page says whether the TV is on, which app is open
 there and how loud it is, and one key turns it on or off. "Remote" has the arrows with OK, Back, Home, Source,
@@ -3377,7 +3401,7 @@ there in large letters. "Show it on the TV" is what came up last: a window of hi
 has just told you, before a video that waits in the browser or the program in front. "Show my holiday pictures on the
 TV", "show the pictures from yesterday on the TV": they take turns, and "next picture on the TV" turns to the next. "Put the timer on the TV", "show the time on the
 TV", "put happy birthday on the TV". "Count down to New Year on the TV" shows the last minute in large
-figures, then the year and fireworks. "Take that off the TV" ends it. While he speaks, a film is quieter.
+figures and he counts the last ten aloud, then the year and fireworks. "Take that off the TV" ends it. While he speaks, a film is quieter.
 
 **The party lyrics on the TV** (`gui_party_tv.rs`). "Move the party lyrics to my TV", "party lyrics on the TV",
 "schieb die Party Lyrics auf den Fernseher": he draws them for the TV alone, 1920 × 1080 and 60 pictures a second,

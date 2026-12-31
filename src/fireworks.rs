@@ -7,8 +7,8 @@ use crate::pattern::{re, Regex};
 use chrono::{Datelike, Local, TimeZone, Utc};
 use serde_json::{json, Value};
 use std::f32::consts::TAU;
-use std::sync::atomic::{AtomicI32, AtomicI64, AtomicU64, Ordering};
-use std::sync::LazyLock;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU64, Ordering};
+use std::sync::{LazyLock, OnceLock, RwLock};
 use std::time::Duration;
 
 /// When the first rockets burst (Unix time in milliseconds); 0: the window is closed.
@@ -26,6 +26,15 @@ const MIDDLE: u32 = 140;
 const FINALE: u32 = 44;
 /// The seconds that are ticked before it.
 const TICKED: f32 = 10.0;
+
+/// His voice, as samples at `tts::KOKORO_RATE`, and whether he is to be silent.
+struct Voice {
+    says: Box<dyn Fn(&str) -> Option<Vec<f32>> + Send + Sync>,
+    silent: Box<dyn Fn() -> bool + Send + Sync>,
+}
+static VOICE: OnceLock<Voice> = OnceLock::new();
+/// What he counts the last ten seconds with: the greeting first, then one to ten.
+static COUNT: RwLock<[Vec<f32>; 11]> = RwLock::new([const { Vec::new() }; 11]);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
@@ -120,8 +129,12 @@ fn open(at: i64, year: Option<i32>) {
             if left < TICKED + 2.0 {
                 crate::tts::wake_speaker();
             }
+            if year.is_some() && left < REHEARSED {
+                rehearse(at);
+                silent();
+            }
             if left < -2.0 {
-                if year.is_some() {
+                if year.is_some() && !greets() {
                     crate::kit_games::alert("Happy New Year, Sir.".into());
                 }
                 return;
@@ -129,6 +142,74 @@ fn open(at: i64, year: Option<i32>) {
             std::thread::sleep(Duration::from_secs_f32((left - TICKED - 1.0).clamp(0.5, 30.0)));
         }
     });
+}
+
+// --------------------------------------------------------------------------------- the count ----
+
+/// So many seconds before midnight he gets his voice ready for it.
+pub(crate) const REHEARSED: f32 = 90.0;
+
+/// The voice he counts with.
+pub fn counts_with(says: impl Fn(&str) -> Option<Vec<f32>> + Send + Sync + 'static, silent: impl Fn() -> bool + Send + Sync + 'static) {
+    let _ = VOICE.set(Voice { says: Box::new(says), silent: Box::new(silent) });
+}
+
+/// Whether he is to be silent, as it was asked last: the sound card's own thread has no time to ask.
+static SILENT: AtomicBool = AtomicBool::new(true);
+
+fn silent() -> bool {
+    let silent = VOICE.get().is_none_or(|voice| (voice.silent)());
+    SILENT.store(silent, Ordering::Release);
+    silent
+}
+
+/// He gets ready to count down to `at`, once: the highest figure first, and none that would come too late.
+pub(crate) fn rehearse(at: i64) {
+    static READY: AtomicI64 = AtomicI64::new(0);
+    const WORDS: [&str; 10] = ["One!", "Two!", "Three!", "Four!", "Five!", "Six!", "Seven!", "Eight!", "Nine!", "Ten!"];
+    if READY.swap(at, Ordering::AcqRel) == at {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("jai-count".into()).spawn(move || {
+        let Some(voice) = VOICE.get() else { return };
+        for figure in (0..=10usize).rev() {
+            let word = if figure > 0 { WORDS[figure - 1] } else if crate::party_guests::is_open() { "Happy New Year, everyone!" } else { "Happy New Year, Sir!" };
+            let left = || (at - Utc::now().timestamp_millis()) as f32 / 1000.0 - figure as f32;
+            let said = if left() < 0.8 { None } else { (voice.says)(word) }.filter(|_| left() > 0.0).unwrap_or_default();
+            // (It begins on the stroke: without the breath before it.)
+            let starts = said.iter().position(|s| s.abs() > 0.02).unwrap_or(0).saturating_sub(crate::tts::KOKORO_RATE as usize / 100);
+            COUNT.write().unwrap_or_else(|e| e.into_inner())[figure] = said[starts..].to_vec();
+        }
+    });
+}
+
+/// Whether he greets the year himself, on the stroke.
+pub(crate) fn greets() -> bool {
+    !silent() && COUNT.read().is_ok_and(|count| !count[0].is_empty())
+}
+
+/// Piece `n` of the count as a sound for the TV, which asks in good time.
+pub(crate) async fn piece(n: usize) -> Option<Vec<u8>> {
+    for _ in 0..30 {
+        if silent() {
+            return None;
+        }
+        if let Some(said) = COUNT.read().ok()?.get(n).filter(|said| !said.is_empty()) {
+            return Some(crate::tts::wav_i16(said, crate::tts::KOKORO_RATE));
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    None
+}
+
+/// What he says at `t`, where he has a word for that second.
+fn counted(count: &[Vec<f32>; 11], t: f32) -> Option<f32> {
+    let figure = if t < 0.0 { -t.floor() as usize } else { 0 };
+    let said = count.get(figure).filter(|said| !said.is_empty())?;
+    let at = (t + figure as f32) * crate::tts::KOKORO_RATE as f32;
+    let of = |n: usize| said.get(n).copied().unwrap_or(0.0);
+    let n = at as usize;
+    (figure > 0 || n < said.len()).then(|| of(n) + (of(n + 1) - of(n)) * at.fract())
 }
 
 // ------------------------------------------------------------------------------- the sounds ----
@@ -153,7 +234,7 @@ fn sound(rocket: &Rocket, tau: f32) -> f32 {
     (thump + crackle) * (0.5 + 0.5 * rocket.size)
 }
 
-/// Adds the ticks and the fireworks to `out`, as `tones::mix` adds its beeps; whether anything plays.
+/// Adds the count and the fireworks to `out`, as `tones::mix` adds its beeps; whether anything plays.
 pub fn mix(out: &mut [f32], rate: u32, clear: bool) -> bool {
     /// The moment the samples have reached: the clock itself jitters from one call to the next.
     static REACHED: AtomicU64 = AtomicU64::new(0);
@@ -173,16 +254,21 @@ pub fn mix(out: &mut [f32], rate: u32, clear: bool) -> bool {
             many += 1;
         }
     }
+    let count = COUNT.try_read().ok().filter(|_| year.is_some() && !SILENT.load(Ordering::Acquire));
     for (i, s) in out.iter_mut().enumerate() {
         let t = (from + i as f64 / rate) as f32;
-        if year.is_some() && (-TICKED..0.0).contains(&t) {
+        let said = count.as_ref().and_then(|count| counted(count, t));
+        *s += said.unwrap_or(0.0);
+        // (Without his voice the seconds tick.)
+        if said.is_none() && year.is_some() && (-TICKED..0.0).contains(&t) {
             let (second, tau) = (t.floor(), t - t.floor());
             let hz = if second >= -3.0 { 1174.7 } else { 880.0 };
             if tau < 0.09 {
                 *s += (TAU * hz * tau).sin() * 0.22 * (tau * 300.0).min(1.0) * (1.0 - tau / 0.09);
             }
         }
-        *s += heard[..many].iter().map(|rocket| sound(rocket, t - rocket.bursts)).sum::<f32>();
+        // (His greeting stands above the thunder.)
+        *s += heard[..many].iter().map(|rocket| sound(rocket, t - rocket.bursts)).sum::<f32>() * if said.is_some() { 0.45 } else { 1.0 };
     }
     true
 }
@@ -193,10 +279,15 @@ pub fn mix(out: &mut [f32], rate: u32, clear: bool) -> bool {
 pub fn command(s: &str) -> Option<Value> {
     const LEAD: &str = r"^(?:(?:please|bitte) )?(?:(?:start|begin|show(?: me| us)?|open|give me|do|make|launch|light|let off|set off|put on|(?:let'?s )?(?:have|see)|i want(?: to see)?|starte?|zeige?(?: mir| uns)?|mache?|öffne) )?(?:(?:the|a|an|some|your|my|den|das|ein|einen|etwas) )?";
     const YEAR: &str = r"(?:(?:the |das |zum |zu |ins )?(?:new year'?s?(?: day)?|neujahr|neuen? jahr|jahreswechsel|turn of the year)|(?:the year )?(?P<year>20\d\d))";
-    static COUNT: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"{LEAD}(?:count ?down (?:to|until|till|for|bis|zu|zum) {YEAR}|(?:new year'?s?|neujahrs?|silvester)[ -]?count ?down)$|^zähle? (?:die (?:zeit|stunden|sekunden) )?bis (?:neujahr|zum neuen jahr)(?: (?:runter|herunter))?$")));
+    const ALOUD: &str = "(?: (?:out loud|aloud|loudly|laut|(?:for|with|mit|für) (?:us|me|everyone|everybody|uns|alle)))?";
+    static COUNT: LazyLock<Regex> = LazyLock::new(|| {
+        re(&format!(r"{LEAD}(?:count ?down (?:to|until|till|for|bis|zu|zum) {YEAR}|(?:new year'?s?(?: eve)?|neujahrs?|silvester)[ -]?count ?down|count ?down the last (?:\w+ )?seconds (?:of the (?:old )?year|(?:to|until|till|before) (?:midnight|(?:the )?new year))){ALOUD}$|^zähle? (?:die (?:zeit|stunden|sekunden) )?bis (?:neujahr|zum neuen jahr)(?: (?:runter|herunter))?{ALOUD}$"))
+    });
+    // ("Start the countdown", "count down the last ten seconds": on the year's last day there is but one.)
+    static TODAY: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^(?:(?:please|bitte) )?(?:(?:start|begin|launch|do|put on|run|starte?|beginne?) (?:the |our |den )?count ?down(?: (?:to|until|till|bis) (?:midnight|mitternacht))?|count ?down (?:to midnight|bis mitternacht)|count(?: ?down)? the last (?:\w+ )?seconds|zähle? die letzten (?:\w+ )?sekunden(?: bis (?:mitternacht|neujahr|zum neuen jahr))?(?: (?:runter|herunter))?)(?: now| jetzt)?{ALOUD}$")));
     static FIRE: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"{LEAD}(?:fireworks?(?: show| display)?|feuerwerk)$")));
     static END: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:stop|end|close|cancel|turn off|beende|stoppe?|schließe?|mach) (?:the |my |das |den )?(?:fireworks?(?: show)?|feuerwerk|(?:new year'?s?|neujahrs?|silvester)[ -]?count ?down)(?: aus| zu)?$"));
-    let s = s.trim().trim_end_matches(['?', '.', '!']).trim();
+    let s = &s.trim().trim_end_matches(['?', '.', '!']).trim().replacen("count us down", "count down", 1);
     // (While it stands there "the countdown" is this one.)
     static THIS_ONE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:stop|close|end|cancel|hide|beende|stoppe?|schließe?) (?:the |den )?count ?down$"));
     if END.is_match(s) || is_open() && THIS_ONE.is_match(s) {
@@ -205,9 +296,16 @@ pub fn command(s: &str) -> Option<Value> {
     if FIRE.is_match(s) {
         return Some(json!({"action": "fireworks"}));
     }
+    if last_day(Local::now().date_naive()) && TODAY.is_match(s) {
+        return Some(json!({"action": "new_year"}));
+    }
     let c = COUNT.captures(s)?;
     let next = Local::now().year() + 1;
     c.name("year").is_none_or(|year| year.as_str().parse() == Ok(next)).then(|| json!({"action": "new_year"}))
+}
+
+pub(crate) fn last_day(today: chrono::NaiveDate) -> bool {
+    (today.month(), today.day()) == (12, 31)
 }
 
 pub fn run(args: &Value) -> Result<String, String> {
@@ -230,7 +328,7 @@ pub fn run(args: &Value) -> Result<String, String> {
             // (Days and hours, or hours and minutes; the seconds are on the clock.)
             let (days, rest) = (left / 86_400, left % 86_400);
             let span = match days {
-                0 => crate::reminders::spoken_duration(rest - rest % 60),
+                0 => crate::reminders::spoken_duration((rest + 30) / 60 * 60),
                 1 if rest < 3600 => "1 day".to_string(),
                 _ if rest < 3600 => format!("{days} days"),
                 _ => format!("{days} day{} and {}", if days == 1 { "" } else { "s" }, crate::reminders::spoken_duration(rest - rest % 3600)),
@@ -246,13 +344,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn he_counts_on_the_stroke() {
+        let mut count: [Vec<f32>; 11] = Default::default();
+        count[3] = vec![0.5; 12_000];
+        count[0] = vec![0.25; 24_000];
+        let at = |t: f32| counted(&count, t);
+        // Three for half a second, then nothing until the next, which he has no word for: it ticks.
+        assert_eq!((at(-3.0), at(-2.6), at(-2.2), at(-1.9), at(-3.1)), (Some(0.5), Some(0.5), Some(0.0), None, None));
+        // The greeting is over after a second, and before the ten there is nothing.
+        assert_eq!((at(0.0), at(0.9), at(1.5), at(-10.5)), (Some(0.25), Some(0.25), None, None));
+        // With nobody to ask he is silent, and it ticks.
+        assert!(VOICE.get().is_some() || silent() && SILENT.load(Ordering::Acquire));
+    }
+
+    #[test]
     fn the_orders_are_read() {
-        for said in ["count down to new year", "countdown to new years", "start the new years countdown", "show me the new year's countdown", "countdown bis neujahr", "silvester countdown", "zähle bis neujahr runter"] {
+        for said in ["count down to new year", "countdown to new years", "start the new years countdown", "show me the new year's countdown", "countdown bis neujahr", "silvester countdown", "start the new year's eve countdown", "count us down to the new year", "zähle bis neujahr runter", "count down to new year out loud", "count down the last ten seconds of the year", "count down the last 20 seconds to midnight with us"] {
             assert_eq!(command(said), Some(json!({"action": "new_year"})), "{said}");
         }
         assert_eq!(command(&format!("count down to {}", Local::now().year() + 1)), Some(json!({"action": "new_year"})));
         for said in ["show me fireworks", "fireworks", "let off some fireworks", "zeig mir ein feuerwerk", "start the fireworks"] {
             assert_eq!(command(said), Some(json!({"action": "fireworks"})), "{said}");
+        }
+        for said in ["start the countdown", "count down the last ten seconds", "begin the countdown now", "start the countdown to midnight", "count us down to midnight", "count the last ten seconds out loud", "zähl die letzten zehn sekunden bis mitternacht runter", "zähl die letzten zehn sekunden runter"] {
+            assert_eq!(command(said).is_some(), last_day(Local::now().date_naive()), "{said}");
         }
         assert_eq!(command("stop the fireworks"), Some(json!({"action": "end_show"})));
         for said in ["put on some fireworks", "lets have some fireworks", "start the fireworks"] {

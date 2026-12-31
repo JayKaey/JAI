@@ -1397,12 +1397,19 @@ pub fn command(s: &str) -> Option<Value> {
             return act(action);
         }
     }
+    const HINT: [&str; 15] = [
+        "give me a hint", "a hint", "a hint please", "hint", "hint please", "what should i play", "what would you play", "whats my best move", "what is my best move", "gib mir einen tipp", "tipp", "ein tipp",
+        "was soll ich ziehen", "was würdest du ziehen", "help me with my move",
+    ];
     if !is_open() {
-        return None;
+        // (He has just looked away from the board: it is about that game still.)
+        let lately = || view(|g| g.his_turn() && !g.moves.is_empty() && g.at.elapsed() < AT_THE_BOARD) == Some(true);
+        return if HINT.contains(&s) && lately() { act("hint") } else { None };
     }
     match s {
+        _ if HINT.contains(&s) => return act("hint"),
         "take that back" | "take it back" | "take my move back" | "take back my move" | "take back my last move" | "undo my move" | "undo my last move" | "nimm den zug zurück" | "nimm meinen zug zurück" | "zug zurück" => return act("back"),
-        "give me a hint" | "a hint" | "a hint please" | "hint" | "hint please" | "what should i play" | "what would you play" | "whats my best move" | "what is my best move" | "gib mir einen tipp" | "tipp" | "ein tipp" | "was soll ich ziehen" | "was würdest du ziehen" => return act("hint"),
+
         "show me the solution" | "whats the solution" | "what is the solution" | "the solution" | "solution" | "solve it" | "solve it for me" | "zeig mir die lösung" | "was ist die lösung" | "die lösung" if view(|g| g.puzzle.is_some()) == Some(true) => return act("solution"),
         "i resign" | "i give up" | "ich gebe auf" | "you win" | "du hast gewonnen" => return act("resign"),
         "new game" | "another game" | "rematch" | "neues spiel" | "neue partie" | "noch eine partie" | "revanche" => return Some(json!({ "action": "start", "new": true })),

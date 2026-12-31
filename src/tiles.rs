@@ -10,11 +10,12 @@ use crate::location_engine::{weather_code_text, CurrentWeather, HourWeather};
 use crate::pattern::{re, Regex};
 use crate::tools::ToolContext;
 use chrono::{Local, NaiveDateTime};
+use eframe::egui::ColorImage;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
@@ -63,8 +64,9 @@ pub struct Widget {
     pub screen: bool,
     /// Where Sir put it on his screens (its top left corner in pixels over all of them).
     pub at: Option<[i32; 2]>,
-    /// 1: as large as he makes them.
+    /// 1: as large as he makes them. On the TV its own, once the two were told apart.
     pub size: f32,
+    pub tv_size: Option<f32>,
     /// The monitor of his it is to stand on, as he counts them, until it has its place there.
     pub monitor: Option<usize>,
     /// In front of every other window, not on the desktop behind them.
@@ -74,6 +76,16 @@ pub struct Widget {
     /// The older one stands first.
     pub turn: u64,
 }
+
+impl Widget {
+    fn size_there(&self) -> f32 {
+        self.tv_size.unwrap_or(self.size).clamp(LEAST, 1.3)
+    }
+}
+
+/// How small and how large one may be on the PC.
+const LEAST: f32 = 0.7;
+const LARGEST: f32 = 3.0;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Row {
@@ -107,6 +119,9 @@ pub struct Tile {
     pub rows: Vec<Row>,
     /// A drawing beside the figure: lines on a field of 24 by 24.
     pub icon: Vec<Vec<[f32; 2]>>,
+    /// The song whose picture stands above its name (`cover`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub cover: String,
     /// The last look failed: this is what was true before.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub old: bool,
@@ -183,7 +198,7 @@ fn keep(widget: Widget) {
 
 fn store(mut widget: Widget) {
     let mut all = all();
-    widget.size = if widget.size.is_finite() { widget.size.clamp(0.7, 2.0) } else { 1.0 };
+    widget.size = if widget.size.is_finite() { widget.size.clamp(LEAST, LARGEST) } else { 1.0 };
     let gone = !widget.tv && !widget.screen;
     let at = all.iter().position(|w| w.name == widget.name);
     let comes = widget.screen && !at.is_some_and(|at| all[at].screen);
@@ -217,6 +232,21 @@ pub fn moved(name: &str, at: [i32; 2]) {
     }
 }
 
+/// Sir draws it larger or smaller by its corner, on the PC alone. Kept once he lets go (`done`).
+pub fn sized(name: &str, size: f32, done: bool) {
+    let with = |w: &mut Widget| (w.tv_size, w.size) = (Some(w.size_there()), size.clamp(LEAST, LARGEST));
+    if done {
+        return change(name, |w| {
+            with(w);
+            w.at = crate::gui_tiles::kept_whole(w).or(w.at);
+        });
+    }
+    if let Some(w) = lock(&STATE).widgets.as_mut().and_then(|all| all.iter_mut().find(|w| w.name == name)) {
+        with(w);
+    }
+    changed(true);
+}
+
 /// Its cross was clicked: it leaves the desktop.
 pub fn put_away(name: &str) {
     change(name, |w| w.screen = false);
@@ -229,9 +259,18 @@ fn shown(on: impl Fn(&Widget) -> bool) -> Vec<(Widget, Tile)> {
     widgets.into_iter().filter(|w| on(w)).filter_map(|w| held.get(&w.name).filter(|h| !h.tile.empty).map(|h| (w, h.tile.clone()))).collect()
 }
 
+/// Whether his own clock stands on the desktop.
+static OWN_CLOCK: AtomicBool = AtomicBool::new(false);
+
+/// No second clock beside his own: the widget rests meanwhile, and stands there again without it. (One that Sir wanted on a
+/// monitor of its own or in front of his windows stays.)
+fn rests(w: &Widget) -> bool {
+    w.what == What::Clock && w.monitor.is_none() && !w.front && OWN_CLOCK.load(Ordering::Acquire)
+}
+
 /// What stands on his desktop.
 pub fn on_screen() -> Vec<(Widget, Tile)> {
-    shown(|w| w.screen)
+    shown(|w| w.screen && !rests(w))
 }
 
 /// What stands on the TV, as its page is told.
@@ -239,7 +278,7 @@ pub fn on_tv() -> Value {
     let tile = |(w, tile): (Widget, Tile)| {
         let mut told = json!(tile);
         told["name"] = json!(w.name);
-        told["size"] = json!(w.size);
+        told["size"] = json!(w.size_there());
         told["right"] = json!(w.right);
         told
     };
@@ -247,10 +286,20 @@ pub fn on_tv() -> Value {
 }
 
 /// For the phone's page: which there are, which he has ready, and where each stands.
-pub fn told() -> Value {
-    let have = all();
-    let ready = KNOWN.iter().filter(|(name, ..)| !have.iter().any(|w| w.name == *name)).map(|(name, ..)| json!({ "name": name, "tv": false, "screen": false }));
-    Value::Array(have.iter().map(|w| json!({ "name": w.name, "tv": w.tv, "screen": w.screen })).chain(ready).collect())
+pub fn told(ctx: &ToolContext) -> Value {
+    let (have, clock) = (all(), own_clock(ctx) == Some(true));
+    let ready = KNOWN.iter().filter(|(name, ..)| !have.iter().any(|w| w.name == *name)).map(|(name, what, _)| json!({ "name": name, "tv": false, "screen": clock && *what == What::Clock }));
+    Value::Array(have.iter().map(|w| json!({ "name": w.name, "tv": w.tv, "screen": w.screen || clock && w.what == What::Clock })).chain(ready).collect())
+}
+
+/// Where he is the desktop he has a clock there already: that one is the PC's, and whether it stands. None: he is no
+/// desktop, and the widget is the only one.
+fn own_clock(ctx: &ToolContext) -> Option<bool> {
+    crate::wallpaper::in_use().then(|| ctx.config.read(|c| c.interface.desk_clock))
+}
+
+async fn set_own_clock(ctx: &ToolContext, on: bool) -> String {
+    Box::pin(ctx.execute("configure_interface", &json!({ "desk_clock": on }))).await.output
 }
 
 // ------------------------------------------------------------------------------------------- what they show ----
@@ -267,6 +316,10 @@ pub fn start(ctx: ToolContext, shutdown: tokio_util::sync::CancellationToken) {
             let widgets = all();
             if widgets.is_empty() {
                 continue;
+            }
+            let own = own_clock(&ctx) == Some(true);
+            if OWN_CLOCK.swap(own, Ordering::AcqRel) != own {
+                changed(true);
             }
             let (tv, game) = (crate::tv::page_there(), crate::hud_feel::game_in_front());
             // (Beside a game none that may ask the language model.)
@@ -347,8 +400,9 @@ async fn look(ctx: &ToolContext, w: &Widget) -> Result<(Tile, Duration), String>
             (day_tile(next, now), secs(150))
         }
         What::Music => {
-            let song = crate::music::now_playing().await.filter(|p| p.playing && !p.title.is_empty());
-            (song.map_or_else(|| Tile { empty: true, ..Tile::default() }, |p| Tile { label: "Now playing".into(), line: p.title, rows: if p.artist.is_empty() { Vec::new() } else { vec![row(p.artist, "")] }, ..Tile::default() }), secs(3))
+            let Some(p) = crate::music::now_playing().await.filter(|p| p.playing && !p.title.is_empty()) else { return Ok((Tile { empty: true, ..Tile::default() }, secs(3))) };
+            let cover = cover_of(&p).await;
+            (Tile { label: "Now playing".into(), cover, line: p.title, rows: if p.artist.is_empty() { Vec::new() } else { vec![row(p.artist, "")] }, ..Tile::default() }, secs(3))
         }
         What::Timers => {
             let now = crate::widgets::now_ms();
@@ -362,6 +416,38 @@ async fn look(ctx: &ToolContext, w: &Widget) -> Result<(Tile, Duration), String>
         What::Pc => (pc_tile(&ctx.monitor.latest()), secs(3)),
         What::Asks => (ask(ctx, w).await?, secs(w.every.clamp(60, 86_400))),
     })
+}
+
+/// The picture of the song that plays: whose it is, how often it was asked for, and what came.
+static COVER: Mutex<(String, u32, Option<Arc<ColorImage>>)> = Mutex::new((String::new(), 0, None));
+
+pub fn cover(of: &str) -> Option<Arc<ColorImage>> {
+    let kept = lock(&COVER);
+    kept.2.clone().filter(|_| kept.0 == of)
+}
+
+/// The song, if its picture is there. (A player names a new song at once and its cover once it has loaded it: asked for a
+/// few times.)
+async fn cover_of(p: &crate::music::NowPlaying) -> String {
+    let of = format!("{} · {}", p.title, p.artist);
+    {
+        let mut kept = lock(&COVER);
+        if kept.0 != of {
+            *kept = (of.clone(), 0, None);
+        }
+        kept.1 += 1;
+        if kept.2.is_some() || kept.1 > 10 {
+            return if kept.2.is_some() { of } else { String::new() };
+        }
+    }
+    let Some(bytes) = crate::music::cover(&p.app, &p.title).await else { return String::new() };
+    let Some(picture) = tokio::task::spawn_blocking(move || crate::image_viewer::decode(&bytes, 640)).await.ok().flatten() else { return String::new() };
+    let mut kept = lock(&COVER);
+    if kept.0 != of {
+        return String::new();
+    }
+    kept.2 = Some(Arc::new(picture));
+    of
 }
 
 fn weather_tile(now: &CurrentWeather, hours: &[HourWeather], at: NaiveDateTime) -> Tile {
@@ -696,7 +782,7 @@ pub fn command(original: &str) -> Option<Value> {
     static PLAIN: LazyLock<Regex> = LazyLock::new(|| rule(r"(?P<verb>put up|put|show|display|zeige?|add|place|pin|stick|hang|keep|leave|i want|i need|i would like|id like|i d like|i also want|have|lege?|mache?|ich will|ich möchte)(?: me| us| mir)? (?P<what>.+?) ON(?: (?:all the time|always|permanently|too|as well|as a widget|as widgets|please|dauerhaft|immer))?"));
     static OFF: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:remove|delete|clear|take(?: down| away| off)?|hide|close|drop|get rid of|turn off|entferne?|lösche?|nimm)(?: me)? (?P<what>.+?)(?P<word>[ -]?widgets?)?(?: (?:down|away|weg))?(?: ON)?(?: weg)?"));
     static PLACE: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:move|put|shift|place|bring|schiebe?|setze?) (?P<what>.+?)(?:[ -]?widgets?)? (?:to|in|into|on|at|nach|in die|auf die) (?:the |my )?(?P<spot>(?:top|upper|bottom|lower)[ -](?:left|right)|left|right|links|rechts|(?:oben|unten) (?:links|rechts))(?:[ -]?(?:hand)?[ -]?(?:corner|side|ecke|seite))?(?: ON)?"));
-    static SIZE: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:make|mache?) (?P<what>.+?)(?:[ -]?widgets?)?(?: (?:a bit|a little|much|even|etwas|viel))? (?P<how>bigger|larger|smaller|größer|kleiner|normal(?: size)?)(?: ON)?"));
+    static SIZE: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:make|mache?) (?P<what>.+?)(?:[ -]?widgets?)?(?: (?:(?P<bit>a (?:tiny |little )?bit|a little|slightly|etwas|ein bisschen)|(?P<much>a lot|much|way|far|viel|deutlich)|even|noch))? (?P<how>bigger|larger|smaller|größer|kleiner|huge|tiny|riesig|winzig|twice as (?:big|large)|double(?: the| its)? size|doppelt so groß|half as (?:big|large)|half(?: the| its)? size|halb so groß|normal(?: size)?)(?: (?:again|wieder))?(?: ON)?"));
     static FRONT: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:keep|put|bring|pin|leave|have|lass|halte) (?P<what>.+?)(?:[ -]?widgets?)? (?P<how>(?:always )?(?:in front|on top)(?: of (?:everything|all|(?:all )?(?:my |the )?(?:other )?windows))?|(?:back )?behind (?:everything|(?:all )?(?:my |the )?(?:other )?windows)|(?:back )?on the desktop again|im vordergrund|hinter (?:den|die|meine|meinen) fenstern?)"));
     let s = crate::intents::normalize_phrase(original);
     if !s.contains("widget") && !KNOWN.iter().any(|(own, _, others)| s.contains(own) || others.iter().any(|o| s.contains(o))) && all().iter().all(|w| !s.contains(&w.name)) {
@@ -741,8 +827,23 @@ pub fn command(original: &str) -> Option<Value> {
         return Some(json!({ "action": "front", "what": name, "front": !["behind", "desktop", "hinter"].iter().any(|w| c["how"].contains(w)) }));
     }
     if let Some((c, name)) = SIZE.captures(&s).and_then(|c| there(&c["what"]).map(|name| (c, name))) {
-        let by = match &c["how"] { "smaller" | "kleiner" => 0.8, "bigger" | "larger" | "größer" => 1.25, _ => 0.0 };
-        return Some(json!({ "action": "size", "what": name, "by": by }));
+        let far = if c.name("bit").is_some() { 0.5 } else if c.name("much").is_some() { 2.2 } else { 1.0 };
+        let by = match &c["how"] {
+            "smaller" | "kleiner" => 0.8f64.powf(far),
+            "bigger" | "larger" | "größer" => 1.25f64.powf(far),
+            "huge" | "riesig" => 9.0,
+            "tiny" | "winzig" => 0.1,
+            how if how.starts_with("half") || how.starts_with("halb") => 0.5,
+            how if how.starts_with("normal") => 0.0,
+            _ => 2.0,
+        };
+        let mut order = json!({ "action": "size", "what": name, "by": (by * 100.0).round() / 100.0 });
+        // ("The widgets on the TV": its place may stand beside its name.)
+        let place = if on(&c).is_empty() { c["what"].split_once(" on ").map_or("", |(_, place)| where_named(place)) } else { on(&c) };
+        if !place.is_empty() {
+            order["on"] = json!(place);
+        }
+        return Some(order);
     }
     if let Some((c, name)) = PLACE.captures(&s).and_then(|c| there(&c["what"]).map(|name| (c, name))) {
         let spot = c["spot"].replace('-', " ").replace("upper", "top").replace("oben", "top").replace("lower", "bottom").replace("unten", "bottom").replace("links", "left").replace("rechts", "right");
@@ -888,6 +989,12 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
                 Err(which) if which.starts_with("Which") => return Ok(which),
                 some => some.unwrap_or_default().into_iter().filter(stands).collect(),
             };
+            // (The clock on the PC may be his own. The widget that rests beside it goes with it.)
+            let clock = !every && names.iter().any(|name| known(name).is_some_and(|(_, what)| what == What::Clock));
+            if clock && screen && own_clock(ctx) == Some(true) && gone.iter().all(|w| rests(w) && (to == "screen" || !w.tv)) {
+                gone.into_iter().for_each(|w| keep(Widget { screen: false, ..w }));
+                return Ok(set_own_clock(ctx, false).await);
+            }
             // (All of them: the HUD's own as well, where his screen is meant.)
             let huds = if every && (to.is_empty() || screen) { ctx.widgets.widgets() } else { Vec::new() };
             if gone.is_empty() && huds.is_empty() {
@@ -937,9 +1044,13 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
             let by = args["by"].as_f64().unwrap_or(1.25) as f32;
             let mut end = false;
             for widget in meant()? {
-                let size = if by <= 0.0 { 1.0 } else { widget.size * by };
-                end |= !(0.7..=2.0).contains(&size);
-                keep(Widget { size, ..widget });
+                // (Without a word of where: on both.)
+                let next = |here: bool, now: f32| if !here { now } else if by <= 0.0 { 1.0 } else { now * by };
+                let (size, there) = (next(to != "tv", widget.size), next(to != "screen", widget.size_there()));
+                end |= widget.screen && to != "tv" && !(LEAST..=LARGEST).contains(&size) || widget.tv && to != "screen" && !(LEAST..=1.3).contains(&there);
+                let mut widget = Widget { size: size.clamp(LEAST, LARGEST), tv_size: Some(there), ..widget };
+                widget.at = crate::gui_tiles::kept_whole(&widget).or(widget.at);
+                keep(widget);
             }
             Ok(if end { "That is as far as it goes, Sir." } else { "Done, Sir." }.into())
         }
@@ -977,6 +1088,8 @@ async fn put(ctx: &ToolContext, names: &[String], tv: bool, screen: bool, monito
         return Err(format!("{MOST} widgets are as many as I keep, Sir."));
     }
     let (mut done, mut built, mut building, mut new) = (Vec::new(), None, false, false);
+    // (His own clock is the PC's: it is shown, no second one beside it.)
+    let (own, mut desk) = (if screen && monitor.is_none() { own_clock(ctx) } else { None }, false);
     for name in names {
         let widget = match (there(name), known(name)) {
             (Some(widget), _) => widget,
@@ -992,6 +1105,12 @@ async fn put(ctx: &ToolContext, names: &[String], tv: bool, screen: bool, monito
                 widget
             }
         };
+        let his = own.filter(|_| widget.what == What::Clock);
+        if his == Some(false) {
+            set_own_clock(ctx, true).await;
+        }
+        (desk, new) = (desk || his.is_some(), new || his == Some(false));
+        let screen = screen && his.is_none();
         new |= tv && !widget.tv || screen && (!widget.screen || monitor.is_some());
         done.push(widget.name.clone());
         // (A new one goes to the side of the TV where fewer stand.)
@@ -1017,7 +1136,7 @@ async fn put(ctx: &ToolContext, names: &[String], tv: bool, screen: bool, monito
     if tv && !crate::tv::page_there() {
         line.push_str(" I am not on the TV yet. Shall I go there?");
         ctx.focus.note_offer(crate::focus::PendingOffer { tool: crate::tv::TOOL.into(), args: json!({ "action": "talk", "on": true }), terminate: None });
-    } else if screen && new && monitor.is_none() && done.len() == 1 && crate::gui_tiles::covered(&done[0]) {
+    } else if screen && new && !desk && monitor.is_none() && done.len() == 1 && crate::gui_tiles::covered(&done[0]) {
         line.push_str(" Your windows cover it. Shall I keep it in front?");
         ctx.focus.note_offer(crate::focus::PendingOffer { tool: TOOL.into(), args: json!({ "action": "front", "what": done[0], "front": true }), terminate: None });
     }
@@ -1035,6 +1154,13 @@ pub(crate) mod tests {
 
     fn at(h: u32, m: u32) -> NaiveDateTime {
         chrono::NaiveDate::from_ymd_opt(2026, 12, 30).unwrap().and_hms_opt(h, m, 0).unwrap()
+    }
+
+    /// A made-up song's picture, of that size.
+    pub(crate) fn a_cover([w, h]: [usize; 2]) -> String {
+        let at = |x: usize, y: usize| eframe::egui::Color32::from_rgb((x * 200 / w) as u8 + 40, (y * 120 / h) as u8 + 30, if (x + y) / 24 % 2 == 0 { 150 } else { 60 });
+        *lock(&COVER) = ("A song".into(), 1, Some(Arc::new(ColorImage { size: [w, h], pixels: (0..w * h).map(|n| at(n % w, n / w)).collect() })));
+        "A song".into()
     }
 
     fn fresh() -> std::sync::MutexGuard<'static, ()> {
@@ -1096,7 +1222,11 @@ pub(crate) mod tests {
             ("Remove the clock widget", json!({ "action": "remove", "what": "clock", "on": "" })),
             ("Take the clock widget off my screen", json!({ "action": "remove", "what": "clock", "on": "screen" })),
             ("Make the clock bigger", json!({ "action": "size", "what": "clock", "by": 1.25 })),
-            ("Make the widgets on the TV smaller", json!({ "action": "size", "what": "all", "by": 0.8 })),
+            ("Make the clock widget twice as big", json!({ "action": "size", "what": "clock", "by": 2.0 })),
+            ("Make the clock a lot smaller on the TV", json!({ "action": "size", "what": "clock", "by": 0.61, "on": "tv" })),
+            ("Mach die Uhr etwas größer", json!({ "action": "size", "what": "clock", "by": 1.12 })),
+            ("Make the clock normal size again", json!({ "action": "size", "what": "clock", "by": 0.0 })),
+            ("Make the widgets on the TV smaller", json!({ "action": "size", "what": "all", "by": 0.8, "on": "tv" })),
             ("Keep all widgets in front", json!({ "action": "front", "what": "all", "front": true })),
             ("Move the clock widget to my second monitor", json!({ "action": "put", "what": ["clock"], "on": "screen", "monitor": 2 })),
             ("Hide the widgets", json!({ "action": "remove", "what": "all", "on": "" })),
@@ -1117,6 +1247,11 @@ pub(crate) mod tests {
         // What stands nowhere any more is forgotten; what Sir moved keeps its place.
         moved("clock", [40, 60]);
         assert_eq!(named("clock").unwrap().at, Some([40, 60]));
+        // Drawn larger by its corner on the PC, it stays on the TV as it was; no further than it goes.
+        sized("clock", 1.8, false);
+        assert!(named("clock").is_some_and(|w| w.size == 1.8 && w.size_there() == 1.0));
+        sized("clock", 99.0, true);
+        assert!(named("clock").is_some_and(|w| w.size == LARGEST && w.size_there() == 1.0));
         put_away("clock");
         assert!(named("clock").is_some_and(|w| w.tv && !w.screen));
         keep(Widget { tv: false, ..named("clock").unwrap() });
@@ -1154,6 +1289,16 @@ pub(crate) mod tests {
         assert_eq!(all().iter().map(|w| (w.name.as_str(), w.at)).collect::<Vec<_>>(), [("clock", Some([39, 39]))]);
         put_away("clock");
         assert!(all().is_empty());
+    }
+
+    #[test]
+    fn a_clock_rests_beside_his_own() {
+        let clock = Widget { name: "clock".into(), what: What::Clock, screen: true, ..Widget::default() };
+        assert!(!rests(&clock));
+        OWN_CLOCK.store(true, Ordering::Release);
+        assert!(rests(&clock) && !rests(&Widget { front: true, ..clock.clone() }) && !rests(&Widget { monitor: Some(2), ..clock.clone() }) && !rests(&Widget { what: What::Weather, ..clock.clone() }));
+        OWN_CLOCK.store(false, Ordering::Release);
+        assert!(!rests(&clock));
     }
 
     #[test]

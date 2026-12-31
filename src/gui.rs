@@ -2598,12 +2598,18 @@ fn card<R>(ui: &mut Ui, title: &str, aux: impl FnOnce(&mut Ui), body: impl FnOnc
         ui.set_width(ui.available_width());
         let (tick, _) = ui.allocate_exact_size(vec2(3.0, 11.0), Sense::hover());
         ui.painter().rect_filled(tick, Rounding::ZERO, t.accent());
-        let name = ui.label(RichText::new(title.to_uppercase()).font(holo::font(Face::Label, ts(8.5))).color(t.ink()).extra_letter_spacing(1.2)).rect;
-        let aux_left = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        // (What stands at the right first: the title is cut where that begins, and never makes the part wider than its window.)
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             aux(ui);
-            ui.min_rect().left().min(ui.max_rect().right())
+            let left_of_it = ui.available_rect_before_wrap().right();
+            let name = ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                let title = RichText::new(title.to_uppercase()).font(holo::font(Face::Label, ts(8.5))).color(t.ink()).extra_letter_spacing(1.2);
+                ui.add(egui::Label::new(title).truncate()).rect
+            }).inner;
+            if name.right() + 18.0 < left_of_it {
+                holo::rule(ui.painter(), pos2(name.right() + 10.0, name.center().y), pos2(left_of_it - 8.0, name.center().y), holo::a(t.ink(), 0.13));
+            }
         });
-        holo::rule(ui.painter(), pos2(name.right() + 10.0, name.center().y), pos2(aux_left.inner - 8.0, name.center().y), holo::a(t.ink(), 0.13));
     });
     ui.add_space(4.0);
     let inner = body(ui);

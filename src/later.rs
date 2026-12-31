@@ -658,6 +658,12 @@ pub fn until(words: &str, now: DateTime<Local>) -> Option<DateTime<Local>> {
         Some(rest) => ("at", rest),
         None => ("um", words.strip_prefix("bis ")?),
     };
+    // ("Until next year": its first minute.)
+    static YEAR: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:the )?(?:new|next) year(?:'?s(?: day)?)?|(?:the )?end of the year|the year (?:is over|ends)|(?:the )?turn of the year|(?:zum )?jahreswechsel|(?:zum |ins )?(?:neue[ns]?|nächste[ns]?) jahr|neujahr|(?:zum )?jahresende)$"));
+    if YEAR.is_match(rest) {
+        use chrono::Datelike as _;
+        return Local.with_ymd_and_hms(now.year() + 1, 1, 1, 0, 0, 0).earliest();
+    }
     // ("18:30" reaches the fast path's phrase as "18 30".)
     static SPACED: LazyLock<Regex> = LazyLock::new(|| re(r"\b(\d{1,2}) (\d{2})\b"));
     let when = |words: &str| when_at(&SPACED.replace(words, "$1:$2"), now.naive_local());
@@ -707,6 +713,41 @@ fn sun_told(text: &str) -> Option<Option<String>> {
     };
     let whole = c.get(0)?;
     Some(Some(format!("{}{word} {}{}", &text[..whole.start()], time.format("%H:%M"), &text[whole.end()..])))
+}
+
+/// "Turn the music off five minutes before midnight", "zehn Minuten nach acht": the sentence with the clock time that is.
+fn beside_an_hour(text: &str) -> Option<String> {
+    static BESIDE: LazyLock<Regex> = LazyLock::new(|| {
+        re(&format!(
+            r"(?i)\b(?:(?:at|um) )?(?:(?P<half>half (?:an?|one|1)|(?:eine )?halbe)|(?:(?P<tens>twenty|thirty|forty|fifty)[ -])?(?P<n>\w+)) min(?:ute)?[sn]? (?P<way>before|to|after|past|vor|nach) (?:(?P<noon>noon|midday|mittag)|(?P<night>midnight|mitternacht)|(?P<h>\d{{1,2}}|{HOURS_EN}|{HOURS_DE})(?::(?P<m>\d{{2}}))?(?: ?(?:(?P<pm>pm|p\.m\.?)|(?P<am>am|a\.m\.?)|uhr|o'?clock))?)(?P<rest>(?:,? (?:please|bitte|today|tonight|heute))?(?:[.,!?].*)?)$"
+        ))
+    });
+    // (Asked of every order: most hold no "minutes".)
+    let c = text.to_lowercase().contains(" min").then(|| BESIDE.captures(text))??;
+    let figure = |name: &str| c.name(name).and_then(|word| number(&word.as_str().to_lowercase()));
+    // ("Play Two Minutes to Midnight" is a song.)
+    if c["rest"].trim().is_empty() && ["play", "spiel", "spiele"].contains(&text[..c.get(0)?.start()].trim().to_lowercase().as_str()) {
+        return None;
+    }
+    // (Half a minute is the minute itself: he goes by those.)
+    let n = if c.name("half").is_some() { 1 } else { figure("tens").unwrap_or(0) + figure("n")? };
+    let m = figure("m").unwrap_or(0);
+    let told = c.name("pm").is_some() || c.name("am").is_some();
+    let (hour, sure) = match figure("h") {
+        Some(h) if told => (h % 12 + if c.name("pm").is_some() { 12 } else { 0 }, true),
+        Some(h) => (h, h > 12),
+        None => (if c.name("noon").is_some() { 12 } else { 0 }, true),
+    };
+    if n > 59 || m > 59 || hour > 24 {
+        return None;
+    }
+    let back = ["before", "to", "vor"].contains(&c["way"].to_lowercase().as_str());
+    let at = (hour * 60 + m + if back { -n } else { n }).rem_euclid(1440);
+    // ("Ten minutes before one" has two answers, as "at one" has: 12:50 and not 00:50.)
+    let at = if !sure && at < 60 { at + 720 } else { at };
+    let word = if ["vor", "nach"].contains(&c["way"].to_lowercase().as_str()) { "um" } else { "at" };
+    let half = if told && at < 720 { " am" } else { "" };
+    Some(format!("{}{word} {}{:02}{half}{}", &text[..c.get(0)?.start()], if sure { format!("{:02}:", at / 60) } else { format!("{}:", at / 60) }, at % 60, &c["rest"]))
 }
 
 /// Whether what is left of a sentence holds a time clause of its own.
@@ -872,8 +913,14 @@ fn reading(text: &str) -> Reading {
     // (As the brain asks: said another way first, then as it stands.)
     match crate::brain::another_way(text) {
         Some((_, found)) => of(&found),
-        None => crate::brain::fast_as_said(text).as_ref().map(of).or_else(|| plays_one(text)).unwrap_or(Reading::Nothing),
+        None => crate::brain::fast_as_said(text).as_ref().map(of).or_else(|| plays_one(text)).or_else(|| wishes(text)).unwrap_or(Reading::Nothing),
     }
+}
+
+/// "Wish everyone a happy new year": his own words for the room, and no tool.
+fn wishes(text: &str) -> Option<Reading> {
+    static WISH: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:please|can you|could you|bitte|kannst du) )*(?:wish|wünsche?) "));
+    (WISH.is_match(text) && crate::light_talk::said_aloud(text).is_some()).then(|| Reading::Call("light_talk".to_string(), json!({})))
 }
 
 /// "Play Thunderstruck": one word may be a song, a game or a film, and nothing here tells which. With a time
@@ -1603,6 +1650,8 @@ pub fn order(text: &str) -> Option<Value> {
     }
     let by_sun = by_the_sun(text);
     let text = by_sun.as_deref().unwrap_or(text);
+    let beside = beside_an_hour(text);
+    let text = beside.as_deref().unwrap_or(text);
     let whole = without_the_pause(text);
     let text = whole.as_deref().unwrap_or(text);
     // ("Turn hand control off while I play" ends with no game; "in ten minutes, turn …" has its time.)
@@ -2773,6 +2822,30 @@ mod tests {
         for (words, hour) in [("until ten at night", 22), ("bis elf uhr nachts", 23)] {
             assert_eq!(super::until(words, Local::now()).map(|end| chrono::Timelike::hour(&end)), Some(hour), "{words}");
         }
+        for (words, told) in [("until next year", true), ("until the new year", true), ("bis zum neuen jahr", true), ("until new years eve", false), ("until next year's exam", false)] {
+            let end = super::until(words, Local::now()).filter(|end| (chrono::Datelike::ordinal(end), chrono::Timelike::hour(end)) == (1, 0));
+            assert_eq!(end.is_some(), told, "{words}");
+        }
+        for (said, meant) in [
+            ("Turn the music off five minutes before midnight.", "Turn the music off at 23:55."),
+            ("Turn the music off twenty five minutes before midnight.", "Turn the music off at 23:35."),
+            ("Start the playlist half a minute before midnight", "Start the playlist at 23:59"),
+            ("Start the playlist half one minute before midnight", "Start the playlist at 23:59"),
+            ("Play Two Minutes to Midnight", ""),
+            ("Play the news two minutes before eight pm", "Play the news at 19:58"),
+            ("Turn the TV off 10 minutes after midnight", "Turn the TV off at 00:10"),
+            ("Start the playlist ten minutes before one", "Start the playlist at 12:50"),
+            ("Pause the music five minutes before eight pm", "Pause the music at 19:55"),
+            ("Pause the music five minutes before eight am, please.", "Pause the music at 07:55 am, please."),
+            ("Mach die Musik fünf Minuten vor acht aus", ""),
+            ("Mach die Musik aus zehn Minuten nach acht", "Mach die Musik aus um 8:10"),
+            ("Remind me five minutes before the film", ""),
+            ("Set a timer for ten minutes", ""),
+        ] {
+            assert_eq!(super::beside_an_hour(said).unwrap_or_default(), meant, "{said}");
+        }
+        assert_eq!(order("Turn the music off five minutes before midnight."), Some(("set".to_string(), "Turn the music off".to_string(), "23:55".to_string())));
+        assert_eq!(order("Wish everyone a happy new year at midnight.").map(|a| (a.0, a.1, a.2)), Some(("set".to_string(), "Wish everyone a happy new year".to_string(), "00:00".to_string())));
         // What stands behind its time may be told, not ordered; the full stop of "p.m." ends no sentence.
         for told in ["At six I have an appointment.", "Um sechs habe ich einen Termin.", "At half past six I have an appointment and it takes 45 minutes. When is it over?"] {
             assert_eq!(super::order(told), None, "{told}");

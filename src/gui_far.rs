@@ -42,15 +42,37 @@ struct Stage {
 thread_local! {
     static SEAT: Cell<Seat> = const { Cell::new(Seat::Pc) };
     static STAGE: RefCell<Stage> = RefCell::default();
+    /// How large the far screen is, in points.
+    static ROOM: Cell<Vec2> = const { Cell::new(Vec2::ZERO) };
 }
 
 pub(crate) fn seat() -> Seat {
     SEAT.get()
 }
 
-/// Drawn for Sir's phone, which he holds upright: what stands side by side on the PC stands one below the other there.
+/// Drawn for Sir's phone or his iPad: his fingers are on it.
 pub(crate) fn phone() -> bool {
     seat() == Seat::Phone
+}
+
+/// … which is no wider than a phone.
+pub(crate) fn narrow() -> bool {
+    phone() && ROOM.get().x < 620.0
+}
+
+/// … which he holds upright: what stands side by side on the PC stands one below the other there.
+pub(crate) fn upright() -> bool {
+    phone() && ROOM.get().y >= ROOM.get().x
+}
+
+/// How much larger he draws on a screen of that size than on a phone: an iPad is held further off, and has the room.
+pub(crate) fn zoom(room: Vec2) -> f32 {
+    if room.min_elem() >= 600.0 { 1.2 } else { 1.0 }
+}
+
+/// How large a screen that was `room` is by now. (The keyboard of a phone takes a part of its height: that turns nothing.)
+fn held(room: Vec2, now: Vec2) -> Vec2 {
+    if room.x == now.x { room.max(now) } else { now }
 }
 
 /// Drawn for his TV: nothing there can be pressed, and he sits far from it.
@@ -65,7 +87,14 @@ pub(crate) fn far() -> bool {
 /// A test draws as for that screen.
 #[cfg(test)]
 pub(crate) fn drawn_for<T>(seat: Seat, draws: impl FnOnce() -> T) -> T {
+    drawn_at(seat, Vec2::ZERO, draws)
+}
+
+/// … of that size.
+#[cfg(test)]
+pub(crate) fn drawn_at<T>(seat: Seat, room: Vec2, draws: impl FnOnce() -> T) -> T {
     SEAT.set(seat);
+    ROOM.set(room);
     let out = draws();
     SEAT.set(Seat::Pc);
     out
@@ -117,6 +146,10 @@ struct Places {
     tool_ended: Option<(Instant, u64)>,
     /// Since when the PC waits for a far screen to let go of a view.
     waits: HashMap<String, Instant>,
+    /// What an order on the phone's page sent to the PC last.
+    sent: Option<(String, Instant)>,
+    /// From when to when the last orders of that page were carried out.
+    ordered: Vec<(Instant, Instant)>,
 }
 
 impl Places {
@@ -191,6 +224,35 @@ pub(crate) fn on_the_page() -> bool {
     lock(&PLACES).orders > 0
 }
 
+/// An order of the phone's page, begun at `since`, is carried out. (What came up on the PC meanwhile came by it: `there_last`.)
+pub(crate) fn ordered(since: Instant) {
+    let mut places = lock(&PLACES);
+    places.ordered.retain(|(_, over)| over.elapsed() < LATELY);
+    places.ordered.push((since, Instant::now()));
+}
+
+/// So long "it" means what an order of the phone's page did.
+const LATELY: Duration = Duration::from_secs(180);
+
+/// What "close it" means on the phone's page, by the dock's name: the view that came there last, else the one an order there
+/// has just sent to the PC or opened on it. (What Sir opened at the PC himself he does not mean from afar.)
+pub(crate) fn there_last() -> Option<String> {
+    let (there, sent, orders) = {
+        let places = lock(&PLACES);
+        let there = places.away.iter().rev().find(|away| away.seat == Seat::Phone && !away.ends).map(|away| away.id.clone());
+        (there, places.sent.clone().filter(|(_, at)| at.elapsed() < LATELY), places.ordered.clone())
+    };
+    // (A window's first picture comes a moment after the order that opened it.)
+    let came = crate::hud_dock::newest_window().filter(|(_, at)| orders.iter().any(|(since, over)| since <= at && *at <= *over + Duration::from_secs(3)));
+    let id = match (there, sent, came) {
+        (Some(id), ..) => id,
+        (_, Some((_, at)), Some((id, came))) if came > at => return Some(id),
+        (_, None, Some((id, _))) => return Some(id),
+        (_, sent, _) => sent?.0,
+    };
+    crate::hud_dock::open_views().into_iter().map(|(docked, _)| docked).find(|docked| view_of(docked.clone()) == id).or_else(|| (id == BOARD).then_some(id))
+}
+
 /// His open views, on whichever screen: each one's id and title.
 pub(crate) fn views() -> Vec<(String, String)> {
     let mut all: Vec<(String, String)> = crate::hud_dock::open_views().into_iter().map(|(id, title)| (view_of(id), title)).collect();
@@ -229,7 +291,7 @@ pub(super) fn begun(id: &str) -> bool {
 pub(crate) fn goes(id: &str) -> bool {
     !matches!(
         id,
-        crate::room_camera::TOOL | "on_call" | "accounts" | "admin" | "admin_sign_in" | "account_keys" | "login" | "pairing" | "whatsapp" | "hub" | "console" | "voice_setup" | "kit_coach" | "target_practice" | "theme_studio" | "background" | "hotkeys" | "os_install" | "workout_coach"
+        crate::room_camera::TOOL | "on_call" | "accounts" | "admin" | "admin_sign_in" | "account_keys" | "login" | "pairing" | "whatsapp" | "hub" | "integrations_hub" | "console" | "voice_setup" | "kit_coach" | "target_practice" | "theme_studio" | "background" | "hotkeys" | "os_install" | "workout_coach"
     )
 }
 
@@ -343,6 +405,9 @@ fn leave(id: &str, seat: Seat, stays: bool) {
     let mut places = lock(&PLACES);
     let Some(at) = places.away.iter().position(|away| away.id == id && away.seat == seat) else { return };
     places.away.remove(at);
+    if stays && (places.orders > 0 || seat == Seat::Phone) {
+        places.sent = Some((id.to_string(), Instant::now()));
+    }
     drop(places);
     PHONE.1.notify_all();
     crate::hud_dock::forget(id);
@@ -407,6 +472,20 @@ pub(crate) fn latest(lately: Duration) -> Option<(String, Instant)> {
     let report = crate::hud_board::topic().map(|(_, at)| (BOARD.to_string(), at));
     let newest = crate::hud_dock::newest_window().map(|(id, at)| (view_of(id), at));
     newest.into_iter().chain(report).filter(|(_, at)| at.elapsed() < lately).max_by_key(|(_, at)| *at)
+}
+
+/// Whether a window came up since then that does not leave the PC. ("Close it" means that one then: `there_last`.)
+pub(crate) fn at_the_pc(since: Instant) -> bool {
+    let newest = crate::hud_dock::newest_window().filter(|(_, at)| *at > since).map(|(id, _)| view_of(id)).filter(|id| !goes(id));
+    if let Some(id) = &newest {
+        lock(&PLACES).sent = Some((id.clone(), Instant::now()));
+    }
+    newest.is_some()
+}
+
+/// The view that stands on a far screen, by the name he gave it. "It": the one that went there last.
+pub(crate) fn far_one(name: &str) -> Option<String> {
+    if crate::focus::is_pronoun(name) { out_there(Seat::Pc) } else { meant(name).map(|(id, _)| id).filter(|id| away(id)) }
 }
 
 /// … and where none did: the one that stands on a far screen other than `seat`, however long.
@@ -528,6 +607,7 @@ impl Scene {
             return None;
         }
         SEAT.set(self.seat);
+        ROOM.set(held(ROOM.get(), size));
         STAGE.set(std::mem::take(&mut self.stage));
         let screen = Rect::from_min_size(Pos2::ZERO, size);
         let mut input = egui::RawInput {
@@ -549,6 +629,18 @@ impl Scene {
         if let Some(link) = output.platform_output.open_url.as_ref().filter(|_| self.seat == Seat::Phone) {
             tell(json!({ "link": link.url }));
         }
+        let copied = &output.platform_output.copied_text;
+        if !copied.is_empty() && self.seat == Seat::Phone && !crate::platform::hands_off() {
+            // (Where he copies on the PC: a browser lets nothing onto the phone's own but in the very tap.)
+            let copied = copied.clone();
+            self.hud.rt.spawn(async move {
+                match crate::clipboard::write(&copied).await {
+                    Ok(()) => _ = tell(json!({ "note": "Copied, on the PC" })),
+                    Err(e) => warn!("[FAR] The clipboard: {e}"),
+                }
+            });
+        }
+        self.look_over(&output, screen);
         let shapes = self.ctx.tessellate(output.shapes, output.pixels_per_point);
         let pixels = [(size.x * ppp).round() as u32, (size.y * ppp).round() as u32];
         self.painter.clear(pixels, [0.0, 0.0, 0.0, 1.0]);
@@ -563,9 +655,24 @@ impl Scene {
         Some(if drawn { output.viewport_output.get(&self.window).map_or(Duration::MAX, |v| v.repaint_delay) } else { Duration::from_millis(50) })
     }
 
-    /// Where something can be typed into it.
-    fn fields(&self) -> Value {
-        let round = |n: f32| n.round() as i32;
+    /// For a trial (`JAI_LAYOUT=1`): what is cut or stands over something else in this picture, each finding once.
+    fn look_over(&self, output: &egui::FullOutput, screen: Rect) {
+        use crate::visual_ui_verifier as eye;
+        static SEEN: LazyLock<Option<Mutex<std::collections::BTreeSet<String>>>> = LazyLock::new(|| std::env::var_os("JAI_LAYOUT").map(|_| Mutex::default()));
+        let Some(seen) = SEEN.as_ref() else { return };
+        let frame = eye::capture(output.clone(), screen);
+        for fault in [eye::text_over_text(&frame), eye::cut_sideways(&frame), eye::clipped_text(&frame)].concat() {
+            // (The same one some pixels further on, as a list moves, is the same.)
+            let what: String = fault.chars().filter(|c| !c.is_ascii_digit()).collect();
+            if lock(seen).insert(format!("{} {:?} {} {what}", self.id, self.seat, screen.width())) {
+                info!("[LAYOUT] {} on the {:?}, {:.0} by {:.0}: {fault}", self.id, self.seat, screen.width(), screen.height());
+            }
+        }
+    }
+
+    /// Where something can be typed into it, in the page's points.
+    fn fields(&self, zoom: f32) -> Value {
+        let round = |n: f32| (n * zoom).round() as i32;
         self.stage.fields.iter().map(|(r, text)| json!([round(r.min.x), round(r.min.y), round(r.width()), round(r.height()), text])).collect()
     }
 
@@ -648,7 +755,8 @@ fn textures_go(id: &str) {
 
 /// A view on a far screen: its body fills it.
 pub(super) fn block(ctx: &egui::Context, id: &str, title: &str, body: impl FnOnce(&mut Ui)) -> BlockAction {
-    let name = plain(title);
+    // (Its long title is cut on a phone.)
+    let name = if id == "system_telemetry" { name(id) } else { plain(title) };
     let mine = STAGE.with_borrow_mut(|s| {
         if s.id == id {
             (s.drawn, s.title) = (true, name.clone());
@@ -803,8 +911,13 @@ struct Phone {
     id: String,
     /// It lies over the one before it, which waits beneath it as he left it.
     over: bool,
+    /// What it is ("iPad"), as the page says.
+    at: String,
+    /// In the points he draws with; and how large the page is, and how much larger than on a phone he draws there.
     size: Vec2,
     ppp: f32,
+    room: Vec2,
+    zoom: f32,
     events: Vec<egui::Event>,
     /// When the view wants its next frame.
     asked: Option<Instant>,
@@ -821,6 +934,16 @@ struct Phone {
     /// The page wants no more of it; it stays open on the PC.
     stays: bool,
     runs: bool,
+}
+
+impl Phone {
+    /// Its page is so large, with so many pixels to a point.
+    fn fits(&mut self, page: Vec2, dpr: f32) {
+        self.room = held(self.room, page);
+        self.zoom = zoom(self.room);
+        (self.size, self.ppp) = (page / self.zoom, dpr * self.zoom);
+        self.asked = Some(Instant::now());
+    }
 }
 
 enum Out {
@@ -872,7 +995,7 @@ fn on_the_phone(id: &str) -> Result<(), String> {
                 beneath.remove(at).rest();
             }
             let gone = seat_of(&scene.id) != Some(Seat::Phone);
-            let (ppp, events, finger, trip) = {
+            let (ppp, zoom, events, finger, trip) = {
                 let mut p = lock(phone);
                 if p.alone.is_some_and(|since| since.elapsed() > WAITS) {
                     p.id.clear();
@@ -924,7 +1047,7 @@ fn on_the_phone(id: &str) -> Result<(), String> {
                     (last, told) = ((Vec::new(), [0, 0]), None);
                 }
                 size = p.size;
-                (p.ppp, std::mem::take(&mut p.events), p.held, p.trip)
+                (p.ppp, p.zoom, std::mem::take(&mut p.events), p.held, p.trip)
             };
             if finger || !events.is_empty() {
                 touched = Instant::now();
@@ -944,7 +1067,9 @@ fn on_the_phone(id: &str) -> Result<(), String> {
                 }
                 Ok::<(), String>(())
             };
-            if let Err(e) = there(&mut whole, ppp).and_then(|()| there(&mut small, fine.0.min(ppp))) {
+            // (An iPad's screen is three of a phone's: what moves on it is a little coarser, so that it stays as quick.)
+            let most = |pixels: f32| ppp.min((pixels / (size.x * size.y)).sqrt());
+            if let Err(e) = there(&mut whole, most(6.0e6)).and_then(|()| there(&mut small, most(1.8e6).min(fine.0))) {
                 break Err(e);
             }
             let (Some(whole), Some(small)) = (&whole, &small) else { continue };
@@ -952,7 +1077,7 @@ fn on_the_phone(id: &str) -> Result<(), String> {
             let errand = events.iter().any(|e| matches!(e, egui::Event::PointerButton { pressed: false, .. } | egui::Event::Key { key: egui::Key::Enter, .. })).then(Errand::begin);
             // SAFETY: as above.
             unsafe { whole.bind(&gl) };
-            let Some(pause) = scene.draw(size, ppp, events) else {
+            let Some(pause) = scene.draw(size, most(6.0e6), events) else {
                 let below = beneath.pop();
                 let mut p = lock(phone);
                 if p.id == scene.id {
@@ -999,7 +1124,7 @@ fn on_the_phone(id: &str) -> Result<(), String> {
             }
             let least = if moves { 1.0 / 60.0 } else { (weighs / RESTING).max(0.09) };
             due = began + pause.clamp(Duration::from_secs_f32(least), Duration::from_secs(1).max(Duration::from_secs_f32(least)));
-            let now = Some(json!({ "fields": scene.fields(), "title": scene.stage.title.clone() }));
+            let now = Some(json!({ "fields": scene.fields(zoom), "title": scene.stage.title.clone() }));
             if now != told && now.clone().is_some_and(tell) {
                 told = now;
             }
@@ -1116,16 +1241,19 @@ pub(crate) fn name(id: &str) -> String {
     if id == BOARD {
         return crate::hud_board::topic().map_or("Report".into(), |(topic, _)| crate::kit_voice::capitalised(&topic));
     }
+    // (Those whose name with the dock is no name to read, for as long as they are not open.)
+    const CALLED: [(&str, &str); 9] = [("missed", "What you missed"), ("workout_finance", "Gym and finances"), ("system_telemetry", "PC stats"), ("how_i_work", "How I work"), ("look_back", "Look back"), ("model3d", "3D model"), ("esp32_desk", "ESP32 workbench"), ("print_desk", "3D printing"), ("kit_privacy", "Privacy")];
+    let called = CALLED.iter().find(|(known, _)| *known == id).map(|(_, name)| name.to_string());
     let open = || views().into_iter().find(|(open, _)| open == id).map(|(_, title)| plain(&title));
-    OPENS.iter().find(|(_, known, _)| *known == id).map(|(name, ..)| name.to_string()).or_else(open).unwrap_or_else(|| crate::kit_voice::capitalised(&id.replace('_', " ")))
+    OPENS.iter().find(|(_, known, _)| *known == id).map(|(name, ..)| name.to_string()).or(called).or_else(open).unwrap_or_else(|| crate::kit_voice::capitalised(&id.replace('_', " ")))
 }
 
 /// The screen a view stands on, for the phone's page.
-pub(crate) fn screen_of(id: &str) -> &'static str {
+pub(crate) fn screen_of(id: &str) -> String {
     match seat_of(id) {
-        Some(Seat::Phone) => "phone",
-        Some(Seat::Tv) => "tv",
-        _ => "pc",
+        Some(Seat::Phone) => Some(lock(&PHONE.0).at.clone()).filter(|at| !at.is_empty()).unwrap_or_else(|| "phone".into()),
+        Some(Seat::Tv) => "tv".into(),
+        _ => "pc".into(),
     }
 }
 
@@ -1144,7 +1272,8 @@ pub(super) fn fine(id: &str) -> f32 {
 
 /// A view's title without what it says about itself, and not in capitals ("NEWS").
 pub(crate) fn plain(title: &str) -> String {
-    let title = title.split("//").next().unwrap_or(title).trim();
+    // ("J.A.I. // FINANCE TRACKER", "Hub // integrations and productivity".)
+    let title = title.trim_start_matches("J.A.I. // ").split("//").next().unwrap_or(title).trim();
     if title.chars().filter(|c| c.is_uppercase()).count() > 3 && !title.chars().any(char::is_lowercase) {
         return crate::kit_voice::capitalised(&title.to_lowercase());
     }
@@ -1196,8 +1325,7 @@ pub(crate) async fn serve(mut from: Reader, to: Writer, app: Jai, still: impl Fn
         // (How large the phone is, with the view and whenever it is turned.)
         let fits = |p: &mut Phone| {
             if let (Some(w), Some(h)) = (number("w"), number("h")) {
-                (p.size, p.ppp) = (vec2(w.clamp(240.0, 1600.0), h.clamp(160.0, 1600.0)), number("dpr").unwrap_or(2.0).clamp(1.0, 3.0));
-                p.asked = Some(Instant::now());
+                p.fits(vec2(w.clamp(240.0, 1600.0), h.clamp(160.0, 1600.0)), number("dpr").unwrap_or(2.0).clamp(1.0, 3.0));
             }
         };
         if let Some(id) = said["open"].as_str() {
@@ -1221,6 +1349,7 @@ pub(crate) async fn serve(mut from: Reader, to: Writer, app: Jai, still: impl Fn
                         p.sent.clear();
                         p.events.clear();
                         fits(&mut p);
+                        p.at = said["at"].as_str().unwrap_or("phone").chars().take(12).collect();
                         !std::mem::replace(&mut p.runs, true)
                     };
                     shown = id;
@@ -1235,10 +1364,23 @@ pub(crate) async fn serve(mut from: Reader, to: Writer, app: Jai, still: impl Fn
         }
         // (Read before the phone is locked: what two fingers do wakes the view, and that locks it.)
         let mut events = Vec::new();
-        let fingers = said["f"].as_array().map(|all| crate::touch::places(all));
+        let (wide, zoom) = {
+            let p = lock(phone);
+            (p.size.x, p.zoom.max(1.0))
+        };
+        let fingers = said["f"].as_array().map(|all| crate::touch::places(all).into_iter().map(|(id, at)| (id, at / zoom)).collect::<Vec<_>>());
         if let Some(now) = &fingers {
-            let wide = lock(phone).size.x;
             touches.read(number("t").unwrap_or(0.0).into(), now, window(&shown, Seat::Phone), wide, &mut events);
+        }
+        // (A mouse's wheel, or the trackpad of an iPad's keyboard.)
+        if let Some(wheel) = said["wheel"].as_array() {
+            let along = |of: &Value, n: usize| of.get(n).and_then(Value::as_f64).unwrap_or(0.0).clamp(-4000.0, 4000.0) as f32;
+            let by = vec2(along(&json!(wheel), 0), along(&json!(wheel), 1)) / zoom;
+            events.push(egui::Event::PointerMoved(pos2(along(&said["over"], 0), along(&said["over"], 1)) / zoom));
+            events.push(match said["pinch"] == true {
+                true => egui::Event::Zoom((by.y * zoom / 200.0).clamp(-1.0, 1.0).exp()),
+                false => egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: by, modifiers: egui::Modifiers::NONE },
+            });
         }
         if let Some(text) = said["type"].as_str() {
             // (The whole of what stands in the phone's own field: it takes the place of what was there.)
@@ -1458,6 +1600,21 @@ mod tests {
     }
 
     #[test]
+    fn an_ipad_is_no_large_phone() {
+        let told = |size: Vec2| drawn_at(Seat::Phone, size, || (phone(), narrow(), upright()));
+        assert_eq!([vec2(390.0, 700.0), vec2(844.0, 340.0), vec2(820.0, 1110.0), vec2(1180.0, 750.0)].map(told), [(true, true, true), (true, false, false), (true, false, true), (true, false, false)]);
+        assert_eq!(drawn_at(Seat::Tv, vec2(400.0, 700.0), || (phone(), narrow(), upright())), (false, false, false));
+        // He draws a fifth larger on an iPad; its keyboard changes nothing about that, and turned it is measured anew.
+        let mut page = Phone::default();
+        let mut fits = |w: f32, h: f32| {
+            page.fits(vec2(w, h), 2.0);
+            (page.zoom, (page.size.x * page.ppp).round(), (page.size.y * page.ppp).round())
+        };
+        assert_eq!([fits(1180.0, 752.0), fits(1180.0, 380.0), fits(820.0, 1112.0)], [(1.2, 2360.0, 1504.0), (1.2, 2360.0, 760.0), (1.2, 1640.0, 2224.0)]);
+        assert_eq!([fits(390.0, 700.0), fits(390.0, 360.0), fits(844.0, 326.0), fits(507.0, 1112.0)].map(|(zoom, ..)| zoom), [1.0; 4]);
+    }
+
+    #[test]
     fn only_what_changed_goes_to_the_phone() {
         let (wide, high) = (40, 30);
         let was = vec![7u8; wide * high * 4];
@@ -1486,6 +1643,20 @@ mod tests {
         // (The dock knows some of them by the titles of their windows alone.)
         bears(one, "Far test");
         assert_eq!((view_of("window:Far test".into()).as_str(), view_of("window:Another".into()).as_str()), (one, "window:Another"));
+        // By word it comes back, or closes there.
+        for (said, args) in [
+            ("Move it to the PC", json!({ "what": "it", "on": "PC" })),
+            ("Put it back on my PC", json!({ "what": "it", "on": "PC" })),
+            ("Bring the window back to my computer", json!({ "what": "it", "on": "PC" })),
+            ("Take it off my phone", json!({ "what": "it", "on": "PC" })),
+            ("Show it on my screen", json!({ "what": "it", "on": "PC" })),
+            ("Schieb es auf den PC", json!({ "what": "it", "on": "PC" })),
+            ("Close it on my phone", json!({ "what": "it", "close": true })),
+            ("Close the window on my iPad", json!({ "what": "it", "close": true })),
+            ("Mach es auf dem Handy zu", json!({ "what": "it", "close": true })),
+        ] {
+            assert_eq!(crate::phone_windows::command(said), Some(args), "{said}");
+        }
         // The TV takes it over: the phone leaving it changes nothing.
         take(one, Seat::Tv);
         leave(one, Seat::Phone, false);
@@ -1503,6 +1674,17 @@ mod tests {
         assert!(!here("far_test_third", true));
         drop((order, tool));
         assert!(here("far_test_third", true));
+        // "Close it" there means the window that came up on the PC by its order, a moment after it; not one Sir opened himself.
+        {
+            let _dock = crate::hud_dock::test_lock();
+            crate::hud_dock::publish_window("window:Far test four", "Far test four");
+            assert_ne!(there_last().as_deref(), Some("window:Far test four"));
+            crate::hud_dock::window_gone("window:Far test four");
+            ordered(Instant::now());
+            crate::hud_dock::publish_window("window:Far test five", "Far test five");
+            assert_eq!(there_last().as_deref(), Some("window:Far test five"));
+            crate::hud_dock::window_gone("window:Far test five");
+        }
         // The PC waits until the far screen has let go of what the graphics card holds for it.
         lock(&PLACES).drawn.push((one.into(), Seat::Phone));
         assert!(!here(one, true));

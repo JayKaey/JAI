@@ -34,10 +34,12 @@ struct Show {
     /// Its number: what belongs to an older one ends.
     turn: u64,
     film: Option<(Film, Arc<AtomicBool>)>,
+    /// The number its film came with: music that goes on beneath something else keeps its own.
+    first: u64,
     pictures: Vec<PathBuf>,
 }
 
-static SHOW: Mutex<Show> = Mutex::new(Show { what: Value::Null, turn: 0, film: None, pictures: Vec::new() });
+static SHOW: Mutex<Show> = Mutex::new(Show { what: Value::Null, turn: 0, film: None, first: 0, pictures: Vec::new() });
 
 fn lock() -> MutexGuard<'static, Show> {
     SHOW.lock().unwrap_or_else(|e| e.into_inner())
@@ -77,12 +79,18 @@ fn put(what: Value, film: Option<Film>, pictures: Vec<PathBuf>) -> u64 {
     let next = if let Some(Film::View(id)) = &film { id.clone() } else { String::new() };
     let (turn, before) = {
         let mut show = lock();
-        let before = show.film.take();
+        // (Music that sounds there goes on without a gap.)
+        let goes_on = matches!((&show.film, &film), (Some((Film::Live(recorder::Target::Sound), _)), Some(Film::Live(recorder::Target::Sound))));
+        let before = if goes_on { None } else { show.film.take() };
         if let Some((_, stop)) = &before {
             stop.store(true, Ordering::Release);
         }
         show.turn += 1;
-        (show.what, show.film, show.pictures) = (what, film.map(|film| (film, Arc::default())), pictures);
+        if !goes_on {
+            show.film = film.map(|film| (film, Arc::default()));
+            show.first = show.turn;
+        }
+        (show.what, show.pictures) = (what, pictures);
         (show.turn, before)
     };
     if let Some((Film::View(id), _)) = before.filter(|(film, _)| !matches!(film, Film::View(id) if *id == next)) {
@@ -125,9 +133,36 @@ fn lyrics() -> bool {
     matches!(lock().film, Some((Film::Lyrics, _)))
 }
 
-/// His page saw a film to its end.
-pub fn over(turn: u64) {
+/// His page saw a film to its end, or it broke off. (What only had the music beneath it stays, without.)
+pub fn over(film: u64) {
+    let (turn, beneath) = {
+        let show = lock();
+        if film != show.turn && film != show.first {
+            return;
+        }
+        (show.turn, show.what["music"] == true)
+    };
+    if beneath {
+        lock().film = None;
+        change(turn, "music", json!(false));
+    } else {
+        clear();
+    }
+}
+
+/// What stood there has had its time.
+fn done(turn: u64) {
     if lock().turn == turn {
+        take_away();
+    }
+}
+
+/// It goes, and the music beneath it comes forward again.
+fn take_away() {
+    if lock().what["music"] == true {
+        let turn = put(json!({ "kind": "music" }), Some(Film::Live(recorder::Target::Sound)), Vec::new());
+        tokio::spawn(songs(turn));
+    } else {
         clear();
     }
 }
@@ -138,6 +173,7 @@ pub fn now() -> Value {
     let mut what = show.what.clone();
     if what.is_object() {
         what["n"] = json!(show.turn);
+        what["film"] = json!(show.first);
         if let Some(at) = what["at"].as_i64() {
             what["ms"] = json!(at - Utc::now().timestamp_millis());
         }
@@ -327,7 +363,7 @@ async fn show(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     }
     let mut answer = None;
     // (What can't be shown is said before the TV is woken for it.)
-    let (value, film, pictures, line) = match what {
+    let (mut value, mut film, pictures, line) = match what {
         "turn" => {
             crate::tv::tell(&json!({ "turn": args["by"].as_i64().unwrap_or(1) }));
             return Ok(say("Done.", "Done, Sir."));
@@ -347,7 +383,7 @@ async fn show(ctx: &ToolContext, args: &Value) -> Result<String, String> {
                 return Ok(say("It is back on your PC.", "It's back on your PC, Sir."));
             }
             if stands() {
-                clear();
+                take_away();
                 return Ok(say("Taken off the TV.", "Done, Sir."));
             }
             // (Else it is one of the TV's own apps.)
@@ -382,6 +418,15 @@ async fn show(ctx: &ToolContext, args: &Value) -> Result<String, String> {
                 // (With the party lyrics on it, they stay: the song sounds from there already.)
                 if lock().what["his"] == true && crate::tv::is_open() {
                     return Ok(say("The music sounds from the TV.", "It comes from the TV, Sir."));
+                }
+                // (A countdown stays, and the music sounds beneath it.)
+                if lock().what["kind"] == "count" && crate::tv::is_open() {
+                    let mut show = lock();
+                    show.film.get_or_insert_with(|| (Film::Live(recorder::Target::Sound), Arc::default()));
+                    show.what["music"] = json!(true);
+                    drop(show);
+                    crate::tv::tell(&now());
+                    return Ok(say("Your music is on the TV.", "Your music is on the TV, Sir."));
                 }
                 // (Without his page there: the TV's own player.)
                 if !crate::tv::page_there() && crate::tv_player::start(ctx).await? {
@@ -453,6 +498,11 @@ async fn show(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         }
         other => return Err(format!("unknown show '{other}'")),
     };
+    // (The music there goes on beneath what has no sound of its own: a countdown, the time, pictures.)
+    if film.is_none() && (crate::tv_player::on() || matches!(lock().film, Some((Film::Live(recorder::Target::Sound) | Film::Lyrics, _)))) {
+        value["music"] = json!(true);
+        film = Some(Film::Live(recorder::Target::Sound));
+    }
     let comes = crate::tv::come(ctx, args).await;
     let his = if let Some(Film::View(id)) = &film { Some(id.clone()) } else { None };
     if let Some(id) = &his {
@@ -464,6 +514,10 @@ async fn show(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         let theirs = matches!(film, Some(Film::Lyrics));
         if theirs {
             crate::party_lyrics::to_tv();
+        }
+        // (Now it comes from his page.)
+        if value["music"] == true {
+            crate::tv_player::stop().await;
         }
         let turn = put(value, film, pictures);
         tokio::spawn(keep(ctx.clone(), what.to_string(), of.to_string(), turn));
@@ -511,7 +565,7 @@ async fn keep(ctx: ToolContext, what: String, of: String, turn: u64) {
                         // (Its last second is seen for a moment.)
                         let ran_out = last <= Utc::now().timestamp_millis() + 1500;
                         tokio::time::sleep(Duration::from_secs(if ran_out { 15 } else { 0 })).await;
-                        return over(turn);
+                        return done(turn);
                     }
                 }
                 tokio::time::sleep(Duration::from_secs(1)).await;
@@ -525,28 +579,34 @@ async fn keep(ctx: ToolContext, what: String, of: String, turn: u64) {
                 tokio::time::sleep(Duration::from_secs(20)).await;
             }
         }
-        "music" => {
-            while mine() {
-                let song = crate::music::now_playing().await.filter(|p| p.playing).map_or(Value::Null, |p| json!({ "title": p.title, "artist": p.artist, "app": p.app }));
-                if !song.is_null() {
-                    change(turn, "song", song);
-                }
-                tokio::time::sleep(Duration::from_secs(2)).await;
-            }
-        }
+        "music" => songs(turn).await,
         "new_year" => {
             let at = lock().what["at"].as_i64().unwrap_or(0);
             while mine() && Utc::now().timestamp_millis() < at + 2000 {
+                if ((at - Utc::now().timestamp_millis()) as f32) < crate::fireworks::REHEARSED * 1000.0 {
+                    crate::fireworks::rehearse(at);
+                }
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
-            // (His window at the PC says it itself.)
-            if mine() && !crate::fireworks::is_open() {
+            // (His window at the PC says it itself, and so does the count.)
+            if mine() && !crate::fireworks::is_open() && !(crate::fireworks::greets() && crate::tv::on_stage()) {
                 crate::kit_games::alert("Happy New Year, Sir.".into());
             }
             tokio::time::sleep(Duration::from_secs(600)).await;
-            over(turn);
+            done(turn);
         }
         _ => {}
+    }
+}
+
+/// The name of the song beside the music.
+async fn songs(turn: u64) {
+    while lock().turn == turn {
+        let song = crate::music::now_playing().await.filter(|p| p.playing).map_or(Value::Null, |p| json!({ "title": p.title, "artist": p.artist, "app": p.app }));
+        if !song.is_null() {
+            change(turn, "song", song);
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
 }
 
@@ -587,7 +647,7 @@ async fn announce(ctx: &ToolContext, args: &Value) -> Result<String, String> {
             }
         }
         if let Some(turn) = turn {
-            over(turn);
+            done(turn);
         }
         // (Unless something else was asked of him there meanwhile.)
         if !was_there && crate::tv::comings() == asked {
@@ -701,7 +761,7 @@ async fn playing(waits: bool) -> Option<(String, String, u32)> {
 pub async fn film(mut page: tokio::net::TcpStream, n: &str, from: f32) {
     let found = {
         let show = lock();
-        if show.turn.to_string() == n { show.film.clone().map(|film| (film, show.turn)) } else { None }
+        if [show.turn, show.first].iter().any(|turn| turn.to_string() == n) { show.film.clone().map(|film| (film, show.first)) } else { None }
     };
     let Some(((film, stop), turn)) = found else {
         let _ = page.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
@@ -830,11 +890,6 @@ fn of_a_file(path: &Path, from: f32, to: &std::net::TcpStream, stop: &AtomicBool
     end
 }
 
-/// The cover of the song that plays there.
-pub async fn cover() -> Option<Vec<u8>> {
-    let song = lock().what["song"].clone();
-    crate::music::cover(song["app"].as_str()?, song["title"].as_str()?).await
-}
 
 /// Picture `n` of those that stand there, no larger than the TV.
 pub async fn picture(n: usize) -> Option<Vec<u8>> {
@@ -928,5 +983,14 @@ mod tests {
         assert!(stands(), "another one's end");
         over(turn);
         assert!(!stands() && !change(turn, "label", json!("x")) && now() == json!({"show": null}));
+        // The music goes on beneath a countdown, the same film without a gap; where its line breaks, the countdown stays.
+        let sound = || Some(Film::Live(recorder::Target::Sound));
+        let music = put(json!({"kind": "music"}), sound(), Vec::new());
+        let count = put(json!({"kind": "count", "at": 0, "music": true}), sound(), Vec::new());
+        assert!(count > music && now()["show"]["film"] == music, "{}", now());
+        over(music);
+        assert!(now()["show"]["kind"] == "count" && now()["show"]["music"] == false && lock().film.is_none(), "{}", now());
+        over(count);
+        assert!(!stands());
     }
 }

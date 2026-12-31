@@ -85,11 +85,16 @@ fn stretch(span: &str, last: bool, today: NaiveDate) -> (NaiveDate, NaiveDate, S
             (from, today.min(from + Months::new(1) - Days::new(1)), format!("Your {}", from.format("%B")))
         }
         _ => {
-            let year = today.year() - i32::from(last || today.ordinal() <= 7);
+            let year = today.year() - i32::from(last || of_the_year(today) == "last year");
             let day = |month, day| NaiveDate::from_ymd_opt(year, month, day).unwrap_or(today);
             (day(1, 1), today.min(day(12, 31)), format!("Your {year}"))
         }
     }
+}
+
+/// "Of the year": in the first week of a year the one that has just ended.
+pub(crate) fn of_the_year(today: NaiveDate) -> &'static str {
+    if today.ordinal() <= 7 { "last year" } else { "this year" }
 }
 
 /// What is kept of a stretch of days.

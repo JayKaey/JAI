@@ -87,7 +87,8 @@ fn body(ui: &mut Ui, rt: &Handle) {
 
     // The columns.
     let full = ui.available_width();
-    let cols = [0.0, 0.14, 0.30, 0.72, 0.84].map(|f| f * full);
+    let narrow = super::far::narrow();
+    let cols = if narrow { [0.0, 0.13, 0.31, 0.69, 0.835] } else { [0.0, 0.14, 0.30, 0.72, 0.84] }.map(|f| f * full);
     let head = ui.allocate_exact_size(vec2(full, 18.0), Sense::hover()).0;
     let p = ui.painter();
     for (x, h) in cols.iter().zip(["TIME", "LINE", "DESTINATION", "PLATF.", "STATUS"]) {
@@ -95,7 +96,7 @@ fn body(ui: &mut Ui, rt: &Handle) {
     }
     p.line_segment([head.left_bottom(), head.right_bottom()], stroke(1.0, crate::holo::a(crate::holo::theme().ink(), 0.3)));
 
-    let footer = 34.0;
+    let footer = crate::holo_ui::key_h() + if narrow { 24.0 } else { 6.0 };
     crate::holo_block::faded(ui, egui::ScrollArea::vertical().max_height((ui.available_height() - footer).max(60.0)).auto_shrink([false, false]), |ui| {
         for (i, d) in board.rows.iter().enumerate() {
             let (rect, resp) = ui.allocate_exact_size(vec2(full, ROW_H), Sense::click());
@@ -115,15 +116,19 @@ fn body(ui: &mut Ui, rt: &Handle) {
             p.text(pos2(rect.left() + cols[0] + 4.0, y), Align2::LEFT_CENTER, &planned, mono(13.0), strip_ink().gamma_multiply(fade));
             // The line pill.
             let pill_c = pill_colour(d).gamma_multiply(fade);
-            let galley = p.layout_no_wrap(d.line.clone(), label(9.0), ink_on(pill_c));
+            // ("RE3 (3306)": the train's own number needs room.)
+            let line = if narrow { d.line.split(" (").next().unwrap_or_default().to_string() } else { d.line.clone() };
+            let galley = p.layout_no_wrap(line, if narrow { mono(11.0) } else { label(9.0) }, ink_on(pill_c));
             let pill = Rect::from_min_size(pos2(rect.left() + cols[1], y - 9.0), vec2((galley.size().x + 12.0).min(cols[2] - cols[1] - 6.0), 18.0));
             p.rect_filled(pill, Rounding::ZERO, pill_c);
             p.with_clip_rect(pill).galley(pos2(pill.left() + 6.0, y - galley.size().y / 2.0), galley, ink_on(pill_c));
             // The destination.
             let dest_w = cols[3] - cols[2] - 8.0;
-            let dest = p.layout(d.headsign.clone(), crate::holo::font(Face::Body, super::ts(13.0)), if d.cancelled { strip_muted() } else { strip_ink().gamma_multiply(fade) }, f32::INFINITY);
+            let mut job = egui::text::LayoutJob::simple(d.headsign.clone(), crate::holo::font(Face::Body, super::ts(if narrow { 12.0 } else { 13.0 })), if d.cancelled { strip_muted() } else { strip_ink().gamma_multiply(fade) }, dest_w);
+            job.wrap.max_rows = if narrow { 2 } else { 1 };
+            let dest = p.layout_job(job);
             let dest_rect = Rect::from_min_size(pos2(rect.left() + cols[2], y - dest.size().y / 2.0), vec2(dest_w, dest.size().y));
-            p.with_clip_rect(dest_rect).galley(dest_rect.min, dest, strip_ink());
+            p.galley(dest_rect.min, dest, strip_ink());
             if d.cancelled {
                 p.line_segment([pos2(dest_rect.left(), y), pos2(dest_rect.left() + dest_w.min(200.0), y)], stroke(1.0, crate::holo::theme().alert().gamma_multiply(0.8)));
             }
@@ -156,6 +161,9 @@ fn body(ui: &mut Ui, rt: &Handle) {
 
     // The footer: the buttons and the source.
     ui.add_space(4.0);
+    let source = |ui: &mut Ui| {
+        ui.label(egui::RichText::new("Transitous \u{b7} open data").font(mono(11.0)).color(strip_muted()));
+    };
     ui.horizontal(|ui| {
         let button = |ui: &mut Ui, text: &str, enabled: bool| {
             ui.add_enabled_ui(enabled, |ui| crate::holo_ui::key(ui, text)).inner
@@ -166,10 +174,13 @@ fn body(ui: &mut Ui, rt: &Handle) {
         if button(ui, "REFRESH", !board.loading && board.stop.is_some()).clicked() {
             actions.refresh = true;
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(egui::RichText::new("Transitous \u{b7} open data").font(mono(11.0)).color(strip_muted()));
-        });
+        if !narrow {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), source);
+        }
     });
+    if narrow {
+        source(ui);
+    }
 
     if let Some(i) = actions.select {
         transit::select(i);
