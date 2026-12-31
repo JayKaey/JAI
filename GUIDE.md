@@ -1643,8 +1643,12 @@ Discord?" and "should I close Firefox?" are answered with the words that do it, 
 "what happens if I close Firefox?" says what closing it costs; "what is orb mode?" and "what does
 the mixer do?" are told as they are.
 "Can you close Firefox?" and "would you mind opening the mixer?" are orders in good manners and
-are carried out. A thing he is told not to do stays undone: "don't close it", "schließ das nicht"
-get a plain "I'll leave it".
+are carried out. A thing he is told not to do stays undone: "don't close it", "schließ das nicht",
+"don't open Discord and Spotify", "lösch den Wecker nicht" get a plain "I'll leave it as it is" (`typos::held_off`).
+Where a second clause says what he is to do instead, he does that: "don't turn off the TV, turn off the
+lights", "nicht Discord, sondern Spotify öffnen". And what is to stay as it is falls away: "close Discord,
+not Spotify", "cancel the timer but not the alarm", "close all apps but keep Discord open". "Leave it as it
+is" and "do nothing" change nothing.
 
 "Close it" means the last thing of his that came up (a window, a widget, the mixer, the Theme
 Studio) and only then the program the conversation is about. "Get rid of that" (or "weg damit")
@@ -1673,7 +1677,8 @@ where one verb stands for both: "open Discord and Steam at eight".
 
 One verb is enough for several things: "turn off the music and the lights", "close the weather and the
 calendar", "mach Discord und Steam zu". And one order may name two times: "wake me at eight and at nine",
-"remind me at eight and at nine to take my pills", "a timer for ten minutes and one for twenty".
+"remind me at eight and at nine to take my pills", "a timer for ten minutes and one for twenty", or two
+errands: "remind me at 5 to feed the cat and at 7 to take out the trash".
 "Remind me tomorrow morning to take an umbrella if it rains" is only told when rain is forecast for the
 twelve hours after it. "Close the game in ten minutes and shut down the PC" means both in ten minutes.
 
@@ -3930,7 +3935,9 @@ take the language model a few seconds.
   So may a date, a feast or your school days: "on January 3rd at 9", "on New Year's Day at 10", "on
   school days at 6:30". "Make sure I'm up by six" and "don't let me sleep past seven" set one, "I need
   to get up at ten" is offered. "Cancel my alarm for tomorrow" and "don't wake me tomorrow" leave out
-  that day alone, and "move my alarm to 8" moves the next one.
+  that day alone, and "move my alarm to 8" moves the next one. "Cancel the seven o'clock alarm" takes that one,
+  "cancel all alarms except the one at eight" keeps that one, and where several can be meant he asks which.
+  "Set alarms for 7, 8 and 9" sets three.
 - **Right after it.** What he has just set may be changed by a word: "make it eight", "no, at ten",
   "an hour later", "make it Friday", "cancel it", "never mind". That goes for an alarm, a reminder, a
   timer, an appointment and an order put off, for two minutes and until you speak of something else;

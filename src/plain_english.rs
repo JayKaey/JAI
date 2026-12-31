@@ -139,6 +139,10 @@ fn alarm(s: &mut Said) -> Option<String> {
         let (day, time) = (day(s), time(s)?);
         return (up && s.done()).then(|| format!("set an alarm for {time}{}", then(" ", day)));
     }
+    // ("How do I set an alarm?" asks how.)
+    if s.w[0] == "how" && s.w.get(1).is_some_and(|word| matches!(*word, "do" | "can" | "could" | "would" | "to" | "does" | "should")) {
+        return None;
+    }
     let next = s.take("next|upcoming");
     s.take(ALARM);
     let (day, time) = (day(s), time(s));
@@ -637,7 +641,7 @@ fn in_other_words(s: &str) -> Option<String> {
     // ("Stop reading the news", "enough weather": he looked them up anew, and talked on.)
     static ENOUGH: LazyLock<Regex> = LazyLock::new(|| {
         re(concat!(
-            r"^(?:stop|mute|silence|shut up about|enough(?: of)?|(?:thats|that is) enough(?: of)?|stopp?|genug(?: von)?|schluss mit|hör auf(?: mit)?)",
+            r"^(?:stop|skip|pause|mute|silence|shut up about|enough(?: of)?|(?:thats|that is) enough(?: of)?|stopp?|genug(?: von)?|schluss mit|hör auf(?: mit)?)",
             r"(?: (?:reading|telling|talking|saying|giving)(?: me)?(?: about)?)?(?: (?:the|all|this|that|die|den|das|dem|der))* (?:news|headlines?|weather|forecast|nachrichten|neuigkeiten|schlagzeilen|wetter(?:bericht)?)",
             r"(?: (?:now|aloud|out loud|report|vorzulesen|vorlesen|jetzt))*$"
         ))
@@ -706,12 +710,159 @@ fn in_other_words(s: &str) -> Option<String> {
     const ZEIT: &str = r"(in \S+ (?:sekunden|minuten?|stunden?)|um \S+(?: uhr(?: \d+)?)?)";
     const KITCHEN: &str = r"pizza|pasta|noodles|eggs?|rice|tea|coffee|bread|cake|cookies|fries|chicken|meat|steak|soup|lasagne|potatoes|popcorn|oven|laundry|washing|dryer|dishwasher|break|nap|workout|homework|nudeln|eier|ei|tee|reis|kaffee|brot|kuchen|kekse|pommes|kartoffeln|suppe|ofen|wäsche|pause";
     const LONG: &str = r"(?:\d+|an?|half|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|ninety|eine?|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf|fünfzehn|zwanzig|dreißig)\b.*(?:seconds?|minutes?|hours?|sekunden?|minuten?|stunden?)";
+    // (What he shows, in words that all mean its window or its place on the desktop.)
+    const VIEW: &str = r"(?:weather(?: forecast| report)?|forecast|news|timetable|radar)";
+    const SHOWN: &str = r"(?:clock|(?:party )?lyrics|subtitles|calendar|mixer|visuali[sz]er)";
+    const PC: &str = r"(?:pcs?|computers?|laptops?|desktop)";
+    const SOUND: &str = r"(?:sounds?|audio|volume|speakers?)";
+    const TV: &str = r"(?:tvs?|telly|television)";
+    const PLAYED: &str = r"(?:music|songs?|sounds?|audio|volume|speakers|radio|video|track|playlist|wi ?fi|bluetooth|notifications|subtitles)";
+    const DEED: &str = r"(?:lock|mute|unmute|close|quit|shut|restart|reboot|pause|stop|start|play|turn|switch|open|show|hide|put|set|dim|call|text|message|send|wake|read|launch|skip|resume|say|wish)";
+    // (An order that waits: no bare "play", since "When the Clock Strikes Twelve" may be the song, and no message, whose words stay as they are said.)
+    const LATER: &str = r"(?:(?:lock|mute|unmute|close|quit|shut|restart|reboot|pause|stop|start|turn|switch|open|show|hide|set|dim|call|wake|read|launch|skip|resume)\b.*?|play \S+.*?|put \S+ \S.*?)";
+    const SOON: &str = r"(?:(?:lock|mute|unmute|close|quit|shut|restart|reboot|pause|stop|start|turn|switch|open|hide|dim|call|wake|launch|skip|resume)\b.*?|play (?:some |the |my )?music\b.*?|put (?:the |my )?\S+ \S.*?)";
+    const COUNT: &str = r"(?:\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|twenty five|thirty|forty|forty five|fifty|sixty|ninety)";
+    const HOUR: &str = r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d{1,2}(?::\d\d)?)(?: oclock| ?[ap]m)?";
+    const ONCE: &str = r"(?:the moment|the second|the minute|as soon as|once|when)";
+    const STRIKES: &str = r"(?:it(?:s| is| turns| strikes| hits| gets)|the clock (?:strikes|hits|turns))";
+    const VERY: &str = r"(?:(?:so|really|very|pretty|quite|way|far|kind of|kinda|a bit|a little|super|extremely|much) )";
+    const COLOURED: &str = r"(?:red|dark|light|black and white|black|white|yellow|gold|golden|blue|green|purple|violet|pink|orange|gr[ae]y|mono|arc reactor|hot rod|gamma|vibranium|neon rose|ember|graphite|stark gold)";
     // (Asked for every sentence: all of them in one go, and only the one that matches is made a pattern of its own.)
     static SAID: LazyLock<(regex::RegexSet, Vec<(String, OnceLock<Regex>, &str)>)> = LazyLock::new(|| {
         let rows = [
             (r"^(?:show|list|open)(?: me)? (?:the |my )?(?:gesture list|list of gestures)$".to_string(), "which gestures do I have"),
             (r"^(?:(?:open|show|start)(?: me)? )?(?:the |my )?gestures? (?:editor|page|window)$".into(), "which gestures do I have"),
             (r"^(?:the |my )?connections$".into(), "open my integrations"),
+            // ("Remove the weather" brought a forecast, "stop showing the weather and the clock" too.)
+            (format!(r"^(?:(?:dont|do not|never|stop) show(?:ing)?(?: me)?|remove|clear|dismiss|take (?:away|down)|put away|turn off|switch off|get rid of) (?:the |my |any )?({VIEW})((?: and (?:the |my )?(?:{VIEW}|{SHOWN}))*)(?: (?:card|window))?(?: (?:now|any ?more|away))?$"), "hide the $1$2"),
+            (format!(r"^(?:(?:dont|do not|never|stop) show(?:ing)?(?: me)?|take (?:away|down)|put away|get rid of) (?:the |my |any )?({SHOWN})((?: and (?:the |my )?(?:{VIEW}|{SHOWN}))*)(?: (?:now|any ?more|away))?$"), "hide the $1$2"),
+            (format!(r"^(?:take|put) (?:the |my )?({VIEW}|{SHOWN})((?: and (?:the |my )?(?:{VIEW}|{SHOWN}))*) (?:away|down)$"), "hide the $1$2"),
+            (format!(r"^(?:dont|do not|never|stop) show(?:ing)?(?: me)? (?:the |my )?(.{{2,30}}?) on (?:the |my )?{TV}(?: (?:now|any ?more))?$"), "take the $1 off the TV"),
+            (format!(r"^(?:turn off|switch off|clear) (?:the |my )?({VIEW}|{SHOWN}|widgets?|countdown|sign|picture) on (?:the |my )?{TV}$"), "take the $1 off the TV"),
+            // ("Turn off the desktop clock" asked whether to shut the PC down.)
+            (r"^(?:turn off|switch off|shut down|shut off|disable|take (?:away|down)|get rid of|put away|clear|hide|remove|close) (?:the |my |that )?(?:desktop|pc|computer|screen|wall|background) clock$".into(), "hide the clock"),
+            (format!(r"^(?:turn off|switch off|shut off|disable) (?:the |my |that )?clock(?: (?:on|from) (?:the |my )?(?:{PC}|screen|wallpaper|background))?$"), "hide the clock"),
+            (format!(r"^(?:hide|remove|take|clear) (?:the |my |that )?(?:(?:{PC}|screen) )?clock (?:on|from|off) (?:the |my )?(?:{PC}|screen|wallpaper|background)$"), "hide the clock"),
+            (format!(r"^(?:turn|switch) (?:the |my |that )?(?:(?:{PC}|screen) )?clock off$"), "hide the clock"),
+            (format!(r"^(?:turn on|switch on|enable|show|bring back) (?:the |my )?(?:{PC}|screen|wall|background) clock$|^(?:turn|switch) (?:the |my )?(?:{PC}|screen) clock (?:back )?on$"), "show the clock on the desktop"),
+            (r"^(?:(?:mache?|schalte?|nimm|blende|tu) )?(?:die )?(?:(?:desktop|pc)[ -]?)?uhr(?: (?:auf|vom|am|von) (?:dem )?(?:desktop|schreibtisch|bildschirm|hintergrund|pc))? (?:aus|weg)$".into(), "hide the clock"),
+            // ("The PC sound" is no PC to be shut down, and "off on the PC" no "on".)
+            (format!(r"^(?:turn off|switch off|shut off|shut down|mute|silence|kill|disable) (?:the |my )?{PC} {SOUND}$|^(?:turn|switch) (?:the |my )?{PC} {SOUND} off$"), "mute the pc"),
+            (format!(r"^(?:turn on|switch on|unmute|enable) (?:the |my )?{PC} {SOUND}$|^(?:turn|switch) (?:the |my )?{PC} {SOUND} (?:back )?on$"), "unmute the pc"),
+            (r"^(?:mache?|schalte?|stelle?|drehe?) (?:den |die |das )?(?:pc|computer|laptop|rechner)[ -]?(?:ton|sound|lautsprecher|boxen) (?:aus|ab|stumm)$".into(), "mute the pc"),
+            (r"^(?:mache?|schalte?|stelle?|drehe?) (?:den |die |das )?(?:pc|computer|laptop|rechner)[ -]?(?:ton|sound|lautsprecher|boxen) (?:wieder )?(?:an|ein)$".into(), "unmute the pc"),
+            (format!(r"^((?:turn|switch|shut) (?:off|on|up|down)|stop|pause|resume|mute|unmute|skip) (the |my |this )?({PLAYED}) (?:on|at|from) (?:the |my |this )?{PC}$"), "$1 $2$3"),
+            (format!(r"^(turn|switch) (the |my |this )?({PLAYED}) ((?:back )?on|off|up|down) (?:on|at) (?:the |my |this )?{PC}$"), "$1 $2$3 $4"),
+            (format!(r"^(play(?: some)? music) (?:on|at) (?:the |my |this )?{PC}$"), "$1"),
+            (r"^(mache?|schalte?|stelle?|drehe?) (die |den |das )?(musik|ton|lautstärke|sound|video|radio|wlan|bluetooth) (?:am|auf dem|auf meinem) (?:pc|computer|laptop|rechner|desktop) (aus|an|ab|leiser|lauter|runter|hoch|stumm)$".into(), "$1 $2$3 $4"),
+            (r"^(?:turn|switch) off (?:the |my )?(?:pc|computer|laptop|desktop)s? (?:screens?|monitors?|displays?)$|^put (?:the |my )?(?:pc|computer|laptop) (?:screens?|monitors?|displays?) to sleep$|^(?:mache?|schalte?) (?:den |die )?(?:pc|computer|laptop)[ -]?(?:bildschirme?|monitore?) aus$".into(), "turn off the screen"),
+            (r"^(?:turn|switch) on (?:the |my )?(?:pc|computer|laptop|desktop)s? (?:screens?|monitors?|displays?)$".into(), "turn on the screen"),
+            (format!(r"^(?:turn|switch) off (?:the )?(?:{TV} {SOUND}|{SOUND} (?:on|of|from) (?:the |my )?{TV})$|^(?:(?:turn|switch) )?(?:the )?{TV} {SOUND} off$|^(?:turn|switch) the {SOUND} (?:off on (?:the |my )?{TV}|on (?:the |my )?{TV} off)$"), "mute the TV"),
+            (format!(r"^(?:turn|switch) (?:back )?on (?:the )?(?:{TV} {SOUND}|{SOUND} (?:on|of|from) (?:the |my )?{TV})$|^(?:(?:turn|switch) )?(?:the )?{TV} {SOUND} (?:back )?on$"), "unmute the TV"),
+            // (When, in words the clock's own rules lacked: "lock the PC the moment it's midnight" did it at once.)
+            (format!(r"^({LATER}),? (?:{ONCE} {STRIKES} |(?:on|at) the stroke of |come )(midnight|noon)$"), "$1 at $2"),
+            (format!(r"^(?:{ONCE} {STRIKES} |(?:on|at) the stroke of |come )(midnight|noon),? ({DEED}\b.*)$"), "at $1 $2"),
+            (format!(r"^({LATER}) {ONCE} {STRIKES} ({HOUR})$"), "$1 at $2"),
+            (format!(r"^{ONCE} {STRIKES} ({HOUR}) ({DEED}\b.*)$"), "at $1 $2"),
+            (format!(r"^({LATER}) (?:when|once|as soon as) the new year (?:starts|begins|comes|arrives|is here)$"), "$1 at midnight"),
+            (format!(r"^(?:when|once|as soon as) the new year (?:starts|begins|comes|arrives|is here) ({DEED}\b.*)$"), "at midnight $1"),
+            (format!(r"^(remind me|wake me(?: up)?) ((?:a )?(?:five|ten|twenty(?: five)?|quarter|half|\d{{1,2}}) (?:past|to|after|before) (?:midnight|noon|{HOUR}))\b(.*)$"), "$1 at $2$3"),
+            (r"^remind me (?:in a (?:little )?(?:while|bit|moment)|later(?: on)? today|later on|at some point|some ?time(?: today| later)?) (to|about|that) (.+)$".into(), "remind me later $1 $2"),
+            (r"^remind me (to|about) (.+?) (?:in a (?:little )?(?:while|bit|moment)|later(?: on)? today|at some point|some ?time(?: today| later)?)$".into(), "remind me later $1 $2"),
+            (r"^(?:wake me(?: up)? (?:tomorrow (?:morning|early)|early tomorrow(?: morning)?|(?:early )?in the morning|early)|tomorrow(?: morning)? (?:wake me(?: up)?|set an alarm)|set an alarm (?:for )?(?:tomorrow(?: morning)?|the morning))$".into(), "wake me tomorrow"),
+            (r"^skip (?:my alarm tomorrow|tomorrows alarm|the alarm tomorrow)$".into(), "no alarm tomorrow"),
+            (r"^(cancel|delete|remove) ((?:the|my|all|all my|all the) reminders?) (?:on )?(tomorrow|today|tonight|(?:mon|tues|wednes|thurs|fri|satur|sun)day)$".into(), "$1 $2 for $3"),
+            (r"^(?:lass uns|können wir|wollen wir) (?:mal |ein bisschen |etwas )?musik hören$".into(), "spiel musik"),
+            (r"^(?:forget|never ?mind|scrap|drop) (?:the|my) (alarm|reminders?)$".into(), "cancel the $1"),
+            (r"^(cancel|delete|remove|clear|forget|dismiss) ((?:the|my|that) reminder) at (.{1,24})$".into(), "$1 $2 for $3"),
+            (format!(r"^({SOON}|lights off|(?:everything|music|tv) off) in (five|ten|fifteen|twenty|twenty five|thirty|forty|forty five|sixty|ninety|\d{{2}})$"), "$1 in $2 minutes"),
+            (format!(r"^(?:set|start) (?:me )?an? ({COUNT}) and an? ({COUNT}) (second|minute|hour)s? timer$"), "set a timer for $1 and $2 ${3}s"),
+            (format!(r"^(?:set|start) (?:me )?an? ({COUNT}) (second|minute|hour)s? and an? ({COUNT}) (second|minute|hour)s? timer$"), "set a timer for $1 ${2}s and set a timer for $3 ${4}s"),
+            // ("Cancel the seven o'clock alarm and set one for eight": two orders, the second with its noun.)
+            (r"^((?:cancel|delete|remove|disable|dismiss|turn off|switch off|get rid of) .*?\balarms?\b.*?),? (?:and|then|and then) (?:set|make|add|create) (?:me )?(?:one|another(?: one| alarm)?|a new (?:one|alarm)|it)(?: again)? ((?:for|at) .+)$".into(), "$1 and set an alarm $2"),
+            (r"^((?:lösche?|entferne?|schalte?|mache?) .*?\bwecker\b.*?),? (?:und|dann|und dann) (?:stelle?|mache?|setze?) (?:mir )?(?:einen|ihn)(?: neuen| anderen)? ((?:um|auf|für) .+)$".into(), "$1 und stell einen wecker $2"),
+            (r"^(?:set|start) (?:me )?(an? \w+ timer for \w+ minutes?) and (an? \w+ timer for \w+)(?: minutes?)?$".into(), "set $1 and set $2 minutes"),
+            // (What runs, asked in other words.)
+            (r"^how (?:much|many) (?:longer|more(?: time| minutes)?)(?: (?:is|are))?(?: left)?(?: (?:on|for|does) (?:the|my) timer)(?: (?:have|has|got))?(?: left)?$|^how long(?: is)? left on (?:the|my) timer$|^(?:whens|when is|is|when will) (?:the|my) timer (?:up|done|over|finished|ready|be done|be over|be up|go off)$|^(?:did i set|have i got) (?:a|any) timers?(?: running)?$|^(?:remind me )?what my timers are$".into(), "how much time is left on the timer"),
+            (r"^how (?:long|much longer) (?:until|till) the alarm(?: goes off| rings)?$|^when(?: is|s| does| will) (?:the|my) alarm (?:going off|go off|ring)$".into(), "how long until my alarm goes off"),
+            (r"^(?:remind me )?what my reminders are$".into(), "what are my reminders"),
+            (r"^how much longer (?:is it )?(?:until|till|to) (?:it is |its )?midnight$|^how long (?:is it )?(?:till|til|to) midnight$".into(), "how long until midnight"),
+            (r"^am i on mute$".into(), "am I muted"),
+            // ("Remind me what my alarm at seven is for" is a question, and set another one.)
+            (r"^remind me (what|why|who|where|which|how) ((?:[a-su-z]\S*|t[a-np-z]\S*|to\S+) .+)$".into(), "$1 $2"),
+            (r"^(?:whats|what is) (?:showing|shown|running|up) on (?:the |my )?(?:tv|telly|television)$".into(), "what's playing on the TV"),
+            // (Too loud, too quiet, too dark: without the "too".)
+            (format!(r"^(?:(?:the|this|my) )?(music|tv|game|discord|spotify|video) is {VERY}*(loud|quiet)$"), "the $1 is too $2"),
+            (format!(r"^this (?:song|track) is (?:too |way too )?{VERY}*loud$"), "the music is too loud"),
+            (format!(r"^(?:(?:the|my) )?(?:volume|sound) is {VERY}*(?:too )?(?:high|loud)$"), "turn the volume down"),
+            (format!(r"^(?:(?:the|my) )?(?:volume|sound) is {VERY}*(?:too )?(?:low|quiet|silent)$"), "turn the volume up"),
+            (format!(r"^(?:the|this|my) (?:music|song|track) is {VERY}*(?:low|silent)$"), "turn the music up"),
+            (format!(r"^its {VERY}+loud(?: in here| in my headphones| here| right now)?$|^its (?:way )?too loud (?:in here|in my headphones|here|right now)$"), "it's too loud"),
+            (format!(r"^its {VERY}+quiet(?: in here| in my headphones| here| right now)?$|^its (?:way )?too quiet (?:in here|in my headphones|here|right now)$"), "it's too quiet"),
+            (format!(r"^(?:the |my )?(?:screens?|monitors?|display|brightness) (?:is|are) {VERY}*(?:too )?(?:dim|dark|low)$|^its not bright enough$"), "make the screen brighter"),
+            (format!(r"^(?:the |my )?(?:screens?|monitors?|display|brightness) (?:is|are) {VERY}*(?:too )?(?:bright|high)$"), "make the screen darker"),
+            (r"^(?:my )?(?:mum|mom|dad|mother|father|sister|brother|neighbou?rs?|wife|husband|mama|papa) says? (?:that )?(?:to )?(turn (?:it|the music) (?:down|up|off)|its too loud)$".into(), "$1"),
+            (r"^the (?:core|orb) is in (?:the|my) way$".into(), "you're in the way"),
+            // (Good manners, and a word that hangs on.)
+            (r"^(?:can|could) we (turn|switch|play|pause|stop|close|open|mute|watch|skip|dim|put|start|get) (.+)$".into(), "$1 $2"),
+            (r"^(?:can|could) we have (some .+)$".into(), "can I have $1"),
+            (r"^(?:do you think (?:you|we) (?:could|can)|would it be possible to|is it possible to|would you be able to|are you able to) (turn|switch|play|pause|stop|close|open|mute|skip|dim|put|start|show|set|make) (.+)$".into(), "$1 $2"),
+            (r"^why dont you (turn|switch|play|pause|stop|close|open|mute|skip|dim|put|start|show) (.+)$".into(), "$1 $2"),
+            (r"^((?:turn|switch|close|mute|pause|stop|quit|hide|shut) .+?) (?:too|as well)$".into(), "$1"),
+            (r"^(?:the )?(lights?|tv|music|lamps?|fan|radio|heater) and (?:the )?(lights?|tv|music|lamps?|fan|radio|heater) (off|on)(?: please)?$".into(), "turn $3 the $1 and the $2"),
+            (r"^(mute|unmute) me and (?:the |my )?music$".into(), "$1 myself and the music"),
+            (r"^skip (?:this ones|this one is|its|this is|that one is|that ones|this song is) .{2,30}$".into(), "skip this song"),
+            (r"^(?:(?:im|i am) (?:going|off|about) (?:(?:to )?(?:take|have|get|grab) a |for a |to )shower|(?:ill be|im|i am) in the shower)$".into(), "I'm taking a shower"),
+            (r"^(?:switch (?:on |to )?(night light|do not disturb)|(night light)) for (.+)$".into(), "turn on $1$2 for $3"),
+            (r"^(?:dont read(?: me)?(?: out)? (?:my|any) messages|no messages|stop reading(?: out)?(?: my)? messages) for (.+)$".into(), "dont disturb me for $1"),
+            // (Written as it sounds, or half in the other language.)
+            (r"^(turn|switch|shut) of ((?:the|my) (?:lights?|lamps?|tv|telly|television|music|pc|computer|screen|monitor|sound|fan|heater|camera|radio|wi ?fi|bluetooth))$".into(), "$1 off $2"),
+            (r"^(turn|switch) ((?:the|my) (?:lights?|lamps?|tv|telly|television|music|pc|computer|screen|monitor|sound|fan|heater|camera|radio)) of$".into(), "$1 $2 off"),
+            (r"^(whats|how is|hows|what is|show me|close|open|hide|read) the whether\b(.*)$".into(), "$1 the weather$2"),
+            (r"^(whats the |show me the |read the |the )?weather for cast\b(.*)$".into(), "${1}weather forecast$2"),
+            (r"^(.*)\btime table\b(.*)$".into(), "${1}timetable$2"),
+            (r"^red (?:me )?((?:my|the) (?:messages|reminders|mails?|news))$".into(), "read $1"),
+            (r"^(send .+?) a massage\b(.*)$".into(), "$1 a message$2"),
+            (r"^(open|close|show)(?: me)? the work shop$".into(), "$1 the workshop"),
+            (r"^(?:set|said|sat) an? remainder (.+)$".into(), "set a reminder $1"),
+            (r"^set (?:an?|einen) wecker (?:for|at|um|auf) (.+)$".into(), "set an alarm for $1"),
+            (r"^mute mich$".into(), "mute me"),
+            (r"^mache? (?:einen |ein )?screenshot$".into(), "take a screenshot"),
+            (r"^play das (nächste|letzte) lied$".into(), "spiel das $1 Lied"),
+            (r"^play das lied noch ?mal$".into(), "spiel das Lied nochmal"),
+            (r"^close das fenster$".into(), "close the window"),
+            (r"^(?:skip|next)(?: (?:skip|next))+$".into(), "skip this song"),
+            (r"^pause(?: pause)+$".into(), "pause"),
+            (r"^louder(?: louder)+$".into(), "louder"),
+            (r"^quieter(?: quieter)+$".into(), "quieter"),
+            (r"^mache? den wecker weg$".into(), "Wecker aus"),
+            (r"^morgen brauche? ich keinen wecker$|^ich (?:will|möchte|muss) morgen nicht geweckt werden$|^vergiss den wecker (?:für|von|am) morgen$".into(), "kein Wecker morgen"),
+            (r"^keine wecker mehr$".into(), "lösche alle wecker"),
+            // (Done with it, in other words.)
+            (r"^(?:get|take|pull)(?: me)? out of (?:the|this|my) (?:discord )?call$".into(), "leave the call"),
+            (r"^shut down (?:the |my |all (?:the )?)?(lights?|lamps?|tv|television|music|monitors?|screens?)$".into(), "turn off the $1"),
+            (r"^(?:stop|quit|end|finish) (?:playing chess|(?:the |this |our )?chess(?: game)?|(?:the|this|our) game of chess)$|^(?:das )?schach(?:spiel)? (?:beenden|zumachen|schließen|aus|weg)$|^(?:beende|schließe?) (?:das )?schach(?:spiel)?$".into(), "close the chess"),
+            (r"^(?:never ?mind|forget(?: about)?|scrap) (?:the|my|that) timer$|^(?:den )?timer (?:aus|weg|abbrechen|beenden)$|^(?:brich|breche?|stelle?|schalte?|mache?) (?:den|meinen) timer (?:ab|aus)$|^vergiss den timer$|^(?:turn|switch) off (?:the|my) timer$".into(), "delete the timer"),
+            (r"^(?:(?:mache?|schalte?|nimm) )?(?:den )?countdown (?:aus|weg|beenden|abbrechen|schließen)$".into(), "close the countdown"),
+            (r"^(?:(?:mache?|schalte?) )?(?:die )?stoppuhr (?:aus|beenden|stoppen|anhalten)$|^halte? (?:die )?stoppuhr an$".into(), "stop the stopwatch"),
+            (r"^(?:turn|switch) off (?:all )?(?:the |my )?widgets$|^(?:(?:mache?|schalte?|nimm|blende) )?(?:die |alle )?widgets (?:aus|weg|ausblenden)$|^ich (?:will|möchte|brauche?) keine widgets(?: mehr)?$".into(), "hide the widgets"),
+            (r"^ich (?:will|möchte|brauche?) keine widgets(?: mehr)? (?:auf dem|am) (?:fernseher|tv)$".into(), "take the widgets off the TV"),
+            (r"^(?:(?:mache?|schalte?|nimm|blende) )?(?:die )?(party ?)?(?:lyrics|liedtexte?|songtexte?) (?:aus|weg)$".into(), "turn off the ${1}lyrics"),
+            (r"^(?:(?:beende|stoppe?) (?:das )?quiz|(?:das )?quiz (?:beenden|stoppen|aus|weg)|(?:close|quit|leave) the quiz)$".into(), "stop the quiz"),
+            (r"^(?:(?:beende|stoppe?) (?:das )?feuerwerk|(?:das )?feuerwerk (?:beenden|stoppen|aus|weg))$".into(), "stop the fireworks"),
+            (r"^notifications off$|^(?:(?:mache?|schalte?) )?(?:die |alle )?benachrichtigungen aus$".into(), "turn off notifications"),
+            (r"^notifications (?:back )?on$|^(?:(?:mache?|schalte?) )?(?:die |alle )?benachrichtigungen (?:wieder )?(?:an|ein)$".into(), "turn on notifications"),
+            (format!(r"^(?:turn off|switch off|stop|remove|disable|dont use|do not use|get rid of|take off) (?:the |that |this )?{COLOURED} theme$"), "default theme"),
+            (r"^(?:exit|quit|close|stop|end|leave|cancel) (?:the )?(guest|quiet|night|focus) mode$".into(), "turn off $1 mode"),
+            (r"^(?:exit|quit|leave|stop|end|cancel|turn off|switch off) (?:the )?(?:stand ?by|sleep mode)(?: mode)?$".into(), "are you awake"),
+            (r"^(?:dont|do not|never) look at (?:my|the) (?:screens?|desktop|monitors?)(?: any ?more| again)?$".into(), "stop looking at my screen"),
+            (r"^(?:dont|do not|never) show (?:the |my |a )?screen ?saver$".into(), "turn off the screen saver"),
+            (r"^(?:i dont want|ive had enough of|i have had enough of|enough of|forget(?: about)?) (?:any |the |this )?music(?: any ?more| now)?$|^enough music$|^musik weg$|^spiele? keine musik(?: mehr)?$".into(), "stop the music"),
+            (r"^kamera zu$".into(), "turn off the camera"),
+            (r"^(?:just )?(?:leave (?:it|that|them|everything) (?:alone|be|as (?:it|they) (?:is|are|was|were)|like (?:that|this))|do nothing|change nothing|(?:dont|do not) touch (?:it|that|them|anything)|lass (?:es|das|alles) (?:so|in ruhe|bleiben|(?:so )?wie es ist)|nichts (?:ändern|machen|tun))$".into(), "dont change anything"),
+            // ("… again" behind the TV was lost on the order in front of it.)
+            (format!(r"^((?:show|put|bring|open) .+ on (?:the |my )?{TV}) again$"), "$1"),
+            (r"^((?:zeige?|mache?|öffne) .+?) (?:wieder|noch ?mal) (auf (?:dem|den) (?:fernseher|tv))$".into(), "$1 $2"),
             (r"^play (?:that|the) (?:last|previous) (?:song|one) (?:one more time|once more|again please)$".into(), "play the last song again"),
             // (Whatever midnight he names for this one, it is the turn of the year. "Tonight at midnight" on the 30th too.)
             (format!(r"^(?:wish|tell|send|text|message) (\S+) (?:an? )?(?:very )?happy new year (?:{NIGHT} )?at midnight(?: {NIGHT})?$"), "on 1 january at midnight text $1 happy new year"),
@@ -992,7 +1143,7 @@ fn in_other_words(s: &str) -> Option<String> {
             (r"^if it (?:rains|is raining|is going to rain) tomorrow,? remind me to ((?:\S+ ){1,8}?\S+)$".into(), "remind me tomorrow morning to $1 if it rains"),
             (r"^undo (?:everything|all)(?: (?:of )?(?:that|this|it))?(?: you(?: have|ve)? just did)?$".into(), "undo that"),
             (r"^(?:what(?: game)? should i play|(?:suggest|recommend) (?:me )?a game)(?: now| next| today)?$".into(), "which games haven't I played"),
-            (r"^(?:start|set) (?:a |an |the )?(?:timer for )?(\S+?)[ -](minute|hour)s?(?: timer)? and (.+) when (?:its|it is|the timer is|that is) (?:done|over|up|finished|through)$".into(), "set a timer for $1 $2s and in $1 $2s $3"),
+            (r"^(?:start|set) (?:a |an |the )?(?:timer for )?(\S+?)[ -](minute|hour)s?(?: timer)? and (.+) when (?:its|it is|the timer is|that is) (?:done|over|up|finished|through)$".into(), "set a timer for $1 ${2}s and in $1 ${2}s $3"),
             // ("Close the game in ten minutes and shut down the PC": the time is said of both.)
             (format!(r"^((?:close|quit|end|stop|pause|mute|turn off|switch off|kill) .{{2,40}}?) {TIME} and (?:then )?({POWER})$"), "$2 $1 and $3"),
             (format!(r"^({POWER}) {TIME} and (?:then )?((?:close|quit|end|stop|pause|mute|save) .{{2,40}})$"), "$2 $3 and $1"),
@@ -1162,10 +1313,57 @@ pub fn plainly(s: &str, original: &str) -> Option<(String, bool)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_is_to_go_and_what_is_too_much() {
+        for (said, meant) in [
+            ("Remove the weather", "hide the weather"), ("Stop showing the weather and the clock", "hide the weather and the clock"), ("Take the news away", "hide the news"), ("Don't show the lyrics on the TV", "take the lyrics off the TV"),
+            ("Turn off the desktop clock", "hide the clock"), ("Turn off the clock on the desktop", "hide the clock"), ("Mach die Uhr aus", "hide the clock"), ("Show the desktop clock", "show the clock on the desktop"),
+            ("Turn off the PC sound", "mute the pc"), ("Mach den PC-Ton aus", "mute the pc"), ("Turn on the computer sound", "unmute the pc"), ("Turn off the sound on the PC", "turn off the sound"), ("Turn the music down on my computer", "turn the music down"),
+            ("Turn off the PC screen", "turn off the screen"), ("Turn off the TV sound", "mute the TV"), ("TV sound on", "unmute the TV"), ("Get out of the call", "leave the call"), ("Stop playing chess", "close the chess"),
+            ("Never mind the timer", "delete the timer"), ("Brich den Timer ab", "delete the timer"), ("Quiz beenden", "stop the quiz"), ("Mach die Lyrics aus", "turn off the lyrics"), ("Schalte die Party Lyrics aus", "turn off the party lyrics"),
+            ("Turn off the red theme", "default theme"), ("Exit guest mode", "turn off guest mode"), ("Leave it as it is", "dont change anything"), ("I've had enough of the music", "stop the music"),
+            ("Lock the PC the moment it's midnight", "lock the pc at midnight"), ("Once it's ten lock the PC", "at ten lock the pc"), ("Turn off the TV on the stroke of midnight", "turn off the tv at midnight"), ("When the new year starts play music", "at midnight play music"),
+            ("Remind me ten to midnight to get ready", "remind me at ten to midnight to get ready"), ("Remind me in a bit to eat", "remind me later to eat"), ("Wake me tomorrow morning", "wake me tomorrow"), ("Lock the PC in ten", "lock the pc in ten minutes"),
+            ("Set a 5 and a 10 minute timer", "set a timer for 5 and 10 minutes"), ("How much longer on the timer", "how much time is left on the timer"), ("When's the timer up", "how much time is left on the timer"), ("Remind me what my alarm at seven is for", "what my alarm at seven is for"),
+            ("The music is so loud", "the music is too loud"), ("This song is too loud", "the music is too loud"), ("The volume is too high", "turn the volume down"), ("The sound is so low", "turn the volume up"), ("The screen is really dark", "make the screen brighter"),
+            ("It's too loud in here", "it's too loud"), ("Can we turn the TV off", "turn the tv off"), ("TV and lights off", "turn off the tv and the lights"), ("Turn off the TV too", "turn off the tv"), ("Turn of the lights", "turn off the lights"),
+            ("I'm going for a shower", "I'm taking a shower"), ("Night light for two hours", "turn on night light for two hours"),
+        ] {
+            assert_eq!(known(said).map(|s| s.to_lowercase()).as_deref(), Some(meant.to_lowercase().as_str()), "{said}");
+        }
+        // (Songs, questions, conditions and orders of their own.)
+        for other in [
+            "Turn off the PC", "Turn off the lights on the TV", "Remind me what to buy at five", "Remind me who to call", "Tell me when it's midnight", "Play Once in a Lifetime", "Open Discord in two windows", "What is the weather", "Clear the weather cache",
+            "Turn of the century", "It's too loud", "The screen is broken", "Turn off the theme music", "Show the clock", "Remove the weather widget from the TV", "How long until midnight",
+        ] {
+            let now = known(other);
+            assert!(now.as_deref().is_none_or(|now| !["hide the", "mute the", "turn off the", "how long until midnight", "what to", "who to", "it's too loud", "default theme"].iter().any(|own| now.starts_with(own))), "{other}: {now:?}");
+        }
+    }
+
     use super::*;
 
     fn read(said: &str) -> Option<String> {
         plainly(&crate::intents::normalize_phrase(said), said).map(|(wording, _)| wording)
+    }
+
+    #[test]
+    fn a_title_and_a_message_keep_their_words() {
+        assert_eq!([read("How do I set an alarm?"), read("how can I set an alarm for tomorrow")], [None, None]);
+        for whole in [
+            "Text Max I'll be there in ten", "Send a message to Max saying dinner is in thirty", "Send Max a message saying meet me once it's eight", "Play Summer in 69", "Play Paris in ninety", "Play Come Midnight", "Play When It Strikes Twelve",
+            "Play Once It's Ten", "Play At the Stroke of Midnight", "Play When the New Year Starts", "Set a two and a half minute timer", "Start a one and a half hour timer", "do not disturb for two hours",
+        ] {
+            assert_eq!(read(whole), None, "{whole}");
+        }
+        for (said, meant) in [
+            ("Lock the PC in ten", "lock the pc in ten minutes"), ("Call Max in ten", "call max in ten minutes"), ("Play some music in ten", "play some music in ten minutes"),
+            ("Lock the PC when it strikes twelve", "lock the pc at twelve"), ("Play Auld Lang Syne at the stroke of midnight", "play auld lang syne at midnight"), ("Turn off the lights when the new year starts", "turn off the lights at midnight"),
+            ("Set a ten and a twenty minute timer", "set a timer for ten and twenty minutes"), ("Set a 10 minute and a 30 second timer", "set a timer for 10 minutes and set a timer for 30 seconds"),
+            ("Cancel the seven o'clock alarm and set one for eight", "cancel the seven o'clock alarm and set an alarm for eight"), ("Lösche den Wecker um sieben und stell einen um acht", "lösche den wecker um sieben und stell einen wecker um acht"),
+        ] {
+            assert_eq!(read(said).map(|read| read.to_lowercase()).as_deref(), Some(meant), "{said}");
+        }
     }
 
     /// Whole sentences that ended with the language model, or with the wrong order.

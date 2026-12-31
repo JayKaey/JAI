@@ -84,7 +84,9 @@ impl Vault {
             },
             None => (Some(Aes256Gcm::new(&Aes256Gcm::generate_key(OsRng))), "memory (this session only)".to_string()),
         };
-        info!("[VAULT] Master key in {key_store}");
+        // (Every look into the vault opens it: said once.)
+        static TOLD: std::sync::Once = std::sync::Once::new();
+        TOLD.call_once(|| info!("[VAULT] Master key in {key_store}"));
         Ok(Self { inner: Arc::new(Inner { conn: Mutex::new(conn), cipher, key_store }) })
     }
 

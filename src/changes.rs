@@ -92,6 +92,25 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 /// Every change, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        date: "2027-01-01",
+        name: "He listens to every word",
+        entries: &[
+            fixed("“Cancel the seven o'clock alarm”", "Only that one goes, not all of them. “All alarms except the one at eight” works as well."),
+            fixed("“Don't …” means don't", "“Don't cancel the timer”, “Lösch den Wecker nicht”: he leaves it alone. Some he carried out."),
+            fixed("“Close Discord, not Spotify”", "What is to stay does stay, also with “but keep …”, “instead of …” and “sondern …”."),
+            fixed("“Turn off the desktop clock”", "The clock goes. He took it for the PC and asked whether to shut that down."),
+            fixed("“Turn off the sound on the PC”", "It goes off. It used to go on."),
+            fixed("Questions change nothing", "“Would volume 100 be too loud” and “remind me what my alarm is for” are only answered."),
+            fixed("“Call Max at midnight”", "He calls then, and asks when for “tomorrow morning”. He used to ring at once."),
+            fixed("“Cancel the reminder for tomorrow”", "What is due that day goes. A reminder of every day stays."),
+            better("Two things in one sentence", "“Cancel the timer and the alarm”, “turn off the PC and the lights”, two reminders at once."),
+            better("Several alarms at once", "“Set alarms for 5, 6 and 7 pm”, “no alarm this weekend”, “cancel my alarm and set one for 8”."),
+            better("An order after a “No”", "“No, call Max” and “no, turn off the PC and the lights” are orders like any other."),
+            better("Everyday words", "“Lock the PC in ten”, “the music is so loud”, “can we turn the TV off”, “get out of the call”."),
+            better("More ways to the New Year's countdown", "“Countdown on the TV” is enough, and “no countdown” closes it."),
+        ],
+    },
+    Release {
         date: "2026-12-31",
         name: "The last evening of the year",
         entries: &[

@@ -187,6 +187,10 @@ pub(crate) fn needs_confirmation(tool: &str) -> bool {
 /// What one clause asks for. A plain question only reads, whichever parser took it for an order:
 /// what looks it up answers, or nothing does here.
 fn resolve(clause: &str, ctx: &ReflexContext) -> Option<Resolved> {
+    // ("Don't leave the call and shut down the PC": the call stays.)
+    if crate::typos::held_off(clause) {
+        return told("Don't change anything");
+    }
     match resolve_any(clause, ctx)? {
         // (What is typed goes to the window in front, and beside another order that may be any.)
         Resolved::Call("type_snippet", args) if args["text"].is_string() => None,
@@ -303,7 +307,7 @@ fn one_rule(text: &str) -> bool {
 /// "Turn off the music and the lights", "mach Discord und Steam zu": one verb said once for several things, as
 /// an order of its own for each. None where one of them has a verb of its own, or he knows none.
 pub(crate) fn one_each(text: &str) -> Option<Vec<String>> {
-    static FRONT: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"^(?P<verb>(?:turn|switch|shut) (?:on|off|up|down)|mute|unmute|pause|close|quit|open|show(?: me)?|hide|minimi[sz]e|maximi[sz]e|restart|reopen|enable|disable|activate|deactivate|start|stop|lower|raise|dim|öffne|starte|schließe?|beende|minimiere|maximiere|pausiere|zeige?(?: mir)?|aktiviere|deaktiviere) (?P<thing>.+)$"));
+    static FRONT: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"^(?P<verb>(?:turn|switch|shut) (?:on|off|up|down)|mute|unmute|pause|close|quit|open|show(?: me)?|hide|minimi[sz]e|maximi[sz]e|restart|reopen|enable|disable|activate|deactivate|start|stop|lower|raise|dim|cancel|delete|remove|clear|dismiss|lösche?|entferne?|öffne|starte|schließe?|beende|minimiere|maximiere|pausiere|zeige?(?: mir)?|aktiviere|deaktiviere) (?P<thing>.+)$"));
     static SPLIT: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"^(?P<verb>turn|switch|set|put|mache?|schalte?|drehe?|stelle?) (?P<thing>.+)$"));
     static END: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"^(?P<thing>.+?) (?P<end>on|off|up|down|to \S+(?: percent)?|an|aus|ein|ab|auf|zu|lauter|leiser|heller|dunkler|hoch|runter|auf \S+(?: prozent)?)$"));
     /// Said alone, these are orders too.
@@ -339,12 +343,17 @@ pub(crate) fn one_each(text: &str) -> Option<Vec<String>> {
             return None;
         }
         // ("Mute Discord and Spotify for ten minutes": both of them, unless the first has its own.)
-        let tail = FOR.captures(&last).filter(|_| !FOR.is_match(&first));
+        // ("Cancel the alarm and the reminder for tomorrow": both of that day.)
+        static DAY: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"^(?P<thing>.+?) (?:for |für |on |am )?(?P<day>tomorrow|today|tonight|morgen|heute|\w{3,6}day|\w{4,7}tag)$"));
+        let goes = ["cancel", "delete", "remove", "clear", "lösch", "lösche", "entfern", "entferne"].contains(&&c["verb"]);
+        let tail = FOR.captures(&last).or_else(|| DAY.captures(&last).filter(|_| goes)).filter(|_| !FOR.is_match(&first) && !(goes && DAY.is_match(&first)));
         if let Some(tail) = &tail {
             *things.last_mut()? = tail["thing"].to_string();
         }
         things[0] = c["thing"].to_string();
-        (c["verb"].to_string(), tail.map_or(String::new(), |tail| tail["tail"].to_string()))
+        // ("… on Friday", "… tomorrow" would be when to do it.)
+        let of = if c["verb"].starts_with(['l', 'e']) { "für" } else { "for" };
+        (c["verb"].to_string(), tail.map_or(String::new(), |tail| tail.name("day").map_or_else(|| tail["tail"].to_string(), |day| format!(" {of} {}", day.as_str()))))
     } else {
         // ("Mach das Licht aus und die Musik an": each has its own.)
         let (c, last) = (SPLIT.captures(&first).filter(|c| !END.is_match(&c["thing"]))?, things.last()?.clone());
@@ -357,7 +366,45 @@ pub(crate) fn one_each(text: &str) -> Option<Vec<String>> {
         let words: Vec<&str> = said.split(' ').collect();
         words.len() <= 4 && !VERBS.contains(&words[0]) && !crate::ears::COMMAND_VERBS.contains(&words[0]) && (words.len() == 1 || !MORE.contains(&words[0]))
     };
-    things.iter().all(thing).then(|| things.iter().map(|thing| format!("{verb} {thing}{end}")).collect())
+    // ("Cancel the timer and the alarm": what runs down or rings. "Delete the file and the folder" is asked back for elsewhere.)
+    static KEPT: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::pattern::re(r"^(?:.+ )?(?:alarms?|timers?|reminders?|countdowns?|stopwatch|wecker|erinnerung(?:en)?|stoppuhr)(?: (?:at|for|um|für) .+)?$")
+    });
+    if ["cancel", "delete", "remove", "clear", "dismiss", "lösch", "lösche", "entfern", "entferne"].contains(&verb.as_str()) && !things.iter().all(|thing| KEPT.is_match(thing)) {
+        return None;
+    }
+    // ("Cancel all timers and alarms", "delete both timers and the alarm".)
+    if let Some(few) = ["all ", "both "].iter().find_map(|all| things[0].strip_prefix(all)).filter(|_| things.iter().all(|thing| KEPT.is_match(thing))).map(str::to_string) {
+        let bare = |thing: &String| !["the ", "my ", "all ", "that "].iter().any(|own| thing.starts_with(own));
+        things = std::iter::once(few).chain(things[1..].iter().cloned()).map(|thing| if bare(&thing) { format!("all {thing}") } else { thing }).collect();
+        return Some(things.iter().map(|thing| format!("{verb} {thing}{end}")).collect());
+    }
+    // ("The timer and the alarm for tomorrow": a timer has no day.)
+    let end_of = |thing: &str| if (end.starts_with(" for ") || end.starts_with(" für ")) && verb != "mute" && KEPT.is_match(thing) && ["timer", "countdown", "stopwatch", "stoppuhr"].iter().any(|runs| thing.contains(runs)) { "" } else { end.as_str() };
+    things.iter().all(thing).then(|| things.iter().map(|thing| format!("{verb} {thing}{}", end_of(thing))).collect())
+}
+
+/// "Remind me at 5 to feed the cat and at 7 to take out the trash": two reminders.
+fn both_reminders(text: &str) -> Option<[String; 2]> {
+    static BOTH: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        const WHEN: &str = r"(?:(?:at|in|on|next|this) .+?|tomorrow(?: .+?)?|tonight|today)";
+        crate::pattern::re(&format!(r"(?i)^(?:please )?remind me (?P<a>{WHEN}) to (?P<x>.+?),? and (?:then )?(?:remind me )?(?P<b>{WHEN}) to (?P<y>.+)$"))
+    });
+    // ("Remind me at midnight and at one to drink water.")
+    static TWICE: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        const AT: &str = r"(?:at|in) \S+(?: (?:minutes?|hours?|[ap]m|o'?clock|thirty|fifteen))?";
+        crate::pattern::re(&format!(r"(?i)^(?:please )?remind me (?P<a>{AT}) and (?P<b>{AT}) (?P<x>(?:to|that|about) .+)$"))
+    });
+    if let Some(c) = TWICE.captures(text.trim()) {
+        return Some(["a", "b"].map(|at| format!("remind me {} {}", &c[at], &c["x"])));
+    }
+    let c = BOTH.captures(text.trim())?;
+    Some([format!("remind me {} to {}", &c["a"], &c["x"]), format!("remind me {} to {}", &c["b"], &c["y"])])
+}
+
+/// Whether a sentence holds more than one errand.
+pub(crate) fn several(text: &str) -> bool {
+    one_each(&crate::intents::normalize_phrase(text)).is_some() || both_reminders(text).is_some() || both_times(text).is_some() || clauses(text).len() > 1
 }
 
 /// "Wake me at eight and at nine", "a timer for ten minutes and one for twenty": the same order for two times, as
@@ -366,7 +413,7 @@ fn both_times(text: &str) -> Option<[String; 2]> {
     static TIMES: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
         let time = r"(?:(?:half|(?:a )?quarter) (?:past|to) |halb |dreiviertel |viertel (?:vor|nach) )?(?:\d{1,2}(?::\d\d)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|ein|eins|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf|fünfzehn|zwanzig|dreißig)(?: uhr(?: \d\d)?| ?[ap]\.?m\.?| o'?clock| thirty| fifteen)?";
         let unit = r"seconds?|minutes?|hours?|sekunden?|minuten?|stunden?";
-        crate::pattern::re(&format!(r"(?i)^(?P<head>.*?\b(?:at|um|for|für|in|(?:timer|wecker) auf)) (?P<a>{time})(?: (?P<of>{unit}))?,? (?:and|und) (?:(?:another|one|a second|noch einen?|einen?)(?: one)? )?(?:(?:at|um|for|für|in) )?(?P<b>{time})(?: (?P<also>{unit}))?(?P<tail>(?:,? (?:to|that|about|tomorrow|tonight|today|on|every|an|ans|daran|dass|morgen|heute|jeden)\b.*)?)[.!]?$"))
+        crate::pattern::re(&format!(r"(?i)^(?P<head>.*?\b(?:at|um|for|für|in|(?:timer|wecker) auf)) (?P<a>{time})(?: (?P<of>{unit}))?,? (?:and|und) (?:(?:another|one|a second|noch einen?|einen?)(?: one)? )?(?:(?:at|um|for|für|in) )?(?P<b>{time})(?: (?P<also>{unit}))?(?P<tail>(?:,? (?:to|that|about|tomorrow|tonight|today|on|every|an|ans|daran|dass|morgen|heute|jeden|(?:for|für) (?:tomorrow|tonight|today|morgen|heute|\w+day|\w+tag)|in the (?:morning|afternoon|evening)|abends|morgens)\b.*)?)[.!]?$"))
     });
     let c = TIMES.captures(text.trim())?;
     let (of, also) = (c.name("of").map(|m| m.as_str()), c.name("also").map(|m| m.as_str()));
@@ -381,7 +428,14 @@ fn both_times(text: &str) -> Option<[String; 2]> {
         let one = if c.name("timers").is_some() { "a timer".to_string() } else { c.name("zwei").map_or("an alarm".to_string(), |what| format!("einen {}", what.as_str())) };
         format!("{one}{}", &c["at"])
     });
-    Some(["a", "b"].map(|which| format!("{head} {}{unit}{}", &c[which], &c["tail"])))
+    // ("At 6 and 7 pm": both in the evening. "At 11 and 1 pm": not the first.)
+    static HALF: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"(?i)^(.+?) ?([ap]\.?m\.?)$"));
+    let hour = |at: &str| crate::calc::as_digits(at).split(':').next().and_then(|hour| hour.trim().parse::<u32>().ok()).map(|hour| hour % 12);
+    let first = match (HALF.is_match(&c["a"]), HALF.captures(&c["b"])) {
+        (false, Some(b)) if of.is_none() && hour(&c["a"]).zip(hour(&b[1])).is_some_and(|(a, b)| a <= b) => format!("{} {}", &c["a"], &b[2]),
+        _ => c["a"].to_string(),
+    };
+    Some([first, c["b"].to_string()].map(|at| format!("{head} {at}{unit}{}", &c["tail"])))
 }
 
 /// "Play Painkiller and then Breaking the Law": the first song is played and the others wait behind it, the last
@@ -498,7 +552,7 @@ pub fn plan(text: &str, ctx: &ReflexContext) -> Option<Plan> {
     }
     // JAI's own words spelt right first, as a single command gets them ("close your car").
     let text = crate::typos::normalize_user_input_typos(text.trim());
-    if let Some(each) = both_times(&text) {
+    if let Some(each) = both_reminders(&text).or_else(|| both_times(&text)) {
         let tools = ["set_smart_morning_alarm", "reminders", "create_or_update_widget", crate::later::TOOL];
         let plan = resolved(each.into_iter().map(|one| (one, false)).collect(), ctx);
         if let Some(plan) = plan.filter(|plan| plan.calls.len() == 2 && plan.calls[0].tool == plan.calls[1].tool && tools.contains(&plan.calls[0].tool)) {
@@ -546,7 +600,8 @@ pub fn plan(text: &str, ctx: &ReflexContext) -> Option<Plan> {
 /// it is none he knows.
 pub fn before_the_power(text: &str, ctx: &ReflexContext) -> Option<(Vec<Call>, String)> {
     let text = crate::typos::normalize_user_input_typos(text.trim());
-    let mut parts = clauses(&text);
+    // ("Turn off the PC and the lights": one verb for both.)
+    let mut parts = one_each(&text).map_or_else(|| clauses(&text), |each| each.into_iter().map(|one| (one, false)).collect());
     // ("In ten minutes pause the music and lock the PC": the time is said of both.)
     // (Nor is "remind me to save my work and lock the PC" one for now.)
     if !(2..=MAX_CLAUSES).contains(&parts.len()) || crate::github_install::with_what_follows(&text).is_some() || crate::later::clause(&text).is_some_and(|found| found.leads) || crate::system_power::only_spoken_of(&text) {
@@ -779,6 +834,18 @@ pub fn lanes(calls: &[Call]) -> Vec<Vec<Vec<usize>>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_rings_or_runs_goes_together() {
+        let each = |text: &str| super::one_each(text).unwrap_or_default().join(" + ");
+        assert_eq!(each("cancel the timer and the alarm"), "cancel the timer + cancel the alarm");
+        assert_eq!(each("cancel all timers and alarms"), "cancel all timers + cancel all alarms");
+        assert_eq!(each("delete both timers and the alarm"), "delete all timers + delete the alarm");
+        assert_eq!(each("delete the file and the folder"), "");
+        assert_eq!(super::both_reminders("Remind me at 5 to feed the cat and at 7 to take out the trash").unwrap(), ["remind me at 5 to feed the cat", "remind me at 7 to take out the trash"]);
+        assert_eq!(super::both_reminders("Remind me at midnight and at one to drink water").unwrap(), ["remind me at midnight to drink water", "remind me at one to drink water"]);
+        assert!(super::both_reminders("Remind me at five to call Max and Tom").is_none());
+    }
+
     use super::*;
 
     #[test]
@@ -945,6 +1012,10 @@ mod tests {
             ("Turn the music and the lights off, please", vec!["turn the music off", "turn the lights off"]),
             ("Turn off the music, the lights and the heater", vec!["turn off the music", "turn off the lights", "turn off the heater"]),
             ("Turn off night light and do not disturb", vec!["turn off night light", "turn off do not disturb"]),
+            ("Cancel the alarm and the reminder for tomorrow", vec!["cancel the alarm for tomorrow", "cancel the reminder for tomorrow"]),
+            ("Cancel the alarm and the reminder on Friday", vec!["cancel the alarm for friday", "cancel the reminder for friday"]),
+            ("Lösche den Wecker und die Erinnerung am Freitag", vec!["lösche den wecker für freitag", "lösche die erinnerung für freitag"]),
+            ("Delete the timer and the alarm for tomorrow", vec!["delete the timer", "delete the alarm for tomorrow"]),
             ("Mach Musik und Licht aus", vec!["mach musik aus", "mach licht aus"]),
             ("Mach Discord und Steam zu", vec!["mach discord zu", "mach steam zu"]),
             ("Can you close the weather and the calendar?", vec!["close the weather", "close the calendar"]),
@@ -1013,6 +1084,9 @@ mod tests {
     fn one_order_for_two_times_is_two_orders() {
         for (said, one, two) in [
             ("Wake me at eight and at nine", "Wake me at eight", "Wake me at nine"),
+            ("Wake me at 6 and 7 pm", "Wake me at 6 pm", "Wake me at 7 pm"),
+            ("Wake me at 11 and 1 pm", "Wake me at 11", "Wake me at 1 pm"),
+            ("Set alarms for 7 and 8 for tomorrow", "Set an alarm for 7 for tomorrow", "Set an alarm for 8 for tomorrow"),
             ("Wake me at 7:30 and 8 tomorrow", "Wake me at 7:30 tomorrow", "Wake me at 8 tomorrow"),
             ("Weck mich um acht und um neun", "Weck mich um acht", "Weck mich um neun"),
             ("Remind me at eight and at nine to take my pills", "Remind me at eight to take my pills", "Remind me at nine to take my pills"),

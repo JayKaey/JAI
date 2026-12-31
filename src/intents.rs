@@ -943,6 +943,13 @@ fn volume_phrase(s: &str) -> Option<Value> {
     if words.len() > 14 || [&*VOLUME_SET, &*VOLUME_SET_REV, &*VOLUME_SET_PC, &*VOLUME_UP, &*VOLUME_DOWN, &*MUTE, &*UNMUTE].iter().any(|r| r.is_match(s)) {
         return None;
     }
+    // ("Turn off the sound on the PC": the "on" of the place switched it on.)
+    if let Some(at) = words.iter().rposition(|w| matches!(*w, "on" | "at" | "of" | "am" | "auf" | "vom")).filter(|at| *at > 1) {
+        let place: Vec<&str> = words[at + 1..].iter().copied().filter(|w| !matches!(*w, "the" | "my" | "this" | "dem" | "meinem")).collect();
+        if matches!(place.as_slice(), ["pc" | "computer" | "laptop" | "desktop" | "rechner"]) {
+            words.truncate(at);
+        }
+    }
     // Lead-ins: "and you make …", "can you …", "I want you to …", "kannst du mal …".
     const LEAD: &[&str] = &["jai", "hey", "ok", "okay", "please", "can", "could", "would", "will", "you", "and", "now", "then", "also", "just", "yes", "well", "so", "i", "want", "need", "id", "like", "bitte", "kannst", "könntest", "du", "und", "dann", "mal", "ich", "will", "möchte"];
     while words.first().is_some_and(|w| LEAD.contains(w) || (*w == "to" && words.len() > 2)) {
@@ -3726,7 +3733,7 @@ fn microphone_asked(text: &str) -> Option<String> {
 /// want is left to the rest: "don't close the mixer, close the board instead".)
 fn held_back(text: &str) -> bool {
     static ENGLISH: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^(?:(?:no|nope|wait|please|jai)\s+)*(?:don\s?t|do\s+not|never)\s+(?:ever\s+|you\s+dare\s+)?(?:close|quit|exit|kill|end|open|start|launch|run|mute|unmute|stop|pause|turn|change|delete|remove|shut|restart|reboot|send|play|skip|switch|move|hide|lower|raise|set|put|make)\b")
+        re(r"^(?:(?:no|nope|wait|please|jai)\s+)*(?:don\s?t|do\s+not|never)\s+(?:ever\s+|you\s+dare\s+)?(?:close|quit|exit|kill|end|open|start|launch|run|mute|unmute|stop|pause|turn|change|delete|remove|shut|restart|reboot|send|play|skip|switch|move|hide|lower|raise|set|put|make|cancel|reset|scan|clean|empty|install|uninstall|update|minimi[sz]e|maximi[sz]e|translate|search|google|connect|disconnect|touch|message|text|dim|print|download|eject|rename)\b")
     });
     static GERMAN: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^(?:(?:nein|bitte|jai)\s+)*nicht\s+(?:schließen|schliessen|zumachen|aufmachen|öffnen|oeffnen|ausmachen|ausschalten|einschalten|anmachen|stumm\s*schalten|löschen|loeschen|entfernen|stoppen|ändern|aendern|herunterfahren|neu\s+starten|leiser|lauter)(?:\s+machen)?$|^(?:(?:nein|bitte|jai)\s+)*(?:schließ|schließe|schliess|schliesse|mach|mache|öffne|oeffne|stell|stelle|dreh|drehe|lösch|lösche|loesch|loesche|entferne|entfern|schalte|schalt|beende|beend|stopp|stoppe)\s+(?:.{1,30}\s+)?nicht(?:\s+(?:zu|auf|aus|an|ab|weg|stumm|leiser|lauter|runter|hoch|leise|laut))?$")
@@ -3739,6 +3746,8 @@ fn held_back(text: &str) -> bool {
         && (ENGLISH.is_match(words) || GERMAN.is_match(words))
         && !words.split_whitespace().any(|w| matches!(w, "but" | "instead" | "aber" | "sondern" | "stattdessen"))
         && !words.contains("make me")
+        // ("Don't close Discord. Close Spotify.")
+        && !crate::typos::goes_on(text)
         // ("Don't make a sound": his voice.)
         && !VOICE_MUTE.is_match(&normalize(text))
         && !NEXT_START.is_match(words)
@@ -3757,7 +3766,7 @@ fn held_back(text: &str) -> bool {
 /// Discord?". A sentence that goes on to an order ("is it open? close it") does not count.
 pub fn only_asks(text: &str) -> bool {
     static ASKING: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^(?:(?:jai|hey|ok|okay|so|well|also|sir|uh|um|und|aber|sag\s+mal)\s+)*(?:is|isn\s?t|are|aren\s?t|am\s+i|was|were|did|didn\s?t|does|doesn\s?t|do\s+(?:i|you)|don\s?t\s+(?:i|you)|has|have\s+(?:i|you)|why|what|whats|which|who|whos|whose|when\s+(?:is|are|was|were|did|do|does|will|can|should)|where|wheres|how|hows|will\s+(?:i|it|there|we|he|she|they|the|my)|should\s+i|shall\s+i|must\s+i|ist|sind|bin|war|waren|hast|hat|hatte|hatten|habe\s+ich|warum|wieso|weshalb|welche|welcher|welches|welchen|wer|wann|wo|wie|läuft|laeuft|soll\s+ich|sollte\s+ich|muss\s+ich|darf\s+ich)\b")
+        re(r"^(?:(?:jai|hey|ok|okay|so|well|also|sir|uh|um|und|aber|sag\s+mal)\s+)*(?:is|isn\s?t|are|aren\s?t|am\s+i|was|were|did|didn\s?t|does|doesn\s?t|do\s+(?:i|you)|don\s?t\s+(?:i|you)|has|have\s+(?:i|you)|why|what|whats|which|who|whos|whose|when\s+(?:is|are|was|were|did|do|does|will|can|should)|where|wheres|how|hows|will\s+(?:i|it|there|we|he|she|they|the|my)|should\s+i|shall\s+i|must\s+i|ist|sind|bin|war|waren|hast|hat|hatte|hatten|habe\s+ich|warum|wieso|weshalb|welche|welcher|welches|welchen|wer|wann|wo|wie|läuft|laeuft|soll\s+ich|sollte\s+ich|muss\s+ich|darf\s+ich|(?:would|could|might)\s+(?:(?:it|that|this)\s+be\s+(?:bad|wrong|safe|smart|wise|too|better|best|ok|okay|enough|dangerous|risky|harmful|a\s+(?:good|bad|great|smart)\s+idea)|(?:an?|the|my|volume|\d+)\s.{1,60}?\bbe\s+(?:too|enough|ok|okay|bad|better|safe|good)))\b")
     });
     static SUGGESTS: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^(?:(?:jai|hey|ok|okay|so|well|also|sir|uh|um|und|aber|sag\s+mal)\s+)*(?:how\s+about|what\s+about|why\s+don\s?t\s+you|why\s+not|do\s+you\s+mind|wie\s+wäre\s+es|wie\s+waere\s+es|was\s+ist\s+mit|warum\s+nicht)\b")

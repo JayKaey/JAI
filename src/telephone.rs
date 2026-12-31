@@ -173,7 +173,7 @@ pub fn goes_on(last: &str, next: &str) -> bool {
 
 /// "Call Max in ten minutes and tell him …": the moment first, as orders put off are read.
 pub fn time_first(text: &str) -> Option<String> {
-    static MOMENT: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:please |can you |could you )?(?P<call>(?:call|phone) .+?) (?P<time>in (?:\S+ ){1,3}(?:seconds?|minutes?|hours?)|at \d\S*(?: ?[ap]m)?)(?P<rest>,? and .+)$"));
+    static MOMENT: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:please |can you |could you )?(?P<call>(?:call|phone) .+?) (?P<time>in (?:\S+ ){1,3}(?:seconds?|minutes?|hours?)|at (?:\d\S*(?: ?[ap]m)?|midnight|noon|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve))(?P<rest>,? and .+)$"));
     static MOMENT_DE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:bitte )?(?P<call>rufe? .+?) (?P<time>in \S+ (?:sekunden|minuten?|stunden?)|um \S+(?: uhr)?) an(?P<rest>,? und .+)$"));
     let (c, an) = MOMENT.captures(text).map(|c| (c, "")).or_else(|| Some((MOMENT_DE.captures(text)?, " an")))?;
     let order = format!("{}{an}{}", c.name("call")?.as_str(), c.name("rest")?.as_str());
@@ -338,7 +338,7 @@ pub fn command(original: &str) -> Option<Value> {
         return Some(json!({"action": "call", "who": who, "number": "112"}));
     }
     // ("Call Max and open Discord" is two orders, "call Max in ten minutes" one for later.)
-    static MORE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:and|und|then|dann|when|if|wenn|sobald|(?:in|for|after|before|at|um|nach|vor) (?:\d|(?:an?|half|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|einer?|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf|zwanzig|dreißig)\b))"));
+    static MORE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:and|und|then|dann|when|if|wenn|sobald|\b(?:tonight|(?:tomorrow|this|on \w{3,6}day) (?:morning|afternoon|evening|night|noon)|tomorrow|on (?:mon|tues|wednes|thurs|fri|satur|sun)day|later(?: (?:today|on|tonight))?|heute (?:abend|nacht|nachmittag|mittag)|morgen(?: (?:früh|abend|nachmittag|mittag|vormittag))?|am (?:montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)|später|nachher)$|^(?:heute|morgen|übermorgen|später|nachher|tomorrow|tonight) |(?:in|for|after|before|at|um|nach|vor) (?:\d|(?:midnight|noon|mitternacht|mittag|an?|half|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|einer?|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf|zwanzig|dreißig)\b))"));
     if ELSEWHERE.is_match(who) || NOBODY.is_match(who) || MORE.is_match(who) || who.split_whitespace().count() > 5 {
         return None;
     }
@@ -1503,6 +1503,13 @@ mod tests {
         assert_eq!(command("call Max, tell him I'm late").map(|args| args["what"].clone()), Some(json!("tell him I'm late")));
         assert!(goes_on("Call Max", "tell him I'm late") && goes_on("call me", "read me the news") && !goes_on("Call Max", "open Discord") && !goes_on("open Discord", "tell him I'm late"));
         assert_eq!(time_first("Call Max in ten minutes and tell him I'm on my way").as_deref(), Some("in ten minutes Call Max and tell him I'm on my way"));
+        assert_eq!(time_first("Call Max at midnight and wish him a happy new year").as_deref(), Some("at midnight Call Max and wish him a happy new year"));
+        for later in ["Call Max tomorrow morning", "Call Max this evening", "Call Max later today", "Call Max on Monday", "Ruf Max morgen früh an", "Ruf morgen Max an", "Ruf heute Abend Mama an"] {
+            assert_eq!(command(later), None, "{later}");
+        }
+        for later in ["Call Max at midnight", "Call Max tonight", "Call my mom tomorrow", "Ruf Max um Mitternacht an", "Call Max later"] {
+            assert_eq!(command(later), None, "{later}");
+        }
         assert_eq!(time_first("Ruf Max in zehn Minuten an und sag ihm, dass ich komme").as_deref(), Some("in zehn Minuten Ruf Max an und sag ihm, dass ich komme"));
         for said in ["Call Max and open Discord", "call Max in ten minutes", "Call me Max", "call it a day", "call me when the download is done", "call him", "Hang up", "call a friend", "who did call me", "call me in ten minutes", "phone", "ring my phone", "call Max on my phone", "connect my phone"] {
             assert_eq!(command(said), None, "{said}");

@@ -1385,7 +1385,7 @@ impl Brain {
         let ctx = crate::intent_engine::ReflexContext::live();
         // (And so does one that asks before it acts: a message, an appointment moved.)
         let compound: Option<(Vec<crate::compound_planner::Call>, Option<(String, Option<Intent>)>)> = crate::compound_planner::plan(&text, &ctx)
-            .filter(|plan| plan.privacy.is_none() && plan.calls.len() >= 2)
+            .filter(|plan| plan.privacy.is_none() && !plan.calls.is_empty())
             .map(|plan| (plan.calls, None))
             .or_else(|| crate::compound_planner::before_the_power(&text, &ctx).map(|(calls, power)| (calls, Some((power, None)))))
             .or_else(|| crate::compound_planner::before_the_question(&text, &ctx).map(|(calls, last)| (calls, Some((last.clause, Some(Intent::Tool { name: last.tool, args: last.args }))))))

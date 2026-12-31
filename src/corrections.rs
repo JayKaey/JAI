@@ -87,6 +87,16 @@ fn call_of(order: &str) -> Option<(String, Value)> {
     })
 }
 
+/// Whether what is left of a "no, …" is an order of its own that `said` as it stands is not taken for, or two of them
+/// ("no, turn off the PC and the lights").
+fn whole(words: &str, said: &str) -> bool {
+    words.contains(' ')
+        && match call_of(words) {
+            Some(own) => call_of(said) != Some(own),
+            None => crate::typos::begins_an_order(words) && crate::compound_planner::several(words),
+        }
+}
+
 /// A translation, which is no tool's.
 pub const TRANSLATED: &str = "translate";
 
@@ -175,7 +185,9 @@ fn meant(last: &Last, text: &str) -> Option<Meant> {
         };
     }
     if last.order.is_empty() || last.sent || going {
-        return None;
+        // ("No, call Max", with nothing before it to put right.)
+        let (words, wrong, _) = crate::amends::righted(said);
+        return (wrong && whole(&words, said)).then(|| Meant::Order(words, None));
     }
     if let Some(step) = stepped(last, said) {
         return order(step);
@@ -204,6 +216,9 @@ fn meant(last: &Last, text: &str) -> Option<Meant> {
     if words.contains(' ') && !made && level(&words).is_none() {
         if let Some(own) = call_of(&words) {
             return (wrong && call_of(said) != Some(own)).then(|| Meant::Order(words, None));
+        }
+        if wrong && whole(&words, said) {
+            return order(words);
         }
     }
     let remark = if last.tool == "control_music" { talk(&words) } else { remark(&words) };
@@ -469,6 +484,24 @@ fn stepped(last: &Last, said: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_order_behind_a_no_is_an_order() {
+        for (said, order) in [
+            ("No, call Max", "call Max"), ("No, call Max at 8", "call Max at 8"), ("Nope, remind me at five to eat", "remind me at five to eat"),
+            ("No, turn off the PC and the lights", "turn off the PC and the lights"), ("No, cancel the timer and the alarm", "cancel the timer and the alarm"),
+        ] {
+            for last in [Last::default(), after("open Firefox")] {
+                assert_eq!(meant(&last, said), Some(Meant::Order(order.into(), None)), "{said}");
+            }
+        }
+        for whole in ["Cancel all alarms but not the one at seven", "Cancel all alarms, not the one at seven", "Play Gone but Not Forgotten", "Play rock but not metal", "Delete the reminder, not the one about milk", "Open Discord, no, not Discord, Spotify"] {
+            assert_eq!(meant(&after("open Firefox"), whole), None, "{whole}");
+        }
+        for talk in ["No, I think that's wrong", "No, not really", "No, that's fine", "No", "No, thanks", "No, the red one"] {
+            assert_eq!(meant(&Last::default(), talk), None, "{talk}");
+        }
+    }
 
     fn after(order: &str) -> Last {
         let (tool, args) = call_of(order).unwrap_or_else(|| panic!("{order} is no order"));

@@ -299,12 +299,16 @@ pub(crate) fn righted(said: &str) -> (String, bool, Option<String>) {
     static IS: LazyLock<Regex> = LazyLock::new(|| {
         re(concat!(
             r"(?i)(?:^|\s)(?:\S+['’](?:s|m|re|ve|ll|d)|its|im|youre|theyre|were|is|are|am|was|be|been|do|does|did|has|have|had|can|could|will|would|should|may|might|must|shall|why|if|or|whether|better|",
-            r"ist|bin|bist|sind|seid|war|waren|hat|habe|haben|hast|kann|kannst|will|willst|soll|sollte|muss|darf|wird|werde|wenn|falls|ob|oder|warum|es|ich|du|er|sie|wir)$"
+            r"ist|bin|bist|sind|seid|war|waren|hat|habe|haben|hast|kann|kannst|will|willst|soll|sollte|muss|darf|wird|werde|wenn|falls|ob|oder|warum|es|ich|du|er|sie|wir|",
+            // ("Cancel all alarms but not the one at seven", "all of them, not that one": an exception, and no correction.)
+            r"but|aber|just|only|nur|no|nein)$|\b(?:all|every|everything|both|any|alle[nrs]?|beiden?|alles)\b"
         ))
     });
+    // ("Delete the reminder, not the one about milk": which one goes is not said.)
+    static KIND: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:the|that|this)\s+ones?\s+(?:about|with|for|at|on|in|from|of|to|named|called)|(?:den|die|das)\s+(?:einen?|mit|vom|von|über|um|für))\b"));
     let not = NOT.iter().find_map(|not| not.captures(&said)).map(|c| (c["right"].trim().to_string(), c["wrong"].trim().to_string()));
     match not {
-        Some((right, _)) if IS.is_match(&right) => (said, false, None),
+        Some((right, wrong)) if IS.is_match(&right) || KIND.is_match(&wrong) && crate::typos::begins_an_order(&right) => (said, false, None),
         Some((right, wrong)) => (right, true, Some(wrong)),
         None => (said, rights, None),
     }

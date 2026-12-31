@@ -246,6 +246,130 @@ impl AlarmClock {
         self.db().execute("UPDATE smart_alarms SET active = 0 WHERE active = 1", []).unwrap_or(0)
     }
 
+    fn off(&self, alarm: &Alarm) -> usize {
+        self.db().execute("UPDATE smart_alarms SET active = 0 WHERE id = ?1", params![alarm.id]).unwrap_or(0)
+    }
+
+    /// Those he can mean by "the second", "the evening one", "the gym alarm", and whether his word fits them. (None fits:
+    /// all that are set, to ask by.)
+    fn meant(&self, which: &str) -> (Vec<Alarm>, bool) {
+        let all = self.list();
+        let hours = |from: u32, to: u32| all.iter().filter(|a| (from..to).contains(&a.wake.hour())).cloned().collect::<Vec<_>>();
+        let nth = |n: usize| all.get(n).cloned().into_iter().collect::<Vec<_>>();
+        let found = match which {
+            "one" => all.clone(),
+            "next" | "first" | "ersten" | "nächsten" => nth(0),
+            "second" | "zweiten" => nth(1),
+            "third" | "dritten" => nth(2),
+            "fourth" | "vierten" => nth(3),
+            "morning" => hours(4, 12),
+            "afternoon" => hours(12, 18),
+            "evening" | "night" => hours(17, 24),
+            "early" | "earlier" | "earliest" | "früheren" | "frühen" => all.iter().min_by_key(|a| a.wake).cloned().into_iter().collect(),
+            "late" | "later" | "späteren" | "späten" => all.iter().max_by_key(|a| a.wake).cloned().into_iter().collect(),
+            // (Beside the one he has just set or moved.)
+            "other" | "anderen" => self.last().map(|last| all.iter().filter(|a| a.id != last.id).cloned().collect()).unwrap_or_default(),
+            label => all.iter().filter(|a| a.label.to_lowercase().contains(label)).cloned().collect(),
+        };
+        let fits = !found.is_empty();
+        (if fits { found } else { all }, fits)
+    }
+
+    /// "No alarm on weekends": those that repeat ring on their other days alone, one for such a day goes.
+    fn not_on(&self, days: u8, at: Option<NaiveTime>) -> usize {
+        let mut changed = 0;
+        for a in self.list().iter().filter(|a| at.is_none_or(|at| a.wake == at)) {
+            let rings = if a.repeat == "once" { 1 << a.date.weekday().num_days_from_monday() } else { crate::reminders::days_mask(&a.repeat).unwrap_or(127) };
+            let left = rings & !days;
+            if left == rings {
+                continue;
+            }
+            changed += 1;
+            if left == 0 {
+                self.off(a);
+                continue;
+            }
+            let repeat = crate::reminders::repeat_label(left);
+            let date = next_date(a.wake, &repeat, Local::now().naive_local());
+            let _ = self.db().execute("UPDATE smart_alarms SET repeat = ?1, date = ?2, shifted = NULL, reason = '' WHERE id = ?3", params![repeat, date.format("%Y-%m-%d").to_string(), a.id]);
+        }
+        changed
+    }
+
+    /// Switches off what `what_goes` read. `last`: "cancel it", right after one was set.
+    fn cancel(&self, args: &Value, last: Option<Alarm>) -> Result<String, String> {
+        let hm = |at: &NaiveTime| at.format("%H:%M").to_string();
+        let times = |key: &str| args[key].as_array().into_iter().flatten().filter_map(|at| parse_time(at.as_str()?)).collect::<Vec<_>>();
+        let day_of = |key: &str| str_arg(args, &[key]).and_then(|day| self.day_of(day, Local::now().naive_local()));
+        let none = || Ok(spoken("Cancelled 0 alarms.", "There was no such alarm set, Sir."));
+        let today = Local::now().date_naive();
+        let at = str_arg(args, &["wake_time", "time"]).and_then(parse_time);
+        // ("All alarms except the one at seven.")
+        if args["except"].is_array() || args["except_day"].is_string() || args["except_which"].is_string() {
+            let (at, day) = (times("except"), day_of("except_day"));
+            let named = str_arg(args, &["except_which"]).map(|which| self.meant(which)).filter(|(_, fits)| *fits).map(|(alarms, _)| alarms).unwrap_or_default();
+            let (stay, go): (Vec<Alarm>, Vec<Alarm>) = self.list().into_iter().partition(|a| at.contains(&a.wake) || day.is_some_and(|day| self.on(day, None).iter().any(|b| b.id == a.id)) || named.iter().any(|b| b.id == a.id));
+            let Some(first) = stay.first() else { return Ok(spoken("Cancelled 0 alarms.", "There is no such alarm set, Sir. I left them all as they are.")) };
+            let n: usize = go.iter().map(|a| self.off(a)).sum();
+            let left = if stay.len() == 1 { format!("Only the {} alarm is left, Sir.", hm(&first.wake)) } else { format!("{} alarms are left, Sir.", stay.len()) };
+            return Ok(spoken(format!("Cancelled {n} alarm(s)."), left));
+        }
+        if let Some(days) = str_arg(args, &["days"]).and_then(crate::reminders::days_mask) {
+            let on = crate::reminders::repeat_label(days).replace("every weekday", "on weekdays").replace("every ", "on ");
+            let n = self.not_on(days, at);
+            return Ok(spoken(format!("Cancelled {n} alarm(s) {on}."), if n == 0 { format!("There is no alarm set {on}, Sir.") } else { format!("No alarm {on} any more, Sir.") }));
+        }
+        if let Some(week) = str_arg(args, &["week"]) {
+            // ("This weekend": those two days alone.)
+            let (first, week) = if week.ends_with("weekend") { (5, week.to_string()) } else { (0, format!("{week} week")) };
+            let monday = today - ChronoDuration::days(i64::from(today.weekday().num_days_from_monday())) + ChronoDuration::days(if week.starts_with("next") { 7 } else { 0 });
+            let n: usize = (first..7).map(|day| monday + ChronoDuration::days(day)).filter(|day| *day >= today).map(|day| self.skip(day, at).len()).sum();
+            return Ok(spoken(format!("Cancelled {n} alarm(s) {week}."), if n == 0 { format!("There is no alarm set {week}, Sir.") } else { format!("No alarm {week}, Sir. After that they ring as before.") }));
+        }
+        let one = str_arg(args, &["which"]).and_then(|which| self.the_one(which));
+        if let Some((date, at)) = one.map(|a| (a.date, Some(a.wake))).or_else(|| Some((day_of("day").or_else(|| day_of("date"))?, at))) {
+            let many = times("wake_times");
+            let skipped = if many.is_empty() { self.skip(date, at) } else { many.into_iter().flat_map(|at| self.skip(date, Some(at))).collect() };
+            let day = day_word(date, today);
+            let Some(first) = skipped.first() else { return Ok(spoken(format!("Cancelled 0 alarms {day}."), format!("There is no alarm set {day}, Sir."))) };
+            let again = if skipped.iter().any(|a| a.repeat != "once") { " After that it rings as before." } else { "" };
+            return Ok(spoken(format!("Cancelled {} alarm(s) {day}.{again}", skipped.len()), format!("The {} alarm is off {day}, Sir.{again}", hm(&first.wake))));
+        }
+        let many = times("wake_times");
+        if !many.is_empty() {
+            let gone: Vec<String> = many.iter().filter(|at| self.cancel_at(**at) > 0).map(hm).collect();
+            return if gone.is_empty() { none() } else { Ok(spoken(format!("Cancelled {} alarm(s).", gone.len()), format!("Cancelled, Sir: {}.", gone.join(" and ")))) };
+        }
+        if let Some(a) = &last {
+            self.off(a);
+        } else if let Some(at) = at {
+            if self.cancel_at(at) == 0 {
+                return none();
+            }
+        } else if let Some(which) = str_arg(args, &["which"]).filter(|which| !matches!(*which, "next" | "last")) {
+            let (alarms, fits) = self.meant(which);
+            let Some(first) = alarms.first() else { return Ok(spoken("Cancelled 0 alarms.", "No alarm is set, Sir.")) };
+            if alarms.len() > 1 && !(fits && args["each"] == true) {
+                // (Which of them he means is his to say: all of them went.)
+                let mut set: Vec<String> = alarms.iter().map(|a| hm(&a.wake)).collect();
+                set.dedup();
+                let question = if set.len() > 4 { format!("Which one, Sir? {} are set.", alarms.len()) } else { format!("Which one, Sir: {}, or all of them?", set.join(", ")) };
+                return crate::missing::run(&json!({ "question": question, "orders": ["cancel the alarm at {}", "cancel the alarm {}"], "tool": "set_smart_morning_alarm" }));
+            }
+            let n: usize = alarms.iter().map(|a| self.off(a)).sum();
+            return Ok(spoken(format!("Cancelled {n} alarm(s)."), if n == 1 { format!("The {} alarm is cancelled, Sir.", hm(&first.wake)) } else { format!("{n} alarms are cancelled, Sir.") }));
+        } else {
+            let n = self.cancel_all();
+            return Ok(spoken(format!("Cancelled {n} alarm(s)."), match n {
+                0 => "No alarm is set, Sir.".to_string(),
+                1 => "Alarm cancelled, Sir.".to_string(),
+                n => format!("All {n} alarms are cancelled, Sir."),
+            }));
+        }
+        let which = last.map(|a| a.wake).or(at).map(|at| hm(&at)).unwrap_or_default();
+        Ok(spoken("Cancelled 1 alarm(s).", format!("The {which} alarm is cancelled, Sir.")))
+    }
+
     /// "Cancel the 7 pm alarm": only the alarms set for that time.
     fn cancel_at(&self, wake: NaiveTime) -> usize {
         self.db().execute("UPDATE smart_alarms SET active = 0 WHERE active = 1 AND wake = ?1", params![wake.format("%H:%M").to_string()]).unwrap_or(0)
@@ -438,26 +562,7 @@ impl AlarmClock {
             // (While one rings, "turn the alarm off" is that one, today: the rest stay set.)
             "cancel" | "delete" | "off" | "remove" | "stop" if hush() => Ok(spoken("Stopped the ringing alarm.", "Alarm off, Sir.")),
             "stop" => Ok(spoken("No alarm was ringing.", "No alarm is ringing, Sir.")),
-            "cancel" | "delete" | "off" | "remove" => {
-                let at = str_arg(args, &["wake_time", "time"]).and_then(parse_time);
-                let today = Local::now().date_naive();
-                let one = str_arg(args, &["which"]).and_then(|which| self.the_one(which));
-                let day = || str_arg(args, &["day", "date"]).and_then(|day| self.day_of(day, Local::now().naive_local()));
-                if let Some((date, at)) = one.map(|a| (a.date, Some(a.wake))).or_else(|| Some((day()?, at))) {
-                    let skipped = self.skip(date, at);
-                    let day = day_word(date, today);
-                    let Some(first) = skipped.first() else { return Ok(spoken(format!("No alarm is set {day}."), format!("There is no alarm set {day}, Sir."))) };
-                    let again = if skipped.iter().any(|a| a.repeat != "once") { " After that it rings as before." } else { "" };
-                    return Ok(spoken(format!("Cancelled {} alarm(s) {day}.{again}", skipped.len()), format!("The {} alarm is off {day}, Sir.{again}", first.wake.format("%H:%M"))));
-                }
-                let n = match (&last, at) {
-                    (Some(a), _) => self.db().execute("UPDATE smart_alarms SET active = 0 WHERE id = ?1", params![a.id]).unwrap_or(0),
-                    (None, Some(at)) => self.cancel_at(at),
-                    (None, None) => self.cancel_all(),
-                };
-                let which = at.map_or_else(|| "Alarm cancelled".to_string(), |at| format!("The {} alarm is cancelled", at.format("%H:%M")));
-                Ok(spoken(format!("Cancelled {n} alarm(s)."), if n == 0 { "There was no such alarm set, Sir.".to_string() } else { format!("{which}, Sir.") }))
-            }
+            "cancel" | "delete" | "off" | "remove" => self.cancel(args, last),
             "move" | "change" => {
                 let from = str_arg(args, &["from"]).and_then(parse_time);
                 let today = Local::now().date_naive();
@@ -497,6 +602,20 @@ impl AlarmClock {
                 let wake = minutes_from_now(minutes as f64);
                 self.add(wake, "", "once", false, playlist.as_deref(), &label)?;
                 Ok(spoken(format!("Snoozed until {}.", wake.format("%H:%M")), format!("{minutes} more minute{}, Sir.", if minutes == 1 { "" } else { "s" })))
+            }
+            // ("Set alarms for 7, 8 and 9": the first alone was set.)
+            "set" | "add" | "create" if args["wake_times"].as_array().is_some_and(|times| times.len() > 1) => {
+                let times: Vec<&str> = args["wake_times"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                let mut lines = Vec::new();
+                for at in &times {
+                    let mut one = args.clone();
+                    if let Some(one) = one.as_object_mut() {
+                        one.remove("wake_times");
+                        one.insert("wake_time".into(), json!(at));
+                    }
+                    lines.push(self.tool(tools, &one)?.lines().next().unwrap_or_default().to_string());
+                }
+                Ok(spoken(lines.join("\n"), format!("{} alarms are set, Sir: {}.", times.len(), times.join(", "))))
             }
             "set" | "add" | "create" => {
                 // "In 20 minutes": from now, to the minute.
@@ -565,6 +684,90 @@ impl AlarmClock {
             }
         }
     }
+}
+
+/// What an order to switch alarms off asks for, its times (each with its place in `said`) and its day read already: one
+/// of them, some, those of some days, all but some, or all. `None`: another order goes on behind it. ("The seven o'clock
+/// alarm", "all but the one at seven" and "no alarm on weekends" switched every one off, for good.)
+pub(crate) fn what_goes(said: &str, times: &[(usize, String)], day_in: &dyn Fn(&str) -> Option<String>) -> Option<Value> {
+    use crate::pattern::Regex;
+    use std::sync::LazyLock;
+    static BUT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[, ]+(?:except(?: for)?|but(?: not| keep| leave)?|apart from|other than|besides|außer|bis auf|aber(?: nicht)?|nur nicht|(?:and )?(?:keep|leave)|not)\b").unwrap());
+    static MORE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\W*(?:wake me|set |weck mich|stell|make it|move it)").unwrap());
+    static OTHERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:timers?|reminders?|stopwatch|countdowns?|erinnerung\w*|stoppuhr|music|musik|lights?|licht|calls?|calendar|kalender)\b").unwrap());
+    static ALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:all|every|both|everything|any|alarms|wake-ups|alle[rns]?|beiden?|sämtliche|(?:meine|die|keine) wecker)\b").unwrap());
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"\b(?:the|my|that|this|your|den|meinen|diesen|dem|die|meine)\s+(?P<name>(?:[\p{L}'’-]+\s+){1,3}?)(?:alarms?|wecker|ones?)\b",
+            r"|\b(?:alarms?|wecker|ones?)\s+(?:called|named|labell?ed|for|about|namens|für|zum|zur)\s+(?:the |my |a |das |die |den )?(?P<for>[\p{L}'’-]+)"
+        ))
+        .unwrap()
+    });
+    // What says nothing about which one it is.
+    const NOTHING: &[&str] = &[
+        "the", "my", "that", "this", "one", "ones", "alarm", "alarms", "clock", "wake-up", "wakeup", "wake", "up", "stupid", "annoying", "damn", "damned", "bloody", "fucking", "silly", "dumb", "old", "current", "active", "loud", "set",
+        "smart", "new", "whole", "entire", "single", "existing", "recurring", "repeating", "daily", "only", "now", "good", "me", "us", "you", "ever", "all", "both", "please", "today", "tomorrow", "off", "of", "is", "nervigen", "blöden", "dummen",
+        "alten", "aktuellen", "ganzen", "bitte", "jetzt", "immer", "wecker", "to", "for", "from", "at", "phone", "phones",
+    ];
+    let name_in = |part: &str| {
+        let c = NAMED.captures(part)?;
+        let words: Vec<&str> = c.name("name").or(c.name("for"))?.as_str().split_whitespace().map(|word| word.trim_end_matches("'s")).filter(|word| !NOTHING.contains(word)).collect();
+        (!words.is_empty()).then(|| words.join(" "))
+    };
+    // ("All alarms, not just the one at seven": all of them.)
+    static NOT_JUST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r",? *(?:(?:and|but|und) )?(?:not (?:just|only)|nicht nur)\b").unwrap());
+    let said = NOT_JUST.find(said).map_or(said, |more| &said[..more.start()]);
+    // ("But not the timer", "but keep the timer": nothing of an alarm's.)
+    let cut = BUT.find(said).map_or((said.len(), said.len()), |but| (but.start(), but.end()));
+    let (goes, stays) = (&said[..cut.0], &said[cut.1..]);
+    // ("Cancel the seven o'clock alarm and set one for eight": the second hour is none to be cancelled.)
+    static AND_SET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:and|then|und|dann) (?:then |dann )?(?:set|make|add|create|wake|move|stelle?|mache?|setze?|weck)\b").unwrap());
+    if MORE.is_match(stays) || AND_SET.is_match(goes) {
+        return None;
+    }
+    let stays = if OTHERS.is_match(stays) { "" } else { stays };
+    let all = ALL.is_match(goes);
+    let listed = |behind: bool| times.iter().filter(|(at, _)| (*at >= cut.1) == behind).map(|(_, time)| time.clone()).collect::<Vec<_>>();
+    if all && !stays.trim().is_empty() {
+        let (kept, day) = (listed(true), day_in(stays));
+        return Some(if !kept.is_empty() {
+            json!({ "action": "cancel", "except": kept })
+        } else if let Some(day) = day {
+            json!({ "action": "cancel", "except_day": day })
+        } else {
+            json!({ "action": "cancel", "except_which": name_in(&format!("the {}", stays.trim())).or_else(|| Some(stays.split_whitespace().find(|word| !NOTHING.contains(word))?.to_string()))? })
+        });
+    }
+    let mut args = json!({ "action": "cancel" });
+    match listed(false).as_slice() {
+        [] => {}
+        [at] => args["wake_time"] = json!(at),
+        many => args["wake_times"] = json!(many),
+    }
+    let timed = args.as_object().is_some_and(|args| args.len() > 1);
+    let has = |any: &[&str]| goes.split(|c: char| !c.is_alphanumeric()).any(|word| any.contains(&word));
+    if let Some(day) = day_in(goes) {
+        args["day"] = json!(day);
+    } else if let Some(end) = [("this weekend", "this weekend"), ("coming weekend", "this weekend"), ("dieses wochenende", "this weekend"), ("kommendes wochenende", "this weekend"), ("next weekend", "next weekend"), ("nächstes wochenende", "next weekend")].iter().find(|(said, _)| goes.contains(said)) {
+        args["week"] = json!(end.1);
+    } else if let Some(days) = crate::reminders::days_said(goes).filter(|days| *days != 127).or_else(|| (has(&["weekend", "wochenende"])).then_some(96)) {
+        args["days"] = json!(crate::reminders::repeat_label(days));
+    } else if let Some(week) = [("this week", "this"), ("the week", "this"), ("diese woche", "this"), ("next week", "next"), ("nächste woche", "next")].iter().find(|(said, _)| goes.contains(said)) {
+        args["week"] = json!(week.1);
+    } else if timed {
+    } else if has(&["next", "first", "nächsten", "ersten"]) {
+        args["which"] = json!("next");
+    } else if has(&["last", "latest", "letzten"]) {
+        args["which"] = json!("last");
+    } else if let Some(name) = name_in(goes) {
+        args["which"] = json!(name);
+        if all {
+            args["each"] = json!(true);
+        }
+    } else if !all {
+        args["which"] = json!("one");
+    }
+    Some(args)
 }
 
 /// The system volume, set quietly (no volume bar, nothing for "more" to go on from): Core

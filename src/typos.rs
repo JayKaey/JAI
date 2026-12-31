@@ -221,14 +221,14 @@ fn asked_politely(text: &str) -> Option<String> {
     static LEAD: LazyLock<Regex> = LazyLock::new(|| {
         crate::pattern::re(concat!(
             r"(?i)^(?:(?:hey|ok|okay),? )?(?P<name>(?:jai|jay)[,.!]? )?(?P<more>(?:(?:so|and|now|then|also|well),? |(?:(?:hey|yo|ey) )?(?:dude|bro|bruh|man|buddy|mate|alter|digga|bruder), |(?:hello|hi|hallo|good (?:evening|afternoon)|guten (?:abend|tag)), )+)?",
-            r"(?P<asks>(?:(?:can|could|would|will) you|i (?:want|need|would like|would love) you to|i['’]?d (?:like|love) you to|(?:would you )?be so kind (?:and|to|as to)|do me a favou?r(?:,| and)|go ahead and|please|just|quickly|real quick,?|okay,?|ok,?|alright,?|all right,?)",
+            r"(?P<asks>(?:(?:can|could|would|will) you|(?:can|could) we|why don['’]?t (?:you|we)|i (?:want|need|would like|would love) you to|i['’]?d (?:like|love) you to|(?:would you )?be so kind (?:and|to|as to)|do me a favou?r(?:,| and)|go ahead and|please|just|quickly|real quick,?|okay,?|ok,?|alright,?|all right,?)",
             r"(?:,? (?:please|just|quickly|maybe|kindly|possibly|also|now|then|go ahead and))* )?"
         ))
     });
     static TAILS: LazyLock<[Regex; 3]> = LazyLock::new(|| {
         const ASKS: &str = "please|for me|if you can|if you could|if possible|would you|will you|could you|thanks|thank you|bitte|real quick|really quick";
         const PALS: &str = "|, (?:dude|bro|bruh|man|buddy|mate|pal|my friend|my man|boss|alter|digga|bruder|mein freund)";
-        [(ASKS, PALS), ("please|thanks|thank you|bitte", ""), (&format!("{ASKS}|right now|now|right away|quickly|immediately|already|jetzt|sofort|schnell"), PALS)].map(|(words, pals)| crate::pattern::re(&format!("(?i)(?:,? (?:{words}){pals})+$")))
+        [(ASKS, PALS), ("please|thanks|thank you|bitte", ""), (&format!("{ASKS}|right now|now|right away|quickly|immediately|already|too|as well|also|jetzt|sofort|schnell|auch"), PALS)].map(|(words, pals)| crate::pattern::re(&format!("(?i)(?:,? (?:{words}){pals})+$")))
     });
     // (What he wants written, sent or kept may end like that itself: "tell Max to wait for me".)
     const OWN_WORDS: [&str; 9] = ["tell", "write", "send", "text", "remind", "schreib", "schreibe", "sag", "erinnere"];
@@ -271,7 +271,7 @@ fn asked_politely(text: &str) -> Option<String> {
 /// "Kannst du mir bitte das Wetter zeigen?", "könntest du das Licht ausmachen und Discord öffnen?": each verb
 /// stands at its end there, and is said as an order again: "zeige mir das Wetter", "mache das Licht aus und …".
 fn as_a_german_order(said: &str) -> Option<String> {
-    static ASKS: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)^(?:(?:hey|ok|okay|so|also),? )?(?:(?:jai|jay)[,.!]? )?(?:kannst|könntest|würdest|magst|willst) du (.+)$"));
+    static ASKS: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)^(?:(?:hey|ok|okay|so|also),? )?(?:(?:jai|jay)[,.!]? )?(?:(?:kannst|könntest|würdest|magst|willst) du|(?:können|könnten) wir|lass(?:t)? uns) (.+)$"));
     const VERBS: &str = "machen stellen drehen schalten spielen öffnen schließen starten stoppen zeigen setzen löschen sagen erinnern suchen schreiben schicken wecken erstellen fügen tragen verschieben beenden \
         wechseln minimieren maximieren pausieren halten gehen bringen übersetzen fahren sperren speichern merken wiederholen blenden räumen leeren rechnen berechnen planen finden holen überspringen legen notieren \
         ordnen erklären erzählen würfeln prüfen aktualisieren installieren deinstallieren ziehen schieben kopieren verbinden trennen aktivieren deaktivieren verringern erhöhen reduzieren senken benennen entfernen \
@@ -313,6 +313,152 @@ const MORE_ORDERS: &str = "blur replace erase paint block unblock teach practise
     use keep skip shuffle type sort upload download answer accept reject postpone reschedule invite subtract multiply divide measure roast beatbox sing dance encode decode capture screenshot reset reboot reload refresh calibrate recap test trim crop chop browse \
     installiere aktualisiere erstelle erstell plane nimm weck wecke";
 
+/// "Turn off. The TV.", "Close the. Weather.", "Set a timer. For ten minutes.": one order, cut where Sir paused.
+fn cut_in_two(text: &str) -> Option<String> {
+    const NEEDS: [&str; 20] = [
+        "open", "close", "start", "launch", "show", "show me", "delete", "remove", "hide", "read", "call", "put on", "turn on", "turn off", "turn up", "turn down", "switch on", "switch off", "öffne", "starte",
+    ];
+    const NO_NAME: [&str; 14] = ["thanks", "thank", "please", "now", "jai", "jay", "sir", "yes", "no", "okay", "ok", "stop", "danke", "bitte"];
+    let (first, rest) = text.trim().trim_end_matches(['.', '!']).split_once(". ")?;
+    let (first, rest) = (first.trim(), rest.trim());
+    if first.contains(['.', '?', '!', ',']) || rest.contains(['.', '?', '!', ',']) {
+        return None;
+    }
+    let (head, tail) = (first.to_lowercase(), rest.to_lowercase());
+    let words: Vec<&str> = tail.split_whitespace().collect();
+    let begun = head.rsplit(' ').next().is_some_and(|last| matches!(last, "the" | "my" | "a" | "an" | "some" | "der" | "die" | "das" | "den" | "mein" | "meine" | "meinen")) && head.contains(' ');
+    let named = NEEDS.contains(&head.trim_start_matches("please "))
+        && (matches!(words.as_slice(), ["the" | "my" | "a" | "an" | "all" | "der" | "die" | "das" | "den", _]) || matches!(words.as_slice(), [name] if !NO_NAME.contains(name)));
+    let how = begins_an_order(&head)
+        && head.contains(' ')
+        && words.len() <= 6
+        && matches!(words[..], ["for" | "to" | "at" | "on" | "in" | "für" | "auf" | "um", _, ..])
+        // (The last word is no verb: "my shopping list".)
+        && !words[..words.len() - 1].iter().any(|word| begins_an_order(word));
+    if !(begun && words.len() <= 3 || named || how) {
+        return None;
+    }
+    // (A name keeps its capital.)
+    let rest = if named && words.len() == 1 || begun { rest.to_string() } else { format!("{}{}", rest.chars().next()?.to_lowercase(), rest.chars().skip(1).collect::<String>()) };
+    Some(format!("{first} {rest}"))
+}
+
+/// What is said behind the first clause, each part without the words that only lead it in.
+fn further(text: &str) -> Vec<String> {
+    static LINK: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)[,;.!] *|\b(?:and|or|nor|then|just|und|oder|dann)\b"));
+    static LEAD: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)^(?:(?:please|also|just|you|can|bitte|auch|mal|then|dann|and|und) )+"));
+    LINK.split(text).skip(1).map(|part| LEAD.replace(part.trim(), "").into_owned()).filter(|part| !part.is_empty()).collect()
+}
+
+/// Whether a second clause is an order of its own: "don't turn off the TV, turn off the lights". ("Don't stop, keep going" says it twice.)
+pub(crate) fn goes_on(text: &str) -> bool {
+    const SAME: [&str; 8] = ["keep", "leave", "let", "continue", "stay", "wait", "lass", "bleib"];
+    further(text).iter().any(|part| begins_an_order(part) && !SAME.contains(&part.split(' ').next().unwrap_or("").to_lowercase().as_str()))
+}
+
+/// What is not to happen, however it is said: "don't clean up my desktop", "don't open Discord and Spotify", "lösch den
+/// Wecker nicht", "Musik nicht ausmachen", "starte keinen Timer". (The rules that knew the order behind it carried it out.)
+pub(crate) fn held_off(text: &str) -> bool {
+    static ENGLISH: LazyLock<Regex> = LazyLock::new(|| {
+        crate::pattern::re(concat!(
+            r"(?i)^(?:(?:please|jai|jay|hey|no|nope|wait|ok(?:ay)?)[,. ]+)*(?:don['’]?t|do not|never) (?:ever |you dare )?(?:(?P<sure>(?:clean|tidy|scan|sweep|clear|cancel|delete|remove|erase|empty|uninstall|reset|disable|enable|disconnect|turn|switch|take|skip|leave)\b",
+            r"|mute (?:my|the) (?:mic|microphone)\b|(?:add|put) .+ (?:timer|queue|list)\b|lock .+ after\b|show(?: me)? my (?:screen|desktop)$|read(?: me)?(?: out)? (?:my|the)\b|(?:stop|move|make|change|shift) .*\balarms?\b)",
+            r"|(?:close|quit|open|start|launch|run|mute|unmute|stop|pause|play|move|lower|raise|set|put|make|read|minimi[sz]e|maximi[sz]e)\b)"
+        ))
+    });
+    // (Said of another time, of always or beside what is wanted instead, it is a wish that the rules know.)
+    static OTHERWISE: LazyLock<Regex> = LazyLock::new(|| {
+        crate::pattern::re(r"(?i)\b(?:when|whenever|while|if|until|till|unless|again|any ?more|next time|(?:at|on) start\w*|automatically|messages for|but|instead|make me|wenn|sobald|solange|bis|falls|mehr|aber|sondern|stattdessen|so|zu)\b")
+    });
+    const GERMAN: &str = r"(?i)^(?:(?:bitte|nein|jai|jay|halt)[,. ]+)*";
+    // "Discord nicht schließen", "nicht den Wecker löschen".
+    static BEHIND: LazyLock<Regex> = LazyLock::new(|| {
+        crate::pattern::re(&format!(
+            "{GERMAN}{}",
+            r"(?:\S+ ){0,6}?nicht (?:\S+ ){0,4}?(?:schlie(?:ß|ss)en|(?:zu|aus|an|auf)machen|(?:aus|ab|ein|an)schalten|stumm ?schalten|löschen|entfernen|stoppen|anhalten|pausieren|beenden|abbrechen|(?:neu ?)?starten|öffnen|ändern|anrufen|(?:ab)?spielen|sperren|(?:he)?runterfahren|verschieben|minimieren|(?:ab)?(?:senden|schicken)|vorlesen|überspringen)[.!]*$"
+        ))
+    });
+    // "Lösch den Wecker nicht", "mach nicht die Musik aus", "ruf Mama nicht an", "starte keinen Timer".
+    static FRONT: LazyLock<Regex> = LazyLock::new(|| {
+        crate::pattern::re(&format!(
+            "{GERMAN}{}",
+            r"(?:(?:schlie(?:ß|ss)|mach|stell|dreh|lösch|schalt|stopp|spiel|start|ruf|pausier|sperr|fahr|schick|brich|brech|lies|les|überspring)e?|öffne|entferne?|beende|sende) (?:(?:\S+ ){0,5}?nicht(?: \S+){0,4}|kein(?:e[nmrs]?)? (?:timer|wecker|alarm|anruf|nachricht|programm|spiel|video|lied|song)\S*(?: \S+){0,2})[.!]*$"
+        ))
+    });
+    // ("Ich kann Discord nicht schließen", "ruf mich nicht an", "vergiss nicht …".)
+    static TOLD: LazyLock<Regex> = LazyLock::new(|| {
+        crate::pattern::re(r"(?i)\b(?:kann|kannst|könnte|könntest|konnte|will|willst|wollte|möchte|soll|sollte|sollst|muss|musst|darf|darfst|warum|wieso|weshalb|ich|mich|du|dich|wir|man|er|hat|habe|hast|ist|war|wird|wurde|lässt|lassen|sich|geht|dass|damit|vergiss|vergesse|denke?|erinnere?)\b")
+    });
+    // ("Mach die Musik aus, nicht den Fernseher" is an order, and "Spiel Nicht von dieser Welt" a song's name.)
+    static LEADS: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(GERMAN));
+    static ASIDE: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)^[^,]+, *(?:(?:aber|und|nur|bitte) )*nicht "));
+    static TITLE: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)^spiele? nicht (\p{L}+) \S"));
+    let lower = text.to_lowercase();
+    if text.len() > 110 || !["don", "do not", "never", "nicht", "kein"].iter().any(|no| lower.contains(no)) || text.trim_end().ends_with('?') || OTHERWISE.is_match(text) {
+        return false;
+    }
+    let bare = LEADS.replace(&lower, "");
+    let title = TITLE.captures(&bare).is_some_and(|c| !["das", "den", "die", "dieses", "diesen", "diese", "mein", "meine", "meinen", "weiter", "ab", "jetzt", "immer", "noch", "musik", "gleich", "sofort"].contains(&&c[1]));
+    if title && !BEHIND.is_match(text) || ASIDE.is_match(&bare) {
+        return false;
+    }
+    let denied = match ENGLISH.captures(text) {
+        Some(c) => {
+            let more = further(&text[c.get(0).map_or(0, |all| all.end())..]);
+            !goes_on(text) && (c.name("sure").is_some() || !more.is_empty())
+        }
+        None => (BEHIND.is_match(text) || FRONT.is_match(text)) && !TOLD.is_match(text) && !goes_on(text),
+    };
+    denied && !crate::system_power::calls_off_plan(text) && !crate::workshop::would_answer(text) && !crate::ask_first::would_answer(text)
+}
+
+/// "Close Discord, not Spotify", "cancel the timer but not the alarm", "open Spotify instead of Discord", "delete the alarm
+/// but keep the timer": what is to stay as it is falls away. ("Close all apps but keep Discord open": all of them except that.)
+fn but_not(text: &str) -> Option<String> {
+    static BUT: LazyLock<Regex> = LazyLock::new(|| {
+        crate::pattern::re(concat!(
+            r"(?i)^(?P<order>(?:(?:please|jai|jay|hey|bitte)[, ]+)*(?:close|quit|hide|cancel|delete|remove|stop|pause|mute|unmute|open|start|launch|play|show|(?:turn|switch) (?:on|off|up|down)|schlie(?:ß|ss)e?|öffne|starte?|lösche?|entferne?|stoppe?|pausiere?|spiele?|zeige?) .+?|(?:(?:please|jai|jay|hey|bitte)[, ]+)*(?:(?:turn|switch) (?:everything|it all|all of it) (?:on|off)|(?:mache?|schalte?|stelle?|drehe?) .+? (?:aus|an|ein|ab|zu|auf|leiser|lauter|heller|dunkler)))",
+            r"(?:, *(?:(?:and|but|und|aber|nur) )?(?:not|nicht) |(?P<run> (?:and|but|und|aber) (?:not|nicht) )| (?:instead of|rather than|anstatt|anstelle von|statt) |(?:, *| )but (?P<stays>keep|leave) )(?P<rest>.+?)[.!]*$"
+        ))
+    });
+    static BARE: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)^(?P<order>(?:close|quit|hide|mute|unmute|open|start|launch) (?:\S+ ){0,2}?\S+) not (?P<rest>(?:the |my )?\S+(?: \S+)?)[.!]*$"));
+    static ALL: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)\b(?:all|every|everything|both|alle[ns]?|beide)\b"));
+    static LEFT: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)^(?P<what>.+?) (?:open|on|running|playing|up|alone|there|unmuted)$"));
+    // ("Not yet", "not too loud", "not on Mondays", "not before ten": how or when, and nothing beside it.)
+    static HOW: LazyLock<Regex> = LazyLock::new(|| {
+        crate::pattern::re(r"(?i)^(?:yet|now|today|tonight|tomorrow|until|till|before|after|when|while|if|for|at|by|too|so|that|as|very|on \w+days?|in|just|only|jetzt|heute|morgen|bis|vor|nach|wenn|um|zu|so|sehr|nur|ganz|loud\w*|laut)\b")
+    });
+    static ALARM: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)\b(?:alarms?|wecker)\b"));
+    static OTHER: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)\b(?:timers?|reminders?|countdown|stopwatch|music|erinnerung(?:en)?|stoppuhr|musik)\b"));
+    let c = BUT.captures(text.trim()).or_else(|| BARE.captures(text.trim()))?;
+    let (order, rest) = (c["order"].trim_end_matches(',').to_string(), &c["rest"]);
+    // ("Close Discord instead of Spotify and play music": the order behind it counts.)
+    static ON: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i),? (?:and|then|und|dann) (?:then |dann )?"));
+    let (rest, then) = ON.find_iter(rest).find(|on| begins_an_order(&rest[on.end()..])).map_or((rest, String::new()), |on| (&rest[..on.start()], format!(" and {}", &rest[on.end()..])));
+    // ("Cancel the timer, not the pizza one": which one goes is not said. "Play Gone but Not Forgotten" is one title.)
+    static KIND: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)^(?:(?:please|jai|jay|hey|bitte)[, ]+)*(?:(?:turn|switch) (?:on|off) |\S+ )(?:the|my|a|den|die|das|meinen|meine) (\S+)$"));
+    let same = KIND.captures(&order).is_some_and(|kind| rest.to_lowercase().split(' ').next_back().is_some_and(|last| matches!(last, "one" | "ones") || last == kind[1].to_lowercase()));
+    static SOME: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)^(?:play|spiele?) (?:(?:some|any|me|a bit of|etwas|ein bisschen) )*(?:music|songs?|something|anything|musik|lieder|was|etwas)$"));
+    // ("Delete the reminder, not the one about milk", "open Discord, no, not Discord, Spotify": what goes is not said either.)
+    static ONE: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)^(?:the|that|this) ones?\b|^(?:den|die|das) (?:einen?|mit|vom|von|über|um|für)\b"));
+    let open = !ALL.is_match(&order) && ONE.is_match(rest) || [", no", ", nein"].iter().any(|no| order.to_lowercase().ends_with(no));
+    if same || open || c.name("run").is_some() && ["play ", "spiel"].iter().any(|play| order.to_lowercase().starts_with(play)) && !rest.starts_with("on ") && !SOME.is_match(&order) {
+        return None;
+    }
+    let stays = c.name("stays").is_some();
+    let left = LEFT.captures(rest).map(|left| left["what"].to_string());
+    // (Which of his alarms stays is read with them: `smart_alarm`.)
+    // ("Play Gone but Not Forgotten": a song he has.)
+    let song = ["play ", "spiel ", "spiele "].iter().find_map(|lead| crate::intents::normalize_phrase(text).strip_prefix(lead).map(str::to_string)).is_some_and(|name| crate::music::called(&name).is_some());
+    if text.len() > 140 || HOW.is_match(rest) || ALARM.is_match(&order) && !OTHER.is_match(rest) || begins_an_order(rest) || song {
+        return None;
+    }
+    if ALL.is_match(&order) {
+        return Some(format!("{order} except {}{then}", if stays { left? } else { rest.to_string() }));
+    }
+    (!stays || left.is_some() || OTHER.is_match(rest)).then(|| order + &then)
+}
+
 /// Commands as the recogniser mishears them (2026-11-07 verifier, matrix F: stock voices said
 /// them, Whisper wrote "JAI Mude", "Java's Pulse", "monitor too", "start stop watch", "is
 /// anything mutant", "Tugglespan mode", "was playing"). Whole commands and fixed pairs only,
@@ -333,6 +479,8 @@ fn misheard(text: &str) -> Option<String> {
     static PAIRS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
         [
             (r"(?i)\b(monitor|screen|display)\s+(?:too|to)$", "$1 two"),
+            (r"(?i)^((?:text|message|send|write)\s+\S.*?\S),?\s+(?:on|at)\s+the\s+stroke\s+of\s+(midnight|noon)$", "$1 at $2"),
+            (r"(?i)^(rufe?)\s+(.+?)\s+(morgen(?:\s+(?:früh|abend|nachmittag|mittag|vormittag))?|heute\s+(?:abend|nachmittag|mittag|nacht)|am\s+\w+tag|später|nachher)\s+an$", "$1 $3 $2 an"),
             // "Füge einen Termin hinzu" heard as "Flüge einen …" (only before an article: "Flüge
             // nach Berlin" stays the flights).
             (r"(?i)^flüge\s+(einen|ein|eine)\s+", "füge $1 "),
@@ -364,12 +512,52 @@ fn misheard(text: &str) -> Option<String> {
             (
                 concat!(
                     r"(?i)^(?:no|keine?n?)(?:\s+more)?\s+(shuffle|repeat|subtitles?|captions?|(?:party\s+)?lyrics|voice\s+lock|guest\s+mode|(?:hand\s+)?gestures|hand\s+control",
-                    r"|dark\s+mode|night\s+light|dictation|visuali[sz]er|screen\s?saver|full\s?screen|fireworks|stand\s?by|sleep|untertitel)(?:,?\s+(?:please|now|any\s?more|mehr|bitte))*$"
+                    r"|dark\s+mode|night\s+light|dictation|visuali[sz]er|screen\s?saver|full\s?screen|fireworks|stand\s?by|sleep\s+mode|sleep|untertitel",
+                    r"|(?:quiet|night|focus)\s+mode|do\s+not\s+disturb)(?:,?\s+(?:please|now|any\s?more|mehr|bitte))*$"
                 ),
                 "turn off $1",
             ),
+            (r"(?i)^(?:no|keine)(?:\s+more)?\s+(?:music|musik)(?:,?\s+(?:please|now|any\s?more|mehr|bitte))*$", "stop the music"),
+            (r"(?i)^(?:no|keine)(?:\s+more)?\s+(?:music|musik)\s+(?:on|auf)\s+(?:the|dem)\s+(?:tv|fernseher)(?:,?\s+(?:please|now|mehr|bitte))*$", "stop the music on the TV"),
+            (r"(?i)^(?:no|kein(?:en)?)(?:\s+more)?\s+(?:sound|volume|audio|ton)\s+(?:on|from|auf)\s+(?:the|dem)\s+(?:tv|television|fernseher)(?:,?\s+(?:please|now|mehr|bitte))*$", "mute the TV"),
+            (r"(?i)^(?:no|kein(?:en)?)(?:\s+more)?\s+countdown(?:,?\s+(?:please|now|mehr|bitte))*$", "close the countdown"),
+            (r"(?i)^(?:no|kein(?:en)?)(?:\s+more)?\s+countdown\s+(?:on|auf)\s+(?:the|dem)\s+(?:tv|television|fernseher)(?:,?\s+(?:please|now|mehr|bitte))*$", "take the countdown off the TV"),
+            (r"(?i)^(?:no|kein(?:en)?)(?:\s+more)?\s+timer(?:,?\s+(?:please|now|mehr|bitte))*$", "delete the timer"),
+            (r"(?i)^(?:no|keine)(?:\s+more)?\s+widgets(?:,?\s+(?:please|now|any\s?more|mehr|bitte))*$", "hide the widgets"),
+            (r"(?i)^(?:no|keine)(?:\s+more)?\s+(?:clock|uhr)(?:,?\s+(?:please|now|any\s?more|mehr|bitte))*$", "hide the clock"),
+            (r"(?i)^(?:no|kein)(?:\s+more)?\s+(?:[\w-]+\s+){1,3}theme(?:,?\s+(?:please|now|any\s?more|mehr|bitte))*$", "default theme"),
+            (r"(?i)^no\s+mute(?:,?\s+(?:please|now))*$", "unmute"),
+            (r"(?i)^keine\s+gesten(?:\s+(?:mehr|bitte))*$", "turn off the gestures"),
             (r"(?i)^(?:no(?:\s+more)?|stop\s+the)\s+shuffling$", "turn off shuffle"),
-            (r"(?i)^no\s+more\s+(news|headlines|weather)$", "stop reading the $1"),
+            (r"(?i)^no(?:\s+more)?\s+(news|headlines|weather)(?:,?\s+(?:please|now|today))*$", "stop reading the $1"),
+            // "Remind me at five, no, at six", "wake me at seven actually eight", "in an hour, make that two".
+            (r"(?i)^(?:no|don['’]?t\s+set\s+an?)\s+alarm\s+(?:at|for)\s+\S+(?:\s+(?:am|pm|o['’]?clock))?,?\s+(?:but\s+)?make\s+(?:it|that)\s+(.+)$", "set an alarm for $1"),
+            (
+                concat!(
+                    r"(?i)\b(at|for|um|auf)\s+(?:(?:half|quarter)\s+(?:past|to)\s+)?(?:\d{1,2}(?::\d\d)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|eins|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf)(?:\s*(?:am|pm|o['’]?clock|uhr))?",
+                    r",?\s+(?:(?:oh|ach|sorry|wait),?\s+)?(?:no|nope|nein|nee|actually|i\s+mean|or\s+rather|make\s+(?:that|it)|sorry|besser|lieber)(?:,?\s+(?:sorry|wait|make\s+(?:that|it)|at|for|um|auf))*,?\s+",
+                    r"((?:(?:half|quarter)\s+(?:past|to)\s+)?(?:\d{1,2}(?::\d\d)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|eins|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf)\b)"
+                ),
+                "$1 $2",
+            ),
+            (r"(?i)\bin\s+(?:an?|one)\s+(hour|minute|day|week),?\s+(?:(?:no|actually|sorry),?\s+)?(?:make\s+(?:that|it)|i\s+mean|no|actually)\s+(two|three|four|five|six|ten|\d+)(?:\s+(?:hours|minutes|days|weeks))?\b", "in $2 ${1}s"),
+            // "Öffne nicht nur Discord, sondern auch Spotify": both.
+            (r"(?i)^(\S+)\s+nicht\s+nur\s+(.+?),?\s+sondern\s+auch\s+(.+)$", "$1 $2 und $3"),
+            (r"(?i)^(\S+)\s+not\s+(?:only|just)\s+(.+?),?\s+but\s+also\s+(.+)$", "$1 $2 and $3"),
+            // "Nicht Discord, sondern Spotify öffnen", "don't open Discord but open Spotify".
+            (r"(?i)^nicht\s+.+?,?\s+sondern\s+(.+)$", "$1"),
+            (r"(?i)^((?:(?:schlie(?:ß|ss)|mach|stell|dreh|lösch|schalt|start|ruf|spiel|pausier|sperr|schick|zeig|setz|stopp|such|weck)e?|öffne|entferne?|beende)\s+(?:.+?\s+)?)nicht\s+.+?,?\s+sondern\s+(.+)$", "$1$2"),
+            (r"(?i)^(?:don['’]?t|do\s+not)\s+\w+\s+.+?,?\s+but\s+(?:rather\s+|instead\s+)?((?:open|close|play|start|stop|pause|mute|unmute|show|hide|turn|switch|set|put)\s+.+)$", "$1"),
+            // "Don't close Discord, just minimize it", "don't shut down, just turn off the TV".
+            (r"(?i)^(?:don['’]?t|do\s+not)\s+(?:close|quit|stop|mute|kill|(?:turn|switch|shut)\s+(?:off|down))\s+([^,]+?),?\s+(?:just|only)\s+(minimi[sz]e|hide|pause|mute|lower|lock)\s+(?:it|them)$", "$2 $1"),
+            (r"(?i)^(?:don['’]?t|do\s+not)\s+[^,.]{3,40},?\s+just\s+((?:turn|switch|close|open|pause|mute|lock|minimi[sz]e|put|play|hide|stop)\s+.+)$", "$1"),
+            // "Don't make it so loud." And two sentences of which the first says what not to do: "don't close Discord. Close Spotify."
+            (r"(?i)^(?:don['’]?t|do\s+not)\s+(?:make|play|turn|put)\s+(?:(?:it|that|the\s+music|music)\s+)?(?:up\s+)?so\s+loud$", "turn the music down"),
+            (r"(?i)^((?:don['’]?t|do\s+not)\s+[^.!?]{3,50})[.!]\s+([^.!?]{3,60})$", "$1, $2"),
+            // ("No, don't turn off the TV, turn off the lights": two clauses, and the first word is none.)
+            (r"(?i)^(?:no|nope|wait|nein)\s*[,.]\s*((?:don['’]?t|do\s+not)\s.+)$", "$1"),
+            (r"(?i)^(?:spiele?|mache?)(?:\s+(?:die\s+musik|es|das|sie))?\s+(?:doch\s+|bitte\s+)?nicht\s+so\s+laut$", "mach die Musik leiser"),
+            (r"(?i)^(?:spiele?|mache?)(?:\s+(?:die\s+musik|es|das|sie))?\s+(?:doch\s+|bitte\s+)?nicht\s+so\s+leise$", "mach die Musik lauter"),
             // His own orders of 2026-12-23: "learn my face", "open your camera", "close yourself".
             (r"(?i)^(learn|remember|memori[sz]e|save|forget)\s+my\s+(?:faith|phase|fate|faze)$", "$1 my face"),
             (r"(?i)^(open|close|show|show\s+me|hide|start|stop|use|turn\s+on|turn\s+off)\s+(your|the|my)\s+(?:cancer|cameron|camry|camaro)$", "$1 $2 camera"),
@@ -457,6 +645,15 @@ pub fn normalize_user_input_typos(text: &str) -> String {
     if let Some(order) = polite_gerund(text) {
         return normalize_user_input_typos(&order);
     }
+    if let Some(whole) = cut_in_two(text) {
+        return normalize_user_input_typos(&whole);
+    }
+    if held_off(text) {
+        return "Don't change anything".into();
+    }
+    if let Some(order) = but_not(text).filter(|order| order != text) {
+        return normalize_user_input_typos(&order);
+    }
     if let Some(heard) = misheard(text).or_else(|| glued_to_an_app(text)) {
         return normalize_user_input_typos(&heard);
     }
@@ -524,6 +721,63 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_time_is_put_right_and_a_cut_order_is_one() {
+        for (said, meant) in [
+            ("Remind me at five, no, at six", "Remind me at six"), ("Wake me at seven actually eight", "Wake me at eight"), ("Remind me at six no seven to feed the dog", "Remind me at seven to feed the dog"), ("Remind me in an hour, make that two", "Remind me in two hours"),
+            ("Turn off. The TV.", "Turn off the TV"), ("Open. Discord.", "Open Discord"), ("Close the. Weather.", "Close the Weather"), ("Set a timer. For ten minutes.", "Set a timer for ten minutes"), ("Add milk. To my shopping list.", "Add milk to my shopping list"),
+        ] {
+            assert_eq!(normalize_user_input_typos(said), meant, "{said}");
+        }
+        for (said, meant) in [
+            ("Don't close Discord, just minimize it", "minimize Discord"), ("Don't turn off the TV just pause it", "pause the TV"), ("Don't shut down, just turn off the TV", "turn off the TV"), ("Don't make it so loud", "turn the music down"),
+            ("Don't close Discord. Close Spotify.", "Don't close Discord, Close Spotify"),
+        ] {
+            assert_eq!(normalize_user_input_typos(said), meant, "{said}");
+        }
+        for two in ["Mute. The music is loud.", "Close. Thanks.", "Open Discord. Close Spotify.", "Play music. In ten minutes stop it.", "Stop. In the name of love.", "What is the time. The party starts."] {
+            assert_eq!(cut_in_two(two), None, "{two}");
+        }
+    }
+
+    #[test]
+    fn what_must_not_be_is_left_alone() {
+        for no in [
+            "Don't clean up my desktop", "Don't scan my network", "Don't mute my mic", "Don't lock the PC after five minutes", "Don't turn off the red theme", "Don't leave the call", "Don't add five minutes to the timer", "Never cancel the sleep timer",
+            "Don't open Discord and Spotify", "Don't close the weather and the news", "Don't set alarms for 7 and 8", "Lösch den Wecker nicht", "Nicht den Wecker löschen", "Discord nicht schließen", "Musik nicht ausmachen", "Mach nicht die Musik aus",
+            "Spiel nicht beenden", "Spiel nicht Schlager", "Ruf Mama nicht an", "Starte Minecraft nicht", "Öffne nicht Discord", "Starte keinen Timer", "Bitte den Timer nicht abbrechen",
+        ] {
+            assert_eq!(normalize_user_input_typos(no), "Don't change anything", "{no}");
+        }
+        // (What is a wish of its own, a question, a complaint or two clauses.)
+        for other in [
+            "Don't stop the music and close Discord", "Don't turn off the TV, turn off the lights", "Don't turn the music down when I talk", "Don't open it at startup anymore", "Don't play this song again", "Don't wake me at 7", "Don't disturb me",
+            "Mach die Musik aus, nicht den Fernseher", "Stopp den Timer, nicht die Musik", "Spiel Nicht von dieser Welt", "Spiel irgendwas, nur nicht Schlager", "Ruf mich nicht an", "Ich kann Discord nicht schließen", "Warum kann ich Discord nicht schließen", "Discord lässt sich nicht öffnen", "Vergiss nicht, den PC zu sperren", "Don't shut down the PC", "Mach es nicht zu laut", "Öffne Discord",
+        ] {
+            assert!(!held_off(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn what_is_to_stay_falls_away() {
+        for (said, meant) in [
+            ("Close Discord, not Spotify", "Close Discord"), ("Open Spotify, not Discord.", "Open Spotify"), ("Open Spotify not Discord", "Open Spotify"), ("Open Spotify instead of Discord", "Open Spotify"), ("Cancel the timer but not the alarm", "Cancel the timer"),
+            ("Delete the alarm but keep the timer", "Delete the alarm"), ("Hide the clock but not the weather", "Hide the clock"), ("Close all apps but keep Discord open", "Close all apps except Discord"), ("Mute everything but not Discord", "Mute everything except Discord"),
+            ("Play music but not on the TV", "Play music"), ("Play some music but not rap", "Play some music"), ("Mach die Musik aus, nicht den Fernseher", "Mach die Musik aus"), ("Schalt den Fernseher aus, nicht den PC", "Schalt den Fernseher aus"), ("Stopp den Timer, nicht die Musik", "Stopp den Timer"),
+            ("Close Discord instead of Spotify and play music", "Close Discord and play music"), ("Open Spotify, not Discord, and turn it up", "Open Spotify and turn it up"), ("Cancel the pizza timer, not the egg one", "Cancel the pizza timer"),
+        ] {
+            assert_eq!(but_not(said).as_deref(), Some(meant), "{said}");
+        }
+        for whole in [
+            "Cancel the timer, not the pizza one", "Delete the reminder, not the one about milk", "Cancel my reminder but not the one about the doctor", "Open Discord, no, not Discord, Spotify", "Cancel the timer but not the pizza timer", "Play Gone but Not Forgotten", "Close Discord, not just Spotify", "Cancel all my alarms but not the one at eight", "Play some music but not too loud", "Open Discord but not yet", "Close Discord but open Spotify", "Is it open or not", "Remind me not to eat", "Stop the music, not before ten", "Show me songs that are not by Max", "Tell Max not to come",
+        ] {
+            assert_eq!(but_not(whole), None, "{whole}");
+        }
+        assert_eq!(normalize_user_input_typos("Nicht Discord, sondern Spotify öffnen"), "Spotify öffnen");
+        assert_eq!(normalize_user_input_typos("Don't open Discord but open Spotify"), "open Spotify");
+        assert_eq!(normalize_user_input_typos("Öffne nicht nur Discord, sondern auch Spotify"), "Öffne Discord und Spotify");
+    }
+
+    #[test]
     fn the_order_behind_never_mind_counts() {
         for (said, meant) in [
             ("Never mind the weather, play music", "play music"), ("Forget it, open Discord", "open Discord"), ("Ah, never mind. What time is it?", "What time is it?"), ("Vergiss es, öffne Discord", "öffne Discord"),
@@ -538,6 +792,15 @@ mod tests {
 
     #[test]
     fn little_words_around_an_order_go() {
+        for (said, meant) in [
+            ("Can we cancel the timer?", "cancel the timer"), ("Could we lock the PC in ten minutes", "lock the PC in ten minutes"), ("Why don't we close Discord", "close Discord"), ("Close Discord too", "Close Discord"),
+            ("Können wir die Musik ausmachen?", "Mache die Musik aus"), ("Ruf Max morgen früh an", "Ruf morgen früh Max an"), ("Lass uns die Musik ausmachen", "Mache die Musik aus"),
+        ] {
+            assert_eq!(normalize_user_input_typos(said).to_lowercase(), meant.to_lowercase(), "{said}");
+        }
+        for whole in ["Can we win", "Can we be friends?", "Why don't you like it", "Remind me to call Max too", "Tell Max I love him too", "Me too", "Play You Too"] {
+            assert_eq!(normalize_user_input_typos(whole), whole, "{whole}");
+        }
         assert_eq!(asked_politely("Set my alarm for 15 minutes from now"), None);
         assert_eq!(asked_politely("Can you set my alarm for 15 minutes from now, please?").as_deref(), Some("Set my alarm for 15 minutes from now"));
         assert_eq!(asked_politely("Kannst du meine Notizen aufmachen?").as_deref(), Some("Öffne meine Notizen"));

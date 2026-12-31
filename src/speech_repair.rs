@@ -317,6 +317,10 @@ fn corrected(tokens: Vec<String>) -> Vec<String> {
         }
         let end = (start..tokens.len()).find(|&j| j > start && marker_at(&tokens, j).is_some()).unwrap_or(tokens.len());
         let right: Vec<String> = tokens[start..end].iter().filter(|t| !dash(t)).cloned().collect();
+        // ("Close Spotify, actually no.": taken back, and nothing called "no".)
+        if end == tokens.len() && !right.is_empty() && right.iter().all(|t| matches!(core(t).as_str(), "no" | "nope" | "nah" | "nein" | "nee" | "ne")) && !right.iter().any(|t| is_name(t)) {
+            return vec!["never mind".to_string()];
+        }
         // Dictated words keep their corrections; so does a question about meaning ("what I mean").
         let dictated = left.iter().any(|t| DICTATION.contains(&core(t).as_str()));
         let asks = left.last().is_some_and(|t| matches!(core(t).as_str(), "what" | "was" | "how" | "wie" | "why" | "warum" | "know" | "weißt"));
@@ -455,11 +459,16 @@ fn taken_back(tokens: Vec<String>) -> Vec<String> {
     // (The last word's own full stop is no break: "Open the... never mind.")
     let Some(cut) = tokens[..tokens.len().saturating_sub(1)].iter().rposition(|t| breaks(t)) else { return tokens };
     let tail: Vec<String> = tokens[cut + 1..].iter().map(|t| core(t)).filter(|c| !c.is_empty() && !matches!(c.as_str(), "jai" | "sir" | "please" | "bitte")).collect();
+    // ("… ach, nee doch nicht", "… oh, actually never mind"; and two such words alone: "actually no".)
+    const LEADS: &[&str] = &["ach", "nee", "ne", "nein", "oh", "no", "nope", "nah", "actually", "well", "wait", "okay", "ok"];
+    let lead = tail.iter().take_while(|c| LEADS.contains(&c.as_str())).count();
+    let only_no = lead == tail.len() && lead >= 2 && tail.iter().any(|c| matches!(c.as_str(), "nee" | "ne" | "nein" | "no" | "nope" | "nah")) && !tail.iter().any(|c| c == "wait") && tail != ["oh", "no"];
+    let tail = &tail[lead..];
     let before = &tokens[..=cut];
     let said_before = before.iter().any(|t| !core(t).is_empty());
     // A reminder's words are dictated, but "remind me to, ach, vergiss es" leaves none.
     let dictated = before.iter().map(|t| core(t)).any(|c| DICTATION.contains(&c.as_str()) && !matches!(c.as_str(), "remind" | "reminder" | "erinnere" | "erinnerung"));
-    if said_before && !dictated && TAKEN_BACK.iter().any(|p| tail.len() == p.len() && tail.iter().zip(p.iter()).all(|(c, w)| c == w)) {
+    if said_before && !dictated && (only_no || TAKEN_BACK.iter().any(|p| tail.len() == p.len() && tail.iter().zip(p.iter()).all(|(c, w)| c == w))) {
         return vec!["never mind".to_string()];
     }
     tokens
@@ -488,6 +497,16 @@ pub fn withdrawn(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_no_before_never_mind_takes_it_back_too() {
+        for said in ["Open Discord, nee doch nicht", "Open Discord, ach vergiss es", "Close Spotify, oh never mind", "Close Spotify, actually no", "Mach die Musik aus, ach nee", "Open Discord, no forget it"] {
+            assert_eq!(super::repaired(said).as_deref(), Some("never mind"), "{said}");
+        }
+        for said in ["Open Chrome, no, Firefox", "Turn off the lights, oh no", "Tell Max, no, tell Tom"] {
+            assert_ne!(super::repaired(said).as_deref(), Some("never mind"), "{said}");
+        }
+    }
+
     use super::*;
 
     fn clean(text: &str) -> String {

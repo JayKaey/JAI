@@ -66,7 +66,10 @@ pub fn request_restart(plan: Restart) {
 /// "Wake up", "wach auf", "I'm back" — the only things JAI reacts to while asleep.
 pub fn is_wake_up_phrase(text: &str) -> bool {
     let t = text.to_lowercase();
-    ["wake up", "wakey", "wach auf", "wach wieder auf", "aufwachen", "i'm back", "im back", "i am back", "bin wieder da", "good morning", "guten morgen", "come back online", "stand up"]
+    [
+        "wake up", "wakey", "wach auf", "wach wieder auf", "aufwachen", "i'm back", "im back", "i am back", "bin wieder da", "good morning", "guten morgen", "come back online", "stand up", "are you awake", "exit standby",
+        "leave standby", "end standby", "quit standby", "stop standby", "exit sleep mode", "leave sleep mode", "end sleep mode", "quit sleep mode", "stop sleeping", "turn off sleep mode", "turn off standby",
+    ]
         .iter()
         .any(|p| t.contains(p))
 }

@@ -571,6 +571,11 @@ pub(crate) fn times_in_figures(text: &str, after: &[&str]) -> Option<String> {
     let letters = |word: &str| word.chars().any(char::is_alphabetic);
     (1..w.len()).filter(|i| after.contains(&w[i - 1])).find_map(|i| {
         let next = at(i + 1);
+        // ("11, 12 and 1 pm": what stands behind the comma are no minutes.)
+        let comma = raw.get(i).is_some_and(|word| word.ends_with(','));
+        if comma && !letters(at(i)) {
+            return None;
+        }
         // (In figures already, all but "6 Uhr 45"; no time of day: "at a time", "um ein Ei zu kochen".)
         // ("Um 6 Uhr, 10 Euro überweisen": what stands behind the comma are no minutes.)
         let ends = next == "uhr" && raw.get(i + 1).is_some_and(|word| !word.ends_with(char::is_alphanumeric));
@@ -580,7 +585,7 @@ pub(crate) fn times_in_figures(text: &str, after: &[&str]) -> Option<String> {
         }
         // ("At five to call Max": no minutes before an hour.)
         let alone = || Some((Said { hour: number_word(at(i)).filter(|hour| (1..=12).contains(hour))? as u32, minute: 0, late: None, exact: false }, i + 1));
-        let (said, to) = face_said(if ends { &w[..i + 2] } else { &w[..] }, i).or_else(alone)?;
+        let (said, to) = face_said(if comma { &w[..i + 1] } else if ends { &w[..i + 2] } else { &w[..] }, i).or_else(alone)?;
         // ("For ten minutes", "at one of the cafés" are no time of day.)
         if said.hour > 23 || unit_secs(at(to)).is_some() || matches!(at(to), "of" | "von" | "point" | "percent" | "prozent" | "days" | "weeks" | "months" | "tage" | "wochen" | "monate") {
             return None;
@@ -747,6 +752,10 @@ pub fn parse(text: &str) -> Option<LockCommand> {
 
 /// `parse` at a time of day (`now`: seconds since midnight; "until eight" depends on it).
 pub(crate) fn parse_at(text: &str, now: u32) -> Option<LockCommand> {
+    // ("Don't mute my mic.")
+    if crate::typos::held_off(text) {
+        return None;
+    }
     // (The question holds the words that lift the lock, "listen again": it lifts nothing.)
     // ("Mute my mic in Discord": Sir's there, not his own ear. Once that is shut, "unmute my mic" opens it. "Stop listening
     // through my phone": that ear alone.)

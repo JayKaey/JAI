@@ -213,7 +213,7 @@ fn is_plain_yes(text: &str) -> bool {
 /// "Cancel the shutdown", "don't shut down the PC", "leave the PC on", "lass den PC an".
 static CALLS_OFF: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r"^(?:(?:please|no|actually|jai|bitte|nein) )*(?:(?:cancel|stop|abort|call off|forget|forget about|drop) (?:the |my |that |your )?(?:scheduled |planned )?(?:pc |computer )?(?:shut ?down|restart|reboot)(?: (?:of |for )?{PC})?|(?:don't|dont|do not) (?:(?:shut|turn|switch|power) (?:it|{PC}) (?:down|off)|(?:shut ?down|turn off|switch off|power off|restart|reboot) (?:it|{PC})|(?:put|send) (?:it|{PC}) to sleep)|leave {PC} (?:on|running)|lass {PC} (?:an|laufen)|(?:fahr|fahre|schalt|schalte|mach|mache|starte) {PC} (?:doch )?nicht\b.*|(?:brich|breche|stopp|stoppe) (?:das |den )?(?:herunterfahren|ausschalten|neustart)(?: ab)?|(?:herunterfahren|ausschalten|neustart) abbrechen)$"
+        r"^(?:(?:please|no|actually|jai|bitte|nein) )*(?:(?:cancel|stop|abort|call off|forget|forget about|drop) (?:the |my |that |your )?(?:scheduled |planned )?(?:pc |computer )?(?:shut ?down|restart|reboot)(?: (?:of |for )?{PC})?|(?:don't|dont|do not) (?:(?:shut|turn|switch|power) (?:it|{PC}) (?:down|off)|(?:(?:shut ?down|power off|restart|reboot)(?: (?:it|{PC}))?|(?:turn off|switch off) (?:it|{PC}))(?: (?:after all|any ?more|at all|yet|now|tonight|at (?:midnight|noon|\S+(?: o'?clock)?)))?|(?:put|send) (?:it|{PC}) to sleep)|leave {PC} (?:on|running)|lass {PC} (?:an|laufen)|(?:fahr|fahre|schalt|schalte|mach|mache|starte) {PC} (?:doch )?nicht\b.*|fahre? (?:doch )?nicht (?:herunter|runter)|(?:brich|breche|stopp|stoppe) (?:das |den )?(?:herunterfahren|ausschalten|neustart)(?: ab)?|(?:herunterfahren|ausschalten|neustart) abbrechen)$"
     ))
     .expect("valid regex")
 });
@@ -370,7 +370,17 @@ pub(crate) fn so_often(text: &str) -> bool {
 
 /// What these words ask of the PC's power, whenever that is to be.
 pub(crate) fn power_meant(text: &str) -> Option<PowerAction> {
+    // ("Turn off the desktop clock", "the PC sound", "the computer screen": a thing of the PC's, not the PC.)
+    static SCREEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"\b{PC}(?:'?s)?[ -](?:screens?|monitors?|displays?|bildschirme?|monitore?)\b")).expect("valid regex"));
+    static OF_IT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r"\b{PC}(?:'?s)?[ -](?:clock|widgets?|icons?|background|wallpaper|lyrics|notifications?|sounds?|audio|volume|speakers?|music|mic|microphone|lights?|leds?|rgb|camera|webcam|voice|apps?|programs?|games?|windows?|fans?|wi ?fi|wlan|bluetooth|keyboard|mouse|effects?|uhr|ton|boxen|lautsprecher|musik|mikrofon|licht|lichter|kamera|hintergrund|symbole|programme?|spiele?|fenster|lüfter|tastatur|maus)\b"
+        ))
+        .expect("valid regex")
+    });
     let s = words(text);
+    let s = SCREEN.replace_all(&s, "the screen");
+    let s = OF_IT.replace_all(&s, "that");
     // "Should I lock my PC?", "is it safe to restart the computer?": a question, never the deed
     // (2026-11-07: sleep and lock run without a double-check).
     if s.is_empty() || NEGATED.is_match(&s) || EXPLANATION.is_match(&s) || CALLS_OFF.is_match(&s) || only_spoken_of(text) || crate::intents::only_asks(text) || crate::intents::tells_a_habit(text) {
@@ -548,6 +558,32 @@ mod imp {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_planned_shutdown_is_called_off_in_other_words() {
+        for said in ["Don't shut down after all", "Don't shut down at midnight", "Don't shut down anymore", "Don't shut down the PC tonight", "Don't restart", "Don't turn off the PC after all"] {
+            assert!(calls_off_plan(said), "{said}");
+        }
+        for said in ["Don't turn off", "Don't turn off the lights", "Shut down at midnight", "Don't shut down Discord"] {
+            assert!(!calls_off_plan(said), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_thing_of_the_pc_is_not_the_pc() {
+        for no in [
+            "Turn off the desktop clock", "Shut down the desktop clock", "Turn off the PC sound", "Turn off the computer's sound", "Switch off the PC lights", "Turn off the PC screen", "Mach den PC-Ton aus", "Turn off my desktop icons", "Turn off my laptop speakers",
+            "Restart the PC clock", "Shut off the desktop widgets",
+        ] {
+            assert_eq!(power_meant(no), None, "{no}");
+        }
+        for (said, action) in [
+            ("Turn off the PC", PowerAction::Shutdown), ("Shut down my computer", PowerAction::Shutdown), ("Mach den PC aus", PowerAction::Shutdown), ("Turn off the desktop", PowerAction::Shutdown), ("Lock the PC screen", PowerAction::Lock),
+            ("Restart the computer", PowerAction::Restart), ("Put the PC to sleep", PowerAction::Sleep),
+        ] {
+            assert_eq!(power_meant(said), Some(action), "{said}");
+        }
+    }
+
     use super::*;
     use crate::later::When;
     use serde_json::json;

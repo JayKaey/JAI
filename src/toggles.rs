@@ -442,7 +442,7 @@ mod tests {
             ("toggle the settings", "open settings", "close settings"),
             ("toggle the protocol window", "open protocol window", "close protocol window"),
             ("toggle the feature lab", "open feature lab", "close feature lab"),
-            ("toggle chess", "open chess", "close chess"),
+            ("toggle chess", "start chess", "stop chess"),
             ("toggle the console", "open console", "close console"),
             ("toggle the history", "open history", "close history"),
             ("toggle fullscreen", "go fullscreen", "exit fullscreen"),

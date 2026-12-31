@@ -1255,6 +1255,12 @@ pub fn parse_when(text: &str, now: DateTime<Local>) -> Option<(DateTime<Local>, 
             (*tomorrow, on_tomorrow) = (true, true);
         }
     }
+    // ("On New Year's Eve at eleven", said at noon of that very day: tonight, not next year.)
+    let evening = timed.as_ref().filter(|(time, tomorrow, _)| either && !tomorrow && time.hour() < 12 && *time <= now.time()).map(|(time, ..)| *time + ChronoDuration::hours(12)).filter(|time| *time > now.time());
+    if let Some((date, range, time)) = evening.and_then(|time| on_date(&rest, time, now.naive_local(), false).map(|(date, range)| (date, range, time))).filter(|(date, ..)| *date == now.date_naive()) {
+        rest.replace_range(range, " ");
+        return Some((local_at(date, time)?, rest));
+    }
     // ("On January 3 at 10", and without a time at 9.)
     let nine = NaiveTime::from_hms_opt(9, 0, 0)?;
     if let Some((date, range)) = on_date(&rest, timed.as_ref().map_or(nine, |(time, ..)| *time), now.naive_local(), timed.as_ref().is_some_and(|(_, tomorrow, _)| *tomorrow)) {
@@ -1867,11 +1873,20 @@ impl ReminderStore {
         } else {
             let named = self.named(&t);
             let by_text: Vec<Reminder> = items.iter().filter(|r| named(&r.text)).cloned().collect();
-            match days_mask(&t) {
-                // ("The Monday one": the one that repeats on exactly those days, else any that does on one of them.)
-                Some(d) if by_text.is_empty() => {
+            if !by_text.is_empty() {
+                return by_text;
+            }
+            let today = Local::now().date_naive();
+            let once = |on: &dyn Fn(chrono::NaiveDate) -> bool| items.iter().filter(|r| r.repeat == 0 && on(r.due().date_naive())).cloned().collect::<Vec<_>>();
+            match (t.as_str(), days_mask(&t)) {
+                ("today" | "tonight" | "heute", _) => once(&|day| day == today),
+                ("tomorrow" | "morgen", _) => once(&|day| day == today + ChronoDuration::days(1)),
+                // ("The Monday one": the one that repeats on exactly those days, else what comes once on one of them, else
+                // any that repeats on one, but none of every day: that one is more than a Monday's.)
+                (_, Some(d)) => {
                     let exact: Vec<Reminder> = items.iter().filter(|r| r.repeat != 0 && days_of(r.repeat) == d).cloned().collect();
-                    if exact.is_empty() { items.into_iter().filter(|r| r.repeat != 0 && d & days_of(r.repeat) != 0).collect() } else { exact }
+                    let once = if exact.is_empty() { once(&|day| day < today + ChronoDuration::days(8) && d >> day.weekday().num_days_from_monday() & 1 == 1) } else { exact };
+                    if once.is_empty() { items.into_iter().filter(|r| r.repeat != 0 && d & days_of(r.repeat) != 0 && days_of(r.repeat).count_ones() < 5).collect() } else { once }
                 }
                 _ => by_text,
             }
@@ -2407,6 +2422,9 @@ mod tests {
             let (is, what) = parse_request(said, now).unwrap_or_else(|| panic!("{said}"));
             assert_eq!(((is.year(), is.month(), is.day(), is.hour()), what.as_str()), (due, about), "{said}");
         }
+        // ("On the 21st at 11", said that day at four: tonight. At noon of the day before: in the morning.)
+        assert_eq!(parse_request("remind me on October 21st at 11 to call Max", on(21, 16)).unwrap().0, on(21, 23));
+        assert_eq!(parse_request("remind me on October 21st at 11 to call Max", on(20, 12)).unwrap().0, on(21, 11));
         assert_eq!(parse_request("remind me this evening to call Max", on(21, 20)).unwrap().0, on(21, 21), "the evening has begun");
         assert!(parse_request("ping me", now).is_none());
         // The night the clocks go back: 9 tomorrow is still 9 (it was 8, 24 hours on).
@@ -2755,6 +2773,20 @@ mod tests {
             assert!(next.time() == tod || (next.hour() == 8 && next.minute() == 0), "{next}");
         }
         assert_eq!(code_tod(repeat_code(31, tod)), tod);
+    }
+
+    #[test]
+    fn a_day_names_what_comes_once_on_it_and_no_daily_series() {
+        let store = ReminderStore::in_memory();
+        store.tool(&json!({"action": "set", "text": "take my vitamins", "at": "07:00", "repeat": "every day"})).unwrap();
+        let day = Local::now() + ChronoDuration::days(1);
+        for said in ["tomorrow", "morgen", day.format("%A").to_string().as_str()] {
+            store.tool(&json!({"action": "set", "text": "bring the book", "due_ms": day.timestamp_millis()})).unwrap();
+            assert!(store.cancel("today").is_empty());
+            assert_eq!(store.cancel(said).iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["bring the book"], "{said}");
+            assert!(store.cancel(said).is_empty(), "the vitamins stay: {said}");
+        }
+        assert_eq!(store.list().len(), 1);
     }
 
     #[test]
