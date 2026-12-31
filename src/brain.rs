@@ -2884,6 +2884,10 @@ impl Brain {
         if outcome.success && self.inner.tools.caller.is_sir() {
             crate::lists::note(&outcome.tool, &outcome.args);
             crate::amends::note(&outcome.tool, &outcome.args, &outcome.output, &st.req.text);
+            // ("Make it blue" means the widget he had to do with until he does something else.)
+            if outcome.tool != crate::tiles::TOOL && !crate::tools::only_looks(&outcome.tool, &outcome.args) {
+                crate::tiles::other_deed();
+            }
         }
         // What Sir asks for at the same time on several days becomes a routine (the action
         // only, never his words; a dry run leaves no trace, and a scripted test session is not
@@ -5277,6 +5281,11 @@ pub(crate) fn precision_music_intent(text: &str) -> Option<Intent> {
     if crate::kit_notes::rule_command(&normalized).is_some() || crate::instant_replay::asked(&normalized).is_some() || crate::room_camera::command(&normalized).is_some() || crate::kit_games::by_name(&normalized).is_some() || crate::screen_recorder::command(&normalized).is_some() || crate::music_memory::command(&normalized).is_some()
         || crate::song_quiz::command(&normalized).is_some() || crate::missing::command(&normalized).is_some_and(|asks| asks["tool"] == crate::missing::GAMES) {
         return None;
+    }
+    // ("Play music on my PC": here, where it plays anyway. It looked for a song of that name.)
+    static HERE: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"^((?:play|spiele?|put on)\s.+?)\s(?:on|from|auf|an|am|über)\s(?:(?:my|the|this|dem|diesem|meinem|den|meinen)\s)?(?:pc|computer|rechner)$"));
+    if let Some(c) = HERE.captures(&normalized) {
+        return precision_music_intent(&c[1]);
     }
     // "Play a random song from my Focus playlist", "spiel ein zufälliges Lied aus meiner Focus
     // Playlist": one of its songs, chosen at random (`song_name` "random"), not its first.

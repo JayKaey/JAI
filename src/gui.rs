@@ -102,6 +102,9 @@ mod mc_craft_view;
 /// His clips as pictures.
 #[path = "gui_clips.rs"]
 mod clips_view;
+/// His widgets, built and changed by hand.
+#[path = "gui_widget_studio.rs"]
+mod widget_studio_view;
 /// An installation from GitHub at work.
 #[path = "gui_github.rs"]
 mod github_view;
@@ -5368,8 +5371,9 @@ impl HudApp {
             // two never pull against each other.)
             let party = crate::party_lyrics::is_on();
             let music_on = party || iface.music_visuals && !windows_still(ctx) && (!crate::platform::in_test_session() || demo("music"));
-            crate::pc_audio::want(crate::pc_audio::Use::Spectrum, music_on);
-            crate::music_lyrics::want(music_on, party || crate::hud_feel::lyrics(), &self.rt);
+            // (And a widget of his that shows the sound, or the words of the song.)
+            crate::pc_audio::want(crate::pc_audio::Use::Spectrum, music_on || crate::tiles::wants("sound"));
+            crate::music_lyrics::want(music_on, party || crate::hud_feel::lyrics() || crate::tiles::wants("lyrics"), &self.rt);
             let (bass, _) = if music_on { crate::pc_audio::bass_and_level() } else { (0.0, 0.0) };
             // (While a music player is making sound: what else the PC plays is not music. Not by
             // how loud it is: a quiet passage, or a player's channel set low, is music too. Seen
@@ -7055,6 +7059,7 @@ impl HudApp {
         party_view::show(ctx, &self.app, &self.rt);
         duplicates_view::show(ctx);
         clips_view::show(ctx, &self.app, &self.rt);
+        widget_studio_view::show(ctx);
         fireworks_view::show(ctx);
         look_back_view::show(ctx);
         mc_craft_view::show(ctx);

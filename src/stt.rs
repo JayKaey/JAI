@@ -2265,7 +2265,7 @@ mod tests {
             for (k, piece) in pcm.chunks(SAMPLE_RATE * 10).enumerate() {
                 let ms = (piece.len() * 1000 / SAMPLE_RATE) as u32;
                 match rt.block_on(stt.transcribe(piece.to_vec(), ms)) {
-                    Ok(t) => println!("  [{:>3} s] ({}) {}", k * 10, t.language, t.text),
+                    Ok(t) => println!("  [{:>3} s] ({} {:.2} {:.2}) {}", k * 10, t.language, t.avg_logprob, t.no_speech, if t.text.is_empty() { &t.unsure } else { &t.text }),
                     Err(e) => println!("  [{:>3} s] error: {e}", k * 10),
                 }
             }

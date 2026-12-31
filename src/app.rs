@@ -3577,7 +3577,13 @@ impl Jai {
             _ => ("jai".to_string(), action.trim().to_string()),
         };
         match kind.as_str() {
-            "shell" => self.run_ui_tool("run_shell_command", json!({ "command": value })).await,
+            // (A key does not show the command behind it, and it may not be Sir who wrote it: he sees it, and says yes.)
+            "shell" if value.chars().count() > 160 || value.contains(char::is_control) => crate::announcements::say("The command behind that key is too long to show you, Sir. I won't run it."),
+            "shell" => {
+                let question = format!("Shall I run “{value}”, Sir?");
+                crate::ask_first::hold(action, "run_shell_command", &json!({ "command": value }), &question);
+                crate::announcements::say(question);
+            }
             "skill" => self.run_ui_tool("execute_skill", json!({ "name": value })).await,
             "app" => self.run_ui_tool("open_application", json!({ "app_name": value })).await,
             "url" => self.run_ui_tool("open_application", json!({ "app_name": value })).await,

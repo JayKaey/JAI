@@ -63,6 +63,11 @@ pub async fn run(args: &Value) -> Result<String, String> {
     Ok(crate::kit::say(&line, &line))
 }
 
+/// Everything that tells its battery: (its name, percent, whether it is charging).
+pub fn levels() -> Vec<(String, u8, bool)> {
+    read().into_iter().map(|b| (if b.name.is_empty() { b.kind.to_string() } else { b.name }, b.percent, b.charging)).collect()
+}
+
 fn told(all: &[Battery], asked: Option<&str>) -> String {
     let of: Vec<&Battery> = all.iter().filter(|b| asked.is_none_or(|kind| b.kind == kind)).collect();
     if of.is_empty() {

@@ -37,7 +37,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
 .film .tiles,.pictures .tiles,.sign .tiles,.count .tiles,.clock .tiles,.fireworks .tiles,#quiz.in ~ .tiles,#codes.big ~ .tiles,#guest.far.in ~ .tiles{display:none}
 .tiles section{width:21em;margin:0 0 2.3em}#right section{margin-left:auto}.tiles .old{opacity:.45}.tiles h2{margin:0 0 .75em;padding-top:.8em;border-top:1px solid rgba(255,255,255,.22);font:400 .74em "Labels",sans-serif;letter-spacing:.16em;text-transform:uppercase;opacity:.7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tiles div{display:flex;align-items:center}.tiles svg{flex:none;width:4em;height:4em;margin:0 .9em 0 -.2em;overflow:visible}.tiles b{font:400 4.5em/1.1 "Figures","Barlow",sans-serif;white-space:nowrap}.tiles .time b{font-size:5.6em;line-height:1}.tiles i{margin-left:.6em;font-style:normal;font-size:1.25em;opacity:.65}.tiles .time i{align-self:flex-end;margin:0 0 .3em .4em;font:1.9em "Figures","Barlow",sans-serif;opacity:1}
-.tiles img{display:block;width:13em;aspect-ratio:1;object-fit:cover;margin:.2em 0 1em;clip-path:polygon(0 0,100% 0,100% calc(100% - 1.1em),calc(100% - 1.1em) 100%,0 100%)}.tiles p{margin:.3em 0 .5em;font-size:1.35em;line-height:1.25;opacity:.8}.tiles p.only{font-size:1.7em;opacity:1}.tiles ul{margin:0;padding:0;list-style:none}.tiles li{position:relative;display:flex;justify-content:space-between;padding:.24em 0;font-size:1.35em}.tiles li span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;opacity:.65}.tiles li span.only{opacity:1}.tiles li em{flex:none;margin-left:.8em;font-style:normal}
+.tiles img{display:block;width:13em;aspect-ratio:1;object-fit:cover;margin:.2em 0 1em;clip-path:polygon(0 0,100% 0,100% calc(100% - 1.1em),calc(100% - 1.1em) 100%,0 100%)}.tiles .drawn{aspect-ratio:auto;height:auto;margin:-1.2em 0 -1.1em -1.51em;clip-path:none}.tiles p{margin:.3em 0 .5em;font-size:1.35em;line-height:1.25;opacity:.8}.tiles p.only{font-size:1.7em;opacity:1}.tiles ul{margin:0;padding:0;list-style:none}.tiles li{position:relative;display:flex;justify-content:space-between;padding:.24em 0;font-size:1.35em}.tiles li span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;opacity:.65}.tiles li span.only{opacity:1}.tiles li em{flex:none;margin-left:.8em;font-style:normal}
 .tiles li.bar{padding-bottom:.62em}.tiles li u,.tiles li s{position:absolute;left:0;bottom:.22em;height:1px;width:100%;background:rgba(255,255,255,.18);text-decoration:none}.tiles li s{height:.13em}
 </style></head><body><video id="film"></video><div id="hands"></div><div id="pictures"></div><img id="cover" alt=""><canvas id="sky"></canvas><canvas id="core"></canvas><canvas id="him"></canvas><div id="big"></div><div id="label"></div><div id="quiz"><b id="qTab"></b><p id="qText"></p><div id="qKeys"><div><b>A</b><span></span></div><div><b>B</b><span></span></div><div><b>C</b><span></span></div><div><b>D</b><span></span></div></div><div id="qTime"><i></i></div><ol id="qRank"></ol></div><div id="guest"><img id="sent" alt=""><b id="from"></b><p id="wrote"></p></div><div id="codes"><canvas id="code"></canvas><p id="calls"></p></div><div id="left" class="tiles"></div><div id="right" class="tiles"></div><div id="words"></div><div id="note"></div><form id="ask"><input id="line" type="text" autocomplete="off" maxlength="400" tabindex="-1"></form>
 <script>/*core.js*/</script>
@@ -147,7 +147,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
   setInterval(function () { if (!away) tell(); }, 3000);
 
   // ---- what he hears of the PC -------------------------------------------------------------
-  var line = new EventSource(at("/tv/events"));
+  var line = new EventSource(at("/tv/events?wide=" + Math.round(innerWidth * (window.devicePixelRatio || 1))));
   line.onopen = function () { away = false; tell(); };
   line.onerror = function () { if (line.readyState === 2) { away = true; tell(); up("lost"); } };
   line.onmessage = function (e) {
@@ -158,6 +158,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
     if (him && (m.colours || m.complex !== undefined)) him.look(colours, complex);
     if (him && m.mind) him.mind(m.mind.map(function (l) { return l / 10; }));
     if (m.at) ahead = m.at - Date.now();
+    if (m.drawn) for (var one in m.drawn) painted(one).src = m.drawn[one];
     if (m.tiles || m.colours) tiles(m.tiles || stands);
     if (m.say) say(m.say, m.words || "");
     if (m.hush !== undefined) hush(m.hush);
@@ -215,8 +216,18 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
     sleeve.src = at("/tv/cover?of=" + encodeURIComponent(of));
     return sleeve;
   }
+  // (What this page cannot draw he sends as a picture, a new one whenever it changes: its place stays while the rest is drawn anew.)
+  var paints = {};
+  function painted(name) {
+    var now = paints[name];
+    if (now) return now;
+    now = paints[name] = new Image(); now.className = "drawn"; now.alt = ""; now.decoding = "sync"; now.high = 0;
+    now.onload = function () { if (this.high !== this.naturalHeight) { this.high = this.naturalHeight; fit(); } };
+    return now;
+  }
   function tiles(list) {
     stands = list; ticks = [];
+    Object.keys(paints).forEach(function (name) { if (!list.some(function (t) { return t.drawn && t.name === name; })) delete paints[name]; });
     ["left", "right"].forEach(function (side) {
       var column = $(side);
       column.textContent = "";
@@ -224,6 +235,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
         if (t.right !== (side === "right")) return;
         var box = put("section", "", column), now;
         box.style.fontSize = Math.min(t.size, 1.3) + "vw"; if (t.old) box.className = "old";
+        if (t.drawn) { box.style.width = 21 * (238 * t.wide - 30) / 208 + "em"; painted(t.name).style.width = 21 * 238 * t.wide / 208 + "em"; box.appendChild(painted(t.name)); return; }
         if (t.label) put("h2", t.label, box);
         if (t.cover) box.appendChild(pictured(t.cover));
         if (t.clock !== undefined) clock(t, box);

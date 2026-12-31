@@ -117,7 +117,7 @@ fn needs(page: Page, g: &Game) -> [f32; 2] {
         Page::Moves if g.puzzle.is_some() => [345.0, 192.0],
         Page::Moves if g.lesson.is_some() => [255.0, 180.0],
         Page::Moves => [265.0, 158.0],
-        Page::Review => [365.0, 232.0],
+        Page::Review => [365.0, 202.0],
         Page::Opponents | Page::Look => [255.0, 210.0],
     }
 }

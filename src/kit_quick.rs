@@ -719,6 +719,13 @@ fn next_moon(at: chrono::DateTime<Utc>, full: bool) -> chrono::DateTime<Utc> {
     at + Duration::seconds(((found - day) * 86_400.0).round() as i64)
 }
 
+/// The moon now: its name, how much of it is lit (%), its age (days), and the day it is full next.
+pub fn moon_now() -> (&'static str, u32, f64, chrono::NaiveDate) {
+    let now = Utc::now();
+    let (name, lit) = moon_phase(moon_age(now));
+    (name, lit, moon_age(now), next_moon(now, true).with_timezone(&Local).date_naive())
+}
+
 fn moon(args: &Value, now: chrono::DateTime<Utc>) -> Result<String, String> {
     if let Some(which) = args["next"].as_str() {
         let day = next_moon(now, which == "full").with_timezone(&Local).date_naive();

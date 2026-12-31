@@ -69,6 +69,31 @@ pub fn view() -> Option<String> {
     }
 }
 
+/// What of his stands there, in words.
+pub fn standing() -> Option<String> {
+    let show = lock();
+    let there = match (show.what["kind"].as_str()?, show.film.as_ref().map(|(film, _)| film)) {
+        ("count", _) if show.what["year"].is_number() => "the countdown to the new year",
+        ("count", _) => "a timer",
+        ("sign", _) => "a sign",
+        ("clock", _) => "the time",
+        ("fireworks", _) => "the fireworks",
+        ("pictures", _) => "pictures",
+        (_, Some(Film::Lyrics)) => "the party lyrics",
+        (_, Some(Film::Live(recorder::Target::Sound))) => "your music",
+        (_, Some(Film::Live(recorder::Target::Window(..)))) => "a window of your PC",
+        (_, Some(Film::Live(recorder::Target::Screen(_)))) => "your PC's screen",
+        (_, Some(Film::File(path))) => return Some(path.file_stem()?.to_string_lossy().into_owned()),
+        (_, Some(Film::View(id))) => {
+            let id = id.clone();
+            drop(show);
+            return Some(crate::gui::far::name(&id));
+        }
+        _ => return None,
+    };
+    Some(there.into())
+}
+
 /// Whether something of his stands on the TV.
 pub fn stands() -> bool {
     !lock().what.is_null()

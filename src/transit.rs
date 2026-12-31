@@ -658,6 +658,28 @@ async fn departures(stop_id: &str) -> Result<Vec<Departure>, String> {
     Ok(parse_stoptimes(&crate::live_layers::get_json(&url).await?))
 }
 
+/// What leaves next where Sir is: the stop's name, and what is still to come. (The stop is looked for once an hour.)
+pub async fn next_here(bus: bool) -> Result<(String, Vec<Departure>), String> {
+    static STOPS: Mutex<[Option<(Instant, Stop)>; 2]> = Mutex::new([None, None]);
+    let now = Utc::now();
+    let (name, all) = if crate::live_layers::offline() {
+        (demo_stop(None).name, demo_departures(now))
+    } else {
+        let kept = lock(&STOPS)[usize::from(bus)].clone().filter(|(at, _)| at.elapsed() < Duration::from_secs(3600));
+        let stop = match kept {
+            Some((_, stop)) => stop,
+            None => {
+                let here = crate::live_layers::here().await.map_err(|_| "I don't know where you are, Sir.")?;
+                let stop = station_near(here.lat, here.lon, bus).await?;
+                lock(&STOPS)[usize::from(bus)] = Some((Instant::now(), stop.clone()));
+                stop
+            }
+        };
+        (stop.name.clone(), departures(&stop.id).await?)
+    };
+    Ok((name, board_rows(&all, bus).into_iter().filter(|d| d.expected > now).collect()))
+}
+
 /// A station by name (biased towards Sir when he is known).
 pub async fn find_station(name: &str, near: Option<(f64, f64)>, bus: bool) -> Result<Stop, String> {
     let bias = near.map(|(lat, lon)| format!("&place={lat:.4},{lon:.4}")).unwrap_or_default();

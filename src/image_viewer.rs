@@ -1332,6 +1332,11 @@ pub fn latest_screenshots(count: usize) -> Vec<PathBuf> {
     shots.into_iter().filter_map(|picture| picture.local).filter(|path| !crate::picture_edit::is_made(path)).take(count).collect()
 }
 
+/// His pictures, the newest first (blocking).
+pub fn his_pictures() -> Vec<PathBuf> {
+    collect_local(&LocalAsk::Pictures).unwrap_or_default().into_iter().filter_map(|picture| picture.local).collect()
+}
+
 /// Sir's pictures for a request, newest first (blocking: walks folders).
 fn collect_local(ask: &LocalAsk) -> Result<Vec<Picture>, String> {
     let onedrive = std::env::var_os("OneDrive").map(PathBuf::from);

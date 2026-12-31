@@ -4952,6 +4952,13 @@ async fn local_time(name: &str, offline: bool) -> (String, String) {
     }
 }
 
+/// A place's name, and how far its clocks are ahead of UTC now (s).
+pub(crate) async fn clock_at(name: &str) -> Result<(String, i32), String> {
+    let hit = place_asked(name, false).await.map_err(|(_, said)| said)?;
+    let weather = fetch_weather(hit.lat, hit.lon).await.ok_or("the time zones cannot be reached")?;
+    Ok((hit.name, weather.offset_secs))
+}
+
 /// Two places' clocks side by side, each by its own time zone; "here" is Sir's.
 async fn time_apart(names: [&str; 2], at: Option<&str>, offline: bool) -> (String, String) {
     let mut clocks: [(String, i32); 2] = [("you".into(), Local::now().offset().local_minus_utc()), ("you".into(), Local::now().offset().local_minus_utc())];

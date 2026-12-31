@@ -828,6 +828,7 @@ impl HudApp {
             departures_view::ID => departures_view::show(ctx, &rt),
             model3d_view::ID => model3d_view::show(ctx, &rt),
             clips_view::ID => clips_view::show(ctx, &app, &rt),
+            widget_studio_view::ID => widget_studio_view::show(ctx),
             mixer_view::ID => mixer_view::show(ctx, &rt),
             features_view::ID => features_view::show(ctx, &app, &rt),
             protocols_view::ID => protocols_view::show(ctx, &app, &rt),
@@ -1178,13 +1179,14 @@ pub(super) fn jpeg(rows: &[u8], wide: usize, [x, y, w, h]: [usize; 4], quality: 
 }
 
 /// What can be opened there at any time: its name in the list, the dock's, and the order that opens it.
-const OPENS: [(&str, &str, &str); 9] = [
+const OPENS: [(&str, &str, &str); 10] = [
     ("Earth", earth_view::ID, "show me the earth"),
     ("Home network", radar_view::ID, "show the network radar"),
     ("Disk map", disk_map_view::ID, "show the disk map"),
     ("Chess", crate::chess_board::ID, "open the chess board"),
     ("Clips", clips_view::ID, "show my clips"),
     ("Mixer", mixer_view::ID, "open the mixer"),
+    ("Widget studio", widget_studio_view::ID, "open the widget studio"),
     ("Settings", settings_panel::ID, "open the settings"),
     ("Feature Lab", features_view::ID, "open the feature lab"),
     ("Changes", crate::changes::ID, "show me the changes"),

@@ -333,6 +333,11 @@ pub fn is_screen_question(text: &str) -> bool {
     let seeing = ["what do you see", "can you see", "what can you see", "looking at", "what s shown", "whats shown", "what is shown", "what is it showing", "whats it showing", "what s it showing", "what s showing", "what is showing", "was siehst du", "was wird angezeigt"]
         .iter()
         .any(|p| s.contains(p));
+    // ("Show a cat picture on my screen": something is to come up there.)
+    static PUT_THERE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:jai |jay |please |bitte |can you |could you |kannst du )*(?:show|zeige?)(?: me| us| mir| uns)? (?P<what>.+?) (?:on|auf) (?:my|the|this|dem|den|meinem|meinen|diesem)(?: \S+)? (?:screen|monitor|bildschirm)(?: \S+)?(?: please| bitte)?$"));
+    if PUT_THERE.captures(&s).is_some_and(|c| !["what", "whats", "was", "everything", "all", "alles", "my screen", "the screen", "meinen bildschirm"].iter().any(|w| c["what"] == **w || c["what"].starts_with(&format!("{w} ")))) {
+        return false;
+    }
     let asks = ["what", "whats", "was", "describe", "tell", "explain", "read", "look", "see", "show", "schau", "beschreib", "lies", "check", "zeig"].iter().any(|w| s.split_whitespace().any(|x| x == *w));
     (screen && asks) || seeing
 }
@@ -9217,7 +9222,7 @@ mod tests {
             assert!(is_screen_question(text), "{text}");
             assert_eq!(upfront_tool(text).map(|(t, _)| t), Some("inspect_screen_or_selection"), "{text}");
         }
-        for text in ["What's on my calendar today?", "move Discord to my second screen", "show desktop", "what's playing"] {
+        for text in ["What's on my calendar today?", "move Discord to my second screen", "show desktop", "what's playing", "Show a cat picture on my screen", "Can you show me the time on my screen?", "Zeig mir die Uhrzeit auf dem Bildschirm"] {
             assert!(!is_screen_question(text) || upfront_tool(text).is_none_or(|(t, _)| t != "inspect_screen_or_selection"), "{text}");
         }
     }
@@ -10009,6 +10014,8 @@ mod tests {
     /// the next start only when Sir says so.
     #[test]
     fn recent_windows_come_back_and_widgets_are_kept_by_voice() {
+        // (None of the TV's and the desktop's stands meanwhile: "remove all widgets" would mean them.)
+        let _turn = crate::tiles::tests::pretended(&[]);
         let back = Some(Intent::Tool { name: "spawn_native_window", args: json!({"restore": "recent"}) });
         for text in [
             "Bring back my windows",

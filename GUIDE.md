@@ -1514,17 +1514,55 @@ the start; "put some widgets on the TV" adds your day.
 - **On the TV** they stand left and right of him on his page (see [Samsung TV](#samsung-tv)) and make room for a
   film, a picture, a sign, the large clock or the quiz.
 - **On the desktop** each is a small window of its own under your other windows (`gui_tiles.rs`). Drag it where you
-  want it: it stays there. Its lower right corner makes it larger or smaller, the cross in the upper one takes it
-  away. The clock is the desktop's own where that stands: there is never a second one.
+  want it: it stays there. Its lower right corner makes it larger or smaller, its right edge wider or narrower, the
+  cross in the upper one takes it away. The clock is the desktop's own where that stands: there is never a second one.
 - **The music** has the song's cover above its title, on the PC and on the TV.
 - **By word:** "move the weather widget to the top left", "make the widgets on the TV bigger", "make the music widget
   twice as big", "make the weather widget normal size again", "keep the clock widget in front" (above your windows;
-  "behind my windows" again), "take the weather widget off the TV", "hide the widgets", "show my widgets", "what
+  "behind my windows", "to the back" again), "take the weather widget off the TV", "hide the widgets", "show my widgets", "what
   widgets are there?". The TV and the PC each have a size of their own.
 - **On your phone** they are on his page under CONTROL, Widgets: a key each for the TV and the PC, and a line for a
   new one.
 
-**One he has not got he builds.** "Make a widget that shows my next lesson", "put a bitcoin widget on the TV", "a
+### Any widget you can describe
+
+"Make a widget with my next lesson, the weather and a countdown to the weekend", "a widget with my CPU as a ring and
+a graph of the temperature", "bau mir ein Widget mit der Uhrzeit in Tokio und dem Bitcoin-Preis": he takes the wish
+apart (`widget_design.rs`), finds a source for each thing (`widget_data.rs`) and sets the parts out in one widget. A
+theme is enough as well: "a gaming widget", "a morning widget", "a dashboard", "a cosy widget". He has some eighty
+sources:
+
+| | |
+|---|---|
+| Time | the clock (also with hands), the time in any city, the date, the month with its busy days, a countdown to a day, the days since one, the sun, the moon, timers, a stopwatch, the next alarm |
+| Weather | now, the temperature and the chance of rain as graphs, the next days, wind, humidity, UV, air quality, pollen, the weather anywhere else |
+| Your day | appointments, the next lesson, the timetable, homework, exams, holidays, reminders, birthdays, your to-do and shopping lists to tick off, notes, habits, unread mail, the next trains and buses where you are |
+| Music | the song with its cover, its lyrics, keys to play and skip, what you heard last and most, the sound as bars |
+| This PC | processor, graphics card, memory, every core, temperatures, disks, the network, the busiest programs, batteries, screen time, the loudness with keys to change it |
+| Games | what you played today and this week, your chess results, the free games of the week, dice, a coin, a calculator |
+| The world | news, the Bundesliga table, earthquakes, the next rocket launch, prices of coins and shares, a Minecraft server, who is in the call, your 3D printer |
+| Your own | a counter ("a counter for water up to 8"), a checklist, words, a picture of anything, your last screenshot, your pictures one after another, a key for any order of yours |
+| What moves | the turning earth with its day and night, a solar system, a galaxy, stars, an aquarium, a fireplace, a lava lamp, rain, snow, waves, the Matrix, an hourglass, fireworks, a strand of DNA |
+
+Each stands as a figure, a ring, a bar, a graph, columns, a list, words or a clock with hands, wherever that makes
+sense (`widget_face.rs`). Up to sixteen things fit into one widget. A key in a widget carries out an order of yours,
+never a command of the system.
+
+**He changes one by word**, "it" just after it came up, by its name later: "make it prettier" (the next of its
+designs), "make the weather widget blue", "show the CPU as a ring", "use bars instead of the rings", "add the humidity
+to the weather widget", "take the wind out of it", "put the graph below the numbers", "make it wider", "make the text
+bigger", "call it Machine room", "make it red above 80", "refresh it every minute", "show it without the frame". "Change
+it back" takes back one change after the other.
+
+**The widget studio** (`gui_widget_studio.rs`) does all of that by hand: "open the widget studio", "edit the weather
+widget", the mark with two sliders on a widget, or a widget's name on the phone's page. Your widgets and everything one
+can show stand on the left, the one in work in the middle, its parts and its look on the right. It fits the phone and the
+iPad as well. What its keys do goes the same way as your words, so "undo that" takes it back.
+
+On the TV the page draws clocks, figures and rows by itself; everything else comes to it as a picture that the PC draws
+for its screen (`widget_picture.rs`), ten times a second where something moves.
+
+**One he has nothing ready for he builds from an answer.** "Make a widget that shows my ping", "a
 widget with a quote of the day": he first looks for the answer among all he can tell you himself (the timetable,
 mail, the ping, the moon, the price of a coin or a share) and asks that again every five minutes; else he looks it up on the web and lets his
 language model read the figure out of what he found, every 45 minutes. Only a figure that stands in that text

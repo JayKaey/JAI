@@ -2,19 +2,23 @@
 //! information or a clock or so", and "I also want JAI to be able to build its own widgets if the widget I request isn't
 //! there yet"). A `Widget` is what he asked for once; its `Tile` is what it shows at the moment, in figures, lines and
 //! rows, drawn beside J.A.I. on the TV (`assets/tv.html`) and on the desktop (`gui_tiles`). One he has not got he builds:
-//! he looks for what answers it among his own abilities, else on the web, and asks that again and again.
+//! he looks for what answers it among his own abilities, else on the web, and asks that again and again. What a widget is
+//! made of is its `Design` (`widget_design`), what its parts can show stands in `widget_data`, and `widget_face` draws it.
 
 use crate::crash_guard::{clip, lock};
 use crate::kit::say;
 use crate::location_engine::{weather_code_text, CurrentWeather, HourWeather};
 use crate::pattern::{re, Regex};
 use crate::tools::ToolContext;
-use chrono::{Local, NaiveDateTime};
+use crate::widget_data::{self, capital};
+use crate::widget_design::{self, item, part, Design, Form, Op, Part};
+use crate::widget_face::Shown;
+use chrono::{Local, NaiveDate, NaiveDateTime};
 use eframe::egui::ColorImage;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use tracing::{info, warn};
@@ -24,7 +28,7 @@ const KIND: &str = "screen_widget";
 /// What else is kept of them: that the first ones were put up, and those Sir put away all at once.
 const MARKS: &str = "screen_widgets";
 /// As many as stand on one screen.
-const MOST: usize = 12;
+const MOST: usize = 24;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -64,6 +68,8 @@ pub struct Widget {
     pub screen: bool,
     /// Where Sir put it on his screens (its top left corner in pixels over all of them).
     pub at: Option<[i32; 2]>,
+    /// J.A.I. found it that place: it makes room when it or its neighbour grows.
+    pub placed: bool,
     /// 1: as large as he makes them. On the TV its own, once the two were told apart.
     pub size: f32,
     pub tv_size: Option<f32>,
@@ -75,17 +81,49 @@ pub struct Widget {
     pub right: bool,
     /// The older one stands first.
     pub turn: u64,
+    /// What it is made of, and what it was made of before Sir changed that, the last one last.
+    pub design: Design,
+    pub before: Vec<Design>,
 }
 
 impl Widget {
-    fn size_there(&self) -> f32 {
-        self.tv_size.unwrap_or(self.size).clamp(LEAST, 1.3)
+    pub(crate) fn size_there(&self) -> f32 {
+        self.tv_size.unwrap_or(self.size).clamp(LEAST, MOST_THERE)
+    }
+
+    /// With a design, which one kept from before 3.115 has not got yet.
+    fn made(mut self) -> Widget {
+        if self.design.rows.is_empty() {
+            let of = match KNOWN.iter().find(|(_, what, _)| *what == self.what) {
+                Some((own, ..)) => own.to_string(),
+                None => format!("{}:{}", if written(&self.question) { "pen" } else if self.web { "web" } else { "ask" }, self.question),
+            };
+            let label = if self.what == What::Asks { self.name.clone() } else { String::new() };
+            self.design = Design::of(vec![Part { label, ..part(&of, Form::Best) }]);
+        }
+        self
+    }
+
+    /// Whether it shows that and nothing else.
+    fn only(&self, of: &str) -> bool {
+        self.design.parts().count() == 1 && self.holds(of)
+    }
+
+    pub(crate) fn holds(&self, of: &str) -> bool {
+        self.design.parts().any(|part| part.of == of)
+    }
+
+    /// The time in figures, which his own clock on the desktop shows too.
+    fn a_clock(&self) -> bool {
+        self.only("clock") && self.design.parts().all(|part| matches!(part.form, Form::Best | Form::Clock))
     }
 }
 
 /// How small and how large one may be on the PC.
-const LEAST: f32 = 0.7;
-const LARGEST: f32 = 3.0;
+pub(crate) const LEAST: f32 = 0.7;
+pub(crate) const LARGEST: f32 = 3.0;
+/// On the TV, where they stand in two columns.
+pub(crate) const MOST_THERE: f32 = 1.3;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Row {
@@ -97,10 +135,24 @@ pub struct Row {
     /// The time left until then stands at its right (ms since 1970).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub until: Option<i64>,
+    /// The one that counts now, a box that is ticked or not, and what a click on it does (`widget_data::pressed`).
+    #[serde(skip)]
+    pub lit: bool,
+    #[serde(skip)]
+    pub done: Option<bool>,
+    #[serde(skip)]
+    pub does: String,
 }
 
-fn row(left: impl Into<String>, right: impl Into<String>) -> Row {
-    Row { left: left.into(), right: right.into(), share: None, until: None }
+pub(crate) fn row(left: impl Into<String>, right: impl Into<String>) -> Row {
+    Row { left: left.into(), right: right.into(), ..Row::default() }
+}
+
+/// A key in a widget: what stands on it (or a sign: "play", "pause", "next", "previous", "more", "less"), and what it does.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Key {
+    pub face: String,
+    pub does: String,
 }
 
 /// What a widget shows at the moment.
@@ -119,15 +171,70 @@ pub struct Tile {
     pub rows: Vec<Row>,
     /// A drawing beside the figure: lines on a field of 24 by 24.
     pub icon: Vec<Vec<[f32; 2]>>,
-    /// The song whose picture stands above its name (`cover`).
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub cover: String,
+    /// The song or the source whose picture stands in it (`cover`, `widget_data::picture`), and whose that picture is.
+    #[serde(rename = "cover", skip_serializing_if = "String::is_empty")]
+    pub picture: String,
+    #[serde(skip)]
+    pub credit: String,
     /// The last look failed: this is what was true before.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub old: bool,
     /// Nothing to show now (no music plays, no timer runs).
     #[serde(skip)]
     pub empty: bool,
+    /// How full (0 … 1), the bare number, the least and the most it was, and how it went, for a ring, a bar or a graph.
+    #[serde(skip)]
+    pub share: Option<f32>,
+    #[serde(skip)]
+    pub value: Option<f32>,
+    #[serde(skip)]
+    pub within: Option<[f32; 2]>,
+    #[serde(skip)]
+    pub course: Vec<f32>,
+    /// What stands under a graph, from its beginning to its end.
+    #[serde(skip)]
+    pub under: Vec<String>,
+    /// The moment it counts to, and the one it counts from (ms since 1970).
+    #[serde(skip)]
+    pub until: Option<i64>,
+    #[serde(skip)]
+    pub since: Option<i64>,
+    /// A leaf of the calendar: its first day, and the days on which something is.
+    #[serde(skip)]
+    pub month: Option<(NaiveDate, Vec<u32>)>,
+    /// Sunrise and sunset (hours of the day), and the moon's age (0 … 1).
+    #[serde(skip)]
+    pub sun: Option<[f32; 2]>,
+    #[serde(skip)]
+    pub moon: Option<f64>,
+    #[serde(skip)]
+    pub keys: Vec<Key>,
+    /// Words that are all there is: written large.
+    #[serde(skip)]
+    pub large: bool,
+    /// The sound that plays, as bars.
+    #[serde(skip)]
+    pub sound: bool,
+    /// Beyond what Sir wants to be warned of.
+    #[serde(skip)]
+    pub alert: bool,
+    /// A small drawing that moves (`widget_scene`).
+    #[serde(skip)]
+    pub scene: String,
+}
+
+impl Tile {
+    /// Whether a key or a row of it does that.
+    fn does(&self, deed: &str) -> bool {
+        self.keys.iter().any(|key| key.does == deed) || self.rows.iter().any(|row| row.does == deed)
+    }
+
+    /// Whether figures, lines and rows are all there is to it: such a one the TV's page draws by itself.
+    fn simple(&self) -> bool {
+        let rest = Tile { label: String::new(), clock: None, twelve: false, big: String::new(), after: String::new(), line: String::new(), rows: Vec::new(), icon: Vec::new(), picture: String::new(), old: false, ..self.clone() };
+        // (Its page knows the cover of the song that plays, no other picture.)
+        rest == Tile::default() && !self.picture.starts_with("picture:") && self.rows.iter().all(|row| !row.lit && row.done.is_none())
+    }
 }
 
 // ------------------------------------------------------------------------------------------ what stands there ----
@@ -140,11 +247,14 @@ struct Held {
     looking: bool,
     /// Still being built: nothing was found for it yet.
     new: bool,
+    /// Something came of it once.
+    came: bool,
 }
 
 #[derive(Default)]
 struct State {
     widgets: Option<Vec<Widget>>,
+    /// What every source of theirs says, by the source: two widgets that show the same look once.
     held: Option<HashMap<String, Held>>,
 }
 
@@ -167,7 +277,7 @@ pub fn all() -> Vec<Widget> {
     lock(&STATE)
         .widgets
         .get_or_insert_with(|| {
-            let mut kept: Vec<Widget> = crate::kit::list(KIND).into_iter().filter_map(|(_, v, _)| serde_json::from_value(v).ok()).collect();
+            let mut kept: Vec<Widget> = crate::kit::list(KIND).into_iter().filter_map(|(_, v, _)| serde_json::from_value(v).ok()).map(Widget::made).collect();
             kept.sort_by_key(|w| w.turn);
             kept
         })
@@ -196,8 +306,10 @@ fn keep(widget: Widget) {
     store(widget);
 }
 
-fn store(mut widget: Widget) {
+fn store(widget: Widget) {
     let mut all = all();
+    let mut widget = widget.made();
+    widget.design = std::mem::take(&mut widget.design).tidy();
     widget.size = if widget.size.is_finite() { widget.size.clamp(LEAST, LARGEST) } else { 1.0 };
     let gone = !widget.tv && !widget.screen;
     let at = all.iter().position(|w| w.name == widget.name);
@@ -217,29 +329,58 @@ fn store(mut widget: Widget) {
         warn!("[WIDGETS] '{}' could not be kept: {e}", widget.name);
     }
     let mut state = lock(&STATE);
-    if gone {
-        state.held.get_or_insert_with(HashMap::new).remove(&widget.name);
-    }
+    // (What is still being built belongs to a widget that comes in a moment.)
+    state.held.get_or_insert_with(HashMap::new).retain(|of, held| held.new || all.iter().any(|w| w.holds(of)));
     state.widgets = Some(all);
     drop(state);
     changed(comes);
 }
 
+/// The widget he had to do with last, which "it" means until something else is done.
+static LATEST: Mutex<Option<(String, Instant, std::thread::ThreadId)>> = Mutex::new(None);
+
+fn had(name: &str) {
+    *lock(&LATEST) = Some((name.to_string(), Instant::now(), std::thread::current().id()));
+}
+
+/// He did something else than with a widget.
+pub fn other_deed() {
+    *lock(&LATEST) = None;
+}
+
+/// That one, no longer ago than `secs`, unless a window came up since. (In a test: only its own.)
+fn latest(secs: u64) -> Option<Widget> {
+    let (name, at, by) = lock(&LATEST).clone()?;
+    let newer = crate::hud_dock::newest_window().is_some_and(|(_, opened)| opened > at);
+    (at.elapsed() < Duration::from_secs(secs) && !newer && (!cfg!(test) || by == std::thread::current().id())).then(|| named(&name))?
+}
+
 /// Sir put it somewhere else on his screens by hand.
 pub fn moved(name: &str, at: [i32; 2]) {
     if named(name).is_some_and(|w| w.at != Some(at)) {
-        change(name, |w| w.at = Some(at));
+        change(name, |w| (w.at, w.placed) = (Some(at), false));
+        had(name);
     }
 }
 
-/// Sir draws it larger or smaller by its corner, on the PC alone. Kept once he lets go (`done`).
-pub fn sized(name: &str, size: f32, done: bool) {
-    let with = |w: &mut Widget| (w.tv_size, w.size) = (Some(w.size_there()), size.clamp(LEAST, LARGEST));
+/// J.A.I. finds it a place: its first one, or another since it or its neighbour has grown.
+pub fn placed(name: &str, at: [i32; 2]) {
+    change(name, |w| (w.at, w.placed) = (Some(at), true));
+}
+
+/// When Sir's hand last drew at one, while it does.
+static DRAWN: Mutex<Option<Instant>> = Mutex::new(None);
+
+pub fn in_hand() -> bool {
+    lock(&DRAWN).is_some_and(|at| at.elapsed() < Duration::from_millis(700))
+}
+
+/// A hand draws at it: that is seen at once, and kept when it lets go (`done`).
+fn drawn_at(name: &str, done: bool, with: impl FnOnce(&mut Widget)) {
+    *lock(&DRAWN) = (!done).then(Instant::now);
     if done {
-        return change(name, |w| {
-            with(w);
-            w.at = crate::gui_tiles::kept_whole(w).or(w.at);
-        });
+        had(name);
+        return change(name, with);
     }
     if let Some(w) = lock(&STATE).widgets.as_mut().and_then(|all| all.iter_mut().find(|w| w.name == name)) {
         with(w);
@@ -247,16 +388,172 @@ pub fn sized(name: &str, size: f32, done: bool) {
     changed(true);
 }
 
+/// Sir draws it larger or smaller by its corner, on the PC alone.
+pub fn sized(name: &str, size: f32, done: bool) {
+    drawn_at(name, done, |w| {
+        (w.tv_size, w.size) = (Some(w.size_there()), size.clamp(LEAST, LARGEST));
+        if done {
+            w.at = crate::gui_tiles::kept_whole(w).or(w.at);
+        }
+    });
+}
+
+/// The same on the TV.
+pub fn sized_there(name: &str, size: f32, done: bool) {
+    drawn_at(name, done, |w| w.tv_size = Some(size.clamp(LEAST, MOST_THERE)));
+}
+
+/// Its right edge was drawn: so many times as wide as every widget.
+pub fn widened(name: &str, wide: f32, done: bool) {
+    // (Its design before the hand took it: "undo that" brings that one.)
+    static FROM: Mutex<Option<(String, Design)>> = Mutex::new(None);
+    let wide = wide.clamp(widget_design::NARROWEST, widget_design::WIDEST);
+    let mut from = lock(&FROM);
+    if !from.as_ref().is_some_and(|(of, _)| of == name) {
+        *from = named(name).map(|w| (name.to_string(), w.design));
+    }
+    let before = if done { from.take() } else { None };
+    drop(from);
+    drawn_at(name, done, |w| match before {
+        Some((_, before)) if before.wide != wide => {
+            let new = Design { wide, ..std::mem::replace(&mut w.design, before) };
+            replaced(w, new);
+        }
+        _ => w.design.wide = wide,
+    });
+}
+
+// ------------------------------------------------------------------------------------------------- the studio ----
+
+/// The window in which Sir builds and changes them by hand (`gui_widget_studio`).
+#[derive(Clone)]
+pub struct Studio {
+    pub open: bool,
+    /// The one in work. Empty: a new one.
+    pub of: String,
+    /// What became of the last thing done there, where that is not to be seen.
+    pub said: String,
+    pub busy: bool,
+}
+
+static STUDIO: Mutex<Studio> = Mutex::new(Studio { open: false, of: String::new(), said: String::new(), busy: false });
+
+pub fn studio() -> Studio {
+    lock(&STUDIO).clone()
+}
+
+pub fn work_on(with: impl FnOnce(&mut Studio)) {
+    with(&mut lock(&STUDIO));
+    changed(false);
+}
+
+/// A key there gives an order (`run`).
+pub fn in_studio(order: Value) {
+    work_on(|s| s.busy = true);
+    press(&format!("studio:{order}"));
+}
+
+async fn worked(ctx: &ToolContext, order: &str) {
+    let order: Value = serde_json::from_str(order).unwrap_or_default();
+    let (action, before) = (order["action"].as_str().unwrap_or(""), studio().of);
+    let did = Box::pin(run(ctx, &order)).await;
+    let of = match action {
+        "studio" => studio().of,
+        "put" if did.is_ok() && before.is_empty() => lock(&LATEST).as_ref().map(|(name, ..)| name.clone()).filter(|name| named(name).is_some()).unwrap_or_default(),
+        _ if named(&before).is_none() => String::new(),
+        _ => before.clone(),
+    };
+    // (What it did stands before his eyes: else it is said there.)
+    let there = named(&of).is_some_and(|w| if order["on"] == "tv" { w.tv } else { w.screen && !rests(&w) });
+    let said = match did {
+        Ok(line) if action == "remove" || action == "put" && (!there || line.contains("building") || line.contains("Shall I")) => line,
+        Ok(_) => String::new(),
+        Err(why) => why,
+    };
+    work_on(|s| {
+        // (He may have chosen another one meanwhile.)
+        if s.of == before {
+            s.of = of;
+        }
+        (s.said, s.busy) = (said, false);
+    });
+}
+
+/// How a list names it.
+pub fn called(w: &Widget) -> String {
+    match (&w.design.title, w.name.as_str()) {
+        (Some(title), _) => title.clone(),
+        (_, "day") => "Your day".into(),
+        (_, "pc") => "The PC's load".into(),
+        (_, name) => capital(name),
+    }
+}
+
+/// Whether something of it has not come even once.
+pub fn waits(w: &Widget) -> bool {
+    let state = lock(&STATE);
+    w.design.parts().any(|part| state.held.as_ref().and_then(|held| held.get(&part.of)).is_none_or(|one| !one.came))
+}
+
+/// Whether it stands on the PC: as a window, or as the desktop's own clock.
+pub fn on_pc(w: &Widget) -> bool {
+    w.screen || OWN_CLOCK.load(Ordering::Acquire) && (w.a_clock() || w.what == What::Clock && w.design.rows.is_empty())
+}
+
+/// What it shows just now. None: nothing has come yet.
+pub fn seen(name: &str) -> Option<Shown> {
+    shown(|w| w.name == name).pop().map(|(_, shown)| shown)
+}
+
+/// Its design, changed by hand. (What a slider or a word being typed does in one go is one change.)
+pub fn designed(name: &str, design: Design) {
+    static LAST: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+    let _one = lock(&KEEPING);
+    let Some(mut widget) = named(name) else { return };
+    let new = Design { first: None, turn: 0, ..design.tidy() };
+    if new != widget.design && !new.rows.is_empty() {
+        let last = lock(&LAST).replace((name.to_string(), Instant::now()));
+        if last.is_some_and(|(of, at)| of == name && at.elapsed() < Duration::from_millis(700)) {
+            widget.design = new;
+        } else {
+            replaced(&mut widget, new);
+        }
+        widget.at = crate::gui_tiles::kept_whole(&widget).or(widget.at);
+        had(name);
+        store(widget);
+    }
+}
+
+/// The design before stays with it: "undo that" and "change it back" bring it.
+fn replaced(widget: &mut Widget, new: Design) {
+    let old = std::mem::replace(&mut widget.design, new);
+    widget.before.push(old);
+    let over = widget.before.len().saturating_sub(12);
+    widget.before.drain(..over);
+    crate::undo::keep(crate::undo::Step { done: "the widget is as it was", interface: None, made: None, windows: Vec::new(), widgets: Vec::new(), calls: vec![(TOOL, json!({ "action": "change", "what": widget.name, "do": Op::Back }))] });
+}
+
 /// Its cross was clicked: it leaves the desktop.
 pub fn put_away(name: &str) {
     change(name, |w| w.screen = false);
 }
 
-fn shown(on: impl Fn(&Widget) -> bool) -> Vec<(Widget, Tile)> {
+/// Something in it was clicked (`widget_data::pressed`).
+pub fn press(does: &str) {
+    let _ = PRESSED.0.send(does.to_string());
+}
+
+type Presses = (tokio::sync::mpsc::UnboundedSender<String>, Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<String>>>);
+static PRESSED: LazyLock<Presses> = LazyLock::new(|| {
+    let (to, from) = tokio::sync::mpsc::unbounded_channel();
+    (to, Mutex::new(Some(from)))
+});
+
+fn shown(on: impl Fn(&Widget) -> bool) -> Vec<(Widget, Shown)> {
     let widgets = all();
     let state = lock(&STATE);
     let Some(held) = &state.held else { return Vec::new() };
-    widgets.into_iter().filter(|w| on(w)).filter_map(|w| held.get(&w.name).filter(|h| !h.tile.empty).map(|h| (w, h.tile.clone()))).collect()
+    widgets.into_iter().filter(|w| on(w)).filter_map(|w| Shown::of(&w.design, |of| held.get(of).map(|h| h.tile.clone())).map(|shown| (w, shown))).collect()
 }
 
 /// Whether his own clock stands on the desktop.
@@ -265,31 +562,75 @@ static OWN_CLOCK: AtomicBool = AtomicBool::new(false);
 /// No second clock beside his own: the widget rests meanwhile, and stands there again without it. (One that Sir wanted on a
 /// monitor of its own or in front of his windows stays.)
 fn rests(w: &Widget) -> bool {
-    w.what == What::Clock && w.monitor.is_none() && !w.front && OWN_CLOCK.load(Ordering::Acquire)
+    w.a_clock() && w.monitor.is_none() && !w.front && OWN_CLOCK.load(Ordering::Acquire)
 }
 
 /// What stands on his desktop.
-pub fn on_screen() -> Vec<(Widget, Tile)> {
+pub fn on_screen() -> Vec<(Widget, Shown)> {
     shown(|w| w.screen && !rests(w))
 }
 
-/// What stands on the TV, as its page is told.
-pub fn on_tv() -> Value {
-    let tile = |(w, tile): (Widget, Tile)| {
-        let mut told = json!(tile);
-        told["name"] = json!(w.name);
-        told["size"] = json!(w.size_there());
-        told["right"] = json!(w.right);
-        told
+/// Whether one that can be seen shows the sound that plays ("sound") or the words of the song ("lyrics"): only then he
+/// listens for them.
+pub fn wants(of: &str) -> bool {
+    WANTS.load(Ordering::Relaxed) & if of == "sound" { 1 } else { 2 } != 0
+}
+
+static WANTS: AtomicU8 = AtomicU8::new(0);
+
+/// What stands on the TV: without keys, which nobody can press there.
+fn on_the_tv() -> Vec<(Widget, Shown)> {
+    let seen = |(w, mut shown): (Widget, Shown)| {
+        for row in &mut shown.rows {
+            row.iter_mut().for_each(|(_, tile)| tile.keys.clear());
+            row.retain(|(_, tile)| *tile != Tile { label: tile.label.clone(), ..Tile::default() });
+        }
+        shown.rows.retain(|row| !row.is_empty());
+        (!shown.rows.is_empty()).then_some((w, shown))
     };
-    Value::Array(shown(|w| w.tv).into_iter().map(tile).collect())
+    shown(|w| w.tv).into_iter().filter_map(seen).collect()
+}
+
+/// The one thing in it, where it stands as its source looks best and the TV's page can draw it by itself.
+fn plain(shown: &Shown) -> Option<&(Part, Tile)> {
+    let [row] = shown.rows.as_slice() else { return None };
+    let [one] = row.as_slice() else { return None };
+    let as_ever = Shown { rows: Vec::new(), ..shown.clone() } == Shown { wide: 1.0, ..Shown::default() } && Part { label: String::new(), ..one.0.clone() } == part(&one.0.of, Form::Best);
+    (as_ever && one.1.simple()).then_some(one)
+}
+
+/// What stands on the TV, as its page is told. (`drawn`: he sends a picture of it, `drawn_on_tv`.)
+pub fn on_tv() -> Value {
+    static TOLD: Mutex<(u64, Value)> = Mutex::new((0, Value::Null));
+    let (turn, mut kept) = (changes(), lock(&TOLD));
+    if kept.0 != turn {
+        let tile = |(w, shown): (Widget, Shown)| {
+            let mut told = match plain(&shown) {
+                Some((part, tile)) => json!(Tile { label: if part.label.is_empty() { tile.label.clone() } else { part.label.clone() }, ..tile.clone() }),
+                None => json!({ "drawn": true, "wide": shown.wide }),
+            };
+            told["name"] = json!(w.name);
+            told["size"] = json!(w.size_there());
+            told["right"] = json!(w.right);
+            told
+        };
+        *kept = (turn, Value::Array(on_the_tv().into_iter().map(tile).collect()));
+    }
+    kept.1.clone()
+}
+
+/// Those of them the TV's page cannot draw: their names, how large they stand there, and what they show.
+pub fn drawn_on_tv() -> Vec<(String, f32, Shown)> {
+    on_the_tv().into_iter().filter(|(_, shown)| plain(shown).is_none()).map(|(w, shown)| (w.name.clone(), w.size_there(), shown)).collect()
 }
 
 /// For the phone's page: which there are, which he has ready, and where each stands.
 pub fn told(ctx: &ToolContext) -> Value {
-    let (have, clock) = (all(), own_clock(ctx) == Some(true));
-    let ready = KNOWN.iter().filter(|(name, ..)| !have.iter().any(|w| w.name == *name)).map(|(name, what, _)| json!({ "name": name, "tv": false, "screen": clock && *what == What::Clock }));
-    Value::Array(have.iter().map(|w| json!({ "name": w.name, "tv": w.tv, "screen": w.screen || clock && w.what == What::Clock })).chain(ready).collect())
+    OWN_CLOCK.store(own_clock(ctx) == Some(true), Ordering::Release);
+    let have = all();
+    let ready = KNOWN.iter().filter(|(name, ..)| !have.iter().any(|w| w.name == *name)).map(|(name, what, _)| Widget { name: name.to_string(), what: *what, ..Widget::default() });
+    let told = |w: Widget| json!({ "name": w.name, "called": called(&w), "tv": w.tv, "screen": on_pc(&w), "stands": w.tv || w.screen });
+    Value::Array(have.iter().cloned().chain(ready).map(told).collect())
 }
 
 /// Where he is the desktop he has a clock there already: that one is the PC's, and whether it stands. None: he is no
@@ -306,6 +647,24 @@ async fn set_own_clock(ctx: &ToolContext, on: bool) -> String {
 
 /// Looks again at everything that somebody can see and that is due.
 pub fn start(ctx: ToolContext, shutdown: tokio_util::sync::CancellationToken) {
+    let (hands, stop) = (ctx.clone(), shutdown.clone());
+    tokio::spawn(async move {
+        let Some(mut presses) = lock(&PRESSED.1).take() else { return };
+        while let Some(does) = tokio::select! { _ = stop.cancelled() => None, does = presses.recv() => does } {
+            match does.strip_prefix("studio:") {
+                Some(order) => worked(&hands, order).await,
+                None => widget_data::pressed(&hands, &does).await,
+            }
+            // (What it changed is seen at once: a player needs a moment.)
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            let music = does.starts_with("music:");
+            for (of, held) in lock(&STATE).held.iter_mut().flatten() {
+                if held.tile.does(&does) || music && matches!(of.as_str(), "music" | "player") {
+                    held.next = Instant::now();
+                }
+            }
+        }
+    });
     tokio::spawn(async move {
         first_ones(&ctx);
         loop {
@@ -315,6 +674,7 @@ pub fn start(ctx: ToolContext, shutdown: tokio_util::sync::CancellationToken) {
             }
             let widgets = all();
             if widgets.is_empty() {
+                WANTS.store(0, Ordering::Relaxed);
                 continue;
             }
             let own = own_clock(&ctx) == Some(true);
@@ -322,23 +682,44 @@ pub fn start(ctx: ToolContext, shutdown: tokio_util::sync::CancellationToken) {
                 changed(true);
             }
             let (tv, game) = (crate::tv::page_there(), crate::hud_feel::game_in_front());
-            // (Beside a game none that may ask the language model.)
-            for widget in widgets.into_iter().filter(|w| w.what != What::Asks || !game) {
-                let mut state = lock(&STATE);
-                let held = state.held.get_or_insert_with(HashMap::new).entry(widget.name.clone()).or_insert_with(|| Held { tile: Tile { empty: true, ..Tile::default() }, next: Instant::now(), failed: 0, looking: false, new: false });
-                if held.looking || held.next > Instant::now() || !(widget.tv && tv || widget.screen || held.new) {
-                    continue;
-                }
-                held.looking = true;
-                drop(state);
+            let seen = |w: &Widget| w.tv && tv || w.screen && !rests(w);
+            let wanted = |of: &str| widgets.iter().any(|w| w.holds(of) && seen(w));
+            WANTS.store(u8::from(wanted("sound")) | u8::from(wanted("lyrics")) << 1, Ordering::Relaxed);
+            for of in due(&widgets, seen, tv, game) {
                 let ctx = ctx.clone();
                 tokio::spawn(async move {
-                    let seen = tokio::time::timeout(Duration::from_secs(90), look(&ctx, &widget)).await.unwrap_or_else(|_| Err("it took too long".into()));
-                    looked(&widget.name, seen);
+                    let seen = tokio::time::timeout(Duration::from_secs(90), widget_data::read(&ctx, &of)).await.unwrap_or_else(|_| Err("it took too long".into()));
+                    looked(&of, seen);
                 });
             }
         }
     });
+}
+
+/// Whether a look at it may ask the language model.
+fn asks_him(of: &str) -> bool {
+    ["ask:", "web:", "pen:"].iter().any(|kind| of.starts_with(kind))
+}
+
+/// The sources to look at now, marked as being looked at.
+fn due(widgets: &[Widget], seen: impl Fn(&Widget) -> bool, tv: bool, game: bool) -> Vec<String> {
+    let (now, mut due) = (Instant::now(), Vec::new());
+    let studio = Some(lock(&STUDIO)).filter(|s| s.open).map(|s| s.of.clone());
+    let mut state = lock(&STATE);
+    let held = state.held.get_or_insert_with(HashMap::new);
+    for w in widgets {
+        // (Beside a game what lies on the desktop behind it can wait a while longer.)
+        let rest = if game && !(w.tv && tv) && !w.front { Duration::from_secs(20) } else { Duration::ZERO };
+        for part in w.design.parts() {
+            let one = held.entry(part.of.clone()).or_insert_with(|| Held { tile: Tile { empty: true, ..Tile::default() }, next: now, failed: 0, looking: false, new: false, came: false });
+            // (And none that may ask the language model.)
+            if !one.looking && one.next + rest <= now && (seen(w) || one.new || studio.as_ref() == Some(&w.name)) && !(asks_him(&part.of) && game) {
+                one.looking = true;
+                due.push(part.of.clone());
+            }
+        }
+    }
+    due
 }
 
 /// Once: the time and the weather for the TV, and the weather for the desktop where he is the desktop.
@@ -353,69 +734,65 @@ fn first_ones(ctx: &ToolContext) {
 }
 
 /// What a look brought. (One that failed leaves the tile as it is, faint after the third time.)
-fn looked(name: &str, seen: Result<(Tile, Duration), String>) {
+fn looked(of: &str, seen: Result<(Tile, Duration), String>) {
+    let holders: Vec<Widget> = all().into_iter().filter(|w| w.holds(of)).collect();
     let mut state = lock(&STATE);
-    let Some(held) = state.held.as_mut().and_then(|held| held.get_mut(name)) else { return };
+    let Some(all_held) = state.held.as_mut() else { return };
+    if holders.is_empty() {
+        all_held.remove(of);
+        return;
+    }
+    let Some(held) = all_held.get_mut(of) else { return };
     held.looking = false;
     let (before, mut none) = (held.tile.clone(), false);
     match seen {
-        Ok((tile, again)) => (held.tile, held.next, held.failed, held.new) = (tile, Instant::now() + again, 0, false),
+        Ok((mut tile, again)) => {
+            if let Some(value) = tile.value.filter(|_| tile.course.is_empty()) {
+                tile.course = widget_data::course(of, value);
+            }
+            // (As often as Sir likes, but no service every second, and his language model no more than every ten minutes.)
+            let least = again.min(Duration::from_secs(if of.starts_with("web:") || of.starts_with("pen:") { 600 } else { 60 }));
+            let again = holders.iter().filter_map(|w| w.design.every).min().map_or(again, |secs| Duration::from_secs(secs).max(least));
+            // (What counts down goes on to the next one when that moment comes.)
+            let left = tile.until.map(|at| at - chrono::Utc::now().timestamp_millis()).filter(|left| *left > 0);
+            let again = left.map_or(again, |left| again.min(Duration::from_millis(left as u64 + 500)));
+            (held.tile, held.next, held.failed, held.new, held.came) = (tile, Instant::now() + again, 0, false, true);
+        }
         Err(why) => {
             held.failed += 1;
             if held.failed == 1 {
-                info!("[WIDGETS] '{name}': {why}");
+                info!("[WIDGETS] '{of}': {why}");
             }
             held.next = Instant::now() + Duration::from_secs(20 * u64::from(held.failed.min(30)));
             held.tile.old = held.failed >= 3;
+            // (Else a widget of this alone would not be seen at all.)
+            if held.failed >= 2 && !held.new && !held.came {
+                (held.tile, held.came) = (Tile { label: widget_data::label(of), line: "Nothing came yet".into(), ..Tile::default() }, true);
+            }
             // (One that is being built is looked for twice, and then it is not to be had.)
             none = held.new && held.failed >= 2;
         }
     }
-    let new = held.tile != before;
+    // (What moves on without being seen in any of them is no reason to draw them again.)
+    let of_it = |w: &Widget, tile: &Tile| Shown::of(&Design::of(w.design.parts().filter(|part| part.of == of).cloned().collect()), |_| Some(tile.clone()));
+    let new = held.tile != before && holders.iter().any(|w| of_it(w, &before) != of_it(w, &held.tile));
     drop(state);
     if none {
-        change(name, |w| (w.tv, w.screen) = (false, false));
-        crate::announcements::say(format!("I found nothing reliable to show for {}, Sir.", listed(&[name.to_string()])));
+        for w in &holders {
+            change(&w.name, |w| {
+                w.design.rows.iter_mut().for_each(|row| row.retain(|part| part.of != of));
+                w.design.rows.retain(|row| !row.is_empty());
+                if w.design.rows.is_empty() {
+                    // (Nothing is left of it: it goes as it was.)
+                    (w.tv, w.screen, w.design) = (false, false, Design::of(vec![part(of, Form::Best)]));
+                }
+            });
+        }
+        let wish = holders[0].design.parts().find(|part| part.of == of).map(|part| part.label.clone()).filter(|label| !label.is_empty()).unwrap_or_else(|| widget_data::label(of).to_lowercase());
+        crate::announcements::say(format!("I found nothing reliable to show for {}, Sir.", listed(&[wish])));
     } else if new {
         changed(false);
     }
-}
-
-async fn look(ctx: &ToolContext, w: &Widget) -> Result<(Tile, Duration), String> {
-    let now = Local::now().naive_local();
-    let secs = Duration::from_secs;
-    Ok(match w.what {
-        What::Clock => (Tile { clock: Some(Local::now().offset().local_minus_utc()), twelve: ctx.config.read(|c| c.interface.desk_clock_12h), ..Tile::default() }, secs(300)),
-        What::Weather => {
-            let engine = &ctx.stark.location;
-            let fix = engine.current(ctx).await?;
-            let (current, hours) = crate::location_engine::fetch_weather(engine.http(), fix.lat, fix.lon, 2).await?;
-            (weather_tile(&current, &hours, now), secs(600))
-        }
-        What::Day => {
-            let mut next: Vec<(NaiveDateTime, String)> = ctx.pim.calendar().events_between(now, now + chrono::Duration::hours(40)).into_iter().filter(|e| !e.all_day && e.start > now).map(|e| (e.start, crate::english::in_english(&e.title))).collect();
-            if let Some((subject, start, room)) = crate::briefing::next_lesson(ctx).await {
-                next.push((start, if room.is_empty() { subject } else { format!("{subject} · {room}") }));
-            }
-            (day_tile(next, now), secs(150))
-        }
-        What::Music => {
-            let Some(p) = crate::music::now_playing().await.filter(|p| p.playing && !p.title.is_empty()) else { return Ok((Tile { empty: true, ..Tile::default() }, secs(3))) };
-            let cover = cover_of(&p).await;
-            (Tile { label: "Now playing".into(), cover, line: p.title, rows: if p.artist.is_empty() { Vec::new() } else { vec![row(p.artist, "")] }, ..Tile::default() }, secs(3))
-        }
-        What::Timers => {
-            let now = crate::widgets::now_ms();
-            let mut running: Vec<Row> = ctx.widgets.widgets().iter().filter_map(|w| Some(Row { until: Some(now + crate::widgets::timer_state(&w.kind, now)?.1.filter(|left| *left > 0)?), ..row(w.title.clone(), "") })).collect();
-            running.sort_by_key(|r| r.until);
-            running.truncate(4);
-            // (The same moment to the second: a timer that runs is no change.)
-            running.iter_mut().for_each(|r| r.until = r.until.map(|at| (at + 500) / 1000 * 1000));
-            (Tile { label: "Timers".into(), empty: running.is_empty(), rows: running, ..Tile::default() }, secs(1))
-        }
-        What::Pc => (pc_tile(&ctx.monitor.latest()), secs(3)),
-        What::Asks => (ask(ctx, w).await?, secs(w.every.clamp(60, 86_400))),
-    })
 }
 
 /// The picture of the song that plays: whose it is, how often it was asked for, and what came.
@@ -428,7 +805,7 @@ pub fn cover(of: &str) -> Option<Arc<ColorImage>> {
 
 /// The song, if its picture is there. (A player names a new song at once and its cover once it has loaded it: asked for a
 /// few times.)
-async fn cover_of(p: &crate::music::NowPlaying) -> String {
+pub(crate) async fn cover_of(p: &crate::music::NowPlaying) -> String {
     let of = format!("{} · {}", p.title, p.artist);
     {
         let mut kept = lock(&COVER);
@@ -450,7 +827,7 @@ async fn cover_of(p: &crate::music::NowPlaying) -> String {
     of
 }
 
-fn weather_tile(now: &CurrentWeather, hours: &[HourWeather], at: NaiveDateTime) -> Tile {
+pub(crate) fn weather_tile(now: &CurrentWeather, hours: &[HourWeather], at: NaiveDateTime) -> Tile {
     use chrono::Timelike;
     let of_day = |ahead: i64| {
         let day = at.date() + chrono::Duration::days(ahead);
@@ -473,14 +850,14 @@ fn weather_tile(now: &CurrentWeather, hours: &[HourWeather], at: NaiveDateTime) 
     Tile { label: "Weather".into(), big: format!("{:.0}°", now.temperature), after: feels, line, rows, icon: sky_drawn(now.code, now.dark), ..Tile::default() }
 }
 
-fn day_tile(mut next: Vec<(NaiveDateTime, String)>, now: NaiveDateTime) -> Tile {
+pub(crate) fn day_tile(mut next: Vec<(NaiveDateTime, String)>, now: NaiveDateTime) -> Tile {
     next.sort();
     let when = |at: NaiveDateTime| if at.date() == now.date() { at.format("%H:%M").to_string() } else { at.format("%a %H:%M").to_string() };
     let rows: Vec<Row> = next.into_iter().take(4).map(|(at, title)| row(when(at), clip(&title, 30))).collect();
     Tile { label: "Next".into(), line: if rows.is_empty() { "Nothing planned".into() } else { String::new() }, rows, ..Tile::default() }
 }
 
-fn pc_tile(t: &crate::telemetry::SystemTelemetry) -> Tile {
+pub(crate) fn pc_tile(t: &crate::telemetry::SystemTelemetry) -> Tile {
     let bar = |left: &str, right: String, percent: f32| Row { share: Some((percent / 100.0).clamp(0.0, 1.0)), ..row(left, right) };
     let mut rows = vec![bar("Processor", format!("{:.0} %", t.cpu_usage_pct), t.cpu_usage_pct)];
     if let Some((gpu, load)) = t.gpu.as_ref().and_then(|g| Some((g, g.utilization_pct?))) {
@@ -565,15 +942,24 @@ fn short_unit(figure: &str) -> String {
 fn questions(wish: &str) -> Vec<String> {
     static ASKED: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:how|what|whats|when|whens|where|wheres|who|whos|which|is|are|do|does|did|will|wie|was|wann|wo|wer|welche[rs]?|ist|sind|tell|give|show)\b"));
     static UNTIL: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:the )?(?:number of )?(?:days?|time|countdown)(?: left)? (?:until|till|to|before) (?P<what>.+)$|^countdown (?:for|until|till|to) (?P<b>.+)$"));
+    // ("Where the ISS is", "when I have to leave for school": as one asks it.)
+    static TURNED: LazyLock<Regex> = LazyLock::new(|| re(r"^(?P<w>where|when|who|what|how [a-z]+) (?P<x>.+) (?P<is>is|are|was)(?P<r> .+)?$"));
+    static HAVE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?P<w>where|when|what|how [a-z]+) i (?P<r>(?:have|need) .+)$"));
     if ASKED.is_match(wish) {
-        return vec![wish.to_string()];
+        let turned = HAVE.captures(wish).map(|c| format!("{} do i {}", &c["w"], &c["r"])).or_else(|| TURNED.captures(wish).map(|c| format!("{} {} {}{}", &c["w"], &c["is"], &c["x"], c.name("r").map_or("", |r| r.as_str()))));
+        return turned.into_iter().chain([wish.to_string()]).collect();
     }
     if let Some(what) = UNTIL.captures(wish).and_then(|c| c.name("what").or(c.name("b")).map(|m| m.as_str().to_string())) {
         return vec![format!("how many days until {what}")];
     }
     let bare = unowned(wish).trim_start_matches("the ");
     let next = bare.starts_with("next ");
-    let mut asked = vec![format!("whats my {bare}"), format!("whats the {bare}"), format!("whats the {bare} price"), format!("tell me a {bare}"), format!("how much {bare} is used"), format!("do i have {bare}"), wish.to_string()];
+    // ("Tech news", "the headlines about space".)
+    static NEWS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:latest |newest )?(?P<a>.+?) (?:news|headlines|nachrichten)$|^(?:latest |newest )?(?:news|headlines|nachrichten) (?:about|on|from|of|über|zu) (?P<b>.+)$"));
+    if let Some(about) = NEWS.captures(bare).and_then(|c| c.name("a").or(c.name("b")).map(|m| m.as_str().to_string())) {
+        return vec![format!("whats the news about {about}")];
+    }
+    let mut asked = vec![format!("whats my {bare}"), format!("whats the {bare}"), format!("whats the {bare} price"), format!("tell me a {bare}"), format!("how much {bare} is used"), format!("do i have {bare}"), format!("give me a {bare}"), wish.to_string()];
     if next {
         asked.insert(0, format!("when is the {bare}"));
         asked.insert(0, format!("when is my {bare}"));
@@ -588,8 +974,15 @@ fn answers(question: &str) -> Option<(String, Value)> {
         let (said, _) = crate::brain::another_way(question)?;
         crate::examples::call_of(&said)
     })?;
-    let fit = crate::tools::only_looks(&tool, &args) && !SHOWS.iter().any(|shows| tool.starts_with(shows)) && tool != TOOL && args["window"] != true;
+    let fit = crate::tools::only_looks(&tool, &args) && !SHOWS.iter().any(|shows| tool.starts_with(shows)) && tool != TOOL && args["window"] != true && args["open"] != true && args["action"] != "folder";
     fit.then_some((tool, args))
+}
+
+/// The question of these that he answers himself.
+#[cfg(test)]
+pub fn answered(wish: &str) -> Option<String> {
+    let wish = stripped(wish);
+    questions(&wish).into_iter().find(|question| answers(question).is_some()).or_else(|| beyond(&wish).map(|_| "never".into())).or_else(|| written(&wish).then(|| "written".into())).or_else(|| his_own(&wish).then(|| "nothing of the web".into()))
 }
 
 /// What a question is answered with now, by himself: (what stands there, what he says). While he looks for what may answer it
@@ -619,27 +1012,28 @@ fn written(wish: &str) -> bool {
     WRITES.is_match(wish)
 }
 
-async fn ask(ctx: &ToolContext, w: &Widget) -> Result<Tile, String> {
-    let writes = written(&w.question);
-    if !w.web && !writes {
+/// What `question` is answered with now: by himself ("ask"), from the web ("web") or with a line of his own ("pen").
+pub(crate) async fn asked(ctx: &ToolContext, by: &str, question: &str) -> Result<Tile, String> {
+    let label = widget_data::label(&format!("{by}:{question}"));
+    if by == "ask" {
         // (Never on the web instead: what he asks himself may be private.)
-        let (display, spoken) = own_answer(ctx, &w.question, false).await.ok_or("he has no answer to it now")?;
-        return Ok(of_answer(&w.name, &display, &spoken));
+        let (display, spoken) = own_answer(ctx, question, false).await.ok_or("he has no answer to it now")?;
+        return Ok(of_answer(&label, &display, &spoken));
     }
     let llm = crate::llm_reboot::engine().ok_or("the language engine is not there")?;
-    if writes {
+    if by == "pen" {
         let day = Local::now().format("%A %-d %B, %H o'clock");
-        let wish = format!("Write one line for a small widget: {}. It is {day}. At most 14 words, no name of anybody, no quotation marks, nothing else.", w.question);
+        let wish = format!("Write one line for a small widget: {question}. It is {day}. At most 14 words, no name of anybody, no quotation marks, nothing else.");
         let line = llm.ask(json!([{ "role": "user", "content": wish }]), false, 60, 0.9, Duration::from_secs(60)).await?;
         let line = line.lines().next().unwrap_or("").trim_matches(['"', '“', '”', ' ']).to_string();
-        return if line.is_empty() { Err("nothing was written".into()) } else { Ok(Tile { label: w.name.clone(), line: clip(&line, 140).into(), ..Tile::default() }) };
+        return if line.is_empty() { Err("nothing was written".into()) } else { Ok(Tile { label, line: clip(&line, 140).into(), ..Tile::default() }) };
     }
-    let found = crate::websearch::search(&w.question).await?;
+    let found = crate::websearch::search(question).await?;
     let text: String = found.chars().take(5200).collect();
     let system = "You fill a small widget. Answer the question from the text alone, as of today. Reply with JSON only: {\"figure\": the answer itself in at most 14 characters with its unit, \"line\": one plain sentence of at most 12 words}. Copy every number exactly as it stands in the text. If the text does not answer the question, reply {\"figure\": \"\", \"line\": \"\"}.";
-    let user = format!("Today is {}.\nQUESTION: {}\n\nTEXT:\n{text}", Local::now().format("%A, %-d %B %Y"), w.question);
+    let user = format!("Today is {}.\nQUESTION: {question}\n\nTEXT:\n{text}", Local::now().format("%A, %-d %B %Y"));
     let reply = llm.ask(json!([{ "role": "system", "content": system }, { "role": "user", "content": user }]), true, 120, 0.0, Duration::from_secs(90)).await?;
-    from_the_web(&w.name, &reply, &text).ok_or_else(|| "the web told nothing sure".into())
+    from_the_web(&label, &reply, &text).ok_or_else(|| "the web told nothing sure".into())
 }
 
 /// The model's reading of a text as a tile, if every number in it stands in that text.
@@ -657,31 +1051,70 @@ fn from_the_web(label: &str, reply: &str, text: &str) -> Option<Tile> {
     (!figure.is_empty() || !line.is_empty()).then(|| Tile { label: label.to_string(), big: figure, line: clip(&line, 120).into(), ..Tile::default() })
 }
 
-/// Builds a widget he has not got: from the first question behind it that he can answer himself; else what the web or his
+/// Why that is nothing a widget can be. (The web's answer to "a colour picker" would only be nonsense.)
+fn beyond(wish: &str) -> Option<&'static str> {
+    static CAMERA: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:live )?(?:web ?cam|camera|kamera|room camera|cam)(?: (?:picture|feed|view|image|stream|bild))?$"));
+    static MORE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:colou?r picker|(?:unit |currency |file )?converter|draw(?:ing)?(?: board| pad)?|white ?board|paint|web ?(?:browser|site|page)|browser|terminal|keyboard|text (?:field|box|editor)|search bar|video(?: player)?|movie|youtube(?: video)?|tv|3d model|mini ?game|snake|tetris|pong|einheitenrechner|zeichenbrett)$"));
+    let wish = widget_design::bare(wish);
+    if CAMERA.is_match(&wish) {
+        return Some("What the camera sees stays in its own window, Sir.");
+    }
+    MORE.is_match(&wish).then_some("That is more than a widget can do, Sir. It can hold figures, lists, graphs, pictures, clocks and buttons.")
+}
+
+/// Builds a part he has no source for: from the first question behind it that he can answer himself; else what the web or his
 /// own pen has to it is on its way (no tile yet).
-async fn build(ctx: &ToolContext, wish: &str) -> (Widget, Option<Tile>) {
-    let base = Widget { name: unowned(wish).to_string(), size: 1.0, ..Widget::default() };
+async fn build(ctx: &ToolContext, wish: &str) -> (Part, Option<Tile>) {
+    let shows = |of: String| Part { label: unowned(wish).to_string(), ..part(&of, Form::Best) };
     for question in questions(wish) {
         if let Some((display, spoken)) = own_answer(ctx, &question, true).await {
             info!("[WIDGETS] Built '{wish}' from his own '{question}'");
-            let tile = of_answer(&base.name, &display, &spoken);
-            return (Widget { question, every: 300, ..base }, Some(tile));
+            let tile = of_answer(unowned(wish), &display, &spoken);
+            return (shows(format!("ask:{question}")), Some(tile));
         }
     }
     // (Sir's own exam is not on the web: "There is none" is the answer then, or nothing.)
     if !written(wish) && his_own(wish) {
         let question = questions(wish).into_iter().find(|q| answers(q).is_some()).unwrap_or_else(|| wish.to_string());
-        return (Widget { question, every: 300, ..base }, None);
+        return (shows(format!("ask:{question}")), None);
     }
     let web = !written(wish);
     let question = if web { of_the_web(wish) } else { wish.to_string() };
     info!("[WIDGETS] '{wish}' is to be {} '{question}'", if web { "looked up as" } else { "written:" });
-    (Widget { every: if web { 2700 } else { 6 * 3600 }, question, web, ..base }, None)
+    (shows(format!("{}:{question}", if web { "web" } else { "pen" })), None)
+}
+
+/// The parts that show these things, those he has to build with them. (What he found for one, and whether he still looks.)
+async fn gathered(ctx: &ToolContext, things: &[String]) -> (Vec<Part>, Option<Tile>, bool) {
+    let (mut parts, mut built, mut looks) = (Vec::new(), None, false);
+    for thing in things {
+        if let Some(part) = item(thing) {
+            parts.push(part);
+        } else if let Some(some) = widget_design::theme(thing) {
+            parts.extend(some);
+        } else {
+            let (part, tile) = build(ctx, thing).await;
+            // (What it shows is there with the widget; what is still looked for is looked for at once.)
+            let next = Instant::now() + Duration::from_secs(if tile.is_some() { widget_data::every(&part.of) } else { 0 });
+            let now = tile.clone().unwrap_or_else(|| Tile { label: part.label.clone(), line: "Looking it up …".into(), ..Tile::default() });
+            let mut state = lock(&STATE);
+            let held = state.held.get_or_insert_with(HashMap::new);
+            // (One that another widget shows already stays as it is.)
+            if tile.is_some() || !held.contains_key(&part.of) {
+                held.insert(part.of.clone(), Held { tile: now, next, failed: 0, looking: false, new: tile.is_none(), came: tile.is_some() });
+            }
+            looks |= held[&part.of].new;
+            drop(state);
+            built = tile.or(built);
+            parts.push(part);
+        }
+    }
+    (parts, built, looks)
 }
 
 fn of_the_web(wish: &str) -> String {
     let bare = wish.trim_start_matches("the ");
-    if questions(wish).len() == 1 {
+    if questions(wish).len() < 3 {
         questions(wish).remove(0)
     } else if bare.starts_with("next ") {
         format!("when is the {bare}")
@@ -718,23 +1151,37 @@ fn where_named(on: &str) -> &'static str {
 }
 
 /// The words that say a thing is Sir's own: such a one is never asked of the web.
-const OWN: [&str; 6] = ["my ", "our ", "mein ", "meine ", "meinen ", "unser "];
+const OWN: [&str; 13] = ["my ", "our ", "mein ", "meine ", "meinen ", "meinem ", "meiner ", "meines ", "unser ", "unsere ", "unseren ", "unserem ", "unserer "];
 
-/// "the clock and the bitcoin price" → ["clock", "bitcoin price"].
-fn parts(what: &str) -> Vec<String> {
+/// "a clock widget" → "clock". (What is left of "a new widget" is no name.)
+fn stripped(part: &str) -> String {
     const SMALL: [&str; 21] = ["a ", "an ", "the ", "your ", "some ", "another ", "one ", "small ", "little ", "big ", "new ", "live ", "ein ", "eine ", "einen ", "das ", "die ", "der ", "den ", "own ", "nice "];
-    let bare = |part: &str| {
-        let part = part.trim().trim_end_matches("widgets").trim_end_matches("widget").trim_end_matches([' ', '-']);
-        // (What is left of "a new widget" is no name.)
-        let mut part = format!("{part} ");
-        while let Some(rest) = SMALL.iter().find_map(|small| part.strip_prefix(small)) {
-            part = rest.trim_start().to_string();
-        }
-        part.trim_end().to_string()
-    };
+    let part = part.trim().trim_end_matches("widgets").trim_end_matches("widget").trim_end_matches([' ', '-']);
+    let mut part = format!("{part} ");
+    while let Some(rest) = SMALL.iter().find_map(|small| part.strip_prefix(small)) {
+        part = rest.trim_start().to_string();
+    }
+    part.trim_end().to_string()
+}
+
+/// "the clock and the bitcoin price" → ["clock", "bitcoin price"]: a widget each.
+fn parts(what: &str) -> Vec<String> {
+    if let Some(w) = bearing(what) {
+        return vec![w.name];
+    }
     // ("Rock and roll quotes" is one; "the clock and the weather" are two, for he has both.)
-    let split: Vec<String> = what.split(", ").flat_map(|p| p.split(" and ")).flat_map(|p| p.split(" und ")).map(bare).filter(|p| !p.is_empty()).collect();
-    if split.len() > 1 && split.iter().filter(|p| known(p).is_some()).count() + 1 >= split.len() { split } else { vec![bare(what)].into_iter().filter(|p| !p.is_empty()).collect() }
+    let split: Vec<String> = what.split(", ").flat_map(|p| p.split(" and ")).flat_map(|p| p.split(" und ")).map(stripped).filter(|p| !p.is_empty()).collect();
+    let has = |p: &String| known(p).is_some() || item(p).is_some();
+    let had = split.iter().filter(|p| has(p)).count();
+    if split.len() > 1 && (had == split.len() || item(what).is_none() && had + 1 >= split.len()) { split } else { vec![stripped(what)].into_iter().filter(|p| !p.is_empty()).collect() }
+}
+
+/// What one widget is to show, where that is several things: "the weather, my next lesson and a graph of my cpu".
+fn several(what: &str) -> Option<Vec<String>> {
+    let things: Vec<String> = widget_design::things(what);
+    let has = things.iter().filter(|thing| item(thing).is_some()).count();
+    let each = things.iter().all(|thing| ["the ", "my ", "a ", "an ", "das ", "die ", "der ", "den ", "mein", "ein"].iter().any(|word| thing.starts_with(word)));
+    (things.len() > 1 && (has > 0 || each || things.len() > 2)).then(|| things.iter().map(|thing| stripped(thing)).filter(|thing| !thing.is_empty()).collect())
 }
 
 /// What he has ready by that name.
@@ -743,19 +1190,48 @@ fn known(name: &str) -> Option<(&'static str, What)> {
     KNOWN.iter().find(|(own, _, others)| *own == name || others.contains(&name)).map(|(own, what, _)| (*own, *what))
 }
 
+/// The one whose whole name this is, though it names several things ("the clock, weather and moon widget").
+fn bearing(what: &str) -> Option<Widget> {
+    let bare = |name: &str| crate::intents::normalize_phrase(name);
+    let what = bare(&stripped(what));
+    all().into_iter().find(|w| bare(&w.name) == what)
+}
+
 /// The widget of Sir's he means by that name. `loosely`: it is surely about a widget, so a part of its name will do. ("Close the
 /// weather map" is no order for the weather.)
 fn meant(name: &str, loosely: bool) -> Option<Widget> {
-    let name = known(name).map_or(name, |(own, _)| own);
+    if IT.contains(&name) {
+        return latest(180);
+    }
     let name = unowned(name);
     let all = all();
-    let within = |long: &str, short: &str| format!(" {long} ").contains(&format!(" {short} "));
-    all.iter().find(|w| w.name == name).or_else(|| all.iter().find(|w| loosely && !name.is_empty() && (within(&w.name, name) || within(name, &w.name)))).cloned()
+    if ["last", "last one", "newest", "newest one", "latest", "latest one", "letzte", "neueste"].contains(&name) {
+        return all.into_iter().max_by_key(|w| w.turn);
+    }
+    let titled = |w: &Widget| w.design.title.as_ref().is_some_and(|title| title.eq_ignore_ascii_case(name));
+    let own = known(name).map(|(own, _)| own);
+    let of = item(name).map(|part| part.of);
+    let within = |long: &str, short: &str| format!(" {} ", long.replace(',', "")).contains(&format!(" {short} "));
+    let part_of = |name: &str| all.iter().find(|w| !name.is_empty() && (within(&w.name, name) || within(name, &w.name)));
+    all.iter()
+        .find(|w| w.name == name)
+        .or_else(|| all.iter().find(|w| titled(w)))
+        .or_else(|| all.iter().find(|w| own.is_some_and(|own| w.name == own)))
+        .or_else(|| all.iter().find(|w| of.as_ref().is_some_and(|of| w.only(of))))
+        .or_else(|| if loosely { part_of(own.unwrap_or(name)) } else { None })
+        // ("The cpu" in a widget that shows it with other things.)
+        .or_else(|| all.iter().find(|w| loosely && of.as_ref().is_some_and(|of| w.holds(of))))
+        .cloned()
 }
+
+/// Which mean the one he had to do with last.
+const IT: [&str; 9] = ["it", "that", "this", "them", "that one", "this one", "es", "das", "ihn"];
 
 /// Whether a wish is about something of Sir's: "my next exam", "days until my birthday".
 fn his_own(wish: &str) -> bool {
-    OWN.iter().any(|own| format!(" {wish}").contains(&format!(" {own}")))
+    // ("How much money I have left".)
+    let wish = format!(" {wish} ");
+    OWN.iter().any(|own| wish.contains(&format!(" {own}"))) || [" i ", " ive ", " im ", " ich "].iter().any(|he| wish.contains(he))
 }
 
 /// "my next exam", "my own clock" → "next exam", "clock".
@@ -770,7 +1246,138 @@ fn of_the_hud(what: &[String]) -> bool {
     what.is_empty() || what.len() == 1 && (OLD.is_match(&what[0]) || crate::intents::live_gauge(unowned(&what[0])).is_some())
 }
 
+/// What Sir wants changed about how a widget is made ("make the weather widget blue", "add the wind to it"), or the new one
+/// that is to show what he puts "into a widget". (`last`: the one he had to do with a moment ago.)
+fn redesigned(s: &str, last: Option<&Widget>) -> Option<Value> {
+    const NEW: [&str; 11] = ["a", "an", "one", "another", "new", "ein", "eine", "einen", "einem", "neues", "neuen"];
+    let (name, op) = widget_design::changes(s)?;
+    let of = match &op {
+        Op::Add(of) | Op::Drop(of) | Op::Title(of) | Op::Form { of, .. } | Op::Move { of, .. } | Op::Large { of, .. } | Op::Warn { of, .. } => of.as_str(),
+        _ => "",
+    };
+    // ("Add a clock widget", "put the weather widget on top": the widget itself.)
+    if of.contains("widget") {
+        return None;
+    }
+    let order = |name: &str| Some(json!({ "action": "change", "what": name, "do": op }));
+    if !s.contains("widget") {
+        // Without the word only what can be done with that one. (A timer, an alarm and a note have orders of their own.)
+        let last = last?;
+        let fits = match &op {
+            Op::Add(of) => {
+                let (parts, unknown) = widget_design::of_wish(of);
+                let theirs = ["timers", "alarm", "reminders", "notes", "todo", "shopping", "music", "player", "homework", "exams", "birthdays", "habits"];
+                !parts.is_empty() && unknown.is_empty() && (s.ends_with(" it") || !parts.iter().any(|part| theirs.contains(&part.of.as_str())))
+            }
+            // ("Show me that again" is about what he said, "name that song" about the music.)
+            Op::Back => !last.before.is_empty() && !(s.ends_with("again") && ["show", "give me"].iter().any(|verb| s.starts_with(verb))),
+            Op::Title(_) if !["call it ", "name it ", "title it ", "rename it ", "rename that ", "nenn es ", "nenne es "].iter().any(|said| s.starts_with(said)) => false,
+            op => last.design.with(op).is_ok_and(|new| new != last.design),
+        };
+        return if fits { order(&last.name) } else { None };
+    }
+    if NEW.contains(&name.as_str()) {
+        let what = match &op {
+            Op::Add(of) => of.clone(),
+            Op::Form { form, of, .. } if !of.is_empty() => format!("{of} as a {}", if *form == Form::Dial { json!("analog") } else { json!(form) }.as_str()?),
+            _ => return None,
+        };
+        let (parts, unknown) = widget_design::of_wish(&what);
+        let things = several(&what).unwrap_or_else(|| vec![stripped(&what)]);
+        let mut new = json!({ "action": "put", "what": things, "on": "" });
+        if things.len() > 1 {
+            new["one"] = json!(true);
+        }
+        return (!parts.is_empty() && unknown.is_empty()).then_some(new);
+    }
+    if ["all", "all my", "all the", "every", "alle", "alle meine"].contains(&name.as_str()) || s.contains("widgets") && name.is_empty() {
+        return if all().is_empty() { None } else { order("all") };
+    }
+    let one = if name.is_empty() { last.cloned().or_else(|| Some(all()).filter(|all| all.len() == 1).map(|mut all| all.remove(0))) } else { meant(&name, true) };
+    match one {
+        Some(w) => order(&w.name),
+        None if name.is_empty() && all().is_empty() || !name.is_empty() && of_the_hud(&[name.clone()]) => None,
+        None => order(&name),
+    }
+}
+
+/// The sentence as the rules read it, but with the commas that stand between the things of a wish. (None: it has none.)
+fn with_commas(original: &str, s: &str) -> Option<String> {
+    let bare = |s: &str| crate::intents::normalize_phrase(s);
+    let (mut s, mut from) = (s.to_string(), 0);
+    for (at, _) in original.match_indices(", ") {
+        let (before, after) = (bare(&original[..at]), bare(&original[at + 2..]));
+        let (left, right) = (before.rsplit(' ').next().unwrap_or(""), after.split(' ').next().unwrap_or(""));
+        if left.is_empty() || left.starts_with("widget") || ["", "with", "that", "which", "on", "for", "showing", "displaying", "please", "mit", "auf", "bitte"].contains(&right) || crate::countries::is_land(right) {
+            continue;
+        }
+        if let Some(found) = s[from..].find(&format!("{left} {right}")) {
+            from += found + left.len();
+            s.insert(from, ',');
+        }
+    }
+    (from > 0).then_some(s)
+}
+
+/// Whether all of it is one wish, "and" and all: "a widget with a checklist of buy milk and call grandma", "… the time in Tokyo and
+/// the bitcoin price". (Its second half would pass for an order of its own.)
+pub fn whole(said: &str) -> bool {
+    let lower = said.to_lowercase();
+    let several = [" and ", " und ", ","].iter().any(|word| lower.contains(word)) && ![" and then ", " und dann "].iter().any(|word| lower.contains(word));
+    several && command(said).is_some_and(|order| order["action"] == "put" && order["what"].as_array().is_some_and(|what| !what.is_empty() && what.iter().filter_map(Value::as_str).all(had_by_him)))
+}
+
+/// Whether he has a source for it, by that name.
+fn had_by_him(thing: &str) -> bool {
+    known(thing).is_some() || item(thing).is_some()
+}
+
 pub fn command(original: &str) -> Option<Value> {
+    let s = crate::intents::normalize_phrase(original);
+    with_commas(original, &s).and_then(|s| read(&s)).or_else(|| read(&s))
+}
+
+fn read(s: &str) -> Option<Value> {
+    // ("Show the now playing widget again": the HUD's own line, `hud_feel`.)
+    if s.contains("now playing") && s.ends_with(" again") {
+        return None;
+    }
+    let s = s.replace(" or something", "").replace(" oder sowas", "");
+    // "Open the widget studio", "edit the weather widget", "let me build a widget myself".
+    static STUDIO: LazyLock<Regex> = LazyLock::new(|| {
+        rule(concat!(
+            r"(?:(?:open|show|start|launch|bring up|pull up|go to|öffne|zeige?|starte?)(?: me| up| mir)? )?(?:the |my |your |das |die |den |dein |deine )?widgets?[ -]?(?:studio|editor|builder|designer|maker|workshop|creator|catalogue?|werkstatt|baukasten)",
+            r"|(?:edit|customi[sz]e|configure|modify|adjust|change|bearbeite|ändere) (?:the |my |your |das |mein |die |meine )?(?:(?P<of>.+?)[ -])??widgets?(?: (?:by hand|myself|in the (?:studio|editor)))?",
+            r"|(?:let me|(?:i|we) (?:want|wanna|would like|d like)(?: to)?|id like to|can i|lass mich|ich (?:will|möchte)) (?:build|edit|design|make|create|customi[sz]e|change)?(?: ?(?:a|an|my|the|my own|a new|ein|mein|mein eigenes|ein eigenes))* ?widgets? (?:myself|by hand|on my own|by myself|selbst (?:bauen|machen|gestalten)|(?:bauen|bearbeiten))",
+            r"|(?:meine |die )?widgets bearbeiten"
+        ))
+    });
+    if let Some(c) = STUDIO.captures(&s) {
+        let mut order = json!({ "action": "studio" });
+        if let Some(of) = c.name("of").map(|of| of.as_str().trim()).filter(|of| !matches!(*of, "this" | "that" | "all" | "alle" | "die" | "meine")) {
+            order["what"] = json!(unowned(of));
+        }
+        return Some(order);
+    }
+    // "A blue weather widget", "a clock widget in red": that one, in that colour.
+    if let Some((rest, look)) = widget_design::tinted(&s) {
+        // ("A solar system widget": all of it is what it shows.)
+        let whole = ordered(&s).filter(|order| order["action"] == "put" && order["what"].as_array().is_some_and(|what| !what.is_empty() && what.iter().filter_map(Value::as_str).all(had_by_him)));
+        if whole.is_some() {
+            return whole;
+        }
+        // ("A sunset widget", "a matrix widget": the word is what it shows.)
+        let itself = item(&look).is_some() || widget_design::theme(&look).is_some();
+        let sure = |order: &Value| order["what"].as_array().is_some_and(|what| !(what.is_empty() && itself) && what.iter().filter_map(Value::as_str).all(|thing| had_by_him(thing) || widget_design::theme(thing).is_some()));
+        if let Some(mut order) = ordered(&rest).filter(|order| order["action"] == "put" && sure(order)) {
+            order["look"] = json!(look);
+            return Some(order);
+        }
+    }
+    ordered(&s)
+}
+
+fn ordered(s: &str) -> Option<Value> {
     static ALL: LazyLock<Regex> = LazyLock::new(|| rule(r"(?P<verb>remove|delete|clear|take(?: down| away| off)?|hide|close|show|bring back|get rid of|lösche?|entferne?|zeige?)(?: me)?(?: again)?(?: all| alle)?(?: of)?(?: the| my| die| meine)? widgets(?: down| away| again| wieder)?(?: ON)?(?: again| wieder)?"));
     static LIST: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:what|which)(?: kind of| sort of)? widgets(?: (?:are|do|can|have|stand|could).*)?|(?:list|name)(?: me)?(?: all)?(?: my| the| your)? widgets|welche widgets .*|(?:can|could) you (?:make|build|create)(?: your own| own| new| more)? widgets"));
     // "Make me a widget that shows the bitcoin price on the TV", "put a widget on the TV with the next F1 race".
@@ -783,9 +1390,9 @@ pub fn command(original: &str) -> Option<Value> {
     static OFF: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:remove|delete|clear|take(?: down| away| off)?|hide|close|drop|get rid of|turn off|entferne?|lösche?|nimm)(?: me)? (?P<what>.+?)(?P<word>[ -]?widgets?)?(?: (?:down|away|weg))?(?: ON)?(?: weg)?"));
     static PLACE: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:move|put|shift|place|bring|schiebe?|setze?) (?P<what>.+?)(?:[ -]?widgets?)? (?:to|in|into|on|at|nach|in die|auf die) (?:the |my )?(?P<spot>(?:top|upper|bottom|lower)[ -](?:left|right)|left|right|links|rechts|(?:oben|unten) (?:links|rechts))(?:[ -]?(?:hand)?[ -]?(?:corner|side|ecke|seite))?(?: ON)?"));
     static SIZE: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:make|mache?) (?P<what>.+?)(?:[ -]?widgets?)?(?: (?:(?P<bit>a (?:tiny |little )?bit|a little|slightly|etwas|ein bisschen)|(?P<much>a lot|much|way|far|viel|deutlich)|even|noch))? (?P<how>bigger|larger|smaller|größer|kleiner|huge|tiny|riesig|winzig|twice as (?:big|large)|double(?: the| its)? size|doppelt so groß|half as (?:big|large)|half(?: the| its)? size|halb so groß|normal(?: size)?)(?: (?:again|wieder))?(?: ON)?"));
-    static FRONT: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:keep|put|bring|pin|leave|have|lass|halte) (?P<what>.+?)(?:[ -]?widgets?)? (?P<how>(?:always )?(?:in front|on top)(?: of (?:everything|all|(?:all )?(?:my |the )?(?:other )?windows))?|(?:back )?behind (?:everything|(?:all )?(?:my |the )?(?:other )?windows)|(?:back )?on the desktop again|im vordergrund|hinter (?:den|die|meine|meinen) fenstern?)"));
-    let s = crate::intents::normalize_phrase(original);
-    if !s.contains("widget") && !KNOWN.iter().any(|(own, _, others)| s.contains(own) || others.iter().any(|o| s.contains(o))) && all().iter().all(|w| !s.contains(&w.name)) {
+    static FRONT: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:keep|put|bring|pin|leave|have|let|send|move|push|place|lass|halte|schick|schieb|stell|leg|setz|hol) (?P<what>.+?)(?:[ -]?widgets?)?(?: go| stay| stand| be)? (?P<how>(?:always )?(?:in front|on top)(?: of (?:everything|all|(?:all )?(?:my |the )?(?:other )?windows))?|(?:back )?behind (?:everything|(?:all )?(?:my |the )?(?:other )?windows)|(?:back )?on the desktop again|(?:back )?(?:to|in|into) the (?:front|foreground|back|background)|im vordergrund|in den (?:vorder|hinter)grund|nach (?:vorne?|hinten)|hinter (?:den|die|meine|meinen) fenstern?)"));
+    let last = latest(180);
+    if !s.contains("widget") && last.is_none() && !KNOWN.iter().any(|(own, _, others)| s.contains(own) || others.iter().any(|o| s.contains(o))) && all().iter().all(|w| !s.contains(&w.name)) {
         return None;
     }
     let on = |c: &regex::Captures<'_>| c.name("on").map_or("", |on| where_named(on.as_str()));
@@ -814,6 +1421,20 @@ pub fn command(original: &str) -> Option<Value> {
         }
         return (!none || !from.is_empty()).then(|| json!({ "action": "remove", "what": "all", "on": from }));
     }
+    if let Some(order) = redesigned(s, last.as_ref()) {
+        return Some(order);
+    }
+    // "Close it", "put it on the TV too" right after it came up.
+    static GONE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:remove|delete|close|hide|clear|get rid of|entferne?|lösche?) (?:it|that|this|es|das)(?: again| wieder)?|(?:take|put) (?:it|that|this) (?:away|down|off)(?: again)?|(?:nimm|mach|mache) (?:es|das) (?:wieder )?(?:weg|zu))$"));
+    static THERE: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:put|show|move|bring|send|have|i want|zeige?|pack|lege?|schiebe?|mach) (?:it|that|this|es|das) (?:also |too |auch )?ON(?: too| as well| also| auch)?"));
+    if let Some(w) = &last {
+        if GONE.is_match(s) && latest(60).is_some() {
+            return Some(json!({ "action": "remove", "what": w.name, "on": "" }));
+        }
+        if let Some(c) = THERE.captures(s) {
+            return put(vec![w.name.clone()], on(&c));
+        }
+    }
     let word = s.contains("widget");
     // (Moved, sized and put in front by their name alone only where such a one stands.)
     let there = |what: &str| {
@@ -823,8 +1444,10 @@ pub fn command(original: &str) -> Option<Value> {
         }
         parts(what).first().and_then(|name| meant(name, word)).map(|w| w.name)
     };
-    if let Some((c, name)) = FRONT.captures(&s).and_then(|c| there(&c["what"]).map(|name| (c, name))) {
-        return Some(json!({ "action": "front", "what": name, "front": !["behind", "desktop", "hinter"].iter().any(|w| c["how"].contains(w)) }));
+    // ("Put the music in the background" is no word about the widget, unless he says so.)
+    let plain = |how: &str| ["in front", "on top", "behind", "desktop", "im vordergrund", "hinter "].iter().any(|w| how.contains(w));
+    if let Some((c, name)) = FRONT.captures(s).filter(|c| s.contains("widget") || last.is_some() || plain(&c["how"])).and_then(|c| there(&c["what"]).map(|name| (c, name))) {
+        return Some(json!({ "action": "front", "what": name, "front": !["behind", "desktop", "back", "hinte"].iter().any(|w| c["how"].contains(w)) }));
     }
     if let Some((c, name)) = SIZE.captures(&s).and_then(|c| there(&c["what"]).map(|name| (c, name))) {
         let far = if c.name("bit").is_some() { 0.5 } else if c.name("much").is_some() { 2.2 } else { 1.0 };
@@ -883,16 +1506,60 @@ pub fn command(original: &str) -> Option<Value> {
     static HERE: LazyLock<Regex> = LazyLock::new(|| rule(r" ?ON"));
     static LAST: LazyLock<Regex> = LazyLock::new(|| rule(r"(?P<what>.+?) ON"));
     let placed = PLACED.captures(&s).and_then(|c| Some((on(&HERE.captures(&c["between"])?), c["what"].to_string())));
+    // (One widget, whatever it shows; "widgets" are one for each.)
+    let single = !s.contains("widgets");
+    let whole = |things: Vec<String>, title: Option<&str>, on: &str| {
+        let mut order = put(things, on)?;
+        order["one"] = json!(true);
+        if let Some(title) = title {
+            order["title"] = json!(title);
+        }
+        Some(order)
+    };
     if let Some((first, what)) = placed.or_else(|| BARE.captures(&s).map(|c| ("", c["what"].to_string()))) {
         let (what, last) = LAST.captures(&what).map_or((what.clone(), ""), |l| (l["what"].to_string(), on(&l)));
-        let (what, to) = (parts(&what), if first.is_empty() { last } else { first });
+        let to = if first.is_empty() { last } else { first };
+        if let Some(things) = several(&what).filter(|_| single) {
+            return whole(things, None, to);
+        }
+        let what = if single && item(&what).is_some() { vec![stripped(&what)] } else { parts(&what) };
         return if to.is_empty() && of_the_hud(&what) { None } else { put(what, to) };
+    }
+    // "A gaming widget with my cpu, my gpu and what I played", "a weather widget for Berlin", "a countdown widget for Christmas".
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| rule(r"(?P<verb>PUT )?(?:me |us |mir |uns )?(?P<article>a |an |another |one |ein |eine |einen |noch ein )?(?:own |new |small |little |big |custom |nice |cool |neues |kleines |schönes )*(?P<name>.+?)[ -]?widget(?: ON)? (?P<join>(?:that|which|das|die|der)(?: only| just| always)? (?:shows?|tells?|says?|displays?|counts?|has|have|gives?|tracks?|reads?|includes?|contains?)(?: me| us)?|(?:das|die|der)(?: mir)?|showing|displaying|with|for|of|about|in|mit|für|von|über) (?P<what>.+?)(?: anzeigt| zeigt| hat)?"));
+    if let Some(c) = NAMED.captures(&s).filter(|c| single && (c.name("verb").is_some() || c.name("article").is_some())) {
+        let (what, last) = LAST.captures(&c["what"]).map_or((c["what"].to_string(), ""), |l| (l["what"].to_string(), on(&l)));
+        let (name, to) = (unowned(&c["name"]).to_string(), if last.is_empty() { on(&c) } else { last });
+        // ("Weather for Berlin" is one thing.)
+        let together = format!("{name} {} {what}", &c["join"]);
+        if item(&together).is_some() {
+            return put(vec![stripped(&together)], to);
+        }
+        let own = item(&name);
+        let mut things = several(&what).unwrap_or_else(|| vec![stripped(&what)]);
+        let known_to_him = things.iter().all(|thing| item(thing).is_some() || widget_design::theme(thing).is_some());
+        if own.is_none() && !known_to_him && widget_design::theme(&name).is_none() && things.len() < 2 {
+            return None;
+        }
+        // ("A weather widget with the wind": the weather too. "A PC widget with my cpu and my gpu": those.)
+        if own.as_ref().is_some_and(|own| own.of != "pc" && things.iter().all(|thing| item(thing).is_none_or(|part| part.of != own.of))) {
+            things.insert(0, name.clone());
+        }
+        return whole(things, Some(name.as_str()).filter(|_| own.is_none()), to);
     }
     if let Some(c) = BEFORE.captures(&s) {
         // "Put that information into a widget" is no name; nor is all that ends in the word one ("I like the clock widget").
         static INTO: LazyLock<Regex> = LazyLock::new(|| re(r" (?:into|in|to|as|als)(?: an?| the| my| your| ein| eine| einen)?$"));
         let (what, to) = (parts(&c["what"]), on(&c));
         let named = c.name("verb").is_some() || ["a ", "an ", "another ", "ein ", "eine ", "einen "].iter().any(|a| s.starts_with(a)) || !what.is_empty() && what.iter().all(|w| known(w).is_some());
+        // ("A clock and moon widget" is one; "a clock and a moon widget" are two.)
+        let again = [" and a ", " and an ", ", a ", ", an ", " und ein", ", ein"].iter().any(|a| c["what"].contains(a));
+        if let Some(w) = bearing(&c["what"]) {
+            return put(vec![w.name], to);
+        }
+        if let Some(things) = several(&c["what"]).filter(|things| named && single && !again && things.iter().all(|thing| item(thing).is_some())) {
+            return whole(things, None, to);
+        }
         // ("Make a widget": he asks what it is to show.)
         return if !named || INTO.is_match(&c["what"]) || to.is_empty() && !what.is_empty() && of_the_hud(&what) { None } else { put(what, to) };
     }
@@ -903,7 +1570,9 @@ pub fn command(original: &str) -> Option<Value> {
     if shows && (what == ["clock"] || !["desktop", "wallpaper", "background", "hintergrund"].iter().any(|w| c["on"].contains(w))) {
         return None;
     }
-    let ready = !what.is_empty() && what.iter().all(|w| known(w).is_some_and(|(own, _)| own != "music") || s.ends_with("widget") || s.ends_with("widgets"));
+    // (One of them makes the others widgets as well: "the weather, the clock and the news".)
+    let own = |w: &String| known(w).is_some_and(|(own, _)| own != "music");
+    let ready = !what.is_empty() && (what.iter().all(|w| own(w) || s.ends_with("widget") || s.ends_with("widgets")) || what.iter().any(own) && what.iter().all(|w| known(w).is_some() || item(w).is_some()));
     if ready { put(what, on(&c)) } else { None }
 }
 
@@ -911,10 +1580,12 @@ pub fn command(original: &str) -> Option<Value> {
 pub fn definition() -> Value {
     json!({"type": "function", "function": {
         "name": TOOL,
-        "description": "Widgets that stand on Sir's TV beside J.A.I. or on his PC's screen all the time: a clock, the weather, his next appointments, the music that plays, timers, how busy the PC is; and any other he names, which is built from what answers it (\"a widget with the bitcoin price on the TV\").",
+        "description": "Widgets that stand on Sir's TV beside J.A.I. or on his PC's screen all the time: a clock, the weather, his next appointments, the music that plays, timers, how busy the PC is; and any other he names, of as many parts as he likes, which is built from what answers it (\"a widget with the bitcoin price, my next lesson and a graph of the temperature\"). Their design is changed by word too (\"make the weather widget blue\", \"add the wind to it\", \"make it prettier\"), or by hand in the widget studio.",
         "parameters": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["put", "remove", "back", "list", "move", "size", "front"]},
-            "what": {"description": "What it shows (\"weather\", \"bitcoin price\"), a list of them, or \"all\"."},
+            "action": {"type": "string", "enum": ["put", "change", "remove", "back", "list", "move", "size", "front", "studio"]},
+            "what": {"description": "What it shows (\"weather\", \"bitcoin price\"), a list of them, or \"all\". For the others: the widget's name, or \"it\"."},
+            "one": {"type": "boolean", "description": "for put: all of the list in one widget"},
+            "how": {"type": "string", "description": "for change, in his words: \"make it red\", \"add the humidity\", \"show the cpu as a ring\""},
             "on": {"type": "string", "enum": ["tv", "screen", "both"]},
             "monitor": {"description": "for put: which of his monitors (2, \"left\")"},
             "spot": {"type": "string", "description": "for move: \"top left\", \"right\""},
@@ -926,8 +1597,20 @@ pub fn definition() -> Value {
 
 /// "the clock, the weather and the bitcoin price".
 fn listed(names: &[String]) -> String {
-    let the: Vec<String> = names.iter().map(|name| match name.as_str() { "day" => "your day".into(), "timers" => "your timers".into(), "pc" => "the PC's load".into(), name if name.starts_with("my ") => format!("your {}", &name[3..]), name if questions(name).len() == 1 => format!("\"{name}\""), name => format!("the {name}") }).collect();
-    crate::briefing::join_and(&the)
+    let one = |name: &String| {
+        let made = named(name).map(|w| w.design).unwrap_or_default();
+        match name.as_str() {
+            "day" => "your day".into(),
+            "timers" => "your timers".into(),
+            "pc" => "the PC's load".into(),
+            _ if made.title.as_ref().is_some_and(|title| title.eq_ignore_ascii_case(name)) => format!("the {name} widget"),
+            _ if made.parts().count() > 1 => format!("the widget with {name}"),
+            name if name.starts_with("my ") => format!("your {}", &name[3..]),
+            name if item(name).is_none() && questions(name).len() == 1 => format!("\"{name}\""),
+            name => format!("the {name}"),
+        }
+    };
+    crate::briefing::join_and(&names.iter().map(one).collect::<Vec<String>>())
 }
 
 /// Those Sir put away last that do not stand there again, as they stood.
@@ -940,7 +1623,7 @@ fn put_away_last() -> Vec<Widget> {
 fn standing() -> String {
     let all = all();
     if all.is_empty() {
-        return "None stands anywhere yet, Sir. I have a clock, the weather, your day, the music, your timers and the PC's load ready, and I can build others from what I can look up.".into();
+        return "None stands anywhere yet, Sir. I have a clock, the weather, your day, the music and the PC's load ready, and about sixty more things to build one from.".into();
     }
     let there = |on: fn(&Widget) -> bool| all.iter().filter(|w| on(w)).map(|w| w.name.clone()).collect::<Vec<_>>();
     let lines: Vec<String> = [(there(|w| w.tv), "the TV"), (there(|w| w.screen), "your screen")].iter().filter(|(names, _)| !names.is_empty()).map(|(names, place)| format!("On {place}: {}.", listed(names))).collect();
@@ -948,9 +1631,16 @@ fn standing() -> String {
 }
 
 pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
+    let whole = args["one"] == true;
+    let look = args["look"].as_str().and_then(|look| widget_design::look_called(look).or_else(|| look.contains(':').then(|| look.to_string())));
+    // (A widget's own name may hold a comma; what stands in one is named one by one already.)
+    let split = |one: &str| {
+        let one = one.trim().to_lowercase();
+        if named(&one).is_some() || item(&one).is_some() { vec![one] } else if whole { several(&one).unwrap_or_else(|| vec![stripped(&one)]) } else { parts(&one) }
+    };
     let names: Vec<String> = match &args["what"] {
-        Value::String(one) => parts(&one.to_lowercase()),
-        Value::Array(some) => some.iter().filter_map(Value::as_str).flat_map(|one| parts(&one.to_lowercase())).collect(),
+        Value::String(one) => split(one),
+        Value::Array(some) => some.iter().filter_map(Value::as_str).flat_map(split).filter(|name| !name.is_empty()).collect(),
         _ => Vec::new(),
     };
     let to = args["on"].as_str().unwrap_or("");
@@ -977,12 +1667,39 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     };
     match args["action"].as_str().unwrap_or("list") {
         "put" => {
+            if let Some(no) = names.iter().find_map(|name| beyond(name)) {
+                return Err(no.into());
+            }
             let monitors = crate::monitors::recent();
             let monitor = crate::monitors::resolve(&args["monitor"], crate::wallpaper::monitor_in_use(&monitors).map(|m| m.index), &monitors);
             if !args["monitor"].is_null() && monitor.is_none() {
                 return Err(crate::monitors::only(monitors.len()));
             }
-            put(ctx, &names, tv, screen, monitor).await
+            put(ctx, &names, Made { whole, title: args["title"].as_str(), look }, tv, screen, monitor).await
+        }
+        "change" => {
+            let how = args["how"].as_str().map(crate::intents::normalize_phrase).unwrap_or_default();
+            let op = serde_json::from_value::<Op>(args["do"].clone()).ok().or_else(|| widget_design::changes(&how).map(|(_, op)| op)).or_else(|| widget_design::look_called(&how).map(Op::Look)).ok_or("What shall I change on it, Sir?")?;
+            let (mut done, mut looks, mut why) = (Vec::new(), false, String::new());
+            for widget in meant()? {
+                match change_design(ctx, &widget.name, &op).await {
+                    Ok(building) => {
+                        looks |= building;
+                        done.push((TOOL, json!({ "action": "change", "what": widget.name, "do": Op::Back })));
+                    }
+                    Err(not) => why = not,
+                }
+            }
+            let changed = done.len();
+            // ("Undo that" after "make all my widgets red" is about all of them.)
+            if changed > 1 && op != Op::Back {
+                crate::undo::keep(crate::undo::Step { done: "the widgets are as they were", interface: None, made: None, windows: Vec::new(), widgets: Vec::new(), calls: done });
+            }
+            match changed {
+                0 => Err(why),
+                _ if looks => Ok("I am looking it up, Sir. It comes up in a moment.".into()),
+                _ => Ok("Done, Sir.".into()),
+            }
         }
         "remove" => {
             let gone: Vec<Widget> = match meant() {
@@ -1030,6 +1747,16 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
             })
         }
         "list" => Ok(standing()),
+        // The window for his own hands, with that one in it.
+        "studio" => {
+            let of = match names.first() {
+                Some(name) if !every => self::meant(name, true).ok_or("No such widget stands anywhere, Sir.")?.name,
+                _ => latest(180).or_else(|| all().into_iter().next()).map(|w| w.name).unwrap_or_default(),
+            };
+            work_on(|s| (s.open, s.of, s.said) = (true, of, String::new()));
+            crate::gui::sync_windows();
+            Ok("The widget studio is open, Sir.".into())
+        }
         "move" => {
             let widget = meant()?.remove(0);
             let spot = args["spot"].as_str().unwrap_or("").to_string();
@@ -1037,7 +1764,8 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
             let on_the_tv = widget.tv && (to == "tv" || !widget.screen);
             let at = if on_the_tv || !widget.screen { widget.at } else { crate::gui_tiles::corner(&widget.name, &spot).or(widget.at) };
             let line = format!("{} stands {} now, Sir.", capital(&listed(std::slice::from_ref(&widget.name))), if spot.contains(' ') { format!("at the {spot}") } else { format!("on the {spot}") });
-            keep(Widget { right: if widget.tv { right } else { widget.right }, at, ..widget });
+            had(&widget.name);
+            keep(Widget { right: if widget.tv { right } else { widget.right }, placed: widget.placed && at == widget.at, at, ..widget });
             Ok(line)
         }
         "size" => {
@@ -1047,9 +1775,10 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
                 // (Without a word of where: on both.)
                 let next = |here: bool, now: f32| if !here { now } else if by <= 0.0 { 1.0 } else { now * by };
                 let (size, there) = (next(to != "tv", widget.size), next(to != "screen", widget.size_there()));
-                end |= widget.screen && to != "tv" && !(LEAST..=LARGEST).contains(&size) || widget.tv && to != "screen" && !(LEAST..=1.3).contains(&there);
+                end |= widget.screen && to != "tv" && !(LEAST..=LARGEST).contains(&size) || widget.tv && to != "screen" && !(LEAST..=MOST_THERE).contains(&there);
                 let mut widget = Widget { size: size.clamp(LEAST, LARGEST), tv_size: Some(there), ..widget };
                 widget.at = crate::gui_tiles::kept_whole(&widget).or(widget.at);
+                had(&widget.name);
                 keep(widget);
             }
             Ok(if end { "That is as far as it goes, Sir." } else { "Done, Sir." }.into())
@@ -1064,15 +1793,49 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
                 (true, false) => "They are back on the desktop, Sir.",
             };
             for widget in some {
+                had(&widget.name);
                 keep(Widget { front, screen: true, ..widget });
             }
             Ok(line.into())
         }
-        other => Err(format!("Unknown action '{other}' (put, remove, back, list, move, size, front).")),
+        other => Err(format!("Unknown action '{other}' (put, change, remove, back, list, move, size, front, studio).")),
     }
 }
 
-async fn put(ctx: &ToolContext, names: &[String], tv: bool, screen: bool, monitor: Option<usize>) -> Result<String, String> {
+/// Changes how a widget is made; whether something new in it is still looked for. ("Undo that" and "change it back" bring
+/// the design before.)
+async fn change_design(ctx: &ToolContext, name: &str, op: &Op) -> Result<bool, String> {
+    let (more, looks) = match op {
+        Op::Add(what) => {
+            let things = several(what).unwrap_or_else(|| vec![stripped(what)]);
+            let (parts, _, building) = gathered(ctx, &things).await;
+            (parts, building)
+        }
+        _ => (Vec::new(), false),
+    };
+    let _one = lock(&KEEPING);
+    // (As it is now: he may have moved it meanwhile, or taken it away.)
+    let mut widget = named(name).ok_or("It stands nowhere any more, Sir.")?;
+    let new = match op {
+        Op::Back => widget.before.pop().ok_or("Nothing was changed on it, Sir.")?,
+        Op::Add(_) => widget.design.joined(more)?,
+        op => widget.design.with(op)?,
+    };
+    if *op == Op::Back { widget.design = new } else { replaced(&mut widget, new) }
+    widget.at = crate::gui_tiles::kept_whole(&widget).or(widget.at);
+    had(&widget.name);
+    store(widget);
+    Ok(looks)
+}
+
+/// How Sir wants what he orders: one widget for all of it, called so, in that colour.
+struct Made<'a> {
+    whole: bool,
+    title: Option<&'a str>,
+    look: Option<String>,
+}
+
+async fn put(ctx: &ToolContext, names: &[String], made: Made<'_>, tv: bool, screen: bool, monitor: Option<usize>) -> Result<String, String> {
     if names.is_empty() {
         let place = match (tv, screen, monitor.and_then(|n| ["first", "second", "third"].get(n.wrapping_sub(1)))) {
             (true, true, _) => " on the TV and my screen".to_string(),
@@ -1083,29 +1846,28 @@ async fn put(ctx: &ToolContext, names: &[String], tv: bool, screen: bool, monito
         return crate::missing::run(&json!({ "question": "What should it show, Sir?", "orders": [format!("put a widget that shows {{}}{place}")], "tool": TOOL }));
     }
     // (One he has ready is that one, whatever else holds its name.)
-    let there = |name: &str| meant(name, false);
-    if all().len() + names.iter().filter(|name| there(name).is_none()).count() > MOST {
+    let there = |name: &str| if made.whole { None } else { meant(name, false) };
+    let each: Vec<&[String]> = if made.whole { vec![names] } else { names.chunks(1).collect() };
+    if all().len() + each.iter().filter(|things| there(&things[0]).is_none()).count() > MOST {
         return Err(format!("{MOST} widgets are as many as I keep, Sir."));
     }
     let (mut done, mut built, mut building, mut new) = (Vec::new(), None, false, false);
     // (His own clock is the PC's: it is shown, no second one beside it.)
     let (own, mut desk) = (if screen && monitor.is_none() { own_clock(ctx) } else { None }, false);
-    for name in names {
-        let widget = match (there(name), known(name)) {
-            (Some(widget), _) => widget,
-            (None, Some((own, what))) => Widget { name: own.into(), what, size: 1.0, ..Widget::default() },
-            (None, None) => {
-                let (widget, tile) = build(ctx, name).await;
-                // (What it shows is there with the widget; what is still looked for is looked for at once.)
-                let next = Instant::now() + Duration::from_secs(if tile.is_some() { widget.every } else { 0 });
-                let looks = Tile { label: widget.name.clone(), line: "Looking it up …".into(), ..Tile::default() };
-                lock(&STATE).held.get_or_insert_with(HashMap::new).insert(widget.name.clone(), Held { tile: tile.clone().unwrap_or(looks), next, failed: 0, looking: false, new: tile.is_none() });
-                building |= tile.is_none();
-                built = tile.or(built);
-                widget
+    for things in each {
+        let mut widget = match there(&things[0]) {
+            Some(widget) => widget,
+            None => {
+                let (parts, tile, looks) = gathered(ctx, things).await;
+                (building, built) = (building | looks, tile.or(built));
+                made_of(parts, &things[0], made.title)
             }
         };
-        let his = own.filter(|_| widget.what == What::Clock);
+        if let Some(look) = made.look.clone().filter(|look| *look != widget.design.look) {
+            widget.before.push(widget.design.clone());
+            widget.design.look = look;
+        }
+        let his = own.filter(|_| widget.a_clock());
         if his == Some(false) {
             set_own_clock(ctx, true).await;
         }
@@ -1118,6 +1880,10 @@ async fn put(ctx: &ToolContext, names: &[String], tv: bool, screen: bool, monito
         let (at, monitor) = if screen && monitor.is_some() { (None, monitor) } else { (widget.at, widget.monitor) };
         keep(Widget { right: if widget.tv { widget.right } else { on_the_right }, tv: widget.tv || tv, screen: widget.screen || screen, at, monitor, ..widget });
     }
+    if let ([one], true) = (done.as_slice(), new && !desk) {
+        crate::undo::keep(crate::undo::Step { done: "the widget is gone again", interface: None, made: None, windows: Vec::new(), widgets: Vec::new(), calls: vec![(TOOL, json!({ "action": "remove", "what": one }))] });
+    }
+    done.last().into_iter().for_each(|name| had(name));
     let (the, are) = (capital(&listed(&done)), if done.len() > 1 || done[0] == "timers" { "are" } else { "is" });
     let place = match (tv, screen, monitor) {
         (true, true, Some(n)) => format!("on the TV and on monitor {n}"),
@@ -1143,9 +1909,31 @@ async fn put(ctx: &ToolContext, names: &[String], tv: bool, screen: bool, monito
     Ok(line)
 }
 
-fn capital(s: &str) -> String {
-    let mut chars = s.chars();
-    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+/// The widget of these parts, by the name Sir gave it, else by what it shows; `said` is his word for a single one. (Where one
+/// of that name stands already, that one is made anew.)
+fn made_of(parts: Vec<Part>, said: &str, title: Option<&str>) -> Widget {
+    // (One of those he has ready bears its own name.)
+    let own = KNOWN.iter().find(|(own, ..)| parts.len() == 1 && parts[0] == part(own, Form::Best));
+    let theme = Some(unowned(said)).filter(|said| parts.len() > 1 && widget_design::theme(said).is_some());
+    let title = title.or(theme);
+    let name = match (title, own) {
+        (Some(title), _) => title.to_string(),
+        (_, Some((own, ..))) => own.to_string(),
+        _ if parts.len() > 1 => widget_design::name_of(&parts),
+        // ("The cpu as a ring" is called the cpu.)
+        _ => item(said).filter(|part| part.form != Form::Best).map_or_else(|| unowned(said).to_string(), |part| widget_data::label(&part.of).to_lowercase()),
+    };
+    let design = Design { title: title.map(capital), ..Design::of(parts).laid() };
+    match named(&name) {
+        Some(mut widget) => {
+            if widget.design.rows != design.rows {
+                let old = std::mem::replace(&mut widget.design, design);
+                widget.before.push(old);
+            }
+            widget
+        }
+        None => Widget { name, what: own.map_or(What::Asks, |(_, what, _)| *what), size: 1.0, design, ..Widget::default() },
+    }
 }
 
 #[cfg(test)]
@@ -1169,6 +1957,40 @@ pub(crate) mod tests {
             keep(Widget { tv: false, screen: false, ..w });
         }
         turn
+    }
+
+    /// These alone are his, on the PC, and show what made-up sources say.
+    pub(crate) fn pretended(designs: &[(&str, Design)]) -> std::sync::MutexGuard<'static, ()> {
+        let turn = fresh();
+        for (name, design) in designs {
+            keep(Widget { name: name.to_string(), screen: true, size: 1.0, design: design.clone(), ..Widget::default() });
+        }
+        let mut state = lock(&STATE);
+        let held = state.held.get_or_insert_with(HashMap::new);
+        for part in designs.iter().flat_map(|(_, design)| design.parts()) {
+            let tile = crate::widget_face::tests::made_up(&part.of).unwrap_or_default();
+            held.insert(part.of.clone(), Held { tile, next: Instant::now(), failed: 0, looking: false, new: false, came: true });
+        }
+        drop(state);
+        turn
+    }
+
+    pub(crate) fn that(name: &str) -> Widget {
+        named(name).unwrap()
+    }
+
+    #[test]
+    fn the_studio_is_opened_by_word() {
+        let _turn = fresh();
+        for said in ["Open the widget studio", "Widget studio", "Show me the widget editor", "Edit my widgets", "Let me build a widget myself", "I want to make my own widget myself", "Öffne das Widget-Studio", "Ich will ein Widget selbst bauen", "Open the widget catalogue"] {
+            assert_eq!(command(said), Some(json!({ "action": "studio" })), "{said}");
+        }
+        for (said, of) in [("Edit the weather widget", "weather"), ("Customize my clock widget", "clock"), ("Change the music widget by hand", "music"), ("Bearbeite das Wetter-Widget", "wetter")] {
+            assert_eq!(command(said), Some(json!({ "action": "studio", "what": of })), "{said}");
+        }
+        for said in ["Make a widget", "Create a clock widget", "Change the weather widget to blue", "Open the workshop", "Edit the video"] {
+            assert_ne!(command(said).map(|order| order["action"].clone()), Some(json!("studio")), "{said}");
+        }
     }
 
     #[test]
@@ -1258,6 +2080,62 @@ pub(crate) mod tests {
         assert!(all().is_empty() && crate::kit::list(KIND).is_empty());
     }
 
+    /// What the review of 31 December 2026 found: each was heard or kept wrongly before.
+    #[test]
+    fn a_wish_is_heard_to_its_end() {
+        let _turn = fresh();
+        let what = |said: &str| command(said).map(|order| order["what"].clone()).unwrap_or_default();
+        for (said, things) in [
+            ("Make a widget with my next lesson, the weather and a graph of my CPU", 3),
+            ("Make a widget with the weather in Paris, France and the clock", 2),
+            ("Make a widget with the time in Tokyo and the bitcoin price", 2),
+            ("Make a widget with the time in Tokyo, London and New York", 3),
+            ("Make a widget with the weather in Paris and London and my next lesson", 3),
+            ("Make a widget with the weather in Bosnia and Herzegovina", 1),
+            ("Make a widget, with the clock, the weather, the moon and my next lesson, please", 4),
+            ("Put the weather, the clock and the news on the TV", 3),
+            ("Mach ein Widget mit der Uhr, dem Wetter und meinem Stundenplan", 3),
+        ] {
+            assert_eq!(what(said).as_array().map(Vec::len), Some(things), "{said}: {}", what(said));
+        }
+        // One wish to its last word, and two orders.
+        for one in ["Make a widget with a checklist of buy milk and call grandma", "Make a widget with the time in Tokyo and the bitcoin price", "Put the weather and the clock on my screen"] {
+            assert!(whole(one) && crate::compound_planner::plan(one, &Default::default()).is_none(), "{one}");
+        }
+        for two in ["Make a weather widget and call grandma", "Make a widget with the weather and play some music", "Put the weather on my screen and turn the volume down", "Make a weather widget and then open Spotify"] {
+            assert!(!whole(two), "{two}");
+        }
+        assert_eq!((what("Make a solar system widget"), what("Make a blue weather widget")), (json!(["solar system"]), json!(["weather"])));
+        // The word before "widget" is what it shows, where it names something.
+        for said in ["Make a sunset widget", "Create a matrix widget", "Make an iron man widget"] {
+            assert!(what(said).as_array().is_some_and(|what| !what.is_empty()), "{said}");
+        }
+        assert!(his_own("days until meinem geburtstag") && his_own("unserer katze"));
+        let of = |sources: &[&str]| Design::of(sources.iter().map(|of| widget_design::part(of, Form::Best)).collect());
+        keep(Widget { name: "clock".into(), design: of(&["clock"]), screen: true, size: 1.0, turn: 1, ..Widget::default() });
+        keep(Widget { name: "weather and next lesson".into(), design: of(&["weather", "lesson"]), screen: true, size: 1.0, turn: 2, ..Widget::default() });
+        // A name with an "and" in it is one widget, and the last one is the one made last.
+        assert_eq!(command("Put the weather and next lesson widget on the TV"), Some(json!({ "action": "put", "what": ["weather and next lesson"], "on": "tv" })));
+        assert_eq!(command("Edit the weather and next lesson widget").map(|order| order["what"].clone()), Some(json!("weather and next lesson")));
+        assert_eq!(command("Remove the last widget").map(|order| order["what"].clone()), Some(json!("weather and next lesson")));
+        assert_eq!(meant("clock", true).map(|w| w.name), Some("clock".to_string()));
+        // What is about the music, a contact or his last answer is no change of the widget he made a moment ago.
+        had("clock");
+        for said in ["Name that song", "Call them back", "Show me that again", "Give me that again", "Add homework for tomorrow"] {
+            assert_eq!(command(said), None, "{said}");
+        }
+        assert_eq!(command("Call it Morning").map(|order| order["do"].clone()), Some(json!({ "title": "morning" })));
+        assert_eq!(command("Make the clock widget red when the temperature is above 80").map(|order| order["do"]["warn"]["of"].clone()), Some(json!("temperature")));
+        assert_eq!(command("Make the clock widget red when the value is above 80").map(|order| order["do"]["warn"]["of"].clone()), Some(json!("")));
+        // Drawn wider with the mouse, one step back is the width it had before.
+        for (wide, done) in [(1.5, false), (2.0, false), (2.2, true)] {
+            widened("clock", wide, done);
+        }
+        let clock = that("clock");
+        assert_eq!((clock.design.wide, clock.before.last().map(|design| design.wide)), (2.2, Some(1.0)));
+        other_deed();
+    }
+
     #[test]
     fn a_missing_widget_asks_what_answers_it() {
         for (wish, tool) in [("next lesson", "next_lesson"), ("next appointment", "get_calendar_schedule"), ("unread emails", "check_unread_emails"), ("ping", "diagnose_network_and_ping"), ("moon phase", "quick_helper"), ("chess record", "chess"), ("bitcoin price", "market_price")] {
@@ -1269,6 +2147,12 @@ pub(crate) mod tests {
             assert_eq!(answers(asked), None, "{asked}");
         }
         assert_eq!(questions("days until christmas"), ["how many days until christmas"]);
+        assert_eq!(questions("when i have to leave for school")[0], "when do i have to leave for school");
+        assert_eq!(questions("where the iss is")[0], "where is the iss");
+        assert_eq!(questions("tech news"), ["whats the news about tech"]);
+        assert!(answers("where are my recordings").is_none() && his_own("how much money i have left") && !his_own("tech news in india"));
+        assert!(beyond("game").is_none() && beyond("minigame").is_some());
+        assert!(beyond("a colour picker").is_some() && beyond("my webcam").is_some() && beyond("the weather").is_none() && beyond("a picture of a cat").is_none());
         assert_eq!(of_the_web("bitcoin price"), "what is the current bitcoin price");
         assert_eq!(of_the_web("next rocket launch"), "when is the next rocket launch");
         assert!(written("quote of the day") && !written("stock quota"));
@@ -1293,10 +2177,10 @@ pub(crate) mod tests {
 
     #[test]
     fn a_clock_rests_beside_his_own() {
-        let clock = Widget { name: "clock".into(), what: What::Clock, screen: true, ..Widget::default() };
+        let clock = Widget { name: "clock".into(), what: What::Clock, screen: true, ..Widget::default() }.made();
         assert!(!rests(&clock));
         OWN_CLOCK.store(true, Ordering::Release);
-        assert!(rests(&clock) && !rests(&Widget { front: true, ..clock.clone() }) && !rests(&Widget { monitor: Some(2), ..clock.clone() }) && !rests(&Widget { what: What::Weather, ..clock.clone() }));
+        assert!(rests(&clock) && !rests(&Widget { front: true, ..clock.clone() }) && !rests(&Widget { monitor: Some(2), ..clock.clone() }) && !rests(&Widget { what: What::Weather, screen: true, ..Widget::default() }.made()));
         OWN_CLOCK.store(false, Ordering::Release);
         assert!(!rests(&clock));
     }
@@ -1313,6 +2197,26 @@ pub(crate) mod tests {
         assert_eq!(command("Take the weather off my screen"), Some(json!({ "action": "remove", "what": "weather", "on": "screen" })));
         assert_eq!(command("Put all widgets on the TV"), Some(json!({ "action": "put", "what": ["weather", "day", "pc"], "on": "tv" })));
         ["weather", "day", "pc"].iter().for_each(|name| put_away(name));
+    }
+
+    /// Right after he had to do with a widget: what is about it, and what only sounds so.
+    #[test]
+    fn it_is_the_last_widget_only_where_that_makes_sense() {
+        let _turn = fresh();
+        keep(Widget { name: "weather".into(), what: What::Weather, screen: true, size: 1.0, ..Widget::default() });
+        had("weather");
+        // (And no other way to put the last order.)
+        crate::corrections::began("Make a weather widget");
+        assert_eq!(crate::corrections::taken_up("Make it wider"), None);
+        for said in ["Make it blue", "Add humidity too", "Add the wind to it", "Make it wider", "Make it prettier", "Call it Outside", "Show it as a graph"] {
+            assert_eq!(command(said).map(|order| (order["action"].clone(), order["what"].clone())), Some((json!("change"), json!("weather"))), "{said}");
+        }
+        for said in ["Add milk to my shopping list", "Add milk", "Make it louder", "Turn it off", "Make it stop", "Add a timer for five minutes", "Set a timer for ten minutes", "Show me the weather", "Take it easy", "Play it again", "Make it quieter", "Call it a day", "Turn it up"] {
+            assert_eq!(command(said), None, "{said}");
+        }
+        other_deed();
+        assert_eq!(command("Make it blue"), None);
+        put_away("weather");
     }
 
     #[test]

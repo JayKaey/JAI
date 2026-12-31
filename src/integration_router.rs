@@ -272,10 +272,13 @@ pub fn route_text(text: &str) -> Option<Route> {
         "nicht zu hause", "mobilen daten", "mobile daten", "anderen wlan", "ohne wlan", "gleichen wlan", "selben wlan",
     ]) || ws.iter().any(|w| matches!(w.as_str(), "4g" | "5g" | "lte" | "cellular" | "unterwegs"));
     let use_jai = has_phrase(&lower, &["use you", "use jai", "reach you", "talk to you", "access you", "dich nutzen", "dich benutzen", "dich erreichen", "jai nutzen", "jai benutzen"]);
+    static HIM_THERE: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"\b(?:you|jai|jay|app|page|website|site|dich|seite|webseite|webapp) (?:\w+ )?(?:on|from|with|over|auf|mit|vom|von|am|über) (?:(?:my|the|a|meinem|meinen|dem|einem) )?(?:phone|iphone|handy|smartphone|ipad|tablet|telefon)\b|\b(?:control|steer|operate|command|steuern?|bedienen?) .*\b(?:from|with|over|mit|vom|von|über|per) (?:(?:my|the|a|meinem|meinen|dem|einem) )?(?:phone|iphone|handy|smartphone|ipad|tablet|telefon)\b|\b(?:mit|vom|über|per) (?:(?:meinem|dem) )?(?:handy|telefon|smartphone|ipad|tablet) (?:aus )?(?:steuern|bedienen)\b"));
     if ((phone
         && (use_jai
             || ws.iter().any(|w| matches!(w.as_str(), "link" | "linked" | "linking" | "pair" | "paired" | "pairing" | "qr"))
-            || has_phrase(&lower, &["use you", "connect", "satellite", "set up", "setup", "verbind", "koppel", "benutz", "nutzen", "talk to you", "access you", "on my phone", "from my phone", "get you on", "get jai on", "auf meinem handy", "mit meinem handy", "auf dem handy", "am handy"])
+            || has_phrase(&lower, &["use you", "connect", "satellite", "set up", "setup", "verbind", "koppel", "benutz", "nutzen", "talk to you", "access you", "get you on", "get jai on"])
+            // (He himself there, not "take a screenshot on my phone".)
+            || HIM_THERE.is_match(&lower)
             || lower.contains("mobile link")
             || anywhere))
         || (anywhere && use_jai)
@@ -1383,7 +1386,10 @@ mod tests {
         ] {
             assert_eq!(tool(text), Some("show_mobile_satellite_instructions"), "{text}");
         }
-        for text in ["Netflix doesn't work on my iPad", "I watched a great film on my tablet yesterday", "Ich habe gestern am iPad gezockt"] {
+        for text in ["How do I open your page on my phone?", "Can I control my PC from my phone?", "Kann ich den PC mit meinem Handy steuern?", "Can you hear me? I want JAI on my phone", "Wie kann ich dich auf meinem Handy öffnen?"] {
+            assert_eq!(tool(text), Some("show_mobile_satellite_instructions"), "{text}");
+        }
+        for text in ["How do I take a screenshot on my phone?", "Why is Spotify crashing on my phone?", "Wie mache ich einen Screenshot auf meinem Handy?", "Netflix doesn't work on my iPad", "I watched a great film on my tablet yesterday", "Ich habe gestern am iPad gezockt"] {
             assert_eq!(tool(text), None, "{text}");
         }
         assert_eq!(tool("open spotify"), None);

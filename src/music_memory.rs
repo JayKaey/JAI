@@ -427,6 +427,28 @@ fn most(rows: &[Heard], of: &str) -> Vec<(String, String, usize, i64)> {
     all
 }
 
+/// The songs heard last, the latest first: (its name, whose it is).
+pub fn last_heard(count: usize) -> Vec<(String, String)> {
+    let now = Local::now();
+    let mut all: Vec<(String, String)> = Vec::new();
+    for song in heard(now - chrono::Duration::days(14), now).into_iter().rev() {
+        let one = (crate::music_lyrics::clean_title(&song.title), song.artist);
+        if !all.contains(&one) {
+            all.push(one);
+        }
+        if all.len() >= count {
+            break;
+        }
+    }
+    all
+}
+
+/// The songs of the last month by how often they were heard: (its name, "12 times").
+pub fn most_heard(count: usize) -> Vec<(String, String)> {
+    let now = Local::now();
+    most(&heard(now - chrono::Duration::days(30), now), "song").into_iter().take(count).map(|(name, _, often, _)| (name, times(often))).collect()
+}
+
 fn times(n: usize) -> String {
     match n {
         1 => "once".into(),

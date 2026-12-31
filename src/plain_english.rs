@@ -548,7 +548,9 @@ pub fn known(text: &str) -> Option<String> {
     // (He himself, and what is his, stand in no programme: "when will the party lyrics start on the TV?".)
     static HIS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:you|he|it|that|this|jai|du|er|es|das)(?: (?:(?:be|com|run|air|start|begin|show|go)\w*|to|back|up|again|next|wieder|denn|noch|mal))*$|^(?:the|my|your|die|der|das|meine?) (?:party ?lyrics|lyrics|music|musik|timer|count ?down|clock|uhr|earth|erde|weather|wetter|pictures?|bild(?:er)?|widgets?|window|fenster|app)\b"));
     let what = |c: &regex::Captures| ["a", "b", "c"].iter().find_map(|name| c.name(name)).is_some_and(|what| HIS.is_match(what.as_str()));
-    if ON_TV.captures(&s).is_some_and(|c| !what(&c)) {
+    // (Without a day it may ask what stands on his own TV: `tv::command`.)
+    static THERE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:show|tell) me )?(?:whats|what is) on the (?:tv|telly|television)(?: now| right now)?$|^was läuft(?: denn)?(?: gerade| jetzt)? auf dem (?:tv|telly|fernseher)(?: gerade| jetzt)?$"));
+    if ON_TV.captures(&s).is_some_and(|c| !what(&c)) && !(THERE.is_match(&s) && crate::tv::known().is_some()) {
         let asked = s.trim_start_matches("show me ").trim_start_matches("tell me ");
         return Some(crate::german::as_said(&format!("google {asked}"), text));
     }

@@ -489,6 +489,17 @@ fn last() -> std::sync::MutexGuard<'static, (Option<Print>, Instant)> {
     LAST.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// How far a print is, while one runs: (percent, "layer 12 of 240 · 1:05 h left").
+pub fn progress() -> Option<(u32, String)> {
+    let print = read(&visit(|printer| printer.ask(STATUS)).ok()?);
+    if !matches!(print.doing, Doing::Prints | Doing::Paused | Doing::Readies) {
+        return None;
+    }
+    let layer = if print.layer.1 > 0 { format!("layer {} of {}", print.layer.0, print.layer.1) } else { String::new() };
+    let left = print.left.map(|s| if s >= 3600 { format!("{}:{:02} h left", s / 3600, s / 60 % 60) } else { format!("{} min left", s.div_ceil(60)) }).unwrap_or_default();
+    Some((print.percent, [layer, left].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")))
+}
+
 /// One more look at it. (A printer that does not answer is asked again later.)
 pub fn look() -> Look {
     let answer = visit(|printer| printer.ask(STATUS));

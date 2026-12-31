@@ -62,8 +62,8 @@ pub enum Meant {
 pub fn taken_up(text: &str) -> Option<Meant> {
     let kept = slot().take().filter(|(_, at)| at.elapsed() < STILL);
     let (last, since) = kept.map_or_else(Default::default, |(last, at)| (last, at.elapsed()));
-    // ("Pause the music if it's not Queen": a whole order with its condition.)
-    if crate::toggles::choice(text).is_some() || crate::conditions::command(text).is_some() {
+    // ("Pause the music if it's not Queen": a whole order with its condition. "Make it blue" after a widget: that widget.)
+    if crate::toggles::choice(text).is_some() || crate::conditions::command(text).is_some() || crate::tiles::command(text).is_some() {
         return None;
     }
     let mut meant = meant(&last, text)?;

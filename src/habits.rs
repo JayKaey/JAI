@@ -117,6 +117,15 @@ pub fn streaks(days: &BTreeSet<NaiveDate>, today: NaiveDate) -> (u32, u32) {
     (current, best)
 }
 
+/// Every habit of the last two months: (its name, its run of days up to now, whether it is done today), what is open first.
+pub fn running(today: NaiveDate) -> Vec<(String, u32, bool)> {
+    let logs = all_logs();
+    let names: BTreeSet<&String> = logs.iter().filter(|(_, day, _)| *day + Days::days(60) > today).map(|(name, ..)| name).collect();
+    let mut all: Vec<(String, u32, bool)> = names.into_iter().map(|name| { let days = days_of(&logs, name); (name.clone(), streaks(&days, today).0, days.contains(&today)) }).collect();
+    all.sort_by_key(|(_, streak, done)| (*done, std::cmp::Reverse(*streak)));
+    all
+}
+
 /// The minute of the day a habit is usually logged at (None: too few logs).
 fn usual_minute(logs: &[(String, NaiveDate, u32)], habit: &str) -> Option<u32> {
     let mins: Vec<u32> = logs.iter().filter(|(h, _, _)| h == habit).map(|(_, _, m)| *m).collect();

@@ -435,6 +435,12 @@ fn news_of_one_thing_or_one_place() {
 
 /// Fetches the country's headlines, opens them on a card and says them, every one: after the first three it
 /// sounded as if he had stopped midway (Sir, 2026-12-29).
+/// The headlines of his country's newsroom that writes English.
+pub async fn top(ctx: &ToolContext, count: usize) -> Result<Vec<String>, String> {
+    let source = home(&ctx.config.read(|c| c.whatsapp.default_country_code.clone())).english;
+    Ok(chosen(fetch(&source).await?, &source, Local::now()).into_iter().take(count).map(|story| story.title).collect())
+}
+
 pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     if let Some(topic) = args["topic"].as_str().map(str::trim).filter(|topic| !topic.is_empty()) {
         return about(topic, args["place"] == true, args["language"] == "de").await;

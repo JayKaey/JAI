@@ -329,7 +329,7 @@ async fn handle_tv(mut stream: tokio::net::TcpStream, app: Jai, peer: SocketAddr
             crate::tv::page_says(&req.json());
             respond_json(&mut stream, "200 OK", &json!({ "ok": true })).await;
         }
-        ("GET", "/tv/events") => tv_events(stream, app).await,
+        ("GET", "/tv/events") => tv_events(stream, app, req.param("wide").and_then(|wide| wide.parse().ok()).unwrap_or(1920.0)).await,
         ("GET", "/tv/film") => crate::tv_show::film(stream, req.param("n").unwrap_or(""), req.param("from").and_then(|from| from.parse().ok()).unwrap_or(0.0)).await,
         ("GET", "/tv/quick") => crate::tv_show::quick(stream, req.param("n").unwrap_or("")).await,
         ("GET", "/tv/picture") => match crate::tv_show::picture(req.param("n").and_then(|n| n.parse().ok()).unwrap_or(0)).await {
@@ -383,12 +383,14 @@ async fn handle_party<S: AsyncWrite + Unpin>(stream: &mut S, app: &Jai, req: &Re
     }
 }
 
-/// What the TV's page hears of him as it happens: his colours, how he is, and each piece of his voice.
-async fn tv_events(mut stream: tokio::net::TcpStream, app: Jai) {
+/// What the TV's page hears of him as it happens: his colours, how he is, each piece of his voice, and the widgets it can
+/// not draw by itself as pictures, for a page `wide` pixels wide.
+async fn tv_events(mut stream: tokio::net::TcpStream, app: Jai, wide: f32) {
     use tokio::sync::broadcast::error::RecvError;
     let Some(mut news) = crate::tv::join() else { return };
     let mut line = format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\ndata: {}\n\ndata: {}\n\ndata: {}\n\n", json!({ "at": chrono::Utc::now().timestamp_millis() }), crate::tv_show::now(), crate::party_guests::code());
     let (mut told, mut quiet) = (serde_json::Map::new(), 0);
+    let (mut drawn, mut moves) = (crate::widget_picture::Sent::default(), false);
     loop {
         if !crate::tv::page_lives() || !line.is_empty() && (stream.write_all(line.as_bytes()).await.is_err() || stream.flush().await.is_err()) {
             return;
@@ -399,14 +401,21 @@ async fn tv_events(mut stream: tokio::net::TcpStream, app: Jai) {
                 Err(RecvError::Lagged(_)) => String::new(),
                 Err(RecvError::Closed) => return,
             },
-            _ = tokio::time::sleep(Duration::from_millis(if told.is_empty() { 0 } else { 200 })) => {
+            _ = tokio::time::sleep(Duration::from_millis(match told.is_empty() { true => 0, _ if moves => 100, _ => 200 })) => {
                 quiet += 1;
                 let mut news = core_now(&app);
                 news.insert("quick".to_string(), json!(crate::tv_show::steered()));
                 news.insert("tiles".to_string(), crate::tiles::on_tv());
                 news.retain(|part, now| told.get(part) != Some(&*now));
+                told.extend(news.clone());
+                // (While something else fills the screen, the page hides them.)
+                let behind = matches!(crate::tv_show::now()["show"]["kind"].as_str(), Some("film" | "pictures" | "sign" | "count" | "clock" | "fireworks"));
+                let pictures;
+                (pictures, moves) = if behind { (serde_json::Map::new(), false) } else { drawn.news(wide).await };
+                if !pictures.is_empty() {
+                    news.insert("drawn".to_string(), Value::Object(pictures));
+                }
                 if !news.is_empty() {
-                    told.extend(news.clone());
                     format!("data: {}\n\n", Value::Object(news))
                 } else if quiet % 15 == 0 {
                     // (A page that is gone is noticed by what can't be sent to it.)

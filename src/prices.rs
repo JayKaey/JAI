@@ -38,7 +38,7 @@ const KNOWN: [(&str, &str, &str); 24] = [
     ("swiss franc|(?:schweizer )?franken", "The Swiss franc", "CHFEUR=X"),
 ];
 
-fn known(of: &str) -> Option<(&'static str, &'static str)> {
+pub fn known(of: &str) -> Option<(&'static str, &'static str)> {
     static NAMES: LazyLock<Vec<Regex>> = LazyLock::new(|| KNOWN.iter().map(|(said, ..)| re(&format!("^(?:{said})$"))).collect());
     NAMES.iter().zip(&KNOWN).find(|(name, _)| name.is_match(of)).map(|(_, (_, name, sign))| (*name, *sign))
 }
@@ -107,24 +107,70 @@ async fn asked(path: &str) -> Result<Value, String> {
     })
 }
 
-pub async fn run(args: &Value) -> Result<String, String> {
-    let of = args["of"].as_str().unwrap_or("").trim().to_lowercase();
+/// How it is called and its sign there. (A firm's name comes with its price.)
+async fn sign_of(of: &str) -> Result<(&'static str, String), String> {
     let of = match of.trim_start_matches("the ") {
         "vw" => "volkswagen",
         of => of,
     };
-    if of.is_empty() {
+    if let Some((name, sign)) = known(of) {
+        return Ok((name, sign.to_string()));
+    }
+    let found = asked(&format!("v1/finance/search?q={}&quotesCount=8&newsCount=0", urlencoding::encode(of))).await?;
+    Ok(("", firm(&found, of).ok_or_else(|| format!("I find no share called {of}, Sir."))?))
+}
+
+/// What something stands at, and how it got there.
+pub struct Course {
+    pub name: String,
+    pub price: f64,
+    /// "82,300 €".
+    pub said: String,
+    /// Since yesterday (%).
+    pub today: Option<f64>,
+    /// Day by day over a month, the oldest first.
+    pub course: Vec<f32>,
+}
+
+pub async fn course(of: &str) -> Result<Course, String> {
+    let (name, sign) = sign_of(&of.trim().to_lowercase()).await?;
+    let told = asked(&format!("v8/finance/chart/{}?range=1mo&interval=1d", urlencoding::encode(&sign))).await?;
+    course_in(name, &told["chart"]["result"][0]).ok_or_else(|| AWAY.to_string())
+}
+
+fn course_in(name: &str, told: &Value) -> Option<Course> {
+    let meta = &told["meta"];
+    let mut price = meta["regularMarketPrice"].as_f64()?;
+    let mut days: Vec<f64> = told["indicators"]["quote"][0]["close"].as_array()?.iter().filter_map(Value::as_f64).collect();
+    // (London quotes its shares in pence.)
+    let pence = meta["currency"] == "GBp";
+    if pence {
+        price /= 100.0;
+        days.iter_mut().for_each(|day| *day /= 100.0);
+    }
+    let money = match meta["currency"].as_str().unwrap_or("") {
+        _ if meta["symbol"].as_str().is_some_and(|sign| sign.starts_with('^')) => String::new(),
+        "EUR" => " €".into(),
+        "USD" => " $".into(),
+        "GBP" | "GBp" => " £".into(),
+        code => format!(" {code}"),
+    };
+    let today = days.len().checked_sub(2).map(|at| days[at]).filter(|before| *before > 0.0).map(|before| (price / before - 1.0) * 100.0);
+    let name = if name.is_empty() { firms_name(meta["longName"].as_str().or(meta["shortName"].as_str())?) } else { name.trim_start_matches("The ").to_string() };
+    Some(Course { name, price, said: format!("{}{money}", figure(price)), today, course: days.into_iter().map(|day| day as f32).collect() })
+}
+
+pub async fn run(args: &Value) -> Result<String, String> {
+    let of = args["of"].as_str().unwrap_or("").trim().to_lowercase();
+    if of.trim_start_matches("the ").is_empty() {
         return Err("The price of what, Sir?".into());
     }
-    let (name, sign) = match known(of) {
-        Some((name, sign)) => (name.to_string(), if args["money"] == "USD" { sign.replace("-EUR", "-USD") } else { sign.to_string() }),
-        None => {
-            let found = asked(&format!("v1/finance/search?q={}&quotesCount=8&newsCount=0", urlencoding::encode(of))).await?;
-            (String::new(), firm(&found, of).ok_or_else(|| format!("I find no share called {of}, Sir."))?)
-        }
-    };
+    let (name, mut sign) = sign_of(&of).await?;
+    if args["money"] == "USD" {
+        sign = sign.replace("-EUR", "-USD");
+    }
     let told = asked(&format!("v8/finance/chart/{}?range=1d&interval=1d", urlencoding::encode(&sign))).await?;
-    let line = said(&name, &told["chart"]["result"][0]["meta"], Local::now().date_naive()).ok_or(AWAY)?;
+    let line = said(name, &told["chart"]["result"][0]["meta"], Local::now().date_naive()).ok_or(AWAY)?;
     Ok(crate::kit::say("", line))
 }
 

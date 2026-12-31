@@ -1237,12 +1237,15 @@ pub fn command(original: &str) -> Option<Value> {
         ))
     });
     static CONNECT: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:connect|pair)(?: yourself)? (?:to|with) TV|(?:verbinde? dich|kopple dich) mit TV"));
-    static STATE: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:is|are)(?: there)? (?:anything|something|(?:the |my |any )?(?:music|songs?))(?: of yours| of mine)?(?: still)?(?: playing| running)? (?:on|from|over) TV|(?:(?:show|tell)(?: me| us)? )?(?:whats|what is|(?:what|which) song is)(?: playing| running)? on TV|(?:find|look for|search for) TV|(?:is|are you connected to|can you (?:see|find|reach)|do you (?:see|know)|did i leave|(?:can you )?(?:control|work|operate)) TV(?: (?:on|off|connected|there))?|(?:such|suche|findest du|siehst du) TV|ist TV (?:an|aus|verbunden)|(?:what|which)(?: kind of| sort of)? TV (?:do i have|is (?:it|that))|was für (?:einen |ein )?TV habe? ich"));
+    static STATE: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:is|are)(?: there)? (?:anything|something|(?:the |my |any )?(?:music|songs?))(?: of yours| of mine)?(?: still)?(?: playing| running)? (?:on|from|over) TV|(?:find|look for|search for) TV|(?:is|are you connected to|can you (?:see|find|reach)|do you (?:see|know)|did i leave|(?:can you )?(?:control|work|operate)) TV(?: (?:on|off|connected|there))?|(?:such|suche|findest du|siehst du) TV|ist TV (?:an|aus|verbunden)|(?:what|which)(?: kind of| sort of)? TV (?:do i have|is (?:it|that))|was für (?:einen |ein )?TV habe? ich"));
     let text = normalize_phrase(original);
     let text = text.trim();
     // ("What's on TV?" asks for the programme, "what's on the TV?" for what stands there.)
     static PROGRAMME: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:show|tell)(?: me| us)? )?(?:whats|what is)(?: playing| running)? on (?:tv|telly|television)$"));
-    let asks = STATE.is_match(text) && !PROGRAMME.is_match(text);
+    // What is to be seen there.
+    static SHOWN: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:(?:show|tell)(?: me| us)? )?(?:whats|what is|what stands|(?:what|which) song is)(?: playing| running| standing)?(?: there)? on TV(?: now| right now| rn)?|what (?:are you|do you) show(?:ing)?(?: me| us)? on TV|what does TV show|was (?:läuft|ist|steht|zeigst du|zeigst du mir)(?: denn)?(?: da)?(?: gerade| jetzt)? auf TV(?: gerade| jetzt)?|was zeigt TV(?: gerade| jetzt)?"));
+    let asks = if PROGRAMME.is_match(text) { None } else if SHOWN.is_match(text) { Some("shows") } else { STATE.is_match(text).then_some("status") };
+    let asked = || asks.map(|action| json!({ "action": action }));
     if MUSIC.is_match(text) {
         return Some(json!({ "action": "show", "what": "music" }));
     }
@@ -1390,7 +1393,7 @@ pub fn command(original: &str) -> Option<Value> {
         // ("Put it up on the TV".)
         name = name.strip_suffix(" up").filter(|it| is_it(it)).unwrap_or(name);
         if ASKS.is_match(name) {
-            return asks.then(|| json!({ "action": "status" }));
+            return asked();
         }
         if let Some((called, _, _)) = app_named(name) {
             return Some(json!({ "action": "open", "app": called }));
@@ -1430,7 +1433,7 @@ pub fn command(original: &str) -> Option<Value> {
     if CONNECT.is_match(text) {
         return Some(json!({ "action": "connect" }));
     }
-    asks.then(|| json!({ "action": "status" }))
+    asked()
 }
 
 /// Whether it is only pointed at.
@@ -1488,7 +1491,7 @@ fn by_its_name(text: &str, figure: &dyn Fn(&str) -> Option<i64>) -> Option<Value
 }
 
 pub fn only_looks(args: &Value) -> bool {
-    matches!(args["action"].as_str(), Some("status" | "ears")) || args["action"] == "volume" && args["by"] == 0 || args["only"] == "tell"
+    matches!(args["action"].as_str(), Some("status" | "shows" | "ears")) || args["action"] == "volume" && args["by"] == 0 || args["only"] == "tell"
 }
 
 pub fn definition() -> Value {
@@ -1496,7 +1499,7 @@ pub fn definition() -> Value {
         "name": TOOL,
         "description": "Sir's Samsung TV in the living room: J.A.I. talks from the TV (\"talk from the TV\", \"come back to the PC\"), turns the TV on or off, louder or quieter, mutes it, changes its channel or HDMI source, opens YouTube, Netflix or another app on the TV, shows the PC's screen, a window, music, pictures, a timer or the countdown on the TV, plays a video there, says something to whoever is downstairs, puts himself onto the TV as an app.",
         "parameters": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["talk", "on", "off", "volume", "mute", "open", "pause", "play", "channel", "source", "connect", "forget", "ears", "status", "show", "watch", "say", "app"]},
+            "action": {"type": "string", "enum": ["talk", "on", "off", "volume", "mute", "open", "pause", "play", "channel", "source", "connect", "forget", "ears", "status", "shows", "show", "watch", "say", "app"]},
             "on": {"type": "boolean", "description": "for talk and mute: true = from the TV, muted"},
             "app": {"type": "string", "description": "YouTube, Netflix, Prime Video, Disney Plus, Spotify"},
             "what": {"type": "string", "enum": ["window", "music", "pictures", "sign", "timer", "clock", "new_year", "fireworks", "nothing"], "description": "for show"},
@@ -1624,17 +1627,28 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         "open" if app_named(args["app"].as_str().unwrap_or("")).is_none() => {
             return crate::tv_show::run(ctx, &crate::tv_show::asked(&args["app"].as_str().unwrap_or("").to_lowercase(), true)).await;
         }
-        "status" => match reach().await {
-            Some(_) if crate::tv_player::on() => match crate::music::now_playing().await.filter(|p| p.playing && !p.title.is_empty()) {
-                Some(p) => format!("Your music is on the TV, Sir: {}{}.", p.title, if p.artist.is_empty() { String::new() } else { format!(" by {}", p.artist) }),
-                None => "The TV waits for your music, Sir.".to_string(),
-            },
-            Some((tv, true)) if on_stage() => format!("I'm speaking from your TV, Sir ({}).", tv.name),
-            Some((tv, true)) => format!("Your TV is on, Sir ({}).", tv.name),
-            Some((tv, false)) => format!("Your TV is asleep, Sir ({}).", tv.name),
-            None if known().is_some() => "Your TV is off, Sir.".to_string(),
-            None => return Err(NOT_THERE.into()),
-        },
+        // ("shows": what is to be seen there; "status": whether it is on.)
+        action @ ("status" | "shows") => {
+            let there = crate::tv_show::standing();
+            let music = crate::tv_player::on() || there.as_deref() == Some("your music");
+            match reach().await {
+                Some((_, true)) if action == "shows" && !music && there.is_some() => format!("On your TV, Sir: {}.", there.unwrap_or_default()),
+                Some(_) if music => match crate::music::now_playing().await.filter(|p| p.playing && !p.title.is_empty()) {
+                    Some(p) => format!("Your music is on the TV, Sir: {}{}.", p.title, if p.artist.is_empty() { String::new() } else { format!(" by {}", p.artist) }),
+                    None => "The TV waits for your music, Sir.".to_string(),
+                },
+                Some((tv, true)) if action == "shows" => match apps_there(&tv).await.into_iter().find(|(_, front)| *front) {
+                    Some((app, _)) => format!("{app} is open on your TV, Sir."),
+                    None if on_stage() => "Only me, Sir.".to_string(),
+                    None => "Nothing of mine, Sir, and no app I know.".to_string(),
+                },
+                Some((tv, true)) if on_stage() => format!("I'm speaking from your TV, Sir ({}).", tv.name),
+                Some((tv, true)) => format!("Your TV is on, Sir ({}).", tv.name),
+                Some((tv, false)) => format!("Your TV is asleep, Sir ({}).", tv.name),
+                None if known().is_some() => "Your TV is off, Sir.".to_string(),
+                None => return Err(NOT_THERE.into()),
+            }
+        }
         action => {
             // (An app to be opened there wakes it.)
             let tv = if action == "open" { awake(vault).await? } else { switched_on().await? };
@@ -1827,7 +1841,13 @@ mod tests {
             ("Turn on the TV and play my music on it", json!({"action": "show", "what": "music"})),
             ("No more music on the TV", json!({"action": "show", "what": "nothing"})),
             ("Is my music still on the TV?", json!({"action": "status"})),
-            ("What's playing on the TV?", json!({"action": "status"})),
+            ("What's playing on the TV?", json!({"action": "shows"})),
+            ("What is on the TV?", json!({"action": "shows"})),
+            ("What's on my TV right now?", json!({"action": "shows"})),
+            ("What are you showing on the TV?", json!({"action": "shows"})),
+            ("What does the TV show?", json!({"action": "shows"})),
+            ("Was läuft gerade auf dem Fernseher?", json!({"action": "shows"})),
+            ("Was zeigt der Fernseher?", json!({"action": "shows"})),
             ("Spiel Thunderstruck auf dem Fernseher", json!({"action": "watch", "topic": "thunderstruck", "own": true})),
             ("Play a video about black holes on the TV", json!({"action": "watch", "topic": "black holes", "own": false})),
             ("Show my holiday pictures on the TV", json!({"action": "show", "what": "pictures", "of": "", "query": "holiday"})),
@@ -1873,7 +1893,7 @@ mod tests {
             ("Fernseher ausschalten", json!({"action": "off"})),
             ("Kannst du den Fernseher ausmachen?", json!({"action": "off"})),
             ("Fernseher einschalten", json!({"action": "on"})),
-            ("Show me what is on the TV", json!({"action": "status"})),
+            ("Show me what is on the TV", json!({"action": "shows"})),
             ("The TV on?", json!({"action": "status"})),
             ("Der Fernseher an?", json!({"action": "status"})),
             ("Kannst du den Fernseher anmachen?", json!({"action": "on"})),

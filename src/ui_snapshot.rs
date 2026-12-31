@@ -57,6 +57,8 @@ fn unit(c: Color32) -> [f32; 4] {
 pub struct Snapshot {
     pub ctx: egui::Context,
     textures: HashMap<TextureId, Texture>,
+    /// Let go with the last frame, whose shapes may still have shown them.
+    gone: Vec<TextureId>,
     size: egui::Vec2,
     /// What the canvas is before anything is drawn (premultiplied): black, or nothing at all
     /// for a surface the desktop shows through (J.A.I.OS's shell).
@@ -70,10 +72,13 @@ impl Snapshot {
         crate::holo::install_fonts(&ctx);
         // Measured as it rests: no window entrance or exit moves what is checked.
         ctx.data_mut(|d| d.insert_temp(egui::Id::new(crate::gui::STILL_WINDOWS), true));
-        Self { ctx, textures: HashMap::new(), size, clear: [0.0, 0.0, 0.0, 1.0] }
+        Self { ctx, textures: HashMap::new(), gone: Vec::new(), size, clear: [0.0, 0.0, 0.0, 1.0] }
     }
 
     fn apply(&mut self, delta: &egui::TexturesDelta) {
+        for id in std::mem::replace(&mut self.gone, delta.free.clone()) {
+            self.textures.remove(&id);
+        }
         for (id, d) in &delta.set {
             let (w, h, texels): (usize, usize, Vec<[f32; 4]>) = match &d.image {
                 epaint::ImageData::Color(img) => (img.size[0], img.size[1], img.pixels.iter().map(|c| unit(*c)).collect()),
@@ -96,6 +101,11 @@ impl Snapshot {
                 }
             }
         }
+    }
+
+    /// From the next frame on it is so large (points).
+    pub fn sized(&mut self, size: egui::Vec2) {
+        self.size = size;
     }
 
     /// The screen this context draws.
@@ -140,7 +150,7 @@ impl Snapshot {
     /// `rasterise` on up to `threads` threads, each filling a band of the rows with every mesh in
     /// turn: a pixel is blended just as on one thread. (J.A.I.OS's shell draws all it shows this
     /// way, on the thread that also takes Sir's clicks.)
-    fn rasterise_on(&self, shapes: Vec<epaint::ClippedShape>, ppp: f32, threads: usize) -> Canvas {
+    pub fn rasterise_on(&self, shapes: Vec<epaint::ClippedShape>, ppp: f32, threads: usize) -> Canvas {
         let primitives = self.ctx.tessellate(shapes, ppp);
         let (w, h) = ((self.size.x * ppp).round() as usize, (self.size.y * ppp).round() as usize);
         // (epaint hands points; a GPU backend scales them to pixels, so does this.)
@@ -222,6 +232,19 @@ fn fill(band: &mut [[f32; 4]], width: usize, top: usize, mesh: &epaint::Mesh, cl
 }
 
 impl Canvas {
+    /// Its pixels as picture files want them, a byte each for red, green, blue and how solid it is. (Light that adds up has
+    /// no solidity of its own: it is as solid as it is bright.)
+    pub fn rgba(&self) -> Vec<u8> {
+        let byte = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
+        self.pixels
+            .iter()
+            .flat_map(|[r, g, b, a]| {
+                let solid = a.max(*r).max(*g).max(*b);
+                if solid <= 0.0 { [0; 4] } else { [byte(r / solid), byte(g / solid), byte(b / solid), byte(solid)] }
+            })
+            .collect()
+    }
+
     /// The weights of the triangle's three corners at a sample point (all ≥ 0 inside it).
     fn weights(v: &[&epaint::Vertex; 3], area: f32, px: f32, py: f32) -> [f32; 3] {
         let w0 = ((v[1].pos.x - px) * (v[2].pos.y - py) - (v[2].pos.x - px) * (v[1].pos.y - py)) / area;

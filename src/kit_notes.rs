@@ -25,6 +25,12 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 // ---------------------------------------------------------------------------- notebook ----
 
 const NOTE: &str = "note";
+
+/// The note he took last.
+pub fn latest() -> Option<String> {
+    let (_, note, _) = crate::kit::list(NOTE).into_iter().max_by(|a, b| a.2.cmp(&b.2))?;
+    note["text"].as_str().map(str::to_string)
+}
 pub const NOTEBOOK: &str = "kit_notebook";
 
 static NOTE_ADD: LazyLock<Regex> = LazyLock::new(|| {

@@ -645,6 +645,7 @@ fn first_half() -> Vec<Way> {
             ],
         ),
         // ------------------------------------------------------------------ snippets ----
+        shape("show the clock on my screen", &[r"(?:show|display|zeige?)(?: me| us| mir| uns)? (?:the |die )?(?:time|uhrzeit|zeit) (?:on|auf) (?:my |the |dem |meinem |den )?(?:main |haupt)?(?:screen|desktop|pc|monitor|bildschirm|display)"]),
         shape("list my snippets", &[r"<SHOW> <ART>(?:saved |stored |text )*<SNIPS>", r"(?:what|which|welche) <SNIPS>(?: do i have| have i (?:got|saved)| are there| are saved| exist| habe ich| gibt es)", r"(?:what are|was sind) (?:my|meine) <SNIPS>", r"(?:my |meine )?<SNIPS>", r"(?:do i have|have i got|habe ich)(?: any| irgendwelche)? <SNIPS>"]),
         shape(
             "delete the snippet {name}",

@@ -23,7 +23,7 @@ Speech recognition, answers, and the voice all run locally. Setup downloads the 
 - “Jay, talk from the TV”, “Jay, move the party lyrics to my TV” or “Jay, count down to New Year on the TV.” [He speaks from your Samsung TV](GUIDE.md#samsung-tv), shows there what you want and works it like its remote, and he can stand among its apps as one of his own.
 - “Jay, let me listen to the music on my phone.” [Phone page](GUIDE.md#phone-page): what your PC plays, wherever you are.
 - “Jay, show me the Earth on my iPad.” His page and his windows fit any screen: a phone, an iPad held either way or split in two, a laptop.
-- “Jay, put a clock and the weather on the TV” or “Jay, make a widget that shows my next lesson.” [Widgets on your TV and your desktop](GUIDE.md#widgets-on-the-tv-and-the-desktop): one he has not got he builds.
+- “Jay, make a widget with my next lesson, the weather and a graph of my CPU”, then “make it prettier.” [Any widget you can describe](GUIDE.md#widgets-on-the-tv-and-the-desktop), on your TV and your desktop, by word or by hand in the widget studio.
 - “Jay, play my music on the TV”, “Jay, let my guests in” or “Jay, let's do a quiz.” [Your guests have a page of their own](GUIDE.md#samsung-tv) for songs, pictures and answers.
 - On your phone, log in once on [his page](GUIDE.md#phone-page): talk to him, turn the Earth with your fingers, open his windows there and use the phone as the PC's touchpad and your TV's remote.
 - “Jay, turn off the screens.” They all go dark while the PC goes on, [now or at a time](GUIDE.md#pc-power).
