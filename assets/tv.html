@@ -33,7 +33,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
 #qTime{position:absolute;left:5vw;top:46.6vw;width:69vw;height:.5vw;background:rgba(255,255,255,.12)}#qTime i{display:block;height:100%;transform-origin:0 0}#quiz.join #qTime,#quiz.over #qTime,#quiz.told #qTime{visibility:hidden}
 #qRank{position:absolute;right:3vw;top:19.5vw;width:19vw;margin:0;padding:0;list-style:none;font-size:1.7vw}#qRank li{display:flex;justify-content:space-between;padding:.62vw 0;border-top:1px solid rgba(255,255,255,.14)}#qRank span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}#qRank em{font-style:normal;padding-left:1vw}#qRank i{font-style:normal;font-size:.8em;padding-right:.8vw}#quiz.in ~ #note{visibility:hidden}
 #quiz.join #qRank{left:5vw;top:21vw;width:40vw;right:auto;font-size:2.6vw}#quiz.over #qRank{left:5vw;top:20vw;width:54vw;right:auto;font-size:3vw}
-.tiles{position:absolute;top:4vw;left:3.4vw;transform-origin:0 0}#right{left:auto;right:3.4vw;transform-origin:100% 0}#codes.in ~ #right{top:19vw}.tiled body:not([class]) #words,.tiled body[class=""] #words,.tiled .music #words{left:27%;right:27%}.tiled .music #big,.tiled .music #label{left:28%;right:28%}
+.music .song{display:none}.tiles{position:absolute;top:4vw;left:3.4vw;transform-origin:0 0}#right{left:auto;right:3.4vw;transform-origin:100% 0}#codes.in ~ #right{top:19vw}.tiled body:not([class]) #words,.tiled body[class=""] #words,.tiled .music #words{left:27%;right:27%}.tiled .music #big,.tiled .music #label{left:28%;right:28%}
 .film .tiles,.pictures .tiles,.sign .tiles,.count .tiles,.clock .tiles,.fireworks .tiles,#quiz.in ~ .tiles,#codes.big ~ .tiles,#guest.far.in ~ .tiles{display:none}
 .tiles section{width:21em;margin:0 0 2.3em}#right section{margin-left:auto}.tiles .old{opacity:.45}.tiles h2{margin:0 0 .75em;padding-top:.8em;border-top:1px solid rgba(255,255,255,.22);font:400 .74em "Labels",sans-serif;letter-spacing:.16em;text-transform:uppercase;opacity:.7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tiles div{display:flex;align-items:center}.tiles svg{flex:none;width:4em;height:4em;margin:0 .9em 0 -.2em;overflow:visible}.tiles b{font:400 4.5em/1.1 "Figures","Barlow",sans-serif;white-space:nowrap}.tiles .time b{font-size:5.6em;line-height:1}.tiles i{margin-left:.6em;font-style:normal;font-size:1.25em;opacity:.65}.tiles .time i{align-self:flex-end;margin:0 0 .3em .4em;font:1.9em "Figures","Barlow",sans-serif;opacity:1}
@@ -76,7 +76,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
     note();
   }
   // (Under what stands there his words need its place.)
-  function note() { $("note").textContent = away ? "J.A.I. IS UPSTAIRS" : sound.state !== "running" ? "PRESS OK TO HEAR ME" : Date.now() - born < 20000 && !here ? "OK   SPEAK OR WRITE" : ""; }
+  function note() { $("note").textContent = away ? "J.A.I. IS UPSTAIRS" : sound.state !== "running" ? "PRESS OK TO HEAR ME" : Date.now() - born < 20000 && bare() ? "OK   SPEAK OR WRITE" : ""; }
   function piece(n, of) {
     return new Promise(function (done, no) {
       var r = new XMLHttpRequest(), asked = performance.now(); r.open("GET", at("/tv/" + (of || "voice") + "?n=" + n)); r.responseType = "arraybuffer"; r.timeout = 9000;
@@ -234,7 +234,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
       list.forEach(function (t) {
         if (t.right !== (side === "right")) return;
         var box = put("section", "", column), now;
-        box.style.fontSize = Math.min(t.size, 1.3) + "vw"; if (t.old) box.className = "old";
+        box.style.fontSize = Math.min(t.size, 1.3) + "vw"; if (t.old) box.className = "old"; if (t.name === "music") box.className += " song";
         if (t.drawn) { box.style.width = 21 * (238 * t.wide - 30) / 208 + "em"; painted(t.name).style.width = 21 * 238 * t.wide / 208 + "em"; box.appendChild(painted(t.name)); return; }
         if (t.label) put("h2", t.label, box);
         if (t.cover) box.appendChild(pictured(t.cover));
@@ -319,16 +319,18 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
   }
 
   // ---- what stands there beside him: a film of the PC, its music, pictures, a sign, the time that is left ----------
+  // (Music alone shows nothing of its own: he stands there as ever, with Sir's widgets beside him.)
+  function bare() { return !here || here.kind === "music" && !here.cover; }
   var here = null, until = 0, held = false, film = $("film"), feed = null, seen = 0, turns = 0, written = "", began = 0;
   function stand(s) {
     // (Music goes on beneath what comes: the same film.)
     var same = here && s && here.n === s.n, song = s && s.song || {}, goes = !!(feed && !held && s && s.film === feed.n);
     if (!same) { ends(goes); held = false; written = ""; began = performance.now(); $("big").className = ""; $("big").style.fontSize = $("big").style.color = ""; $("big").textContent = $("label").textContent = ""; $("cover").className = ""; $("cover").removeAttribute("src"); rockets = []; sparks = []; f.clearRect(0, 0, sky.width, sky.height); }
-    if (s && s.kind === "music" && !(same && here.song && here.song.title === song.title)) {
+    if (s && s.cover && !(same && here.song && here.song.title === song.title)) {
       $("big").textContent = song.title || ""; $("label").textContent = song.artist || ""; $("cover").className = "";
       if (song.title) $("cover").src = at("/tv/cover?of=" + encodeURIComponent(song.title));
     }
-    here = s; document.body.className = s ? s.kind : ""; note();
+    here = s; document.body.className = bare() ? "" : s.kind; note();
     if (s && s.ms !== undefined) until = s.at && near < 1e9 ? s.at - gap : performance.now() + s.ms;
     hands();
     if (!s) return;
@@ -672,7 +674,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
   }
   // Him as the PC draws him: in the middle, small beside what stands there, or his voice alone.
   function core(ms, dt, time) {
-    var h = window.innerHeight, sounds = playing.length && sound.currentTime < free, sum = 0, k, target, now = new Date(), alone = here && !(here.kind === "music" && !$("cover").className);
+    var h = window.innerHeight, sounds = playing.length && sound.currentTime < free, sum = 0, k, target, now = new Date(), alone = !bare() && !(here.kind === "music" && !$("cover").className);
     if (sounds) {
       ear.getFloatTimeDomainData(moment); for (k = 0; k < moment.length; k++) sum += moment[k] * moment[k];
       active = time;
@@ -683,7 +685,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
     // (Taken away he is emptied, so that he comes back with a new picture, not with his last one.)
     if (alone && talk < .02) { if (!his.style.display) { his.style.display = "none"; him.clear(); } return; }
     his.style.display = "";
-    var top = Math.round(h * (alone ? .86 : here ? .36 : .42) - side / 2) + "px";
+    var top = Math.round(h * (alone ? .86 : bare() ? .42 : .36) - side / 2) + "px";
     if (top !== place) his.style.top = place = top;
     him.draw(dt, his.width / side, side / 2, side / 2, h * (alone ? .2 : .215), alone, now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds() + now.getMilliseconds() / 1000);
   }
@@ -697,7 +699,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
     talk += ((playing.length && sound.currentTime < free ? 1 : 0) - talk) * Math.min(1, dt * 7);
     if (him) core(ms, dt, performance.now());
     // (What draws nothing is away: a film runs smoothest with nothing over it.)
-    var needed = here ? talk > .02 || here.kind !== "film" && here.kind !== "pictures" && here.kind !== "sign" : !him;
+    var needed = bare() ? !him : talk > .02 || here.kind !== "film" && here.kind !== "pictures" && here.kind !== "sign";
     canvas.style.display = needed ? "" : "none"; sky.style.display = here && (here.kind === "fireworks" || here.year) ? "" : "none";
     // (And while he counts the year's last seconds.)
     var still = until - performance.now(), low = feed && here && here.year && count[0] && still < 11000 && still > -3500;
@@ -706,7 +708,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
     if (!needed) return;
     g.globalCompositeOperation = "source-over"; g.clearRect(0, 0, w, h);
     var x = w / 2, y = h * .43, r = h * .2;
-    if (!here) {
+    if (bare()) {
       g.globalCompositeOperation = "lighter"; g.lineJoin = "round";
       if (talk < .98) rings(x, y, r, t, (1 - talk) * (away ? .25 : 1));
       if (talk > .02) voice(x, y, h * .42, t, talk);

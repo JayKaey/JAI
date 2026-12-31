@@ -1251,13 +1251,25 @@ pub fn command(original: &str) -> Option<Value> {
     static SHOWN: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:(?:show|tell)(?: me| us)? )?(?:whats|what is|what stands|(?:what|which) song is)(?: playing| running| standing)?(?: there)? on TV(?: now| right now| rn)?|what (?:are you|do you) show(?:ing)?(?: me| us)? on TV|what does TV show|was (?:läuft|ist|steht|zeigst du|zeigst du mir)(?: denn)?(?: da)?(?: gerade| jetzt)? auf TV(?: gerade| jetzt)?|was zeigt TV(?: gerade| jetzt)?"));
     let asks = if PROGRAMME.is_match(text) { None } else if SHOWN.is_match(text) { Some("shows") } else { STATE.is_match(text).then_some("status") };
     let asked = || asks.map(|action| json!({ "action": action }));
-    if MUSIC.is_match(text) {
+    // ("… without the cover", "… in the background": as it plays there anyway. "Hide the cover": the music goes on.)
+    static UNSEEN: LazyLock<Regex> = LazyLock::new(|| re(r" (?:without (?:(?:the|a|any|showing|seeing|its|album|song|big|me) )*(?:cover|song|picture|it|this|that|anything|artwork|screen)|in the background|ohne (?:(?:das|ein|dass?) )*(?:album ?)?(?:cover|bild)|im hintergrund)$"));
+    static NO_COVER: LazyLock<Regex> = LazyLock::new(|| {
+        rule(concat!(
+            r"(?:hide|remove|close|clear|take(?: away)?|turn off|get rid of) (?:(?:the|that|this|my|big|large|album|song|songs|music) )*(?:cover|artwork|album art)(?: (?:off|from|on) TV)?|(?:only|just)(?: play)? the (?:sound|music) (?:on|from|through|over) TV",
+            r"|(?:nimm|mach|blende?|entferne?) (?:(?:das|dieses|große) )*(?:album ?)?cover(?: (?:vom|von|auf|am) TV)?(?: (?:weg|aus|runter|herunter|ab))?|nur (?:den|die) (?:ton|musik) (?:auf|über|am|vom) TV"
+        ))
+    });
+    let heard = UNSEEN.replace(text, "");
+    if NO_COVER.is_match(text) && (named(text) || crate::tv_show::kind() == "cover") {
+        return Some(json!({ "action": "show", "what": "music", "cover": false }));
+    }
+    if MUSIC.is_match(&heard) {
         return Some(json!({ "action": "show", "what": "music" }));
     }
     // ("Play Thunderstruck over the TV": the sound alone; "on the TV" may be a video, `tv_show::watch`.)
     static SONG: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:(?:i|we) (?:want|wanna|would like|d like) to (?:play|hear) |id like to (?:play|hear) |(?:play|put on|start)(?: me| us)? )(?P<a>.+?) (?:through|over|via|out of) TV|(?:spiele?|lass)(?: mir| uns)? (?P<b>.+?) (?:über|durch|aus) TV(?: ab| laufen)?"));
     static SEEN: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:videos?|films?|movies?|clips?|screen|monitor|window|pictures?|photos?|slide ?show|bildschirm|fenster|bilder|fotos)\b"));
-    if let Some(song) = SONG.captures(text).and_then(|c| c.name("a").or(c.name("b"))).filter(|song| !SEEN.is_match(song.as_str())) {
+    if let Some(song) = SONG.captures(&heard).and_then(|c| c.name("a").or(c.name("b"))).filter(|song| !SEEN.is_match(song.as_str())) {
         return Some(json!({ "action": "show", "what": "music", "first": format!("play {}", song.as_str()) }));
     }
     // (It is there, and Sir wants it back.)
@@ -1508,6 +1520,7 @@ pub fn definition() -> Value {
             "on": {"type": "boolean", "description": "for talk and mute: true = from the TV, muted"},
             "app": {"type": "string", "description": "YouTube, Netflix, Prime Video, Disney Plus, Spotify"},
             "what": {"type": "string", "enum": ["window", "music", "pictures", "sign", "timer", "clock", "new_year", "fireworks", "nothing"], "description": "for show"},
+            "cover": {"type": "boolean", "description": "for music: the song's cover in large"},
             "of": {"type": "string", "description": "for show: screen, second monitor, or the program"},
             "topic": {"type": "string", "description": "for watch: the video"},
             "text": {"type": "string", "description": "for say and sign: the words"},
@@ -1758,6 +1771,17 @@ mod tests {
             ("Let the TV play what my PC plays", json!({"action": "show", "what": "music"})),
             ("Spiel den Ton vom PC auf dem Fernseher ab", json!({"action": "show", "what": "music"})),
             ("Play my music on the TV", json!({"action": "show", "what": "music"})),
+            ("Play my music on the TV without the cover", json!({"action": "show", "what": "music"})),
+            ("Play my music on the TV without showing it", json!({"action": "show", "what": "music"})),
+            ("Play the music on my TV in the background", json!({"action": "show", "what": "music"})),
+            ("Take the cover off the TV", json!({"action": "show", "what": "music", "cover": false})),
+            ("Hide the album cover on the TV", json!({"action": "show", "what": "music", "cover": false})),
+            ("Just play the music on the TV", json!({"action": "show", "what": "music", "cover": false})),
+            ("Spiel meine Musik auf dem Fernseher ohne das Cover", json!({"action": "show", "what": "music"})),
+            ("Show the cover on the TV", json!({"action": "show", "what": "music", "cover": true})),
+            ("Show the album cover on my TV", json!({"action": "show", "what": "music", "cover": true})),
+            ("Show my music on the TV", json!({"action": "show", "what": "music", "cover": true})),
+            ("Zeig das Cover auf dem Fernseher", json!({"action": "show", "what": "music", "cover": true})),
             ("Let the music come from the TV", json!({"action": "show", "what": "music"})),
             ("Spiel die Musik über den Fernseher", json!({"action": "show", "what": "music"})),
             ("Find my Samsung TV", json!({"action": "status"})),

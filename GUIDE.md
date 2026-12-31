@@ -3482,8 +3482,11 @@ which it fetches what your programs play, as from a radio station (`/tv/sound…
 time alone). Songs change by themselves; you choose and pause them as always, and the TV follows a few
 seconds later. No two makes take the same form of sound: he offers MP3, WAV, raw sound and a film without
 pictures one after another, those the TV names first, and remembers which one played. Where his page stands
-on the TV, the music sounds from there, with the song's title and cover; if he comes to the TV later, it
-moves there with him. "Take the music off the TV" ends it, and so does leaving it with the TV's remote.
+on the TV, the music sounds from there, and nothing else changes: he stands in the middle and your widgets at
+the sides. "Show the cover on the TV" puts the song there in large, its title beneath it, and the music widget
+steps aside meanwhile; "hide the cover on the TV" brings him and the widget back, and the music plays on. If he comes to
+the TV later, it moves there with him. "Take the music off the TV" ends it, and so does leaving it with the
+TV's remote.
 
 **Your guests** (`party_guests.rs`). "Let my guests in" puts a code on the TV (while he isn't there, on
 this PC's screen; "show the party code on the TV" brings him there with it), for forty seconds each time

@@ -5271,9 +5271,28 @@ pub(crate) fn own_sound_order(text: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::tones::command(&s, text).map(|a| (crate::tones::TOOL, a)))
 }
 
+/// "Can we hear Thunderstruck?", "ich will AC/DC hören", "put Thunderstruck on": the order to play it, where it is
+/// in Sir's library or named with its singer. (Else it may be the news, a story or the kettle.)
+fn wants_to_hear(text: &str) -> Option<String> {
+    static HEAR: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(concat!(
+        r"^(?:(?:(?:(?:i|we|my friends?) (?:really )?(?:wants?|wanna|would like|d like)(?: to)?|(?:can|could|may) (?:i|we)|lets|let us) (?:hear|listen to)|(?:i|we) feel like (?:hearing|listening to)) (?:the song |some )?(?P<en>.+?)(?: now)?",
+        r"|(?:(?:ich|wir) (?:will|wollen|möchten?|würden? gerne?)|(?:können|kann|könnten) (?:wir|ich)|lass uns)(?: mal| jetzt)* (?:das lied )?(?P<de>.+?) hören|(?:put|throw) (?P<on>.+?) on)$"
+    )));
+    static TOLD: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"^(?:an?|the|some|eine?n?|die|das) (?:story|stories|joke|jokes|poem|news|summary|geschichte|witz|gedicht)\b"));
+    let s = intents::normalize_phrase(text);
+    let c = HEAR.captures(&s)?;
+    let on = c.name("on");
+    let name = c.name("en").or(c.name("de")).or(on)?.as_str();
+    let sung = on.is_none() && (name.contains(" by ") || name.contains(" von ")) && !TOLD.is_match(name);
+    (sung || crate::music::quick_lookup(name).is_some()).then(|| format!("play {name}"))
+}
+
 /// Run explicit music requests before integration questions and stale conversation context.
 /// Known names continue using the full intent parser; an uncached multiword song can be searched.
 pub(crate) fn precision_music_intent(text: &str) -> Option<Intent> {
+    if let Some(play) = wants_to_hear(text) {
+        return precision_music_intent(&play);
+    }
     if !integration_router::has_music_language(text) { return None; }
     let normalized = intents::normalize_phrase(text);
     // ("Play my playlist when I make a fist", "… when I leave the room": not now. "Play GTA 5": a game.
@@ -5981,6 +6000,22 @@ fn spoken_reading(t: &crate::telemetry::SystemTelemetry, reading: Option<&str>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wish_to_hear_a_song_plays_it() {
+        for (said, song, by) in [
+            ("I want to hear Highway to Hell by AC/DC", "highway to hell", "ac dc"),
+            ("Can we listen to Highway to Hell by AC/DC?", "highway to hell", "ac dc"),
+            ("Let's hear Highway to Hell by AC/DC now.", "highway to hell", "ac dc"),
+            ("Ich will Highway to Hell von AC/DC hören", "highway to hell", "ac dc"),
+        ] {
+            let Some(Intent::Tool { name: "control_music", args }) = precision_music_intent(said) else { panic!("{said}") };
+            assert_eq!((args["action"].as_str(), args["song_name"].as_str(), args["artist_name"].as_str()), (Some("play"), Some(song), Some(by)), "{said}");
+        }
+        for said in ["I want to hear a story by the brothers Grimm", "I want to hear the news", "Can we hear the kettle", "Put the kettle on", "Put the lights on", "I want to hear what you think", "Ich will nichts mehr davon hören"] {
+            assert!(precision_music_intent(said).is_none(), "{said}");
+        }
+    }
 
     #[test]
     fn a_question_in_other_peoples_words_is_no_offer_of_his() {

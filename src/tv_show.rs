@@ -99,6 +99,12 @@ pub fn stands() -> bool {
     !lock().what.is_null()
 }
 
+/// What stands there, in a word for the phone's page ("cover": the song in large).
+pub fn kind() -> Value {
+    let show = lock();
+    if show.what["cover"] == true { json!("cover") } else { show.what["kind"].clone() }
+}
+
 /// Puts something there, or takes it away (null): its number.
 fn put(what: Value, film: Option<Film>, pictures: Vec<PathBuf>) -> u64 {
     let next = if let Some(Film::View(id)) = &film { id.clone() } else { String::new() };
@@ -224,6 +230,9 @@ pub fn asked(name: &str, plays: bool) -> Value {
     // ("Play my party playlist": here, and its sound goes there.)
     static LIST: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:playlists?|albums?|wiedergabeliste)\b"));
     static MUSIC: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^{HIS}(?:music|songs?|track|sound|audio|musik|lied|ton)(?: (?:from|of|on|von|vom|aus) {HIS}(?:pc|computer|sonora|spotify|rechner))?$|^what(?:s| is) playing$")));
+    static COVER: LazyLock<Regex> = LazyLock::new(|| {
+        re(&format!(r"^{HIS}(?:(?:big|large|full|current|album|song|music|track|gro(?:ß|ss)e[ns]?) ?)*(?:cover|artwork|album art)(?: (?:of|from|to|von|vom|zu|zum) {HIS}(?:song|music|album|track|lied|musik|what(?:s| is) playing).*)?(?: (?:in )?(?:big|large|full|groß|gross))?$|^{HIS}(?:song|music|lied|musik) (?:in |as )?(?:big|large|full|groß|gross)$"))
+    });
     static PICTURES: LazyLock<Regex> = LazyLock::new(|| {
         re(&format!(r"^{HIS}(?:slide ?show (?:of|with|from) {HIS})?(?:(?P<of>.+?) )??(?P<k>pictures?|photos?|pics?|images?|screenshots?|(?P<glued>\w*?)(?:bilder|bild|fotos?))(?: (?:from|of|in|on|taken|i took|von|vom|aus|im|auf)(?: (?:on|in))? {HIS}(?P<from>.+))?$"))
     });
@@ -251,6 +260,10 @@ pub fn asked(name: &str, plays: bool) -> Value {
     }
     if WINDOW.is_match(name) {
         return json!({ "action": "show", "what": "window", "of": "window" });
+    }
+    // ("Show my music": its cover in large. Played it only sounds, and he stands there as ever.)
+    if COVER.is_match(name) || !plays && MUSIC.is_match(name) {
+        return json!({ "action": "show", "what": "music", "cover": true });
     }
     if MUSIC.is_match(name) {
         return json!({ "action": "show", "what": "music" });
@@ -434,10 +447,18 @@ async fn show(ctx: &ToolContext, args: &Value) -> Result<String, String> {
                 }
                 (his_own(), Some(Film::Lyrics), Vec::new(), String::new())
             } else if let Some(id) = args["view"].as_str().map(str::to_string).or_else(|| crate::gui::far::meant(of).filter(|_| !of.is_empty()).map(|(id, _)| id)) {
+                // (The count to midnight the TV runs itself, to the second: a film of it comes some seconds late.)
+                if id == "fireworks" {
+                    crate::gui::far::home(&id);
+                    let what = if crate::fireworks::last_day(chrono::Local::now().date_naive()) { "new_year" } else { "fireworks" };
+                    return Box::pin(show(ctx, &json!({ "action": "show", "what": what }))).await;
+                }
                 (his_own(), Some(Film::View(id)), Vec::new(), "On the TV, Sir.".to_string())
             } else if what == "music" {
-                // (Where nothing plays yet, his player starts.)
-                if !crate::music::now_playing().await.is_some_and(|p| p.playing) {
+                let cover = args["cover"] == true;
+                // (Where nothing plays yet, his player starts; not where only its cover comes or goes.)
+                let sounds = matches!(kind().as_str(), Some("music" | "cover")) && crate::tv::is_open();
+                if !(sounds && args["cover"].is_boolean()) && !crate::music::now_playing().await.is_some_and(|p| p.playing) {
                     let did = Box::pin(ctx.execute("control_music", &json!({ "action": "play" }))).await;
                     if !did.success {
                         return Err(did.output);
@@ -457,10 +478,11 @@ async fn show(ctx: &ToolContext, args: &Value) -> Result<String, String> {
                     return Ok(say("Your music is on the TV.", "Your music is on the TV, Sir."));
                 }
                 // (Without his page there: the TV's own player.)
-                if !crate::tv::page_there() && crate::tv_player::start(ctx).await? {
+                if !cover && !crate::tv::page_there() && crate::tv_player::start(ctx).await? {
                     return Ok(say("Your music is on the TV.", "Your music is on the TV, Sir."));
                 }
-                (json!({ "kind": "music" }), Some(Film::Live(recorder::Target::Sound)), Vec::new(), "Your music is on the TV, Sir.".to_string())
+                let line = if args["cover"] == false { "Just the sound, Sir." } else { "Your music is on the TV, Sir." };
+                (json!({ "kind": "music", "cover": cover }), Some(Film::Live(recorder::Target::Sound)), Vec::new(), line.to_string())
             } else {
                 let of_this_pc = matches!(of, "" | "screen" | "window") || of.ends_with(" monitor");
                 let his = if of_this_pc { None } else { crate::own_windows::find(of).and_then(|w| recorder::of_his(&w.title)) };
@@ -949,6 +971,7 @@ mod tests {
     fn what_is_to_stand_there_is_read() {
         let window = |of: &str| json!({"action": "show", "what": "window", "of": of});
         let shown = |what: &str| json!({"action": "show", "what": what});
+        let cover = || json!({"action": "show", "what": "music", "cover": true});
         let pictures = |of: &str, query: &str| json!({"action": "show", "what": "pictures", "of": of, "query": query});
         for (name, wanted) in [
             ("my screen", window("screen")),
@@ -957,9 +980,13 @@ mod tests {
             ("meinen bildschirm", window("screen")),
             ("this window", window("window")),
             ("the party lyrics", window("party lyrics")),
-            ("my music", shown("music")),
-            ("the sound of my pc", shown("music")),
-            ("meine musik", shown("music")),
+            ("my music", cover()),
+            ("what is playing", cover()),
+            ("meine musik", cover()),
+            ("the cover", cover()),
+            ("the album cover of the song", cover()),
+            ("the song in large", cover()),
+            ("das albumcover", cover()),
             ("the clock", shown("clock")),
             ("the new years countdown", shown("new_year")),
             ("fireworks", shown("fireworks")),
@@ -988,7 +1015,9 @@ mod tests {
         assert_eq!(asked("the video holiday", true), json!({"action": "watch", "topic": "the video holiday", "own": true}));
         assert_eq!(asked("the newest video in my downloads", false), json!({"action": "watch", "topic": "the newest video in my downloads", "own": true}));
         assert_eq!(asked("a movie", true), json!({"action": "watch", "topic": ""}));
-        assert_eq!(asked("my music", true), shown("music"));
+        for name in ["my music", "the sound of my pc", "meine musik"] {
+            assert_eq!(asked(name, true), shown("music"), "{name}: heard, not seen");
+        }
         assert_eq!(asked("some music on shuffle", true), json!({"action": "show", "what": "music", "first": "turn on shuffle"}));
         assert_eq!(asked("my party playlist", true), json!({"action": "show", "what": "music", "first": "play my party playlist"}));
     }

@@ -105,6 +105,11 @@ pub const RELEASES: &[Release] = &[
             added("A happy new year", "He wishes it back, and introduces himself to your guests: “Introduce yourself”."),
             better("Your guests for a whole evening", "“My friends can talk to you tonight” holds until the morning, not for ten minutes."),
             better("More ways to ask for party music", "He knows “play some 80s hits”, “the biggest hits of 2026” and “which song is next?”."),
+            better("Music on the TV", "He stands there as ever, your widgets beside him. The song's large cover comes on your word."),
+            fixed("The same cover twice", "While the song stands on the TV in large, the music widget steps aside."),
+            fixed("The count to midnight from your phone", "With him on the TV it runs there to the second. It came as a film, seconds late."),
+            better("Songs you want to hear", "“I want to listen to X” and “Can we hear X?” play it."),
+            better("Many voices on a slow computer", "Your orders wait their turn. None is taken for the rest of another any more."),
             fixed("His orb on the TV", "It stands still: thirty even pictures a second, where forty-five uneven ones made it tremble."),
             better("On a TV that was just turned on", "He waits until it can open his app, instead of putting the app there once more."),
             fixed("Shuffle, however you say it", "“Shuffle my playlist” and “play everything on shuffle” work, also for the TV."),
@@ -2405,8 +2410,8 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "tv_player",
         title: "Your music on the TV, without his page",
-        what: "He turns the TV on if it sleeps and gives its own player what your PC plays, as a radio station would: every song of your player, one after another, until you take it off the TV or leave it with the TV's remote. You choose and pause songs as always; the TV follows a few seconds later. Where his page stands on the TV already, the music sounds from there, with him and its cover beside it.",
-        say: &["Jay, play my music on the TV.", "Jay, play Back in Black on the TV.", "Jay, set the TV to 15.", "Jay, take the music off the TV."],
+        what: "He turns the TV on if it sleeps and gives its own player what your PC plays, as a radio station would: every song of your player, one after another, until you take it off the TV or leave it with the TV's remote. You choose and pause songs as always; the TV follows a few seconds later. Where his page stands on the TV already, the music sounds from there, with him and your widgets as ever. The song itself, its cover in large, stands there when you ask for it.",
+        say: &["Jay, play my music on the TV.", "Jay, play Back in Black on the TV.", "Jay, show the cover on the TV.", "Jay, hide the cover on the TV.", "Jay, set the TV to 15.", "Jay, take the music off the TV."],
         know: "The first time a TV may ask on its screen whether this PC may play there. Every make takes another form of sound: he offers it several, one after another, and remembers which one it took.",
     },
     Explanation {

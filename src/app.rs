@@ -107,6 +107,10 @@ const NOT_CALLED: &str = "his name is not in it";
 /// Speech this soon after other speech is talk going on: what follows a longer quiet is written
 /// down as ever, whoever it is for.
 const TALK_GOES_ON: Duration = Duration::from_secs(20);
+/// What begins this long after a speech ended is not the rest of its sentence, however long its words took to be written down.
+const SAME_SENTENCE: Duration = Duration::from_secs(3);
+/// A piece with this much voice is written down though he goes on: from there on its words wait for the rest, not its sound.
+const LONG_PIECE_MS: u32 = 12_000;
 /// A sneeze is over within this much voice.
 const SNEEZE_MOST_MS: u32 = 900;
 
@@ -213,9 +217,11 @@ struct Inner {
     /// And the one that is surely somebody else's.
     not_sirs: AtomicU64,
     scouted: AtomicU64,
-    /// The newest speech that only his name could make his: said on its own, soon after other
-    /// talk (`may_spare`).
-    talk: AtomicU64,
+    /// The newest speeches that only his name could make his: said on their own, soon after other
+    /// talk (`may_spare`). (More than one: on a slow computer they are worked through later than said.)
+    talk: Mutex<std::collections::VecDeque<u64>>,
+    /// The first speech since a silence too long for one sentence.
+    run: AtomicU64,
     /// When the last speech ended.
     quiet_since: Mutex<Option<Instant>>,
     /// What was said without his name and not written down (`name_ear`), the newest last: for
@@ -345,7 +351,8 @@ impl Jai {
                 his_speech: AtomicU64::new(0),
                 not_sirs: AtomicU64::new(0),
                 scouted: AtomicU64::new(0),
-                talk: AtomicU64::new(0),
+                talk: Mutex::default(),
+                run: AtomicU64::new(0),
                 quiet_since: Mutex::new(None),
                 unwritten: Mutex::default(),
                 carry: Mutex::new(None),
@@ -1145,10 +1152,19 @@ impl Jai {
                 if self.mid_talk().begins(epoch, listen, barge_in, barge_in && self.inner.controls.hears_himself()) {
                     self.inner.hears_him_alone.store(false, Ordering::Release);
                 }
+                let quiet = self.inner.quiet_since.lock().unwrap_or_else(|e| e.into_inner()).map_or(Duration::MAX, |at| at.elapsed());
+                let goes_on = quiet < SAME_SENTENCE;
+                if !goes_on {
+                    self.inner.run.store(epoch, Ordering::Release);
+                }
                 if his {
                     self.inner.his_speech.store(epoch, Ordering::Release);
-                } else if !barge_in && self.inner.quiet_since.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|at| at.elapsed() < TALK_GOES_ON) {
-                    self.inner.talk.store(epoch, Ordering::Release);
+                } else if !barge_in && quiet < TALK_GOES_ON {
+                    let mut talk = self.inner.talk.lock().unwrap_or_else(|e| e.into_inner());
+                    talk.push_back(epoch);
+                    if talk.len() > 32 {
+                        talk.pop_front();
+                    }
                 }
                 // Sir is speaking: the desktop and the media session are read now, so the turn
                 // that follows finds them in memory.
@@ -1158,7 +1174,7 @@ impl Jai {
                     crate::vram_guard::wake("words over him");
                 }
                 // Sir is still finishing his thought: pull back the turn his first words started.
-                let withdrawn = self.withdraw_unanswered_turn();
+                let withdrawn = goes_on && self.withdraw_unanswered_turn();
                 // (Whether the words are for him is known once they are heard, in
                 // `process_utterance`: until then he waits, and with speakers, where he may be
                 // hearing himself, he goes on.)
@@ -1376,7 +1392,7 @@ impl Jai {
     fn may_spare(&self, epoch: u64) -> bool {
         let c = &self.inner.controls;
         let stt = &self.inner.stt;
-        self.inner.talk.load(Ordering::Acquire) == epoch
+        self.inner.talk.lock().unwrap_or_else(|e| e.into_inner()).contains(&epoch)
             && (stt.scouts() || !stt.on_card())
             && self.inner.config.read(|c| c.name_only && crate::name_ear::knows(&c.wake_words))
             // (In standby he shows nobody's words before he is called.)
@@ -2509,10 +2525,10 @@ impl Jai {
         let mut alone = call;
         // (Where others talk his sentences are put together by the ear that hears nobody but him.)
         let mut stitching_enabled = !as_it_stands && !self.hears_him_alone() && self.inner.config.read(|c| c.utterance_stitching);
-        // (Not by a speech that is somebody else's.)
+        // (Not by a speech that is somebody else's, nor by the next sentence.)
         let superseded = || {
             let now = self.inner.speech_epoch.load(Ordering::Acquire);
-            now != epoch && now != self.inner.not_sirs.load(Ordering::Acquire)
+            now != epoch && now != self.inner.not_sirs.load(Ordering::Acquire) && self.inner.run.load(Ordering::Acquire) <= epoch
         };
         if !as_it_stands {
             self.others_go_on(epoch, &u.pcm);
@@ -2543,7 +2559,7 @@ impl Jai {
         let for_him = u.ptt || joined == Some(true) || self.known_his(epoch);
         // Sir is already speaking again: the rest of the sentence follows, so this part is not
         // transcribed on its own. (Not behind an order in other people's talk: what follows is theirs.)
-        if stitching_enabled && superseded() && !self.in_talk(ahead.as_mut(), from, epoch).await {
+        if stitching_enabled && superseded() && speech_ms < LONG_PIECE_MS && !self.in_talk(ahead.as_mut(), from, epoch).await {
             if let Some(head) = &ahead {
                 head.called_off.store(true, Ordering::Release);
             }
@@ -2584,7 +2600,7 @@ impl Jai {
             self.rest_state();
             return;
         }
-        let mut kept = stitching_enabled.then(|| pcm.clone());
+        let mut kept = (stitching_enabled && speech_ms < LONG_PIECE_MS).then(|| pcm.clone());
         // (To tell his voice by, where it has to be told once more.)
         let mut sound = pcm.clone();
         // (For "Jay, do that", should nobody write it down.)

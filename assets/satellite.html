@@ -332,6 +332,7 @@
     <button class="main if-here" data-q="Talk from the TV">Bring him to the TV</button><button class="main if-tv" data-q="Come back to the PC">Back to the PC</button>
     <div class="rows"><h2>Put on the TV</h2>
       <button data-q="Play the music through my TV"><svg class="i"><use href="#i-song"/></svg>My music</button>
+      <button id="tvCover" data-q="Show the cover on the TV"><svg class="i"><use href="#i-look"/></svg><span>The song's cover</span></button>
       <button data-q="Open the party lyrics on the TV"><svg class="i"><use href="#i-words"/></svg>Party lyrics</button>
       <button data-q="Show my screen on the TV"><svg class="i"><use href="#i-pc"/></svg>My screen</button>
       <button data-q="Show the party code on the TV"><svg class="i"><use href="#i-guests"/></svg>The guests' code</button>
@@ -888,7 +889,7 @@ function renderLists(lists) {
   }));
 }
 
-const SHOWS = { film: "A film stands there", music: "The music sounds there", pictures: "Pictures stand there", sign: "A sign stands there", count: "The seconds run there", clock: "The clock stands there", fireworks: "Fireworks" };
+const SHOWS = { film: "A film stands there", music: "The music sounds there", cover: "The song stands there", pictures: "Pictures stand there", sign: "A sign stands there", count: "The seconds run there", clock: "The clock stands there", fireworks: "Fireworks" };
 
 // ---- state & pushed content ---------------------------------------------------------
 // (An update of his is one of this page too: it loads itself anew, once, as soon as nothing goes on in it.)
@@ -932,6 +933,7 @@ async function poll() {
     if (on === "control" || hears) plays(j.music);
     if (!guest) widgets(j.widgets || []);
     const tv=j.tv || {}; document.body.classList.toggle("tv",!!tv.there); tvStage=(tv.shows && SHOWS[tv.shows]) || (tv.there ? "He speaks from it" : ""); tvIs();
+    const large=tv.shows === "cover"; $("tvCover").dataset.q=(large ? "Hide" : "Show")+" the cover on the TV"; $("tvCover").lastChild.textContent=large ? "Without the cover" : "The song's cover";
     $("worldLink").textContent=j.tunnel && j.tunnel.state === "active" ? "You can reach him from anywhere." : "";
     $("processes").textContent=(guardian.processes || []).map(p=>p.name+"  "+p.cpu_percent.toFixed(1)+"%  "+p.memory_mb+" MB").join("\n");
     $("pager").textContent=(guardian.notifications || []).slice(-20).reverse().map(n=>n.timestamp.slice(11,19)+" "+n.message).join("\n");

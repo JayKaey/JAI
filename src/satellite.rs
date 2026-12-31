@@ -1266,7 +1266,7 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
                     "views": crate::gui::far::closed(),
                     "lists": lists(tools.widgets.widgets()),
                     "core": core_now(&app),
-                    "tv": { "known": crate::tv::known().is_some(), "there": crate::tv::on_stage(), "shows": crate::tv_show::now()["show"]["kind"] },
+                    "tv": { "known": crate::tv::known().is_some(), "there": crate::tv::on_stage(), "shows": crate::tv_show::kind() },
                     "music": music,
                 }),
             )
