@@ -95,6 +95,7 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-31",
         name: "An evening at the ball",
         entries: &[
+            fixed("What sits on a word moves with it", "The balls in “Big Balls”, the stitches in “Dr. Stein” and all the like follow their letters."),
             new("“Big Balls” is a grand ball", "The song becomes one evening at a palace, and a golden ball hops from word to word.", "party_lyrics_ball"),
         ],
     },

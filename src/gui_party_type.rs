@@ -77,6 +77,15 @@ impl Text {
         [-ys().fold(0.0, f32::min), ys().fold(0.0, f32::max)]
     }
 
+    /// From where to where each of its letters reaches across, in ems.
+    pub fn across(&self) -> Vec<[f32; 2]> {
+        let reach = |(shape, at): &(Rc<Shape>, Vec2)| {
+            let xs = || shape.lines.iter().flatten().map(|p| at.x + p.x);
+            [xs().fold(at.x + shape.mid.x, f32::min), xs().fold(at.x + shape.mid.x, f32::max)]
+        };
+        self.letters.iter().map(reach).collect()
+    }
+
     /// Where a straight line through it (`y` its height in the middle, `fall` how it falls to the
     /// right) runs through ink: from and to across, letter by letter.
     pub fn ink(&self, y: f32, fall: f32) -> Vec<[f32; 2]> {

@@ -27,7 +27,7 @@ pub(super) struct Pose {
 
 impl Pose {
     /// Carry a letter and its outline through the same movement.
-    fn place(self, middle: Vec2, pivot: Vec2) -> impl Fn(Vec2) -> Vec2 {
+    pub fn place(self, middle: Vec2, pivot: Vec2) -> impl Fn(Vec2) -> Vec2 {
         let turn = Rot2::from_angle(self.turn);
         move |point| {
             let v = (point - pivot) * self.grown;
@@ -461,6 +461,15 @@ impl Canvas {
     pub fn dim(&mut self, mark: (usize, usize), share: &dyn Fn(Pos2) -> f32) {
         for v in &mut self.mesh.vertices[mark.0..] {
             v.color = v.color.gamma_multiply(share(v.pos).clamp(0.0, 1.0));
+        }
+    }
+
+    /// What was drawn since `mark` goes along with something: `to` says where a point of it is now, and how strongly it
+    /// shows there.
+    pub fn carry(&mut self, mark: (usize, usize), to: &dyn Fn(Pos2) -> (Pos2, f32)) {
+        for v in &mut self.mesh.vertices[mark.0..] {
+            let (at, strong) = to(v.pos);
+            (v.pos, v.color) = (at, v.color.gamma_multiply(strong));
         }
     }
 

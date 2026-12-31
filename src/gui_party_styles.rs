@@ -517,6 +517,12 @@ impl<'a> Cx<'a> {
         self.stamp_with(set, s, share, blur, |_, _, _| {});
     }
 
+    /// What word `own` of the song does while it is sung (`acts`), written in these letters and standing `way`.
+    fn doing(&self, own: Option<usize>, words: &Text, ink: Color32, way: &dyn Fn(Vec2) -> Option<Vec2>) -> Option<acts::Doing> {
+        let doing = own.filter(|_| self.acts).and_then(|j| acts::Doing::of(self.score, self.look, j, self.t, words, ink));
+        doing.map(|d| d.fitted(way, self.half))
+    }
+
     /// The backing shares the letters' movement, including a held note or a repeated word.
     fn stamp_with(&mut self, set: &Set, s: Stand, share: f32, blur: Blur,
         behind: impl FnOnce(&mut Canvas, &dyn Fn(Letter, Vec2) -> Option<Pose>, &dyn Fn(Vec2) -> Option<Pos2>)) {
@@ -527,7 +533,7 @@ impl<'a> Cx<'a> {
         let (mid, u, size, colour, paper) = (self.mid, self.u, s.size * self.u, holo::a(s.colour, alpha), self.bright());
         let words = text(set.face, set.text);
         let side = set.symbol.map_or(0.0, |(_, right)| if right { -SYMBOL / 2.0 } else { SYMBOL / 2.0 });
-        let doing = set.own.filter(|_| self.acts).and_then(|j| acts::Doing::of(self.score, self.look, j, self.t, &words, s.colour)).map(|d| set.on.map_or(d, |plate| d.on(plate)).fitted(|v| (s.way)(v), self.half));
+        let doing = self.doing(set.own, &words, s.colour, &s.way).map(|d| set.on.map_or(d, |plate| d.on(plate)));
         let whole = doing.map(|d| d.whole());
         let on = |v: Vec2| (s.way)(whole.as_ref().map_or(v, |whole| whole(v)) + vec2(side, 0.0)).map(|q| mid + q * u);
 

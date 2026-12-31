@@ -126,7 +126,11 @@ pub(in super::super) fn hop(cx: &mut Cx, set: Concert) {
     }
     let phrases = &cx.score.phrases;
     let next = phrases.partition_point(|p| p.from <= cx.t);
-    let land = |w: &rock::Laid| ball::Stand { from: cx.score.words[w.j].from, at: w.at - v(0., w.text.reach()[0] * w.size), size: w.size };
+    // (On top of the word as it stands just now: held it opens, and sung again it leans and grows.)
+    let land = |w: &rock::Laid| {
+        let carried = acts::Carried::by(cx.doing(cx.fixed(w.j), &w.text, WHITE, &|p| Some(w.at + p * w.size)), &w.text);
+        ball::Stand { from: cx.score.words[w.j].from, at: w.at + carried.at(v(0., -w.text.reach()[0]), acts::To::Word).0 * w.size, size: w.size }
+    };
     let mut stands: Vec<_> = next.checked_sub(1).map_or(Vec::new(), |p| placed(cx, p, set).iter().map(land).collect());
     let (from, to) = (next.checked_sub(1).map_or(0., |p| phrases[p].until), phrases.get(next).map_or(f32::MAX, |p| p.from));
     if to - from >= breaks::PAUSE {
@@ -214,7 +218,10 @@ fn print(cx: &mut Cx, set: Concert, name: &str, face: Face, at: Vec2, size: f32,
     let skew = match set { Voltage => 0.18, Express => 0.22, _ => 0. };
     let rot = Rot2::from_angle(turn);
     let place = move |q: Vec2| Some(at + rot * v(q.x - q.y * skew, q.y) * size);
-    let project = |q| place(q).map(|p| mid + p * u);
+    // (What is drawn about the letters goes along with them.)
+    let own = word.and_then(|(i, _)| cx.fixed(i));
+    let carried = acts::Carried::by(cx.doing(own, &letters, colour, &place), &letters);
+    let project = |q| place(carried.at(q, acts::To::Letters).0).map(|p| mid + p * u);
     let shadow = if paper { WHITE } else { ink(0x080412) };
     let accent = rgb(cx.look.mark);
     let half = span * 0.5;
@@ -236,7 +243,9 @@ fn print(cx: &mut Cx, set: Concert, name: &str, face: Face, at: Vec2, size: f32,
             Marionette => for side in [-1., 1.] {
                 let x = half * side * 0.81;
                 let top = v(x + side * 0.54 + 0.06 * (t * 2.).sin(), -4.5 * cx.half.y / size);
-                line(cx, &[top, v(x, -up)], 0.009, a(colour, 0.72));
+                // (The hand that holds the string stays where it is.)
+                let ends: Vec<_> = [place(top).map(|p| mid + p * u), project(v(x, -up))].into_iter().flatten().collect();
+                cx.out.stroke(&ends, false, 0.009 * px, a(colour, 0.72 * fade));
                 cx.out.fill(&circle(project(v(x, -up)).unwrap(), px * 0.028), a(colour, fade));
             },
             Scanner => {
@@ -298,7 +307,6 @@ fn print(cx: &mut Cx, set: Concert, name: &str, face: Face, at: Vec2, size: f32,
     if set == Cabaret && !paper {
         colour = blend(colour, WHITE, if hot { 0.62 } else { 0.16 });
     }
-    let own = word.and_then(|(i, _)| cx.fixed(i));
     let stand = Stand { size, way: Box::new(place), colour, alpha: 1. };
     let tint = cx.out.tint.take();
     cx.stamp_with(&Set { own, ..Set::plain(name, face) }, stand, 1., Blur::None, |out, each, on| {

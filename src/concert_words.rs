@@ -1,11 +1,13 @@
 //! How the words of Sir's twelve songs of 2026-12-24 look: each set's own letters, and what the
 //! sung word does. Where a word stands is the concerts' layout (`concert_type`).
 use super::*;
+use acts::{Carried, To};
 use std::rc::Rc;
 
 /// A word as it stands now: its letters, its middle (units), its size, half its width and how far
 /// it reaches up and down (ems), how wide a side of it is seen (a card that turns), which word of
-/// the song it is, whether it is being sung, how far (0-1) and since when.
+/// the song it is, whether it is being sung, how far (0-1) and since when, and how its letters
+/// carry what lies on them.
 struct Word<'a> {
     name: &'a str,
     face: Face,
@@ -17,11 +19,14 @@ struct Word<'a> {
     up: f32,
     down: f32,
     own: Option<usize>,
+    /// The same while its letters move.
+    moves: Option<usize>,
     j: usize,
     hot: bool,
     past: bool,
     towards: f32,
     since: f32,
+    carried: Carried,
 }
 
 type Each<'a> = &'a dyn Fn(Letter, Vec2) -> Option<Pose>;
@@ -34,7 +39,10 @@ pub(super) fn print(cx: &mut Cx, set: Concert, name: &str, face: Face, at: Vec2,
     let timed = own.map(|j| &cx.score.words[j]);
     let since = timed.map_or(9., |w| cx.t - w.from);
     let towards = timed.map_or(1., |w| (since / (w.to - w.from).max(0.06)).clamp(0., 1.));
-    let w = Word { name, face, half: 0.5 * text.width, text, at, size, wide: 1., up, down, own, j: own.unwrap_or(0), hot, past: !hot && since > 0., towards, since };
+    // (It comes to rest softly; what dyes its letters ends with it, for they have a colour of their own afterwards.)
+    let moves = own.filter(|j| hot || cx.score.words[*j].act.is_none()).and_then(|j| cx.fixed(j));
+    let carried = Carried::by(cx.doing(moves, &text, WHITE, &|p| Some(at + p * size)), &text);
+    let w = Word { name, face, half: 0.5 * text.width, text, at, size, wide: 1., up, down, own, moves, j: own.unwrap_or(0), hot, past: !hot && since > 0., towards, since, carried };
     match set {
         Padded => puffed(cx, w),
         Headlight => headlit(cx, &w),
@@ -54,8 +62,9 @@ pub(super) fn print(cx: &mut Cx, set: Concert, name: &str, face: Face, at: Vec2,
 }
 
 impl Word<'_> {
-    /// Its own points (ems) on the screen.
+    /// Its own points (ems) on the screen, where its letters have carried them.
     fn on(&self, cx: &Cx, p: Vec2) -> Pos2 {
+        let p = self.carried.at(p, To::Letters).0;
         cx.mid + (self.at + v(p.x * self.wide, p.y) * self.size) * cx.u
     }
 
@@ -63,10 +72,23 @@ impl Word<'_> {
         self.size * cx.u
     }
 
-    /// A drawing about its middle, a hundred units to the em.
+    /// A drawing about its middle, a hundred units to the em, where the word rests: `carry` brings it to where it is.
     fn art<'a>(&self, cx: &'a mut Cx) -> Art<'a> {
-        let (mid, u) = (self.on(cx, Vec2::ZERO), self.px(cx) / 100.);
+        let (mid, u) = (cx.mid + self.at * cx.u, self.px(cx) / 100.);
         Art { out: &mut cx.out, mid, u, t: cx.t, cues: Cues::default() }
+    }
+
+    /// What was drawn on it since `mark` moves with what it is fixed `to`.
+    fn carry(&self, cx: &mut Cx, mark: (usize, usize), to: To) {
+        if self.carried.rests() {
+            return;
+        }
+        let (origin, px, wide) = (cx.mid + self.at * cx.u, self.px(cx), self.wide);
+        cx.out.carry(mark, &|p| {
+            let q = (p - origin) / px;
+            let (q, strong) = self.carried.at(v(q.x / wide, q.y), to);
+            (origin + v(q.x * wide, q.y) * px, strong)
+        });
     }
 
     /// The letters, each point in the colour `tint` gives it (ems), over what `behind` draws with
@@ -75,8 +97,7 @@ impl Word<'_> {
         let (at, size, wide) = (self.at, self.size, self.wide);
         let (origin, px) = (cx.mid + at * cx.u, self.px(cx));
         let stand = Stand { size, way: Box::new(move |p| Some(at + v(p.x * wide, p.y) * size)), colour: WHITE, alpha: 1. };
-        let own = self.own.filter(|_| self.hot).and_then(|j| cx.fixed(j));
-        cx.stamp_with(&Set { own, ..Set::plain(self.name, self.face) }, stand, 1., Blur::None, |out, each, on| {
+        cx.stamp_with(&Set { own: self.moves, ..Set::plain(self.name, self.face) }, stand, 1., Blur::None, |out, each, on| {
             behind(out, each, on);
             out.tint = Some(Box::new(move |p| tint((p - origin) / px)));
         });
@@ -103,9 +124,9 @@ impl Word<'_> {
 
     /// A line along the edge of every letter, moved by `off` (ems).
     fn edge(&self, cx: &mut Cx, off: Vec2, width: f32, c: Color32) {
-        let (mid, at, size, u, wide) = (cx.mid, self.at, self.size, cx.u, self.wide);
-        let px = self.px(cx);
-        cx.out.outline(&self.text, px, c, width * px, 1., &move |p| Some(mid + (at + v((p.x + off.x) * wide, p.y + off.y) * size) * u));
+        let (origin, px, wide) = (cx.mid + self.at * cx.u, self.px(cx), self.wide);
+        let on = |p: Vec2| { let p = self.carried.whole(p + off); Some(origin + v(p.x * wide, p.y) * px) };
+        cx.out.traced(&self.text, px, c, width * px, 1., &|l, _| Some(self.carried.pose(l.i)), &on);
     }
 
     /// How brightly it stands: sung, already sung, still to come.
@@ -194,6 +215,7 @@ fn headlit(cx: &mut Cx, w: &Word) {
         return;
     }
     let gone = if w.hot { 1. } else { (1. - 0.5 * (w.since - 0.5)).clamp(0.22, 1.) };
+    let mark = cx.out.mark();
     let mut art = w.art(cx);
     let (foot, from, to) = (100. * (w.down + 0.16), -100. * half, 100. * if w.hot { lamp.clamp(-half, half) } else { half });
     for (y, wide) in [(0., 5.), (8., 2.6)] {
@@ -206,6 +228,7 @@ fn headlit(cx: &mut Cx, w: &Word) {
         art.halo(v(100. * lamp, -4.), v(70., 70.), a(beam, 0.5 * fade));
         art.halo(v(to, foot + 3.), v(42., 20.), a(red, 0.9 * fade));
     }
+    w.carry(cx, mark, To::Word);
 }
 
 /// "Hell Bent for Leather": black leather with a steel edge. The sung word burns, and studs are
@@ -230,6 +253,7 @@ fn studded(cx: &mut Cx, w: &Word) {
     }
     let n = ((2. * w.half / 0.17).round() as usize).max(2);
     let (half, y) = (100. * w.half, 100. * (w.down + 0.2));
+    let mark = cx.out.mark();
     let mut art = w.art(cx);
     art.box_at(v(0., y), v(2. * half + 8., 15.), 4., a(ink(0x1A1216), fade));
     art.line([v(-half, y - 6.), v(half, y - 6.)], 1.2, a(ink(0x6A5660), fade));
@@ -248,6 +272,7 @@ fn studded(cx: &mut Cx, w: &Word) {
             art.halo(c, v(26., 20.), a(ink(0xFFC46A), 0.8 * (1. - punched) * fade));
         }
     }
+    w.carry(cx, mark, To::Word);
 }
 
 /// "Black Dog": moonlit silver that sinks into the mist. Claws go through the sung word, and
@@ -264,6 +289,7 @@ fn howled(cx: &mut Cx, w: &Word) {
     if w.own.is_none() || !w.hot && !w.past {
         return;
     }
+    let mark = cx.out.mark();
     let mut art = w.art(cx);
     // Three claws, quick as a paw.
     let (tear, gone) = (smooth(w.since / 0.13), 1. - smooth((w.since - 0.25) / 0.4));
@@ -293,6 +319,7 @@ fn howled(cx: &mut Cx, w: &Word) {
             art.line([at + d * v(11.6, 10.4), at + d * v(14., 12.6)], 1.1, c);
         }
     }
+    w.carry(cx, mark, To::Word);
 }
 
 /// "Dr. Stein": letters sewn together from two halves. Current runs over the one being sung.
@@ -310,6 +337,7 @@ fn stitched(cx: &mut Cx, w: &Word) {
     let sung = w.hot && w.own.is_some();
     let reach = mix(-half - 13., half + 13., w.towards);
     let seed = w.j;
+    let mark = cx.out.mark();
     let mut art = w.art(cx);
     for [from, to] in cuts {
         let y = |x: f32| 100. * (0.03 + 0.05 * x);
@@ -320,10 +348,7 @@ fn stitched(cx: &mut Cx, w: &Word) {
             art.line([v(100. * x - 0.8, y(x) - 5.6), v(100. * x + 0.8, y(x) + 5.6)], 2., a(thread, fade));
         }
     }
-    if !w.hot {
-        return;
-    }
-    for side in [-1., 1.] {
+    for side in [-1., 1.].into_iter().filter(|_| w.hot) {
         let p = v(side * (half + 11.), 0.);
         art.line([p - v(side * 9., 0.), p], 7., a(ink(0x6A7A7A), fade));
         art.rect(p, v(5.4, 16.), a(ink(0xD8E4E4), fade));
@@ -334,6 +359,7 @@ fn stitched(cx: &mut Cx, w: &Word) {
         art.arc(v(-half - 11., -8.), to, 2 + seed % 5, ink(0xB48AFF), 1.7, 0.9 * live * fade);
         art.halo(to, v(30., 30.), a(ink(0xE8D8FF), 0.9 * fade));
     }
+    w.carry(cx, mark, To::Letters);
 }
 
 /// "Samouraï de l'univers": each word is cut through as it is sung, and closes again.
@@ -384,6 +410,7 @@ fn dealt(cx: &mut Cx, mut w: Word) {
     let paper = if open { w.state(ink(0xFFF3D2), ink(0xD9C49A), ink(0xD9C49A)) } else { ink(0x1C0C3C) };
     let trim = if open { ink(0xB4741E) } else { a(gold, 0.75) };
     let wide = w.wide;
+    let mark = cx.out.mark();
     let mut art = w.art(cx);
     art.box_at(mid + v(3., 6.), v(2. * x, high), 7., a(BLACK, 0.55 * fade));
     art.box_at(mid, v(2. * x, high), 7., a(gold, fade));
@@ -401,6 +428,7 @@ fn dealt(cx: &mut Cx, mut w: Word) {
         art.label(Face::Serif, numeral, v(0., foot - 12.5), 11., a(trim, fade));
         art.omen(v(0., top + 12.5), 5.4, w.j, a(trim, fade));
     }
+    w.carry(cx, mark, To::Word);
     let tone = if open { w.state([0xC8203A, 0x9A1236, 0x4E0A2E], [0x4E2A5E, 0x3A1848, 0x240C30], [0; 3]).map(ink) } else { [0xE8C878, 0xB48A3E, 0x7A5420].map(ink) };
     w.set(cx, tones(&w, tone), (paper, 0.03), &[]);
 }
@@ -435,6 +463,7 @@ fn carved(cx: &mut Cx, w: &Word) {
         return;
     }
     let n = ((2. * w.half / 0.19) as usize).max(1);
+    let mark = cx.out.mark();
     let mut art = w.art(cx);
     for i in 0..n {
         let lit = smooth(2. * (w.towards * n as f32 - i as f32)) * if w.hot { 1. } else { (1. - 0.6 * (w.since - 0.8)).clamp(0.16, 1.) };
@@ -453,6 +482,7 @@ fn carved(cx: &mut Cx, w: &Word) {
             art.dot(p, 1.2 + 2.2 * rnd(i, 10), a(blend(low, high, rnd(i, 11)), (1. - f) * fade));
         }
     }
+    w.carry(cx, mark, To::Word);
 }
 
 /// "Big Balls": polished gold with a dark rim. The sung word is white-hot, and the first round letter
@@ -467,7 +497,7 @@ fn balled(cx: &mut Cx, w: &Word) {
     w.edge(cx, Vec2::ZERO, 0.016, a(w.state(ink(0xC8740A), ink(0xFFF0B8), ink(0x4A3028)), 0.7 * fade));
     let Some(j) = w.own.filter(|j| cx.score.words[*j].act.is_none()) else { return };
     let round = |c: char| matches!(c, 'O' | 'Ö' | '0');
-    let Some((shape, at)) = w.name.chars().position(round).and_then(|i| w.text.letters.get(i)).cloned() else { return };
+    let Some((i, (shape, at))) = w.name.chars().position(round).and_then(|i| Some((i, w.text.letters.get(i)?.clone()))) else { return };
     let (at, r) = (100. * (at + shape.mid), 100. * (0.5 * w.up + 0.035));
     let mark = cx.out.mark();
     let mut art = w.art(cx);
@@ -480,6 +510,7 @@ fn balled(cx: &mut Cx, w: &Word) {
         art.dot(at, r, a(rim, 0.42));
     }
     cx.out.dim(mark, &|_| fade);
+    w.carry(cx, mark, To::Letter(i));
 }
 
 /// "Emerald Sword": gold, as the first letter of an old book. The sung word is emerald, and the
@@ -498,6 +529,7 @@ fn gilded(cx: &mut Cx, w: &Word) {
         return;
     }
     let (half, y, c) = (100. * w.half, 100. * (w.down + 0.17), move |c: Color32| a(c, gone * fade));
+    let mark = cx.out.mark();
     let mut art = w.art(cx);
     let (guard, tip) = (-half + 17., mix(-half + 24., half + 8., smooth(w.towards)));
     art.halo(v(tip, y), v(40., 22.), c(a(green, 0.8)));
@@ -510,6 +542,7 @@ fn gilded(cx: &mut Cx, w: &Word) {
     if w.hot {
         art.gleam(v(tip - 4., y), 6. + 2. * (9. * w.since).sin(), c(WHITE));
     }
+    w.carry(cx, mark, To::Word);
 }
 
 /// "Drink": letters of glass. Beer rises in the sung one, and foam stands on it.
@@ -586,12 +619,14 @@ fn patched(cx: &mut Cx, w: &Word) {
     let heart = w.on(cx, v(0., 0.02));
     if sung || w.past && healed < 1. {
         let way = v(1., fall).normalized();
+        let saw = w.carried.at(v(saw, 0.02), To::Word).0.x;
         cx.out.cut(mark, &[(heart, way)], &|side, p| {
             let open = 0.045 * px * (1. - healed) * if sung { smooth((saw - em(p).x) / 0.16) } else { 1. };
             p + way.rot90() * if side & 1 == 1 { open } else { -open }
         });
     }
     let cuts = if healed > 0. { w.text.ink(0.02, fall) } else { Vec::new() };
+    let mark = cx.out.mark();
     let mut art = w.art(cx);
     for [from, to] in cuts {
         let y = |x: f32| 100. * (0.02 + fall * x);
@@ -603,10 +638,13 @@ fn patched(cx: &mut Cx, w: &Word) {
             art.line([v(100. * x - lean, y(x) - 6.6), v(100. * x + lean, y(x) + 6.6)], 1.9, a(thread, healed * fade));
         }
     }
+    w.carry(cx, mark, To::Letters);
     if !sung || w.towards >= 1. {
         return;
     }
     // The tip of the saw, from below; what it throws up is only dust.
+    let mark = cx.out.mark();
+    let mut art = w.art(cx);
     let tip = v(100. * saw, 100. * (0.02 + fall * saw) - 5.);
     let way = Vec2::angled(1.12 + 0.03 * (31. * t).sin());
     let side = way.rot90();
@@ -626,6 +664,7 @@ fn patched(cx: &mut Cx, w: &Word) {
         let p = tip + d * (62. * f) + v(0., 46. * f * f);
         art.dot(p, 1. + 2.2 * rnd(i, 6), a(blend(high, ink(0xFFC06A), rnd(i, 7)), (1. - f) * fade));
     }
+    w.carry(cx, mark, To::Word);
 }
 
 /// "Painkiller": letters of steel. A saw runs along the foot of the word being sung, the metal

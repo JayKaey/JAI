@@ -56,6 +56,76 @@ fn puff(p: f32) -> f32 {
     smooth(p / 0.15) * (1.0 - smooth((p - 0.4) / 0.6))
 }
 
+/// What a thing that lies on a word is fixed to: one letter of it, those it lies on, or the word as a whole.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum To {
+    Letter(usize),
+    Letters,
+    Word,
+}
+
+/// How what lies on a word goes along with it while its letters move (`Doing`).
+pub(super) struct Carried {
+    /// From where to where each letter reaches across (ems), its middle, and how it stands. None where the word rests.
+    letters: Vec<([f32; 2], Vec2, Pose)>,
+    whole: Box<dyn Fn(Vec2) -> Vec2>,
+}
+
+impl Carried {
+    pub fn by(doing: Option<Doing>, word: &Text) -> Self {
+        let Some(doing) = doing else { return Self { letters: Vec::new(), whole: Box::new(|p| p) } };
+        let n = word.letters.len();
+        let stands = |(i, ((shape, at), across)): (usize, (&(_, Vec2), [f32; 2]))| {
+            let shape: &std::rc::Rc<super::super::type_::Shape> = shape;
+            let mid = *at + shape.mid;
+            (across, mid, doing.pose(Letter { i, n }, mid.x).unwrap_or(STILL))
+        };
+        Self { letters: word.letters.iter().zip(word.across()).enumerate().map(stands).collect(), whole: Box::new(doing.whole()) }
+    }
+
+    pub fn rests(&self) -> bool {
+        self.letters.is_empty()
+    }
+
+    /// How letter `i` stands.
+    pub fn pose(&self, i: usize) -> Pose {
+        self.letters.get(i).map_or(STILL, |(.., pose)| *pose)
+    }
+
+    /// Where the word itself carries a point of it.
+    pub fn whole(&self, p: Vec2) -> Vec2 {
+        (self.whole)(p)
+    }
+
+    /// Where a point of the word (ems from its middle) that is fixed `to` it is now, and how strongly it shows.
+    pub fn at(&self, p: Vec2, to: To) -> (Vec2, f32) {
+        let Some(last) = self.letters.len().checked_sub(1) else { return (p, 1.0) };
+        let with = |i: usize| {
+            let (_, mid, pose) = self.letters[i];
+            (pose.place(mid, mid)(p), pose.alpha)
+        };
+        // (The two letters it lies between: the same one twice beyond the ends.)
+        let right = self.letters.partition_point(|(_, mid, _)| mid.x <= p.x);
+        let (a, b) = (right.saturating_sub(1), right.min(last));
+        let share = |from: f32, till: f32| if till - from > 1e-3 { ((p.x - from) / (till - from)).clamp(0.0, 1.0) } else if 2.0 * p.x < from + till { 0.0 } else { 1.0 };
+        let (moved, strong) = match to {
+            To::Letter(i) => with(i.min(last)),
+            // (Within a letter's reach fixed to that one, in the gap to both.)
+            To::Letters => {
+                let (share, (from, strong), (till, other)) = (share(self.letters[a].0[1], self.letters[b].0[0]), with(a), with(b));
+                (from + (till - from) * share, mix(strong, other, share))
+            }
+            // (What lies along the whole word opens evenly with it, and has no wave of its own.)
+            To::Word => {
+                let ((_, from, one), (_, till, other)) = (self.letters[a], self.letters[b]);
+                let share = share(from.x, till.x);
+                (vec2(p.x + mix(one.by.x, other.by.x, share), p.y), mix(one.alpha, other.alpha, share))
+            }
+        };
+        (self.whole(moved), strong)
+    }
+}
+
 impl Doing {
     /// What word `j` does at `t`: None where it only stands there.
     pub fn of(score: &Score, look: &Look, j: usize, t: f32, word: &Text, ink: Color32) -> Option<Self> {
@@ -639,5 +709,36 @@ impl Pen<'_> {
         }
         let on = self.on;
         self.out.outline(word, self.em, colour.gamma_multiply(self.alpha), 0.02 * self.em, 1.0, &|v| on(v * grown));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The balls in "Big Balls" and the stitches in "Dr. Stein" stood still while their words moved (Sir, 2026-12-31).
+    #[test]
+    fn what_lies_on_a_word_moves_with_it() {
+        let word = text(Face::Serif, "Balls");
+        // (Held for long, and sung for the second time.)
+        let doing = Doing { act: None, j: 0, n: word.letters.len(), wide: word.width, s: 1.0, long: 1.5, on: 1.0, held: 1.0, again: 1, t: 4.0, ink: WHITE, other: WHITE, paper: false, light: 0.0, fit: 1.0 };
+        let (rests, moves) = (Carried::by(None, &word), Carried::by(Some(doing), &word));
+        assert!(rests.rests() && !moves.rests());
+        for (i, (shape, at)) in word.letters.iter().enumerate() {
+            let mid = *at + shape.mid;
+            let by = doing.pose(Letter { i, n: doing.n }, mid.x).unwrap().by;
+            let letter = doing.whole()(mid + by);
+            assert!((letter - mid).length() > 0.02, "letter {i} moves");
+            for to in [To::Letter(i), To::Letters] {
+                assert!((moves.at(mid, to).0 - letter).length() < 1e-4, "{to:?} of letter {i}");
+            }
+            assert!((moves.at(mid, To::Word).0 - doing.whole()(mid + vec2(by.x, 0.0))).length() < 1e-4, "along the word at letter {i}");
+            assert_eq!(rests.at(mid, To::Letters), (mid, 1.0));
+        }
+        // What lies along the word is neither torn nor squeezed anywhere.
+        let along: Vec<_> = (-150..=150).map(|x| moves.at(vec2(x as f32 / 100.0, 0.6), To::Word).0).collect();
+        for step in along.windows(2).map(|p| (p[1] - p[0]).length() / 0.01) {
+            assert!((1.0..1.35).contains(&step), "{step}");
+        }
     }
 }
