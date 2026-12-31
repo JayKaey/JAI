@@ -57,7 +57,7 @@
   .msg { white-space:pre-wrap; overflow-wrap:anywhere; opacity:.36; transition:opacity .4s; } .msg:nth-last-child(-n+2) { opacity:1; }
   .sir { margin-top:22px; color:var(--muted); font-size:16px; } .sir:first-child { margin-top:0; }
   .jai { margin-top:5px; font-size:21px; line-height:1.38; } .opens { min-height:44px; color:var(--accent); font-size:17px; }
-  .push { margin-top:16px; font-size:17px; } .wait { min-height:29px; color:transparent; } .wait::after { content:""; display:block; width:44px; height:2px; margin-top:-14px; background:linear-gradient(90deg, transparent, var(--accent), transparent) 0 0 / 200% 100%; animation:scan 1s linear infinite; }
+  .push { margin-top:16px; font-size:17px; } .push .pair a { display:flex; align-items:center; justify-content:center; color:inherit; text-decoration:none; } .wait { min-height:29px; color:transparent; } .wait::after { content:""; display:block; width:44px; height:2px; margin-top:-14px; background:linear-gradient(90deg, transparent, var(--accent), transparent) 0 0 / 200% 100%; animation:scan 1s linear infinite; }
   @keyframes scan { from { background-position:200% 0; } to { background-position:0 0; } }
   a { color:var(--accent); word-break:break-word; }
 
@@ -583,7 +583,13 @@ function pushed(text, old) {
   if (text.startsWith("ACT|")) return; // an order for the iPhone app, not for this page
   if (old && /^(SCAN|LISTEN|VIEW)\|/.test(text)) return; // what he did here before the page was opened anew
   if (text.startsWith("VIEW|")) { const [, id, title, to] = text.split("|"); if (inside && forMe(to)) look(id, title); return; }   // a window of his, brought here by word
-  if (text.startsWith("LISTEN|")) { const said = text.split("|"); if (forMe(said.length > 2 && said[1])) listen(text.endsWith("on")); return; }
+  // ("on" and "off": the PC's sound here. "ear": he is to listen here. "deaf": neither any more.)
+  if (text.startsWith("LISTEN|")) {
+    const [, to, how] = text.split("|"), key = $("ear"); if (!forMe(to)) return;
+    if (how === "ear" ? !key.checked : how === "deaf" && key.checked) { key.checked = how === "ear"; key.onchange(); }
+    if (how !== "ear") listen(how === "on");
+    return;
+  }
   if (text.startsWith("AIRDROP|")) {
     const [, id, name] = text.split("|");
     const d = add("", "push"); d.classList.add("drop");
@@ -701,6 +707,7 @@ async function say(text) {
   if (audio && audio.state !== "running") await Promise.race([audio.resume().catch(() => {}), new Promise(on => setTimeout(on, 400))]);
   if (mine !== turn) return;
   if (!audio || audio.state !== "running") { session(); return plainly(text); }
+  if (ear && ear.mouth.paused) ear.mouth.play().catch(() => {});
   const parts = pieces(text); let next = spoken(parts[0]);
   for (let i = 0; i < parts.length; i++) {
     let sound; try { sound = await next; } catch (e) { if (mine === turn) { session(); plainly(parts.slice(i).join("")); } return; }
@@ -915,6 +922,7 @@ async function poll() {
       try { const at = sessionStorage.getItem("jai_at"); sessionStorage.removeItem("jai_at"); if (TABS.includes(at)) show(at); } catch (e) {}
     }
     if (j.version && j.version !== "__JAI_VERSION__") renew(j.version);
+    awaited = j.sounds || 0; anew();
     const view = (j.touch || [])[0]; $("steer").classList.toggle("hidden", !view); $("steer").textContent = view === "Earth" ? "Steer the Earth" : "Steer " + view;
     const guest = j.role === "guest";
     document.body.classList.toggle("guest", guest);
@@ -964,14 +972,14 @@ $("text").addEventListener("blur", () => setTimeout(() => { if (!$("text").value
 // ---- talking: the phone's microphone, heard by JAI's own recogniser on the PC. A tap, and he hears when the sentence
 // is over; or the key is held as long as it lasts --------------------------------------------------------------
 let talk = null, press = 0, open = false;
-// To 16 kHz, 16 bit: what his recogniser hears with.
-function hearing(chunks, rate) {
+// To 16 kHz, 16 bit: what his recogniser hears with. (`gain`: a microphone that nothing helps is a soft one.)
+function hearing(chunks, rate, gain = 1) {
   const n = chunks.reduce((a, c) => a + c.length, 0), all = new Float32Array(n); let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
   const step = rate / 16000, out = new Int16Array(Math.floor(n / step));
   for (let i = 0; i < out.length; i++) {
     const a = Math.floor(i * step), b = Math.min(n, Math.max(a + 1, Math.floor((i + 1) * step)));
     let s = 0; for (let k = a; k < b; k++) s += all[k];
-    out[i] = Math.max(-32768, Math.min(32767, Math.round(s / (b - a) * 32767)));
+    out[i] = Math.max(-32768, Math.min(32767, Math.round(s / (b - a) * 32767 * gain)));
   }
   return out;
 }
@@ -1045,21 +1053,58 @@ if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
   }
 } else { document.body.classList.add("deaf"); $("coreKey").onclick = hush; }
 
-// ---- an ear for another room: the phone lies there and listens for his name ----------------
+// ---- an ear for another room: the phone lies there and listens for his name, also while another app is in front ------
 // (var: `out` may ask for it before this line is reached.)
-var ear = null, earTurn = 0;
+var ear = null, earTurn = 0, awaited = 0;   // (`awaited`: the sounds he waits for besides words. 1: two claps or a knock, 2: a snap or a bell too.)
+// (Claps are lost where the phone clears its sound for talk. What it plays itself has to be taken out of it, though.)
+const bare = () => awaited > 0 && !hears;
+// Something sharp over the quiet that is no talk: claps, a snap of the fingers, a knock. Told once nothing more follows, as
+// the milliseconds of sound that hold it; what it was, the PC finds out.
+function sharp() {
+  let floor = 0, prev = 0, now = 0, peak = 0, loud = 0, hits = [], told = [];
+  return (x, ms) => {
+    const n = Math.round(ms / 8);
+    for (let i = 0; i < n; i++) {
+      const a = i * x.length / n | 0, b = (i + 1) * x.length / n | 0; let p = 0; for (let k = a; k < b; k++) p += x[k] * x[k] / (b - a);
+      now += ms / n;
+      const over = floor && p > Math.max(3e-6, floor * 10);
+      if (over && p > prev * 4 && !(now - hits[hits.length - 1] < 80)) { hits.push(now); if (hits.length > 8) hits.splice(2, 1); }
+      if (hits.length) { peak = Math.max(peak, p); if (p > peak * .03) loud += ms / n; }
+      // (It follows the room, not the clap: up by a hundredth at a time.)
+      floor = !floor ? p : p < floor ? floor + (p - floor) * .05 : floor * 1.01; prev = p;
+    }
+    const [first, second] = hits, wait = second ? Math.min(900, Math.max(350, (second - first) * 1.6)) + 60 : 960;
+    if (!first || now - hits[hits.length - 1] < wait) return 0;
+    const fits = hits.length < 8 && hits.length > (awaited > 1 ? 0 : 1) && loud < (now - first) * .5; hits = []; peak = loud = 0;
+    told = told.filter(at => now - at < 60000);
+    if (!fits || told.length > 11) return 0;
+    told.push(now); return Math.min(5000, now - first + 1200);
+  };
+}
 async function earOn() {
-  const mine = ++earTurn;
+  const mine = ++earTurn, raw = bare();
   session(false);   // an iPhone gives no microphone to a page that only plays
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: !raw, noiseSuppression: !raw, autoGainControl: !raw } });
   if (mine !== earTurn) return stream.getTracks().forEach(x => x.stop());   // switched off again before it opened
+  shut();
   const ctx = new (window.AudioContext || window.webkitAudioContext)(), source = ctx.createMediaStreamSource(stream), node = ctx.createScriptProcessor(4096, 1, 1);
-  let before = [], said = null, over = null, last = [];
+  // (An iPhone stops the sound of a page behind other apps where it goes to the loudspeaker itself, and its ear with it. So he
+  // speaks through a player of a stream meanwhile, as the other side of a call does.)
+  const out = ctx.createMediaStreamDestination(), mouth = new Audio(), look = ctx.createAnalyser();
+  look.fftSize = 1024; look.connect(out); mouth.srcObject = out.stream; mouth.play().catch(() => look.connect(ctx.destination));
+  let before = [], said = null, over = null, last = [], tape = [], claps = sharp(), deaf = 0;
   node.onaudioprocess = (e) => {
-    if (talk || busy || voice) { before = []; said = null; return; }   // that key hears the same sentence, or it is his own voice
     const x = new Float32Array(e.inputBuffer.getChannelData(0)), ms = x.length / ctx.sampleRate * 1000;
-    let s = 0; for (const v of x) s += v * v;
-    const loud = x.loud = Math.sqrt(s / x.length), room = last.length ? [...last].sort((a, b) => a - b)[last.length / 3 | 0] : .002;
+    let s = 0, top = 0; for (const v of x) { s += v * v; if (v > top) top = v; else if (-v > top) top = -v; }
+    x.top = top; if (top) got += ms;
+    // (That key hears the same sentence, or it is his own voice and its echo.)
+    if (talk || busy || voice) deaf = 4;
+    if (deaf > 0) { deaf--; before = []; said = null; tape = []; claps = sharp(); return; }
+    if (awaited) {
+      tape.push(x); if (tape.length > 64) tape.shift();
+      const sound = claps(x, ms); if (sound) heardAfar(hearing(tape.slice(-Math.ceil(sound / ms)), ctx.sampleRate), true);
+    }
+    const loud = x.loud = Math.sqrt(s / x.length) * (raw ? 4 : 1), room = last.length ? [...last].sort((a, b) => a - b)[last.length / 3 | 0] : .002;
     last.push(loud); if (last.length * ms > 12000) last.shift();
     const goes = (blocks) => { said = blocks; over = sentence(900, last.slice(0, -blocks.length).slice(-60)); return blocks.some(b => over(b.loud, ms)); };
     if (!said) {
@@ -1076,26 +1121,59 @@ async function earOn() {
       let at = Math.max(1, clip.length - Math.round(5000 / ms)); for (let i = at; i < clip.length; i++) if (clip[i].loud < clip[at].loud) at = i;
       goes(clip.splice(at));
     }
-    if (words) heardAfar(hearing(clip, ctx.sampleRate));
+    if (words) heardAfar(hearing(clip, ctx.sampleRate, raw ? Math.min(4, .7 / Math.max(...clip.map(b => b.top), .01)) : 1));
   };
-  source.connect(node); node.connect(ctx.destination);
-  ear = { stream, ctx, node };
-  stayAwake();
+  source.connect(node); node.connect(out);
+  if (voice) hush();   // (what he was saying goes to the old way out)
+  ear = { stream, ctx, node, mouth, raw, own: [audio, ears] }; if (audio) audio.suspend(); audio = ctx; ears = look;
+  stayAwake(); if (ICON && !behind()) apart();
 }
-// (The screen stays on, or the phone stops listening.)
+// (The screen stays on, or the phone stops listening: until it has shown that it goes on without.)
 async function stayAwake() {
-  const t = ear; if (!t) return;
-  try { const lock = await navigator.wakeLock.request("screen"); if (t === ear) t.lock = lock; else lock.release(); } catch (e) {}
+  const t = ear; if (!t || t.lock || behind()) return;
+  try { const lock = await navigator.wakeLock.request("screen"); if (t === ear) { t.lock = lock; lock.onrelease = () => { t.lock = null; }; } else lock.release(); } catch (e) {}
 }
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") stayAwake(); });
-function earOff() {
-  earTurn++;
+function shut() {
   const t = ear; ear = null; if (!t) return;
-  t.node.disconnect(); t.stream.getTracks().forEach(x => x.stop()); t.ctx.close(); if (t.lock) t.lock.release();
+  if (voice) hush(); [audio, ears] = t.own; if (audio) audio.resume(); t.node.onaudioprocess = null; t.node.disconnect(); t.mouth.srcObject = null; t.stream.getTracks().forEach(x => x.stop()); t.ctx.close(); if (t.lock) t.lock.release();
 }
-async function heardAfar(out) {
+function earOff() { earTurn++; shut(); }
+// Whether his ear goes on while another app is in front, the phone itself shows: by how much of that time it heard. Where it
+// was opened from an iPhone's home screen it does not: the phone takes the microphone away there, and leaves it to Safari.
+const ICON = navigator.standalone === true;
+var left = 0, got = 0;
+function behind(is) {
+  try { if (is !== undefined) localStorage.setItem("jai_ear", is ? "1" : ""); return localStorage.getItem("jai_ear") === "1"; } catch (e) { return false; }
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) { left = Date.now(); got = 0; return; }
+  const t = ear, away = left ? Date.now() - left : 0, heard = got, track = t && t.stream.getAudioTracks()[0]; left = 0; if (!t) return;
+  if (away > 8000) {
+    post("/api/ear", { away: away / 1000, heard: heard / 1000, icon: ICON, raw: t.raw, muted: track.muted, ended: track.readyState === "ended", system: (AGENT.match(/(?:Version|Chrome)\/[\d.]+|OS [\d_]+/g) || []).join(" ") }).catch(() => {});
+    if (!behind(heard > away / 2)) apart(); else if (t.lock) t.lock.release();
+  }
+  stayAwake(); t.ctx.resume().catch(() => {}); setTimeout(anew, 1500);
+});
+// (Another app or a call has taken the microphone, or the PC’s sound on this phone began or ended: once more, but not again and again.)
+var tried = 0;
+function anew() {
+  const t = ear; if (!t || document.hidden || talk || busy || voice || Date.now() - tried < 20000) return;
+  const track = t.stream.getAudioTracks()[0]; if (t.raw === bare() && !track.muted && track.readyState !== "ended" && t.ctx.state === "running") return;
+  tried = Date.now(); earOn().catch(() => {});
+}
+// He hears nothing there: said once, with the way out where there is one. (No key of his in that address: he is logged in there once.)
+function apart() {
+  if ($("apart")) return;
+  const d = add(ICON ? "Opened from the home screen he hears you only while he is in front. In Safari he goes on behind other apps." : "Your " + MINE + " shut his ear while another app was in front.", "push"); d.id = "apart";
+  if (!ICON) return;
+  const row = document.createElement("div"), go = document.createElement("a"), copy = document.createElement("button"), there = location.origin + "/satellite";
+  row.className = "pair"; go.className = copy.className = "second"; go.href = "x-safari-" + there; go.textContent = "Open Safari"; copy.textContent = "Copy the address";
+  copy.onclick = () => navigator.clipboard.writeText(there).then(() => toast("Copied. Paste it in Safari."), () => toast(there));
+  row.append(go, copy); d.append(row); place(); $("log").scrollTop = $("log").scrollHeight;
+}
+async function heardAfar(out, sound) {
   try {
-    const j = await (await fetch("/api/voice?afar=1&views=1&at=" + MINE, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: out.buffer })).json();
+    const j = await (await fetch("/api/voice?afar=1&views=1&at=" + MINE + (sound ? "&sound=1" : ""), { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: out.buffer })).json();
     if (!j.heard) return;   // not for him: nothing of it is kept
     add(j.heard, "sir"); add(j.reply || j.error || "Done.", "jai"); if (!j.tv) say(j.reply); shows(j);
   } catch (e) {}

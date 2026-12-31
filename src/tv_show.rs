@@ -37,12 +37,85 @@ struct Show {
     /// The number its film came with: music that goes on beneath something else keeps its own.
     first: u64,
     pictures: Vec<PathBuf>,
+    /// How Sir called it, and how far its film is (seconds): for `keep`.
+    asked: String,
+    at: f32,
 }
 
-static SHOW: Mutex<Show> = Mutex::new(Show { what: Value::Null, turn: 0, film: None, first: 0, pictures: Vec::new() });
+static SHOW: Mutex<Show> = Mutex::new(Show { what: Value::Null, turn: 0, film: None, first: 0, pictures: Vec::new(), asked: String::new(), at: 0.0 });
 
 fn lock() -> MutexGuard<'static, Show> {
     SHOW.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// He quits, for an update maybe, while his page is on the TV: what stands there is kept as the orders that bring it back.
+pub fn keep() {
+    if !crate::tv::page_there() {
+        return;
+    }
+    let show = lock();
+    let (what, film, pictures, at, asked) = (show.what.clone(), show.film.as_ref().map(|(film, _)| film.clone()), show.pictures.clone(), show.at, show.asked.clone());
+    drop(show);
+    let _ = crate::kit::put("tv", "stood", &json!({ "at": Local::now().timestamp(), "orders": as_orders(&what, film, &pictures, at, &asked) }));
+}
+
+/// `asked`: how Sir called one of his own views or windows, which has no number after a new start.
+fn as_orders(what: &Value, film: Option<Film>, pictures: &[PathBuf], at: f32, asked: &str) -> Vec<Value> {
+    let asked = if matches!(asked, "it" | "this" | "that" | "window" | "screen") { "" } else { asked };
+    let held = what["held"] == true;
+    let thing = match (what["kind"].as_str().unwrap_or(""), film) {
+        // (Paused, what is live has no place to go on from.)
+        ("music", _) | ("film", Some(Film::Live(_) | Film::View(_) | Film::Lyrics)) if held => return Vec::new(),
+        ("music", _) => json!({ "what": "music", "cover": what["cover"] == true }),
+        ("film", Some(Film::Lyrics)) => json!({ "what": "window", "of": "party lyrics" }),
+        ("film", Some(Film::View(id))) if asked.is_empty() => json!({ "what": "window", "his": true, "of": crate::gui::far::name(&id) }),
+        ("film", Some(Film::Live(recorder::Target::Window(..)))) if what["his"] == true && asked.is_empty() => return Vec::new(),
+        ("film", Some(Film::Live(recorder::Target::Window(id, _)))) if what["his"] != true => json!({ "what": "window", "window": id }),
+        ("film", Some(Film::Live(recorder::Target::Screen(monitor)))) => json!({ "what": "window", "of": format!("{} monitor", monitor.index) }),
+        ("film", Some(Film::File(path))) => json!({ "what": "file", "of": path, "from": at }),
+        ("film", Some(_)) => json!({ "what": "window", "his": true, "of": asked }),
+        ("pictures", _) => json!({ "what": "pictures", "paths": pictures }),
+        ("sign", _) => json!({ "what": "sign", "text": what["text"], "alert": what["alert"] }),
+        ("count", _) if !what["year"].is_number() => json!({ "what": "timer", "of": what["label"].as_str().unwrap_or("").to_lowercase() }),
+        ("count", _) => json!({ "what": "new_year", "year": what["year"] }),
+        (kind @ ("clock" | "fireworks"), _) => json!({ "what": kind }),
+        _ => return Vec::new(),
+    };
+    // (Music beneath it comes first: what comes then takes it along.)
+    let beneath = (what["music"] == true && !held).then(|| json!({ "what": "music" }));
+    let again = |mut order: Value| {
+        (order["action"], order["again"], order["held"]) = (json!("show"), json!(true), json!(held));
+        order
+    };
+    beneath.into_iter().chain([thing]).map(again).collect()
+}
+
+/// His page is on the TV again a moment after he quit: the orders for what stood there then. Told once.
+pub fn stood() -> Option<Vec<Value>> {
+    let kept = crate::kit::get("tv", "stood")?;
+    crate::kit::remove("tv", "stood");
+    lately(&kept, Local::now().timestamp())
+}
+
+fn lately(kept: &Value, now: i64) -> Option<Vec<Value>> {
+    (0..300).contains(&(now - kept["at"].as_i64()?)).then(|| kept["orders"].as_array().cloned().unwrap_or_default())
+}
+
+/// A film or pictures there wait, or go on.
+pub fn hold(on: bool) {
+    let mut show = lock();
+    if show.what.is_object() {
+        show.what["held"] = json!(on);
+    }
+    drop(show);
+    crate::tv::tell(&json!({ "hold": on }));
+}
+
+/// How far the film there is, as its page says once a minute ("1920x1080 at 997.5 s, ...").
+pub fn reached(film: &str) {
+    if let Some(at) = film.split(" at ").nth(1).and_then(|rest| rest.split(' ').next()?.parse().ok()) {
+        lock().at = at;
+    }
 }
 
 /// The show whose single pictures broke off (`quick`): its film goes on alone.
@@ -121,7 +194,7 @@ fn put(what: Value, film: Option<Film>, pictures: Vec<PathBuf>) -> u64 {
             show.film = film.map(|film| (film, Arc::default()));
             show.first = show.turn;
         }
-        (show.what, show.pictures) = (what, pictures);
+        (show.what, show.pictures, show.asked, show.at) = (what, pictures, String::new(), 0.0);
         (show.turn, before)
     };
     if let Some((Film::View(id), _)) = before.filter(|(film, _)| !matches!(film, Film::View(id) if *id == next)) {
@@ -151,6 +224,25 @@ pub fn clear() {
     if stands() {
         put(Value::Null, None, Vec::new());
     }
+}
+
+/// "Volume up" on the phone's page, while he or his music sounds from the TV: that call for the TV's own volume. (None: the PC's.)
+pub fn louder(tool: &str, args: &Value) -> Option<Value> {
+    let there = tool == "control_audio_mixer" && crate::gui::far::on_the_page() && (crate::tv::on_stage() || crate::tv_player::on());
+    there.then(|| of_the_tv(args)).flatten()
+}
+
+/// (The TV's steps are larger than the PC's; a level is meant as Sir says it.)
+fn of_the_tv(args: &Value) -> Option<Value> {
+    Some(match args["action"].as_str()? {
+        "change_master" => {
+            let by = args["delta"].as_f64()?;
+            json!({ "action": "volume", "by": (by / 2.5).abs().ceil().copysign(by) as i64 })
+        }
+        "set_master" => json!({ "action": "volume", "to": args["level"].as_i64()? }),
+        action @ ("mute_master" | "unmute_master") => json!({ "action": "mute", "on": action == "mute_master" }),
+        _ => return None,
+    })
 }
 
 /// The party lyrics leave the TV.
@@ -390,6 +482,7 @@ fn his_own() -> Value {
 async fn show(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     // ("Set a timer for ten minutes on the TV": that first.)
     let mut args = args.clone();
+    let named = args["first"].is_string();
     if let Some((tool, call)) = args["first"].take().as_str().and_then(crate::examples::call_of).filter(|(tool, _)| tool != crate::tv::TOOL) {
         let did = Box::pin(ctx.execute(&tool, &call)).await;
         if !did.success {
@@ -458,14 +551,16 @@ async fn show(ctx: &ToolContext, args: &Value) -> Result<String, String> {
                 let cover = args["cover"] == true;
                 // (Where nothing plays yet, his player starts; not where only its cover comes or goes.)
                 let sounds = matches!(kind().as_str(), Some("music" | "cover")) && crate::tv::is_open();
-                if !(sounds && args["cover"].is_boolean()) && !crate::music::now_playing().await.is_some_and(|p| p.playing) {
+                if !(sounds && args["cover"].is_boolean()) && args["again"] != true && !crate::music::now_playing().await.is_some_and(|p| p.playing) {
                     let did = Box::pin(ctx.execute("control_music", &json!({ "action": "play" }))).await;
                     if !did.success {
                         return Err(did.output);
                     }
                 }
-                // (With the party lyrics on it, they stay: the song sounds from there already.)
-                if lock().what["his"] == true && crate::tv::is_open() {
+                // (With one of his views on it, that stays: the song sounds from there already. So do the party lyrics for a song Sir
+                // names; "my music" alone is the music without them.)
+                let his = lock().what["his"] == true;
+                if his && (named || !lyrics()) && crate::tv::is_open() {
                     return Ok(say("The music sounds from the TV.", "It comes from the TV, Sir."));
                 }
                 // (A countdown stays, and the music sounds beneath it.)
@@ -487,7 +582,8 @@ async fn show(ctx: &ToolContext, args: &Value) -> Result<String, String> {
                 let of_this_pc = matches!(of, "" | "screen" | "window") || of.ends_with(" monitor");
                 let his = if of_this_pc { None } else { crate::own_windows::find(of).and_then(|w| recorder::of_his(&w.title)) };
                 let own = his.is_some();
-                let found = his.map(|target| (target, of.to_string())).map_or_else(|| recorder::target(of), Ok);
+                let same = args["window"].as_str().map(|id| recorder::that_window(id).ok_or_else(|| "That window is closed, Sir.".to_string()));
+                let found = his.map(|target| Ok((target, of.to_string()))).or(same).unwrap_or_else(|| if args["his"] == true { Err(String::new()) } else { recorder::target(of) });
                 let live = |target, his: bool| (json!({ "kind": "film", "live": true, "his": his }), Some(Film::Live(target)), Vec::new());
                 match found {
                     Ok((target, name)) => {
@@ -509,7 +605,7 @@ async fn show(ctx: &ToolContext, args: &Value) -> Result<String, String> {
                         }
                         Some(Err(why)) if args["or"] != "watch" => return Err(why),
                         _ if args["or"] == "watch" => return Box::pin(watch(ctx, &json!({ "action": "watch", "topic": of }))).await,
-                        _ if args["move"] == true => return Ok(say(format!("No window of {of} is open."), format!("I see no window of {of} here, Sir."))),
+                        _ if args["move"] == true || args["again"] == true => return Ok(say(format!("No window of {of} is open."), format!("I see no window of {of} here, Sir."))),
                         _ => {
                             ctx.focus.note_offer(crate::focus::PendingOffer { tool: crate::tv::TOOL.into(), args: json!({ "action": "watch", "topic": of }), terminate: None });
                             return Ok(say(format!("No window of {of} is open."), format!("I see no window of {of} here, Sir. Shall I play a video about it there?")));
@@ -521,11 +617,14 @@ async fn show(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         "file" => {
             let path = PathBuf::from(of);
             let line = format!("{} is on the TV, Sir.", path.file_stem().unwrap_or_default().to_string_lossy());
-            (json!({ "kind": "film" }), Some(Film::File(path)), Vec::new(), line)
+            let from = args["from"].as_f64().filter(|at| *at > 5.0);
+            (json!({ "kind": "film", "from": from }), Some(Film::File(path)), Vec::new(), line)
         }
         "pictures" => {
             let query = args["query"].as_str().unwrap_or("");
+            let kept: Vec<PathBuf> = args["paths"].as_array().into_iter().flatten().filter_map(Value::as_str).map(PathBuf::from).filter(|path| path.is_file()).collect();
             let found = match pictures(ctx, of, query).await {
+                _ if !kept.is_empty() => kept,
                 Ok(found) => found,
                 // (None of his own: those he finds.)
                 Err(_) if !query.is_empty() => return Box::pin(show(ctx, &json!({ "action": "show", "what": "window", "of": format!("pictures of {query}") }))).await,
@@ -543,6 +642,10 @@ async fn show(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         "fireworks" => (json!({ "kind": "fireworks" }), None, Vec::new(), "Enjoy, Sir.".to_string()),
         "new_year" => {
             let year = Local::now().year() + 1;
+            // (The count that stood there ended while he was away.)
+            if args["year"].as_i64().is_some_and(|counted| counted != i64::from(year)) {
+                return Err("That midnight is over, Sir.".into());
+            }
             let at = Local.with_ymd_and_hms(year, 1, 1, 0, 0, 0).earliest().ok_or("The clock knows no such midnight, Sir.")?;
             (json!({ "kind": "count", "at": at.timestamp_millis(), "year": year, "label": format!("until {year}") }), None, Vec::new(), "The countdown is on the TV, Sir.".to_string())
         }
@@ -552,6 +655,9 @@ async fn show(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     if film.is_none() && (crate::tv_player::on() || matches!(lock().film, Some((Film::Live(recorder::Target::Sound) | Film::Lyrics, _)))) {
         value["music"] = json!(true);
         film = Some(Film::Live(recorder::Target::Sound));
+    }
+    if args["held"] == true {
+        value["held"] = json!(true);
     }
     let comes = crate::tv::come(ctx, args).await;
     let his = if let Some(Film::View(id)) = &film { Some(id.clone()) } else { None };
@@ -570,14 +676,17 @@ async fn show(ctx: &ToolContext, args: &Value) -> Result<String, String> {
             crate::tv_player::stop().await;
         }
         let turn = put(value, film, pictures);
-        tokio::spawn(keep(ctx.clone(), what.to_string(), of.to_string(), turn));
+        lock().asked = of.to_string();
+        tokio::spawn(follow(ctx.clone(), what.to_string(), of.to_string(), turn));
         info!("[TV] Shows {what} {turn}");
         if theirs {
             if args["move"] == true {
                 crate::party_lyrics::left_here();
             }
-            // (With his playlist, where nothing plays.)
-            answer = Some(Box::pin(crate::party_lyrics::run(ctx, &json!({ "action": "start", "tv": true }))).await?);
+            // (With his playlist, where nothing plays; but music that Sir had paused stays so.)
+            if args["again"] != true {
+                answer = Some(Box::pin(crate::party_lyrics::run(ctx, &json!({ "action": "start", "tv": true }))).await?);
+            }
         }
     }
     Ok(instead.or(answer).unwrap_or_else(|| say(&line, &line)))
@@ -598,7 +707,7 @@ fn timer(ctx: &ToolContext, name: &str) -> Option<(i64, String)> {
 }
 
 /// What changes while it stands there: the timer Sir lengthens or ends, the song, the stroke of midnight.
-async fn keep(ctx: ToolContext, what: String, of: String, turn: u64) {
+async fn follow(ctx: ToolContext, what: String, of: String, turn: u64) {
     let mine = || lock().turn == turn;
     match what.as_str() {
         "timer" => {
@@ -630,6 +739,8 @@ async fn keep(ctx: ToolContext, what: String, of: String, turn: u64) {
             }
         }
         "music" => songs(turn).await,
+        // (With a new song his page may begin anew: `renew` there.)
+        "window" if lyrics() => songs(turn).await,
         "new_year" => {
             let at = lock().what["at"].as_i64().unwrap_or(0);
             while mine() && Utc::now().timestamp_millis() < at + 2000 {
@@ -965,6 +1076,49 @@ mod tests {
         assert_eq!(in_words("Weather: 3\nSpoken: Minus 2 to 9 degrees over the week, Sir.").as_deref(), Some("Minus 2 to 9 degrees over the week, Sir."));
         assert_eq!(in_words("Rain today, and sun until Friday, Sir.").as_deref(), Some("Rain today, and sun until Friday, Sir."));
         assert_eq!(in_words("Done.\nSpoken: Done, Sir."), None, "too short to stand there by itself");
+    }
+
+    #[test]
+    fn louder_on_the_phone_means_the_tv_that_sounds() {
+        for (pc, tv) in [
+            (json!({"action": "change_master", "delta": 10}), json!({"action": "volume", "by": 4})),
+            (json!({"action": "change_master", "delta": -5}), json!({"action": "volume", "by": -2})),
+            // (Never nothing: that would ask how loud it is.)
+            (json!({"action": "change_master", "delta": 1}), json!({"action": "volume", "by": 1})),
+            (json!({"action": "set_master", "level": 30}), json!({"action": "volume", "to": 30})),
+            (json!({"action": "mute_master"}), json!({"action": "mute", "on": true})),
+            (json!({"action": "unmute_master"}), json!({"action": "mute", "on": false})),
+        ] {
+            assert_eq!(of_the_tv(&pc), Some(tv), "{pc}");
+        }
+        // A program's own volume, or half as loud, is the PC's.
+        assert!(of_the_tv(&json!({"action": "set_app", "app": "Discord", "level": 30})).is_none());
+        assert!(of_the_tv(&json!({"action": "change_master", "app": null, "times": 0.5})).is_none());
+        // At the PC, and with nothing on the TV, it is the PC's as ever.
+        assert!(louder("control_audio_mixer", &json!({"action": "change_master", "delta": 10})).is_none());
+    }
+
+    #[test]
+    fn what_stood_there_comes_back_for_five_minutes() {
+        let kept = json!({"at": 1000, "orders": [{"what": "clock"}]});
+        assert_eq!(lately(&kept, 1040), Some(vec![json!({"what": "clock"})]));
+        assert_eq!((lately(&kept, 1400), lately(&kept, 900)), (None, None), "the next evening, or a clock set back");
+        assert_eq!((lately(&json!({"at": 1000, "orders": []}), 1040), lately(&Value::Null, 1040)), (Some(Vec::new()), None), "he alone was there");
+        // As what stands there says it, whatever order it came with.
+        let order = |what: Value, film: Option<Film>, asked: &str| as_orders(&what, film, &[PathBuf::from("/a.png")], 61.5, asked).iter().map(|o| { assert!(o["action"] == "show" && o["again"] == true); let mut o = o.clone(); o.as_object_mut().unwrap().retain(|key, value| key != "action" && key != "again" && *value != false && !value.is_null()); o }).collect::<Vec<_>>();
+        let window = || Some(Film::Live(recorder::Target::Window("{7}".into(), [800, 600])));
+        assert_eq!(order(json!({"kind": "film", "live": true, "his": false}), window(), "window"), [json!({"what": "window", "window": "{7}"})]);
+        assert_eq!(order(json!({"kind": "film", "live": true, "his": true}), window(), "the calculator"), [json!({"what": "window", "his": true, "of": "the calculator"})]);
+        assert_eq!(order(json!({"kind": "film", "live": true, "his": true}), Some(Film::View("weather".into())), "the weather in Musterstadt"), [json!({"what": "window", "his": true, "of": "the weather in Musterstadt"})]);
+        assert_eq!(order(json!({"kind": "film"}), Some(Film::File("/holiday.mp4".into())), "/holiday.mp4"), [json!({"what": "file", "of": "/holiday.mp4", "from": 61.5})]);
+        assert_eq!(order(json!({"kind": "pictures", "count": 1, "music": true}), Some(Film::Live(recorder::Target::Sound)), "this"), [json!({"what": "music"}), json!({"what": "pictures", "paths": ["/a.png"]})]);
+        assert_eq!(order(json!({"kind": "count", "year": 2027}), None, ""), [json!({"what": "new_year", "year": 2027})]);
+        assert_eq!(order(json!({"kind": "sign", "text": "Fire", "alert": true}), None, ""), [json!({"what": "sign", "text": "Fire", "alert": true})]);
+        assert!(order(Value::Null, None, "").is_empty());
+        // Paused, a film waits where it was; what is live stays away, and so does the music beneath.
+        assert_eq!(order(json!({"kind": "film", "held": true}), Some(Film::File("/holiday.mp4".into())), ""), [json!({"what": "file", "of": "/holiday.mp4", "from": 61.5, "held": true})]);
+        assert_eq!(order(json!({"kind": "pictures", "music": true, "held": true}), Some(Film::Live(recorder::Target::Sound)), ""), [json!({"what": "pictures", "paths": ["/a.png"], "held": true})]);
+        assert!(order(json!({"kind": "music", "held": true}), Some(Film::Live(recorder::Target::Sound)), "").is_empty() && order(json!({"kind": "film", "held": true}), window(), "").is_empty());
     }
 
     #[test]

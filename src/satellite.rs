@@ -326,7 +326,13 @@ async fn handle_tv(mut stream: tokio::net::TcpStream, app: Jai, peer: SocketAddr
             respond_with(&mut stream, status, "audio/wav", &wav.unwrap_or_default(), &format!("X-At: {}\r\n", (asked + clock()) / 2)).await
         }
         ("POST", "/tv/ready") => {
-            crate::tv::page_says(&req.json());
+            let orders = crate::tv::page_says(&req.json());
+            let tools = app.tools().clone();
+            tokio::spawn(async move {
+                for order in &orders {
+                    tools.execute(crate::tv::TOOL, order).await;
+                }
+            });
             respond_json(&mut stream, "200 OK", &json!({ "ok": true })).await;
         }
         ("GET", "/tv/events") => tv_events(stream, app, req.param("wide").and_then(|wide| wide.parse().ok()).unwrap_or(1920.0)).await,
@@ -403,13 +409,14 @@ async fn tv_events(mut stream: tokio::net::TcpStream, app: Jai, wide: f32) {
             },
             _ = tokio::time::sleep(Duration::from_millis(match told.is_empty() { true => 0, _ if moves => 100, _ => 200 })) => {
                 quiet += 1;
+                // (While something else fills the screen, the page hides him and them: what nobody sees waits.)
+                let behind = matches!(crate::tv_show::now()["show"]["kind"].as_str(), Some("film" | "pictures" | "sign" | "count" | "clock" | "fireworks"));
                 let mut news = core_now(&app);
                 news.insert("quick".to_string(), json!(crate::tv_show::steered()));
                 news.insert("tiles".to_string(), crate::tiles::on_tv());
+                news.retain(|part, _| !(behind && matches!(part.as_str(), "mind" | "tiles")));
                 news.retain(|part, now| told.get(part) != Some(&*now));
                 told.extend(news.clone());
-                // (While something else fills the screen, the page hides them.)
-                let behind = matches!(crate::tv_show::now()["show"]["kind"].as_str(), Some("film" | "pictures" | "sign" | "count" | "clock" | "fireworks"));
                 let pictures;
                 (pictures, moves) = if behind { (serde_json::Map::new(), false) } else { drawn.news(wide).await };
                 if !pictures.is_empty() {
@@ -1137,7 +1144,8 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
             }
             // (A phone that listens all the time: what isn't for him is thrown away.)
             let afar = req.param("afar").is_some();
-            let heard = if afar { app.hear_from_afar(pcm).await } else { app.hear_clip(pcm, true).await };
+            let ear = req.param("at").unwrap_or("phone");
+            let heard = if afar { app.hear_from_afar(pcm, req.param("sound").is_some(), ear).await } else { app.hear_clip(pcm, true).await };
             if afar && !heard.as_ref().is_ok_and(|heard| !heard.trim().is_empty()) {
                 respond_json(&mut stream, "200 OK", &json!({ "heard": "" })).await;
                 return;
@@ -1146,13 +1154,20 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
             match heard {
                 Ok(heard) if !heard.trim().is_empty() => {
                     info!("[SATELLITE] Spoken on the phone at {peer}: {heard}");
-                    let mut reply = chat_there(&app, &heard, &req).await;
+                    // (Said beside the PC, its microphones have heard it too, and it is done.)
+                    let again = !afar && !crate::phone_ear::first(&heard, ear);
+                    let mut reply = if again { json!({ "reply": "" }) } else { chat_there(&app, &heard, &req).await };
                     reply["heard"] = json!(heard);
                     respond_json(&mut stream, "200 OK", &reply).await;
                 }
                 Ok(_) => respond_json(&mut stream, "200 OK", &json!({ "heard": "", "reply": "", "error": "I did not catch that, Sir." })).await,
                 Err(e) => respond_json(&mut stream, "200 OK", &json!({ "heard": "", "reply": "", "error": e })).await,
             }
+        }
+        // How his page's ear fared behind other apps: that is for the log alone.
+        ("POST", "/api/ear") => {
+            info!("[EAR] {}", crate::phone_ear::report(&req.json()));
+            respond_json(&mut stream, "200 OK", &json!({})).await;
         }
         // The live board: a block is closed from the phone as by its own [ CLOSE ].
         ("POST", "/api/board") => {
@@ -1249,6 +1264,7 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
                     "version": env!("CARGO_PKG_VERSION"),
                     "name": crate::accounts::admin(&db).map(|a| a.name),
                     "touch": crate::touch::views(),
+                    "sounds": app.sounds_awaited(),
                     "state": hud.state,
                     "detail": hud.detail,
                     "gps": fix.as_ref().map(|f| json!({ "lat": f.lat, "lon": f.lon, "accuracy": f.accuracy_m, "speed_kmh": f.speed_kmh, "address": f.address })),

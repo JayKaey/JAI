@@ -334,6 +334,7 @@ mod onnx_cut;
 mod voice_block;
 mod persona;
 mod phonemizer;
+mod phone_ear;
 mod phone_link;
 mod phone_sound;
 mod phone_windows;
@@ -1723,6 +1724,7 @@ async fn shutdown_sequence(app: app::Jai, store: ConfigStore, llm: Arc<runtime::
     // (Quitting is not failing to start.)
     lifecycle::clear_start_count();
     info!("Shutting down — goodbye, Sir.");
+    tv_show::keep();
     // The engine first: systemd ends it with him, and one that had gone while he still gave
     // Plasma its wallpapers back counted as stopped unexpectedly and was started again.
     llm.shutdown();

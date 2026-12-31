@@ -2056,7 +2056,15 @@ Four screens, by a tap below or a swipe:
 - **Talk:** his core as it stands on your PC (the same drawing code, compiled for the browser:
   `web/`, `assets/core.wasm`). Tap the round key and speak: he answers when you stop. Held, it listens
   until you let go. He answers in his own voice, made on the PC sentence by sentence; the phone's own
-  voice only steps in when that one doesn't come. "Hands-free" makes the phone his ear in another room.
+  voice only steps in when that one doesn't come. "Hands-free" makes the phone his ear in another room
+  ("listen through my phone" switches it on, "stop listening through my phone" off): his name counts
+  there, and so do two claps, a snap of the fingers and a knock, where a rule or a protocol waits on them;
+  what holds none of these is thrown away. In Safari or Chrome he goes on listening while another app is in
+  front. A page opened by its icon on an iPhone's home screen loses the microphone then
+  (the phone's rule, not his): the page says so and offers the way into Safari, where you log in once. A
+  call, or an app that wants the microphone or the sound for itself, stops him until his page is in front
+  again. Where your PC hears you as well, an order is carried out once. In a loud room the phone sends up
+  to 80 MB an hour, so leave it to your Wi-Fi.
 - **Touch:** your fingers steer what stands on the PC's screen or on your TV; two keys at the top switch
   between them. On the PC the phone is a touchpad with a keyboard: drag to move the pointer, tap to click,
   two fingers scroll, and two that open or close make a page, a map or a picture there larger or smaller.
@@ -3448,8 +3456,9 @@ warns of that page first, because its certificate is this PC's own.
 **As an app of its own on the TV** (`tv_app.rs`). "Put yourself on my TV as an app", or on your phone's page
 under Control, TV: he makes an app of himself and puts it among the TV's apps. One press opens it and he is
 there; when you call him to the TV he opens it himself, a good deal quicker than its browser. The app is a
-frame around his page (`assets/tv_app`): all it shows still comes from this PC, and when the PC starts anew
-he comes back into it by himself. Two things a Samsung TV asks for first:
+frame around his page (`assets/tv_app`): all it shows still comes from this PC, and when he starts anew, after
+an update for example, he comes back into it by himself with what stood there: a window, your music, the
+countdown. (Not after more than five minutes.) Two things a Samsung TV asks for first:
 - Its developer mode, with this PC's address in it: on the TV Apps, then App Settings at the very bottom, 1 2
   3 4 5, "Developer mode" on, the address (his page shows it), and the TV off and on again.
 - Two certificates by Samsung for your TV, which it makes for a sign-in with your Samsung account. You sign in
@@ -3468,6 +3477,10 @@ has just told you, before a video that waits in the browser or the program in fr
 TV", "show the pictures from yesterday on the TV": they take turns, and "next picture on the TV" turns to the next. "Put the timer on the TV", "show the time on the
 TV", "put happy birthday on the TV". "Count down to New Year on the TV" shows the last minute in large
 figures and he counts the last ten aloud, then the year and fireworks. "Take that off the TV" ends it. While he speaks, a film is quieter.
+"Play my music on the TV" takes the party lyrics off it and leaves the sound; for a song you name they stay. While he
+or your music sounds from there, "volume up", "quieter" and the volume keys on your phone's page mean the TV. A TV's player
+holds its page up more and more the longer films run in it, so his page there begins anew between two of them, once
+ten minutes of film are over and he has said his words.
 
 **The party lyrics on the TV** (`gui_party_tv.rs`). "Move the party lyrics to my TV", "party lyrics on the TV",
 "schieb die Party Lyrics auf den Fernseher": he draws them for the TV alone, 1920 × 1080 and 60 pictures a second,

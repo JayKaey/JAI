@@ -422,6 +422,14 @@ pub(crate) fn target(what: &str) -> Result<(Target, String), String> {
     window(what)
 }
 
+/// The window with that number (`Target::Window`), if it still stands.
+pub(crate) fn that_window(id: &str) -> Option<(Target, String)> {
+    #[cfg(not(windows))]
+    return crate::plasma::windows().into_iter().find(|w| w.uuid == id).map(|w| (Target::Window(w.uuid.clone(), [w.geometry[2], w.geometry[3]]), crate::apps::display_name(&w.program())));
+    #[cfg(windows)]
+    window(id).ok()
+}
+
 /// The window in front, or that program's: the one that is to be seen.
 fn window(what: &str) -> Result<(Target, String), String> {
     use crate::winctl::WindowTarget;

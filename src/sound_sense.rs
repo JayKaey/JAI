@@ -371,6 +371,20 @@ pub fn judge(event: AcousticEvent, scores: Option<&[f32]>, prints: &[Print]) -> 
     sound
 }
 
+/// The same for a clip of another microphone, a phone's: what Sir taught him of his own claps and snaps was heard by the
+/// PC's, so here they are anyone's.
+pub fn judge_elsewhere(event: AcousticEvent, scores: Option<&[f32]>, prints: &[Print]) -> Option<Sound> {
+    judge_by(event, scores, prints, &[])
+}
+
+/// Whether the model is sure that hands clap in a clip: more than of a snap, a knock, keys or a clock.
+pub fn sure_of_claps(scores: &[f32]) -> bool {
+    let of = |ids: &[usize]| ids.iter().filter_map(|&i| scores.get(i).copied()).fold(0.0f32, f32::max);
+    let hands = &CLAP[1..]; // (Without its word "hands", which it has for writing and scissors too.)
+    let surest = top(scores, 1).first().is_some_and(|(i, _)| hands.contains(i));
+    of(hands) >= if surest { 0.15 } else { 0.2 } && [SNAP, KNOCK, TYPING, TICK].iter().all(|other| of(other) < of(hands))
+}
+
 fn judge_by(event: AcousticEvent, scores: Option<&[f32]>, prints: &[Print], taught: &[Sample]) -> Option<Sound> {
     // Sir's own clap or snap, as he taught it, comes before the rules for anyone's: each impulse
     // the radar counted must lie among his own (typing, talk or music heard with it: none).

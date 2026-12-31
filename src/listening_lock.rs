@@ -748,8 +748,9 @@ pub fn parse(text: &str) -> Option<LockCommand> {
 /// `parse` at a time of day (`now`: seconds since midnight; "until eight" depends on it).
 pub(crate) fn parse_at(text: &str, now: u32) -> Option<LockCommand> {
     // (The question holds the words that lift the lock, "listen again": it lifts nothing.)
-    // ("Mute my mic in Discord": Sir's there, not his own ear. Once that is shut, "unmute my mic" opens it.)
-    if asks_how_long(text) || (!is_locked() && crate::call_mode::command(text).is_some()) {
+    // ("Mute my mic in Discord": Sir's there, not his own ear. Once that is shut, "unmute my mic" opens it. "Stop listening
+    // through my phone": that ear alone.)
+    if asks_how_long(text) || (!is_locked() && (crate::call_mode::command(text).is_some() || crate::phone_sound::command(text).is_some())) {
         return None;
     }
     // (While it holds, the words that lift it always do.)

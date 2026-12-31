@@ -992,6 +992,11 @@ impl AudioControls {
         self.acoustic_sensitivity.store(a.sensitivity.clamp(0.5, 2.0).to_bits(), Ordering::Relaxed);
     }
 
+    /// The sounds he waits for besides words: 2 = any (a rule or a protocol waits on one), 1 = two claps or a knock, 0 = none.
+    pub fn sounds_awaited(&self) -> u8 {
+        if crate::sound_sense::wanted() { 2 } else { u8::from(self.acoustic_flags.load(Ordering::Acquire) & (CLAP | KNOCK) != 0) }
+    }
+
     pub fn vad_live(&self) -> (f32, f32, f32, u32) {
         (
             load_f32(&self.start_threshold),

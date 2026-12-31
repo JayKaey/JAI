@@ -891,10 +891,11 @@ impl Drop for Listener {
 }
 
 /// The page says whether the browser lets it sound. (Most want one press of OK first.) His voice goes there as soon as
-/// it does, and no longer than it does.
-pub fn page_says(v: &Value) {
+/// it does, and no longer than it does. Back after an update: the orders for what stood there before.
+pub fn page_says(v: &Value) -> Vec<Value> {
     if let Some(film) = v["film"].as_str() {
         info!("[TV] The film there: {film}");
+        crate::tv_show::reached(film);
     }
     // (How smoothly its browser draws: frames, their longest gap and what one costs, in milliseconds.)
     if v["pace"].is_object() {
@@ -914,15 +915,20 @@ pub fn page_says(v: &Value) {
             stage.in_app = v["app"] == true;
             (std::mem::replace(&mut stage.sounds, sounds), sounds && std::mem::take(&mut stage.called))
         }
-        None => return,
+        None => return Vec::new(),
     };
     if sounds != before {
         info!("[TV] Its browser: sound {sounds}, microphone {}, {}", v["ear"], v["browser"]);
         if sounds { voice_back() } else { voice_home() }
     }
-    if called {
+    if !called {
+        return Vec::new();
+    }
+    let stood = crate::tv_show::stood();
+    if stood.is_none() {
         crate::kit_games::alert("I'm down here now, Sir.".into());
     }
+    stood.unwrap_or_default()
 }
 
 /// One clause of his voice for the TV (48 kHz mono); None: he was interrupted.
@@ -1131,6 +1137,37 @@ pub fn wakes_it(text: &str) -> bool {
 
 /// What an order about the TV asks for.
 pub fn command(original: &str) -> Option<Value> {
+    as_said(original).or_else(|| {
+        // ("I want to be able to listen to music on my TV": he plays it there. "I want to hear you on my TV": he talks there.)
+        static LISTENS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:(?:i|we) (?:(?:just|really|also) )*(?:want|wanna|would like|d like)(?: to)?|id like to|(?:can|could|may) (?:i|we)|let (?:me|us)|lets) )?(?:be able to )?(?:hear|listen to) (?P<en>.+)$|^(?:(?:ich|wir) (?:will|wollen|möchten?|würden? gerne?)|(?:kann|darf) ich|können wir|lass (?:mich|uns)) (?P<de>.+) hören$"));
+        // (What is heard goes "over the TV", as music; "on the TV" is where a video is seen.)
+        static ON_IT: LazyLock<Regex> = LazyLock::new(|| re(&format!(r" (?:on|from|auf|am|im|aus) (?P<tv>{A_TV})$")));
+        // (At its end, or the whole of it: a song may be called "Let it be".)
+        static SEEN: LazyLock<Regex> = LazyLock::new(|| {
+            re(&format!(r"(?:^(?:it|that|this|das|es)|\b(?:news|nachrichten|games?|spiel|films?|movies?|videos?|clips?|shows?|series|episodes?|match|speech|streams?|concerts?|konzert))(?: (?:on|from|over|through|via|auf|am|im|aus|über) {A_TV})?$"))
+        });
+        static NO_MUSIC: LazyLock<Regex> = LazyLock::new(|| {
+            // (Whole: a song may be called "You belong with me".)
+            re(concat!(
+                r"^(?:(?P<you>you|your voice)|(?P<dich>dich|deine stimme)|me|us|him|her|them|mich|mir|uns|ihn|(?:my|the|meine) (?:friends?|family|guests?|others|freunde|gäste)|(?:every|any|some)(?:one|body)|people|(?:(?:a|another|some) )?(?:jokes?|storys?|stories|poems?)|the (?:time|date|weather))",
+                r"(?: better| louder| too| as well| besser| lauter| auch)?(?P<there>(?: (?:on|in|over|from|through|via|out of|downstairs|auf|über|im|am|aus|durch)\b.*)?)$"
+            ))
+        });
+        static THE_PC: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:the|my|this|your|den|meinen) )?(?:pc|computer) (?P<at>on|in|over|from|through|via|downstairs|auf|über|im|am)\b"));
+        let said = normalize_phrase(original);
+        let heard = LISTENS.captures(said.trim())?;
+        let (what, verb, over) = heard.name("en").map(|m| (m.as_str(), "play", "over")).or(heard.name("de").map(|m| (m.as_str(), "spiel", "über")))?;
+        match NO_MUSIC.captures(what) {
+            Some(c) if c.name("you").is_some() => as_said(&format!("talk{}", &c["there"])),
+            Some(c) if c.name("dich").is_some() => as_said(&format!("sprich{}", &c["there"])),
+            Some(_) => None,
+            None if SEEN.is_match(what) => as_said(&format!("{verb} {what}")),
+            None => as_said(&format!("{verb} {}", ON_IT.replace(&THE_PC.replace(what, "the sound of my pc $at"), format!(" {over} $tv")))),
+        }
+    })
+}
+
+fn as_said(original: &str) -> Option<Value> {
     static COME: LazyLock<Regex> = LazyLock::new(|| {
         rule(concat!(
             r"(?:talk|speak|answer|reply)(?: to me| with me| to us)? (?:from|on|through|via|over|out of|with) TV|(?:go|come|move|switch|jump|change)(?: your voice| yourself)?(?: over| down| downstairs)? (?:to|onto|on) TV|(?:show yourself|appear) on TV|(?:talk|speak|answer|reply)(?: to me| to us| with me)? (?:in the living room|downstairs)|come (?:with me )?(?:downstairs|(?:to|into|in) the living room)",
@@ -1234,7 +1271,7 @@ pub fn command(original: &str) -> Option<Value> {
     // (Whose sound it is to be there. "Play the music through my TV" is no song of that name.)
     static MUSIC: LazyLock<Regex> = LazyLock::new(|| {
         rule(concat!(
-            r"(?:(?:i|we) (?:want|wanna|would like|d like)(?: to)?(?: be able to)? |id like to |(?:can|could|may) i |lets |let me )?(?:play|put|move|route|send|switch|bring|get|start)(?: me| us)? (?:(?:the|my|some|this|all) )*(?:(?:pc|computer)s? )?(?:music|songs?|sound|audio|musics sound)(?: (?:of|from) (?:my|the) (?:pc|computer))?(?: (?:out|over))? (?:(?:through|over|via|out of|from|on|onto|to|with) TV|in the living room|downstairs)",
+            r"(?:(?:i|we) (?:want|wanna|would like|d like)(?: to)?(?: be able to)? |id like to |(?:can|could|may) i |lets |let me )?(?:play|put on|put|move|route|send|switch|bring|get|start|turn on)(?: me| us)? (?:(?:the|my|some|this|all) )*(?:(?:pc|computer)s? )?(?:music|songs?|sound|audio|musics sound)(?: (?:of|from) (?:my|the) (?:pc|computer))?(?: (?:out|over))? (?:(?:through|over|via|out of|from|on|onto|to|with) TV|in the living room|downstairs)",
             r"|(?:(?:the|my|some) )?music (?:(?:through|over|via|on|onto|to|from) TV|in the living room|downstairs)|play (?:the song |what |whats |whatever )(?:that |which )?(?:is |s )?playing(?: here| now| right now| at the moment)? (?:through|over|on) TV",
             r"|(?:die |meine |etwas )?musik (?:(?:über|auf|am|aus) TV|im wohnzimmer|unten)(?: an)?|(?:spiele?|mach|starte?)(?: mir| uns)? (?:(?:die|meine|etwas) )?musik (?:im wohnzimmer|unten)(?: an| ab)?",
             r"|(?:let|have|make) TV play (?:what|whatever) (?:(?:my|the) (?:pc|computer) (?:plays|is playing)|is playing(?: here| on my pc)?)|(?:let|have|make|i want|id like|i want to hear)(?: (?:the|my|some))? (?:(?:pc|computer)s? )?(?:music|song|sound|audio|musics sound)(?: (?:of|from) (?:my|the) (?:pc|computer))?(?: to)?(?: (?:play|come|sound|run|be))?(?: out)? (?:from|on|through|over|via|out of|of) TV",
@@ -1430,6 +1467,10 @@ pub fn command(original: &str) -> Option<Value> {
             args["move"] = json!(moved);
             return Some(args);
         }
+        // ("Stream my music to the TV": its sound. "Show my music" is its cover in large.)
+        if matches!(verb, "stream" | "cast" | "share" | "mirror") && args["what"] == "music" && !name.contains("cover") {
+            return Some(json!({ "action": "show", "what": "music" }));
+        }
         // ("Put X on the TV": the window of that name, else a video.)
         if verb == "put" && args["what"] == "window" && !matches!(args["of"].as_str(), Some("screen" | "window")) {
             args["or"] = json!("watch");
@@ -1595,7 +1636,7 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         "show" | "watch" | "say" => return crate::tv_show::run(ctx, args).await,
         // (A film or pictures of his stand there: they wait.)
         action @ ("pause" | "play") if crate::tv_show::stands() => {
-            tell(&json!({ "hold": action == "pause" }));
+            crate::tv_show::hold(action == "pause");
             "Done, Sir.".to_string()
         }
         "on" => match reach().await {
@@ -1863,6 +1904,22 @@ mod tests {
             ("Play Thunderstruck over the TV", json!({"action": "show", "what": "music", "first": "play thunderstruck"})),
             ("Spiel Back in Black über den Fernseher ab", json!({"action": "show", "what": "music", "first": "play back in black"})),
             ("I want to play my music over the TV", json!({"action": "show", "what": "music"})),
+            ("I want to be able to listen to music on my TV", json!({"action": "show", "what": "music"})),
+            ("I want to listen to my PC on the TV", json!({"action": "show", "what": "music"})),
+            ("I want to hear you on my TV", json!({"action": "talk", "on": true})),
+            ("Ich will dich auf dem Fernseher hören", json!({"action": "talk", "on": true})),
+            ("I want to listen to You Belong With Me on the TV", json!({"action": "show", "what": "music", "first": "play you belong with me"})),
+            ("Let me listen to jazz on my TV", json!({"action": "show", "what": "music", "first": "play jazz"})),
+            ("I want to listen to Let It Be on my TV", json!({"action": "show", "what": "music", "first": "play let it be"})),
+            ("I want to listen to it on the TV", json!({"action": "watch", "this": true})),
+            ("Ich möchte Rammstein auf dem Fernseher hören", json!({"action": "show", "what": "music", "first": "play rammstein"})),
+            ("Kann ich meine Musik auf dem Fernseher hören", json!({"action": "show", "what": "music"})),
+            ("Put on some music downstairs", json!({"action": "show", "what": "music"})),
+            ("Stream my music to the TV", json!({"action": "show", "what": "music"})),
+            ("Cast the cover to the TV", json!({"action": "show", "what": "music", "cover": true})),
+            ("I want to hear the news on the TV", json!({"action": "watch", "own": true, "topic": "the news"})),
+            ("Let me listen to my music on the TV without seeing it", json!({"action": "show", "what": "music"})),
+            ("Ich will meine Musik über den Fernseher hören", json!({"action": "show", "what": "music"})),
             ("I want to be able to play my music over the TV", json!({"action": "show", "what": "music"})),
             ("Play some music in the living room", json!({"action": "show", "what": "music"})),
             ("Music on the TV, please", json!({"action": "show", "what": "music"})),

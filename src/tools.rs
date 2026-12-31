@@ -648,6 +648,11 @@ impl ToolContext {
             Some(call) => (crate::phone_link::DO, call),
             None => (name, args),
         };
+        // ("Volume up" on Sir's phone, while the TV sounds for him.)
+        let (name, args) = match crate::tv_show::louder(name, &args) {
+            Some(call) => (crate::tv::TOOL, call),
+            None => (name, args),
+        };
         // "Close up", "close the Earth, you": a filler names no program (only something of his),
         // and a view of his own closes as his own — whichever parser or model made the call.
         let (name, args) = match own_close(name, &args) {

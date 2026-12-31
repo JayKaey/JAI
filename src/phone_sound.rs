@@ -62,10 +62,28 @@ pub fn command(text: &str) -> Option<Value> {
             r"|(?:lass mich|ich will|ich möchte|kann ich) (?:SOUND )?PHONE (?:an)?hören"
         ))
     });
-    static OFF: LazyLock<Regex> = LazyLock::new(|| rule(r"(?:stop|end|quit|turn off|switch off|mute|stopp|beende)(?: (?:listening|playing))?(?: to)?(?: SOUND)? PHONE"));
-    let s = crate::intents::normalize_phrase(text);
-    let mut call = if OFF.is_match(&s) {
+    static OFF: LazyLock<Regex> = LazyLock::new(|| {
+        rule(r"(?:stop|end|quit|turn off|switch off|mute|stopp|beende)(?: (?:listening|playing))?(?: to)?(?: SOUND)? PHONE")
+    });
+    // ("Stop listening on my phone", whoever does it: neither his ear nor the sound goes on there.)
+    static DEAF: LazyLock<Regex> = LazyLock::new(|| {
+        rule(r"(?:stop|quit|dont|do not|no longer) (?:listen(?:ing)?|hear(?:ing)?)(?: to)?(?: me| us)? PHONE(?: any ?more| any longer)?|(?:turn|switch) off (?:hands free|your ears?|listening) PHONE|hör(?:e)?(?: mir| uns)?(?: nicht| nicht mehr) PHONE(?: mehr)? zu")
+    });
+    // ("Listen through my phone": he is to hear Sir there. "Let me listen on my phone" is the other way round.)
+    static EAR: LazyLock<Regex> = LazyLock::new(|| {
+        rule(concat!(
+            r"(?:(?:can|could|will|would) you |(?:i|we) (?:want|need|like|would like|d like) you to |you (?:can|should|may) )?(?:(?:please|also|always|just|start|begin|keep) )*(?:listen(?:ing)?|hear(?:ing)?)(?: to)?(?: me| us)?(?: (?:in the background|all the time|always|hands free))? PHONE(?: (?:in the background|all the time|always|hands free|from now on))*",
+            r"|(?:turn|switch) on (?:hands free|your ears?|listening) PHONE|(?:hands free|your ears?) (?:on )?PHONE|(?:hör(?:e)?|kannst du) (?:(?:mir|uns|mich|auch|immer) )*PHONE (?:zu|mit|zuhören|mithören|hören)"
+        ))
+    });
+    static AS_EAR: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:use|take|make|nimm|nutze?|benutze?) (?:my|the|this|mein|das|dieses) (?:phone|iphone|mobile|smartphone|handy|telefon|ipad|tablet) (?:as|als) (?:(?:a|an|your|the|dein|ein) )?(?:microphone|mic|mike|ears?|mikrofon|mikro|ohr)$"));
+    let s = crate::intents::normalize_phrase(text).replace("hands-free", "hands free").replace("handsfree", "hands free");
+    let mut call = if DEAF.is_match(&s) {
+        json!({ "on": false, "ear": true })
+    } else if OFF.is_match(&s) {
         json!({ "on": false })
+    } else if EAR.is_match(&s) || AS_EAR.is_match(&s) {
+        json!({ "on": true, "ear": true })
     } else if !ON.is_match(&s) {
         return None;
     } else if s.contains("musi") {
@@ -83,9 +101,10 @@ pub fn command(text: &str) -> Option<Value> {
 pub fn definition() -> Value {
     json!({"type": "function", "function": {
         "name": TOOL,
-        "description": "Lets Sir listen on his phone to what the PC plays: the music, a video, all its sound come out of the phone through J.A.I.'s page there. Or ends that.",
+        "description": "Lets Sir listen on his phone to what the PC plays: the music, a video, all its sound come out of the phone through J.A.I.'s page there. Or has J.A.I. listen there, by the phone's microphone. Or ends both.",
         "parameters": {"type": "object", "properties": {
             "on": {"type": "boolean", "description": "false: no more"},
+            "ear": {"type": "boolean", "description": "true: it is J.A.I. who listens there, to Sir"},
             "where": {"type": "string", "enum": ["phone", "iPad"]},
             "play": {"type": "string", "description": "what is to be played first, if not what plays already"}
         }, "required": ["on"]}
@@ -94,12 +113,17 @@ pub fn definition() -> Value {
 
 pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     let on = meant(args["where"].as_str().unwrap_or(""));
+    let ear = args["ear"] == true;
     if args["on"] == false {
-        ctx.stark.push_to_satellite(&format!("LISTEN|{on}|off"));
-        return Ok(format!("The sound on your {on} is off, Sir."));
+        ctx.stark.push_to_satellite(&format!("LISTEN|{on}|{}", if ear { "deaf" } else { "off" }));
+        return Ok(if ear { format!("I no longer listen on your {on}, Sir.") } else { format!("The sound on your {on} is off, Sir.") });
     }
     if !page_open(on) {
         return Err(format!("My page is not open on your {on}, Sir."));
+    }
+    if ear {
+        ctx.stark.push_to_satellite(&format!("LISTEN|{on}|ear"));
+        return Ok(format!("Your {on} opens its microphone for me, Sir."));
     }
     // ("My music" is what plays, if some does.)
     static ANY: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:the|my|some|any|die|meine|etwas) )?(?:music|musik|sound|audio|songs?)$"));
@@ -187,8 +211,21 @@ mod tests {
         // (The phone's own orders are read before: no song is called "the PC's sound" there.)
         assert!(crate::phone_link::command("Play the PC's sound on my phone", false).is_none());
         assert_eq!(crate::phone_link::command("Play jazz through my iPhone", false).unwrap().1["args"]["query"], "jazz");
-        for said in ["Stop the sound on my phone", "Stop the music on my phone", "Stop listening on my phone", "Turn off the sound on my phone", "Mute the sound on my phone"] {
+        for said in ["Stop the sound on my phone", "Stop the music on my phone", "Stop listening to the music on my phone", "Turn off the sound on my phone", "Mute the sound on my phone"] {
             assert_eq!(command(said), Some(json!({ "on": false })), "{said}");
+        }
+        for said in [
+            "Listen through my phone", "Listen on my phone", "Can you listen through my phone", "Listen to me through my phone", "Hear me through my iPhone", "Can you hear me through my phone in the background", "Start listening on my phone",
+            "I want you to listen through my phone", "Listen through my phone all the time", "Keep listening through my phone in the background", "Turn on hands-free on my phone", "Use my phone as your ear", "Use my phone as a microphone", "Hör mir über mein Handy zu",
+        ] {
+            assert_eq!(command(said), Some(json!({ "on": true, "ear": true })), "{said}");
+            assert!(crate::phone_link::command(said, false).is_none(), "{said}");
+            assert_eq!(crate::listening_lock::parse(said), None, "{said}");
+        }
+        assert_eq!(command("Listen through my iPad").unwrap()["where"], "iPad");
+        for said in ["Stop listening on my phone", "Stop listening through my phone", "Don't listen through my phone", "Stop listening to me on my phone", "Turn off hands-free on my phone", "Don't listen on my phone anymore"] {
+            assert_eq!(command(said), Some(json!({ "on": false, "ear": true })), "{said}");
+            assert_eq!(crate::listening_lock::parse(said), None, "{said}");
         }
         for said in ["Call my phone", "Find my phone", "Ring my phone", "Send this to my phone", "What's playing", "Turn off my phone", "Mute my phone", "Listen to me", "Set a timer on my phone", "Put the songs on my phone"] {
             assert_eq!(command(said), None, "{said}");

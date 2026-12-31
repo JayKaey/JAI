@@ -2153,6 +2153,9 @@ impl Brain {
         } else if let Some((_, level)) = outcome.output.split_once(" already at ") {
             // "Louder" at 100 %: nothing moved, and the chip does not say "+10 %".
             format!("At {}", level.trim_end().trim_end_matches('.'))
+        } else if let Some(now) = outcome.output.strip_prefix("The TV is ") {
+            // (Said on the phone while the TV sounds: `tv_show::louder`.)
+            format!("TV {}", now.split(", Sir.").next().unwrap_or(now))
         } else if outcome.output.starts_with("No block") {
             // "Close the mixer" with no mixer up: not "CLOSED".
             "Not open".to_string()

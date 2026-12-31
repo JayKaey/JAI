@@ -1979,22 +1979,33 @@ impl Jai {
     }
 
     /// What a phone hears that lies in another room and listens all the time: only what calls him by his name comes back.
-    /// Nothing else is written down, not even in the log.
-    pub async fn hear_from_afar(&self, pcm: Vec<f32>) -> Result<String, String> {
+    /// Nothing else is written down, not even in the log. `sharp`: claps, a snap or a knock, as its page took it for;
+    /// `ear`: which page.
+    pub async fn hear_from_afar(&self, pcm: Vec<f32>, sharp: bool, ear: &str) -> Result<String, String> {
         // (After his name alone the order comes next, without it.)
         static CALLED: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+        let call = || *CALLED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        if sharp {
+            // (Two claps that are to wake him are as good as his name.)
+            return Ok(if self.sounded_afar(pcm, true, ear).await { call(); "JAI".into() } else { String::new() });
+        }
         // (One clip after the other: the second may be the order after his name.)
         static IN_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         let _turn = IN_TURN.lock().await;
-        let called = CALLED.lock().unwrap_or_else(|e| e.into_inner()).take().is_some_and(|at| at.elapsed() < Duration::from_secs(12));
+        if !crate::vram_guard::voice_wake_allowed() {
+            return Ok(String::new());
+        }
+        let since = CALLED.lock().unwrap_or_else(|e| e.into_inner()).take().filter(|at| at.elapsed() < Duration::from_secs(12));
+        let called = since.is_some();
         if !called && self.inner.config.read(|c| crate::name_ear::knows(&c.wake_words)) && name_heard(&pcm).await == Verdict::No {
+            self.sounded_afar(pcm, false, ear).await;
             return Ok(String::new());
         }
         let ms = (pcm.len() / 16) as u32;
         let mut heard = self.inner.stt.overhear(pcm.clone(), ms, |text| called || self.may_be_named(text)).await?;
         // (Once more without the music or the others' talk over it.)
         if !called && !self.may_be_named(&heard.text) {
-            if let Some(clear) = self.hear_again(pcm, &Arc::default(), true).await.filter(|t| self.may_be_named(&t.text)) {
+            if let Some(clear) = self.hear_again(pcm.clone(), &Arc::default(), true).await.filter(|t| self.may_be_named(&t.text)) {
                 heard = clear;
             }
         }
@@ -2004,10 +2015,77 @@ impl Jai {
         // (By the name Sir gave him, too.)
         let said = if said.starts_with("JAI") || !wake.matched { said } else { format!("JAI, {}", wake.command) };
         let said = said.trim_end_matches(", ").to_string();
-        if said == "JAI" {
-            *CALLED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        // (A cough or the claps themselves: the order is still to come.)
+        if said.is_empty() {
+            *CALLED.lock().unwrap_or_else(|e| e.into_inner()) = since;
+            return Ok(said);
         }
-        Ok(if called || said.starts_with("JAI") { said } else { String::new() })
+        if !called && !said.starts_with("JAI") {
+            self.sounded_afar(pcm, false, ear).await;
+            return Ok(String::new());
+        }
+        // (Told not to listen, he hears no more here than at the PC: the words that end it, and how long it still holds.)
+        if crate::listening_lock::is_locked() && crate::listening_lock::verdict(&said, true) == crate::listening_lock::Verdict::Ignored {
+            return Ok(String::new());
+        }
+        // (Nor asleep: the words that wake him.)
+        let wakes = lifecycle::is_wake_up_phrase(&said) || crate::ears::is_homecoming_phrase(&said);
+        if lifecycle::is_sleeping() && !wakes {
+            return Ok(String::new());
+        }
+        // Where the PC's own microphones hear him too, they go first, and it is done once.
+        let hears = || self.inner.controls.in_speech.load(Ordering::Acquire) || STT_PENDING.load(Ordering::Acquire) > 0;
+        for _ in 0..30 {
+            if !hears() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        if !crate::phone_ear::first(&said, ear) {
+            info!("[EAR] '{said}' from a page of Sir's: the PC heard it as well");
+            return Ok(String::new());
+        }
+        if wakes && lifecycle::set_sleeping(false) {
+            self.emit(HudEvent::ConfigState(self.config_state()));
+        }
+        if said == "JAI" {
+            call();
+        }
+        Ok(said)
+    }
+
+    /// Whether the PC is the first with these words: what was carried out from a page of Sir's already, it leaves.
+    fn first_here(&self, words: &str) -> bool {
+        let first = crate::platform::in_test_session() || crate::phone_ear::first(&crate::wake::canon(words), "");
+        if !first {
+            info!("[EAR] '{words}' was carried out from a page of Sir's");
+            crate::hud_lines::speech_over();
+            self.rest_state();
+        }
+        first
+    }
+
+    /// The claps, snaps and bells in a piece of what a phone heard, and what waits on them. True where two claps call him.
+    async fn sounded_afar(&self, pcm: Vec<f32>, sharp: bool, ear: &str) -> bool {
+        if self.sounds_awaited() == 0 || crate::listening_lock::is_locked() {
+            return false;
+        }
+        let sensitivity = self.inner.config.read(|c| c.acoustic.sensitivity);
+        let heard = tokio::task::spawn_blocking(move || crate::phone_ear::sounds(&pcm, sharp, sensitivity)).await.unwrap_or_default();
+        let mut called = false;
+        for h in heard {
+            crate::sound_sense::note(h.event, h.sound, h.scores.as_deref());
+            info!("[RADAR] From a page of Sir's: {:?} → {} ({})", h.event, h.sound.map_or("nothing to act on", |sound| sound.name()), h.detail);
+            if let Some(sound) = h.sound {
+                called |= self.on_sound(sound, ear).await;
+            }
+        }
+        called
+    }
+
+    /// The sounds he waits for besides words, for the page of a phone (`AudioControls::sounds_awaited`).
+    pub fn sounds_awaited(&self) -> u8 {
+        self.inner.controls.sounds_awaited()
     }
 
     /// `text` in his own voice as a 24 kHz mono 16-bit WAV, rendered without playing it (the
@@ -2053,7 +2131,6 @@ impl Jai {
     /// microphone, then Sir's own rules and protocols for that sound run, or (when he set none
     /// up for it) J.A.I.'s own reaction to two claps and a knock.
     async fn on_acoustic(&self, ev: crate::acoustic_radar::AcousticEvent, clip: Vec<f32>) {
-        use crate::sound_sense::Sound;
         // The model's word on the clip, and the prints of its impulses (for Sir's own claps and snaps).
         let model = crate::sound_sense::available();
         let (scores, prints) = tokio::task::spawn_blocking(move || {
@@ -2081,27 +2158,41 @@ impl Jai {
             return;
         };
         info!("[RADAR] {ev:?} → {} ({heard})", sound.name());
+        self.on_sound(sound, "").await;
+    }
+
+    /// What a sound sets off, whichever ear heard it ("": this PC's microphones, else a page of Sir's). True where it calls
+    /// him and that page has to listen for the order.
+    async fn on_sound(&self, sound: crate::sound_sense::Sound, ear: &str) -> bool {
+        use crate::sound_sense::Sound;
+        if !crate::phone_ear::first_sound(sound, ear) {
+            info!("[RADAR] {}: another ear has told of it", sound.name());
+            return false;
+        }
         let settings = self.inner.config.read(|c| c.acoustic.clone());
         let stark = &self.tools().stark;
         if crate::kit_notes::heard(self.tools(), sound).await {
             stark.pulse(&["acoustic", "ears", "brain"], false);
-            return;
+            return false;
         }
         match sound {
             Sound::Claps(2) if settings.double_clap => {
                 stark.pulse(&["acoustic", "ears", "brain"], false);
-                if self.busy() || !self.inner.controls.mic_enabled.load(Ordering::Acquire) {
-                    return;
+                if self.busy() || ear.is_empty() && !self.inner.controls.mic_enabled.load(Ordering::Acquire) {
+                    return false;
                 }
                 if settings.clap_action == "toggle_music" {
                     let playing = crate::music::now_playing().await.is_some_and(|n| n.playing);
                     info!("[RADAR] Double clap → music {}", if playing { "pause" } else { "resume" });
                     self.run_ui_tool("control_music", json!({ "action": if playing { "pause" } else { "resume" } })).await;
-                    return;
+                    return false;
                 }
                 info!("[RADAR] Double clap → listening");
                 if lifecycle::set_sleeping(false) {
                     self.emit(HudEvent::ConfigState(self.config_state()));
+                }
+                if !ear.is_empty() {
+                    return true;
                 }
                 self.wake_listening("Double clap");
             }
@@ -2109,7 +2200,7 @@ impl Jai {
                 let music = crate::music::now_playing().await.filter(|n| n.playing);
                 if settings.knock_only_with_music && music.is_none() {
                     info!("[RADAR] Knocking heard, but no music is playing; staying quiet.");
-                    return;
+                    return false;
                 }
                 info!("[RADAR] Knocking: alerting");
                 stark.pulse(&["acoustic", "guardian", "voice"], true);
@@ -2134,9 +2225,11 @@ impl Jai {
                     }
                 });
             }
-            Sound::Sneeze if settings.bless_sneezes => self.bless(),
+            // (Heard through the phone, he would say it in another room.)
+            Sound::Sneeze if settings.bless_sneezes && ear.is_empty() => self.bless(),
             _ => {}
         }
+        false
     }
 
     /// Sir sneezed: "Bless you, Sir." (Sir, 2026-11-26), once for a fit of them, and never over a
@@ -2721,6 +2814,7 @@ impl Jai {
         match crate::listening_lock::verdict(&transcript.text, u.ptt || self.inner.controls.mic_enabled.load(Ordering::Acquire)) {
             crate::listening_lock::Verdict::Heard => {}
             crate::listening_lock::Verdict::Resumes => {
+                self.first_here(&transcript.text);
                 crate::hud_lines::speech_over();
                 self.set_listening_lock(crate::listening_lock::LockCommand::Resume, Trigger::Input(InputSource::Voice));
                 return;
@@ -2808,6 +2902,7 @@ impl Jai {
                 lifecycle::set_sleeping(false);
                 self.emit(HudEvent::ConfigState(self.config_state()));
             } else if lifecycle::is_wake_up_phrase(&transcript.text) {
+                self.first_here(&transcript.text);
                 lifecycle::set_sleeping(false);
                 self.emit(HudEvent::ConfigState(self.config_state()));
                 self.speak_standalone("Welcome back, Sir. I'm listening.", true, Trigger::Input(InputSource::Voice));
@@ -2878,6 +2973,9 @@ impl Jai {
         // "Heard: … – do it?" stands on the HUD and Sir says yes: the offered order is his.
         let asked = || crate::ask_first::pending().is_some() || self.tools().focus.asks();
         if let Some(order) = his.then(|| crate::hud_lines::accept_by_voice(&transcript.text, asked())).flatten() {
+            if !self.first_here(&transcript.text) {
+                return;
+            }
             info!("[WAKE] Sir confirmed the order on offer: '{order}'");
             crate::hud_lines::settled(&order);
             self.emit(HudEvent::Transcript { text: order.clone(), language: transcript.language.clone(), source: "voice".into(), wake_word: Some("confirmed".into()), stt_ms: transcript.stt_ms, audio_ms: transcript.audio_ms });
@@ -2890,6 +2988,9 @@ impl Jai {
         // ("Shall I …?" is such a question for the next moments.)
         let offered = || self.tools().focus.just_asked() && (self.tools().focus.taken_up(&transcript.text) || crate::intents::is_negation(&transcript.text));
         if his && (crate::ask_first::would_answer(&transcript.text) || crate::workshop::would_answer(&transcript.text) || crate::did_you_mean::would_answer(&transcript.text) || crate::chess::would_answer(&transcript.text) || crate::missing::would_answer(&transcript.text) || crate::light_talk::would_answer(&transcript.text) || self.inner.brain.event_waits_for(&transcript.text) || offered()) {
+            if !self.first_here(&transcript.text) {
+                return;
+            }
             info!("[WAKE] Sir answers what he was asked: '{}'", transcript.text);
             crate::hud_lines::settled(&transcript.text);
             self.emit(HudEvent::Transcript { text: transcript.text.clone(), language: transcript.language.clone(), source: "voice".into(), wake_word: Some("answer".into()), stt_ms: transcript.stt_ms, audio_ms: transcript.audio_ms });
@@ -2898,6 +2999,7 @@ impl Jai {
         }
         // The words a protocol waits for after a clap or whatever set it off: no order of their own.
         if his && crate::conditions::said_next(&transcript.text, u.ended_at) {
+            self.first_here(&transcript.text);
             info!("[PROTOCOL] The words one waits for: '{}'", transcript.text);
             crate::hud_lines::settled(&transcript.text);
             self.emit(HudEvent::Transcript { text: transcript.text.clone(), language: transcript.language.clone(), source: "voice".into(), wake_word: Some("protocol".into()), stt_ms: transcript.stt_ms, audio_ms: transcript.audio_ms });
@@ -3362,7 +3464,9 @@ impl Jai {
         if command.trim().is_empty() {
             // A bare "JAI" (or noise that sounded like it): the orb listens; neither a
             // "JAI" line nor a "Yes, Sir?" reply lands in the chat.
-            self.wake_listening("Bare wake word");
+            if self.first_here("") {
+                self.wake_listening("Bare wake word");
+            }
             return;
         }
         // The request is known: whatever it only needs to read is fetched from this moment on,
@@ -3466,6 +3570,9 @@ impl Jai {
         crate::room_camera::heard(ago(spoken), ago(Duration::from_millis(u.silence_ms.into())));
         if !call {
             self.mid_talk().answers(from, epoch);
+        }
+        if !self.first_here(&command) {
+            return;
         }
         self.dispatch_turn(command, u.ended_at, transcript.stt_ms, InputSource::Voice);
         // (The talk around it goes on: that takes nothing back, and is no answer to him.)
