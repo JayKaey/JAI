@@ -960,7 +960,7 @@ async fn for_account<S: AsyncWrite + Unpin>(stream: &mut S, app: &Jai, req: &Req
                 respond_json(stream, "200 OK", &json!({ "heard": "" })).await;
                 return;
             }
-            let reply = match app.hear_clip(pcm).await {
+            let reply = match app.hear_clip(pcm, false).await {
                 Ok(heard) if !heard.trim().is_empty() => json!({ "heard": heard, "reply": app.guest_turn(name, &heard, "phone").await }),
                 Ok(_) => json!({ "heard": "", "reply": "", "error": "I did not catch that." }),
                 Err(e) => json!({ "heard": "", "reply": "", "error": e }),
@@ -1137,7 +1137,7 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
             }
             // (A phone that listens all the time: what isn't for him is thrown away.)
             let afar = req.param("afar").is_some();
-            let heard = if afar { app.hear_from_afar(pcm).await } else { app.hear_clip(pcm).await };
+            let heard = if afar { app.hear_from_afar(pcm).await } else { app.hear_clip(pcm, true).await };
             if afar && !heard.as_ref().is_ok_and(|heard| !heard.trim().is_empty()) {
                 respond_json(&mut stream, "200 OK", &json!({ "heard": "" })).await;
                 return;

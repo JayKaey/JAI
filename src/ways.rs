@@ -1310,6 +1310,8 @@ fn second_half() -> Vec<Way> {
             &[
                 r"(?:my |the |meine |die )?(?:friends|guests|visitors|gäste|freunde) (?:are|have|sind|haben)(?: all| alle)? (?:gone|left|leaving|away|weg|gegangen)(?: now| again| home| wieder)?",
                 r"(?:der |mein )?besuch ist (?:weg|gegangen|wieder weg)",
+                r"(?:stop listening|dont listen|do not listen) to (?:my |the )?(?:friends|guests|visitors)(?: any more| anymore| now)?",
+                r"hör (?:jetzt )?nicht mehr auf (?:meine |die )?(?:freunde|gäste)",
                 r"(?:everyone|everybody|alle) (?:has |have |is |are |sind )?(?:left|gone|gone home|weg|gegangen)",
                 r"(?:im alone again|im on my own again|its just me again|ich bin wieder allein|wir sind wieder allein)",
             ],

@@ -326,7 +326,7 @@ fn listed(names: &[&str], german: bool) -> String {
 pub fn command(s: &str) -> Option<Value> {
     static START: LazyLock<Regex> = LazyLock::new(|| {
         re(concat!(
-            r"^(?:(?:ok |okay |come on |so )?(?:(?:lets|let us|can we|could we|shall we|we want to|we wanna|i want to) )?(?:do|play|start|have|make|begin|open|host|run) (?:a |the |another |our )?(?:party |pub |guest |group |new years |little |short |big )?quiz(?: night| game| round| show)?",
+            r"^(?:(?:ok |okay |come on |so )?(?:(?:lets|let us|can we|could we|shall we|we want to|we wanna|i want to) )?(?:do|play|start|have|make|begin|open|host|run) (?:a |the |another |our |some )?(?:(?:party |pub |guest |group |new years |little |short |big |trivia )?quiz(?: night| game| round| show)?|trivia (?:night|game|round))",
             r"|quiz (?:us|us all|everyone|everybody|my (?:guests|friends|family)|the guests)|quiz (?:time|night)",
             r"|(?:(?:lass|lasst) uns |wir wollen |wollen wir |können wir |komm |los |jetzt )*(?:spielen wir |machen wir |spiel |spiele |starte |mach |beginne )?(?:mal )?(?:ein |das |noch ein )?(?:party ?)?quiz(?: für (?:alle|uns|meine gäste|die gäste))?(?: spielen| machen| starten)",
             r"|(?:spielen wir|machen wir|starte|spiel|mach|beginne) (?:mal )?(?:ein |das |noch ein )?(?:party ?)?quiz(?: für (?:alle|uns|meine gäste|die gäste))?)",
@@ -529,6 +529,8 @@ mod tests {
         let order = |said: &str| command(&crate::intents::normalize_phrase(said));
         for (said, german) in [
             ("Let's do a quiz", false),
+            ("Start a trivia quiz", false),
+            ("Let's play a trivia game with everyone", false),
             ("Start a quiz for my guests", false),
             ("Quiz us", false),
             ("Let's play a quiz on the TV", false),

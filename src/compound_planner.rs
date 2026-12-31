@@ -419,30 +419,56 @@ fn as_played(text: &str) -> Option<Vec<String>> {
     static HOW: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
         crate::pattern::re(concat!(
             r"^(?P<play>(?:play|put on|spiele?) (?P<what>.+?)),? (?:(?:and|und) )?(?:",
-            r"(?P<repeat>on (?:repeat|loop)|in a loop|and (?:then )?(?:repeat|loop) (?:it|this|that)|and (?:then )?put (?:it|this|that) on (?:repeat|loop)|in (?:der |einer )?(?:dauer|endlos)?schleife|auf wiederholung|und (?:dann )?wiederhole? (?:es|sie|ihn|das))",
-            r"|(?P<shuffle>on shuffle|in (?:a )?random order|in (?:einer )?zufälliger reihenfolge|gemischt)",
-            r"|(?P<low>quietly|(?:ganz |etwas )?leise)|(?P<loud>(?:(?:a (?:little |tiny )?bit|a little|much|etwas|ein bisschen|ein wenig|viel) )?(?:louder|lauter))",
+            r"(?P<repeat>on (?:repeat|loop)(?: (?:all (?:night|evening|day)|the whole (?:night|evening|time)|forever))?|in a loop|and (?:then )?(?:repeat|loop) (?:it|this|that)|and (?:then )?put (?:it|this|that) on (?:repeat|loop)|in (?:der |einer )?(?:dauer|endlos)?schleife|auf wiederholung|und (?:dann )?wiederhole? (?:es|sie|ihn|das))",
+            r"|(?P<shuffle>on shuffle|shuffled|in shuffle(?: mode)?|in (?:a )?random order|(?:auf|im) shuffle|in (?:einer )?zufälliger reihenfolge|gemischt)",
+            r"|(?P<low>quietly|(?:ganz |etwas )?leise)|(?:(?:a (?:little |tiny )?bit|a little|much|etwas|ein bisschen|ein wenig|viel) )?(?:(?P<loud>louder|lauter)|(?P<less>quieter|leiser))",
             r"|(?:at|bei|mit|auf) (?P<level>half|halber|\d{1,3}(?: ?%| percent| prozent))(?: (?:volume|lautstärke))?)$"
         ))
     });
+    // ("Play everything on shuffle", "this album on repeat": whatever plays, and no song of that name.)
+    static WHATEVER: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::pattern::re(r"^(?:(?:some|the|my|all|all the|all my|die|meine|alle|alle meine) )?(?:music|musik|songs|lieder|everything|alles)$|^(?:this|that|the|my|die|diese|das|dieses) (?:album|playlist|queue|list|library|warteschlange)$")
+    });
     let said = text.trim().trim_end_matches(['.', '!']).to_lowercase();
+    let another = |play: &str| clauses(play).iter().skip(1).any(|(clause, _)| crate::ear::words(clause).first().is_some_and(|first| crate::ears::COMMAND_VERBS.contains(&first.as_str())));
+    // ("Next, play Dancing Queen": behind this song, and not the next one first.)
+    if let Some(play) = said.strip_prefix("next, ").filter(|play| play.starts_with("play ") && !another(play)) {
+        // (Not "next, play chess" or "next, play some rock": no song.)
+        let song = crate::brain::precision_music_intent(play).or_else(|| intents::lone_song(play));
+        if matches!(song, Some(Intent::Tool { name: "control_music", args }) if args["action"] == "play" && !args["song_name"].is_null()) {
+            return Some(vec![format!("{play} next")]);
+        }
+    }
     let c = HOW.captures(&said)?;
-    let (play, what) = (c["play"].to_string(), &c["what"]);
+    let (mut play, what) = (c["play"].to_string(), &c["what"]);
     // ("Play it quietly": no name. "Play Thunderstruck and set the volume to 30 percent": another order.)
-    let another = clauses(&play).iter().skip(1).any(|(clause, _)| crate::ear::words(clause).first().is_some_and(|first| crate::ears::COMMAND_VERBS.contains(&first.as_str())));
-    if another || matches!(what, "it" | "this" | "that" | "es" | "das" | "music" | "the music" | "musik" | "die musik") || crate::music::called(said.split_once(&play[..play.len() - what.len()])?.1).is_some() {
+    if another(&play) || crate::music::called(said.split_once(&play[..play.len() - what.len()])?.1).is_some() {
         return None;
     }
-    let one = ["this song", "the song", "this track", "dieses lied", "das lied", "diesen song", "den song"].contains(&what);
+    let one = ["it", "this", "that", "es", "das", "this song", "the song", "this track", "dieses lied", "das lied", "diesen song", "den song"].contains(&what);
     if one {
-        return c.name("repeat").map(|_| vec!["repeat this song".to_string()]);
+        let ways = [("repeat", "repeat this song"), ("shuffle", "turn on shuffle"), ("loud", "turn the music up"), ("less", "turn the music down")];
+        return ways.iter().find(|(way, _)| c.name(way).is_some()).map(|(_, order)| vec![order.to_string()]);
+    }
+    if WHATEVER.is_match(what) {
+        if c.name("loud").is_some() {
+            return Some(vec!["turn the music up".to_string()]);
+        }
+        if c.name("less").is_some() {
+            return Some(vec!["turn the music down".to_string()]);
+        }
+        // ("My playlist": which one? "Play music quietly" has a level of its own in `plain_english`.)
+        if c.name("low").is_some() || what == "my playlist" {
+            return None;
+        }
+        play = "play music".to_string();
     }
     let Some(Intent::Tool { name: "control_music", args }) = crate::brain::precision_music_intent(&play).or_else(|| intents::lone_song(&play)) else { return None };
     Some(if c.name("repeat").is_some() {
         vec![play, if args["song_name"].is_string() { "repeat this song" } else { "repeat the playlist" }.to_string()]
     } else if c.name("shuffle").is_some() {
         vec!["turn on shuffle".to_string(), play]
-    } else if c.name("low").is_some() {
+    } else if c.name("low").or(c.name("less")).is_some() {
         vec![play, "turn the music down".to_string()]
     } else if c.name("loud").is_some() {
         vec![play, "turn the music up".to_string()]
@@ -945,18 +971,32 @@ mod tests {
             ("Play this song on repeat", vec!["repeat this song"]),
             ("Spiel Bohemian Rhapsody in Dauerschleife", vec!["spiel bohemian rhapsody", "repeat this song"]),
             ("Spiel meine Playlist Gym in zufälliger Reihenfolge", vec!["turn on shuffle", "spiel meine playlist gym"]),
+            ("Play this song on repeat all night", vec!["repeat this song"]),
+            ("Play it on repeat", vec!["repeat this song"]),
+            ("Play it on shuffle", vec!["turn on shuffle"]),
+            ("Play it a bit louder", vec!["turn the music up"]),
+            ("Play everything on shuffle", vec!["turn on shuffle", "play music"]),
+            ("Play all my songs shuffled", vec!["turn on shuffle", "play music"]),
+            ("Play this album in shuffle mode", vec!["turn on shuffle", "play music"]),
+            ("Spiel Musik auf Shuffle", vec!["turn on shuffle", "play music"]),
+            ("Play music on repeat", vec!["play music", "repeat the playlist"]),
+            ("Play music at 30 percent", vec!["set the music to 30 percent", "play music"]),
+            ("Play the music louder", vec!["turn the music up"]),
+            ("Spiel die Musik etwas leiser", vec!["turn the music down"]),
+            ("Next, play Dancing Queen.", vec!["play dancing queen next"]),
         ] {
             assert_eq!(as_played(said), Some(want.into_iter().map(String::from).collect()), "{said}");
         }
         for said in [
             "Play On Repeat", "Play Over and Over", "Play Thinking Out Loud", "Play Killing Me Softly", "Play it quietly", "Play music quietly", "Spiel Thunderstruck und stell die Lautstärke auf 30 Prozent", "Play chess on repeat",
-            "Play Bohemian Rhapsody", "Set the volume to 30 percent", "Play Route 66",
+            "Play Bohemian Rhapsody", "Set the volume to 30 percent", "Play Route 66", "Play my playlist on shuffle", "Next, play chess", "Next, play some rock music", "Next, open Discord",
         ] {
             assert_eq!(as_played(said), None, "{said}");
         }
         let calls = |said: &str| plan(said, &idle()).map(|plan| plan.calls.iter().map(|call| (call.tool, call.args["action"].as_str().unwrap_or("").to_string())).collect::<Vec<_>>()).unwrap_or_default();
         assert_eq!(calls("Play Bohemian Rhapsody on repeat"), [("control_music", "play".to_string()), ("control_music", "set_repeat".to_string())]);
         assert_eq!(calls("Close Discord and play Bohemian Rhapsody on repeat").len(), 3);
+        assert_eq!(calls("Play everything on shuffle"), [("control_music", "set_shuffle".to_string()), ("control_music", "play".to_string())]);
     }
 
     #[test]

@@ -245,6 +245,52 @@ pub fn small(said: &str) -> Option<String> {
     Some(line.replace("{hello}", crate::briefing::greeting(chrono::Timelike::hour(&chrono::Local::now()))).replace("{version}", crate::fleet::VERSION))
 }
 
+/// "Happy new year, Jay", "guten Rutsch", and "cheers" in that night.
+pub fn new_year(said: &str, now: chrono::DateTime<chrono::Local>) -> Option<String> {
+    use chrono::{Datelike, Timelike};
+    static WISH: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"(?i)^(?:(?:and|well|so|hey|hi|jai|jay|und)[, ]+)*(?:(?:i wish you |we wish you |have |to )?(?:an? )?(?:very )?happy new year(?:'s(?: eve)?)?(?: 20\d\d)?|frohes neues(?: jahr)?|(?:einen )?guten rutsch|(?P<glass>cheers|prost|prosit)(?: neujahr| (?:to|auf) .{2,20})?)(?: (?:to you|dir|für dich)(?: (?:too|as well|auch))?)?(?:,? (?:my friend|sir|jai|jay|mate|buddy))*[.!]*$")
+    });
+    let (eve, day) = ((now.month(), now.day()) == (12, 31), now.month() == 1 && now.day() <= 10);
+    if let Some(line) = Some(said).filter(|_| eve).and_then(crate::fireworks::asked) {
+        return Some(line);
+    }
+    let c = WISH.captures(said.trim())?;
+    if c.name("glass").is_some() {
+        return (eve && now.hour() >= 17 || day && now.day() == 1).then(|| "Cheers, Sir.".into());
+    }
+    if day {
+        return Some(format!("Happy New Year, Sir. May {} be a good one.", now.year()));
+    }
+    eve.then(|| {
+        let left = (24 * 60 - now.hour() * 60 - now.minute()).max(1);
+        format!("The same to you, Sir. {} to go.", crate::pim::capitalise(&crate::reminders::spoken_duration(i64::from(left) * 60)))
+    })
+}
+
+/// "Introduce yourself", "tell my friends what you can do": himself, in a few sentences, to whoever is there.
+pub fn introduction(said: &str, now: chrono::DateTime<chrono::Local>) -> Option<String> {
+    static ASKED: LazyLock<Regex> = LazyLock::new(|| {
+        const WHO: &str = r"(?:(?:my |our |the |meine[nr]? |den )?(?:friends?|guests?|family|parents|mum|mom|dad|brother|sister|girlfriend|boyfriend|others|guys|freunden?|gästen?|familie)|every(?:one|body)|them|him|her|us|allen)";
+        re(&format!(
+            r"(?i)^(?:(?:please|now|come on|jai|jay)[, ]+)*(?:(?:introduce|present) yourself(?: to {WHO})?|stell dich(?: {WHO})?(?: (?:mal|bitte|doch|kurz))* vor|(?:tell|show) {WHO} (?:who you are|what you can do|about yourself|what you(?:['’]re| are) (?:made of|capable of|able to do))|impress {WHO})(?:,? please)?[.!]*$"
+        ))
+    });
+    if !ASKED.is_match(said.trim()) {
+        return None;
+    }
+    use chrono::Timelike;
+    let hello = match now.hour() {
+        5..=11 => "Good morning",
+        12..=17 => "Good afternoon",
+        _ => "Good evening",
+    };
+    let tonight = if crate::fireworks::last_day(now.date_naive()) { " And tonight I can count down to midnight." } else { "" };
+    Some(format!(
+        "{hello}. I am J.A.I., Sir's assistant. All of me runs on the computer in this house: there I listen, think and speak. I play the music, look after the PC and the television, know the calendar and the weather, and play chess rather well.{tonight}"
+    ))
+}
+
 /// "Say good night", "say dinner is ready", "say hello to Max": those very words. (What he is to find the
 /// words for, "say something nice", is none of it, nor "say it in French".)
 pub fn said_aloud(said: &str) -> Option<String> {
@@ -416,6 +462,28 @@ fn place(told: usize, of: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn he_wishes_a_happy_new_year_back() {
+        use chrono::TimeZone;
+        let at = |m, d, h| chrono::Local.with_ymd_and_hms(if m == 1 { 2027 } else { 2026 }, m, d, h, 30, 0).unwrap();
+        for said in ["Happy new year", "Happy New Year, Jay!", "And a happy new year to you too.", "Frohes neues Jahr", "Guten Rutsch, Jay.", "I wish you a very happy new year"] {
+            assert_eq!(new_year(said, at(12, 31, 20)).as_deref(), Some("The same to you, Sir. 3 hours and 30 minutes to go."), "{said}");
+            assert_eq!(new_year(said, at(1, 1, 0)).as_deref(), Some("Happy New Year, Sir. May 2027 be a good one."), "{said}");
+            assert_eq!(new_year(said, at(12, 3, 20)), None, "{said}");
+        }
+        assert!(new_year("Cheers, Jay", at(1, 1, 0)).is_some() && new_year("Cheers", at(12, 3, 20)).is_none());
+        for said in ["Introduce yourself", "Introduce yourself to my friends, please.", "Tell my guests what you can do", "Impress my friends!", "Stell dich mal vor"] {
+            assert!(introduction(said, at(12, 31, 20)).is_some_and(|line| line.starts_with("Good evening. I am J.A.I.") && line.contains("to midnight")), "{said}");
+        }
+        assert!(["Tell me what you can do", "Tell my friends that dinner is ready", "Show my friends the pictures"].iter().all(|said| introduction(said, at(1, 1, 0)).is_none()));
+        for said in ["Will you count down tonight?", "When does the countdown start?", "Jay, are you going to count down with us tonight?", "Zählst du heute Abend runter?"] {
+            assert!(new_year(said, at(12, 31, 20)).is_some() && new_year(said, at(12, 3, 20)).is_none(), "{said}");
+        }
+        for other in ["Will you count down to midnight?", "Say happy new year to everybody", "Play Happy New Year by ABBA", "Write happy new year on the TV", "What are your new year's resolutions?", "Happy birthday"] {
+            assert_eq!(new_year(other, at(12, 31, 20)), None, "{other}");
+        }
+    }
     use std::collections::HashSet;
 
     fn order(said: &str) -> Option<Value> {

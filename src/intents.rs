@@ -2203,11 +2203,17 @@ fn shadow_or_server_command(s: &str) -> Option<Intent> {
     None
 }
 
+/// Whether that is about the call. ("My friends" are those in the room while no call is on: `hud_feel`'s guests.)
+fn names_the_call(s: &str, on: bool) -> bool {
+    let has = |words: &[&str]| words.iter().any(|w| s.contains(w));
+    has(&["discord", "the call", "my call", "im call", "den call", "dem call", "in the call", "the others", "die anderen"]) || on && has(&["my friends", "meinen freunden"])
+}
+
 /// Sir's Discord call: "listen to my Discord call" / "hör im Discord mit" (listen), "you can talk
 /// to them" / "du darfst mit ihnen reden" (converse), "don't talk in the call" (quiet), "stop
 /// listening to the call" / "hör auf mitzuhören" (off), "what did they just say" (recap).
 fn discord_call_command(s: &str) -> Option<&'static str> {
-    let call = ["discord", "the call", "my call", "im call", "den call", "dem call", "in the call", "the others", "my friends", "meinen freunden", "die anderen"].iter().any(|w| s.contains(w));
+    let call = names_the_call(s, crate::call_mode::in_call() || crate::discord_bridge::mode() != crate::discord_bridge::CallMode::Off);
     let stop = ["stop listening", "stop hearing", "hör auf", "hoer auf", "leave the call", "verlass den call", "nicht mehr zuhören", "nicht mehr mithören"].iter().any(|w| s.contains(w));
     if stop && call {
         return Some("off");
@@ -2831,6 +2837,14 @@ fn panel_args(text: &str, s: &str, up: PanelsUp) -> Option<Value> {
     });
     if let Some(place) = MIDNIGHT_THERE.captures(s).and_then(|c| c.name("a").or(c.name("b")).or(c.name("c"))).map(|m| m.as_str()).filter(|place| !not_a_place(place) && !NOT_ON_EARTH.is_match(place)) {
         return Some(json!({ "view": "earth", "action": "show_time", "place": "here", "from": spoken_place(text, place), "at": "00:00" }));
+    }
+    // "Is it already New Year in Sydney?": the clock there says it.
+    static NEW_YEAR_THERE: LazyLock<Regex> = LazyLock::new(|| {
+        const NOW: &str = r"(?:\s+(?:already|yet|now|by\s+now|schon|bereits|jetzt))*";
+        re(&format!(r"^(?:is\s+it|ist\s+es|ist){NOW}\s+(?:the\s+)?(?:new\s+years?(?:\s+day)?|neujahr|20\d\d){NOW}\s+in\s+(?P<place>.+?){NOW}$"))
+    });
+    if let Some(place) = NEW_YEAR_THERE.captures(s).and_then(|c| c.name("place")).map(|m| m.as_str()).filter(|place| !not_a_place(place) && !NOT_ON_EARTH.is_match(place) && crate::listening_lock::duration_in(place).is_none()) {
+        return Some(json!({ "view": "earth", "action": "show_time", "place": spoken_place(text, place) }));
     }
     // ("In UTC" is no place, and is worked out without the internet: `utc_asked`.)
     if utc_asked(s) {
@@ -3682,7 +3696,7 @@ pub(crate) fn courtesy(text: &str) -> Option<&'static str> {
 /// "Is my mic muted?", "am I muted?", "are you listening?": the lock's state, as it stands.
 fn microphone_asked(text: &str) -> Option<String> {
     static ASKED: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^(?:jai\s+)?(?:is\s+(?:my|the|your)\s+(?:mic|microphone)\s+(?:muted|on|off|working)|am\s+i\s+muted|are\s+you\s+listening(?:\s+to\s+me)?(?:\s+right\s+now)?|(?:can|do)\s+you\s+(?:still\s+|even\s+)?hear\s+me(?:\s+(?:now|right\s+now|okay|alright|well|at\s+all))?|ist\s+(?:mein|das|dein)\s+(?:mikro|mikrofon)\s+(?:stumm|an|aus)|bin\s+ich\s+stumm|(?:hörst|hoerst)\s+du\s+(?:mir\s+)?zu|kannst\s+du\s+mich\s+(?:hören|hoeren))$")
+        re(r"^(?:jai\s+)?(?:is\s+(?:my|the|your)\s+(?:mic|microphone)\s+(?:muted|on|off|working)|am\s+i\s+muted|are\s+you\s+listening(?:\s+to\s+me)?(?:\s+right\s+now)?|(?:can|do)\s+you\s+(?:still\s+|even\s+)?hear\s+me(?:\s+(?:now|right\s+now|okay|alright|well|at\s+all))?(?:\s+(?:(?:over|through|with|despite|in)\s+(?:all\s+)?(?:the|this|that)\s+(?:loud\s+)?(?:music|noise|party|crowd|people|talking|room)|(?:from\s+)?(?:over\s+)?here))?|ist\s+(?:mein|das|dein)\s+(?:mikro|mikrofon)\s+(?:stumm|an|aus)|bin\s+ich\s+stumm|(?:hörst|hoerst)\s+du\s+(?:mir\s+)?zu|kannst\s+du\s+mich\s+(?:hören|hoeren))$")
     });
     // "Why did you stop listening?": his state, never his record of actions (2026-11-07 it was
     // "I have not changed anything in this session").
@@ -5200,7 +5214,7 @@ static RESUME_MUSIC: LazyLock<Regex> = LazyLock::new(|| {
 /// some music on", "spiele etwas Musik", "mach Musik an").
 static START_MUSIC: LazyLock<Regex> = LazyLock::new(|| {
     const ANY: &str = r"(?:(?:some|any|a\s+bit\s+of|a\s+little|the|my|etwas|ein\s+bisschen|bisschen|ein\s+wenig|wieder|die|meine|uns)\s+)*(?:music|tunes|musik)";
-    re(&format!(r"^(?:play|put\s+on|start|start\s+playing|turn\s+on|switch\s+on|spiele?|starte)\s+{ANY}(?:\s+(?:again|ab))?$|^start\s+playing(?:\s+it)?$|^(?:put|turn|switch|get)\s+{ANY}\s+(?:on|going|playing)$|^(?:mach|mache|schalte?)\s+{ANY}\s+(?:an|ein)$|^stelle?\s+{ANY}\s+an$|^(?:mach|mache)\s+(?:(?:uns|etwas|ein\s+bisschen|bisschen|ein\s+wenig)\s+)*musik$|^(?:lets|let\s+us)\s+(?:have|hear|play|listen\s+to|put\s+on)\s+{ANY}(?:\s+on)?$|^(?:how|what)\s+about\s+(?:some|a\s+bit\s+of|a\s+little)\s+(?:music|tunes)$|^wie\s+(?:wäre?|waere|wärs)(?:\s+es)?\s+mit\s+(?:etwas\s+|ein\s+bisschen\s+|ein\s+wenig\s+)?musik$|^music\s+on$|^musik\s+(?:an|ab|los)$|^(?:some|a\s+bit\s+of|etwas|ein\s+bisschen|bisschen|ein\s+wenig)\s+(?:music|musik)$|^{ANY}\s+(?:anmachen|anschalten|einschalten|anstellen|starten|spielen|abspielen)$|^(?:lass|lasse)\s+(?:(?:etwas|ein\s+bisschen|bisschen|wieder)\s+)*musik\s+(?:laufen|spielen)$"))
+    re(&format!(r"^(?:play|put\s+on|start|start\s+playing|turn\s+on|switch\s+on|spiele?|starte)\s+{ANY}(?:\s+(?:again|ab))?$|^play\s+(?:everything|all\s+(?:(?:of\s+)?(?:the|my)\s+)?(?:songs|music|tunes))$|^spiele?\s+(?:alles|alle\s+(?:meine\s+)?(?:lieder|songs))$|^start\s+playing(?:\s+it)?$|^(?:put|turn|switch|get)\s+{ANY}\s+(?:on|going|playing)$|^(?:mach|mache|schalte?)\s+{ANY}\s+(?:an|ein)$|^stelle?\s+{ANY}\s+an$|^(?:mach|mache)\s+(?:(?:uns|etwas|ein\s+bisschen|bisschen|ein\s+wenig)\s+)*musik$|^(?:lets|let\s+us)\s+(?:have|hear|play|listen\s+to|put\s+on)\s+{ANY}(?:\s+on)?$|^(?:how|what)\s+about\s+(?:some|a\s+bit\s+of|a\s+little)\s+(?:music|tunes)$|^wie\s+(?:wäre?|waere|wärs)(?:\s+es)?\s+mit\s+(?:etwas\s+|ein\s+bisschen\s+|ein\s+wenig\s+)?musik$|^music\s+on$|^musik\s+(?:an|ab|los)$|^(?:some|a\s+bit\s+of|etwas|ein\s+bisschen|bisschen|ein\s+wenig)\s+(?:music|musik)$|^{ANY}\s+(?:anmachen|anschalten|einschalten|anstellen|starten|spielen|abspielen)$|^(?:lass|lasse)\s+(?:(?:etwas|ein\s+bisschen|bisschen|wieder)\s+)*musik\s+(?:laufen|spielen)$"))
 });
 /// "Music, please." (The word alone may be what the ear made of a tune.)
 static MUSIC_PLEASE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:hey\W+)?ja[iy]\W+)?(?:musi[ck]\W+(?:please|bitte)|(?:please|bitte)\W+musi[ck])\W*$"));
@@ -5216,14 +5230,17 @@ const PLAY_ONLY: &str = r"(?:play|spiel|spiele|put on|throw on)";
 
 // Sonora's queue and switches (`sonora.rs`, through `control_music`).
 static QUEUE_SHOW: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:what(?:s| is) (?:in|on) (?:the|my) queue|(?:show|read|tell)(?: me)? (?:the |my |whats in the )?queue|what(?:s| is) (?:the )?next (?:song|track)|what (?:song|track) (?:is|comes) next|what(?:s| is) (?:coming )?(?:up )?next in the queue|welches lied kommt (?:als nächstes|danach)|was (?:ist|läuft|kommt)(?: gerade| als nächstes| noch)? in der warteschlange|zeig(?:e)?(?: mir)? (?:die )?warteschlange)$")
+    re(r"^(?:what(?:s| is) (?:in|on) (?:the|my) queue|(?:show|read|tell)(?: me)? (?:the |my |whats in the )?queue|what(?:s| is) (?:the )?next (?:song|track)|(?:what|which) (?:song|track) (?:is|comes|plays)(?: up| on)? (?:next|after (?:this|that)(?: one| song)?)|what (?:are|will) you (?:play|playing|going to play) (?:next|after this)|what(?:s| is) playing next|what(?:s| is) (?:coming )?(?:up )?next in the queue|welches lied kommt (?:als nächstes|danach)|was (?:ist|läuft|kommt)(?: gerade| als nächstes| noch)? in der warteschlange|zeig(?:e)?(?: mir)? (?:die )?warteschlange)$")
 });
 static QUEUE_ADD: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:add|put)\s+(.+?)\s+(?:to|in|on|into)\s+(?:the\s+|my\s+)?queue$|^queue(?:\s+up)?\s+(.+)$|^(?:füg|füge)\s+(.+?)\s+(?:zur|in die)\s+warteschlange(?:\s+hinzu)?$|^(?:pack|packe|setz|setze)\s+(.+?)\s+in die warteschlange$|^(?:play|spiel|spiele)\s+(.+?)\s+(next|als nächstes|danach)$")
+    re(r"^(?:add|put)\s+(.+?)\s+(?:to|in|on|into)\s+(?:the\s+|my\s+)?queue$|^queue(?:\s+up)?\s+(.+)$|^(?:füg|füge)\s+(.+?)\s+(?:zur|in die)\s+warteschlange(?:\s+hinzu)?$|^(?:pack|packe|setz|setze)\s+(.+?)\s+in die warteschlange$")
+});
+static PLAY_NEXT: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:play|put on|spiel|spiele)\s+(.+?)\s+(?:next|als nächstes|danach|after (?:this|that)(?: one)?)$|^(?:next|als nächstes|danach)\s+(?:play|put on|spiel|spiele)\s+(.+)$|^(?:spiel|spiele)\s+(?:als nächstes|danach)\s+(.+)$")
 });
 static CLEAR_QUEUE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:clear|empty|wipe)\s+(?:the|my)\s+queue$|^(?:lösch|lösche|leer|leere)\s+(?:die|meine)\s+warteschlange$"));
 static SHUFFLE: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:turn|switch|put)\s+(on|off)\s+(?:the\s+)?shuffle$|^(?:turn|switch|put)\s+(?:the\s+)?shuffle\s+(on|off)$|^shuffle\s+(on|off)$|^(enable|start|activate|disable|deactivate|stop)\s+shuffl(?:e|ing)$|^(?:zufallswiedergabe|shuffle)\s+(an|aus|ein)$|^(?:mach|schalt|schalte)\s+(?:die\s+)?(?:zufallswiedergabe|shuffle)\s+(an|aus|ein)$|^shuffle(?:\s+(?:the|my)\s+(?:songs|queue|music))?$|^(?:misch|mische)\s+(?:die|meine)\s+(?:songs|lieder|musik|warteschlange)$")
+    re(r"^(?:turn|switch|put)\s+(on|off)\s+(?:the\s+)?shuffle$|^(?:turn|switch|put)\s+(?:the\s+)?shuffle\s+(on|off)$|^shuffle(?:\s+mode)?\s+(on|off)$|^(enable|start|activate|disable|deactivate|stop|dont|do not)\s+(?:the\s+)?shuffl(?:e|ing)(?:\s+mode)?$|^(?:zufallswiedergabe|shuffle)\s+(an|aus|ein)$|^(?:mach|schalt|schalte)\s+(?:die\s+)?(?:zufallswiedergabe|shuffle)\s+(an|aus|ein)$|^shuffle(?:\s+(?:the|my)\s+(?:songs|queue|music))?$|^(?:misch|mische)\s+(?:die|meine)\s+(?:songs|lieder|musik|warteschlange)$")
 });
 static REPEAT: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:repeat|loop)\s+(?:this|the|that)\s+(song|track)$|^(?:put|set)\s+(?:this|the)\s+(song|track)\s+on\s+(?:repeat|loop)$|^(?:repeat|loop)\s+(?:the|my|this)\s+(?:playlist|queue|album)$|^(?:repeat|loop)\s+(on|off|all|one)$|^(?:turn|switch)\s+(on|off)\s+(?:repeat|looping)$|^(?:turn|switch)\s+(?:repeat|looping)\s+(on|off)$|^(stop) (?:repeating|looping)(?: (?:this|the|that|my) (?:song|track|playlist))?$|^(dont|do not) (?:repeat|loop) (?:it|this|that|(?:this|the|that|my) (?:song|track|playlist))(?: again| anymore)?$|^(?:wiederhol|wiederhole)\s+(?:das|dieses)\s+(lied)$|^(?:wiederholung|dauerschleife)\s+(an|aus)$|^(?:wiederhol|wiederhole)\s+(?:die|meine)\s+(?:playlist|warteschlange)$")
@@ -5335,7 +5352,11 @@ fn seek_place(s: &str) -> Option<String> {
 /// of his library by its kind (a song when it is none of his). None for "it", "something" …
 fn queued_name(name: &str) -> Option<Value> {
     let name = name.trim().trim_end_matches(['.', ',', '!']).trim();
-    if matches!(name, "" | "up" | "it" | "this" | "that" | "this song" | "that song" | "the song" | "something" | "something else" | "anything" | "music" | "some music" | "das" | "es" | "etwas" | "was") {
+    if matches!(name, "" | "up" | "it" | "this" | "that" | "this song" | "that song" | "the song" | "something" | "something else" | "anything" | "music" | "some music" | "a game" | "the game" | "the news" | "a film" | "a movie" | "das" | "es" | "etwas" | "was") {
+        return None;
+    }
+    // ("Play chess next": no song.)
+    if !name.contains(' ') && crate::music::quick_lookup(name).is_none() && lone_song(&format!("play {name}")).is_none() {
         return None;
     }
     if let Some((song, artist)) = name.split_once(" by ").or_else(|| name.split_once(" von ")) {
@@ -5423,7 +5444,7 @@ static PICK_MUSIC: LazyLock<Regex> = LazyLock::new(|| {
 static STYLE_MUSIC: LazyLock<Regex> = LazyLock::new(|| {
     const SOFT: &str = r"(?:(?:a\s+bit|a\s+little|more|really|very|nice|good|some)\s+)*";
     re(&format!(
-        r"^(?:play|put\s+on)\s+(?:me\s+)?(?:some|something|anything)\s+{SOFT}(.+?)(?:\s+(?:music|songs?|tunes|tracks|beats|stuff))?$|^(?:play|put\s+on)\s+(?:me\s+)?{SOFT}(.+?)\s+(?:music|songs|tunes|tracks|beats)$|^(?:spiele?|mach)\s+(?:mir\s+)?(?:etwas|was|irgendwas|ein\s+bisschen)\s+(.+?)(?:\s+musik)?(?:\s+an)?$|^(?:spiele?|mach)\s+(?:mir\s+)?(.+?)\s?(?:musik|lieder)(?:\s+an)?$"
+        r"^(?:play|put\s+on)\s+(?:me\s+)?(?:(?:some\s+)?(?:music|songs)|some|something|anything)\s+{SOFT}(.+?)(?:\s+(?:music|songs?|tunes|tracks|beats|stuff|hits|classics))?$|^(?:play|put\s+on)\s+(?:me\s+)?{SOFT}(.+?)\s+(?:music|songs|tunes|tracks|beats|hits|classics)$|^(?:spiele?|mach)\s+(?:mir\s+)?(?:etwas|was|irgendwas|ein\s+bisschen)\s+(.+?)(?:\s+musik)?(?:\s+an)?$|^(?:spiele?|mach)\s+(?:mir\s+)?(.+?)\s?(?:musik|lieder)(?:\s+an)?$"
     ))
 });
 
@@ -5621,6 +5642,14 @@ fn music_command(s: &str) -> Option<Intent> {
     if TOGGLE_MUSIC.is_match(s) {
         return music(json!({ "action": "toggle" }));
     }
+    // ("Shuffle my playlist", "put this album on shuffle": what plays, and no list of that name. "Play …" is more than the switch.)
+    static SHUFFLE_THIS: LazyLock<Regex> = LazyLock::new(|| {
+        const IT: &str = r"(?:(?:all )?(?:my|the|this|that|current|meine|die|diese|das|dieses) (?:current )?(?:playlist|album|queue|list|library|songs|music|musik|lieder|warteschlange)|everything|alles)";
+        re(&format!(r"^(?:shuffle|mix|misch|mische|mix up) {IT}(?: up| durch)?$|^(?:put|set|turn) {IT} (?:on|to|in) (?:shuffle|random)(?: mode| order)?$|^(?:put|set) it (?:on|to) shuffle(?: mode)?$"))
+    });
+    if SHUFFLE_THIS.is_match(s) {
+        return music(json!({ "action": "set_shuffle", "state": "on" }));
+    }
     // "Play my gym playlist on shuffle" is "shuffle my gym playlist".
     static ON_SHUFFLE: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^(?:play|put|start|spiel|spiele|starte)\s+(?:on\s+)?(?:my\s+|the\s+|meine\s+|die\s+)?(?:play\s*list\s+(.+?)|(.+?)\s+play\s*list)\s+(?:on\s+shuffle|in\s+shuffle(?:\s+mode)?|shuffled|(?:im|mit|auf)\s+shuffle)$")
@@ -5679,10 +5708,16 @@ fn music_command(s: &str) -> Option<Intent> {
         return music(json!({ "action": "unlike" }));
     }
     if let Some(c) = QUEUE_ADD.captures(s) {
-        if let Some(mut args) = (1..=5).find_map(|i| c.get(i)).and_then(|m| queued_name(m.as_str())) {
-            args["action"] = json!(if c.get(6).is_some() { "play_next" } else { "queue_add" });
+        if let Some(mut args) = capture(&c).and_then(queued_name) {
+            args["action"] = json!("queue_add");
             return music(args);
         }
+    }
+    // ("Danach spiele ich noch eine Runde": that is Sir.)
+    let himself = (s.starts_with("danach ") || s.starts_with("als nächstes ")) && [" spiele ich ", " spiel ich "].iter().any(|word| s.contains(word));
+    if let Some(mut args) = PLAY_NEXT.captures(s).filter(|_| !himself).and_then(|c| capture(&c).and_then(queued_name)) {
+        args["action"] = json!("play_next");
+        return music(args);
     }
     if let Some(c) = EDIT_PLAYLIST.captures(s) {
         // ("Add this song to the queue" is the queue's; "… to my liked songs" was liked above.)
@@ -5692,7 +5727,7 @@ fn music_command(s: &str) -> Option<Intent> {
     }
     if let Some(c) = SHUFFLE.captures(s) {
         let said = (1..=6).find_map(|i| c.get(i)).map_or("on", |m| m.as_str());
-        let state = if matches!(said, "off" | "aus" | "disable" | "deactivate" | "stop") { "off" } else { "on" };
+        let state = if matches!(said, "off" | "aus" | "disable" | "deactivate" | "stop" | "dont" | "do not") { "off" } else { "on" };
         return music(json!({ "action": "set_shuffle", "state": state }));
     }
     if let Some(c) = REPEAT.captures(s) {
@@ -5722,6 +5757,7 @@ fn music_command(s: &str) -> Option<Intent> {
     if let Some(step) = seek_step(s) {
         return music(json!({ "action": "seek", "position": step }));
     }
+
     // "Shuffle my JaysRock playlist": played as "play …", with Sonora's shuffle on.
     if let Some(rest) = s.strip_prefix("shuffle ") {
         if let Some(Intent::Tool { name, mut args }) = music_command(&format!("play {rest}")) {
@@ -5734,6 +5770,16 @@ fn music_command(s: &str) -> Option<Intent> {
     if PICK_MUSIC.is_match(s) {
         return music(json!({ "action": "pick_music" }));
     }
+    // ("Play the biggest hits of 2026", "music from 2019": a year's, and nobody of that name.)
+    static HITS_OF: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:play|put\s+on|spiele?)\s+(?:me\s+|us\s+)?(?:some\s+|the\s+|die\s+)?(?:(?:biggest|best|top|greatest|größten|besten)\s+)?(?:hits|songs|music|tracks|charts|musik)\s+(?:of|from|aus|von)\s+(?P<year>(?:19|20)\d\d|this\s+year|diesem\s+jahr)$")
+    });
+    // (A playlist of his may be called "Rock Classics" or "Hits of 2024".)
+    let named = || ["play ", "put on ", "spiel ", "spiele "].iter().find_map(|verb| s.strip_prefix(verb)).is_some_and(|name| crate::music::called(name.strip_prefix("my ").unwrap_or(name)).is_some());
+    if let Some(c) = HITS_OF.captures(s).filter(|_| !named()) {
+        let year = c["year"].parse().unwrap_or_else(|_| chrono::Datelike::year(&chrono::Local::now()));
+        return music(json!({ "action": "pick_music", "style": format!("hits {year}") }));
+    }
     // ("90s rock", "80er Rock": the years and the genre.)
     static DECADE_OF: LazyLock<[Regex; 2]> = LazyLock::new(|| {
         [r"(?P<years>\S+)\s+(?P<genre>.+?)(?:\s+(?:music|songs|musik))?", r"(?P<genre>.+?)(?:\s+(?:music|songs|musik))?\s+(?:from|of|aus|der)\s+(?P<years>.+)"].map(|said| re(&format!(r"^(?:play|put\s+on|spiele?)\s+(?:(?:me|mir|some|etwas)\s+)*{said}$")))
@@ -5743,7 +5789,7 @@ fn music_command(s: &str) -> Option<Intent> {
     }
     // ("Play heavy metal": a genre by its bare name; a mood's bare name, "play Happy", is a song's.)
     let genre = || ["play ", "spiel ", "spiele ", "put on "].iter().find_map(|verb| s.strip_prefix(verb)).filter(|said| crate::music::is_genre(said));
-    if let Some(style) = STYLE_MUSIC.captures(s).and_then(|c| c.iter().skip(1).flatten().next()).map(|m| m.as_str()).or_else(genre).and_then(crate::music::style_of).or_else(|| wished_style(s)).or_else(|| music_for(s).filter(|_| !PLAY_ON_PLAYER.is_match(s))) {
+    if let Some(style) = STYLE_MUSIC.captures(s).filter(|_| !named()).and_then(|c| c.iter().skip(1).flatten().next()).map(|m| m.as_str()).or_else(genre).and_then(crate::music::style_of).or_else(|| wished_style(s)).or_else(|| music_for(s).filter(|_| !PLAY_ON_PLAYER.is_match(s))) {
         return music(json!({ "action": "pick_music", "style": style }));
     }
     // "Play X on Spotify / in Sonora": the player, then the rest as usual.
@@ -6181,8 +6227,9 @@ pub fn parse_as_said(text: &str) -> Option<Intent> {
     if let Some(args) = crate::later::order(text) {
         return Some(Intent::Tool { name: crate::later::TOOL, args });
     }
-    if let Some(line) = courtesy(text) {
-        return Some(Intent::Answer(line.to_string()));
+    let now = chrono::Local::now();
+    if let Some(line) = crate::light_talk::new_year(text, now).or_else(|| crate::light_talk::introduction(text, now)).or_else(|| courtesy(text).map(String::from)) {
+        return Some(Intent::Answer(line));
     }
     // A picture, a video or a slideshow on the board's black (read as said: a path is no words).
     if let Some(args) = crate::bg_media::command(text) {
@@ -8616,7 +8663,7 @@ mod tests {
         }
         // Plain words for the music, in both languages (Sir's most used tool, 2026-12-27).
         for said in [
-            "Play music", "Play some music.", "Play the music", "Play music again", "Start the music", "Start playing music", "Start some music.", "Start playing", "Put some music on", "Can you put some music on?", "Turn some music on",
+            "Play music", "Play some music.", "Play the music", "Play music again", "Play everything", "Play all my songs", "Spiel alle meine Lieder", "Start the music", "Start playing music", "Start some music.", "Start playing", "Put some music on", "Can you put some music on?", "Turn some music on",
             "Music, please.", "Some music, please", "Let's have some music.", "How about some music?", "Get the music going", "Spiele Musik", "Spiel etwas Musik", "Spiele ein bisschen Musik", "Spiel die Musik", "Mach Musik an", "Mach etwas Musik an",
             "Mach mal Musik", "Lass Musik laufen", "Starte die Musik", "Schalte die Musik ein", "Musik bitte", "Etwas Musik, bitte.", "Kannst du etwas Musik spielen?", "Kannst du Musik anmachen?", "Wie wäre es mit etwas Musik?",
         ] {
@@ -8634,7 +8681,7 @@ mod tests {
         for (said, style) in [
             ("Play something to sleep to", "sleep"), ("Play something to fall asleep.", "sleep"), ("Play some sleep music", "sleep"), ("Play music I can fall asleep to", "sleep"), ("Spiel Musik zum Einschlafen", "sleep"), ("Play music to study to", "focus"),
             ("Play music for studying", "focus"), ("Play some focus music", "focus"), ("Spiel was zum Lernen", "focus"), ("Play music while I do my homework", "focus"), ("Play something for the gym", "workout"), ("Play something to work out to", "workout"),
-            ("Play dinner music", "chill"), ("Play music for a house party", "party"), ("Spiele Jazz", "jazz"), ("I need some music to work", "focus"),
+            ("Play songs everybody knows", "party"), ("Play something we can all sing along to", "party"), ("Play some songs to sing along to", "party"), ("Play some quiet music", "chill"), ("Play dinner music", "chill"), ("Play music for a house party", "party"), ("Spiele Jazz", "jazz"), ("I need some music to work", "focus"),
         ] {
             assert_eq!(m(said), json!({"action": "pick_music", "style": style}), "{said}");
         }
@@ -8713,9 +8760,11 @@ mod tests {
         assert!(crate::hyper_cortex::is_read_only("control_music", &json!({"action": "queue_show"})));
         assert_eq!(m("Add Thunderstruck by AC/DC to the queue"), json!({"action": "queue_add", "song_name": "thunderstruck", "artist_name": "ac dc"}));
         assert_eq!(m("Queue up Highway to Hell"), json!({"action": "queue_add", "song_name": "highway to hell"}));
-        assert_eq!(m("Play Highway to Hell next"), json!({"action": "play_next", "song_name": "highway to hell"}));
+        for said in ["Play Highway to Hell next", "Next, play Highway to Hell", "Put on Highway to Hell after this one", "Spiel als nächstes Highway to Hell", "Spiel danach Highway to Hell"] {
+            assert_eq!(m(said), json!({"action": "play_next", "song_name": "highway to hell"}), "{said}");
+        }
         assert_eq!(m("Füge Highway to Hell zur Warteschlange hinzu"), json!({"action": "queue_add", "song_name": "highway to hell"}));
-        for (said, state) in [("Turn on shuffle", "on"), ("Shuffle off", "off"), ("Stop shuffling", "off"), ("Zufallswiedergabe an", "on"), ("Shuffle", "on")] {
+        for (said, state) in [("Turn on shuffle", "on"), ("Shuffle off", "off"), ("Stop shuffling", "off"), ("Don't shuffle", "off"), ("Shuffle mode on", "on"), ("Zufallswiedergabe an", "on"), ("Shuffle", "on")] {
             assert_eq!(m(said), json!({"action": "set_shuffle", "state": state}), "{said}");
         }
         for (said, state) in [("Repeat this song", "one"), ("Put this song on repeat", "one"), ("Repeat the playlist", "all"), ("Turn off repeat", "off"), ("Wiederhole das Lied", "one"), ("Wiederholung aus", "off")] {
@@ -8757,6 +8806,9 @@ mod tests {
             assert_eq!(m(said)["action"], action, "{said}");
         }
         assert_eq!(m("Shuffle my workout playlist"), json!({"action": "shuffle", "playlist_name": "workout"}));
+        for said in ["Shuffle my playlist", "Shuffle this playlist", "Shuffle this album", "Put my playlist on shuffle", "Put it on shuffle", "Shuffle everything", "Misch meine Playlist"] {
+            assert_eq!(m(said), json!({"action": "set_shuffle", "state": "on"}), "{said}");
+        }
         // What they were before: the next song, a bare skip, a step with no direction.
         assert_eq!(m("Next song"), json!({"action": "next_track"}));
         assert_eq!(m("Skip"), json!({"action": "next_track"}));
@@ -9033,6 +9085,7 @@ mod tests {
         assert_eq!(call("Du darfst mit ihnen reden").as_deref(), Some("converse"));
         assert_eq!(call("Jay, talk to my friends").as_deref(), Some("converse"));
         assert_eq!(call("answer my friends in the call").as_deref(), Some("listen"));
+        assert_eq!([("listen to my friends", false), ("listen to my friends", true), ("listen to my friends in the call", false)].map(|(said, on)| names_the_call(said, on)), [false, true, true]);
         assert_eq!(call("I want to talk to my friend Max"), None);
         assert_eq!(call("don't talk in the call").as_deref(), Some("quiet"));
         assert_eq!(call("stop listening to the call").as_deref(), Some("off"));
@@ -9829,6 +9882,10 @@ mod tests {
             assert_eq!(panel_command(text, none), Some(json!({"view": "earth", "action": "show_time", "place": "here", "from": place, "at": "00:00"})), "{text}");
         }
         assert!(panel_command("when is new year", none).is_none());
+        assert!(panel_command("is it new year in ten minutes", none).is_none(), "no place");
+        for (text, place) in [("Is it already new year in Sydney?", "Sydney"), ("is it 2027 in Japan yet", "Japan"), ("Ist es schon Neujahr in Tokio?", "Tokio")] {
+            assert_eq!(panel_command(text, none), Some(json!({"view": "earth", "action": "show_time", "place": place})), "{text}");
+        }
         // "How far is …?": the great circle on the Earth, from his home unless he says from where.
         for (text, from, to) in [
             ("How far is Paris?", None, "Paris"),
@@ -10192,7 +10249,7 @@ mod tests {
 
     #[test]
     fn whether_he_is_listening_is_answered_from_the_lock() {
-        for text in ["Is my mic muted?", "Is the microphone on?", "Am I muted?", "Are you listening?", "JAI, are you listening to me?", "Can you hear me?", "Can you still hear me?", "Do you hear me okay?", "Ist mein Mikro stumm?", "Hörst du mir zu?"] {
+        for text in ["Can you hear me over the music?", "Do you hear me with all this noise?", "Can you hear me from here?", "Is my mic muted?", "Is the microphone on?", "Am I muted?", "Are you listening?", "JAI, are you listening to me?", "Can you hear me?", "Can you still hear me?", "Do you hear me okay?", "Ist mein Mikro stumm?", "Hörst du mir zu?"] {
             assert!(matches!(parse(text), Some(Intent::Answer(ref line)) if line.starts_with("I'")), "{text}");
         }
     }

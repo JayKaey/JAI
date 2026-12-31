@@ -119,7 +119,8 @@ fn pick_command(s: &str) -> Option<Value> {
 fn choose_command(s: &str, original: &str) -> Option<Value> {
     let list = match FOR_ME.captures(original.trim()) {
         Some(c) => c[1].to_string(),
-        None if CHOOSE.is_match(s) => OPTIONS.captures(original.trim())?.get(1)?.as_str().to_string(),
+        // ("Pick one of us: Max, Anna or Tom" is about whose turn it is: `party_games`.)
+        None if CHOOSE.is_match(s) && !s.contains("one of us ") => OPTIONS.captures(original.trim())?.get(1)?.as_str().to_string(),
         None => return None,
     };
     let options: Vec<&str> = SPLIT_OPTIONS.split(&list).map(str::trim).filter(|o| !o.is_empty()).collect();
@@ -947,6 +948,8 @@ mod tests {
         assert_eq!(said("random number between five and ten").unwrap()["lo"], 5);
         assert_eq!(said("Choose between pizza and pasta").unwrap()["options"], json!(["pizza", "pasta"]));
         assert_eq!(said("Pick one of Pizza, Pasta and Sushi.").unwrap()["options"], json!(["Pizza", "Pasta", "Sushi"]));
+        assert_eq!(said("Pick between The Last of Us and God of War").unwrap()["options"], json!(["The Last of Us", "God of War"]));
+        assert_eq!(said("Pick one of us: Max, Anna or Tom"), None);
         assert_eq!(said("wähle zwischen Kino oder Theater").unwrap()["options"], json!(["Kino", "Theater"]));
         assert!(said("pick one of my songs").is_none());
     }

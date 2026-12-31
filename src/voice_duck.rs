@@ -122,7 +122,7 @@ pub fn command(s: &str) -> Option<Value> {
     );
     static ORDERS: LazyLock<[Regex; 2]> = LazyLock::new(|| {
         let to = r"(?: (?:to|auf) (?P<to>\d{1,2})(?: ?%| percent| prozent)?)?";
-        let less = format!(r"(?P<off>(?:stop|dont|do not|quit|hör auf|höre auf) )?(?:(?:turn|turning|make|making|bring|bringing|put|putting|mache?|dreh|drehe|stelle?) {MUSIC}(?: (?P<not>nicht(?: mehr| länger)?))?(?: a (?:bit|little)| etwas| ein bisschen)? {DOWN}|(?:turn|turning) down {MUSIC}|(?:lower|lowering|duck|ducking|quieten) {MUSIC}|{MUSIC} leiser (?:zu )?(?:machen|drehen)){to}(?: automatically| automatisch)?");
+        let less = format!(r"(?P<off>(?:stop|dont|do not|quit|hör auf|höre auf) )?(?:(?:turn|turning|make|making|bring|bringing|put|putting|mache?|dreh|drehe|stelle?) {MUSIC}(?: (?P<not>nicht(?: mehr| länger)?))?(?: a (?:bit|little)| etwas| ein bisschen)? {DOWN}|(?:turn|turning) down {MUSIC}|(?:lower|lowering|duck|ducking|quieten) {MUSIC}|{MUSIC} leiser (?:zu )?(?:machen|drehen))(?: a (?:little )?(?:bit|little))?{to}(?: automatically| automatisch)?");
         let alone = format!(r"(?P<alone>(?:leave|lass) {MUSIC} (?:alone|as it is|in ruhe|wie sie ist))");
         [re(&format!(r"^(?:{less}|{alone}) {WHO}(?: any ?more| again| automatically)?$")), re(&format!(r"^{WHO}(?: then| dann)? (?:{less}|{alone})(?: any ?more)?$"))]
     });
@@ -174,6 +174,7 @@ mod tests {
             ("Make the music quieter when someone talks in Discord", "friends", true),
             ("Make the music quieter when my friends are talking", "friends", true),
             ("Turn the music down when anyone talks", "all", true),
+            ("Turn the music down a bit while we talk", "all", true),
             ("Stop turning the music down when I talk", "me", false),
             ("Don't turn the music down when I talk anymore", "me", false),
             ("Leave the music alone when I talk", "me", false),

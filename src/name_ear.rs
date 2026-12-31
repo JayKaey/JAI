@@ -49,7 +49,10 @@ static SPARED: AtomicU32 = AtomicU32::new(0);
 pub fn hear(pcm: &[f32]) -> Verdict {
     let Some(limit) = limit() else { return Verdict::Unsure };
     HEARD.fetch_add(1, Ordering::Relaxed);
-    let verdict = match score(pcm) {
+    // (In a loud room by the ear that hears without its music and noise, too: whichever is surer.)
+    let clear = crate::loud_room::loud(pcm).then(|| crate::loud_room::cleared(pcm).ok()).flatten().and_then(|clear| score(&clear));
+    let raw = score(pcm);
+    let verdict = match raw.map(|s| s.max(clear.unwrap_or(s))) {
         Some(s) if s >= SURE => Verdict::Yes,
         // (A voice that is there from the first moment may have lost the beginning of his name.)
         Some(s) if s < limit && !starts_at_once(pcm) => Verdict::No,

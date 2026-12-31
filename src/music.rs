@@ -2463,7 +2463,7 @@ fn playback_matches(item: &LibraryItem, members: &[LibraryItem], before: Option<
 /// playlist of his is called by then.
 const MOODS: &[(&[&str], &str, &[&str])] = &[
     (
-        &["calm", "calmer", "relaxing", "relaxed", "chill", "chilled", "chilling", "soft", "softer", "slow", "slower", "mellow", "peaceful", "soothing", "gentle", "ruhiges", "ruhige", "ruhigeres", "entspanntes", "entspannte", "entspannende", "entspannendes", "langsames", "relax", "relaxation", "unwind", "meditate", "meditation", "dinner", "cooking", "bath", "entspannen", "kochen", "abendessen"],
+        &["calm", "calmer", "relaxing", "relaxed", "chill", "chilled", "chilling", "quiet", "quieter", "soft", "softer", "slow", "slower", "mellow", "peaceful", "soothing", "gentle", "ruhiges", "ruhige", "ruhigeres", "entspanntes", "entspannte", "entspannende", "entspannendes", "langsames", "relax", "relaxation", "unwind", "meditate", "meditation", "dinner", "cooking", "bath", "entspannen", "kochen", "abendessen"],
         "chill",
         &["calm", "chill", "relax", "quiet", "sleep", "soft", "slow", "acoustic", "ballad", "ruhig", "entspann"],
     ),
@@ -2477,7 +2477,7 @@ const MOODS: &[(&[&str], &str, &[&str])] = &[
         &["focus", "study", "concentrat", "lofi", "lo fi", "learn", "lern", "instrumental", "fokus", "konzentr"],
     ),
     (&["heavy", "heavier", "hard", "harder", "hartes", "härteres", "heftiges"], "heavy metal", &["heavy", "metal", "hard"]),
-    (&["party", "dance", "dancing", "tanzen", "feiern"], "party", &["party", "dance"]),
+    (&["party", "dance", "dancing", "tanzen", "feiern", "hits", "popular", "famous", "everybody knows", "everyone knows", "we all know", "everybody can sing along to", "everyone can sing along to", "we can sing along to", "we can all sing along to", "to sing along to"], "party", &["party", "dance"]),
     (&["romantic", "love", "romantisches", "romantische"], "romantic", &["love", "romantic"]),
     (&["epic", "cinematic", "episches"], "epic", &["epic", "cinematic", "soundtrack"]),
     (&["christmas", "christmassy", "xmas", "weihnachts", "weihnachtliches"], "christmas", &["christmas", "xmas", "weihnacht"]),

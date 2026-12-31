@@ -465,17 +465,32 @@ async fn put_on(vault: &Vault, port: u16, pass: Option<(String, String)>) -> Res
     there?;
     crate::kit::put("tv", "app", &json!({ "tv": tv.mac, "id": format!("{id}.{NAME}") }))?;
     info!("[TV APP] It is on {}", tv.name);
-    crate::tv::start(&tv, &format!("{id}.{NAME}")).await;
+    opens(&tv, &format!("{id}.{NAME}"), true).await;
     Ok(())
+}
+
+/// Opens the app with that number. A TV that was only just switched on, or has only just got it (`new`), takes a while: it is
+/// asked again, unless it says twice that it has no such app.
+async fn opens(tv: &Tv, id: &str, new: bool) -> bool {
+    let (began, mut gone) = (std::time::Instant::now(), 0);
+    while began.elapsed() < Duration::from_secs(20) {
+        if crate::tv::start(tv, id).await {
+            return true;
+        }
+        let about = crate::tv::HTTP.get(format!("http://{}/api/v2/applications/{id}", tv.at(crate::tv::ABOUT))).timeout(Duration::from_secs(3)).send().await;
+        gone += u8::from(about.is_ok_and(|about| about.status() == 404));
+        if gone > 1 && !new {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+    }
+    false
 }
 
 /// Opens it there. Should the TV have thrown it out meanwhile (some do when they are switched off), he puts it there anew.
 pub async fn open(vault: &Vault, tv: &Tv, id: &str, port: u16) -> bool {
-    for _ in 0..2 {
-        if crate::tv::start(tv, id).await {
-            return true;
-        }
-        tokio::time::sleep(Duration::from_secs(2)).await;
+    if opens(tv, id, false).await {
+        return true;
     }
     info!("[TV APP] It doesn't open: he puts it there once more");
     let there = put_on(vault, port, None).await.map_err(|e| info!("[TV APP] {e}")).is_ok();
@@ -693,6 +708,31 @@ pub(crate) mod tests {
             }
         }
         (asked, file)
+    }
+
+    /// Switched on a moment ago it refuses at first, and has the app all the same; one that threw it out says so.
+    #[tokio::test]
+    async fn a_tv_that_is_still_starting_is_asked_again() {
+        for has in [true, false] {
+            let door = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let tv = Tv { ip: door.local_addr().unwrap().to_string(), ..Tv::default() };
+            let far = tokio::spawn(async move {
+                for asked in 0.. {
+                    let (mut tcp, _) = door.accept().await.unwrap();
+                    let mut head = [0u8; 1024];
+                    let n = tokio::io::AsyncReadExt::read(&mut tcp, &mut head).await.unwrap();
+                    let word = match (head[..n].starts_with(b"POST"), has) {
+                        (true, true) if asked > 2 => "200 OK",
+                        (true, _) => "500 Not yet",
+                        (_, true) => "200 OK",
+                        _ => "404 Not Found",
+                    };
+                    tokio::io::AsyncWriteExt::write_all(&mut tcp, format!("HTTP/1.1 {word}\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}").as_bytes()).await.unwrap();
+                }
+            });
+            assert_eq!(opens(&tv, "jai1234567.JAI", false).await, has);
+            far.abort();
+        }
     }
 
     #[tokio::test]

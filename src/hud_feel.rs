@@ -213,17 +213,33 @@ static PHRASES: LazyLock<Vec<(Regex, Value)>> = LazyLock::new(|| {
 pub const GUEST_MINUTES: u64 = 10;
 
 /// People he may be told to answer to for a while.
-const GUEST: &str = r"friends?|guests?|brother|sister|mother|father|mum|mom|dad|parents|family|girlfriend|boyfriend|wife|husband|mates?|buddy|buddies|kumpel|freund|freundin|bruder|schwester|mama|papa";
+const GUEST: &str = r"friends?|guests?|brother|sister|mother|father|mum|mom|dad|parents|family|girlfriend|boyfriend|wife|husband|mates?|buddy|buddies|kumpels?|freund(?:e|en|in)?|g(?:ä|ae)sten?|bruder|schwester|mama|papa";
 
-/// "Guest mode", "let my friend speak", "let Tom talk to you for half an hour": with the voice
-/// lock on, he answers to anyone for a while.
-static GUESTS: LazyLock<Regex> = LazyLock::new(|| {
+/// For so long: till the morning.
+const NIGHT: &str = r"(?:for\s+)?(?:tonight|this\s+evening|(?:the\s+(?:whole\s+|rest\s+of\s+the\s+)?|all\s+)(?:night|evening)|heute\s+(?:abend|nacht)|den\s+ganzen\s+abend|die\s+ganze\s+nacht)";
+/// "Listen to everyone tonight": for so long. (Without an end his lock goes, as with "obey everyone".)
+static EVERYONE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r"^(?:guest\s+mode(?:\s+on)?|gastmodus(?:\s+an)?|(?:let|allow)\s+(?P<who>my\s+(?:{GUEST})|[a-zäöüß]+)\s+(?:speak|talk)(?:\s+to\s+you)?(?:\s+too|\s+as\s+well)?|(?:you\s+(?:can|may)\s+)?(?:listen|answer)\s+to\s+(?:him|her|them|my\s+(?:{GUEST}))(?:\s+too|\s+as\s+well)?)(?:\s+for\s+(?P<span>.+))?$"
+        r"^(?:(?:(?:(?:listen|answer|react)\s+to|obey)\s+(?:every(?:one|body)|any(?:one|body)|my\s+(?:{GUEST}))|answer\s+(?:every(?:one|body)|any(?:one|body)|my\s+(?:friends|guests|mates|buddies)))(?:\s+too|\s+as\s+well)?|h(?:ö|oe)re?\s+(?:auch\s+)?auf\s+alle|antworte\s+(?:allen|meinen\s+(?:freunden|g(?:ä|ae)sten)))\s+(?:(?P<night>{NIGHT})|(?P<until>(?:until|till|til|bis)\s+.+)|(?:for|für)\s+(?P<span>.+))$"
     ))
     .expect("valid guest regex")
 });
-static GUESTS_OFF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:guest\s+mode\s+off|end\s+guest\s+mode|no\s+more\s+guests|(?:only|just)\s+me\s+again|gastmodus\s+aus|keine\s+g(?:ä|ae)ste\s+mehr|nur\s+(?:noch\s+)?ich\s+wieder|wieder\s+nur\s+ich)$").expect("valid guest regex"));
+/// "Guest mode", "let my friend speak", "let Tom talk to you for half an hour": with the voice
+/// lock on, he answers to anyone for a while.
+static GUESTS: LazyLock<Regex> = LazyLock::new(|| {
+    const DOES: &str = r"(?:to\s+)?(?:(?:speak|talk)(?:\s+(?:to|with)\s+you)?|(?:give|tell)\s+you\s+(?:orders|commands|what\s+to\s+do)|command\s+you|use\s+you)(?:\s+too|\s+as\s+well)?";
+    Regex::new(&format!(
+        r"^(?:guest\s+mode(?:\s+on)?|(?:gast|g(?:ä|ae)ste)\s*modus(?:\s+an)?|(?:mein(?:e|en)?\s+(?:{GUEST})|alle)\s+(?:d(?:ü|ue)rfen|darf|k(?:ö|oe)nnen|kann)\s+(?:auch\s+)?(?:mit\s+dir\s+(?:reden|sprechen)|dir\s+(?:befehle|anweisungen)\s+geben)|h(?:ö|oe)re?\s+(?:auch\s+)?auf\s+meine?n?\s+(?:{GUEST})(?:\s+auch)?|(?:let|allow)\s+(?P<who>my\s+(?:{GUEST})|[a-zäöüß]+)\s+{DOES}|(?:my\s+(?:{GUEST})|every(?:one|body))\s+(?:can|may|(?:is|are)\s+allowed\s+to)\s+{DOES}|(?:you\s+(?:can|may)\s+)?(?:listen|answer)\s+to\s+(?:him|her|them|my\s+(?:{GUEST}))(?:\s+too|\s+as\s+well)?|(?:you\s+(?:can|may)\s+)?answer\s+my\s+(?:friends|guests|mates|buddies)\s+(?:too|as\s+well)|antworte\s+auch\s+(?:allen|meinen\s+(?:freunden|g(?:ä|ae)sten)))(?:\s+(?:(?P<night>{NIGHT})|(?P<until>(?:until|till|til|bis)\s+.+)|(?:for|für)\s+(?P<span>.+)))?$"
+    ))
+    .expect("valid guest regex")
+});
+
+/// Till five in the morning, in whole hours, twelve at the most.
+fn till_morning(hour: u64) -> u64 {
+    let left = (29 - hour) % 24;
+    if left == 0 { 12 * 60 } else { left.min(12) * 60 }
+}
+static GUESTS_OFF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:guest\s+mode\s+off|end\s+guest\s+mode|no\s+more\s+guests|(?:stop\s+answering|(?:dont|do\s+not)\s+answer)\s+my\s+(?:friends|guests|mates|buddies)(?:\s+any\s?more)?|(?:only|just)\s+me\s+again|gastmodus\s+aus|keine\s+g(?:ä|ae)ste\s+mehr|nur\s+(?:noch\s+)?ich\s+wieder|wieder\s+nur\s+ich)$").expect("valid guest regex"));
 /// The same in German: "lass meinen Bruder sprechen", "du darfst auch auf sie hören".
 static GUESTS_DE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
@@ -234,6 +250,9 @@ static GUESTS_DE: LazyLock<Regex> = LazyLock::new(|| {
 
 /// The request for guests in `s`, as arguments: on with its minutes, or off.
 fn guest_command(s: &str) -> Option<Value> {
+    // ("Hör heute Abend auf alle", "alle dürfen heute Abend mit dir reden".)
+    static SPAN_FIRST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(h(?:ö|oe)re?|antworte|.{4,40}\s(?:d(?:ü|ue)rfen|darf|k(?:ö|oe)nnen|kann))\s+(heute\s+(?:abend|nacht)|bis\s+\S+|den\s+ganzen\s+abend)\s+(.+)$").expect("valid guest regex"));
+    let s = &*SPAN_FIRST.replace(s, "$1 $3 $2");
     if GUESTS_OFF.is_match(s) {
         return Some(json!({"voice_guest": false}));
     }
@@ -244,14 +263,23 @@ fn guest_command(s: &str) -> Option<Value> {
         }
         return Some(json!({"voice_guest": true, "voice_guest_minutes": GUEST_MINUTES}));
     }
-    let c = GUESTS.captures(s)?;
+    let c = EVERYONE.captures(s).or_else(|| GUESTS.captures(s))?;
     // ("Let me speak", "let it talk": no guest.)
     if c.name("who").is_some_and(|who| matches!(who.as_str(), "me" | "us" | "it" | "that" | "this" | "you" | "the" | "a")) {
         return None;
     }
-    let minutes = match c.name("span") {
-        Some(span) => (crate::listening_lock::duration_in(span.as_str())?.as_secs() / 60).clamp(1, 720),
-        None => GUEST_MINUTES,
+    let now = chrono::Local::now();
+    let minutes = if c.name("night").is_some() {
+        till_morning(u64::from(chrono::Timelike::hour(&now)))
+    } else if let Some(end) = c.name("until") {
+        // (Until midnight, not ten minutes with an end at midnight. "Until tomorrow": till seven in the morning.)
+        let day = || end.as_str().split_once(' ').and_then(|(_, day)| crate::later::day_ahead(day, 7, now));
+        (((crate::later::until(end.as_str(), now).or_else(day)? - now).num_seconds() + 1).max(1) as u64).div_ceil(60).clamp(1, 1440)
+    } else {
+        match c.name("span") {
+            Some(span) => (crate::listening_lock::duration_in(span.as_str())?.as_secs() / 60).clamp(1, 720),
+            None => GUEST_MINUTES,
+        }
     };
     Some(json!({"voice_guest": true, "voice_guest_minutes": minutes}))
 }
@@ -767,12 +795,13 @@ pub fn spoken(args: &Value) -> Option<String> {
     if let Some(v) = on("voice_guest") {
         let minutes = args.get("voice_guest_minutes").and_then(Value::as_u64).unwrap_or(GUEST_MINUTES);
         let span = match minutes {
-            1 => "minute".to_string(),
-            60 => "hour".to_string(),
-            m if m % 60 == 0 => format!("{} hours", m / 60),
-            m => format!("{m} minutes"),
+            1 => "For the next minute".to_string(),
+            60 => "For the next hour".to_string(),
+            m if m % 60 == 0 => format!("For the next {} hours", m / 60),
+            m if m > 90 => format!("Until {}", (chrono::Local::now() + chrono::Duration::minutes(m as i64)).format("%H:%M")),
+            m => format!("For the next {m} minutes"),
         };
-        return Some(if v { format!("For the next {span} I'll answer to anyone, Sir. After that to you alone again.") } else { "Only you again, Sir.".to_string() });
+        return Some(if v { format!("{span} I'll answer to anyone, Sir. After that to you alone again.") } else { "Only you again, Sir.".to_string() });
     }
     if let Some(v) = on("voice_lock") {
         if v && !voice_known() {
@@ -862,6 +891,8 @@ mod tests {
 
     #[test]
     fn the_features_answer_to_their_names() {
+        // (No widget of another test's stands meanwhile: "remove the now playing widget" would be its order.)
+        let _widgets = crate::tiles::tests::pretended(&[]);
         // ("What's next" with a fresh glance at Sir's day that tells it.)
         let _turn = crate::idle_screen::GLANCE_TURN.lock().unwrap_or_else(|e| e.into_inner());
         crate::idle_screen::show_glance(crate::idle_screen::Glance { lesson: Some(("Physics".into(), chrono::Local::now().naive_local() + chrono::Duration::minutes(25), "204".into())), ..Default::default() });
@@ -1275,10 +1306,30 @@ mod tests {
         for (text, minutes) in [("guest mode", 10), ("let my friend speak", 10), ("let tom talk to you for half an hour", 30), ("you can listen to my brother too for 2 hours", 120), ("guest mode for 5 minutes", 5)] {
             assert_eq!(command(text), Some(json!({"voice_guest": true, "voice_guest_minutes": minutes})), "{text}");
         }
-        for text in ["guest mode off", "only me again", "no more guests"] {
+        for text in ["my friends can talk to you", "my guests may give you orders", "let my friends give you orders", "allow my guests to give you orders", "everyone can talk to you", "answer my friends too", "antworte auch meinen freunden"] {
+            assert_eq!(command(text), Some(json!({"voice_guest": true, "voice_guest_minutes": 10})), "{text}");
+        }
+        assert_eq!(command("answer to anyone for two hours"), Some(json!({"voice_guest": true, "voice_guest_minutes": 120})));
+        assert_eq!(command("listen to everyone"), Some(json!({"voice_lock": false})));
+        for text in ["hör auf meine freunde", "meine freunde dürfen mit dir reden", "gästemodus an"] {
+            assert_eq!(command(text), Some(json!({"voice_guest": true, "voice_guest_minutes": 10})), "{text}");
+        }
+        assert_eq!(command("gästemodus für eine stunde"), Some(json!({"voice_guest": true, "voice_guest_minutes": 60})));
+        assert!(command("gästemodus bis mitternacht").is_some_and(|args| args["voice_guest_minutes"].as_u64().is_some_and(|m| m <= 1440)) && command("hör auf meine freunde zu nerven").is_none());
+        for text in ["guest mode tonight", "hör heute abend auf alle", "alle dürfen heute abend mit dir reden", "gästemodus heute abend", "listen to everyone tonight", "obey my guests for the rest of the night", "let everyone talk to you tonight", "my friends can talk to you for the whole evening", "let my friends give you orders tonight", "answer my friends tonight", "answer my friends too tonight", "antworte heute abend allen", "antworte heute abend auch meinen freunden"] {
+            assert!(command(text).is_some_and(|args| args["voice_guest_minutes"].as_u64().is_some_and(|m| m >= 60 && m % 60 == 0)), "{text}");
+        }
+        assert_eq!([0, 4, 5, 18, 23].map(till_morning), [300, 60, 720, 660, 360]);
+        let until = |text: &str| command(text).and_then(|args| args["voice_guest_minutes"].as_u64()).unwrap();
+        let midnight = until("guest mode until midnight");
+        assert!(((chrono::Local::now() + chrono::Duration::minutes(midnight as i64)).time() - chrono::NaiveTime::MIN).num_seconds() < 120, "{midnight}");
+        assert!(until("guest mode until tomorrow morning") > 10);
+        assert!(spoken(&json!({"voice_guest": true, "voice_guest_minutes": 95})).unwrap().starts_with("Until "));
+        assert_eq!(command("guest mode until the party is over"), None);
+        for text in ["guest mode off", "only me again", "no more guests", "stop answering my friends"] {
             assert_eq!(command(text), Some(json!({"voice_guest": false})), "{text}");
         }
-        for text in ["let me speak", "let it talk", "listen to my music", "let my friend know", "answer to my email"] {
+        for text in ["let me speak", "let it talk", "listen to my music", "let my friend know", "answer to my email", "answer my mum tonight", "answer my wife until eight", "answer my mum as well", "answer them too"] {
             assert_eq!(command(text), None, "{text}");
         }
         assert!(spoken(&json!({"voice_guest": true, "voice_guest_minutes": 30})).unwrap().contains("next 30 minutes"));

@@ -112,6 +112,8 @@ pub struct Called {
     pub front: bool,
     /// Every word of the order is the tool's own: nothing of Sir's stands in it that may go on.
     pub plain: bool,
+    /// It stood right in front of his name ("Next song, Jay.").
+    pub behind: bool,
 }
 
 /// What the words are in which an order to him is looked for.
@@ -440,6 +442,33 @@ impl WakeWordMatcher {
         })
     }
 
+    /// An order right in front of his name, with which its sentence ends: "Next song, Jay." (`text` must reach back well before it:
+    /// "don't play the next song, Jay" is none.)
+    pub fn called_behind(&self, text: &str) -> Option<Called> {
+        /// Said in some three seconds: more than that a moment does not hold for sure.
+        const MOST: usize = 40;
+        let words: Vec<&str> = text.split_whitespace().collect();
+        let cleaned: Vec<String> = words.iter().map(|w| clean(w)).collect();
+        (1..words.len()).find_map(|i| {
+            let Some((n, Form::Sure, _)) = self.name_at(&cleaned, i) else { return None };
+            let (last, set_off) = (words[i + n - 1], words[i - 1].ends_with(is_punct));
+            if i + n < words.len() && !last.ends_with(['.', '!', '?', '…']) || possessive(last) || !set_off && SPOKEN_OF.contains(&cleaned[i - 1].as_str()) {
+                return None;
+            }
+            let talk = words[..i].join(" ");
+            let talk = talk.trim_end_matches(is_punct);
+            let from = talk.rfind(['.', '!', '?', '…']).map_or(0, |at| at + talk[at..].chars().next().map_or(1, char::len_utf8));
+            let (before, order) = (talk[..from].trim(), talk[from..].trim());
+            // ("What time is it, Jay?")
+            let order = if last.ends_with('?') { format!("{order}?") } else { order.to_string() };
+            let asked = asked_of(&order).filter(|asked| !asked.weighty && (asked.plain || asked.named))?;
+            (order.chars().count() <= MOST && !asks_back(&order)).then(|| {
+                let rest = words[i + n..].join(" ");
+                Called { settled: !rest.is_empty(), rest, order, before: before.to_string(), more: false, front: false, plain: asked.plain, behind: true }
+            })
+        })
+    }
+
     /// Whether the sentence is his from beginning to end, for all its words tell: his name stands
     /// in front or at the end of it, or all of it is an order he knows. ("So I told him and then,
     /// Jay, paused, he said …" is talk.)
@@ -449,12 +478,44 @@ impl WakeWordMatcher {
         whole.matched && (plain(text).contains(&plain(&whole.command)) || his_order(&whole.command) || whole.command.rsplit_once(',').is_some_and(|(before, order)| waits_for_a_moment(before, order) || crate::later::times(before, order)))
     }
 
+    /// What a sentence of Sir's asks of him that was heard by itself among other people's talk: all of it, or an order in the middle.
+    /// (A bare name is nothing to go by there: the next words may be anybody's.)
+    pub fn among_others(&self, text: &str) -> Option<String> {
+        // (Whoever spoke right behind him may stand in it: "Jay, what day is it? We went to the other side once.")
+        let order = self.out_of_talk(text).map(|order| format!("{NAME}, {order}"));
+        // ("There is a small path. You can park right there. Jay,": he has only begun, and all in front of it is somebody else's, as
+        // long as none of that asks him for anything.)
+        const ENDS: [char; 4] = ['.', '!', '?', '…'];
+        let said = text.trim_end_matches(is_punct);
+        let begun = said.char_indices().rfind(|(_, c)| ENDS.contains(c)).is_some_and(|(at, end)| {
+            let (before, last) = said.split_at(at + end.len_utf8());
+            let name = self.evaluate(last.trim());
+            let front = || before.split_inclusive(ENDS).map(str::trim);
+            name.matched && name.command.trim().is_empty() && (text.trim_end().ends_with(',') || front().count() > 1) && !front().any(|one| asks_him(one) || asked_of(one).is_some())
+        });
+        order.or_else(|| (!begun && self.is_his(text) && self.may_be_named(text) && !self.evaluate(text).command.trim().is_empty()).then(|| text.to_string()))
+    }
+
     /// What a finished sentence asks of him where other talk stands around it: "Jay, pause. What
     /// did you say?" pauses and asks nothing. None: the sentence is taken as it stands.
     pub fn out_of_talk(&self, text: &str) -> Option<String> {
         /// Verbs of orders with which everyday talk begins as well.
         const EVERYDAY: &[&str] = &["look", "take", "give", "get", "go", "just", "keep", "leave", "check", "bring", "put", "make", "mach", "zeig", "sag"];
-        let called = self.called_in(text, Heard::Whole)?;
+        let Some(called) = self.called_in(text, Heard::Whole) else {
+            // ("He said so. Next song, Jay. Might do that, but …": with nothing around it the sentence is his as it stands, and with
+            // a word or two behind it as well that make an order with it: "Play some music, Jay. Something calm.")
+            let called = self.called_behind(text)?;
+            let words: Vec<String> = called.rest.split_whitespace().map(clean).collect();
+            if called.before.is_empty() && (words.is_empty() || words.len() <= 3 && his_order(&self.evaluate(text).command)) {
+                return None;
+            }
+            let goes_on = words.first().is_some_and(|more| GOES_ON.contains(&more.as_str()));
+            // ("Open Discord. Turn the music down, Jay.": all of it is for him.)
+            let his = called.before.split_inclusive(['.', '!', '?', '…']).map(str::trim).any(|one| asks_him(one) || asked_of(one).is_some());
+            // ("So what did he say?" is asked of whoever was there.)
+            let tells = words.iter().any(|w| matches!(w.as_str(), "he" | "she" | "they" | "er" | "sie"));
+            return (!goes_on && !his && (tells || !asks_him(&called.rest))).then_some(called.order);
+        };
         // ("Jay, pause. Look at this", "… Take your time, …": a few words that are no order he knows
         // are talk, but only behind what they could not change. "Turn the light on. Make it blue" is whole.)
         let talk = !called.more && asked_of(&called.rest).is_none();
@@ -842,7 +903,7 @@ fn order_in(rest: &str, within: bool, all: bool) -> Option<(Called, crate::brain
         let behind = words.len() - n;
         let open = link == behind || !ended && GOES_ON.contains(&more.as_str());
         let settled = !open && !further && (behind >= 2 && (ended || talks(n)) || behind >= 4);
-        Some((Called { order: plain(least), before: String::new(), rest: words[n..].join(" "), more: further, settled, front: !within, plain: asked.plain }, asked))
+        Some((Called { order: plain(least), before: String::new(), rest: words[n..].join(" "), more: further, settled, front: !within, plain: asked.plain, behind: false }, asked))
     })
 }
 
@@ -1121,6 +1182,33 @@ mod tests {
 
     /// A finished sentence that holds more than what was said to him.
     #[test]
+    fn whoever_speaks_right_behind_him_is_not_heard_as_him() {
+        let m = matcher();
+        for (heard, order) in [
+            ("Jay, how many days are there until the first of March? We went to the other side once. There is a small path behind the old mill. You can park right there.", Some("JAI, how many days are there until the first of March?")),
+            ("Jay, turn the volume down a bit. And he seems much happier.", Some("JAI, turn the volume down a bit")),
+            ("No, he left in spring. He is building kitchens. Jay, turn the volume down a bit. And he seems much happier.", Some("JAI, turn the volume down a bit")),
+            ("You should call him. Next song, Jay. He will give you a fair price.", Some("JAI, Next song")),
+            ("Turn it up, Jay. I know.", Some("JAI, Turn it up")), ("Pause, Jay. He said so.", Some("JAI, Pause")),
+            // All of it is his.
+            ("Jay, open Discord. Turn the music down.", Some("Jay, open Discord. Turn the music down.")),
+            ("Jay, what time is it in New York?", Some("Jay, what time is it in New York?")),
+            ("Next song, Jay.", Some("Next song, Jay.")), ("Set a timer for ten minutes, Jay. For the pizza.", Some("Set a timer for ten minutes, Jay. For the pizza.")),
+            // None of it is.
+            ("My brother jumped in and came out again after two seconds.", None),
+            ("Jay.", None),
+            ("We went to the other side once. There is a small path behind the old mill. You can park right there. Jay,", None),
+            ("You can park right there. Jay,", None),
+            ("How does a rainbow form? Jay?", Some("How does a rainbow form? Jay?")),
+            ("We've got guests. What's the best way to chill a bottle of champagne quickly? Jay?", Some("We've got guests. What's the best way to chill a bottle of champagne quickly? Jay?")),
+            ("Turn it up. I can't hear it. Jay.", Some("Turn it up. I can't hear it. Jay.")),
+            ("He said so. Next song. Jay.", Some("JAI, Next song")),
+        ] {
+            assert_eq!(m.among_others(heard).map(|order| order.trim_end_matches('?').to_string()).as_deref(), order.map(|order| order.trim_end_matches('?')), "'{heard}'");
+        }
+    }
+
+    #[test]
     fn talk_after_an_order_to_him_is_not_his() {
         let m = matcher();
         for (said, order) in [
@@ -1131,6 +1219,7 @@ mod tests {
             ("Jay, open Discord, I want to talk to Max.", Some("open Discord")),
             ("Jay, set a timer for ten minutes. For the pizza.", Some("set a timer for ten minutes For the pizza")),
             ("Jay, next song. I really hate this one.", Some("next song")),
+            ("Jay set a timer for 10 minutes. Or is it only for the boats and the fishing people?", Some("set a timer for 10 minutes")),
             ("Jay, mach die Musik leiser. Was hast du gesagt?", Some("mach die Musik leiser")),
             ("Jay, stop the music and open Discord. He is online already.", Some("stop the music and open Discord")),
             ("Jay, pause. Look at this.", Some("pause")),
@@ -1166,6 +1255,19 @@ mod tests {
             ("Jay, If 2 eggs make 5 pancakes, how many eggs do I need for 20 pancakes?", None), ("Jay, the volume is at 40, make it 60", None), ("Jay, was soll ich am Samstag anziehen, wenn es regnet?", None),
             ("We went there last summer and it was raining the whole time.", None),
             ("So we were sitting there and then Jay paused the music but nobody noticed it at all.", None),
+        ] {
+            assert_eq!(m.out_of_talk(said).as_deref(), order, "{said}");
+        }
+        // An order may stand in front of his name too, as a sentence of its own.
+        for said in ["Open Discord. Turn the music down, Jay.", "What's the weather tomorrow? Set a timer for ten minutes, Jay.", "Why is the sky blue? Turn the music down, Jay."] {
+            assert!(m.out_of_talk(said).is_none() && m.is_his(said), "{said}");
+        }
+        for (said, order) in [
+            ("He said he might come later. Next song, Jay.", Some("Next song")), ("Next song, Jay. So what did he say?", Some("Next song")), ("I love that one! Turn it up, Jay. We could dance.", Some("Turn it up")),
+            ("Have you seen it? What time is it, Jay?", Some("What time is it?")), ("Das war gut. Mach lauter, Jay.", Some("Mach lauter")),
+            // It speaks of him, is none, goes on, or could do harm.
+            ("He came along. I like Jay.", None), ("We went there. I told you, Jay.", None), ("So what. Don't play the next song, Jay.", None), ("That was it. Next song, Jay's favourite.", None),
+            ("Good night all. Shut down the PC, Jay.", None), ("He came. What did you say, Jay?", None), ("What did you say, Jay? I did not hear it.", None),
         ] {
             assert_eq!(m.out_of_talk(said).as_deref(), order, "{said}");
         }

@@ -53,6 +53,8 @@ struct CarryAudio {
     addressed: bool,
     /// The speech it began in.
     epoch: u64,
+    /// What it says, where it was heard as an order or a question of its own already.
+    request: Option<String>,
     at: Instant,
 }
 
@@ -113,6 +115,11 @@ async fn name_heard(pcm: &[f32]) -> Verdict {
     let pcm = pcm.to_vec();
     tokio::task::spawn_blocking(move || crate::name_ear::hear(&pcm)).await.unwrap_or(Verdict::Unsure)
 }
+
+/// So much more like his print than it must be is a clip in which nobody speaks but Sir.
+const CLEARLY_HIS: f32 = 0.12;
+/// And so much less is one in which it is plainly somebody else. (By a second and a half: one in 47 of his own stretches is, and 270 in 275 of strangers'.)
+const PLAINLY_ANOTHER: f32 = 0.15;
 
 /// Two pieces of one sentence with a short silence between them (the newest 28 s at most).
 pub(crate) fn join_audio(mut first: Vec<f32>, second: Vec<f32>) -> Vec<f32> {
@@ -203,6 +210,8 @@ struct Inner {
     /// an answer, or the scout heard his name in the first of them. And the newest the scout has
     /// looked at for it.
     his_speech: AtomicU64,
+    /// And the one that is surely somebody else's.
+    not_sirs: AtomicU64,
     scouted: AtomicU64,
     /// The newest speech that only his name could make his: said on its own, soon after other
     /// talk (`may_spare`).
@@ -213,6 +222,8 @@ struct Inner {
     /// "Jay, do that" (`write_down`).
     unwritten: Mutex<Vec<(Instant, Vec<f32>, u32)>>,
     carry: Mutex<Option<Carry>>,
+    /// What waited there last and was answered after all: it does not wait again.
+    held_once: Mutex<Option<(String, Instant)>>,
     carry_seq: AtomicU64,
     /// Audio of an unfinished sentence (see `CarryAudio`).
     carry_audio: Mutex<Option<CarryAudio>>,
@@ -221,13 +232,21 @@ struct Inner {
     /// The live line's decode of the words so far, while it runs (its call-off flag), or that of
     /// a moment he may have been called in (Some(whether the speech began with his name)).
     live_decode: Mutex<Option<(Arc<AtomicBool>, Option<bool>)>>,
+    /// The last words so far that held his name, the speech they were heard in, and their sound.
+    called_so_far: Mutex<Option<(u64, String, Vec<f32>)>>,
     /// The talk he may be called in the middle of, and the one look at it that runs.
     mid_talk: Mutex<crate::mid_talk::Talk>,
+    /// His ear for Sir's voice alone, beside other people's talk, and whether it listens.
+    lone_ear: Mutex<crate::mid_talk::LoneEar>,
+    hears_him_alone: AtomicBool,
     looking: Arc<tokio::sync::Mutex<()>>,
     /// The audio of the voice request about to be dispatched (moved into its `ActiveTurn`).
     turn_audio: Mutex<Option<(Vec<f32>, u32)>>,
-    /// Utterances decide about stitching one after the other (a later one waits for the earlier).
+    /// Utterances decide about stitching one after the other (a later one waits for the earlier): the one that has its turn.
     utterance_order: tokio::sync::Mutex<()>,
+    in_turn: AtomicU64,
+    /// Orders found in the middle of talk: one after the other, and hardly behind a speech that is still being heard.
+    call_order: tokio::sync::Mutex<()>,
     /// How Sir last talked to JAI (voice macros run their steps the same way).
     last_source: Mutex<InputSource>,
     /// The macros that run and wait, the one at work in front: name, steps, quietly.
@@ -324,19 +343,26 @@ impl Jai {
                 quitting: AtomicBool::new(false),
                 speech_epoch: AtomicU64::new(0),
                 his_speech: AtomicU64::new(0),
+                not_sirs: AtomicU64::new(0),
                 scouted: AtomicU64::new(0),
                 talk: AtomicU64::new(0),
                 quiet_since: Mutex::new(None),
                 unwritten: Mutex::default(),
                 carry: Mutex::new(None),
+                held_once: Mutex::default(),
                 carry_seq: AtomicU64::new(0),
                 carry_audio: Mutex::new(None),
                 head_start: Mutex::new(None),
                 live_decode: Mutex::new(None),
+                called_so_far: Mutex::new(None),
                 mid_talk: Mutex::default(),
+                lone_ear: Mutex::default(),
+                hears_him_alone: AtomicBool::new(false),
                 looking: Arc::default(),
                 turn_audio: Mutex::new(None),
                 utterance_order: tokio::sync::Mutex::new(()),
+                in_turn: AtomicU64::new(0),
+                call_order: tokio::sync::Mutex::new(()),
                 last_source: Mutex::new(InputSource::Voice),
                 macros: Mutex::default(),
                 heard: Mutex::new(crate::ears::RollingSpeechTranscriptBuffer::default()),
@@ -1115,7 +1141,10 @@ impl Jai {
                 crate::mind_activity::chain(&["ears.rs", "vad.rs"]);
                 let epoch = self.inner.speech_epoch.fetch_add(1, Ordering::AcqRel) + 1;
                 let his = ptt || self.awaits_words();
-                self.mid_talk().begins(epoch, !ptt && !self.awaits_answer() && self.may_be_called(barge_in), barge_in);
+                let listen = !ptt && !self.awaits_answer() && self.may_be_called();
+                if self.mid_talk().begins(epoch, listen, barge_in, barge_in && self.inner.controls.hears_himself()) {
+                    self.inner.hears_him_alone.store(false, Ordering::Release);
+                }
                 if his {
                     self.inner.his_speech.store(epoch, Ordering::Release);
                 } else if !barge_in && self.inner.quiet_since.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|at| at.elapsed() < TALK_GOES_ON) {
@@ -1207,7 +1236,7 @@ impl Jai {
                         }
                         WAITING.fetch_sub(1, Ordering::AcqRel);
                     }
-                    app.process_utterance(u, epoch, epoch, None).await;
+                    app.process_utterance(u, epoch, epoch, false, None).await;
                     // (Unless somebody has begun to speak again: then that is heard first.)
                     if app.inner.speech_epoch.load(Ordering::Acquire) == epoch {
                         app.go_on();
@@ -1279,7 +1308,7 @@ impl Jai {
     /// scout miss it, the good ear has the last word. (Of a `moment` in other talk an order is
     /// enough.)
     async fn hear_scouted(&self, pcm: Vec<f32>, speech_ms: u32, his: bool, called: bool, moment: Option<&Moment>, called_off: Arc<AtomicBool>) -> Result<crate::stt::Transcript, String> {
-        let ordered = |t: &crate::stt::Transcript| moment.is_some_and(|m| matches!(m.judge(&t.text, &self.inner.wake.read().unwrap_or_else(|e| e.into_inner())), Look::Order(_)));
+        let ordered = |t: &crate::stt::Transcript| moment.is_some_and(|m| matches!(m.judge(&t.text, &self.inner.wake.read().unwrap_or_else(|e| e.into_inner()), true), Look::Order(_)));
         let stt = &self.inner.stt;
         if stt.scouts() {
             match stt.scout(pcm.clone(), speech_ms, Some(Arc::clone(&called_off))).await {
@@ -1457,13 +1486,16 @@ impl Jai {
         *running = Some((Arc::clone(&called_off), None));
         drop(running);
         let epoch = self.inner.speech_epoch.load(Ordering::Acquire);
-        let app = self.clone();
+        let (app, clip) = (self.clone(), pcm.clone());
         tokio::spawn(async move {
             let result = app.inner.stt.transcribe_ahead(pcm, speech_ms, Arc::clone(&called_off)).await;
             let mut running = app.inner.live_decode.lock().unwrap_or_else(|e| e.into_inner());
             running.take_if(|(flag, _)| Arc::ptr_eq(flag, &called_off));
             drop(running);
             if let (Ok(t), false) = (result, called_off.load(Ordering::Acquire)) {
+                if app.inner.wake.read().unwrap_or_else(|e| e.into_inner()).is_his(&t.text) {
+                    *app.inner.called_so_far.lock().unwrap_or_else(|e| e.into_inner()) = Some((epoch, t.text.clone(), clip));
+                }
                 if app.wake_command(&t.text).is_some() {
                     app.inner.his_speech.fetch_max(epoch, Ordering::AcqRel);
                     if warm_up && crate::vram_guard::is_dormant() {
@@ -1493,14 +1525,12 @@ impl Jai {
     }
 
     /// Whether the speech that begins may hold a call of him that is to be found while it goes on
-    /// (`mid_talk`): he answers to the name the small ear knows, may listen, and does not hear
-    /// himself.
-    fn may_be_called(&self, over_him: bool) -> bool {
+    /// (`mid_talk`): he answers to the name the small ear knows, and may listen.
+    fn may_be_called(&self) -> bool {
         self.inner.config.read(|c| crate::name_ear::knows(&c.wake_words))
             && crate::vram_guard::voice_wake_allowed()
             && !crate::listening_lock::is_locked()
             && !lifecycle::is_sleeping()
-            && !(over_him && self.inner.controls.hears_himself())
     }
 
     /// While somebody is still speaking: whether he was called in the middle of it (`mid_talk`).
@@ -1514,10 +1544,29 @@ impl Jai {
         let (app, pcm) = (self.clone(), pcm.to_vec());
         tokio::spawn(async move {
             let ear = app.clone();
-            if let Ok(Some(moment)) = tokio::task::spawn_blocking(move || ear.mid_talk().goes_on(epoch, &pcm)).await {
-                if let Some(order) = app.hear_moment(moment, epoch).await {
-                    let _ = order.await;
-                }
+            let found = tokio::task::spawn_blocking(move || {
+                ear.others_go_on(epoch, &pcm);
+                // (His own voice from the speakers is nobody else's talk.)
+                let himself = ear.mid_talk().himself;
+                ear.with_lone_ear(|lone| {
+                    // (Beside a game the processor is the game's.)
+                    let said = if ear.inner.stt.scouts() {
+                        *lone = Default::default();
+                        None
+                    } else {
+                        lone.goes_on(&ear.inner.mid_talk, epoch, &pcm, &|clip| !himself && ear.others_speak(clip) && crate::loud_room::available())
+                    };
+                    let moment = ear.mid_talk().goes_on(epoch, &pcm);
+                    (moment.filter(|_| said.is_none()).map(|moment| lone.alone(&ear.inner.mid_talk, moment)), said)
+                })
+            });
+            let order = match found.await {
+                Ok((_, Some(said))) => app.hear_among_others(said, epoch).await,
+                Ok((Some(moment), _)) => app.hear_moment(moment, epoch).await,
+                _ => None,
+            };
+            if let Some(order) = order {
+                let _ = order.await;
             }
             // (Whoever waits for it to hear all of the speech comes after the order.)
             drop(looking);
@@ -1548,7 +1597,19 @@ impl Jai {
             if t.text.is_empty() && moment.trusts(&t.unsure, &self.inner.wake.read().unwrap_or_else(|e| e.into_inner())) {
                 t.text = std::mem::take(&mut t.unsure);
             }
-            let said = moment.judge(&t.text, &self.inner.wake.read().unwrap_or_else(|e| e.into_inner()));
+            let whole = clip.len() == moment.clip(usize::MAX).len();
+            let mut said = moment.judge(&t.text, &self.inner.wake.read().unwrap_or_else(|e| e.into_inner()), whole);
+            // (In a loud room once more, without what lies over his words: beside other people's talk every second one is theirs.)
+            // (Where others talk his sentences are heard by themselves anyway: `hear_among_others`.)
+            let alone = whole && !self.hears_him_alone() && (moment.sure || crate::loud_room::loud(&clip));
+            if alone && !matches!(said, Look::Waits | Look::Order(_)) {
+                if let Some(again) = self.hear_again(clip.clone(), &called_off, false).await {
+                    let now = moment.judge(&again.text, &self.inner.wake.read().unwrap_or_else(|e| e.into_inner()), whole);
+                    if matches!(now, Look::Waits | Look::Order(_)) || said == Look::Nothing {
+                        (said, t) = (now, again);
+                    }
+                }
+            }
             tracing::debug!("[CALL] Where his name was heard (sure: {}, over: {}, {} ms): {said:?} in '{}'", moment.sure, moment.over, clip.len() / 16, t.text);
             let order = matches!(said, Look::Waits | Look::Timed(_) | Look::Order(_));
             if order || look == Look::Nothing {
@@ -1566,19 +1627,179 @@ impl Jai {
         running.take_if(|(flag, _)| Arc::ptr_eq(flag, &called_off));
         drop(running);
         let (over, mut talk) = (moment.over, self.mid_talk());
-        let mine = if over {
-            talk.judged(&moment, matches!(look, Look::Order(_)));
-            true
-        } else {
-            talk.looked(&moment, &look)
-        };
+        let mine = if over { talk.judged(&moment, matches!(look, Look::Order(_))) } else { talk.looked(&moment, &look) };
         let over_him = talk.over_him;
         drop(talk);
         let (Look::Order(called), Some((mut t, pcm)), true) = (look, heard, mine) else { return None };
         info!("[CALL] Called in the middle of other talk{}: '{}'", if over { "" } else { ", which goes on" }, called.order);
         t.text = format!("{}, {}", crate::wake::NAME, called.order);
-        let u = Utterance { speech_ms: (pcm.len() / 16) as u32, pcm, silence_ms: 0, reason: EndReason::Silence, barge_in: over_him, ptt: false, in_window: false, ended_at: Instant::now() };
-        Some(self.carry_out_call(u, epoch, t))
+        let (speech_ms, (pcm, his)) = ((pcm.len() / 16) as u32, moment.call(&called.order, called.behind));
+        let u = Utterance { speech_ms, pcm, silence_ms: 0, reason: EndReason::Silence, barge_in: over_him, ptt: false, in_window: false, ended_at: Instant::now() };
+        Some(self.carry_out_call(u, epoch, t, his))
+    }
+
+    /// The print of the voice in a clip without the music or the other people that lie over it (`loud_room::again`), and, where it
+    /// was other people, the clip with nobody but him. None: nothing does, or a game needs the processor.
+    async fn print_beneath(&self, sound: Vec<f32>) -> Option<(Vec<f32>, Option<Vec<f32>>)> {
+        if self.inner.stt.scouts() || !crate::loud_room::available() {
+            return None;
+        }
+        let beneath = move || {
+            let (clear, others) = crate::loud_room::without_others(&sound).ok()??;
+            Some((crate::speaker_id::print_of(&clear).ok()?, others.then_some(clear)))
+        };
+        tokio::task::spawn_blocking(beneath).await.ok()?
+    }
+
+    /// What of `text` Sir said, who is known only by what is left of its sound without the people that talked over him (`clip`).
+    /// None: an `order` that somebody else gave beside him.
+    async fn his_words(&self, text: &str, clip: Vec<f32>, order: bool) -> Option<String> {
+        let named = !matches!(name_heard(&clip).await, Verdict::No | Verdict::Hardly);
+        let ms = (clip.len() / 16) as u32;
+        let own = self.inner.stt.transcribe_ahead(clip, ms, Arc::default()).await.map(|t| crate::wake::canon(&t.text)).unwrap_or_default();
+        let (all, his) = (crate::ear::words(text), crate::ear::words(&own));
+        let theirs = all.iter().filter(|word| !his.contains(word)).count();
+        if theirs < 4 && theirs * 2 <= all.len() || named && (order || crate::ear::leads_somewhere(text, &crate::ear::is_read)) {
+            return Some(text.to_string());
+        }
+        (!order).then_some(own)
+    }
+
+    /// An order by his name that stood in the words of a speech while it went on, with all of those words and their sound, where in
+    /// the end (`said`) somebody else's stand in its place: where two speak at once, Whisper follows one of them.
+    fn called_before(&self, from: u64, epoch: u64, said: &str) -> Option<(String, String, Vec<f32>)> {
+        let so_far = self.inner.called_so_far.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let (_, words, clip) = so_far.filter(|(of, ..)| (from..=epoch).contains(of))?;
+        let order = {
+            let wake = self.inner.wake.read().unwrap_or_else(|e| e.into_inner());
+            wake.out_of_talk(&words).unwrap_or_else(|| wake.evaluate(&crate::wake::canon(&words)).command)
+        };
+        let (own, all) = (crate::ear::words(&order), crate::ear::words(said));
+        let lost = own.iter().filter(|word| !all.contains(word)).count() * 2 > own.len();
+        let whole = || !crate::intents::looks_incomplete(&order) && (words.trim_end().ends_with('?') || crate::ear::leads_somewhere(&order, &crate::ear::is_read));
+        (lost && whole()).then_some((order, words, clip))
+    }
+
+    /// Whether the words Whisper wrote down at the last pause of a speech hold an order to him in the middle of other people's talk.
+    async fn in_talk(&self, ahead: Option<&mut HeadStart>, from: u64, epoch: u64) -> bool {
+        /// (He waits for what follows in any case: a moment for these words is nothing.)
+        const MOST: Duration = Duration::from_millis(600);
+        let Some(head) = ahead else { return false };
+        let heard = tokio::time::timeout(MOST, head.transcript.wait_for(|t| t.is_some())).await.ok().and_then(Result::ok).and_then(|t| (*t).clone()).and_then(Result::ok);
+        let Some(heard) = heard else { return false };
+        let taken_out = self.inner.wake.read().unwrap_or_else(|e| e.into_inner()).out_of_talk(&heard.text).is_some();
+        taken_out || self.called_before(from, epoch, &heard.text).is_some()
+    }
+
+    /// Whether it is plainly somebody else who speaks at the end of what was said so far.
+    fn somebody_else(&self, pcm: &[f32]) -> bool {
+        /// So much of it is looked at, and in so much of that (in 20 ms) somebody speaks: two words of Sir's own tell nothing.
+        const LAST: usize = 24_000;
+        const SPOKEN: usize = 50;
+        // (Under loud music Sir himself is hardly like his print.)
+        if pcm.len() < LAST || crate::loud_room::loud(pcm) {
+            return false;
+        }
+        let last = &pcm[pcm.len() - LAST..];
+        let power: Vec<f32> = last.chunks(320).map(|c| c.iter().map(|x| x * x).sum()).collect();
+        let voice = power.iter().copied().fold(0.0, f32::max) / 144.0;
+        let his = self.inner.config.read(|c| crate::speaker_id::known(&c.memory_db_path));
+        power.iter().filter(|p| **p > voice).count() >= SPOKEN && his.zip(crate::speaker_id::print_of(last).ok()).is_some_and(|(his, print)| his.likeness_of(&print) < his.bar() - PLAINLY_ANOTHER)
+    }
+
+    /// Whether anybody but Sir speaks in a clip, as far as his voice print tells. (Not where music is as loud as he is: that takes
+    /// another ear.)
+    fn others_speak(&self, clip: &[f32]) -> bool {
+        let his = self.inner.config.read(|c| crate::speaker_id::known(&c.memory_db_path));
+        !crate::loud_room::loud(clip) && his.zip(crate::speaker_id::print_of(clip).ok()).is_some_and(|(his, print)| his.likeness_of(&print) < his.bar() + CLEARLY_HIS)
+    }
+
+    /// Whether his ear for Sir's voice alone listens to the talk that is going on.
+    fn hears_him_alone(&self) -> bool {
+        self.inner.hears_him_alone.load(Ordering::Acquire)
+    }
+
+    /// (Not on the runtime's threads: it takes its time.)
+    fn with_lone_ear<R>(&self, work: impl FnOnce(&mut crate::mid_talk::LoneEar) -> R) -> R {
+        let mut ear = crate::crash_guard::lock(&self.inner.lone_ear);
+        let done = work(&mut ear);
+        self.inner.hears_him_alone.store(ear.on(), Ordering::Release);
+        done
+    }
+
+    /// Other people's talk in which that ear listens goes on over the end of a speech, and so may a sentence of Sir's: the speech
+    /// is heard as a whole once the ear has gone past it. False: nobody speaks any more, and what he said last is still to be heard.
+    async fn goes_past(&self, epoch: u64) -> bool {
+        /// (The ears took 450 ms of silence for the end; a sentence of his among others is over after 700.)
+        const BREATH: Duration = Duration::from_millis(250);
+        const MOST: Duration = Duration::from_millis(3000);
+        let began = Instant::now();
+        let goes = async {
+            loop {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                if self.inner.controls.in_speech.load(Ordering::Acquire) {
+                    let app = self.clone();
+                    if tokio::task::spawn_blocking(move || crate::crash_guard::lock(&app.inner.lone_ear).past(&app.inner.mid_talk, epoch)).await.unwrap_or(true) {
+                        return true;
+                    }
+                } else if began.elapsed() >= BREATH {
+                    return false;
+                }
+            }
+        };
+        // (While that ear works off what it is behind, asking it takes as long as that.)
+        tokio::time::timeout(MOST, goes).await.unwrap_or(true)
+    }
+
+    /// A sentence of Sir's among other people's talk, with nothing in it but his voice: where it is for J.A.I., what it returns
+    /// is that being done.
+    async fn hear_among_others(&self, said: crate::mid_talk::Sentence, epoch: u64) -> Option<tokio::task::JoinHandle<()>> {
+        let speech_ms = (said.pcm.len() / 16) as u32;
+        // (Beside a game, and in standby, only what holds his name is written down.)
+        if self.may_spare(epoch) && name_heard(&said.pcm).await == Verdict::No {
+            return None;
+        }
+        let mut t = self.inner.stt.transcribe_ahead(said.pcm.clone(), speech_ms, Arc::default()).await.ok()?;
+        let for_him = |text: &str| self.inner.wake.read().unwrap_or_else(|e| e.into_inner()).among_others(text);
+        let leads = |order: &str| crate::ear::leads_somewhere(&crate::wake::canon(order), &crate::ear::is_read);
+        let (mut his, mut wide) = (for_him(&t.text), false);
+        if !his.as_deref().is_some_and(leads) && name_heard(&said.pcm).await != Verdict::No {
+            for clip in [&said.wide, &said.raw] {
+                let Ok(again) = self.inner.stt.transcribe_ahead(clip.clone(), speech_ms, Arc::default()).await else { break };
+                if let Some(better) = for_him(&again.text).filter(|order| his.is_none() || leads(order)) {
+                    (t, his, wide) = (again, Some(better), true);
+                }
+                if his.as_deref().is_some_and(leads) {
+                    break;
+                }
+            }
+        }
+        tracing::debug!("[CALL] Sir's own sentence among others' talk ({speech_ms} ms): '{}' is for him: {}", t.text, his.is_some());
+        let order = his?;
+        if !self.mid_talk().carried(&said) {
+            return None;
+        }
+        info!("[CALL] Called among other people's talk: '{order}'");
+        let (pcm, his) = said.sound_of(&order, &t.text, wide);
+        t.text = order;
+        let u = Utterance { speech_ms, pcm, silence_ms: 0, reason: EndReason::Silence, barge_in: self.mid_talk().over_him, ptt: false, in_window: false, ended_at: Instant::now() };
+        Some(self.carry_out_call(u, epoch, t, Some(his)))
+    }
+
+    /// The words of a clip once more, without the music or the other people that lie over them (`loud_room::again`). None: there
+    /// is nothing to take away, or a game runs, which needs the processor. `unwritten`: not even the log holds them.
+    async fn hear_again(&self, clip: Vec<f32>, called_off: &Arc<AtomicBool>, unwritten: bool) -> Option<crate::stt::Transcript> {
+        if self.inner.stt.scouts() || !crate::loud_room::available() {
+            return None;
+        }
+        let clear = move || crate::loud_room::again(&clip).unwrap_or_else(|e| {
+            warn!("[EAR] What lies over his words stays there: {e}");
+            None
+        });
+        let clear = tokio::task::spawn_blocking(clear).await.ok()??;
+        let speech_ms = (clear.len() / 16) as u32;
+        let heard = if unwritten { self.inner.stt.transcribe_unwritten(clear, speech_ms).await } else { self.inner.stt.transcribe_ahead(clear, speech_ms, Arc::clone(called_off)).await };
+        heard.ok().filter(|t| !t.text.is_empty())
     }
 
     /// The moments his name was heard in within these speeches, which are over: whether one of
@@ -1587,18 +1808,22 @@ impl Jai {
         let mut called = false;
         loop {
             let ear = self.clone();
-            let Ok(Some(moment)) = tokio::task::spawn_blocking(move || ear.mid_talk().open(from, epoch)).await else { return called };
+            let next = move || {
+                let moment = ear.mid_talk().open(from, epoch)?;
+                Some(crate::crash_guard::lock(&ear.inner.lone_ear).alone(&ear.inner.mid_talk, moment))
+            };
+            let Ok(Some(moment)) = tokio::task::spawn_blocking(next).await else { return called };
             called |= self.hear_moment(moment, epoch).await.is_some();
         }
     }
 
     /// Such an order goes the way of every spoken one, but alone: nothing said before or after it
     /// belongs to it.
-    fn carry_out_call(&self, u: Utterance, epoch: u64, order: crate::stt::Transcript) -> tokio::task::JoinHandle<()> {
+    fn carry_out_call(&self, u: Utterance, epoch: u64, order: crate::stt::Transcript, his: Option<Vec<f32>>) -> tokio::task::JoinHandle<()> {
         let app = self.clone();
         STT_PENDING.fetch_add(1, Ordering::AcqRel);
         tokio::spawn(async move {
-            app.process_utterance(u, epoch, epoch, Some(order)).await;
+            app.process_utterance(u, epoch, epoch, true, Some((order, his))).await;
             STT_PENDING.fetch_sub(1, Ordering::AcqRel);
         })
     }
@@ -1712,11 +1937,29 @@ impl Jai {
     }
 
     /// A clip of Sir's voice recorded elsewhere (the phone's hold-to-talk; 16 kHz): its words,
-    /// as he hears them at the PC.
-    pub async fn hear_clip(&self, pcm: Vec<f32>) -> Result<String, String> {
+    /// as he hears them at the PC. (A guest's, too: there is no looking for Sir's voice in that.)
+    pub async fn hear_clip(&self, pcm: Vec<f32>, sirs: bool) -> Result<String, String> {
         let ms = (pcm.len() / 16) as u32;
-        let heard = self.inner.stt.transcribe(pcm, ms).await?;
-        Ok(crate::wake::canon(&heard.text))
+        let heard = crate::wake::canon(&self.inner.stt.transcribe(pcm.clone(), ms).await?.text);
+        Ok(if sirs { self.or_clearer(heard, pcm).await } else { heard })
+    }
+
+    /// What was heard in such a clip, or what is heard in it without the music or others' talk that lies over it: where the
+    /// words lead nowhere.
+    async fn or_clearer(&self, text: String, pcm: Vec<f32>) -> String {
+        if crate::ear::leads_somewhere(&text, &crate::ear::is_read) {
+            return text;
+        }
+        let (db, clip) = (self.inner.config.read(|c| c.memory_db_path.clone()), pcm.clone());
+        // (Alone, his clip is as like his print as his voice at the PC is.)
+        let over = move || crate::loud_room::loud(&clip) || crate::speaker_id::known(&db).zip(crate::speaker_id::print_of(&clip).ok()).is_some_and(|(his, print)| his.likeness_of(&print) < his.bar() + CLEARLY_HIS);
+        if !tokio::task::spawn_blocking(over).await.unwrap_or(false) {
+            return text;
+        }
+        let Some(clear) = self.hear_again(pcm, &Arc::default(), false).await.map(|t| crate::wake::canon(&t.text)) else { return text };
+        let better = crate::ear::leads_somewhere(&clear, &crate::ear::is_read) || crate::loud_room::others_spoke(&text, &clear);
+        // (His name, once heard, is not lost again.)
+        if better && (self.may_be_named(&clear) || !self.may_be_named(&text)) { clear } else { text }
     }
 
     /// What a phone hears that lies in another room and listens all the time: only what calls him by his name comes back.
@@ -1732,7 +1975,13 @@ impl Jai {
             return Ok(String::new());
         }
         let ms = (pcm.len() / 16) as u32;
-        let heard = self.inner.stt.overhear(pcm, ms, |text| called || self.may_be_named(text)).await?;
+        let mut heard = self.inner.stt.overhear(pcm.clone(), ms, |text| called || self.may_be_named(text)).await?;
+        // (Once more without the music or the others' talk over it.)
+        if !called && !self.may_be_named(&heard.text) {
+            if let Some(clear) = self.hear_again(pcm, &Arc::default(), true).await.filter(|t| self.may_be_named(&t.text)) {
+                heard = clear;
+            }
+        }
         let wake = self.inner.wake.read().unwrap_or_else(|e| e.into_inner()).evaluate(&heard.text);
         // ("Jay." alone is often written "J": the small ear has heard his name in it.)
         let said = if crate::wake::real_name_word(&heard.text) { "JAI".to_string() } else { crate::wake::canon(&heard.text) };
@@ -2035,13 +2284,16 @@ impl Jai {
     /// Called when Sir starts speaking: a voice turn that has not acted or made a sound yet is
     /// withdrawn and its words are kept for the stitched request. True when one was withdrawn.
     fn withdraw_unanswered_turn(&self) -> bool {
-        if !self.inner.config.read(|c| c.utterance_stitching) {
+        // (Where others talk it is they, by all odds: his own ear knows where a sentence of his ends.)
+        if !self.inner.config.read(|c| c.utterance_stitching) || self.hears_him_alone() {
             return false;
         }
         let withdrawn = {
             let mut turn = self.turn_lock();
+            // (What was held back once is answered now, whoever speaks.)
+            let held_once = self.inner.held_once.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(_, at)| at.elapsed() < CARRY_MAX_AGE).map(|(text, _)| text.clone());
             let stitchable = turn.as_ref().is_some_and(|t| {
-                t.source == Some(InputSource::Voice) && t.request.is_some() && t.started.elapsed() < STITCH_TURN_MAX_AGE
+                t.source == Some(InputSource::Voice) && t.request.is_some() && t.request != held_once && t.started.elapsed() < STITCH_TURN_MAX_AGE
             });
             if stitchable && turn.as_ref().is_some_and(|t| t.link.retract()) {
                 turn.take()
@@ -2058,7 +2310,7 @@ impl Jai {
             Some((pcm, speech_ms)) => {
                 info!("[STITCH] Sir kept talking; '{text}' is heard again with the rest of the sentence");
                 // (It had become a turn: it was his to hear.)
-                self.keep_audio_for_stitching(pcm, speech_ms, false, false, true, self.inner.speech_epoch.load(Ordering::Acquire));
+                self.keep_audio_for_stitching(pcm, speech_ms, false, false, true, self.inner.speech_epoch.load(Ordering::Acquire), Some(text));
             }
             None => {
                 info!("[STITCH] Sir kept talking; holding '{text}' for the rest of the sentence");
@@ -2071,17 +2323,22 @@ impl Jai {
 
     /// Holds the audio of an unfinished sentence; the next utterance is transcribed together with
     /// it. If nothing follows (the new sound was a cough), it is heard on its own. `addressed`:
-    /// the piece was spoken to him (`held_for_him`); `epoch`: the speech it began in.
-    fn keep_audio_for_stitching(&self, pcm: Vec<f32>, speech_ms: u32, barge_in: bool, ptt: bool, addressed: bool, epoch: u64) {
+    /// the piece was spoken to him (`held_for_him`); `epoch`: the speech it began in; `request`: what it says, if that is known.
+    #[allow(clippy::too_many_arguments)]
+    fn keep_audio_for_stitching(&self, pcm: Vec<f32>, speech_ms: u32, barge_in: bool, ptt: bool, addressed: bool, epoch: u64, request: Option<String>) {
         let id = self.inner.carry_seq.fetch_add(1, Ordering::AcqRel) + 1;
         {
             let mut carry = self.inner.carry_audio.lock().unwrap_or_else(|e| e.into_inner());
             // Two pauses in one sentence: all of it, in order (and his to hear if a part was).
-            let (pcm, speech_ms, addressed, epoch) = match carry.take() {
-                Some(previous) if previous.at.elapsed() < CARRY_MAX_AGE => (join_audio(previous.pcm, pcm), previous.speech_ms + speech_ms, addressed || previous.addressed, previous.epoch),
-                _ => (pcm, speech_ms, addressed, epoch),
+            let (pcm, speech_ms, addressed, epoch, request) = match carry.take() {
+                Some(previous) if previous.at.elapsed() < CARRY_MAX_AGE => {
+                    // (One that was taken out to be heard and comes back was said before what waits there by now.)
+                    let (first, then) = if epoch < previous.epoch { (pcm, previous.pcm) } else { (previous.pcm, pcm) };
+                    (join_audio(first, then), previous.speech_ms + speech_ms, addressed || previous.addressed, epoch.min(previous.epoch), None)
+                }
+                _ => (pcm, speech_ms, addressed, epoch, request),
             };
-            *carry = Some(CarryAudio { id, pcm, speech_ms, barge_in, ptt, addressed, epoch, at: Instant::now() });
+            *carry = Some(CarryAudio { id, pcm, speech_ms, barge_in, ptt, addressed, epoch, request, at: Instant::now() });
         }
         self.mid_talk().held(epoch);
         let app = self.clone();
@@ -2102,25 +2359,51 @@ impl Jai {
             }
             let carried = app.inner.carry_audio.lock().unwrap_or_else(|e| e.into_inner()).take_if(|c| c.id == id);
             if let Some(c) = carried {
-                info!("[STITCH] Nothing followed; hearing {} ms of speech on its own", c.speech_ms);
-                let u = Utterance {
-                    pcm: c.pcm,
-                    speech_ms: c.speech_ms,
-                    silence_ms: 0,
-                    reason: EndReason::Silence,
-                    barge_in: c.barge_in,
-                    ptt: c.ptt,
-                    // (In a conversation only if it was his to hear: a piece that was held
-                    // before anything was known of it is judged like any other sentence.)
-                    in_window: c.addressed,
-                    ended_at: c.at,
-                };
                 let epoch = app.inner.speech_epoch.load(Ordering::Acquire);
-                STT_PENDING.fetch_add(1, Ordering::AcqRel);
-                app.process_utterance(u, c.epoch, epoch, None).await;
-                STT_PENDING.fetch_sub(1, Ordering::AcqRel);
+                app.hear_held(c, epoch, false).await;
             }
         });
+    }
+
+    /// Nothing of Sir's followed a piece that waited for the rest of its sentence: it is heard by itself. `epoch`: the last speech
+    /// that has to do with it. `as_it_stands`: somebody else goes on, and it waits for nothing any more.
+    async fn hear_held(&self, c: CarryAudio, epoch: u64, as_it_stands: bool) {
+        info!("[STITCH] Nothing followed; hearing {} ms of speech on its own", c.speech_ms);
+        let u = Utterance {
+            pcm: c.pcm,
+            speech_ms: c.speech_ms,
+            silence_ms: 0,
+            reason: EndReason::Silence,
+            barge_in: c.barge_in,
+            ptt: c.ptt,
+            // (In a conversation only if it was his to hear: a piece that was held
+            // before anything was known of it is judged like any other sentence.)
+            in_window: c.addressed,
+            ended_at: c.at,
+        };
+        STT_PENDING.fetch_add(1, Ordering::AcqRel);
+        self.process_utterance(u, c.epoch, epoch, as_it_stands, None).await;
+        STT_PENDING.fetch_sub(1, Ordering::AcqRel);
+    }
+
+    /// Whether something of Sir's waits for the rest of its sentence while in this speech, of which that much was heard, somebody else
+    /// goes on: it is answered as it stands then.
+    fn others_go_on(&self, epoch: u64, pcm: &[f32]) {
+        if !self.has_carry() && self.inner.carry_audio.lock().unwrap_or_else(|e| e.into_inner()).is_none() || !self.somebody_else(pcm) {
+            return;
+        }
+        self.inner.not_sirs.store(epoch, Ordering::Release);
+        let held = self.inner.carry_audio.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(held) = held {
+            let Some(request) = held.request.clone() else {
+                let app = self.clone();
+                tokio::spawn(async move { app.hear_held(held, epoch.saturating_sub(1), true).await });
+                return;
+            };
+            // (What waited in words is in it already.)
+            *self.inner.carry.lock().unwrap_or_else(|e| e.into_inner()) = Some(Carry { id: held.id, text: request, at: held.at });
+        }
+        self.answer_held(None);
     }
 
     fn take_carry_audio(&self) -> Option<CarryAudio> {
@@ -2155,17 +2438,22 @@ impl Jai {
                     break;
                 }
             }
-            let carried = app.inner.carry.lock().unwrap_or_else(|e| e.into_inner()).take_if(|c| c.id == id);
-            if let Some(c) = carried {
-                // (An order taken back whose correction never came is dropped, not carried out.)
-                if crate::speech_repair::withdrawn(&c.text) {
-                    info!("[STITCH] '{}' was taken back and nothing followed", c.text);
-                    return;
-                }
-                info!("[STITCH] Nothing followed; answering '{}' on its own", c.text);
-                app.dispatch_turn(c.text, Instant::now(), 0, InputSource::Voice);
-            }
+            app.answer_held(Some(id));
         });
+    }
+
+    /// Nothing of Sir's followed the words that waited for the rest of his sentence (`only`: these ones, if they still wait): they are
+    /// answered as they stand.
+    fn answer_held(&self, only: Option<u64>) {
+        let Some(c) = self.inner.carry.lock().unwrap_or_else(|e| e.into_inner()).take_if(|c| only.is_none_or(|id| c.id == id)) else { return };
+        // (An order taken back whose correction never came is dropped, not carried out.)
+        if crate::speech_repair::withdrawn(&c.text) {
+            info!("[STITCH] '{}' was taken back and nothing followed", c.text);
+            return;
+        }
+        info!("[STITCH] Nothing followed; answering '{}' on its own", c.text);
+        *self.inner.held_once.lock().unwrap_or_else(|e| e.into_inner()) = Some((crate::wake::canon(&c.text), Instant::now()));
+        self.dispatch_turn(c.text, Instant::now(), 0, InputSource::Voice);
     }
 
     fn take_carry(&self) -> Option<String> {
@@ -2192,22 +2480,46 @@ impl Jai {
         }
     }
 
-    /// `epoch`: the speech it is, `from`: the one it began in (a held piece). `order`: the words of
-    /// an order that was taken out of other talk (`hear_moment`); `u` is the moment it was said in.
-    async fn process_utterance(&self, mut u: Utterance, mut from: u64, epoch: u64, order: Option<crate::stt::Transcript>) {
-        // (A look at a call in the middle of it that is still going on knows first.)
-        if order.is_none() {
+    /// `epoch`: the speech it is, `from`: the one it began in (a held piece). `as_it_stands`: nothing before or after it belongs to
+    /// it. `order`: the words of an order that was taken out of other talk (`hear_moment`) and, where that is known, the moment it was
+    /// said in with nothing but his voice; `u` is that moment as it sounded.
+    async fn process_utterance(&self, mut u: Utterance, mut from: u64, epoch: u64, as_it_stands: bool, order: Option<(crate::stt::Transcript, Option<Vec<f32>>)>) {
+        /// So long an order waits behind an earlier speech that is still being heard: by all odds that is other people's talk.
+        const IN_TURN: Duration = Duration::from_millis(600);
+        let (call, mut past) = (order.is_some(), false);
+        let (order, only_his) = order.map_or((None, None), |(order, his)| (Some(order), his));
+        if !call {
+            // (A look at a call in the middle of it that is still going on knows first.)
             drop(self.inner.looking.lock().await);
+            if !u.ptt && !self.known_his(epoch) && self.hears_him_alone() {
+                past = self.goes_past(epoch).await;
+                // (And so does one that found a sentence meanwhile: it may have begun in this speech.)
+                drop(self.inner.looking.lock().await);
+            }
         }
         // One utterance at a time decides about stitching: a sentence's second half waits until
         // its first half has been set aside.
-        let _order = self.inner.utterance_order.lock().await;
-        let mut alone = order.is_some();
-        let mut stitching_enabled = !alone && self.inner.config.read(|c| c.utterance_stitching);
-        let superseded = || self.inner.speech_epoch.load(Ordering::Acquire) != epoch;
+        let turn = self.inner.utterance_order.lock();
+        let waits = call && self.inner.in_turn.load(Ordering::Acquire) < epoch;
+        let _order = if waits { tokio::time::timeout(IN_TURN, turn).await.ok() } else if call { None } else { Some(turn.await) };
+        let _call = if call { Some(self.inner.call_order.lock().await) } else { None };
+        if !call {
+            self.inner.in_turn.store(epoch, Ordering::Release);
+        }
+        let mut alone = call;
+        // (Where others talk his sentences are put together by the ear that hears nobody but him.)
+        let mut stitching_enabled = !as_it_stands && !self.hears_him_alone() && self.inner.config.read(|c| c.utterance_stitching);
+        // (Not by a speech that is somebody else's.)
+        let superseded = || {
+            let now = self.inner.speech_epoch.load(Ordering::Acquire);
+            now != epoch && now != self.inner.not_sirs.load(Ordering::Acquire)
+        };
+        if !as_it_stands {
+            self.others_go_on(epoch, &u.pcm);
+        }
         // The first half of a sentence Sir paused in: Whisper hears both halves together.
         // (`joined`: Some(whether the held piece was spoken to him) for a stitched sentence.)
-        let held = if alone { None } else { self.take_carry_audio() };
+        let held = if as_it_stands { None } else { self.take_carry_audio() };
         let (mut pcm, mut speech_ms, joined) = match held {
             Some(previous) => {
                 info!("[STITCH] Hearing {} ms + {} ms of speech as one sentence", previous.speech_ms, u.speech_ms);
@@ -2230,18 +2542,27 @@ impl Jai {
         let unjudged = held_for_him(false, joined, u.in_window, u.ptt);
         let for_him = u.ptt || joined == Some(true) || self.known_his(epoch);
         // Sir is already speaking again: the rest of the sentence follows, so this part is not
-        // transcribed on its own.
-        if stitching_enabled && superseded() {
+        // transcribed on its own. (Not behind an order in other people's talk: what follows is theirs.)
+        if stitching_enabled && superseded() && !self.in_talk(ahead.as_mut(), from, epoch).await {
             if let Some(head) = &ahead {
                 head.called_off.store(true, Ordering::Release);
             }
             info!("[STITCH] Sir carried on after {speech_ms} ms of speech; holding the audio for the rest");
-            self.keep_audio_for_stitching(pcm, speech_ms, u.barge_in, u.ptt, unjudged, from);
+            self.keep_audio_for_stitching(pcm, speech_ms, u.barge_in, u.ptt, unjudged, from, None);
             return;
         }
         // An order in the middle of it was carried out while it went on (`look_for_calls`): of the
         // speech only what came after that is heard, as any other talk.
         let _hears = (!alone).then(|| Hears(self.clone(), epoch));
+        // (Others talked: what Sir said at the end of it, by itself.)
+        if !alone && !past && self.hears_him_alone() {
+            loop {
+                let app = self.clone();
+                let said = tokio::task::spawn_blocking(move || app.with_lone_ear(|ear| ear.rest(&app.inner.mid_talk, epoch))).await;
+                let Ok(Some(said)) = said else { break };
+                self.hear_among_others(said, epoch).await;
+            }
+        }
         let since = if alone { None } else { self.mid_talk().settles(from, epoch) };
         if let Some(after) = since {
             if let Some(head) = ahead.take() {
@@ -2264,6 +2585,8 @@ impl Jai {
             return;
         }
         let mut kept = stitching_enabled.then(|| pcm.clone());
+        // (To tell his voice by, where it has to be told once more.)
+        let mut sound = pcm.clone();
         // (For "Jay, do that", should nobody write it down.)
         let aside = (!stitching_enabled && self.may_spare(epoch)).then(|| pcm.clone());
         let passed_over = |heard: &Result<crate::stt::Transcript, String>| matches!(heard, Err(e) if e == NOT_CALLED);
@@ -2278,7 +2601,7 @@ impl Jai {
         let voice_levels = (crate::voice_setup::peak_db(&pcm), crate::dsp::to_dbfs(self.inner.controls.noise_floor_now()));
         let loudness = crate::addressee::loudness(&pcm);
         // (Lock or no lock: his print learns from every sentence that is his.)
-        let voice_print = (!not_his && crate::speaker_id::available() && (in_setup || (!u.ptt && !scripted))).then(|| {
+        let mut voice_print = (!not_his && crate::speaker_id::available() && (in_setup || (!u.ptt && !scripted))).then(|| {
             let clip = pcm.clone();
             tokio::task::spawn_blocking(move || crate::speaker_id::print_of(&clip))
         });
@@ -2348,7 +2671,7 @@ impl Jai {
             if let Some(pcm) = kept.or(aside) {
                 if stitching_enabled && superseded() {
                     info!("[STITCH] Nothing clear in {speech_ms} ms on its own; hearing it again with the rest");
-                    self.keep_audio_for_stitching(pcm, speech_ms, u.barge_in, u.ptt, unjudged, from);
+                    self.keep_audio_for_stitching(pcm, speech_ms, u.barge_in, u.ptt, unjudged, from, None);
                     return;
                 }
                 if not_his {
@@ -2408,16 +2731,40 @@ impl Jai {
         // else. Where the words of the whole tell none, the moments his name was heard in are
         // heard on their own. (Where his name stood in it `canon` no longer tells.)
         if !alone && !u.ptt && !self.awaits_answer() {
-            let (order, his) = {
+            let (mut order, his) = {
                 let matcher = self.inner.wake.read().unwrap_or_else(|e| e.into_inner());
-                (matcher.out_of_talk(&as_said), matcher.is_his(&as_said))
+                (matcher.out_of_talk(&as_said).map(|order| (order, as_said.clone(), None)), matcher.is_his(&as_said))
             };
-            if let Some(order) = order {
+            if order.is_none() && !his {
+                if self.hear_open(from, epoch).await {
+                    return;
+                }
+                if since.is_none() {
+                    order = self.called_before(from, epoch, &as_said).map(|(order, words, clip)| (order, words, Some(clip)));
+                }
+            }
+            if let Some((order, words, clip)) = order {
                 info!("[CALL] Of what was said only this is for him: '{order}'");
                 transcript.text = format!("{}, {order}", crate::wake::NAME);
                 alone = true;
-            } else if !his && self.hear_open(from, epoch).await {
-                return;
+                // (Whose voice that was, the talk around it does not tell.)
+                // (His name stands in front of it, or behind it.)
+                let behind = self.inner.wake.read().unwrap_or_else(|e| e.into_inner()).called_in(&words, crate::wake::Heard::Whole).is_none();
+                let shares = crate::mid_talk::share_of(&order, &words).or(clip.is_some().then_some((0.0, 0.0)));
+                if let Some((begins, ends)) = shares.filter(|_| voice_print.is_some()) {
+                    let call = if clip.is_some() { None } else { self.mid_talk().call(from, epoch, if behind { ends } else { begins }) };
+                    let said = clip.unwrap_or(sound);
+                    sound = match call {
+                        Some(call) => call.call(&order, behind).0,
+                        // (His name was missed there: where the words say it was, with two and a half seconds to spare.)
+                        None => {
+                            let at = (said.len() as f32 * begins) as usize;
+                            said[at.saturating_sub(40_000)..(at + order.chars().count() * 1_120 + 40_000).min(said.len())].to_vec()
+                        }
+                    };
+                    let clip = sound.clone();
+                    voice_print = Some(tokio::task::spawn_blocking(move || crate::speaker_id::print_of(&clip)));
+                }
             }
         }
         if alone {
@@ -2461,10 +2808,46 @@ impl Jai {
         let in_window = since.is_none() && in_conversation(u.in_window, self.has_carry(), joined, c.window_remaining_ms() > 0, c.turn_active.load(Ordering::Acquire));
         // Whose voice it is by Sir's print, and what the print learns from this sentence.
         let db = self.inner.config.read(|c| c.memory_db_path.clone());
-        let judged = match &voice {
+        // (Loud music and other people's talk hide it: they are taken away before he is taken for a stranger.)
+        let sir = if lock_on { crate::speaker_id::known(&db) } else { None };
+        let print = voice.as_ref().and_then(|v| v.as_ref().ok());
+        let another = sir.as_ref().zip(print).is_some_and(|(sir, print)| sir.likeness_of(print) < sir.bar());
+        let named = || self.inner.wake.read().unwrap_or_else(|e| e.into_inner()).evaluate(&transcript.text).matched;
+        let beneath = match only_his {
+            _ if !another || !(alone || for_him || in_window || named()) => None,
+            Some(clip) => tokio::task::spawn_blocking(move || crate::speaker_id::print_of(&clip).ok()).await.ok().flatten().map(|print| (print, None)),
+            None => self.print_beneath(sound).await,
+        };
+        let overlaid = sir.zip(print).zip(beneath.as_ref()).map(|((sir, print), (beneath, _))| sir.judge_overlaid([print, beneath]));
+        let mut judged = match &voice {
+            _ if overlaid.is_some() => overlaid,
             Some(Ok(clip)) => crate::speaker_id::hear(&db, clip, speech_ms, !scripted && !alone),
             _ => None,
         };
+        // (Known by what is left without the people who talked over him, he has said only what stands in that.)
+        if let Some(clip) = beneath.and_then(|(_, his)| his).filter(|_| judged.is_some_and(|j| j.his)) {
+            match self.his_words(&transcript.text, clip, alone).await {
+                Some(own) if own == transcript.text => {}
+                Some(own) if own.is_empty() => {
+                    crate::hud_lines::speech_over();
+                    self.rest_state();
+                    return;
+                }
+                Some(own) => {
+                    info!("[EAR] Others talked over it: of '{}' only '{own}' is Sir's", transcript.text);
+                    let order = self.inner.wake.read().unwrap_or_else(|e| e.into_inner()).evaluate(&own).command;
+                    if !crate::intents::looks_incomplete(&order) {
+                        (alone, stitching_enabled, kept, clip_audio) = (true, false, None, None);
+                    }
+                    transcript.text = own;
+                    again_audio = None;
+                }
+                None => {
+                    info!("[VOICE LOCK] Said beside Sir's voice, not in it: '{}'", transcript.text);
+                    judged = judged.map(|j| crate::speaker_id::Judged { his: false, sure: false, plain: false, ..j });
+                }
+            }
+        }
         let his_voice = judged.is_some_and(|j| j.sure);
         // A voice clearly not his: among what he heard, and for the rules that wait on one.
         if let Some(j) = judged.filter(|_| !scripted) {
@@ -2608,9 +2991,28 @@ impl Jai {
         let in_window = in_window && (over_him || !u.barge_in);
         // (Beside a game talk among friends goes on through his answers: it gets no second and
         // careful hearing on the card for falling into one.)
-        let spoken_to_him = homecoming || u.ptt || over_him || named || ((in_window || jai_focused) && (for_him || !self.inner.stt.scouts()));
+        // (Nor does what will not be carried out in that voice.)
+        let spoken_to_him = his && (homecoming || u.ptt || over_him || named || ((in_window || jai_focused) && (for_him || !self.inner.stt.scouts())));
         let first_heard = transcript.text.clone();
         let mut reading = crate::ear::read(&transcript.text, spoken_to_him, &crate::ear::is_order);
+        // Spoken to him under music or others' talk, and it leads nowhere: once more without them.
+        if reading.is_none() && spoken_to_him {
+            if let Some(clip) = again_audio.clone() {
+                let clear = self.or_clearer(transcript.text.clone(), clip).await;
+                if clear != transcript.text {
+                    info!("[EAR] Without what lay over it '{}' is '{clear}'", transcript.text);
+                    // (Others spoke around him: what they go on with is no part of his sentence.)
+                    let (all, own) = (crate::ear::words(&transcript.text), crate::ear::words(&clear));
+                    let order = self.inner.wake.read().unwrap_or_else(|e| e.into_inner()).evaluate(&clear).command;
+                    if all.iter().filter(|word| !own.contains(word)).count() >= 4 && !crate::intents::looks_incomplete(&order) {
+                        (alone, stitching_enabled, kept, clip_audio) = (true, false, None, None);
+                    }
+                    transcript.text = clear;
+                    again_audio = None;
+                    reading = crate::ear::read(&transcript.text, true, &crate::ear::is_order);
+                }
+            }
+        }
         // (first hearing, second hearing) when a second hearing stood for the first.
         let mut heard_twice: Option<(String, String)> = None;
         // (Only for a first hearing the recogniser itself was unsure of, and never for an order
@@ -2815,6 +3217,10 @@ impl Jai {
                 (Some(j), _) if !j.his && speech_ms < crate::speaker_id::SHORT_MS && crate::ears::bare_media_order(if wake.matched { &wake.command } else { &transcript.text }) => {
                     info!("[VOICE LOCK] Too short to judge ({speech_ms} ms voiced, likeness {:.2}): the bare order '{}' is carried out", j.score, transcript.text);
                 }
+                // (Nor does the sound wait for a voice that hardly comes through it.)
+                (Some(j), _) if !j.his && overlaid.is_some() && j.score >= crate::speaker_id::HALF_HEARD && crate::brain::stands_alone(if wake.matched { &wake.command } else { &transcript.text }) => {
+                    info!("[VOICE LOCK] Hard to tell in all that sound (likeness {:.2}): '{}' is carried out", j.score, transcript.text);
+                }
                 (Some(j), _) if !j.his => {
                     // A voice he knows by name speaks for its account: what Sir allowed it, in a
                     // brain of its own, never as Sir.
@@ -2835,8 +3241,9 @@ impl Jai {
                         });
                         return;
                     }
-                    // A voice he does not know that calls him by name is asked who it is.
-                    if let (true, Some(Ok(clip))) = (wake.matched, &voice) {
+                    // A voice he does not know that calls him by name is asked who it is. (Not over loud music or other people: it
+                    // would not be known again by that.)
+                    if let (true, Some(Ok(clip))) = (wake.matched && overlaid.is_none(), &voice) {
                         if crate::kit_voice::ask_who(clip, speech_ms) {
                             info!("[VOICE] A voice I do not know called me (likeness to Sir's {:.2}): asking who it is", j.score);
                             crate::hud_lines::speech_over();
@@ -2848,7 +3255,7 @@ impl Jai {
                     self.room().others_said(&transcript.text);
                     // (Orders by name that fall just short, three in a row: the bar goes back
                     // to the set-up's, so that a cold or another microphone is no lock-out.)
-                    if crate::speaker_id::turned_away(&db, *j, wake.matched, !scripted) {
+                    if crate::speaker_id::turned_away(&db, *j, wake.matched && overlaid.is_none(), !scripted) {
                         crate::hud_notify::record("Voice lock: your voice reached me just short of my bar three times. I have lowered it to where the set-up put it.", false);
                     }
                     crate::hud_lines::speech_over();
@@ -2899,7 +3306,7 @@ impl Jai {
                 self.emit(HudEvent::Retracted { message_id: String::new() });
                 match kept {
                     // (Said with his name: his to hear.)
-                    Some(pcm) => self.keep_audio_for_stitching(pcm, speech_ms, u.barge_in, u.ptt, true, from),
+                    Some(pcm) => self.keep_audio_for_stitching(pcm, speech_ms, u.barge_in, u.ptt, true, from, None),
                     None => self.keep_for_stitching(transcript.text),
                 }
                 return;
@@ -3026,6 +3433,13 @@ impl Jai {
                 crate::voice_clips::keep(pcm, first_heard, command.clone(), crate::ear::leads_somewhere(&command, &crate::ear::is_order), transcript.avg_logprob, judged.map_or(0.0, |j| j.score));
             }
         }
+        // (Heard slowly: a look has found it meanwhile.)
+        if !call && self.mid_talk().found_since(from, epoch, since) {
+            info!("[CALL] '{command}' was carried out while this was being heard");
+            crate::hud_lines::speech_over();
+            self.rest_state();
+            return;
+        }
         self.inner.barge_in_turn.store(u.barge_in, Ordering::Release);
         *self.inner.heard_turn.lock().unwrap_or_else(|e| e.into_inner()) =
             Some(crate::stt::HeardQuality { avg_logprob: transcript.avg_logprob, language_prob: transcript.language_prob, no_speech: transcript.no_speech });
@@ -3034,6 +3448,9 @@ impl Jai {
         }
         let ago = |time: Duration| u.ended_at.checked_sub(time).unwrap_or(u.ended_at);
         crate::room_camera::heard(ago(spoken), ago(Duration::from_millis(u.silence_ms.into())));
+        if !call {
+            self.mid_talk().answers(from, epoch);
+        }
         self.dispatch_turn(command, u.ended_at, transcript.stt_ms, InputSource::Voice);
         // (The talk around it goes on: that takes nothing back, and is no answer to him.)
         if let Some(turn) = self.turn_lock().as_mut().filter(|_| alone) {
@@ -3052,7 +3469,7 @@ impl Jai {
                 if let Some(earlier) = carried {
                     self.keep_for_stitching(earlier);
                 }
-                self.keep_audio_for_stitching(pcm, speech_ms, barge_in, ptt, true, epoch);
+                self.keep_audio_for_stitching(pcm, speech_ms, barge_in, ptt, true, epoch, Some(command));
             }
             None => self.keep_for_stitching(command),
         }

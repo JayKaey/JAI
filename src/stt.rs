@@ -1439,6 +1439,9 @@ fn transcribe(
 /// hearing takes the clip's own length.
 const CAREFUL_BEAM: i32 = 5;
 const CAREFUL_MIN_CTX: i32 = 768;
+/// After that the first hearing stands: whatever else is said waits meanwhile. (Mostly it takes a third of a second; words it could
+/// make nothing of took ten, 2026-12-31.)
+const CAREFUL_MOST: Duration = Duration::from_secs(3);
 
 /// A second, careful hearing of a clip whose words led nowhere (`ear`, 2026-11-13): the beam
 /// search with five beams, a wide encoder window, the temperature fallback, and the names
@@ -1454,7 +1457,15 @@ fn transcribe_carefully(engine: &mut WhisperEngine, pcm: &[f32], voiced_ms: u32,
     let prompt = format!("{} {}", s.prompt.trim(), hint.trim());
     let language = engine.prior;
     let ctx = audio_ctx_for(audio.len(), CAREFUL_MIN_CTX);
-    let decoded = run_full(&mut engine.state, &audio, &careful, prompt.trim(), Some(language), Some(ctx), true, None)?;
+    let late = Arc::new(AtomicBool::new(false));
+    let timer = Arc::downgrade(&late);
+    std::thread::spawn(move || {
+        std::thread::sleep(CAREFUL_MOST);
+        if let Some(late) = timer.upgrade() {
+            late.store(true, Ordering::Relaxed);
+        }
+    });
+    let decoded = run_full(&mut engine.state, &audio, &careful, prompt.trim(), Some(language), Some(ctx), true, Some(&late))?;
     let no_speech = if decoded.text.is_empty() { 0.0 } else { sot_step(&mut engine.state, s).map_or(0.0, |st| st.no_speech) };
     let text = if discarded(no_speech, decoded.avg_logprob) { String::new() } else { normalize_stt_transcript(&filter_hallucinations(&decoded.text, &prompt, voiced_ms < 1500)) };
     let stt_ms = started.elapsed().as_millis() as u64;

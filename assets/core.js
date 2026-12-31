@@ -1,14 +1,14 @@
 // His core in a browser, as it is on the PC: `core.wasm` is the HUD's own drawing (the crate `web/`), and this gives what it
 // draws to the graphics card. JaiCore(canvas, address of core.wasm, then, hands): `then` gets the core, or null where the
 // browser can't do it (TVs before 2018). `hands`: that many workers reckon him, each a picture in turn, where one core of a
-// processor can't do sixty a second (a TV's); he is two or three pictures late then.
+// processor can't do sixty a second (a TV's). They draw ahead: a picture is made for a moment, and shown when it has come.
 function JaiCore(canvas, address, then, hands) {
   "use strict";
   var how = { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, powerPreference: "high-performance" };
   var gl = canvas.getContext("webgl2", how), wide = !!gl;
   if (!gl) { gl = canvas.getContext("webgl", how); wide = gl && gl.getExtension("OES_element_index_uint"); }
   if (!wide || !window.WebAssembly || !window.fetch) return then(null);
-  var program, corners, order, textures, spots, mine, up = false, crew = [], told = {}, count = { shown: 0, all: 0, cost: 0 };
+  var program, corners, order, textures, spots, mine, up = false, crew = [], told = {}, count = { shown: 0, behind: 0, all: 0, cost: 0 };
   function shader(kind, text) { var s = gl.createShader(kind); gl.shaderSource(s, text); gl.compileShader(s); gl.attachShader(program, s); }
   function set_up() {
     program = gl.createProgram(); corners = gl.createBuffer(); order = gl.createBuffer(); textures = {};
@@ -68,7 +68,7 @@ function JaiCore(canvas, address, then, hands) {
       parts.forEach(function (a) { size += a[1]; });
       p.all = o.back && o.back.byteLength >= size ? o.back : new ArrayBuffer(size + (size >> 2) & ~3); size = 0;
       parts.forEach(function (a) { new Uint8Array(p.all, size, a[1]).set(new Uint8Array(from, t[a[0]], a[1])); t[a[0]] = size; size += a[1]; });
-      p.number = o.number; p.cost = performance.now() - began;
+      p.moment = o.moment; p.cost = performance.now() - began;
       postMessage(p, [p.all]);
     };
   }
@@ -78,27 +78,38 @@ function JaiCore(canvas, address, then, hands) {
       var begun = false, w = { me: new Worker(text), open: 0, back: [], name: k }; crew.push(w);
       w.me.onerror = function () { if (!begun) return no(); hands = 0; anew(); }; w.me.onmessage = function (e) {
         if (typeof e.data === "number") return e.data ? no() : ready(begun = true);
-        w.open--; count.cost += e.data.cost; count.all++; done[e.data.number] = [e.data, w];
+        w.open--; count.cost += e.data.cost; count.all++; effort += (e.data.cost - effort) * .1; done[e.data.moment[0]] = [e.data, w];
       };
       w.me.postMessage(module);
     }));
     return Promise.all(all);
   }
   function dismiss() { crew.forEach(function (w) { w.me.terminate(); }); crew = []; up = false; done = {}; next = seen = from = 0; }
-  // (`next`: the number of the next picture ordered, `seen`: of the next to be shown; those before `from` are of a time long gone.)
-  var done = {}, next = 0, seen = 0, from = 0, owed = 0, lately = 0;
+  // (`next`: the number of the next picture ordered, `seen`: of the next to be shown; those before `from` are of a time long gone.
+  // `beat`: how long the screen shows one thing; `stand`: for how many beats a picture of his stands there. Where one costs much
+  // it is two, always: thirty even ones a second move smoothly, forty-five uneven ones tremble. `last`: the moment of the one
+  // ordered last, by `clock`, the seconds he has been drawn for.)
+  var done = {}, next = 0, seen = 0, from = 0, lately = 0, clock = 0, last = 0, beat = 1 / 60, stand = 2, effort = 20;
   function ordered(dt, at, day) {
-    var now = performance.now(), free = crew.reduce(function (a, b) { return b.open < a.open ? b : a; }), late, p;
-    if (now - lately > 500) { clear(); from = next; }
-    lately = now; owed += dt;
-    if (free.open < 2) {
-      crew.forEach(function (w) { var back = w === free && w.back.pop(); w.me.postMessage({ told: told, dt: owed, day: day, at: w === free && at, number: next, back: back }, back ? [back] : []); });
-      free.open++; next++; told = {}; owed = 0;
+    var now = performance.now(), ahead, soon, late, p;
+    function free() { return crew.reduce(function (a, b) { return b.open < a.open ? b : a; }); }
+    function due(p) { return p && p[0].moment[1] < clock + beat / 2; }
+    if (dt < beat * 1.5) beat += (dt - beat) * .02;
+    clock += dt; stand = effort > 13 ? 2 : effort < 8 ? 1 : Math.min(2, stand);
+    stand = Math.max(stand, Math.ceil(effort / crew.length / beat / 800)); soon = effort / beat / 1000;
+    if (now - lately > 500) { from = next; last = clock; }
+    lately = now;
+    // (Ordered as many beats ahead as one takes and two more. Who fell behind goes on from where there is time enough.)
+    for (ahead = Math.round((last - clock) / beat) + stand; ahead <= Math.max(4, soon + 2) && (p = free()).open < 2; ahead += stand) {
+      while (ahead < soon) ahead += stand;
+      crew.forEach(function (w) { var back = w === p && w.back.pop(); w.me.postMessage({ told: told, dt: clock + ahead * beat - last, day: day + ahead * beat, at: w === p && at, moment: [next, clock + ahead * beat], back: back }, back ? [back] : []); });
+      p.open++; next++; told = {}; last = clock + ahead * beat;
     }
-    // (One each time, in their order; where three wait, or an old one, the first is left out.)
-    for (p = done[seen]; p; p = late && done[seen]) {
-      late = seen < from || done[seen + 1] && done[seen + 2]; delete done[seen++];
-      show(p[0], p[1].name, late); p[1].back.push(p[0].all); if (!late) count.shown++;
+    // (Whose moment has come: the newest of them, and of the others only what is new in their textures.)
+    while ((p = done[seen]) && (seen < from || due(p))) {
+      delete done[seen++]; late = seen <= from || due(done[seen]);
+      show(p[0], p[1].name, late); p[1].back.push(p[0].all);
+      if (!late) { count.shown++; if (p[0].moment[1] < clock - beat / 2) count.behind++; }
     }
   }
   var core = {
@@ -115,8 +126,9 @@ function JaiCore(canvas, address, then, hands) {
       if (crew.length) return ordered(dt, at, day_secs);
       told = {}; show(mine({ told: now, dt: dt, day: day_secs, at: at }), "page"); count.shown++;
     },
-    // What the hands did since it was asked last: how many there are, the pictures shown, and what one costs.
-    pace: function () { var c = count; count = { shown: 0, all: 0, cost: 0 }; return { hands: crew.length, shown: c.shown, cost: c.all ? Math.round(c.cost / c.all * 10) / 10 : 0 }; },
+    // What the hands did since it was asked last: how many there are, the pictures shown, those that came after their moment,
+    // and what one costs.
+    pace: function () { var c = count; count = { shown: 0, behind: 0, all: 0, cost: 0 }; return { hands: crew.length, shown: c.shown, behind: c.behind, cost: c.all ? Math.round(c.cost / c.all * 10) / 10 : 0 }; },
     clear: clear
   };
   function start() {

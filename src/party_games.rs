@@ -185,10 +185,16 @@ fn chosen(s: &str) -> Option<Value> {
     ANSWER.captures(s).map(|c| json!({ "kind": if c.name("truth").is_some() { "truth" } else { "dare" } }))
 }
 
+/// "Pick Max, Anna or Tom" as he said it: normalised words have no commas, and "Max Anna" would be one of two.
+pub fn picked(said: &str) -> Option<Value> {
+    let parts: Vec<String> = said.split(',').map(crate::intents::normalize_phrase).filter(|part| !part.is_empty()).collect();
+    (parts.len() > 1).then(|| pick(&parts.join(", ")))?
+}
+
 /// "Pick one of us", "pick Max, Anna or Tom", "who has to sing?".
 fn pick(s: &str) -> Option<Value> {
     static PICK: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^(?:(?:can|could) you )?(?:pick|choose|select|draw|such|wähl|wähle|nimm|zieh|bestimm|bestimme) (?:mal )?(?:one|someone|somebody|a (?:person|player|guest|winner|name|victim)|einen|eine|jemanden|jemand|einen (?:spieler|gast|namen|gewinner))(?: (?:of|from|among|von|aus) (?:us|them|you all|my (?:guests|friends)|the guests|uns|ihnen|allen|den gästen))?(?: aus)?(?:,? (?:from |between |out of |of |among |von |aus |zwischen )?(?P<names>.+(?:,| and | or | und | oder ).+))?$")
+        re(r"^(?:(?:can|could) you )?(?:pick|choose|select|draw|such|wähl|wähle|nimm|zieh|bestimm|bestimme) (?:mal |zufällig )?(?:one|someone|somebody|a (?:person|player|guest|winner|name|victim)|einen|eine|jemanden|jemand|einen (?:spieler|gast|namen|gewinner))(?: at random| randomly| zufällig)?(?: (?:of|from|among|von|aus) (?:us|them|you all|my (?:guests|friends)|the guests|uns|ihnen|allen|den gästen))?(?: aus)?(?:,? (?:from |between |out of |of |among |von |aus |zwischen )?(?P<names>.+(?:,| and | or | und | oder ).+))?$")
     });
     // (Who has to do what: his to say only where he knows who is there.)
     static WHO: LazyLock<Regex> = LazyLock::new(|| {
@@ -322,6 +328,9 @@ mod tests {
         let next = |_: &str, of: usize| { count.set(count.get() + 1); count.get() % of };
         let args = command("pick one of us max, anna and tom").unwrap();
         assert_eq!(args["names"], json!(["Max", "Anna", "Tom"]));
+        assert_eq!(picked("Pick someone at random from Max, Anna and Tom").unwrap()["names"], args["names"]);
+        assert_eq!(picked("Wähle jemanden aus Max, Anna, Tom und Lisa.").unwrap()["names"].as_array().map(Vec::len), Some(4));
+        assert!(picked("Pick someone").is_none() && picked("Well, play some music").is_none());
         let mut seen: Vec<String> = vec![play(&args, next)];
         seen.extend((0..5).map(|_| play(&json!({ "kind": "pick" }), next)));
         for three in seen.chunks(3) {

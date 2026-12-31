@@ -412,7 +412,7 @@ fn music(s: &mut Said) -> Option<String> {
         return s.done().then(|| "repeat this song".into());
     }
     if s.has("shuffle") && !s.has("how|what|which|why|who") {
-        s.take("shuffle|mix|album|queue|up|put|play|mode|set|turn|all|random|order|start|through|list");
+        s.take("shuffle|mix|album|queue|up|put|play|mode|set|turn|all|random|order|start|through|list|playlist|songs");
         return s.done().then(|| "shuffle the music".into());
     }
     let who = s.take("who|whos|singer|singers|artist|artists|band|musician|performer|sings|sing|singing|sang|sung|performs|performing|performed|by|behind|whose|vocalist|group|recorded");
@@ -759,6 +759,8 @@ fn in_other_words(s: &str) -> Option<String> {
             (r"^(?:is there )?(?:anything|something) (?:important|planned|going on)(?: for)? (today|tomorrow)$|^(?:whats|what is) important (today|tomorrow)$".into(), "what do I have $1$2"),
             (r"^(?:gibts|gibt es|steht|ist) (heute|morgen) (?:irgend)?(?:et)?was (?:wichtiges|besonderes|an)(?: an)?$".into(), "was habe ich $1"),
             (r"^(play .+?) (?:but )?(?:not too loud|not so loud|quietly|softly)$".into(), "$1 at 30 percent"),
+            (r"^shuffle (.+?) ((?:on|over|through) (?:the |my )?(?:tv|television|big screen))$".into(), "play $1 on shuffle $2"),
+            (r"^(?:turn|switch) (on|off) (?:shuffle and repeat|repeat and shuffle)$".into(), "turn $1 shuffle and turn $1 repeat"),
             (r"^(play|put on) (?:the |a |some )?new (album|song|single) (by|from|of) (.+)$".into(), "$1 the newest $2 $3 $4"),
             (r"^play (?:that|the|this|a) song from (?:the )?(?:movie|film|show|series|game) (.+)$".into(), "play the $1 soundtrack"),
             (r"^(?:can|do) (?:they|the others|my friends|people) (?:still )?hear me(?: in (?:the|my) call| in discord| now)?$|^why (?:cant|cannot|doesnt|dont) (?:anyone|anybody|they|my friends|people) hear me(?: in (?:the|my) call| in discord)?$".into(), "am I muted in Discord"),

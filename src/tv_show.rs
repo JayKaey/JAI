@@ -255,6 +255,9 @@ pub fn asked(name: &str, plays: bool) -> Value {
     if MUSIC.is_match(name) {
         return json!({ "action": "show", "what": "music" });
     }
+    if [" on shuffle", " shuffled", " auf shuffle"].iter().find_map(|how| name.strip_suffix(how)).is_some_and(|what| MUSIC.is_match(what)) {
+        return json!({ "action": "show", "what": "music", "first": "turn on shuffle" });
+    }
     if plays && LIST.is_match(name) {
         return json!({ "action": "show", "what": "music", "first": format!("play {name}") });
     }
@@ -962,7 +965,7 @@ mod tests {
             ("fireworks", shown("fireworks")),
             ("the timer", json!({"action": "show", "what": "timer", "of": ""})),
             ("a timer", json!({"action": "show", "what": "timer", "of": ""})),
-            ("the countdown", json!({"action": "show", "what": "countdown"})),
+            ("the countdown", json!({"action": "show", "what": if crate::fireworks::last_day(chrono::Local::now().date_naive()) { "new_year" } else { "countdown" }})),
             ("what you see", window("screen")),
             ("the picture of the day", window("picture of the day")),
             ("the weather", window("weather")),
@@ -986,6 +989,7 @@ mod tests {
         assert_eq!(asked("the newest video in my downloads", false), json!({"action": "watch", "topic": "the newest video in my downloads", "own": true}));
         assert_eq!(asked("a movie", true), json!({"action": "watch", "topic": ""}));
         assert_eq!(asked("my music", true), shown("music"));
+        assert_eq!(asked("some music on shuffle", true), json!({"action": "show", "what": "music", "first": "turn on shuffle"}));
         assert_eq!(asked("my party playlist", true), json!({"action": "show", "what": "music", "first": "play my party playlist"}));
     }
 

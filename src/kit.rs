@@ -257,7 +257,7 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         // ("Is <any switch of his> on?")
         .or_else(|| crate::states::command(s).map(|a| (crate::states::TOOL, a)))
         // ("Tell me a joke", "a riddle", and the answer to it.)
-        .or_else(|| crate::light_talk::command(s).map(|a| (crate::light_talk::TOOL, a)))
+        .or_else(|| crate::party_games::picked(original).or_else(|| crate::light_talk::command(s)).map(|a| (crate::light_talk::TOOL, a)))
         // ("Set a timer": he asks for how long.)
         // (Not for the time of "a reminder for six: stretch", whose colon `s` has lost.)
         .or_else(|| crate::missing::command(s).filter(|a| a["tool"] != "reminders" || crate::kit_school::round_school(s, original).is_none() && (a["question"] == crate::missing::OF_WHAT || !crate::reminders::says_when(original))).map(|a| (crate::missing::TOOL, a)))

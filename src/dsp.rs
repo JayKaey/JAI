@@ -62,14 +62,7 @@ impl StreamResampler {
     pub fn is_passthrough(&self) -> bool {
         (self.step - 1.0).abs() < 1e-9
     }
-
-    pub fn reset(&mut self) {
-        self.history.iter_mut().for_each(|s| *s = 0.0);
-        self.history_pos = 0;
-        self.prev = 0.0;
-        self.frac = 1.0;
-    }
-
+
     /// Appends the resampled version of `input` to `out`.
     pub fn process(&mut self, input: &[f32], out: &mut Vec<f32>) {
         if self.is_passthrough() {
@@ -323,7 +316,7 @@ mod tests {
     fn downsample_matches_full_filter_across_chunks_and_resets() {
         for rate in [16_001, 22_050, 24_000, 32_000, 44_100, 48_000, 88_200, 96_000, 192_000] {
             let input = sine(997.0, rate, 0.1, 0.7);
-            let mut rs = StreamResampler::new(rate, 16_000);
+            let rs = StreamResampler::new(rate, 16_000);
             let mut reference = Vec::new();
             let (mut prev, mut frac) = (0.0, 1.0);
             for i in 0..input.len() {
@@ -337,7 +330,7 @@ mod tests {
                 frac -= 1.0;
             }
             for size in [1, 127, 960] {
-                rs.reset();
+                let mut rs = StreamResampler::new(rate, 16_000);
                 let mut out = Vec::new();
                 for block in input.chunks(size) {
                     rs.process(block, &mut out);

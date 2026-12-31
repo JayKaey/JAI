@@ -30,6 +30,11 @@ const CONTEXT: usize = 64;
 
 const MIN_FLOOR: f32 = 0.0004;
 const MAX_FLOOR: f32 = 0.08;
+/// How loud (rms) a sound at the microphone is that is surely near it, at the usual gate. (Of 10,901 speeches nine in ten were louder.)
+const NEAR: f32 = 0.01;
+/// Of a sound too short for a speech so many frames are kept, and for so many frames: what begins meanwhile begins with it.
+const BLIP_KEPT: usize = 32;
+const BLIP_HOLD: u32 = 20;
 /// Frames of trailing silence kept on the utterance (the rest of the hangover is trimmed).
 const KEEP_TAIL_FRAMES: usize = 3;
 
@@ -313,6 +318,8 @@ pub struct VadMachine {
     noise_floor: f32,
     calibration: Vec<f32>,
     pre_roll: VecDeque<Vec<f32>>,
+    /// Frames for which that ring still holds a sound too short for a speech.
+    blip: u32,
     utterance: Vec<f32>,
     run: u32,
     voiced_frames: u32,
@@ -332,6 +339,7 @@ impl VadMachine {
             noise_floor: 0.003,
             calibration: Vec::with_capacity(params.calibration_frames),
             pre_roll: VecDeque::with_capacity(params.pre_roll_frames + 1),
+            blip: 0,
             utterance: Vec::new(),
             run: 0,
             voiced_frames: 0,
@@ -352,11 +360,18 @@ impl VadMachine {
     }
 
     pub fn start_gate(&self) -> f32 {
-        self.noise_floor * self.params.noise_multiplier
+        self.over_the_room(self.params.noise_multiplier, 1.4)
     }
 
     fn release_gate(&self) -> f32 {
-        self.noise_floor * (self.params.noise_multiplier * 0.6).max(1.25)
+        self.over_the_room((self.params.noise_multiplier * 0.6).max(1.25), 1.15)
+    }
+
+    /// `times` the room's noise. That fits a quiet room, where a sound that hardly stands out is far away; under loud music
+    /// nobody speaks four times as loud as it is, and he heard nothing at all. So a voice of the usual loudness is let in
+    /// whatever the room does, as long as it stands out a little (`least` times the noise).
+    fn over_the_room(&self, times: f32, least: f32) -> f32 {
+        (self.noise_floor * times).min((self.noise_floor * least).max(NEAR * times / self.params.noise_multiplier))
     }
 
     pub fn in_utterance(&self) -> bool {
@@ -405,8 +420,12 @@ impl VadMachine {
         if self.params.pre_roll_frames == 0 {
             return;
         }
-        if self.pre_roll.len() >= self.params.pre_roll_frames {
-            self.pre_roll.pop_front();
+        if self.blip > 0 {
+            self.blip -= 1;
+        } else {
+            while self.pre_roll.len() >= self.params.pre_roll_frames {
+                self.pre_roll.pop_front();
+            }
         }
         self.pre_roll.push_back(frame.to_vec());
     }
@@ -455,6 +474,11 @@ impl VadMachine {
             speech_ms < self.params.min_speech_frames * FRAME_MS
         };
         if too_short {
+            // ("Jay, … what time is it?": under music his name may be no more than that.)
+            if reason == EndReason::Silence {
+                self.pre_roll.extend(pcm[pcm.len().saturating_sub(BLIP_KEPT * FRAME)..].chunks(FRAME).map(<[f32]>::to_vec));
+                self.blip = BLIP_HOLD;
+            }
             return VadEvent::Discarded { speech_ms };
         }
         VadEvent::SpeechEnded {
@@ -813,6 +837,22 @@ mod tests {
     }
 
     #[test]
+    fn what_begins_right_behind_a_blip_begins_with_it() {
+        let kept = |pause: usize| {
+            let mut m = calibrated();
+            for _ in 0..3 {
+                m.process(&[0.5; FRAME], SPEECH.0, SPEECH.1, FrameContext::default());
+            }
+            assert!(matches!(feed(&mut m, 9 + pause, SILENCE, FrameContext::default()).last(), Some(VadEvent::Discarded { .. })));
+            let mut events = feed(&mut m, 30, SPEECH, FrameContext::default());
+            events.extend(feed(&mut m, 20, SILENCE, FrameContext::default()));
+            let Some(VadEvent::SpeechEnded { pcm, .. }) = events.pop() else { panic!("no speech") };
+            pcm.iter().filter(|x| **x == 0.5).count() / FRAME
+        };
+        assert_eq!([kept(0), kept(12), kept(40)], [3, 3, 0]);
+    }
+
+    #[test]
     fn utterances_are_capped_at_max_length() {
         let mut m = calibrated();
         let events = feed(&mut m, 700, SPEECH, FrameContext::default());
@@ -841,6 +881,19 @@ mod tests {
         assert!(feed(&mut m, 40, SILENCE, held).is_empty());
         let ev = feed(&mut m, 1, SILENCE, FrameContext::default());
         assert!(matches!(ev[..], [VadEvent::SpeechEnded { reason: EndReason::PttReleased, ptt: true, .. }]));
+    }
+
+    /// Loud music: a voice only a little louder is heard. In a quiet room one that far from the microphone still is not.
+    #[test]
+    fn a_loud_room_does_not_shut_the_gate() {
+        let mut m = calibrated();
+        m.params.noise_multiplier = 4.0;
+        assert!(feed(&mut m, 10, (0.9, 0.006), FrameContext::default()).is_empty(), "far away, in a quiet room");
+        feed(&mut m, 3000, (0.05, 0.02), FrameContext::default());
+        assert!((m.noise_floor() - 0.02).abs() < 0.001 && m.start_gate() < 0.03, "{} {}", m.noise_floor(), m.start_gate());
+        assert!(feed(&mut m, 10, (0.9, 0.022), FrameContext::default()).is_empty(), "no louder than the music");
+        assert!(matches!(feed(&mut m, 10, (0.9, 0.035), FrameContext::default())[..], [VadEvent::SpeechStarted { .. }]));
+        assert!(m.release_gate() < m.start_gate());
     }
 
     #[test]

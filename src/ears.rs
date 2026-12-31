@@ -10,9 +10,10 @@
 //! active one goes dead (muted headset) while the other carries signal, capture fails over.
 
 use crate::acoustic_radar::{AcousticEvent, AcousticRadar};
+use crate::microphones::{Aside, Stands};
 use crate::config::{AcousticSettings, JaiConfig};
 use crate::dsp::{self, StreamResampler};
-use crate::vad::{self, EndReason, FrameContext, SileroVad, VadEvent, VadMachine, VadParams, VadPhase, FRAME};
+use crate::vad::{self, EndReason, FrameContext, SileroVad, VadEvent, VadParams, VadPhase, FRAME};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample};
 use ringbuf::{HeapConsumer, HeapProducer, HeapRb};
@@ -788,6 +789,19 @@ mod addressee_tests {
             floor = headset.frame(played(k), 0.002, true, false);
         }
         assert!(headset.coupling < SPEAKERS && floor < 0.01, "headset: {} {floor}", headset.coupling);
+        // Loud music in the room is not his voice, with a headset or with speakers.
+        let music = |k: usize| 0.05 + 0.03 * ((k * 7 % 11) as f32 / 10.0);
+        for back in [0.0, 1.0 / 3.0] {
+            let mut gauge = EchoGauge::default();
+            for k in 0..200 {
+                gauge.frame(0.0, music(k), false, false);
+            }
+            for k in 0..200 {
+                let echo = if k >= 3 { played(k - 3) * back } else { 0.0 };
+                gauge.frame(played(k), (echo * echo + music(k).powi(2)).sqrt(), true, false);
+            }
+            assert_eq!(gauge.coupling > SPEAKERS, back > 0.0, "music, {back} of his voice comes back: {}", gauge.coupling);
+        }
         // Not speaking: nothing is his echo.
         assert_eq!(speakers.frame(0.2, 0.05, false, false), 0.0);
     }
@@ -877,6 +891,8 @@ const ECHO_MARGIN: f32 = 2.2;
 pub struct EchoGauge {
     played: std::collections::VecDeque<f32>,
     ratios: std::collections::VecDeque<f32>,
+    /// What the microphone hears while nobody speaks: music in the room is none of his voice.
+    room: std::collections::VecDeque<f32>,
     /// Microphone loudness per unit of his output (the 80th percentile of the last ~4 s of his speech).
     pub coupling: f32,
 }
@@ -884,7 +900,7 @@ pub struct EchoGauge {
 impl Default for EchoGauge {
     fn default() -> Self {
         // (Until it has heard him, speakers are assumed: his first words must not cut themselves off.)
-        Self { played: Default::default(), ratios: Default::default(), coupling: 0.3 }
+        Self { played: Default::default(), ratios: Default::default(), room: Default::default(), coupling: 0.3 }
     }
 }
 
@@ -897,19 +913,29 @@ impl EchoGauge {
             self.played.pop_front();
         }
         let reference = self.played.iter().copied().fold(0.0f32, f32::max);
+        let keep = |all: &mut std::collections::VecDeque<f32>, one: f32| {
+            all.push_back(one);
+            if all.len() > 128 {
+                all.pop_front();
+            }
+        };
         if !speaking {
+            if !sir_speaking && reference < 0.001 {
+                keep(&mut self.room, heard);
+            }
             return 0.0;
         }
         // (What the microphone hears while Sir is speaking says nothing of the echo.)
         if !sir_speaking && reference > 0.01 {
-            self.ratios.push_back((heard / reference).min(4.0));
-            if self.ratios.len() > 128 {
-                self.ratios.pop_front();
-            }
-            if self.ratios.len() >= 24 {
-                let mut sorted: Vec<f32> = self.ratios.iter().copied().collect();
+            let high = |all: &std::collections::VecDeque<f32>| {
+                let mut sorted: Vec<f32> = all.iter().copied().collect();
                 sorted.sort_by(f32::total_cmp);
-                self.coupling = sorted[sorted.len() * 4 / 5];
+                sorted.get(sorted.len() * 4 / 5).copied().unwrap_or(0.0)
+            };
+            let his = (heard * heard - high(&self.room).powi(2)).max(0.0).sqrt();
+            keep(&mut self.ratios, (his / reference).min(4.0));
+            if self.ratios.len() >= 24 {
+                self.coupling = high(&self.ratios);
             }
         }
         self.coupling * reference * ECHO_MARGIN
@@ -1467,6 +1493,8 @@ struct FeedState {
     feed: DeviceFeed,
     resampler: StreamResampler,
     last_signal: Instant,
+    /// What is heard there while he listens to another one.
+    aside: Option<Aside>,
 }
 
 /// Starts capture + VAD. Events are delivered on `events`.
@@ -1500,23 +1528,24 @@ fn vad_thread(
 ) {
     crate::platform::raise_thread_priority(true);
     crate::models::wait();
-    let mut silero = match SileroVad::load(Path::new(&cfg.silero_vad_model_path)) {
+    let load = || SileroVad::load(Path::new(&cfg.silero_vad_model_path));
+    let silero = match load() {
         Ok(s) => Some(s),
         Err(e) => {
             error!("[VAD] Silero VAD unavailable ({e}); falling back to energy-only detection.");
             None
         }
     };
-    let mut machine = VadMachine::new(VadParams::from_config(&cfg));
-    // The energy gate listens to the voice band (100 Hz – 3.5 kHz), not the whole room.
-    let mut band = vad::VoiceBand::new();
+    // The microphone he listens to. (The energy gate listens to the voice band, 100 Hz – 3.5 kHz, not the whole room.)
+    let mut here = Aside::new(VadParams::from_config(&cfg), silero, cfg.silero_vad_model_path.clone().into());
     let mut radar = AcousticRadar::new(cfg.acoustic.sensitivity);
     let mut echo = EchoGauge::default();
     // The last three seconds the radar heard: what the sound model names a sound by.
     let mut heard: std::collections::VecDeque<f32> = std::collections::VecDeque::with_capacity(48_000);
     let mut feeds: Vec<FeedState> = Vec::new();
     let mut active = 0usize;
-    let mut pcm16: Vec<f32> = Vec::with_capacity(8192);
+    // A speech that another microphone has begun to hear.
+    let mut taken_over = false;
     let mut scratch = vec![0.0f32; 8192];
     let mut mic_test: Option<Vec<f32>> = None;
     let mut last_level = Instant::now();
@@ -1530,18 +1559,21 @@ fn vad_thread(
             Ok(new_feeds) => {
                 feeds = new_feeds
                     .into_iter()
-                    .map(|f| FeedState {
+                    .enumerate()
+                    .map(|(i, f)| FeedState {
                         resampler: StreamResampler::new(f.sample_rate, vad::SAMPLE_RATE),
                         feed: f,
                         last_signal: Instant::now(),
+                        aside: (i > 0).then(|| Aside::new(VadParams::from_config(&cfg), here.silero.as_ref().and_then(|_| load().ok()), cfg.silero_vad_model_path.clone().into())),
                     })
                     .collect();
+                (here.stands, taken_over) = (Stands::default(), false);
                 active = 0;
-                pcm16.clear();
-                if let Some(s) = silero.as_mut() {
+                here.pcm.clear();
+                if let Some(s) = here.silero.as_mut() {
                     s.reset();
                 }
-                machine.recalibrate();
+                here.machine.recalibrate();
                 let label = if feeds.len() > 1 {
                     format!("{} (auto, failover: {})", feeds[0].feed.name, feeds[1].feed.name)
                 } else {
@@ -1574,8 +1606,30 @@ fn vad_thread(
                     f.last_signal = Instant::now();
                 }
                 if i == active {
-                    f.resampler.process(&scratch[..n], &mut pcm16);
+                    f.resampler.process(&scratch[..n], &mut here.pcm);
+                } else if let Some(aside) = f.aside.as_mut() {
+                    f.resampler.process(&scratch[..n], &mut aside.pcm);
                 }
+            }
+        }
+
+        // Somebody speaks whom another microphone hears much better, or it alone.
+        let off = controls.deaf.load(Ordering::Acquire) || !controls.mic_enabled.load(Ordering::Acquire) || controls.ptt_active.load(Ordering::Acquire)
+            || controls.speaking_or_tail() || mic_test.is_some() || crate::voice_memos::recording();
+        let live = controls.vad_live();
+        feeds.iter_mut().filter_map(|f| f.aside.as_mut()).for_each(|aside| aside.listen(live, off));
+        if let Some(i) = crate::microphones::better(&mut here.stands, feeds.iter().enumerate().filter_map(|(i, f)| Some((i, f.aside.as_ref()?.stands)))) {
+            if let Some(mut there) = feeds[i].aside.take() {
+                info!("[MIC] '{}' hears the voice {:.0} dB over the room, '{}' {}: he listens there.", feeds[i].feed.name, there.stands.over, feeds[active].feed.name, if here.stands.frames > 0 { format!("only {:.0}", here.stands.over) } else { "not at all".into() });
+                // (That speech has begun there; here it may have, too.)
+                taken_over = !here.machine.in_utterance();
+                std::mem::swap(&mut here, &mut there);
+                there.rests();
+                feeds[active].aside = Some(there);
+                active = i;
+                // (How much of his own voice comes back there is not known yet.)
+                echo = EchoGauge::default();
+                controls.set_active_mic(&feeds[i].feed.name);
             }
         }
 
@@ -1590,24 +1644,29 @@ fn vad_thread(
                     "[MIC] '{}' is silent; switched to '{}'.",
                     feeds[active].feed.name, feeds[i].feed.name
                 );
+                if let Some(mut there) = feeds[i].aside.take() {
+                    std::mem::swap(&mut here, &mut there);
+                    there.rests();
+                    feeds[active].aside = Some(there);
+                }
                 active = i;
-                feeds[i].resampler.reset();
-                pcm16.clear();
-                machine.reset();
+                echo = EchoGauge::default();
+                here.rests();
                 controls.set_active_mic(&format!("{}{FAILOVER}", feeds[i].feed.name));
             }
         }
 
         let mut offset = 0;
-        while pcm16.len() - offset >= FRAME {
-            let frame = &pcm16[offset..offset + FRAME];
+        while here.pcm.len() - offset >= FRAME {
+            let frame: [f32; FRAME] = here.pcm[offset..offset + FRAME].try_into().unwrap_or([0.0; FRAME]);
+            let frame = &frame;
             offset += FRAME;
 
             let (start, release, multiplier, hangover) = controls.vad_live();
-            machine.params.apply_live(start, release, multiplier, hangover);
+            here.machine.params.apply_live(start, release, multiplier, hangover);
             if controls.recalibrate_requested.swap(false, Ordering::AcqRel) {
                 info!("[VAD] Recalibrating noise floor…");
-                machine.recalibrate();
+                here.machine.recalibrate();
             }
             if controls.mic_test_requested.swap(false, Ordering::AcqRel) {
                 info!("[MIC] Microphone test: recording 2.5 s…");
@@ -1626,12 +1685,11 @@ fn vad_thread(
                 }
             }
 
-            let rms = band.rms(frame);
             let ptt = controls.ptt_active.load(Ordering::Acquire);
             // (With the microphone off the key still talks, and what it said ends as it is let go.)
-            if controls.deaf.load(Ordering::Acquire) || (!controls.mic_enabled.load(Ordering::Acquire) && !ptt && !machine.ptt_held()) {
-                if machine.in_utterance() {
-                    machine.reset();
+            if controls.deaf.load(Ordering::Acquire) || (!controls.mic_enabled.load(Ordering::Acquire) && !ptt && !here.machine.ptt_held()) {
+                if here.machine.in_utterance() {
+                    here.machine.reset();
                     let _ = events.send(AudioEvent::Discarded { speech_ms: 0 });
                 }
                 controls.in_speech.store(false, Ordering::Release);
@@ -1641,8 +1699,8 @@ fn vad_thread(
                         rms: 0.0,
                         rms_db: -120.0,
                         probability: 0.0,
-                        noise_floor: machine.noise_floor(),
-                        start_gate: machine.start_gate(),
+                        noise_floor: here.machine.noise_floor(),
+                        start_gate: here.machine.start_gate(),
                         start_threshold: start,
                         release_threshold: release,
                         phase: "muted",
@@ -1653,10 +1711,9 @@ fn vad_thread(
             }
             muted_reported = false;
 
-            let prob = match silero.as_mut() {
-                Some(s) => s.predict(frame),
-                None => vad::energy_probability(rms, machine.noise_floor()),
-            };
+            // (In a loud room both are told by the sound without its music and noise.)
+            let (prob, rms) = here.hears(frame, false);
+            let prob = prob.unwrap_or_else(|| vad::energy_probability(rms, here.machine.noise_floor()));
             let assistant_speaking = controls.speaking_or_tail();
             // Claps, knocks and other sounds only count while nobody is talking (JAI or Sir).
             // Beyond his own two claps and knocks, every sound when a rule or a protocol waits
@@ -1670,7 +1727,7 @@ fn vad_thread(
                 let over = heard.len().saturating_sub(48_000);
                 heard.drain(..over);
                 // (Not listening, he hears no claps or knocks either: Sir, 2026-11-26.)
-                let speaks = machine.in_utterance();
+                let speaks = here.machine.in_utterance();
                 let listening = !assistant_speaking && !ptt && mic_test.is_none() && !speaks && !crate::listening_lock::is_locked();
                 // (Words right after a clap, where a protocol waits for some: it is told now.)
                 let cut = if speaks && crate::sound_sense::words_awaited() { radar.cut_short() } else { None };
@@ -1697,14 +1754,14 @@ fn vad_thread(
                 radar.reset_patterns();
                 heard.clear();
             }
-            let echo_floor = echo.frame(crate::tts::output_level(), rms, assistant_speaking, machine.in_utterance());
+            let echo_floor = echo.frame(crate::tts::output_level(), rms, assistant_speaking, here.machine.in_utterance());
             controls.echo_coupling.store(echo.coupling.to_bits(), Ordering::Relaxed);
             // A voice memo takes what he says, and none of it is an order (`voice_memos`).
             let memo = crate::voice_memos::recording();
             if memo {
                 // (Words that break into his "Recording, Sir" are dropped, never taken for an order.)
-                if machine.in_utterance() {
-                    machine.reset();
+                if here.machine.in_utterance() {
+                    here.machine.reset();
                 }
                 if !assistant_speaking {
                     crate::voice_memos::hear(frame, prob);
@@ -1717,7 +1774,8 @@ fn vad_thread(
                 echo_floor,
             };
 
-            if let Some(event) = machine.process(frame, prob, rms, ctx) {
+            let taken = std::mem::take(&mut taken_over).then_some(VadEvent::SpeechStarted { barge_in: false, ptt: false });
+            for event in taken.into_iter().chain(here.machine.process(frame, prob, rms, ctx)) {
                 match event {
                     VadEvent::Calibrated { noise_floor } => {
                         info!("[VAD] Noise floor calibrated: rms {noise_floor:.4} ({:.1} dBFS)", dsp::to_dbfs(noise_floor));
@@ -1728,8 +1786,8 @@ fn vad_thread(
                             || controls.turn_active.load(Ordering::Acquire);
                         info!(
                             "[VAD] Speech started (p={prob:.2}, rms={rms:.4}, floor={:.4}, {:.0} dB over the room{}{})",
-                            machine.noise_floor(),
-                            dsp::to_dbfs(rms) - dsp::to_dbfs(machine.noise_floor()),
+                            here.machine.noise_floor(),
+                            dsp::to_dbfs(rms) - dsp::to_dbfs(here.machine.noise_floor()),
                             if barge_in { ", BARGE-IN" } else { "" },
                             if ptt { ", PTT" } else { "" }
                         );
@@ -1756,6 +1814,8 @@ fn vad_thread(
                             in_window: started_in_window,
                             ended_at: Instant::now(),
                         }));
+                        // (No other microphone hands the same sentence on as well.)
+                        feeds.iter_mut().filter_map(|f| f.aside.as_mut()).for_each(Aside::rests);
                     }
                     VadEvent::SpeechPaused { pcm, speech_ms } => {
                         debug!("[VAD] A pause after {speech_ms} ms of voice: the words so far go ahead to Whisper");
@@ -1771,18 +1831,19 @@ fn vad_thread(
                     }
                 }
             }
-            controls.noise_floor.store(machine.noise_floor().to_bits(), Ordering::Relaxed);
-            controls.in_speech.store(machine.in_utterance(), Ordering::Release);
-            if machine.in_utterance() {
+            here.stands.hears(here.machine.in_utterance() && !assistant_speaking && !ptt, prob >= start, rms, here.machine.noise_floor());
+            controls.noise_floor.store(here.machine.noise_floor().to_bits(), Ordering::Relaxed);
+            controls.in_speech.store(here.machine.in_utterance(), Ordering::Release);
+            if here.machine.in_utterance() {
                 crate::conditions::speaking();
             }
             // While he speaks, the speech so far goes out now and then.
             let (at, times) = *live_at.get_or_insert_with(|| (Instant::now(), 1));
-            if !machine.in_utterance() {
+            if !here.machine.in_utterance() {
                 live_at = None;
             } else if at.elapsed() >= crate::mid_talk::EVERY {
                 live_at = Some((Instant::now(), times + 1));
-                if let Some((pcm, speech_ms)) = machine.so_far() {
+                if let Some((pcm, speech_ms)) = here.machine.so_far() {
                     let _ = events.send(AudioEvent::SoFar { pcm, speech_ms, words: times % crate::hud_lines::LIVE_EVERY == 0 });
                 }
             }
@@ -1793,20 +1854,20 @@ fn vad_thread(
                     rms,
                     rms_db: dsp::to_dbfs(rms),
                     probability: prob,
-                    noise_floor: machine.noise_floor(),
-                    start_gate: machine.start_gate(),
-                    start_threshold: machine.params.start_threshold,
-                    release_threshold: machine.params.release_threshold,
-                    phase: if machine.phase() == VadPhase::Idle && mic_test.is_some() {
+                    noise_floor: here.machine.noise_floor(),
+                    start_gate: here.machine.start_gate(),
+                    start_threshold: here.machine.params.start_threshold,
+                    release_threshold: here.machine.params.release_threshold,
+                    phase: if here.machine.phase() == VadPhase::Idle && mic_test.is_some() {
                         "mic_test"
                     } else {
-                        machine.phase().as_str()
+                        here.machine.phase().as_str()
                     },
                     speaking: assistant_speaking,
                 }));
             }
         }
-        pcm16.drain(..offset);
+        here.pcm.drain(..offset);
 
         if !got_audio {
             // The timeout is only for a stalled stream. Each incoming block wakes us directly.

@@ -577,7 +577,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
   var canvas = $("core"), g = canvas.getContext("2d"), level = 0, talk = 0, quiet = 0, last = 0;
   // (`him`: the PC's own core, drawn by the TV's graphics card. An old TV that can't gets the plain rings below. One core of
   // Samsung's processors takes 26 ms to reckon a picture, so all but one of them take turns.)
-  var him = null, his = $("him"), colours = null, complex = false, active = 0, loud = 0, moment = new Float32Array(1024), sharp = 1, slow = 0;
+  var him = null, his = $("him"), colours = null, complex = false, active = 0, loud = 0, moment = new Float32Array(1024), sharp = 1, slow = 0, side = 0, place = null;
   JaiCore(his, at("/tv/core.wasm"), function (core) {
     him = core; if (!him) return;
     him.again = function () { if (colours) him.look(colours, complex); };
@@ -585,7 +585,11 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
   }, Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 2) - 1)));
   function size() {
     canvas.width = Math.min(1280, window.innerWidth); canvas.height = Math.round(canvas.width * window.innerHeight / window.innerWidth);
-    his.width = Math.round(Math.min(1920, window.innerWidth * (window.devicePixelRatio || 1)) * sharp); his.height = Math.round(his.width * window.innerHeight / window.innerWidth);
+    // (His own canvas is as large as he gets, 2.04 of his radius each way, and no larger: the whole picture anew each time is
+    // more than a TV's graphics card does evenly.)
+    side = Math.round(window.innerHeight * .9); place = null;
+    his.width = his.height = Math.round(Math.min(1080, window.innerHeight * (window.devicePixelRatio || 1)) * .9 * sharp);
+    his.style.width = his.style.height = side + "px"; his.style.left = Math.round((window.innerWidth - side) / 2) + "px";
   }
   window.addEventListener("resize", size); size();
   function arc(x, y, r, from, to, width, colour) { g.beginPath(); g.arc(x, y, r, from, to); g.lineWidth = width; g.strokeStyle = colour; g.stroke(); }
@@ -668,7 +672,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
   }
   // Him as the PC draws him: in the middle, small beside what stands there, or his voice alone.
   function core(ms, dt, time) {
-    var w = window.innerWidth, h = window.innerHeight, sounds = playing.length && sound.currentTime < free, sum = 0, k, target, now = new Date(), alone = here && !(here.kind === "music" && !$("cover").className);
+    var h = window.innerHeight, sounds = playing.length && sound.currentTime < free, sum = 0, k, target, now = new Date(), alone = here && !(here.kind === "music" && !$("cover").className);
     if (sounds) {
       ear.getFloatTimeDomainData(moment); for (k = 0; k < moment.length; k++) sum += moment[k] * moment[k];
       active = time;
@@ -676,9 +680,12 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
     target = Math.min(1, Math.sqrt(sum / moment.length) * 6); loud += (target - loud) * (1 - Math.pow(target > loud ? .5 : .88, dt * 60));
     him.hear(moment, sound.sampleRate, loud, sounds);
     him.state(sounds ? 3 : state === "thinking" ? 2 : state === "listening" ? 1 : 0, away, time - active > 12000, false);
-    his.style.display = alone && talk < .02 ? "none" : "";
-    if (alone && talk < .02) return;
-    him.draw(dt, his.width / w, w / 2, h * (alone ? .86 : here ? .36 : .42), h * (alone ? .2 : .215), alone, now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds() + now.getMilliseconds() / 1000);
+    // (Taken away he is emptied, so that he comes back with a new picture, not with his last one.)
+    if (alone && talk < .02) { if (!his.style.display) { his.style.display = "none"; him.clear(); } return; }
+    his.style.display = "";
+    var top = Math.round(h * (alone ? .86 : here ? .36 : .42) - side / 2) + "px";
+    if (top !== place) his.style.top = place = top;
+    him.draw(dt, his.width / side, side / 2, side / 2, h * (alone ? .2 : .215), alone, now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds() + now.getMilliseconds() / 1000);
   }
   function paint(ms) {
     var dt = Math.min(.1, (ms - last) / 1000), t = ms / 1000, w = canvas.width, h = canvas.height, sum = 0, k; last = ms;

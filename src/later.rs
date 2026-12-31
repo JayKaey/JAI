@@ -1681,6 +1681,34 @@ pub fn order(text: &str) -> Option<Value> {
         let c = BETWEEN.captures(text).filter(|c| only_a_time(&c["time"]) && !["me", "us", "mir", "uns"].contains(&c["whom"].to_lowercase().as_str()))?;
         Some(format!("{}, {} {}", &c["time"], &c["front"], &c["rest"]))
     });
+    // ("Start the countdown at ten to twelve on the TV": when stands before where. "Two Minutes to Midnight" is a song, and
+    // what is to be written there may hold a time of its own.)
+    static THERE: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"(?i)^(?P<what>(?:(?:please|bitte),? )?(?:start|begin|show|put|play|open|launch|switch|turn|watch|stop|pause|zeige?|starte?|spiele?|öffne|schalte?|mach) .+?),? ",
+            r"(?P<where>(?:on|auf) (?:the |my |our |dem |meinem |unserem )?(?:living room )?(?:tv|television|big screen|fernseher))[.!?\s]*$"
+        ))
+    });
+    static WHEN: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"(?i)^(?:(?:(?:tomorrow|tonight|today|heute|morgen)(?: \w+)? )?(?:at|um|gegen) |in (?:\d|an? |half |one |two |three |five |ten |fifteen |twenty |thirty |einer? |zwei |drei |fünf |zehn |fünfzehn |zwanzig |dreißig ))")
+    });
+    let turned = turned.or_else(|| {
+        let c = THERE.captures(text)?;
+        let what = c.name("what")?.as_str();
+        let at = what.match_indices(' ').skip(1).map(|(at, _)| at).find(|at| {
+            let time = &what[at + 1..];
+            WHEN.is_match(time) && only_a_time(time)
+        })?;
+        // ("Put welcome, dinner at eight on the TV", "put the volume at 20 on the TV": no time of the order's.)
+        ASKING.with(|asking| asking.set(true));
+        let so = reading(text);
+        ASKING.with(|asking| asking.set(false));
+        let lower = what.to_lowercase();
+        if matches!(&so, Reading::Call(tool, args) if tool == "tv" && (args["what"] == "sign" || args["action"] == "say")) || lower.contains("volume") || lower.contains("lautstärke") {
+            return None;
+        }
+        Some(format!("{} {}{}", &what[..at], &c["where"], &what[at..]))
+    });
     let text = turned.as_deref().unwrap_or(text);
     if !cfg!(test) {
         if let Some((_, decided, _)) = lock(&DECIDED).iter().find(|(said, _, at)| said == text && at.elapsed() < Duration::from_secs(2)) {
@@ -2719,6 +2747,23 @@ pub(crate) fn forget_all() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn when_may_stand_before_where() {
+        for (said, at, told) in [
+            ("Start the countdown at 11:50 pm on the TV", "23:50", "Start the countdown on the TV"),
+
+            ("Zeig den Countdown um 23:50 Uhr auf dem Fernseher", "23:50", "Zeig den Countdown auf dem Fernseher"),
+
+            ("Show the fireworks at midnight on the TV", "00:00", "Show the fireworks on the TV"),
+        ] {
+            let args = crate::phrasings::route(said).unwrap_or_default().1;
+            assert_eq!((args["at"].as_str(), args["order"].as_str()), (Some(at), Some(told)), "{said}");
+        }
+        for said in ["Play two minutes to midnight on the TV", "Play the day after tomorrow on the TV", "Play Rock Around the Clock on the TV", "Put the volume at 20 on the TV", "Write dinner at eight on the TV", "Put a sign that says dinner at eight on the TV", "Put welcome, dinner at eight on the TV", "Start the countdown on the TV"] {
+            assert_eq!(order(said), None, "{said}");
+        }
+    }
+
     #[test]
     fn what_the_model_tells_waits_for_its_time() {
         for (said, told) in [("In ten minutes tell me about black holes", "tell me about black holes"), ("Give me a riddle in ten minutes", "Give me a riddle"), ("Tell me a joke in ten minutes", "Tell me a joke"), ("In zehn Minuten erzähl mir etwas über Rom", "erzähl mir etwas über Rom")] {

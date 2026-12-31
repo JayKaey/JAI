@@ -1054,7 +1054,12 @@ pub async fn come(ctx: &ToolContext, then: &Value) -> Result<Option<String>, Str
             return Err(e);
         }
     }
-    if !open && !wait_until(Duration::from_secs(20), there).await {
+    let mut stands = open || wait_until(Duration::from_secs(20), there).await;
+    // (A TV that was only just switched on may have swallowed the first word.)
+    if let (false, true, Some(app)) = (stands, is_open(), &app) {
+        stands = start(&tv, app).await && wait_until(Duration::from_secs(12), there).await;
+    }
+    if !stands {
         let by_address = start_page && app.is_none();
         let opened = if by_address { browse(vault, &tv, &format!("http://{me}:{port}/tv?k={key}")).await.map(drop) } else { browser_afresh(&tv).await };
         info!("[TV] {}: {opened:?}", if app.is_some() { "His app didn't open his page; the browser" } else if start_page { "No start page of his; the address" } else { "It took no address; its browser" });

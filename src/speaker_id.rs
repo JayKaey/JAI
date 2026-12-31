@@ -263,6 +263,12 @@ const SHORT_ALLOWANCE: f32 = 0.10;
 /// bar still passes: the same person goes on talking.
 pub const TRUST_LASTS: std::time::Duration = std::time::Duration::from_secs(30);
 const TRUST_ALLOWANCE: f32 = 0.10;
+/// So much is asked at the most where music or other people lay over a voice. (A thousand stretches of some ninety strangers, as they
+/// were, under music, among others' talk, and with that taken away: one came to 0.36, all others stayed under 0.34. Sir's own bar has
+/// grown to 0.43, and with music as loud as he is three of four sentences of his fell short of that.)
+const OVERLAID_BAR: f32 = 0.35;
+/// And so like him is he nearly always there, a stranger one time out of nine: enough for a pause or the volume.
+pub const HALF_HEARD: f32 = 0.20;
 /// A sentence shorter than this teaches nothing about a voice.
 const LEARN_MS: u32 = 1000;
 /// The grown print weighs its latest sentences: this many count.
@@ -331,6 +337,20 @@ impl VoicePrint {
         let bar = full - if speech_ms < SHORT_MS { SHORT_ALLOWANCE } else { 0.0 };
         let sure = score >= bar;
         Judged { his: sure || (trusted && score >= bar - TRUST_ALLOWANCE), sure, score, bar, plain: speech_ms >= SHORT_MS && score >= full, anchor: likeness(clip, &self.print) }
+    }
+
+    /// What the lock makes of a clip in which something lay over the voice, by the better of its two prints: as it sounds, and with
+    /// that taken away. (It teaches nothing.)
+    pub fn judge_overlaid(&self, clips: [&[f32]; 2]) -> Judged {
+        let by = |print: &VoicePrint| {
+            let score = clips.iter().map(|clip| print.likeness_of(clip)).fold(f32::MIN, f32::max);
+            let bar = print.bar().min(OVERLAID_BAR);
+            Judged { his: score >= bar, sure: score >= bar, score, bar, plain: false, anchor: score }
+        };
+        let judged = by(self);
+        // (As in `hear`: on another PC of Sir's his own voice has every right too.)
+        let sir = lock(&SHARED_SIR).as_ref().filter(|sir| sir.print.len() == clips[0].len()).map(by);
+        sir.filter(|sir| sir.his && !judged.his).unwrap_or(judged)
     }
 
     /// Whether a clip's print is Sir's voice by its own likeness, and how alike they are.

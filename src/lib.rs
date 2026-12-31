@@ -248,6 +248,7 @@ mod foods;
 mod how_i_work;
 mod big_words;
 mod loans;
+mod loud_room;
 mod unit_price;
 mod circuits;
 mod esp32;
@@ -308,6 +309,7 @@ mod media;
 mod media_grabber;
 mod meaning;
 mod memory;
+mod microphones;
 mod mid_talk;
 mod mind_activity;
 mod missing;
@@ -1089,6 +1091,7 @@ pub fn run() -> ExitCode {
         let models = std::path::Path::new(&models).parent().unwrap_or(std::path::Path::new("models"));
         speaker_id::set_models_dir(models);
         sound_sense::set_models_dir(models);
+        loud_room::set_models_dir(models);
         meaning::set_models_dir(models);
         hud_feel::set_voice_known(speaker_id::known(&db).is_some());
         // What he has learnt about how Sir's words reach him: kept beside it. (A scripted

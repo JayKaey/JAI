@@ -284,7 +284,7 @@ pub fn command(s: &str) -> Option<Value> {
         re(&format!(r"{LEAD}(?:count ?down (?:to|until|till|for|bis|zu|zum) {YEAR}|(?:new year'?s?(?: eve)?|neujahrs?|silvester)[ -]?count ?down|count ?down the last (?:\w+ )?seconds (?:of the (?:old )?year|(?:to|until|till|before) (?:midnight|(?:the )?new year))){ALOUD}$|^zähle? (?:die (?:zeit|stunden|sekunden) )?bis (?:neujahr|zum neuen jahr)(?: (?:runter|herunter))?{ALOUD}$"))
     });
     // ("Start the countdown", "count down the last ten seconds": on the year's last day there is but one.)
-    static TODAY: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^(?:(?:please|bitte) )?(?:(?:start|begin|launch|do|put on|run|starte?|beginne?) (?:the |our |den )?count ?down(?: (?:to|until|till|bis) (?:midnight|mitternacht))?|count ?down (?:to midnight|bis mitternacht)|count(?: ?down)? the last (?:\w+ )?seconds|zähle? die letzten (?:\w+ )?sekunden(?: bis (?:mitternacht|neujahr|zum neuen jahr))?(?: (?:runter|herunter))?)(?: now| jetzt)?{ALOUD}$")));
+    static TODAY: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^(?:(?:please|bitte) )?(?:(?:start|begin|launch|do|put on|run|show(?: me| us)?|open|starte?|beginne?|zeige?(?: mir| uns)?|öffne) (?:the |our |den )?count ?down(?: (?:to|until|till|bis) (?:midnight|mitternacht))?|put the count ?down on (?:my |the |this )?(?:screen|pc|monitor)|count ?down (?:to midnight|bis mitternacht)|count(?: ?down)? the last (?:\w+ )?seconds|zähle? die letzten (?:\w+ )?sekunden(?: bis (?:mitternacht|neujahr|zum neuen jahr))?(?: (?:runter|herunter))?)(?: now| jetzt)?{ALOUD}$")));
     static FIRE: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"{LEAD}(?:fireworks?(?: show| display)?|feuerwerk)$")));
     static END: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:stop|end|close|cancel|turn off|beende|stoppe?|schließe?|mach) (?:the |my |das |den )?(?:fireworks?(?: show)?|feuerwerk|(?:new year'?s?|neujahrs?|silvester)[ -]?count ?down)(?: aus| zu)?$"));
     let s = &s.trim().trim_end_matches(['?', '.', '!']).trim().replacen("count us down", "count down", 1);
@@ -302,6 +302,14 @@ pub fn command(s: &str) -> Option<Value> {
     let c = COUNT.captures(s)?;
     let next = Local::now().year() + 1;
     c.name("year").is_none_or(|year| year.as_str().parse() == Ok(next)).then(|| json!({"action": "new_year"}))
+}
+
+/// "Will you count down tonight?", "When does the countdown start?": a question about it, on the year's last day.
+pub fn asked(said: &str) -> Option<String> {
+    static ASKED: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"(?i)^(?:(?:and|so|hey|jai|jay)[, ]+)*(?:(?:will|do|are) you (?:going to |gonna )?(?:count|counting)(?: us)? down(?: (?:with us|for us|aloud|out loud|tonight|at midnight))*|(?:when|what time) (?:does|do|will|is) (?:the |your |you )?count ?down(?: (?:start|begin|be|tonight))*|zählst du (?:heute (?:abend|nacht) )?(?:mit uns |für uns )?runter|wann (?:beginnt|startet|ist|kommt) der countdown)[?.! ]*$")
+    });
+    ASKED.is_match(said.trim()).then(|| if is_open() { "It is running, Sir. The last ten seconds I say aloud.".into() } else { "Whenever you like, Sir. Shall I start the countdown?".into() })
 }
 
 pub(crate) fn last_day(today: chrono::NaiveDate) -> bool {
@@ -366,7 +374,7 @@ mod tests {
         for said in ["show me fireworks", "fireworks", "let off some fireworks", "zeig mir ein feuerwerk", "start the fireworks"] {
             assert_eq!(command(said), Some(json!({"action": "fireworks"})), "{said}");
         }
-        for said in ["start the countdown", "count down the last ten seconds", "begin the countdown now", "start the countdown to midnight", "count us down to midnight", "count the last ten seconds out loud", "zähl die letzten zehn sekunden bis mitternacht runter", "zähl die letzten zehn sekunden runter"] {
+        for said in ["show me the countdown", "zeig mir den countdown", "put the countdown on my screen", "start the countdown", "count down the last ten seconds", "begin the countdown now", "start the countdown to midnight", "count us down to midnight", "count the last ten seconds out loud", "zähl die letzten zehn sekunden bis mitternacht runter", "zähl die letzten zehn sekunden runter"] {
             assert_eq!(command(said).is_some(), last_day(Local::now().date_naive()), "{said}");
         }
         assert_eq!(command("stop the fireworks"), Some(json!({"action": "end_show"})));

@@ -239,6 +239,33 @@ often writes such an order as a report ("Jay paused the music"), one like that c
 light things such as music and volume; whatever needs more care he does only for a plain order. He does
 not listen along while the listening lock is on, over his own voice, or under another name than Jay.
 
+**In a loud room.** Loud music and other people's talk no longer cover you. While the room is loud he
+tells by a second, cleared sound whether you speak and whether you said his name. The words he reads from
+the sound as it was; where those lead nowhere he takes the music away and reads them once more. Where
+others talk he follows your voice alone: so he knows where your sentence begins and where it ends, and
+reads only what you said, a question as well as an order; “Next song, Jay.” in the middle of a talk counts
+as “Jay, next song.” does. What you asked is answered at once when it is somebody else who talks on, not
+when the talk is over. He knows your voice from the orders you gave him (the clips he keeps on this PC;
+without one he hears as before). For all this he fetches three files once, by himself, the first time he
+needs them (92 MB). Beside a game he does without them: the processor is the game's then. On the phone's
+page the end of your sentence is found in a loud room too, and “Hands-free” hears you there.
+
+The voice lock listens to the moment you said it in, not to all that was said around it, and where music
+or other people lay over you it takes them away and asks a little less of your voice than in a quiet room.
+Tried with some ninety strangers' voices, alone, under music and among others' talk: none of a thousand
+stretches passed for the owner's. Only a pause, a stop, the next song and the volume he takes there from a
+voice that is no more than a little like yours.
+
+Your guests may give him orders for a while: “My friends can talk to you tonight”, “Guest mode until
+midnight”, “Listen to my friends for two hours” (ten minutes where you name no time). “Stop listening to my
+friends” ends it. While a Discord call is on, “my friends” are those in the call.
+
+What to expect: a little louder than the music, or than the people around you, you get two orders of three
+through at least, and nearly all when you speak clearly. Where either is as loud as you are it is nearly
+every second one; it used to be one in twenty-five. With music and guests at once you must be clearly
+louder than both. What is louder than you are still drowns you: then come nearer to a microphone, or
+speak up.
+
 On 153 invented sentences in English and German, 80 of them meant for somebody else
 (`tests/fixtures/addressee.json`), he is right nine times out of ten. `jai.log` says for every sentence what
 tipped the scales (`[ADDRESSEE]`).
@@ -959,7 +986,8 @@ real programs only, never for the PC or the sound.
 
 Sonora is the player he drives, through its own pipe (`sonora.rs`). A song, an album, an artist
 or one of Sir's playlists starts there at once, private and not downloaded ones too: by its link
-from the library, else by Sonora's own search. "Shuffle my playlist Gym" plays it with shuffle on.
+from the library, else by Sonora's own search. "Shuffle my playlist Gym" plays it with shuffle on;
+"shuffle my playlist" alone shuffles what plays, and "play my playlist" asks which one.
 A playlist or an album plays as it does when you open it and press Play: he opens its page in
 Sonora and presses that page's own Play, through the accessibility interface (UI Automation on
 Windows, AT-SPI on KDE). Sonora's pipe can only put a list's songs into the queue by hand, where
@@ -1581,8 +1609,8 @@ the note" closes that too. "What's on the board?" names his board, blocks, windo
 "Count down to New Year" opens a clock with the time that is left: seconds on the outer ring, minutes
 and hours on the two inside it. The last ten seconds stand large and he counts them aloud (they tick while his
 voice is muted); at midnight fireworks go up for a minute and a half over the year's figures, with their sound,
-and he wishes a happy new year. On the last day of the year "start the countdown" and "count down the last ten
-seconds out loud" mean the same. On the TV the countdown stands over your music, which plays on and
+and he wishes a happy new year. On the last day of the year "start the countdown", "show me the countdown" and
+"count down the last ten seconds out loud" mean the same; by itself it never opens. On the TV the countdown stands over your music, which plays on and
 gets quieter while he counts.
 "Wish Max a happy new year at midnight" waits until then and asks before the message goes out.
 "Show me fireworks" has them at once, "stop the fireworks" ends them. "When does the new year start in
@@ -2346,9 +2374,9 @@ volume is set on its sink input as it appears, and the rain and noise and the me
 record through ALSA as his voice does. He hears through the sound server itself (PipeWire's
 Pulse side, in Rust): there every microphone has the name Plasma's settings give it, while ALSA
 offers only the default one. He listens to the default microphone and keeps the PC's others
-open beside it, and when the default stays silent while another hears speech (a headset whose
-microphone is off) he switches to that one, as on Windows. A microphone chosen in his settings
-is heard alone. Without a Pulse server (no `pipewire-pulse`) he hears ALSA's default microphone.
+open beside it. When you begin to speak and another one hears you much better (6 dB and more over its
+own room), or the default stays silent (a headset whose microphone is off), he goes on with that
+one, as on Windows. A microphone chosen in his settings is heard alone. Without a Pulse server (no `pipewire-pulse`) he hears ALSA's default microphone.
 At login he may come before the sound server: for two minutes he looks every five seconds which
 microphones there are, then every half minute, and opens them once they are others than before, so
 one plugged in later is heard too (never in the middle of a sentence).
@@ -3658,6 +3686,16 @@ made-up voices.
 The same ear goes along with everything that is being said, every part of it once: about a
 twenty-fifth of one core while somebody speaks, nothing while it is quiet. Only where it finds his name
 does the good ear read the few seconds around it, up to five times until the order is clear.
+
+In a loud room (its quietest tenth of six seconds over −42 dB) the ear for speech and that ear hear the
+sound without its music and noise as well: [GTCRN](https://github.com/Xiaobin-Rong/gtcrn) (MIT, half a megabyte,
+a twenty-fifth of a core; `loud_room.rs`), with a seventh of the raw sound left in it. Where somebody talks whose
+voice is not yours, [VoxLock](https://huggingface.co/arbazsiddiqui/voxlock) (Apache-2.0, 78 MB, fetched once) takes
+your voice out of it as it goes on: about half a core, only while others talk, not beside a game, and not on a
+processor that cannot keep up with it. After half an hour of talk without an order in it (a television's, perhaps)
+it listens only where the small ear may have heard his name. A sentence that leads nowhere under music goes
+through [DPDFNet](https://huggingface.co/Ceva-IP/DPDFNet) (CEVA, Apache-2.0, 14 MB, fetched once), which takes the
+music away: a second or two for one sentence. For your sentences in a quiet room none of this runs.
 
 "How are my frames?" ("wie viele FPS habe ich?") counts the game's pictures for two seconds and
 tells the frame rate and the slowest hundredth. "Why is my game lagging?" ("warum ruckelt mein
