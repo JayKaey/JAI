@@ -95,6 +95,13 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-31",
         name: "The last evening of the year",
         entries: &[
+            better("Your guests find the right song", "While they type, matching songs appear with band and length. A tap or the Tab key takes one."),
+            better("Your guests' page after an update", "Its code stays good and their wishes stay: a new start of his no longer closes it."),
+            better("Louder and quieter on your phone", "“Make it louder”, “turn the music down” and “mute it” mean the TV too while it plays."),
+            fixed("“No subtitles” and its like", "“No shuffle”, “no more lyrics”, “no guest mode” switch it off. They used to switch it on."),
+            fixed("“Stop the news”", "He stops reading. That and “close the news” used to bring you new headlines."),
+            fixed("“Said a timer for ten minutes”", "A “set” heard as “said” sets it all the same."),
+            better("What he did, on your phone", "Where he says nothing the page names it: “TV at 24” instead of “Done.”."),
             new("He understands you anywhere", "Loud music, other people talking: he hears his name and your words all the same.", "hear_anywhere"),
             better("The microphone that hears you best", "Where another microphone hears you much better than his own, he goes on with that one."),
             new("Your phone listens behind other apps", "Switch on “Hands-free” on his page in Safari: he hears you while you use another app.", "phone_ear"),
@@ -2438,9 +2445,9 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "party_guests",
         title: "A page for your guests",
-        what: "A code stands on the TV, or on this PC's screen while he isn't there. Whoever scans it with a phone gets a small page, in English or German, and can do three things: wish for a song, which goes to the end of Sonora's queue; write a line, which everyone reads on the TV; send a picture, which stands on the TV for a moment and is kept in your Pictures, in a folder of that evening. Nobody needs an app or an account.",
+        what: "A code stands on the TV, or on this PC's screen while he isn't there. Whoever scans it with a phone gets a small page, in English or German, and can do three things: wish for a song, which goes to the end of Sonora's queue (while they type, the matching songs appear, and a tap takes the right one); write a line, which everyone reads on the TV; send a picture, which stands on the TV for a moment and is kept in your Pictures, in a folder of that evening. Nobody needs an app or an account.",
         say: &["Jay, let my guests in.", "Jay, show the party code on the TV.", "Jay, who wished for this song?", "Jay, what did my guests write?", "Jay, close the party page."],
-        know: "The code holds a key for this evening alone: it ends when you close the page, after fourteen hours, or when he restarts. What a guest writes is shown and never carried out. With an address for the whole world set up, a guest needs no Wi-Fi of yours; else the page works in your home network, without encryption.",
+        know: "The code holds a key for this evening alone: it ends when you close the page, or after fourteen hours. A new start of his ends nothing. What a guest writes is shown and never carried out. With an address for the whole world set up, a guest needs no Wi-Fi of yours; else the page works in your home network, without encryption.",
     },
     Explanation {
         id: "phone_page",

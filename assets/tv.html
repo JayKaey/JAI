@@ -526,7 +526,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Barl
   function figures(text, beat) {
     var box = $("big"); if (text === written) return;
     // (As large as the ring about them allows.)
-    written = text; box.textContent = ""; box.style.fontSize = (beat ? 24 : Math.min(15, 33 / (text.length * .64 - (text.split(":").length - 1) * .34))) + "vw";
+    written = text; box.textContent = ""; box.style.fontSize = (beat ? 24 : Math.min(15, Math.min(33, 59 * window.innerHeight / window.innerWidth) / (text.length * .64 - (text.split(":").length - 1) * .34))) + "vw";
     text.split("").forEach(function (c) { var i = document.createElement("i"); i.textContent = c; if (c === ":") i.className = "c"; box.appendChild(i); });
     box.className = ""; if (beat) { box.offsetWidth; box.className = "beat"; }
   }

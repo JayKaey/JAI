@@ -506,8 +506,16 @@ pub fn plan(text: &str, ctx: &ReflexContext) -> Option<Plan> {
         }
     }
     // ("Turn off night light and do not disturb": the second alone would turn it on.)
-    if let Some(plan) = one_each(&text).and_then(|each| resolved(each.into_iter().map(|one| (one, false)).collect(), ctx)).filter(|plan| plan.count() >= 2) {
-        return Some(plan);
+    if let Some(each) = one_each(&text) {
+        let of = |each: Vec<String>| resolved(each.into_iter().map(|one| (one, false)).collect(), ctx);
+        if let Some(plan) = of(each.clone()).filter(|plan| plan.count() >= 2) {
+            return Some(plan);
+        }
+        // ("Close the weather and the news", of which one is not open: the second alone would open it.)
+        // (Only what is to go from the screen: of "turn off the TV and the PC" no half is done alone.)
+        if ["close ", "quit ", "hide ", "schließ ", "schließe "].iter().any(|ends| each[0].starts_with(ends)) && !each.iter().any(|one| crate::system_power::request(one).is_some()) {
+            return of(each.into_iter().filter(|one| resolve(one, ctx).is_some()).collect()).filter(|plan| plan.count() >= 1);
+        }
     }
     // ("Open Discord and play Thunderstruck on repeat": three orders.)
     let of_a_clause = |(clause, then): (String, bool)| match as_played(&clause) {
@@ -952,6 +960,8 @@ mod tests {
         let calls = |said: &str| plan(said, &idle()).map(|plan| plan.calls.iter().map(|call| (call.tool, call.args["action"].as_str().or(call.args["value"].as_str()).unwrap_or("").to_string())).collect::<Vec<_>>()).unwrap_or_default();
         assert_eq!(calls("Mach Musik und Licht aus"), [("control_music", "pause".to_string()), (crate::smart_home::TOOL, "off".to_string())]);
         assert_eq!(calls("Close Discord and Steam").len(), 2);
+        // (The news are not open: they are not opened now.)
+        assert_eq!(plan("Close Discord and the news", &idle()).map(|plan| plan.calls.iter().map(|call| call.tool).collect::<Vec<_>>()), Some(vec!["close_application"]));
         // (Each at its own time.)
         assert_eq!(calls("Open Discord at eight and Steam at nine").len(), 2);
         assert_eq!(calls("Turn off the lights at ten and the music at eleven").len(), 2);

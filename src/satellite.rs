@@ -374,7 +374,8 @@ async fn handle_party<S: AsyncWrite + Unpin>(stream: &mut S, app: &Jai, req: &Re
         }
         _ if !open => Err("closed"),
         ("GET", "/party/now") => Ok(party::now().await),
-        ("POST", "/party/song") => party::wish(app.tools(), &from, &of("name"), &of("text")).await.map(|song| json!({ "song": song })),
+        ("POST", "/party/songs") => party::songs(&of("text")).await,
+        ("POST", "/party/song") => party::wish(app.tools(), &from, &of("name"), &of("text"), body["n"].as_u64()).await.map(|song| json!({ "song": song })),
         ("POST", "/party/quiz") => crate::party_quiz::phone(&of("id"), &party::named(&of("name")), &body),
         ("POST", "/party/line") => party::line(&from, &of("name"), &of("text")).map(|()| json!({})),
         ("POST", "/party/picture") => {
@@ -769,7 +770,7 @@ async fn chat_turn(app: &Jai, text: &str) -> Value {
         return json!({ "reply": "Yes, Sir?" });
     }
     match app.ask(text, Duration::from_secs(90)).await {
-        Some(reply) => json!({ "reply": reply }),
+        Some((reply, did)) => json!({ "reply": reply, "did": did }),
         None => json!({ "reply": "", "error": "JAI is still working on it." }),
     }
 }
@@ -1415,6 +1416,7 @@ pub fn start(app: Jai, shutdown: tokio_util::sync::CancellationToken) {
         info!("[SATELLITE] Disabled in the settings.");
         return;
     }
+    crate::party_guests::take_up();
     // A separate loopback-only origin avoids exposing a plain HTTP listener on the LAN.
     // It uses the same authenticated handler as the local HTTPS service. With worldwide access
     // switched off it waits until Sir asks for phone access (`worldwide_tunnel::kick`).

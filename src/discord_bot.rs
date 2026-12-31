@@ -1322,7 +1322,7 @@ struct AppHost {
 
 /// One turn of Sir's (from his DM or his voice in the call) and the reply's text.
 async fn turn(app: &crate::app::Jai, text: &str) -> Option<String> {
-    app.ask(text, Duration::from_secs(120)).await
+    app.ask(text, Duration::from_secs(120)).await.map(|(reply, _)| reply)
 }
 
 impl Host for AppHost {

@@ -896,7 +896,7 @@ fn mix_command(text: &str) -> Option<Value> {
 fn app_list(phrase: &str) -> Option<String> {
     let mut names: Vec<String> = Vec::new();
     for part in phrase.split(" and ").flat_map(|p| p.split(" und ")) {
-        let part = part.trim().trim_start_matches("the ").trim_start_matches("my ").trim();
+        let part = part.trim().trim_start_matches("the ").trim_start_matches("my ").trim_start_matches("this ").trim();
         // Whisper writes the possessive without its apostrophe ("discords volume"): a name
         // Sir uses for an app first, as it stands or without that s; then any installed app.
         let forms = [Some(part), part.strip_suffix('s')];
@@ -1081,7 +1081,7 @@ fn volume_phrase(s: &str) -> Option<Value> {
         }
         i += 1;
     }
-    let named = target.join(" ");
+    let named = target.join(" ").trim_start_matches("this ").to_string();
     // "Everything" is the master volume, and so are all the apps.
     let everything = every || matches!(named.as_str(), "everything" | "alles" | "apps" | "programs" | "programme");
     // "Discord to half", "put Discord at 50": a level for an app, by a name Sir uses for it.
@@ -1097,7 +1097,9 @@ fn volume_phrase(s: &str) -> Option<Value> {
     // "Music up", "Discord etwas runter", "Spotify 30": the name and the way or the level, and
     // nothing else. (Not a small digit: "Discord 2" is more likely a name.)
     let said = words.iter().filter(|w| !matches!(**w, "the" | "my" | "die" | "meine" | "a" | "bit" | "little" | "etwas" | "bisschen" | "ein" | "more" | "noch" | "much" | "lot" | "viel")).count();
-    let bare = alias && (direction != 0 || level.is_some_and(|l| l >= 10)) && said == target.len() + 1;
+    // ("Song 12" is its number, "lyrics up" brings them.)
+    let (numbered, shown) = (matches!(named.as_str(), "song" | "track" | "lied" | "video" | "film" | "movie"), named.ends_with("lyrics"));
+    let bare = alias && !shown && (direction != 0 || !numbered && level.is_some_and(|l| l >= 10)) && said == target.len() + 1;
     if let Some(way) = judged {
         direction = way;
         cue = true;
@@ -7005,7 +7007,11 @@ pub fn live_info_query(text: &str) -> Option<String> {
         r"\b(?:unread|(?:un)?gelesene\w*) (?:\w+ )?(?:news|nachrichten|neuigkeiten)\b|\bmeine[nr]? (?:(?:neue\w*|letzte\w*) )*nachrichten\b|",
         r"\b(?:my|mein\w*) (?:whatsapp|facebook|instagram|insta|discord|telegram|signal|steam|twitter|teams|slack|snapchat|tiktok|reddit) ?(?:\w+ )?(?:news|nachrichten|neuigkeiten)\b"
     )));
-    if s.split_whitespace().count() < 2 || !LIVE_INFO.is_match(&s) || only_tells(text) || HIS_NEWS.is_match(&s) {
+    // ("Close the news" where they are not open is no question either.)
+    static HANDLED: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:close|shut|hide|dismiss|minimi[sz]e|maximi[sz]e|resize|pause|mute|skip|stop|(?:turn|switch) (?:off|up|down)|(?:turn|switch|make|mach\w*|schalte?) .+ (?:off|up|down|bigger|larger|smaller|aus|zu|größer|kleiner)|schließ\w*) ")
+    });
+    if s.split_whitespace().count() < 2 || !LIVE_INFO.is_match(&s) || HANDLED.is_match(&format!("{s} ")) || only_tells(text) || HIS_NEWS.is_match(&s) {
         return None;
     }
     Some(text.trim().trim_end_matches(['?', '.', '!']).trim().to_string())
@@ -7816,6 +7822,7 @@ mod tests {
         assert!(live_info_query("What are the newest patch notes of Roblox?").is_some());
         assert!(live_info_query("Archiviere meine gelesenen Nachrichten").is_none() && live_info_query("Lies meine Facebook Neuigkeiten").is_none() && live_info_query("Was gibt es Neues in den Nachrichten?").is_some());
         assert!(live_info_query("Show me my local news").is_some() && live_info_query("Zeig mir meine lokalen Nachrichten").is_some());
+        assert!(live_info_query("Close the news").is_none() && live_info_query("Make the news bigger").is_none() && live_info_query("Mach die Nachrichten zu").is_none());
     }
 
     #[test]
@@ -10168,7 +10175,7 @@ mod tests {
         for text in ["Is the sound on?", "Is the sound off?", "Is my sound muted?", "Ist der Ton an?", "Ist mein Ton stumm?"] {
             assert_eq!(parse(text), mixer(json!({"action": "muted"})), "{text}");
         }
-        for text in ["Is it too loud?", "Why is it so loud?", "Was ist lauter?"] {
+        for text in ["Is it too loud?", "Why is it so loud?", "Was ist lauter?", "Song 12", "Lyrics up", "Put the lyrics up", "Put the video up"] {
             assert!(volume_phrase(&text.to_lowercase().replace('?', "")).is_none(), "{text} is no request");
         }
         for (text, app, delta) in [
@@ -10553,6 +10560,12 @@ mod tests {
             ("turn Discord down", step("discord", -10)),
             ("Turn down Discord a bit", step("discord", -5)),
             ("turn up the music", step("music", 10)),
+            // (What plays, by another name.)
+            ("Turn the song up", step("song", 10)),
+            ("Make this video louder", step("video", 10)),
+            ("Turn the lyrics down a bit", step("lyrics", -5)),
+            ("Mach den Song leiser", step("song", -10)),
+            ("The film is too loud", step("film", -10)),
             ("Make Spotify louder", step("spotify", 10)),
             ("make spotify a lot louder", step("spotify", 20)),
             ("Discord quieter", step("discord", -10)),

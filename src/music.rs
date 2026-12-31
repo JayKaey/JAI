@@ -844,6 +844,120 @@ fn like_among(tracks: &[IndexedTrack], title: &str, artist: &str) -> Vec<Indexed
     }).take(60).collect()
 }
 
+// --------------------------------------- the songs somebody may mean while they type (`party_guests`) ----
+
+/// A song as it is offered to somebody who types.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Offered {
+    pub title: String,
+    pub artist: String,
+    /// How long it is (0: not known).
+    pub seconds: u64,
+    /// Its link, or its file.
+    pub link: String,
+}
+
+impl Offered {
+    /// "Thunderstruck – AC/DC".
+    pub fn name(&self) -> String {
+        if self.artist.is_empty() { self.title.clone() } else { format!("{} – {}", self.title, self.artist) }
+    }
+}
+
+/// The songs `text` may mean as far as it is typed, the likeliest first: what Sonora finds, and Sir's own.
+pub async fn offered(text: &str, most: usize) -> Vec<Offered> {
+    // (Several guests type at once: Sonora is asked twice at a time and no more.)
+    static ASKING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let typed = text.to_string();
+    let own = tokio::task::spawn_blocking(move || TRACKS.read().map(|tracks| own_songs(&tracks, &typed)).unwrap_or_default());
+    let found = async {
+        let _turn = tokio::time::timeout(Duration::from_secs(1), ASKING.acquire()).await.ok()?.ok()?;
+        pipe(crate::sonora::search(text, "song", 12), Duration::from_secs(3)).await.ok()
+    };
+    let found = found.await.as_ref().map(songs_found).unwrap_or_default();
+    likeliest(text, own.await.unwrap_or_default(), found, most)
+}
+
+/// What Sonora found (`{"hits": […]}`). A remaster is the song itself.
+fn songs_found(found: &Value) -> Vec<Offered> {
+    static REMASTER: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        let r = r"(?:\d{4} )?(?:digital )?remaster(?:ed)?(?: \d{4})?(?: version)?";
+        crate::pattern::re(&format!(r"(?i)\s+-\s+{r}$|\s*[(\[]{r}[)\]]"))
+    });
+    let hit = |hit: &Value| {
+        Some(Offered {
+            title: REMASTER.replace_all(hit["title"].as_str()?, "").trim().to_string(),
+            artist: hit["by"].as_str().unwrap_or("").to_string(),
+            seconds: hit["duration"].as_f64().unwrap_or(0.) as u64,
+            link: hit["link"].as_str().filter(|link| link.starts_with("https://"))?.to_string(),
+        })
+    };
+    found["hits"].as_array().into_iter().flatten().filter_map(hit).collect()
+}
+
+/// The words of a title, a name or what is typed, without accents and apostrophes ("Don’t", "Motörhead").
+fn letters_of(text: &str) -> Vec<String> {
+    let plain = |c: char| match c {
+        'à'..='å' => 'a',
+        'ç' => 'c',
+        'è'..='ë' => 'e',
+        'ì'..='ï' => 'i',
+        'ñ' => 'n',
+        'ò'..='ö' | 'ø' => 'o',
+        'ù'..='ü' => 'u',
+        _ => c,
+    };
+    let text: String = text.to_lowercase().chars().filter(|c| !matches!(c, '\'' | '’' | '‘' | '`' | '´')).map(plain).collect();
+    text.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(String::from).collect()
+}
+
+/// Sir's own songs that hold every word as far as it is typed, those in most of his lists first. A sound file that lies
+/// loose on his drives, or names no artist, is none: that may be anything of his ("Anna - our talk.m4a"), and a guest is
+/// reading.
+fn own_songs(tracks: &[IndexedTrack], text: &str) -> Vec<Offered> {
+    let typed = letters_of(text);
+    let mut found: HashMap<(String, String), (usize, &IndexedTrack)> = HashMap::new();
+    let a_song = |t: &&IndexedTrack| !t.artist.is_empty() && (!t.playlist.is_empty() || crate::sonora::link_of(&t.path).is_some());
+    for t in tracks.iter().filter(|_| !typed.is_empty()).filter(a_song) {
+        let (title, artist) = (letters_of(&t.title), letters_of(&t.artist));
+        // ("acdc", "blink182": as one word.)
+        let whole = [title.concat(), artist.concat()];
+        if typed.iter().all(|word| title.iter().chain(&artist).chain(&whole).any(|known| known.starts_with(word.as_str()))) {
+            found.entry(itself(&t.title, &t.artist)).or_insert((0, t)).0 += 1;
+        }
+    }
+    let mut found: Vec<(usize, &IndexedTrack)> = found.into_values().collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.title.cmp(&b.1.title)));
+    let song = |t: &IndexedTrack| Offered { title: t.title.clone(), artist: t.artist.clone(), seconds: 0, link: crate::sonora::link_of(&t.path).unwrap_or_else(|| t.path.clone()) };
+    found.into_iter().map(|(_, t)| song(t)).collect()
+}
+
+/// The likeliest first, each song once: the one that is called just so, then those that begin so (Sir's own before
+/// others), then the rest as Sonora ranks them; and a remix or a live take nobody typed for behind them all.
+fn likeliest(text: &str, own: Vec<Offered>, found: Vec<Offered>, most: usize) -> Vec<Offered> {
+    static VERSION: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::pattern::re(r"(?i)(?: - |[(\[]).*?\b(remix|live|acoustic|instrumental|karaoke|sped up|slowed|nightcore|demo|cover|hardstyle|techno|edit|mix|tribute|reprise)\b")
+    });
+    let typed = letters_of(text).concat();
+    let place = |song: &Offered, his: bool| {
+        let version = VERSION.captures(&song.title).map(|c| c[1].to_lowercase()).or_else(|| ["karaoke", "tribute"].into_iter().find(|w| song.artist.to_lowercase().contains(w)).map(String::from));
+        let unasked = version.is_some_and(|version| !typed.contains(&letters_of(&version).concat()));
+        let (title, artist) = (letters_of(&crate::music_lyrics::clean_title(&song.title)).concat(), letters_of(crate::lyric_source::lead(&song.artist)).concat());
+        // (The last: "Thunderstruck live", where that was typed.)
+        let ways = [title.clone(), format!("{title}{artist}"), format!("{artist}{title}"), letters_of(&song.title).concat()];
+        let how = if ways.contains(&typed) { 0 } else if ways.iter().any(|way| way.starts_with(&typed)) { 1 } else { 2 };
+        (unasked, how, his == (how == 2))
+    };
+    let his = if found.is_empty() { most } else { most / 2 };
+    let mut all: Vec<((bool, u8, bool), Offered)> = own.into_iter().map(|song| (place(&song, true), song)).collect();
+    all.sort_by_key(|(place, _)| *place);
+    all.truncate(his);
+    all.extend(found.into_iter().map(|song| (place(&song, false), song)));
+    all.sort_by_key(|(place, _)| *place);
+    let mut seen = std::collections::HashSet::new();
+    all.into_iter().map(|(_, song)| song).filter(|song| seen.insert(itself(&song.title, &song.artist))).take(most).collect()
+}
+
 /// Plays these songs one after the other: on Sonora, else his own files in the default player,
 /// else the first of them.
 pub(crate) async fn play_songs(songs: &[IndexedTrack], what: &str) -> Result<String, String> {
@@ -1393,7 +1507,12 @@ impl MusicEngine {
             }
             "queue_add" | "add_to_queue" | "play_next" => {
                 let fresh = sonora_up().await.ok_or(NO_SONORA)?;
-                let (items, what) = self.sonora_items_named(song, playlist, artist, album).await?;
+                // (One picked from a list that was shown is that very song: it is not looked for once more.)
+                let (items, what) = match str_arg(args, &["link"]) {
+                    Some(link) if link.starts_with("https://") => (vec![crate::sonora::Item::Link(link.into())], format!("the song '{}'", song.unwrap_or(link))),
+                    Some(file) => (vec![crate::sonora::Item::Path(file.into())], format!("the song '{}'", song.unwrap_or(file))),
+                    None => self.sonora_items_named(song, playlist, artist, album).await?,
+                };
                 let next = action == "play_next" || str_arg(args, &["position"]).is_some_and(|p| p.eq_ignore_ascii_case("next"));
                 queue_on_sonora(if next { "play-next" } else { "add" }, &items, fresh).await.map_err(|e| said(&e))?;
                 Ok(format!("Queued {what} {}.", if next { "to play next" } else { "at the end of Sonora's queue" }))
@@ -3456,6 +3575,45 @@ mod tests {
         assert_eq!(playlist_of_style(&items, "80s").as_deref(), Some("80s hits"));
         assert_eq!(playlist_of_style(&items, "jazz"), None, "his player looks for one");
         assert_eq!(playlist_of_style(&items, "pop"), None, "Popcorn is no pop");
+    }
+
+    #[test]
+    fn songs_are_offered_while_somebody_types() {
+        let track = |title: &str, artist: &str, playlist: &str| IndexedTrack { title: title.into(), artist: artist.into(), album: String::new(), path: format!("spotify:track:{}", compact(title)), playlist: playlist.into(), source: "test".into() };
+        let his = [
+            track("Thunder Road", "Bruce Springsteen", ""),
+            track("Thunderstruck", "AC/DC", "Rock"),
+            track("Thunderstruck", "AC/DC", "Party"),
+            track("Thunder at grandma's", "", ""),
+            IndexedTrack { path: "/home/max/Downloads/Anna - Thunder talk.m4a".into(), ..track("Thunder talk", "Anna", "") },
+            IndexedTrack { path: "/home/max/Music/kept.flac".into(), ..track("Kept Song", "A Friend", "Party") },
+            track("Ace of Spades", "Motörhead", "Rock"),
+            track("Don’t Stop Me Now - Remastered 2011", "Queen", "Rock"),
+        ];
+        let named = |songs: Vec<Offered>| songs.iter().map(Offered::name).collect::<Vec<_>>();
+        // His own: every word as far as it is typed, those in most of his lists first, nothing without an artist.
+        for (typed, first) in [("thun", "Thunderstruck – AC/DC"), ("acdc th", "Thunderstruck – AC/DC"), ("THUNDER springs", "Thunder Road – Bruce Springsteen"), ("motorhead", "Ace of Spades – Motörhead"), ("dont stop", "Don’t Stop Me Now - Remastered 2011 – Queen"), ("don't stop", "Don’t Stop Me Now - Remastered 2011 – Queen")] {
+            assert_eq!(named(own_songs(&his, typed)).first().map(String::as_str), Some(first), "{typed}");
+        }
+        assert_eq!(named(own_songs(&his, "thun")), ["Thunderstruck – AC/DC", "Thunder Road – Bruce Springsteen"]);
+        assert!(own_songs(&his, "grandma").is_empty() && own_songs(&his, "!?").is_empty() && own_songs(&his, "thunderx").is_empty());
+        // (A loose sound file of his is nobody's business; one he put into a list is a song.)
+        assert!(own_songs(&his, "thunder talk").is_empty() && own_songs(&his, "anna").is_empty());
+        assert_eq!(own_songs(&his, "kept")[0].link, "/home/max/Music/kept.flac");
+        assert_eq!(own_songs(&his, "acdc")[0].link, "https://open.spotify.com/track/thunderstruck");
+        // What Sonora answers, as it does.
+        let hit = |title: &str, by: &str| json!({ "kind": "song", "id": "x", "title": title, "by": by, "duration": 262, "link": format!("https://open.spotify.com/track/{}", compact(&format!("{title}{by}"))) });
+        let answer = json!({ "hits": [hit("Last Christmas - Hardstyle", "Jimix Vendetta"), hit("Last Christmas - Remastered 2009", "Wham!"), hit("Last Christmas (Karaoke Version)", "Sing Along"), hit("All I Want for Christmas Is You", "Mariah Carey"), hit("Last Christmas", "Ariana Grande"), json!({ "title": "no link" })] });
+        let found = songs_found(&answer);
+        assert!(found.len() == 5 && found[1].title == "Last Christmas" && found[1].seconds == 262, "{found:?}");
+        assert_eq!(named(likeliest("last chris", Vec::new(), found.clone(), 4)), ["Last Christmas – Wham!", "Last Christmas – Ariana Grande", "All I Want for Christmas Is You – Mariah Carey", "Last Christmas - Hardstyle – Jimix Vendetta"]);
+        assert_eq!(named(likeliest("last christmas hardstyle", Vec::new(), found, 1)), ["Last Christmas - Hardstyle – Jimix Vendetta"]);
+        // Called just so before what only begins so; his own before others that begin so; each song once.
+        let found = songs_found(&json!({ "hits": [hit("Thunder", "Imagine Dragons"), hit("Thunderstruck", "AC/DC"), hit("Thunder", "Imagine Dragons"), hit("Thunderstruck - Live", "AC/DC"), hit("Thunderbolt", "Somebody")] }));
+        assert_eq!(named(likeliest("thunder", own_songs(&his, "thunder"), found.clone(), 6)), ["Thunder – Imagine Dragons", "Thunderstruck – AC/DC", "Thunder Road – Bruce Springsteen", "Thunderbolt – Somebody"]);
+        assert_eq!(named(likeliest("thunderstruck live", own_songs(&his, "thunderstruck live"), found, 1)), ["Thunderstruck - Live – AC/DC"]);
+        // Without Sonora his own are all there is.
+        assert_eq!(likeliest("thunder", own_songs(&his, "thunder"), Vec::new(), 6).len(), 2);
     }
 
     #[test]

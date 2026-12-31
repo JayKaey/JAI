@@ -1722,6 +1722,18 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
                     if sound(&tv, "SetMute", &format!("<DesiredMute>{}</DesiredMute>", u8::from(on))).await.is_err() {
                         press(vault, &tv, &["KEY_MUTE"]).await?;
                     }
+                    // ("Mute it for a minute": its sound comes back by itself, unless it was muted or unmuted since.)
+                    static TURN: AtomicU64 = AtomicU64::new(0);
+                    let turn = TURN.fetch_add(1, Ordering::AcqRel) + 1;
+                    if let Some(secs) = args["seconds"].as_u64().filter(|_| on) {
+                        let tv = tv.clone();
+                        tokio::spawn(async move {
+                            tokio::time::sleep(Duration::from_secs(secs)).await;
+                            if TURN.load(Ordering::Acquire) == turn {
+                                let _ = sound(&tv, "SetMute", "<DesiredMute>0</DesiredMute>").await;
+                            }
+                        });
+                    }
                     if on { "The TV is muted, Sir." } else { "The TV has its sound back, Sir." }.to_string()
                 }
                 "pause" | "play" => {

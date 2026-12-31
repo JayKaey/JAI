@@ -1,10 +1,11 @@
 //! A page for Sir's guests ("let my guests in"): a code on the TV or on this PC, and whoever scans it with a phone wishes
 //! for a song, writes a line for the TV or sends a picture (`assets/party.html`, served by `satellite.rs`), and plays the
 //! evening's quiz (`party_quiz`). No account, no app and no word with J.A.I. himself: these things and no more, until Sir
-//! closes the page or the morning comes.
+//! closes the page or the morning comes. A new start of his in the middle of the evening ends nothing (`keep`, `take_up`).
 //! What a guest writes is shown, never obeyed.
 
 use crate::kit::say;
+use crate::music::Offered;
 use crate::pattern::{re, Regex};
 use crate::tools::ToolContext;
 use serde_json::{json, Value};
@@ -12,14 +13,16 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
-use tracing::info;
+use tracing::{info, warn};
 
 pub const TOOL: &str = "party_guests";
 
-/// How long the page stays open by itself.
-const EVENING: Duration = Duration::from_secs(14 * 3600);
+/// How long the page stays open by itself, in seconds.
+const EVENING: i64 = 14 * 3600;
 /// Between two things of one phone.
 const BREATH: Duration = Duration::from_secs(4);
+/// So long is a wish at most.
+const WORDS: usize = 80;
 /// More than this of each kind comes in from nobody's evening.
 const MOST: usize = 300;
 
@@ -32,13 +35,16 @@ struct Wish {
 struct Party {
     key: String,
     address: String,
-    since: Instant,
+    /// When it was opened (Unix time).
+    since: i64,
     /// When Sir last asked for its code.
-    shown: Instant,
+    shown: Option<Instant>,
     folder: PathBuf,
     wishes: Vec<Wish>,
     lines: Vec<(String, String)>,
     pictures: Vec<(String, PathBuf)>,
+    /// The songs the guests were shown while they typed: a page names the one that was chosen by its place here.
+    offered: Vec<Offered>,
     /// When each phone last did something.
     last: HashMap<String, Instant>,
 }
@@ -47,17 +53,55 @@ static PARTY: Mutex<Option<Party>> = Mutex::new(None);
 
 fn lock() -> MutexGuard<'static, Option<Party>> {
     let mut party = PARTY.lock().unwrap_or_else(|e| e.into_inner());
-    if party.as_ref().is_some_and(|p| p.since.elapsed() > EVENING) {
+    if party.as_ref().is_some_and(|p| chrono::Local::now().timestamp() - p.since > EVENING) {
         *party = None;
     }
     party
+}
+
+/// The evening as it stands is kept: he may be started anew in the middle of it.
+fn keep() {
+    let kept = lock().as_ref().map(|p| {
+        let wishes: Vec<_> = p.wishes.iter().map(|w| (&w.by, &w.song)).collect();
+        json!({ "key": p.key, "address": p.address, "since": p.since, "folder": p.folder, "wishes": wishes, "lines": p.lines, "pictures": p.pictures })
+    });
+    match kept {
+        Some(kept) => crate::kit::put(TOOL, "open", &kept).unwrap_or_else(|e| warn!("[PARTY] The evening could not be kept: {e}")),
+        None => _ = crate::kit::remove(TOOL, "open"),
+    }
+}
+
+/// The page he had open a moment ago goes on: with its key, so that no guest has to scan the code again.
+pub fn take_up() {
+    let Some(kept) = crate::kit::get(TOOL, "open") else { return };
+    let text = |name: &str| kept[name].as_str().unwrap_or_default().to_string();
+    let pairs = |name: &str| kept[name].as_array().into_iter().flatten().filter_map(|pair| Some((pair[0].as_str()?.to_string(), pair[1].as_str()?.to_string()))).collect::<Vec<_>>();
+    if !text("key").is_empty() {
+        *lock() = Some(Party {
+            key: text("key"),
+            address: text("address"),
+            since: kept["since"].as_i64().unwrap_or(0),
+            shown: None,
+            folder: text("folder").into(),
+            wishes: pairs("wishes").into_iter().map(|(by, song)| Wish { by, song }).collect(),
+            lines: pairs("lines"),
+            pictures: pairs("pictures").into_iter().map(|(by, path)| (by, path.into())).collect(),
+            offered: Vec::new(),
+            last: HashMap::new(),
+        });
+    }
+    if is_open() {
+        info!("[PARTY] The guests' page goes on");
+    } else {
+        keep();
+    }
 }
 
 // ------------------------------------------------------------------------------------ the orders ----
 
 pub fn command(text: &str) -> Option<Value> {
     static OPEN: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^(?:(?:open|start|show|bring up|put up|put|make|create|give me)(?: me| us| my guests| the guests)? (?:the |a |my |our )?(?:party|guests?) (?:page|code|qr code|site|website)(?: (?:on|for|to) (?:the |my |our )?(?:tv|tele|television|guests|friends|party))*|let (?:my |the |our )?(?:guests|friends) (?:in|join|join in|wish for songs|request songs|choose the music|pick the music|send pictures)|(?:öffne|starte|zeig|zeige|mach) (?:mir |uns )?(?:die |den |eine |einen |meine |meinen )?(?:party|gäste) ?(?:seite|code|qr code)(?: (?:auf|am) (?:dem |den |meinem )?(?:tv|fernseher))?(?: auf)?|lass (?:meine |die |unsere )?(?:gäste|freunde) (?:rein|mitmachen|lieder wünschen|songs wünschen|musik wünschen))$")
+        re(r"^(?:(?:(?:open|start|show|bring up|put up|put|make|create|give me)(?: me| us| my guests| the guests)? )?(?:the |a |my |our )?(?:(?:party|guests?) (?:page|code|qr code|site|website)|(?:qr )?(?:code|page|site) for (?:the |my |our )?(?:guests|friends|party))(?: up)?(?: (?:on|for|to) (?:the |my |our )?(?:tv|tele|television|guests|friends|party))*(?: again)?|let (?:my |the |our )?(?:guests|friends) (?:in|join|join in|wish for songs|request songs|choose the music|pick the music|send pictures)|(?:öffne|starte|zeig|zeige|mach) (?:mir |uns )?(?:die |den |eine |einen |meine |meinen )?(?:party|gäste) ?(?:seite|code|qr code)(?: (?:auf|am) (?:dem |den |meinem )?(?:tv|fernseher))?(?: auf)?|lass (?:meine |die |unsere )?(?:gäste|freunde) (?:rein|mitmachen|lieder wünschen|songs wünschen|musik wünschen))$")
     });
     static CLOSE: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^(?:(?:close|end|stop|shut|take down) (?:the |my |our )?(?:party|guests?) (?:page|code|qr code|site|website)|no more (?:guests|wishes|song wishes|requests)|(?:schließ|schließe|beende|mach) (?:die |den )?(?:party|gäste) ?(?:seite|code)(?: zu)?|keine (?:gäste|wünsche) mehr)$")
@@ -149,7 +193,7 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
                 }
             }
             if let Some(party) = lock().as_mut() {
-                party.shown = Instant::now();
+                party.shown = Some(Instant::now());
             }
             crate::tv::tell(&code());
             if crate::tv::page_there() {
@@ -161,6 +205,7 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         }
         "close" => {
             let Some(was) = lock().take() else { return Ok("No party page is open, Sir.".into()) };
+            keep();
             crate::tv::tell(&code());
             info!("[PARTY] Closed: {} wishes, {} lines, {} pictures", was.wishes.len(), was.lines.len(), was.pictures.len());
             format!("The party's page is closed, Sir.{}", came_in(&was).map(|what| format!(" Your guests sent {what}.")).unwrap_or_default())
@@ -245,7 +290,8 @@ fn open(ctx: &ToolContext) -> Result<Option<String>, String> {
     };
     let address = format!("{}/party?k={key}", base.trim_end_matches('/'));
     let folder = pictures().join(format!("Party {}", chrono::Local::now().format("%Y-%m-%d")));
-    *lock() = Some(Party { key, address: address.clone(), since: Instant::now(), shown: Instant::now(), folder, wishes: Vec::new(), lines: Vec::new(), pictures: Vec::new(), last: HashMap::new() });
+    *lock() = Some(Party { key, address: address.clone(), since: chrono::Local::now().timestamp(), shown: Some(Instant::now()), folder, wishes: Vec::new(), lines: Vec::new(), pictures: Vec::new(), offered: Vec::new(), last: HashMap::new() });
+    keep();
     info!("[PARTY] The guests' page is open");
     Ok(Some(address))
 }
@@ -262,7 +308,7 @@ pub fn is_open() -> bool {
 /// The code for the TV's page: its cells row by row, or nothing; and the quiz that runs. It stands there only when Sir has
 /// just asked for it (he, 2026-12-30, of the code: "always visible on the tv. Please fix that"), or players gather.
 pub fn code() -> Value {
-    let shown = lock().as_ref().is_some_and(|party| party.shown.elapsed() < Duration::from_secs(120));
+    let shown = lock().as_ref().is_some_and(|party| party.shown.is_some_and(|at| at.elapsed() < Duration::from_secs(120)));
     let cells = lock().as_ref().and_then(|party| crate::satellite::qr_matrix(&party.address));
     json!({ "code": cells.map(|(side, cells)| json!({ "now": shown, "side": side, "cells": cells.iter().map(|dark| if *dark { '1' } else { '0' }).collect::<String>() })), "quiz": crate::party_quiz::view() })
 }
@@ -310,15 +356,49 @@ fn turn(from: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// A guest wishes for a song: it goes to the end of the queue. What was found for it.
-pub async fn wish(ctx: &ToolContext, from: &str, by: &str, text: &str) -> Result<String, &'static str> {
-    let (by, text) = (named(by), tidy(text, 80));
+/// The songs a guest may mean while they type.
+pub async fn songs(text: &str) -> Result<Value, &'static str> {
+    let text = tidy(text, WORDS);
+    let found = if text.chars().count() < 2 { Vec::new() } else { crate::music::offered(&text, 6).await };
+    Ok(shown(lock().as_mut().ok_or("closed")?, found))
+}
+
+/// These songs as a guest's page shows them, each with its place (`n`) among all that were shown.
+fn shown(party: &mut Party, songs: Vec<Offered>) -> Value {
+    // (Nobody's evening is that long. A place that is forgotten is a wish by its name.)
+    if party.offered.len() > 20_000 {
+        party.offered.clear();
+    }
+    let mut rows = Vec::new();
+    for song in songs {
+        let n = party.offered.iter().position(|known| *known == song).unwrap_or(party.offered.len());
+        let time = if song.seconds > 0 { format!("{}:{:02}", song.seconds / 60, song.seconds % 60) } else { String::new() };
+        rows.push(json!({ "n": n, "title": song.title, "artist": song.artist, "time": time }));
+        if n == party.offered.len() {
+            party.offered.push(song);
+        }
+    }
+    json!({ "songs": rows })
+}
+
+/// The song at place `n`, if it is called what the page says it chose: nothing but what he offered himself can be chosen.
+fn chosen(n: Option<u64>, text: &str) -> Option<Offered> {
+    lock().as_ref()?.offered.get(n? as usize).filter(|song| tidy(&song.name(), WORDS) == text).cloned()
+}
+
+/// A guest wishes for a song (`n`: chosen from those they were shown): it goes to the end of the queue. What was found for it.
+pub async fn wish(ctx: &ToolContext, from: &str, by: &str, text: &str, n: Option<u64>) -> Result<String, &'static str> {
+    let (by, text) = (named(by), tidy(text, WORDS));
     if text.is_empty() {
         return Err("empty");
     }
     turn(from)?;
-    // (His words are the name of a song and nothing else: no model reads them.)
-    let queued = ctx.execute("control_music", &json!({ "action": "queue_add", "song_name": text })).await;
+    // (Their words are the name of a song and nothing else: no model reads them.)
+    let args = match chosen(n, &text) {
+        Some(song) => json!({ "action": "queue_add", "song_name": song.name(), "link": song.link }),
+        None => json!({ "action": "queue_add", "song_name": text }),
+    };
+    let queued = ctx.execute("control_music", &args).await;
     if !queued.success {
         info!("[PARTY] A wish that could not be queued: {}", queued.output.chars().take(120).collect::<String>());
         return Err("music");
@@ -327,6 +407,7 @@ pub async fn wish(ctx: &ToolContext, from: &str, by: &str, text: &str) -> Result
     if let Some(party) = lock().as_mut() {
         party.wishes.push(Wish { by: by.clone(), song: song.clone() });
     }
+    keep();
     crate::tv::tell(&json!({ "guest": { "by": by, "song": song } }));
     Ok(song)
 }
@@ -346,6 +427,7 @@ pub fn line(from: &str, by: &str, text: &str) -> Result<(), &'static str> {
     if let Some(party) = lock().as_mut() {
         party.lines.push((by.clone(), text.clone()));
     }
+    keep();
     crate::tv::tell(&json!({ "guest": { "by": by, "line": text } }));
     Ok(())
 }
@@ -375,6 +457,7 @@ pub fn picture(from: &str, by: &str, file: &[u8]) -> Result<(), &'static str> {
         party.pictures.push((by.clone(), path));
         party.pictures.len() - 1
     };
+    keep();
     crate::tv::tell(&json!({ "guest": { "by": by, "picture": n } }));
     Ok(())
 }
@@ -422,11 +505,11 @@ mod tests {
     fn a_guest_does_three_things_and_nothing_without_the_key() {
         let _one = crate::kit::test_lock();
         let folder = std::env::temp_dir().join(format!("jai-party-{}", std::process::id()));
-        *lock() = Some(Party { key: "abc".into(), address: "http://192.0.2.1:8443/party?k=abc".into(), since: Instant::now(), shown: Instant::now(), folder: folder.clone(), wishes: Vec::new(), lines: Vec::new(), pictures: Vec::new(), last: HashMap::new() });
+        *lock() = Some(Party { key: "abc".into(), address: "http://192.0.2.1:8443/party?k=abc".into(), since: chrono::Local::now().timestamp(), shown: Some(Instant::now()), folder: folder.clone(), wishes: Vec::new(), lines: Vec::new(), pictures: Vec::new(), offered: Vec::new(), last: HashMap::new() });
         assert!(holds("abc") && !holds("") && !holds("abd"));
         assert!(code()["code"]["cells"].as_str().is_some_and(|cells| cells.len() == (code()["code"]["side"].as_u64().unwrap() as usize).pow(2)));
         assert_eq!(code()["code"]["now"], true, "he has just asked for it");
-        lock().as_mut().unwrap().shown -= Duration::from_secs(600);
+        lock().as_mut().unwrap().shown = None;
         assert_eq!(code()["code"]["now"], false, "a page opened later does not show it again");
         // A line: on one line, cut, and not two at once from one phone.
         line("phone", " Max\n Mustermann ", "Happy\nnew   year!").unwrap();
@@ -459,7 +542,30 @@ mod tests {
         assert_eq!(of("Turbo Lover", "Judas Priest"), None);
         lock().as_mut().unwrap().wishes.truncate(1);
         assert_eq!(came_in(lock().as_ref().unwrap()).as_deref(), Some("one song, 2 lines and one picture"));
+        // While they type: every song has its place, the same one twice the same, and only what was offered can be chosen.
+        let song = |title: &str, link: &str| Offered { title: title.into(), artist: "AC/DC".into(), seconds: 292, link: link.into() };
+        let rows = shown(lock().as_mut().unwrap(), vec![song("Thunderstruck", "https://a"), song("Hells Bells", "https://b")]);
+        assert_eq!(rows["songs"][0], json!({ "n": 0, "title": "Thunderstruck", "artist": "AC/DC", "time": "4:52" }));
+        assert_eq!(shown(lock().as_mut().unwrap(), vec![song("Hells Bells", "https://b"), song("Jailbreak", "https://c")])["songs"][0]["n"], 1);
+        assert_eq!(chosen(Some(1), "Hells Bells – AC/DC").map(|song| song.link).as_deref(), Some("https://b"));
+        for (n, text) in [(Some(1), "Thunderstruck – AC/DC"), (Some(9), "Hells Bells – AC/DC"), (None, "Hells Bells – AC/DC")] {
+            assert_eq!(chosen(n, text), None, "{n:?} {text}");
+        }
+        // He is started anew: the same key opens the same evening, until it is over or Sir closes it.
+        keep();
         *lock() = None;
+        take_up();
+        assert!(holds("abc") && code()["code"]["now"] == false);
+        assert_eq!(came_in(lock().as_ref().unwrap()).as_deref(), Some("one song, 2 lines and one picture"));
+        assert!(picture_file(0).is_some());
+        lock().as_mut().unwrap().since -= EVENING + 60;
+        assert!(!holds("abc"), "the evening is over");
+        take_up();
+        assert!(holds("abc"), "as it was last kept");
+        *lock() = None;
+        keep();
+        take_up();
+        assert!(!holds("abc"), "closed is closed");
         assert!(!holds("abc") && line("x", "Max", "hello") == Err("closed") && code()["code"].is_null());
         let _ = std::fs::remove_dir_all(folder);
     }

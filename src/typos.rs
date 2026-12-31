@@ -358,6 +358,18 @@ fn misheard(text: &str) -> Option<String> {
             // "What's 5 plus 5" (nine times that week, 2026-12-15).
             (r"(?i)^was(?:\s+at)?\s+(\d+(?:[.,]\d+)?\s*(?:plus|minus|times|divided by|[-+*/x])\s*\d)", "what's $1"),
             (r"(?i)\bwake\s+world\b", "wake word"),
+            // "Set a timer" (New Year's Eve 2026: "Jay said a timer.").
+            (r"(?i)^(?:said|sat)\s+((?:the\s+)?volume\b|(?:an?|the|my)\s+(?:[\w-]+\s+){0,3}(?:timer|alarm|reminder|countdown)\b)", "set $1"),
+            // "No subtitles" is no "No, …" before an order: it switched them on.
+            (
+                concat!(
+                    r"(?i)^(?:no|keine?n?)(?:\s+more)?\s+(shuffle|repeat|subtitles?|captions?|(?:party\s+)?lyrics|voice\s+lock|guest\s+mode|(?:hand\s+)?gestures|hand\s+control",
+                    r"|dark\s+mode|night\s+light|dictation|visuali[sz]er|screen\s?saver|full\s?screen|fireworks|stand\s?by|sleep|untertitel)(?:,?\s+(?:please|now|any\s?more|mehr|bitte))*$"
+                ),
+                "turn off $1",
+            ),
+            (r"(?i)^(?:no(?:\s+more)?|stop\s+the)\s+shuffling$", "turn off shuffle"),
+            (r"(?i)^no\s+more\s+(news|headlines|weather)$", "stop reading the $1"),
             // His own orders of 2026-12-23: "learn my face", "open your camera", "close yourself".
             (r"(?i)^(learn|remember|memori[sz]e|save|forget)\s+my\s+(?:faith|phase|fate|faze)$", "$1 my face"),
             (r"(?i)^(open|close|show|show\s+me|hide|start|stop|use|turn\s+on|turn\s+off)\s+(your|the|my)\s+(?:cancer|cameron|camry|camaro)$", "$1 $2 camera"),
@@ -602,11 +614,20 @@ mod tests {
             ("open your cancer", "open your camera"),
             ("Cross yourself.", "close yourself"),
             ("can you please clothes yourself", "can you please close yourself"),
+            // New Year's Eve 2026.
+            ("Said a timer.", "set a timer"),
+            ("said the volume to 30.", "set the volume to 30"),
+            ("Sat a five minute timer", "set a five minute timer"),
+            ("No subtitles, please.", "turn off subtitles"),
+            ("No more party lyrics.", "turn off party lyrics"),
+            ("No shuffling", "turn off shuffle"),
+            ("Kein Shuffle mehr", "turn off Shuffle"),
         ] {
             assert_eq!(normalize_user_input_typos(heard), normalize_user_input_typos(meant), "{heard}");
         }
         // As it is, where it is a sentence of its own.
-        for said in ["The pulse is fine", "I paused it", "Is the mutant movie good?", "said nothing", "Stop watching me", "What's this called?", "What's this mix's name?", "Watch the earth closely", "closely related topics", "Closely watch my GPU", "Stop. Sing me a song.", "Stop. Bring up the console.", "Stop. Something is wrong.", "End. Meeting over", "was 5 minutes late", "Was ist 5 plus 5", "learn my phases", "show me your cancer research", "They crossed the street themselves", "my clothes"] {
+        // ("No, subtitles": the thing he meant instead; "no repeat of last year" is no order.)
+        for said in ["No, subtitles", "No, Firefox", "No Firefox", "no repeat of last year", "Said a prayer", "He said the volume is fine", "The pulse is fine", "I paused it", "Is the mutant movie good?", "said nothing", "Stop watching me", "What's this called?", "What's this mix's name?", "Watch the earth closely", "closely related topics", "Closely watch my GPU", "Stop. Sing me a song.", "Stop. Bring up the console.", "Stop. Something is wrong.", "End. Meeting over", "was 5 minutes late", "Was ist 5 plus 5", "learn my phases", "show me your cancer research", "They crossed the street themselves", "my clothes"] {
             assert_eq!(misheard(said), None, "{said}");
         }
     }

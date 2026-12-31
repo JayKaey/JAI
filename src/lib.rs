@@ -1098,8 +1098,7 @@ pub fn run() -> ExitCode {
         // What he has learnt about how Sir's words reach him: kept beside it. (A scripted
         // session learns for its own run only and reads nothing of Sir's.)
         if !platform::in_test_session() {
-            // (The kit's notes, snippets, rules and layouts: in the same database.)
-            kit::set_db(&db);
+
             // The orders Sir put off before he was last closed: what is still ahead waits on,
             // what fell due meanwhile is dropped and told once.
             later::load();
@@ -1581,6 +1580,11 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     pim.start_background();
     // WhatsApp listener + auto-responder, and the mobile satellite (phone GPS, chat).
     stark_tools.stark.start_background(&stark_tools, store.clone());
+    // (The kit's notes, snippets, rules and layouts are in his database: open before the pages, since the guests' page
+    // that stood open goes on.)
+    if !platform::in_test_session() {
+        kit::set_db(&store.read(|c| c.memory_db_path.clone()));
+    }
     satellite::start(app.clone(), shutdown.clone());
     // On another PC than Sir's: his PC's orders, version and voice (`fleet`).
     tokio::spawn(fleet::client(app.clone()));

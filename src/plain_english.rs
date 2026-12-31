@@ -634,6 +634,17 @@ fn in_other_words(s: &str) -> Option<String> {
     use chrono::Datelike;
     let today = chrono::Local::now().date_naive();
     let last_day = today.format("%m-%d").to_string() == "12-31";
+    // ("Stop reading the news", "enough weather": he looked them up anew, and talked on.)
+    static ENOUGH: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:stop|mute|silence|shut up about|enough(?: of)?|(?:thats|that is) enough(?: of)?|stopp?|genug(?: von)?|schluss mit|hör auf(?: mit)?)",
+            r"(?: (?:reading|telling|talking|saying|giving)(?: me)?(?: about)?)?(?: (?:the|all|this|that|die|den|das|dem|der))* (?:news|headlines?|weather|forecast|nachrichten|neuigkeiten|schlagzeilen|wetter(?:bericht)?)",
+            r"(?: (?:now|aloud|out loud|report|vorzulesen|vorlesen|jetzt))*$"
+        ))
+    });
+    if ENOUGH.is_match(s) {
+        return Some("stop talking".into());
+    }
     static BEST_GAME: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:whats|what is|what was|which was|which is) my (?:(?:top|favou?rite|best) )?game of the year$|^was war mein (?:lieblings)?spiel des jahres$"));
     if BEST_GAME.is_match(s) {
         return Some(format!("what did i play most {}", crate::look_back::of_the_year(today)));
@@ -1182,6 +1193,9 @@ mod tests {
             ("Show me the gesture list", "which gestures do i have"),
             ("Noch mal von vorne", "start this song over"),
 
+            ("Stop reading the news", "stop talking"),
+            ("That's enough weather", "stop talking"),
+            ("Hör auf die Nachrichten vorzulesen", "stop talking"),
             ("Halve the volume", "turn the volume down by half"),
             ("Change your colour", "change the theme"),
             ("Pause hand control for ten minutes", "turn off hand control for ten minutes"),

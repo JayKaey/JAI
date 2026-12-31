@@ -226,21 +226,34 @@ pub fn clear() {
     }
 }
 
-/// "Volume up" on the phone's page, while he or his music sounds from the TV: that call for the TV's own volume. (None: the PC's.)
+/// "Volume up", "turn the music down" on the phone's page, while he or his music sounds from the TV: that call for the TV's own
+/// volume. (None: the PC's.)
 pub fn louder(tool: &str, args: &Value) -> Option<Value> {
-    let there = tool == "control_audio_mixer" && crate::gui::far::on_the_page() && (crate::tv::on_stage() || crate::tv_player::on());
+    let there = matches!(tool, "control_audio_mixer" | "media_and_volume_control") && crate::gui::far::on_the_page() && (crate::tv::on_stage() || crate::tv_player::on());
     there.then(|| of_the_tv(args)).flatten()
 }
 
 /// (The TV's steps are larger than the PC's; a level is meant as Sir says it.)
 fn of_the_tv(args: &Value) -> Option<Value> {
+    // (What sounds there he hears by the TV's volume alone; another program is the PC's.)
+    let of = match args["apps"].as_array().map(Vec::as_slice) {
+        None => args,
+        Some([one]) => one,
+        Some(_) => return None,
+    };
+    if !crate::audio_mixer::at_large(of["app"].as_str()) {
+        return None;
+    }
+    let by = |by: f64| json!({ "action": "volume", "by": (by / 2.5).abs().ceil().copysign(by) as i64 });
     Some(match args["action"].as_str()? {
-        "change_master" => {
-            let by = args["delta"].as_f64()?;
-            json!({ "action": "volume", "by": (by / 2.5).abs().ceil().copysign(by) as i64 })
-        }
-        "set_master" => json!({ "action": "volume", "to": args["level"].as_i64()? }),
-        action @ ("mute_master" | "unmute_master") => json!({ "action": "mute", "on": action == "mute_master" }),
+        "change_master" | "change_app" => by(args["delta"].as_f64()?),
+        "volume_up" => by(10.0),
+        "volume_down" => by(-10.0),
+        "set_master" | "set_app" | "set_apps" | "set_volume" => json!({ "action": "volume", "to": of["level"].as_i64()? }),
+        // ("Mute it for a minute.")
+        "mute_master" | "mute_app" if args["seconds"].is_number() => json!({ "action": "mute", "on": true, "seconds": args["seconds"] }),
+        "mute_master" | "mute_app" | "mute" => json!({ "action": "mute", "on": true }),
+        "unmute_master" | "unmute_app" | "unmute" => json!({ "action": "mute", "on": false }),
         _ => return None,
     })
 }
@@ -1088,10 +1101,19 @@ mod tests {
             (json!({"action": "set_master", "level": 30}), json!({"action": "volume", "to": 30})),
             (json!({"action": "mute_master"}), json!({"action": "mute", "on": true})),
             (json!({"action": "unmute_master"}), json!({"action": "mute", "on": false})),
+            // ("Turn the music down", "set the music to 30", "make the song louder": it sounds there.)
+            (json!({"action": "change_app", "app": "music", "delta": -10}), json!({"action": "volume", "by": -4})),
+            (json!({"action": "set_apps", "apps": [{"app": "music", "level": 30}]}), json!({"action": "volume", "to": 30})),
+            (json!({"action": "mute_app", "app": "party lyrics"}), json!({"action": "mute", "on": true})),
+            (json!({"action": "mute_app", "app": "it", "seconds": 60}), json!({"action": "mute", "on": true, "seconds": 60})),
+            (json!({"action": "change_app", "app": "video", "delta": 5}), json!({"action": "volume", "by": 2})),
+            (json!({"action": "volume_up"}), json!({"action": "volume", "by": 4})),
         ] {
             assert_eq!(of_the_tv(&pc), Some(tv), "{pc}");
         }
         // A program's own volume, or half as loud, is the PC's.
+        assert!(of_the_tv(&json!({"action": "change_app", "app": "discord", "delta": 10})).is_none());
+        assert!(of_the_tv(&json!({"action": "set_apps", "apps": [{"app": "music", "level": 30}, {"app": "discord", "level": 50}]})).is_none());
         assert!(of_the_tv(&json!({"action": "set_app", "app": "Discord", "level": 30})).is_none());
         assert!(of_the_tv(&json!({"action": "change_master", "app": null, "times": 0.5})).is_none());
         // At the PC, and with nothing on the TV, it is the PC's as ever.

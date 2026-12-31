@@ -89,6 +89,14 @@ const ALIASES: &[(&str, &[&str])] = &[
     ("music", &["sonora", "spotify"]),
     ("musik", &["sonora", "spotify"]),
     ("the music", &["sonora", "spotify"]),
+    ("song", &["sonora", "spotify"]),
+    ("track", &["sonora", "spotify"]),
+    ("lied", &["sonora", "spotify"]),
+    ("lyrics", &["sonora", "spotify"]),
+    ("party lyrics", &["sonora", "spotify"]),
+    ("video", FILMS),
+    ("film", FILMS),
+    ("movie", FILMS),
     ("steam", &["steam", "steamwebhelper"]),
     ("vlc", &["vlc"]),
     ("teams", &["ms-teams", "teams"]),
@@ -106,6 +114,8 @@ const ALIASES: &[(&str, &[&str])] = &[
     ("system sounds", &["system sounds"]),
     ("systemsounds", &["system sounds"]),
 ];
+
+const FILMS: &[&str] = &["chrome", "msedge", "firefox", "brave", "opera", "vlc", "mpv"];
 
 /// "The game": no name of its own, it is what the mixer finds at that moment (`game_sessions`).
 const GAME: &str = "<the game>";
@@ -432,6 +442,14 @@ fn target_of(app: Option<&str>) -> Target {
         return Target::Master;
     }
     Target::App(named)
+}
+
+/// Whether a request is about what one hears at large, and not about one program: the whole PC, the music, the film (or
+/// "it", where the last request was about that).
+pub fn at_large(app: Option<&str>) -> bool {
+    let Target::App(named) = target_of(app) else { return true };
+    let music = targets("music");
+    matches!(named.as_str(), "video" | "film" | "movie") || targets(&named).iter().all(|program| music.contains(program))
 }
 
 /// Whether a session belongs to an app Sir named.

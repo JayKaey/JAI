@@ -782,8 +782,8 @@ async function chat(text) {
   try {
     const r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, views: true, at: MINE }) });
     const j = await r.json();
-    put(waiting, j.reply || j.error || "Done.");
-    if (!j.tv) say(j.reply); if (on === "view") toast(j.reply || j.error || "Done."); shows(j);
+    put(waiting, j.reply || j.error || j.did || "Done.");
+    if (!j.tv) say(j.reply); if (on === "view") toast(j.reply || j.error || j.did || "Done."); shows(j);
   } catch (e) { put(waiting, "Link lost: " + e); }
   busy = false;
 }
@@ -794,7 +794,7 @@ async function order(key) {
   if (key.classList.contains("works")) return;
   if (held && key.dataset.q === "Resume the music") listen(true);
   key.classList.add("works");
-  try { const j = await post("/api/chat", { text: key.dataset.q, views: true, at: MINE }); toast(j.reply || j.error || "Done."); shows(j); } catch (e) { toast("Link lost."); }
+  try { const j = await post("/api/chat", { text: key.dataset.q, views: true, at: MINE }); toast(j.reply || j.error || j.did || "Done."); shows(j); } catch (e) { toast("Link lost."); }
   key.classList.remove("works"); setTimeout(poll, 300);
 }
 
@@ -1032,7 +1032,7 @@ async function talkEnd(nothing) {
     const r = await fetch("/api/voice?views=1&at=" + MINE, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: out.buffer });
     const j = await r.json();
     put(mine, j.heard || "(nothing heard)");
-    put(waiting, j.reply || j.error || "Done."); if (!j.tv) say(j.reply); if (on === "view") toast(j.reply || j.error || "I did not catch that."); shows(j);
+    put(waiting, j.reply || j.error || j.did || "Done."); if (!j.tv) say(j.reply); if (on === "view") toast(j.reply || j.error || j.did || "I did not catch that."); shows(j);
   } catch (e) { mine.remove(); put(waiting, "Link lost: " + e); }
   busy = false;
 }
@@ -1175,7 +1175,7 @@ async function heardAfar(out, sound) {
   try {
     const j = await (await fetch("/api/voice?afar=1&views=1&at=" + MINE + (sound ? "&sound=1" : ""), { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: out.buffer })).json();
     if (!j.heard) return;   // not for him: nothing of it is kept
-    add(j.heard, "sir"); add(j.reply || j.error || "Done.", "jai"); if (!j.tv) say(j.reply); shows(j);
+    add(j.heard, "sir"); add(j.reply || j.error || j.did || "Done.", "jai"); if (!j.tv) say(j.reply); shows(j);
   } catch (e) {}
 }
 $("ear").onchange = () => { if ($("ear").checked) earOn().catch((e) => { earOff(); $("ear").checked = false; add("The microphone is not available here: " + e.message, "push"); }); else earOff(); };

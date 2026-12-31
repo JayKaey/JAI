@@ -4160,16 +4160,19 @@ impl Jai {
     }
 
     /// Sir's request from elsewhere (his phone's page, Discord) and the answer to this very one:
-    /// never the rest of the answer it cut off, nor what he says of his own meanwhile.
-    pub async fn ask(&self, text: &str, limit: Duration) -> Option<String> {
+    /// never the rest of the answer it cut off, nor what he says of his own meanwhile. (With it the few words the HUD
+    /// shows for a deed done without a word: "40 %", "Paused".)
+    pub async fn ask(&self, text: &str, limit: Duration) -> Option<(String, String)> {
         let mut events = self.subscribe();
         self.handle_command(HudCommand::Chat { text: text.to_string() }).await;
         // (None: "hold on" has no answer.)
-        let Some(id) = self.turn_lock().as_ref().map(|turn| turn.id.clone()) else { return Some(String::new()) };
+        let Some(id) = self.turn_lock().as_ref().map(|turn| turn.id.clone()) else { return Some(Default::default()) };
         let answer = async {
+            let mut did = String::new();
             loop {
                 match events.recv().await {
-                    Ok(HudEvent::AssistantDone { message_id, text, .. }) if message_id == id => return Some(text),
+                    Ok(HudEvent::AssistantDone { message_id, text, .. }) if message_id == id => return Some((text, did)),
+                    Ok(HudEvent::QuickAction { label, .. }) => did = label,
                     Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
                 }

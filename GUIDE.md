@@ -3506,9 +3506,12 @@ this PC's screen; "show the party code on the TV" brings him there with it), for
 you ask for it, and while players gather for a quiz. Whoever scans it with a phone gets a page (`assets/party.html`, in English or
 German) and can do three things: wish for a song, which goes to the end of Sonora's queue; write a line,
 which stands on the TV for eight seconds; send a picture, which stands there for nine and is kept in your
-Pictures, in "Party" and the day. "Who wished for this song?", "what did my guests write?" and "close the
-party page" are yours alone. The code holds a key for this evening: it ends with the page, after fourteen
-hours or when he restarts, and opens nothing else of his. What a guest writes is shown, never carried
+Pictures, in "Party" and the day. While they type a song, up to six that match stand below, with band and
+length: what Sonora's provider finds and what you have yourself (`music::offered`). A tap takes one, and so
+does the Tab key; the first is what the key below takes, too. Files of yours without an artist are never
+shown there. With Sonora closed they see your own songs alone. "Who wished for this song?", "what did my guests write?" and "close the
+party page" are yours alone. The code holds a key for this evening: it ends with the page or after fourteen
+hours, not with a new start of his, and opens nothing else of his. What a guest writes is shown, never carried
 out. A phone sends one thing every four seconds; a picture arrives without the place it was taken at.
 "Show the pictures my guests sent" puts the evening's folder on the TV, or on this PC's screen.
 
