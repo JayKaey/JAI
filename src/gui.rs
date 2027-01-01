@@ -4752,7 +4752,6 @@ impl HudApp {
     fn new(cc: &eframe::CreationContext<'_>, app: Jai, rt: Handle, model: Arc<Mutex<HudModel>>, restore: Option<[i32; 4]>) -> Self {
         holo::install_fonts(&cc.egui_ctx);
         configure_style(&cc.egui_ctx, app.config().read(|c| c.interface.font_scale));
-        crate::theme_store::attach_database(&app.config().read(|c| c.memory_db_path.clone()));
         *lock(&SHARED.ctx) = Some(cc.egui_ctx.clone());
         // (A hand that points beside a button of his is drawn to it.)
         cc.egui_ctx.on_end_pass("controls", Arc::new(|ctx| {

@@ -1083,9 +1083,14 @@ pub fn run() -> ExitCode {
         info!("[KDE] My menu entry now names this program, so KDE lets me see and move windows");
     }
     // The window's icon is drawn, not loaded: it is drawn now, beside the start, so that the
-    // window does not wait for it later on the main thread. (In a theme he saved it is drawn again
-    // once his themes are read: `app_icon::follow`.)
-    let theme = theme_store::resolve(&cfg.interface.hud_palette);
+    // window does not wait for it later on the main thread. His theme is on before that, and before
+    // anybody asks him for it: the phone's page is given its colours as it is served (Sir, 2027-01-01,
+    // of the app: "sometimes when i open the app it has the wrong theme"), and where he has no window
+    // nobody else would put it on.
+    theme_store::attach_database(&cfg.memory_db_path);
+    theme_store::follow(&cfg.interface.hud_palette);
+    holo_theme::finish_fade();
+    let theme = holo_theme::current();
     let _ = std::thread::Builder::new().name("jai-icon".into()).spawn(move || app_icon::wear(theme));
     let runtime = match crash_guard::runtime_builder().build() {
         Ok(rt) => rt,

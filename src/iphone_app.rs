@@ -13,7 +13,9 @@
 use crate::config::ConfigStore;
 use crate::vault::Vault;
 use base64::Engine;
+use idevice::afc::AfcClient;
 use idevice::amfi::AmfiClient;
+use idevice::heartbeat::HeartbeatClient;
 use idevice::lockdown::LockdownClient;
 use idevice::misagent::MisagentClient;
 use idevice::pairing_file::PairingFile;
@@ -234,6 +236,9 @@ fn plain(what: impl std::fmt::Display) -> String {
     if has(&["maximum number of app", "app id limit", "10 app ids"]) {
         return "That Apple ID made ten apps within a week, which is all Apple allows. It goes on in a few days.".into();
     }
+    if has(&["socket io failed"]) {
+        return "The line to the device broke off. It has to stay unlocked and in this Wi-Fi meanwhile.".into();
+    }
     if has(&["applicationverificationfailed", "0xe8008"]) {
         return "The phone did not take the signature.".into();
     }
@@ -408,8 +413,34 @@ pub fn cable(rt: &tokio::runtime::Handle) -> Vec<(String, String, String)> {
 /// The way to a phone: over the cable, else through the Wi-Fi to where it was last.
 enum Way {
     Cable(UsbmuxdProvider),
-    Air(TcpProvider),
+    Air(TcpProvider, #[allow(dead_code)] Alive),
     Second(Box<Second>),
+}
+
+/// The sign of life a phone wants through the Wi-Fi: it hangs up on whoever gives it none, an iPad as soon as the first file comes.
+/// It calls every few seconds and says when it will again; this answers for as long as it is kept.
+struct Alive(tokio::task::JoinHandle<()>);
+
+impl Alive {
+    async fn to(air: &TcpProvider) -> Result<Self, IdeviceError> {
+        let mut line = HeartbeatClient::connect(air).await?;
+        let mut again = line.get_marco(8).await?;
+        line.send_polo().await?;
+        Ok(Self(tokio::spawn(async move {
+            while let Ok(next) = line.get_marco(again + 10).await {
+                again = next;
+                if line.send_polo().await.is_err() {
+                    break;
+                }
+            }
+        })))
+    }
+}
+
+impl Drop for Alive {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 /// The second way through the Wi-Fi: the phone's services, in a tunnel that stands as long as its first line does.
@@ -430,7 +461,7 @@ impl Way {
         };
         match self {
             Way::Cable(to) => install_app(to, app, part).await,
-            Way::Air(to) => install_app(to, app, part).await,
+            Way::Air(to, _) => install_app(to, app, part).await,
             Way::Second(to) => install_app_rsd(&mut to.inside, &mut to.services, app, part).await,
         }
         .map_err(plain)
@@ -440,7 +471,7 @@ impl Way {
     async fn signs(&mut self, profile: Vec<u8>) -> Result<(), String> {
         let keeper = match self {
             Way::Cable(to) => MisagentClient::connect(to).await,
-            Way::Air(to) => MisagentClient::connect(to).await,
+            Way::Air(to, _) => MisagentClient::connect(to).await,
             Way::Second(to) => MisagentClient::connect_rsd(&mut to.inside, &mut to.services).await,
         };
         keeper.map_err(plain)?.install(profile).await.map_err(plain)
@@ -480,8 +511,8 @@ async fn way(vault: &Vault, phone: &Phone) -> Result<Way, String> {
     }
     let mut why = Vec::new();
     if door {
-        match takes(at, &papers).await {
-            Ok(air) => return Ok(Way::Air(air)),
+        match open(at, &papers).await {
+            Ok(way) => return Ok(way),
             Err(e) => why.push(format!("the door for a trusted PC: {e}")),
         }
     }
@@ -505,6 +536,22 @@ async fn takes(at: IpAddr, papers: &PairingFile) -> Result<TcpProvider, String> 
         Ok(Ok(())) => Ok(air),
         Ok(Err(e)) => Err(plain(e)),
         Err(_) => Err("no answer".into()),
+    }
+}
+
+/// … and where it lets this PC at its files too, which is tried before anything is fetched or signed.
+async fn open(at: IpAddr, papers: &PairingFile) -> Result<Way, String> {
+    let air = takes(at, papers).await?;
+    let goes = async {
+        let alive = Alive::to(&air).await?;
+        AfcClient::connect(&air).await?.list_dir("/").await?;
+        Ok::<_, IdeviceError>(alive)
+    };
+    match timeout(Duration::from_secs(20), goes).await {
+        Ok(Ok(alive)) => Ok(Way::Air(air, alive)),
+        // (Its own words leave out what went wrong on the line.)
+        Ok(Err(e)) => Err(format!("its files: {e:?}")),
+        Err(_) => Err("its files: no answer".into()),
     }
 }
 
@@ -613,7 +660,7 @@ async fn the_app(http: &reqwest::Client, pc: &Value) -> Result<(PathBuf, String)
     let (packed, version) = match std::env::var_os("JAI_IPA") {
         Some(other) => (PathBuf::from(other), crate::fleet::VERSION.to_string()),
         None => {
-            let (version, file) = newest_app(http).await?;
+            let (version, file) = newest_app(http, 30).await?;
             let (url, size, sum) = (file["browser_download_url"].as_str().unwrap_or(""), file["size"].as_u64().unwrap_or(0), file["digest"].as_str().unwrap_or("").trim_start_matches("sha256:").to_string());
             let name = format!("JAI-iOS-{version}.ipa");
             for old in std::fs::read_dir(&folder).into_iter().flatten().flatten().filter(|old| *old.file_name() != *name) {
@@ -630,10 +677,10 @@ async fn the_app(http: &reqwest::Client, pc: &Value) -> Result<(PathBuf, String)
     Ok((app, version))
 }
 
-/// The newest app there is: GitHub is asked once in half an hour at most.
-async fn newest_app(http: &reqwest::Client) -> Result<(String, Value), String> {
+/// The newest app there is, by what GitHub said at most so many minutes ago.
+async fn newest_app(http: &reqwest::Client, minutes: u64) -> Result<(String, Value), String> {
     static LAST: Mutex<Option<(Instant, (String, Value))>> = Mutex::new(None);
-    if let Some((_, app)) = lock(&LAST).as_ref().filter(|(at, _)| at.elapsed() < Duration::from_secs(1800)) {
+    if let Some((_, app)) = lock(&LAST).as_ref().filter(|(at, _)| at.elapsed() < Duration::from_secs(60 * minutes)) {
         return Ok(app.clone());
     }
     let releases: Value = http.get("https://api.github.com/repos/JayKaey/JAI/releases?per_page=20").header("User-Agent", "J.A.I.").send().await.map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
@@ -866,7 +913,7 @@ pub async fn renew_now(vault: &Vault, config: &ConfigStore, udid: &str, asks: bo
         *work = Some(Work { doing: format!("Renewing the app on {}", phone.name), part: 0.3, ..Default::default() });
     }
     // (Where the newest one is there already, it runs on, and only its signature is a new one.)
-    let whole = newest_app(&reqwest::Client::new()).await.is_ok_and(|(newest, _)| newest != phone.app);
+    let whole = newest_app(&reqwest::Client::new(), 3).await.is_ok_and(|(newest, _)| newest != phone.app);
     // (First the sign-in, where one is due: the phone would sleep again meanwhile.)
     let end = match if asks { session(vault, true).await.map(drop) } else { Ok(()) } {
         Ok(()) => keep(vault, config, &phone, whole).await,
@@ -886,7 +933,7 @@ fn asks(all: &[Phone], from: IpAddr, at: &str) -> Option<Phone> {
 /// What its settings page shows: the app there, until when its signature holds, the newest there is, and what goes on.
 pub async fn told(from: IpAddr, at: &str) -> Value {
     let Some(phone) = asks(&phones(), from, at) else { return json!({}) };
-    let newest = newest_app(&reqwest::Client::new()).await.ok().map(|(newest, _)| newest);
+    let newest = newest_app(&reqwest::Client::new(), 3).await.ok().map(|(newest, _)| newest);
     json!({ "app": phone.app, "until": phone.until, "newest": newest, "doing": work().map(|work| work.doing), "why": fault() })
 }
 
@@ -910,7 +957,7 @@ pub fn watch(tools: crate::tools::ToolContext) {
             for phone in phones() {
                 let waits = later.get(&phone.udid).is_some_and(|until| *until > Instant::now());
                 let (now, runs) = (chrono::Utc::now().timestamp(), tools.stark.phone.connected());
-                let newest = if !waits && takes_new(&phone, now, runs) { newest_app(&reqwest::Client::new()).await.ok().map(|(newest, _)| newest) } else { None };
+                let newest = if !waits && takes_new(&phone, now, runs) { newest_app(&reqwest::Client::new(), 30).await.ok().map(|(newest, _)| newest) } else { None };
                 let Some(whole) = needs(&phone, now, newest.as_deref(), runs).filter(|_| !waits && work().is_none()) else { continue };
                 let (vault, limit) = (tools.pim.config().vault(), Duration::from_secs(1200));
                 match timeout(limit, keep(&vault, &tools.config, &phone, whole)).await.unwrap_or_else(|_| Err("it went on and on".into())) {
@@ -985,6 +1032,7 @@ mod tests {
         assert!(plain(" \u{25CF} GrandSlam error during app token request\n \u{25CF} Auth error -22411: This action cannot be completed at this time").contains("once more"));
         assert!(plain("Developer error 1100: Your session has expired. Please log in.").contains("once more"));
         assert!(plain("HTTP 429 Too Many Requests").contains("pause"));
+        assert!(plain("\n \u{25CF} device socket io failed\n \u{2570} somewhere.rs:154").contains("broke off"));
         assert!(plain("This device has reached the maximum number of installed apps using a free developer profile").contains("three apps"));
         assert!(plain("No developer teams available").contains("developer.apple.com"));
         assert_eq!(plain("\u{25CF} Something else\n  at somewhere"), "Something else");

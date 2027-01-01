@@ -2165,7 +2165,8 @@ is there without a PC.
   it is left, this PC renews the signature by itself over the Wi-Fi at home, or over the cable; nothing
   is installed anew and the app runs on. It looks every five minutes, and whenever you open the app at home (the phone is
   unlocked then). Over the Wi-Fi it has two ways in, the one for a trusted PC and, where a newer iOS keeps that shut, the one
-  for developers; both are made ready on the cable the first time. A new version comes the same way by itself, while the app is closed and it has been
+  for developers; both are made ready on the cable the first time. On the first the device calls every few seconds and
+  hangs up on whoever does not answer: the PC does, and tries the way before it fetches or signs anything. A new version comes the same way by itself, while the app is closed and it has been
   there for eight hours ("Renew it now" in the window fetches it at once). What is on its pages it has from this PC, so that is new without any of this. The window shows until when it holds. Was the phone away from home for a week, the app opens again once
   it is renewed. The password goes to Apple alone and is not kept; what lies sealed in the vault is Apple's
   token for signing, which holds for a year. After that, or where Apple wants to know you again, "Renew it now" in the window asks for

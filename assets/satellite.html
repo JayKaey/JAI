@@ -522,13 +522,18 @@ function wear(c) {
 var him = null, colours = null, complex = false, layers = [0, 0, 0, 0], doing = "idle", detail = "", sirs = 0, loud = 0, moment = new Float32Array(1024);
 const spot = { x: 0, y: 0, r: 0 }, goal = { x: 0, y: 0, r: 0 }; let drawn = 0, touched = 0;
 let picked = ""; try { picked = localStorage.getItem("jai_phone_theme") || ""; } catch (e) {}
-wear(THEME);
+// (An app keeps its page: the colours in it are as old as that. So what the PC said last, and what was picked here, is kept beside it, and
+// the PC's word on its theme counts from then on, also where it changes while the page is open.)
+let his = THEME, mine = null; try { if (app) his = JSON.parse(localStorage.getItem("jai_his_theme")) || THEME; if (picked) mine = JSON.parse(localStorage.getItem("jai_my_theme")); } catch (e) {}
+const keeps = (as, c) => { try { localStorage.setItem(as, JSON.stringify(c)); } catch (e) {} };
+function follows(c) { if (!c || !c.accent || JSON.stringify(c) === JSON.stringify(his)) return; his = c; keeps("jai_his_theme", c); if (!picked) wear(c); }
+wear(mine || his);
 async function themes() {
   try {
     const j = await (await fetch("/api/themes")).json();
-    const all = [{ id: "", label: "As on the PC", colours: THEME }, ...j.themes];
+    const all = [{ id: "", label: "As on the PC", colours: his }, ...j.themes];
     const chosen = all.find(t => t.id === picked) || all[0];
-    wear(chosen.colours);
+    wear(chosen.colours); if (chosen.id) keeps("jai_my_theme", chosen.colours);
     $("themes").replaceChildren(...all.map(t => {
       const b = document.createElement("button"), i = document.createElement("i"), end = document.createElement("span"); end.className = "end";
       if (t.colours && t.colours.accent) b.style.setProperty("--of", t.colours.accent);
@@ -962,7 +967,7 @@ async function poll() {
     document.body.classList.toggle("guest", guest);
     if (document.body.dataset.role !== j.role) { document.body.dataset.role = j.role; show(on); }
     whose = guest ? String(j.name || "") : inApp ? "Without the PC" : j.tv && j.tv.there ? "On the TV" : ""; link(true);
-    if (j.core) { layers = j.core.mind.map(l => l / 10); if (complex !== j.core.complex) { complex = j.core.complex; if (him) him.look(colours, complex); } }
+    if (j.core) { if (!inApp) follows(j.core.colours); layers = j.core.mind.map(l => l / 10); if (complex !== j.core.complex) { complex = j.core.complex; if (him) him.look(colours, complex); } }
     if (!guest) $("mine").textContent = j.name ? "Logged in as " + j.name + "." : "";
     $("unread").textContent = j.whatsapp_unread ? j.whatsapp_unread + " on WhatsApp" : "";
     $("answers").textContent = j.auto_responder ? "He is answering your messages: " + j.auto_responder + "." : ""; $("answers").classList.toggle("hidden", !j.auto_responder);
