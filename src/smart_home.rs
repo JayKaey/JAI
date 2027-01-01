@@ -699,8 +699,10 @@ fn target(raw: &str, explicit: bool) -> Option<String> {
     // ("The brightness of the lamp".)
     let raw = ["brightness of ", "helligkeit von ", "helligkeit vom ", "helligkeit "].into_iter().find_map(|of| raw.strip_prefix(of)).map_or(raw, article);
     // (Nor is a time one: "um neun Uhr das Licht ausschalten" is not for now.)
+    // ("The light I'm pointing at" is no name either.)
     if raw.is_empty()
-        || raw.split(' ').any(|w| matches!(w, "uhr" | "oclock" | "minutes" | "minuten" | "hours" | "stunden" | "and" | "und" | "or" | "oder" | "then" | "dann" | "if" | "wenn" | "not" | "nicht" | "dont" | "never" | "kein" | "keine" | "except" | "but" | "außer"))
+        || crate::intents::speaks_of_himself(raw)
+        || raw.split(' ').any(|w| matches!(w, "you" | "youre" | "du" | "uhr" | "oclock" | "minutes" | "minuten" | "hours" | "stunden" | "and" | "und" | "or" | "oder" | "then" | "dann" | "if" | "wenn" | "not" | "nicht" | "dont" | "never" | "kein" | "keine" | "except" | "but" | "außer"))
     {
         return None;
     }

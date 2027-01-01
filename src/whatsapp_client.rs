@@ -1296,8 +1296,28 @@ fn plainly(original: &str) -> Option<String> {
     static TOLD: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)^((?:please |can you |could you |bitte |kannst du )?)(?:tell|sage?|schreibe?) ((?:(?:my|meine[rmn]?) )?[^\s,:]+),?(?: that)? ((?:i(?:['’]?(?:m|ll|ve|d))?|(?:we|he|she|they)(?:['’]?(?:ll|ve|re|s|d))?|(?:it|that|there)['’]s|you['’]re|(?:(?:the|my|our|your|his|her) )?(?:[\w'’-]+ ){1,3}(?:is|are|was|were|isn['’]t|aren['’]t)|ich|wir) .+)$").expect("a message told")
     });
+    // ("Write Max see you later", "schreib Mama bis gleich": a greeting needs no "that".)
+    static GREETS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^((?:please |can you |could you |bitte |kannst du )?)(?:tell|write|sage?|schreibe?) ((?:(?:my|meine[rmn]?) )?[^\s,:]+),? ((?:see you|talk to you|good (?:night|morning|luck|evening)|good ?night|happy (?:birthday|new year|christmas|easter|anniversary|holidays|halloween|valentine\S*)|merry (?:christmas|xmas)|thanks?\b|thank you|sorry|congrat\w*|good ?bye|bye|hello|hi\b|get well|sweet dreams|love you|miss you|bis (?:später|gleich|morgen|dann|bald)|gute[nr]? (?:nacht|morgen|abend|besserung|reise)|danke|viel (?:glück|spaß|erfolg)|alles (?:gute|liebe)|herzlichen|frohe[sn]?|schönen? (?:abend|tag|urlaub)|tschüss|hallo).*)$").expect("a greeting told")
+    });
+    // ("… hallo, nee doch nicht" is taken back, "… goodnight then shut down" two orders, "… hi on Discord" goes elsewhere, and "… gute Nacht
+    // um zehn" has its time.)
+    static NOT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)\b(?:(?:doch|lieber) nicht|never ?mind|forget it|vergiss es|no wait|nee|nein|no,? don['’]?t|not now|joking|kidding|nur spaß)\b|^hello world\b|\b(?:on|in|via|by|over|auf|über|per) (?:discord|telegram|signal|instagram|snapchat|teams|slack|whats ?app|e-?mail|sms)[.!]*$",
+            r"|^(?:good ?night|good morning|gute nacht|guten morgen|happy birthday)(?: \S+){0,2} (?:at|um) \S+(?: uhr)?[.!]*$|\b(?:when|once|after|wenn|sobald|nachdem) .*\b(?:over|done|finished|vorbei|fertig|zu ende)\b"
+        ))
+        .expect("a greeting taken back")
+    });
+    // ("Write Python hello world", "write Discord hello": a capital, and nobody.)
+    const NO_ONE: [&str; 12] = ["python", "java", "rust", "google", "alexa", "siri", "chatgpt", "claude", "minecraft", "word", "excel", "outlook"];
+    let whole = |c: &regex::Captures<'_>| !NOT.is_match(&c[3]) && !crate::typos::goes_on(&c[3]);
+    let someone = |c: &regex::Captures<'_>| person(&c[2]).is_some_and(|who| kin(&who) || named(c[2].trim_start_matches("my ")) && !NO_ONE.contains(&who.as_str()) && !crate::intents::known_app(&who));
     if let Some(c) = ON_IT.captures(original).or_else(|| LAST.captures(original)) {
         return Some(format!("{}tell {} on WhatsApp that {}", &c[1], &c[2], &c[3]));
+    }
+    if let Some(c) = GREETS.captures(original).filter(|c| whole(c) && someone(c)) {
+        return Some(format!("{}tell {} that {}", &c[1], &c[2], &c[3]));
     }
     if let Some(c) = TOLD.captures(original).filter(|c| person(&c[2]).is_some() && !["and ", "und "].iter().any(|and| c[3].to_lowercase().starts_with(and))) {
         return Some(format!("{}tell {} that {}", &c[1], &c[2], &c[3]));
@@ -1663,7 +1683,7 @@ mod tests {
         // None of his WhatsApp's.
         for said in [
             "write code that works", "tell me that joke again", "write a note that the oven is on", "text size 20 percent", "message window bigger", "what did Goethe write?", "what should I say to cheer her up?",
-            "the file is saved as report", "read this message", "read it out", "open WhatsApp", "close WhatsApp", "check my WhatsApp messages", "what should I write in my essay?", "send that to Max on WhatsApp",
+            "the file is saved as report", "schreib Max hallo, nee doch nicht", "tell Max goodnight then shut down", "write Python hello world", "tell Max hi on Discord", "tell Max happy birthday, I was joking", "write happy birthday on the card", "tell a good night story", "read this message", "read it out", "open WhatsApp", "close WhatsApp", "check my WhatsApp messages", "what should I write in my essay?", "send that to Max on WhatsApp",
         ] {
             assert_eq!(order(said), None, "{said}");
         }
@@ -1690,7 +1710,7 @@ mod tests {
             assert_eq!(to(nobody), None, "{nobody}");
         }
         let text = |said: &str| crate::phrasings::route(&crate::typos::normalize_user_input_typos(said)).and_then(|(_, args)| args["message_text"].as_str().map(String::from));
-        for (said, words) in [("Tell Max that dinner is ready", "Dinner is ready"), ("Tell Max dinner is ready", "Dinner is ready"), ("Tell Max that is great", "That is great"), ("Text Max, I'm late", "I'm late"), ("Schreib Mama ich bin da", "Ich bin da"), ("Let Max know I'm late", "I'm late"), ("Can you let Max know that dinner is ready?", "Dinner is ready"), ("Gib Mama Bescheid, dass ich später komme", "Ich komme später"), ("Write a message to Max that dinner is ready", "Dinner is ready"), ("Tell my mom goodnight", "Good night"), ("Kannst du Max Bescheid geben, dass ich später komme?", "Ich komme später")] {
+        for (said, words) in [("Tell Max that dinner is ready", "Dinner is ready"), ("Tell Max dinner is ready", "Dinner is ready"), ("Tell Max that is great", "That is great"), ("Write Max see you later", "See you later"), ("Schreib Mama bis gleich", "Bis gleich"), ("Tell Max good luck for tomorrow", "Good luck for tomorrow"), ("Text Max, I'm late", "I'm late"), ("Schreib Mama ich bin da", "Ich bin da"), ("Let Max know I'm late", "I'm late"), ("Can you let Max know that dinner is ready?", "Dinner is ready"), ("Gib Mama Bescheid, dass ich später komme", "Ich komme später"), ("Write a message to Max that dinner is ready", "Dinner is ready"), ("Tell my mom goodnight", "Good night"), ("Kannst du Max Bescheid geben, dass ich später komme?", "Ich komme später")] {
             assert_eq!(text(said).as_deref(), Some(words), "{said}");
         }
     }

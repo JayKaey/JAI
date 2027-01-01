@@ -435,6 +435,25 @@ fn as_he_would_write_it(text: &str) -> Option<String> {
         (r"^stop the (?:stream|clip)([.!]*)$", "stop recording$1"),
         (r"^.*\blagging\b.*\b(?:eating|using|hogging)\b.*\b(?:memory|ram|cpu)\b.*$", "what is using my memory"),
         (r"^close the tap([.!]*)$", "close the tab$1"),
+        (r"^((?:just |please )?(?:shut up|be quiet|stop it|stop talking|go away|halt die klappe|halt['’]?s maul|sei leise|sei still|ruhe)),? (?:man|bro|dude|mate|buddy|alter|digga|junge|mann)([.!]*)$", "$1$2"),
+        (r"^(?:just |please )?shut it,? (?:man|bro|dude|mate|buddy|alter|digga)([.!]*)$", "shut up$1"),
+        // "Close the window I'm looking at", "minimize the app I have open": the one in front. "Mach das Lied weg."
+        (r"^(close|minimi[sz]e|maximi[sz]e|hide) the (?:window|app|program) (?:that )?(?:i['’]?m|i am|i) (?:(?:currently|just) )?(?:looking at|in|on|using|working (?:in|on)|have open|am in)(?: right now| at the moment)?([.!]*)$", "$1 this window$2"),
+        (r"^close the tab (?:that )?(?:i['’]?m|i am|i) (?:looking at|in|on|have open)(?: right now| at the moment)?([.!]*)$", "close this tab$1"),
+        (r"^(?:mache?|nimm|tu) (?:das|dieses|den|diesen) (?:lied|song|titel) (?:weg|raus)([.!]*)$", "nächstes Lied$1"),
+        // Said as the young do: "knips das Licht aus", "hau Discord weg", "hol nen Screenshot vom ganzen Bildschirm", "kill den Wecker".
+        (r"^(?:knips|zünd)e? ((?:\S+ )?\S*(?:licht|lampe|leuchte|fernseher)\S*(?: .+)? (?:an|aus))([.!]*)$", "mach $1$2"),
+        (r"^(?:hol|hole|nimm|schieß|zieh)(?: mir| mal)* (?:nen|einen|ein|n) (screenshot|screen|bildschirmfoto)\b", "mach einen $1"),
+        (r"^kill (?:den|meinen) (wecker|timer)([.!]*)$", "lösch den $1$2"),
+        (r"^((?:wie \S+ )?(?:wird|regnet|schneit))['’]s\b(.*)$", "$1 es$2"),
+        (r"^(.*)\bwochenendwetter\b(.*)$", "$1Wetter am Wochenende$2"),
+        (r"^(?:mein )?(?:mikro|mikrofon|mic) (?:bei|in|auf) discord (?:stumm(?:schalten| schalten)?|muten|aus(?:schalten)?)([.!]*)$", "mute me in Discord$1"),
+        // "How long is the drive to Hamburg and what's the weather there?"
+        (r"^(.+ (?:to|in|from|is|nach|bis) ((?-i:\p{Lu})[\p{L}'’-]*(?: (?-i:\p{Lu})[\p{L}'’-]*)?),? (?:and|und) (?:what(?:['’]?s| is) the weather(?: like)?|how(?:['’]?s| is) the weather(?: like)?|what time is it|is it (?:raining|snowing|cold|warm|sunny)|wie ist das wetter|wie spät ist es|regnet es))(?: right now| now| gerade)? (?:over there|there|dort|da)([?.]*)$", "$1 in $2$3"),
+        (r"^(.+ in ((?-i:\p{Lu})[\p{L}'’-]*(?: (?-i:\p{Lu})[\p{L}'’-]*)?),? (?:and|und) (?:how (?:long|far) is (?:the drive|the way|it)|how long does it take to (?:get|drive))) there([?.]*)$", "$1 to $2$3"),
+        (r"^(.+ in ((?-i:\p{Lu})[\p{L}'’-]*(?: (?-i:\p{Lu})[\p{L}'’-]*)?),? und (?:wie weit ist es|wie lange fahre ich|wie lange dauert die fahrt)) (?:dorthin|dahin)([?.]*)$", "$1 nach $2$3"),
+        // "Setz am Freitag Brot auf die Einkaufsliste": Friday is the bread's.
+        (r"^(setze?|schreibe?|packe?|trage?|tu) (?:am|für) ((?:mon|diens|donners|frei|sams|sonn)tag|mittwoch) ([^\s,]+(?: [^\s,]+)?) ((?:auf|in) (?:die|den|meinen?) .+)$", "$1 $3 für $2 $4"),
         // Little words that ended up in a name.
         (r"^(?:close|exit|quit) out(?: of)? (.+)$", "close $1"),
         (r"^(close|quit|schlie(?:ß|ss)e?) (.+?) (?:completely|entirely|komplett|ganz)([.!]*)$", "$1 $2$3"),
@@ -473,7 +492,7 @@ fn as_he_would_write_it(text: &str) -> Option<String> {
         (r"^remind me again ((?:at|in|on|tomorrow|tonight)\b.*?) (to|that|about) (.+)$", "remind me $1 $2 $3"),
         (r"^remind me to (.+?) until (tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day)([.!]*)$", "remind me $2 to $1$3"),
         // Why he wants it, and the remark in front of an exact order.
-        (r"^((?:turn|put|make) (?:the |my )?\S+(?: \S+)? (?:down|up|off|quieter|louder)),? i can['’]?t hear .+$", "$1"),
+        (r"^((?:turn|stop|pause|open|close|mute|skip|shut|put|set|make|go|mach|stell|schalt|öffne|schließ|stopp|halt|sei|geh|dreh)\b.+), (?:man|bro|bruh|dude|mate|buddy|digga|diggi|alter|junge|ey)([.!?]*)$", "$1$2"),
         (r"^(?:it['’]?s|it is|es ist|hier ist es) [^,]{3,60}, (?:(?:so|and|also|und) )?(?:(?:could you|can you|please|maybe|kannst du|bitte) )*((?:turn|set|put|stelle?|mache?|drehe?) .+ (?:to|auf) .+)$", "$1"),
         // As one talks at the keyboard.
         (r"^(?:yo|ey|ayo),? (turn|play|open|close|put|pause|stop|mute|skip|set|mach|spiel|dreh)\b", "$1"),
@@ -491,6 +510,11 @@ fn as_he_would_write_it(text: &str) -> Option<String> {
     });
     if let Some(order) = without_its_reason(text.trim()) {
         return Some(order);
+    }
+    // ("Hau Discord weg", "kick Steam raus": only what can be closed. "Schmeiß den Müll raus" is none of his.)
+    static THROWN_OUT: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)^(?:hau|kick|schmeiß)(?: mal)? (?P<it>(?:(?:den|das|die) )?(?P<name>\S+(?: \S+)?)) (?:weg|raus|zu)(?P<end>[.!]*)$"));
+    if let Some(c) = THROWN_OUT.captures(text.trim()).filter(|c| matches!(c["name"].to_lowercase().as_str(), "fenster" | "tab" | "timer") || crate::intents::known_app(&c["name"])) {
+        return Some(format!("schließ {}{}", &c["it"], &c["end"]));
     }
     let row = READ.0.matches(text.trim()).iter().next()?;
     let plain = READ.1[row].replace(text.trim(), ROWS[row].1).into_owned();
@@ -950,6 +974,28 @@ mod tests {
             assert_eq!(as_he_would_write_it(own), None, "{own}");
         }
         assert!(normalize_user_input_typos("Set a timer for for minutes").contains("four"));
+    }
+
+    #[test]
+    fn what_is_said_loosely_is_written_out() {
+        for (said, meant) in [
+            ("shut up man", "shut up"),
+            ("shut it bro", "shut up"),
+            ("hau das Fenster zu", "schließ das Fenster"),
+            ("Turn it off, man", "Turn it off"),
+            ("close the window I'm looking at", "close this window"),
+            ("mach das Lied weg", "nächstes Lied"),
+            ("Knips das Licht im Flur aus", "mach das Licht im Flur aus"),
+            ("Hol nen Screenshot vom ganzen Bildschirm", "mach einen Screenshot vom ganzen Bildschirm"),
+            ("Wie warm wird's heute", "Wie warm wird es heute"),
+            ("How long is the drive to Hamburg and what's the weather there?", "How long is the drive to Hamburg and what's the weather in Hamburg?"),
+            ("Setz am Freitag Brot auf die Einkaufsliste", "Setz Brot für Freitag auf die Einkaufsliste"),
+        ] {
+            assert_eq!(as_he_would_write_it(said).as_deref(), Some(meant), "{said}");
+        }
+        for own in ["turn off the light I'm pointing at", "stop what you are doing", "close the apps I don't need", "what is the time and what's the weather there", "text Max, I'm late", "beende alles", "schmeiß den Müll raus", "kick Max raus", "zünd den Grill an", "Setz am Freitag Brot und Butter auf die Liste", "play Hey, man"] {
+            assert_eq!(as_he_would_write_it(own), None, "{own}");
+        }
     }
 
     #[test]

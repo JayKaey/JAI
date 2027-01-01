@@ -3988,10 +3988,19 @@ fn looked_up(s: &str) -> Option<Intent> {
     }
     // ("On my pizza timer".)
     static NAMED_LEFT: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^how\s+(?:long|much\s+time)\s+(?:is\s+|do\s+i\s+have\s+)?(?:still\s+)?(?:left|remaining)\s+on\s+(?:the|my)\s+([a-z]+)\s+(?:timer|countdown)$|^how\s+long\s+until\s+(?:the|my)\s+([a-z]+)\s+timer\s+(?:goes\s+off|is\s+done|ends|finishes)$")
+        re(concat!(
+            r"^how\s+(?:long|much\s+time|much\s+longer)\s+(?:is\s+|do\s+i\s+have\s+)?(?:still\s+)?(?:(?:left|remaining)\s+)?(?:on|for)\s+(?:the|my)\s+(?P<a>[a-z]+)\s+(?:timer|countdown)$|^how\s+long\s+until\s+(?:the|my)\s+(?P<b>[a-z]+)\s+timer\s+(?:goes\s+off|is\s+done|ends|finishes)$",
+            r"|^how\s+(?:long|much\s+time|much\s+longer)\s+(?:is\s+)?(?:(?:left|remaining)\s+)?on\s+(?:the|my)\s+(?P<length>\S+\s+(?:second|minute|hour))\s+timer$",
+            r"|^wie\s+lange\s+(?:(?:läuft|geht|dauert|hat|braucht)\s+)?(?:noch\s+)?(?:(?:beim|bei\s+dem|bei\s+meinem|auf\s+dem|der|mein)\s+)(?P<c>\p{L}+?)\s*-?\s*timer(?:\s+noch)?$"
+        ))
     });
-    if let Some(name) = NAMED_LEFT.captures(s).and_then(|c| c.get(1).or(c.get(2))).filter(|name| name.as_str() != "sleep") {
-        return Some(Intent::Tool { name: "timer_left", args: json!({"name": name.as_str()}) });
+    if let Some(c) = NAMED_LEFT.captures(s) {
+        // ("The five minute timer", "the other timer", "der erste Timer" have no name: it is what runs. The sleep timer is another matter.)
+        static NO_NAME: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:first|second|other|new|last|old|next|kitchen|(?:erst|zweit|ander|neu|letzt|alt|nächst)e[nrs]?|kurzzeit|küchen|countdown)$"));
+        let name = c.name("a").or(c.name("b")).or(c.name("c")).map(|name| name.as_str());
+        if !name.is_some_and(|name| matches!(name, "sleep" | "sleeping" | "schlaf" | "einschlaf")) {
+            return Some(Intent::Tool { name: "timer_left", args: name.filter(|name| !NO_NAME.is_match(name)).map_or_else(|| json!({}), |name| json!({"name": name})) });
+        }
     }
     // "When does the sun set?", "wann geht morgen die Sonne auf?": at his home, worked out.
     static SUN: LazyLock<Regex> = LazyLock::new(|| {
@@ -5009,7 +5018,9 @@ fn looks_like_app_name(name: &str) -> bool {
         // ("Open three random windows": his views, not a program of that name; jai.log 2026-11-19.)
         "random", "zufällig",
     ];
-    words <= 4 && !blacklist.iter().any(|b| name == b.trim() || name.contains(b))
+    // ("The programs I don't use", "I'm bored": told, and no name.)
+    let told = || (speaks_of_himself(name) || name.split_whitespace().any(|w| matches!(w, "youre" | "wir"))) && !known_app(name);
+    words <= 4 && !told() && !blacklist.iter().any(|b| name == b.trim() || name.contains(b))
 }
 
 // ---- Live windows, JAI's windows, monitors, music and Stark Protocols --------------------
@@ -7397,6 +7408,13 @@ pub fn claimed_action(reply: &str, request: &str) -> Option<(&'static str, Value
 pub(crate) fn known_app(name: &str) -> bool {
     let n = name.trim();
     !n.is_empty() && n.split_whitespace().count() <= 4 && (crate::apps::find_spec(n).is_some() || crate::appindex::is_known(n))
+}
+
+/// "The light I'm pointing at", "the apps I don't need", "was ich offen habe": Sir tells which, and it is no name. ("Das Licht im
+/// Wohnzimmer" holds the German "im".)
+pub(crate) fn speaks_of_himself(name: &str) -> bool {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    words.iter().any(|w| matches!(*w, "i" | "ive" | "ich")) || words.windows(2).any(|w| w[0] == "im" && (w[1].ends_with("ing") || matches!(w[1], "not" | "in" | "on" | "at" | "done" | "bored" | "tired")))
 }
 
 /// Words a sentence does not end on when Sir is still thinking ("open the …", "… weil").
@@ -10559,13 +10577,17 @@ mod tests {
             ("Wie lange läuft die Stoppuhr schon?", "stopwatch"),
             ("Wie lange dauert meine Fokus Sitzung noch?", "focus"),
             ("How long is left on the pasta timer?", "pasta"),
+            ("How much longer on the egg timer?", "egg"),
+            ("Wie lange noch beim Eiertimer?", "eier"),
+            ("Wie lange läuft der Pizza Timer noch?", "pizza"),
         ] {
             assert_eq!(tool(text), Some(("timer_left", json!({"name": name}))), "{text}");
         }
         for text in ["How long should a focus session last?", "What is focus mode?", "How long is the focus of a lens?"] {
             assert_ne!(tool(text).map(|t| t.0), Some("timer_left"), "{text}");
         }
-        for text in ["How long is left on the timer?", "How much time is left?", "What's the timer at?", "What is the stopwatch at?", "How long until the timer goes off?", "Is my timer done?", "Is the timer running?", "Ist der Timer an?", "Wie lange noch?", "Wie viel Zeit ist noch übrig?"] {
+        assert_ne!(tool("Wie lange hat mein Schlaftimer noch?").map(|t| t.0), Some("timer_left"));
+        for text in ["How long is left on the timer?", "How long is left on the 5 minute timer?", "How much longer on the other timer?", "How much time is left?", "What's the timer at?", "What is the stopwatch at?", "How long until the timer goes off?", "Is my timer done?", "Is the timer running?", "Ist der Timer an?", "Wie lange noch?", "Wie viel Zeit ist noch übrig?"] {
             assert_eq!(tool(text), Some(("timer_left", json!({}))), "{text}");
         }
         for text in ["What timers are running?", "Which timers do I have?", "How many timers are running?", "Are any timers running?", "Is there a timer running?", "Do I have a timer running?", "Do I have any timers?", "Show my timers.", "List the timers.", "Is my timer still going?", "Welche Timer laufen gerade?", "Läuft noch ein Timer?", "Zeig mir meine Timer."] {

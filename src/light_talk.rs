@@ -140,8 +140,13 @@ fn counts(s: &str) -> Option<(i64, i64)> {
     static COUNT: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^(?:(?:can|could) you )?count (?:down )?from (?P<a>\S+)(?: (?:down |up )?to (?P<b>\S+))?(?: for me)?$|^(?:(?:can|could) you )?count (?:up )?to (?P<c>\S+)(?: for me)?$|^zähle? (?:von (?P<d>\S+) )?bis (?P<e>\S+)$|^zähle? von (?P<f>\S+) (?:runter|herunter|rückwärts)$")
     });
+    // ("Count us down", "zähl runter": from ten.)
+    static DOWN: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:can|could) you )?(?:count (?:us |me |it |this )?down|do a countdown|give (?:us|me) a countdown)(?: for (?:us|me))?$|^zähle? (?:uns |mal |für uns )?(?:runter|herunter|rückwärts)$"));
+    if DOWN.is_match(s) {
+        return Some((10, 1));
+    }
     let c = COUNT.captures(s)?;
-    let number = |names: [&str; 3]| names.iter().find_map(|n| c.name(n)).map(|n| crate::later::span_secs(&format!("{} seconds", n.as_str())));
+    let number = |names: [&str; 3]| names.iter().find_map(|n| c.name(n)).map(|n| if matches!(n.as_str(), "0" | "zero" | "null") { Some(0) } else { crate::later::span_secs(&format!("{} seconds", n.as_str())) });
     let from = number(["a", "d", "f"]).unwrap_or(Some(1))?;
     let to = number(["b", "c", "e"]).unwrap_or(Some(1))?;
     (from != to).then_some((from, to))
@@ -520,10 +525,10 @@ mod tests {
         for other in ["Tell me a joke about cats", "What is a joke", "Tell me a fact about Berlin", "That was a joke", "Tell me something about Rome"] {
             assert_eq!(order(other), None, "{other}");
         }
-        for (said, from, to) in [("Count to ten", 1, 10), ("Can you count down from five?", 5, 1), ("count from three to seven", 3, 7), ("Zähl bis drei", 1, 3)] {
+        for (said, from, to) in [("Count us down", 10, 1), ("Zähl runter", 10, 1), ("Count down from 10 to 0", 10, 0), ("Count to ten", 1, 10), ("Can you count down from five?", 5, 1), ("count from three to seven", 3, 7), ("Zähl bis drei", 1, 3)] {
             assert_eq!(order(said), Some(json!({ "kind": "count", "from": from, "to": to })), "{said}");
         }
-        assert_eq!(order("Count the words in this"), None);
+        assert_eq!((order("Count the words in this"), order("Count down the days until Christmas")), (None, None));
         assert!(run(&json!({ "kind": "count", "from": 3, "to": 1 })).unwrap().contains("3, 2, 1."));
         assert!(run(&json!({ "kind": "count", "from": 1, "to": 100 })).unwrap().contains("1, 2, 3, 4, 5, and so on to 100, Sir."));
         for of in [JOKES.len(), FACTS.len(), RIDDLES.len()] {

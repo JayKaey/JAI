@@ -228,6 +228,11 @@ goes on from his last pause. "Hold on" keeps him quiet, and "go on" has him fini
 headphones are empty", "Show me where my keyboard is Jay". Of several sentences only the one with
 his name is his ("He gets it wrong again. Jay, close yourself.").
 
+**A remark behind an order.** "Turn the music down, it's too loud", "stop the timer, the pizza is
+ready", "halt die Klappe, du nervst": he does what stands first, with or without a pause; the rest is
+no part of it. That you go to bed or have a call to take he still understands as well ("turn off the
+lights, I'm going to bed"). What belongs to the order stays with it: "lock the PC when I'm gone".
+
 **In the middle of talk or song.** While you talk with somebody or sing he listens along for his name.
 "… and then we drove home, Jay, pause, because the car …": a second or two after it he has read that
 one moment by itself, does what you asked and leaves out the rest, before and behind. "Jay, pause. What
