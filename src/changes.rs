@@ -95,6 +95,8 @@ pub const RELEASES: &[Release] = &[
         date: "2027-01-01",
         name: "He listens to every word",
         entries: &[
+            better("Liquid Glass on your iPad", "The keys at the left side stand on a rail of Apple's own glass, like the bar on your iPhone."),
+            better("A new sign-in at Apple", "Should Apple want one, he tells you on the PC, days before the app on your phone would end."),
             new("Settings on your phone", "More, Settings: his version and the app's, “Renew it now”, and every setting of his as a switch.", "iphone_app"),
             fixed("Renewing your phone's app", "Apple took the kept sign-in for an hour only. Sign in once more, and it holds for a year."),
             fixed("Only your hands, also among friends", "He knows you by your face and follows each arm to its hand. Nobody else's hand counts."),

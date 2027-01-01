@@ -12,13 +12,15 @@ use block2::{DynBlock, RcBlock};
 use dispatch2::{DispatchQueue, DispatchTime};
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{class, define_class, msg_send, ClassType, MainThreadMarker, MainThreadOnly, Message};
+use objc2::{class, define_class, msg_send, sel, ClassType, MainThreadMarker, MainThreadOnly, Message};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_location::{CLAuthorizationStatus, CLLocation, CLLocationManager, CLLocationManagerDelegate};
-use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSObject, NSObjectProtocol, NSString, NSURL, NSURLRequest, NSUserDefaults};
+use objc2_foundation::{NSArray, NSAttributedString, NSData, NSDictionary, NSError, NSObject, NSObjectProtocol, NSString, NSURL, NSURLRequest, NSUserDefaults};
 use objc2_ui_kit::{
-    UIActivityViewController, UIAlertAction, UIAlertActionStyle, UIAlertController, UIAlertControllerStyle, UIApplication, UIApplicationDelegate, UIApplicationLaunchOptionsKey, UIApplicationOpenURLOptionsKey, UIApplicationState, UIColor,
-    UIDevice, UIImage, UIScreen, UIScrollView, UIScrollViewContentInsetAdjustmentBehavior, UITabBar, UITabBarDelegate, UITabBarItem, UIView, UIViewAutoresizing, UIViewController, UIWindow,
+    NSDirectionalEdgeInsets, NSDirectionalRectEdge, NSFontAttributeName, NSObjectUIAccessibility, UIAccessibilityTraitButton, UIAccessibilityTraitSelected, UIActivityViewController, UIAlertAction, UIAlertActionStyle, UIAlertController, UIAlertControllerStyle, UIApplication, UIApplicationDelegate,
+    UIApplicationLaunchOptionsKey, UIApplicationOpenURLOptionsKey, UIApplicationState, UIBlurEffect, UIBlurEffectStyle, UIButton, UIButtonConfiguration, UIColor, UIControlEvents, UICornerConfiguration, UIDevice, UIFont,
+    UIFontWeightMedium, UIGlassEffect, UIGlassEffectStyle, UIImage, UIImageSymbolConfiguration, UIImageSymbolWeight, UIScreen, UIScrollView, UIScrollViewContentInsetAdjustmentBehavior, UITabBar, UITabBarDelegate, UITabBarItem,
+    UIView, UIViewAnimationOptions, UIViewAutoresizing, UIViewController, UIVisualEffect, UIVisualEffectView, UIWindow,
 };
 use objc2_user_notifications::{UNNotification, UNNotificationPresentationOptions, UNUserNotificationCenter, UNUserNotificationCenterDelegate};
 use serde_json::{json, Value};
@@ -180,13 +182,49 @@ fn knows(places: &Places, pc: &Pairing) {
 }
 
 /// The bar at the bottom: the phone's own. From iOS 26 on it is of Liquid Glass and floats over the page, by itself, in an app
-/// that was built with Apple's tools of that time (`ios.yml`); an older phone draws its older bar.
+/// that was built with Apple's tools of that time (`ios.yml`); an older phone draws its older bar. On an iPad, and on a phone held
+/// sideways, the same keys stand one above another at the left side, on a rail of the same glass.
 struct Glass {
     bar: Retained<UITabBar>,
+    rail: Retained<UIVisualEffectView>,
+    /// What lies behind the key of the rail the page is at.
+    mark: Retained<UIView>,
+    buttons: Vec<Retained<UIButton>>,
     /// The page's names for its keys, in their order.
     keys: Vec<String>,
     /// What the page asked for last.
     wanted: Value,
+}
+
+/// How wide the rail is, how far from the edge, and how far its keys keep from its own. (The page leaves 96 points free there.)
+const RAIL: (f64, f64, f64) = (76.0, 10.0, 6.0);
+
+/// Apple's drawing nearest to his, for a key of the page.
+fn drawing(key: &str) -> Option<Retained<UIImage>> {
+    UIImage::systemImageNamed(&NSString::from_str(match key {
+        "talk" => "dot.radiowaves.left.and.right",
+        "touch" => "arrow.up.and.down.and.arrow.left.and.right",
+        "control" => "slider.vertical.3",
+        _ => "line.3.horizontal",
+    }))
+}
+
+/// A key of the rail as it stands: its drawing above its name.
+fn face(key: &str, title: &str, colour: &UIColor) -> Retained<UIButtonConfiguration> {
+    let face = UIButtonConfiguration::plainButtonConfiguration(mtm());
+    face.setImage(drawing(key).as_deref());
+    face.setPreferredSymbolConfigurationForImage(Some(&UIImageSymbolConfiguration::configurationWithPointSize_weight(21.0, UIImageSymbolWeight::Regular)));
+    face.setImagePlacement(NSDirectionalRectEdge::Top);
+    face.setImagePadding(5.0);
+    face.setContentInsets(NSDirectionalEdgeInsets { top: 4.0, leading: 0.0, bottom: 4.0, trailing: 0.0 });
+    // SAFETY: a font is what this name stands for.
+    let title = unsafe {
+        let font: Retained<AnyObject> = Retained::cast_unchecked(UIFont::systemFontOfSize_weight(11.0, UIFontWeightMedium));
+        NSAttributedString::new_with_attributes(&NSString::from_str(title), &NSDictionary::from_retained_objects(&[NSFontAttributeName], &[font]))
+    };
+    face.setAttributedTitle(Some(&title));
+    face.setBaseForegroundColor(Some(colour));
+    face
 }
 
 impl Glass {
@@ -196,29 +234,52 @@ impl Glass {
         bar.setAutoresizingMask(UIViewAutoresizing::FlexibleWidth | UIViewAutoresizing::FlexibleTopMargin);
         bar.setAlpha(0.0);
         over.addSubview(&bar);
-        Self { bar, keys: Vec::new(), wanted: Value::Null }
+        // (It gives way under a finger, as Apple's own does. Before iOS 26 there is a blurred pane instead.)
+        let of: Retained<UIVisualEffect> = if objc2::available!(ios = 26.0) {
+            let glass = UIGlassEffect::effectWithStyle(UIGlassEffectStyle::Regular, mtm());
+            glass.setInteractive(true);
+            Retained::into_super(glass)
+        } else {
+            Retained::into_super(UIBlurEffect::effectWithStyle(UIBlurEffectStyle::SystemThinMaterialDark, mtm()))
+        };
+        let rail = UIVisualEffectView::initWithEffect(UIVisualEffectView::alloc(mtm()), Some(&of));
+        if objc2::available!(ios = 26.0) {
+            rail.setCornerConfiguration(&UICornerConfiguration::capsuleConfiguration());
+        } else {
+            rail.layer().setCornerRadius(RAIL.0 / 2.0);
+            rail.setClipsToBounds(true);
+        }
+        rail.setAlpha(0.0);
+        over.addSubview(&rail);
+        let mark = UIView::new(mtm());
+        mark.setBackgroundColor(Some(&UIColor::colorWithWhite_alpha(0.0, 0.5)));
+        mark.layer().setCornerRadius(RAIL.0 / 2.0 - RAIL.2);
+        mark.setUserInteractionEnabled(false);
+        rail.contentView().addSubview(&mark);
+        Self { bar, rail, mark, buttons: Vec::new(), keys: Vec::new(), wanted: Value::Null }
     }
 
-    /// As the page wants it (`/app/bar`): how tall it stands there.
-    fn set(&mut self, wanted: &Value) -> f64 {
+    /// As the page wants it (`/app/bar`): how tall the bar stands there, and whether the rail does.
+    fn set(&mut self, delegate: &Delegate, wanted: &Value) -> (f64, bool) {
         let text = |v: &Value| v.as_str().unwrap_or("").to_string();
         if wanted["keys"] != self.wanted["keys"] {
             let keys: Vec<(String, String)> = wanted["keys"].as_array().into_iter().flatten().map(|key| (text(&key[0]), text(&key[1]))).collect();
             let items: Vec<Retained<UITabBarItem>> = keys
                 .iter()
                 .enumerate()
-                .map(|(n, (key, title))| {
-                    // (Apple's drawings nearest to his.)
-                    let drawing = match key.as_str() {
-                        "talk" => "dot.radiowaves.left.and.right",
-                        "touch" => "arrow.up.and.down.and.arrow.left.and.right",
-                        "control" => "slider.vertical.3",
-                        _ => "line.3.horizontal",
-                    };
-                    UITabBarItem::initWithTitle_image_tag(UITabBarItem::alloc(mtm()), Some(&NSString::from_str(title)), UIImage::systemImageNamed(&NSString::from_str(drawing)).as_deref(), n as isize)
-                })
+                .map(|(n, (key, title))| UITabBarItem::initWithTitle_image_tag(UITabBarItem::alloc(mtm()), Some(&NSString::from_str(title)), drawing(key).as_deref(), n as isize))
                 .collect();
             self.bar.setItems(Some(&NSArray::from_retained_slice(&items)));
+            self.buttons.drain(..).for_each(|button| button.removeFromSuperview());
+            for (n, (key, title)) in keys.iter().enumerate() {
+                let button = UIButton::buttonWithConfiguration_primaryAction(&face(key, title, &UIColor::labelColor()), None);
+                button.setTag(n as isize);
+                button.setPointerInteractionEnabled(true);
+                // SAFETY: the delegate lives as long as the app, and has this method.
+                unsafe { button.addTarget_action_forControlEvents(Some(delegate), sel!(railKey:), UIControlEvents::TouchUpInside) };
+                self.rail.contentView().addSubview(&button);
+                self.buttons.push(button);
+            }
             self.keys = keys.into_iter().map(|(key, _)| key).collect();
         }
         let at = self.keys.iter().position(|key| wanted["at"] == key.as_str());
@@ -233,13 +294,46 @@ impl Glass {
             unsafe { self.bar.setTintColor(Some(&UIColor::colorWithRed_green_blue_alpha(part(1), part(3), part(5), 1.0))) };
         }
         self.wanted = wanted.clone();
-        let Some(over) = self.bar.superview() else { return 0.0 };
+        let Some(over) = self.bar.superview() else { return (0.0, false) };
         let (all, free) = (over.bounds(), over.safeAreaInsets().bottom);
         let tall = self.bar.sizeThatFits(all.size).height.max(49.0 + free);
         self.bar.setFrame(CGRect::new(CGPoint::new(0.0, all.size.height - tall), CGSize::new(all.size.width, tall)));
         let (bar, alpha) = (self.bar.clone(), if at.is_some() { 1.0 } else { 0.0 });
         UIView::animateWithDuration_animations(0.2, &RcBlock::new(move || bar.setAlpha(alpha)), mtm());
-        tall
+        (tall, self.stand(over, wanted))
+    }
+
+    /// The rail, in the middle of the left side, clear of his orb above it.
+    fn stand(&self, over: Retained<UIView>, wanted: &Value) -> bool {
+        let at = self.keys.iter().position(|key| wanted["side"] == key.as_str());
+        let (rail, alpha, stood) = (self.rail.clone(), if at.is_some() { 1.0 } else { 0.0 }, self.rail.alpha() > 0.0);
+        UIView::animateWithDuration_animations(0.2, &RcBlock::new(move || rail.setAlpha(alpha)), mtm());
+        let Some(at) = at else { return false };
+        let (all, free, (wide, off, rim)) = (over.bounds().size, over.safeAreaInsets(), RAIL);
+        let each = ((all.height - free.top - free.bottom - 150.0) / self.buttons.len() as f64).clamp(50.0, 78.0);
+        let tall = each * self.buttons.len() as f64 + 2.0 * rim;
+        self.rail.setFrame(CGRect::new(CGPoint::new(free.left + off, ((all.height - tall) / 2.0).round()), CGSize::new(wide, tall)));
+        let place = |n: usize| CGRect::new(CGPoint::new(rim, rim + each * n as f64), CGSize::new(wide - 2.0 * rim, each));
+        let plain = UIColor::labelColor();
+        let tint = self.bar.tintColor().unwrap_or_else(|| plain.clone());
+        for (n, button) in self.buttons.iter().enumerate() {
+            button.setFrame(place(n));
+            // (Said to whoever has the screen read out. A key that is "selected" Apple would paint blue.)
+            // SAFETY: two of Apple's own constants.
+            button.setAccessibilityTraits(unsafe { if n == at { UIAccessibilityTraitButton | UIAccessibilityTraitSelected } else { UIAccessibilityTraitButton } }, mtm());
+            if let Some(face) = button.configuration() {
+                face.setBaseForegroundColor(Some(if n == at { &tint } else { &plain }));
+                button.setConfiguration(Some(&face));
+            }
+        }
+        // (It glides from key to key; as the rail comes up it stands there already.)
+        let (mark, to) = (self.mark.clone(), place(at));
+        if !stood {
+            mark.setFrame(to);
+        } else {
+            UIView::animateWithDuration_delay_usingSpringWithDamping_initialSpringVelocity_options_animations_completion(0.45, 0.0, 0.78, 0.0, UIViewAnimationOptions::AllowUserInteraction, &RcBlock::new(move || mark.setFrame(to)), None, mtm());
+        }
+        true
     }
 }
 
@@ -342,8 +436,12 @@ fn build(delegate: &Delegate) {
     #[cfg(feature = "demo")]
     if crate::demo::part() == "touched" {
         after(6000, || {
-            let touched = with(|a| Some((a.delegate.clone(), a.glass.bar.clone(), a.glass.bar.items()?.iter().nth(2)?))).flatten();
-            if let Some((delegate, bar, item)) = touched {
+            let touched = with(|a| Some((a.delegate.clone(), a.glass.bar.clone(), a.glass.bar.items()?.iter().nth(2)?, a.glass.rail.alpha() > 0.0, a.glass.buttons.get(2)?.clone()))).flatten();
+            if let Some((delegate, bar, item, side, button)) = touched {
+                if side {
+                    button.sendActionsForControlEvents(UIControlEvents::TouchUpInside);
+                    return;
+                }
                 bar.setSelectedItem(Some(&item));
                 delegate.tabBar_didSelectItem(&bar, &item);
             }
@@ -502,9 +600,16 @@ impl Phone for Me {
     fn plays(&self) -> bool {
         crate::sound::others_play()
     }
-    fn bar(&self, wanted: &Value) -> f64 {
+    fn bar(&self, wanted: &Value) -> (f64, bool) {
         let wanted = wanted.clone();
-        ask_main(move || with(|a| a.glass.set(&wanted))).flatten().unwrap_or(0.0)
+        ask_main(move || {
+            with(|a| {
+                let delegate = a.delegate.clone();
+                a.glass.set(&delegate, &wanted)
+            })
+        })
+        .flatten()
+        .unwrap_or_default()
     }
 }
 
@@ -675,6 +780,16 @@ define_class!(
         #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
         fn will_present(&self, _c: &UNUserNotificationCenter, _n: &UNNotification, done: &DynBlock<dyn Fn(UNNotificationPresentationOptions)>) {
             done.call((UNNotificationPresentationOptions::Banner | UNNotificationPresentationOptions::Sound | UNNotificationPresentationOptions::List,));
+        }
+    }
+
+    impl Delegate {
+        /// A key of the rail was touched.
+        #[unsafe(method(railKey:))]
+        fn rail_key(&self, button: &UIButton) {
+            if let Some(key) = with(|a| a.glass.keys.get(button.tag() as usize).cloned()).flatten() {
+                tell_page(&format!("show({})", json!(key)));
+            }
         }
     }
 

@@ -913,12 +913,19 @@ pub fn watch(tools: crate::tools::ToolContext) {
                 let newest = if !waits && takes_new(&phone, now, runs) { newest_app(&reqwest::Client::new()).await.ok().map(|(newest, _)| newest) } else { None };
                 let Some(whole) = needs(&phone, now, newest.as_deref(), runs).filter(|_| !waits && work().is_none()) else { continue };
                 let (vault, limit) = (tools.pim.config().vault(), Duration::from_secs(1200));
-                if let Err(why) = timeout(limit, keep(&vault, &tools.config, &phone, whole)).await.unwrap_or_else(|_| Err("it went on and on".into())) {
-                    // (Not there just now. Anything else waits an hour, and Apple's pause a day.)
-                    waiting |= why.is_empty();
-                    if !why.is_empty() {
+                match timeout(limit, keep(&vault, &tools.config, &phone, whole)).await.unwrap_or_else(|_| Err("it went on and on".into())) {
+                    Ok(()) => lock(&ENDED).clear(),
+                    // (Not there just now.)
+                    Err(why) if why.is_empty() => waiting = true,
+                    // (Anything else waits an hour, and Apple's pause a day.)
+                    Err(why) => {
                         warn!("[IPHONE APP] {}: {why}", phone.name);
                         later.insert(phone.udid, Instant::now() + Duration::from_secs(if why.contains("pause") { 86_400 } else { 3600 }));
+                        // (A new sign-in is what only Sir can do, and without one the app would end within days.)
+                        if why == SIGN_IN && fault() != why {
+                            crate::hud_notify::record(&format!("{}: {why}", phone.name), true);
+                        }
+                        *lock(&ENDED) = why;
                     }
                 }
             }

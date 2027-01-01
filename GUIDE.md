@@ -2169,7 +2169,7 @@ is there without a PC.
   there for eight hours ("Renew it now" in the window fetches it at once). What is on its pages it has from this PC, so that is new without any of this. The window shows until when it holds. Was the phone away from home for a week, the app opens again once
   it is renewed. The password goes to Apple alone and is not kept; what lies sealed in the vault is Apple's
   token for signing, which holds for a year. After that, or where Apple wants to know you again, "Renew it now" in the window asks for
-  the sign-in once more. Apple talks of such things only with a Mac: what a Mac would say of itself comes from a helper
+  the sign-in once more. Where that is needed he says so on the PC, days before the app would end. Apple talks of such things only with a Mac: what a Mac would say of itself comes from a helper
   on the web (`ani.iloader.app`; `mac-ani.jkcoxson.com` where Apple turns that one away), which learns neither your name nor your password. An account that pays
   nothing may have three apps of its own on a phone and make ten names for apps a week. Where another program
   (AltStore, SideStore) holds the last certificate Apple gives it, the window asks whether J.A.I. may take its place; the
@@ -2185,7 +2185,7 @@ is there without a PC.
   His answer sounds from the phone. A call or another app may take the microphone away: the switch then
   says "He hears nothing", and he listens again by himself as soon as he gets it back.
 - **The bar at the bottom** of an iPhone is Apple's own, in Liquid Glass (from iOS 26 on): the page runs on beneath it. On an
-  iPad, and on a phone held sideways, the keys stand at the left side as on the page.
+  iPad, and on a phone held sideways, the keys stand at the left side, on a rail of the same glass.
 - **Short orders are quick:** he looks at what you have said as soon as you pause (0.4 s), and carries it out if it is a whole
   order. Anything else waits until you are done (0.9 s hands-free, 1.3 s at the talk key).
 - **Music:** the page's keys and your words steer what plays on the PC. Where the PC plays nothing and the phone does, "pause",

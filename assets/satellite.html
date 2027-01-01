@@ -94,7 +94,7 @@
   #tabs button { position:relative; flex:1 1 0; min-height:64px; flex-direction:column; gap:6px; font:400 14px/1 var(--body); color:var(--muted); } #tabs button.on { color:var(--accent); }
   #tabs button.on::before { content:""; position:absolute; top:-1px; width:40px; height:2px; background:var(--accent); }
   /* (In his app the bar at the bottom is the phone's own, of its glass: what scrolls goes on beneath it, and ends above it.) */
-  .glass #tabs { display:none; } .glass .screen { padding-bottom:calc(var(--bar) + 20px); } .glass #s-touch { padding-bottom:calc(var(--bar) + 8px); } .glass #dock,.glass #line { margin-bottom:var(--bar); } .glass #toast { bottom:calc(var(--bar) + 10px); }
+  .glass #tabs,.rail #tabs { display:none; } .glass .screen { padding-bottom:calc(var(--bar) + 20px); } .glass #s-touch { padding-bottom:calc(var(--bar) + 8px); } .glass #dock,.glass #line { margin-bottom:var(--bar); } .glass #toast { bottom:calc(var(--bar) + 10px); }
 
   /* ---- plain rows, one under the other ---- */
   .rows { margin-bottom:30px; } .rows h2 { margin-bottom:2px; font-size:15px; color:var(--muted); }
@@ -1679,14 +1679,15 @@ if (app) {
     if (!m || !m.playing) { const j = await app("plays").catch(() => ({})); if (j.plays) m = { title: "Music on this " + MINE, artist: "", playing: true }; }
     shown(m);
   };
-  // The bar at the bottom is the phone's own, of its glass (`Glass` in ios/src/app.rs): the page says what stands on it and
-  // keeps clear of it. A touch on it calls `show` here.
-  const wide = matchMedia("(min-width:640px), (min-width:560px) and (max-height:480px)"), root = document.documentElement, is = document.body.classList; let said = "", tall = 0;
+  // The bar at the bottom is the phone's own, of its glass (`Glass` in ios/src/app.rs), and so is the rail at the side of a wide
+  // screen: the page says what stands on it and keeps clear of it. A touch on it calls `show` here.
+  const wide = matchMedia("(min-width:640px), (min-width:560px) and (max-height:480px)"), root = document.documentElement, is = document.body.classList; let said = "", tall = 0, side = false; try { side = localStorage.getItem("jai_rail") === "yes"; } catch (e) {}
   const bar = () => {
     const keys = [...document.querySelectorAll("#tabs button")].filter((b) => getComputedStyle(b).display !== "none").map((b) => [b.dataset.to, b.textContent.trim()]), writes = innerHeight - (window.visualViewport || window).height > 120;
-    const shows = !wide.matches && on !== "view" && !is.contains("out") && !is.contains("wait"), now = JSON.stringify({ keys, at: shows ? TABS.includes(on) ? on : came : null, tint: colours.accent, size: [innerWidth, innerHeight] });
-    root.classList.toggle("glass", !wide.matches); root.style.setProperty("--bar", shows && !writes ? tall + "px" : "0px");
-    if (now !== said) { said = now; app("bar", JSON.parse(now)).then((j) => { if (tall !== j.tall) { tall = j.tall; bar(); } place(); }, () => { said = ""; }); }
+    const low = !wide.matches, here = on === "view" || is.contains("out") || is.contains("wait") ? null : TABS.includes(on) ? on : came, now = JSON.stringify({ keys, at: low ? here : null, side: low ? null : here, tint: colours.accent, size: [innerWidth, innerHeight] });
+    root.classList.toggle("glass", low); root.classList.toggle("rail", side && !low); root.style.setProperty("--bar", low && here && !writes ? tall + "px" : "0px");
+    // (An app from before the rail says nothing of it: there the page's own keys stay. Kept, so that they never show for a moment at a start.)
+    if (now !== said) { said = now; app("bar", JSON.parse(now)).then((j) => { const has = low || !here ? side : !!j.side; if (tall !== j.tall || side !== has) { tall = j.tall; side = has; try { localStorage.setItem("jai_rail", has ? "yes" : ""); } catch (e) {} bar(); } place(); }, () => { said = ""; }); }
   };
   new MutationObserver(bar).observe(document.body, { attributes: true, attributeFilter: ["class", "data-on"] }); wide.onchange = bar; (window.visualViewport || window).addEventListener("resize", bar);
   const dressed = wear; wear = (c) => { dressed(c); bar(); }; bar();

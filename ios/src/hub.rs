@@ -46,8 +46,9 @@ pub trait Phone: Send + Sync + 'static {
     fn tap(&self);
     /// Whether the phone itself plays something: its own Spotify.
     fn plays(&self) -> bool;
-    /// The bar at the bottom, as his page wants it (its keys, the one it is at, his colour): how tall it stands there.
-    fn bar(&self, wanted: &Value) -> f64;
+    /// The bar at the bottom or the rail at the side, as his page wants it (its keys, the one it is at, his colour): how tall the bar
+    /// stands there, and whether the rail does.
+    fn bar(&self, wanted: &Value) -> (f64, bool);
 }
 
 /// The key he talks at is down, or his sentence goes on.
@@ -680,7 +681,10 @@ impl House for Home {
             // (Its version, and until when its signature holds: for the settings page.)
             "/app/about" => Answer::json(&hub.phone().map_or(Value::Null, |phone| phone.about())),
             "/app/plays" => Answer::json(&json!({ "plays": !hub.plays().is_empty() })),
-            "/app/bar" => Answer::json(&json!({ "tall": hub.phone().map_or(0.0, |phone| phone.bar(&said)) })),
+            "/app/bar" => {
+                let (tall, side) = hub.phone().map(|phone| phone.bar(&said)).unwrap_or_default();
+                Answer::json(&json!({ "tall": tall, "side": side }))
+            }
             // What the page knows: what it stands on, whether answers are spoken, and which sounds he waits for.
             "/app/set" => {
                 let mut now = lock(&hub.now);
@@ -782,8 +786,8 @@ mod tests {
         fn plays(&self) -> bool {
             false
         }
-        fn bar(&self, _: &Value) -> f64 {
-            0.0
+        fn bar(&self, _: &Value) -> (f64, bool) {
+            (0.0, false)
         }
         fn tap(&self) {}
     }
