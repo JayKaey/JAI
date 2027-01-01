@@ -4,7 +4,7 @@
 use crate::app::{mtm, on_main, PARTS};
 use crate::him::Him;
 use crate::screens::{colour, face, pane, says as word_to_sir, text, toast, with_the_pc, Look, BODY};
-use crate::talk::{whose, word, Opens, Order, Talk, Who};
+use crate::talk::{steers, whose, word, Opens, Order, Talk, Who};
 use base64::Engine;
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
@@ -288,6 +288,8 @@ pub struct Parts {
     stage: Retained<UIView>,
     /// At the top: that the PC is not there, or where he is.
     whose: Retained<UILabel>,
+    /// Leads to the fingers' page while a view of his stands on the PC.
+    steer: Retained<UIButton>,
     word: Retained<UILabel>,
     log: Retained<UITableView>,
     /// His core is a key too: a touch talks, or silences him.
@@ -389,6 +391,11 @@ define_class!(
         #[unsafe(method(frees:))]
         fn frees(&self, _key: &UIButton) {
             frees(!now(|n| n.ear));
+        }
+
+        #[unsafe(method(steers:))]
+        fn steers(&self, _key: &UIButton) {
+            crate::screens::goes("touch");
         }
 
         #[unsafe(method(sends:))]
@@ -535,6 +542,7 @@ impl TalkScreen {
             host: RefCell::new(None),
             stage: UIView::new(mtm()),
             whose: UILabel::new(mtm()),
+            steer: UIButton::buttonWithConfiguration_primaryAction(&UIButtonConfiguration::plainButtonConfiguration(mtm()), None),
             word: UILabel::new(mtm()),
             log: UITableView::initWithFrame_style(UITableView::alloc(mtm()), none, UITableViewStyle::Plain),
             core: UIButton::buttonWithType(UIButtonType::Custom, mtm()),
@@ -569,7 +577,6 @@ impl TalkScreen {
             parts.stage.layer().addSublayer(&him.layer);
         }
         parts.word.setTextAlignment(NSTextAlignment::Center);
-        parts.whose.setTextAlignment(NSTextAlignment::Center);
         parts.log.setBackgroundColor(Some(&UIColor::clearColor()));
         parts.log.setSeparatorStyle(UITableViewCellSeparatorStyle::None);
         parts.log.setKeyboardDismissMode(UIScrollViewKeyboardDismissMode::Interactive);
@@ -584,6 +591,7 @@ impl TalkScreen {
             }
             parts.write.addTarget_action_forControlEvents(Some(self), sel!(writes:), UIControlEvents::TouchUpInside);
             parts.free.addTarget_action_forControlEvents(Some(self), sel!(frees:), UIControlEvents::TouchUpInside);
+            parts.steer.addTarget_action_forControlEvents(Some(self), sel!(steers:), UIControlEvents::TouchUpInside);
             parts.send.addTarget_action_forControlEvents(Some(self), sel!(sends:), UIControlEvents::TouchUpInside);
             parts.field.addTarget_action_forControlEvents(Some(self), sel!(left:), UIControlEvents::EditingDidEnd);
             let _: () = msg_send![&parts.field, setReturnKeyType: UIReturnKeyType::Send];
@@ -595,7 +603,7 @@ impl TalkScreen {
         parts.core.setAccessibilityLabel(Some(&text("J.A.I.")), mtm());
         parts.ring.setUserInteractionEnabled(false);
         parts.line.contentView().addSubview(&parts.field);
-        for part in [&*parts.stage, &parts.whose, &parts.word, &parts.log, &parts.core, &parts.ring, &parts.mic, &parts.write, &parts.free, &parts.line, &parts.send, &parts.foot] {
+        for part in [&*parts.stage, &parts.whose, &parts.steer, &parts.word, &parts.log, &parts.core, &parts.ring, &parts.mic, &parts.write, &parts.free, &parts.line, &parts.send, &parts.foot] {
             view.addSubview(part);
         }
         parts.foot.setHidden(true);
@@ -695,6 +703,13 @@ impl TalkScreen {
         let wrong = colour(&look.hex[4]).filter(|_| lost).unwrap_or_else(|| look.muted.clone());
         // SAFETY: a plain colour.
         unsafe { parts.whose.setTextColor(Some(&wrong)) };
+        let steer = now(|n| steers(&n.state)).filter(|_| !lost);
+        parts.steer.setHidden(steer.is_none());
+        if let (Some(name), Some(key)) = (steer, parts.steer.configuration()) {
+            key.setAttributedTitle(Some(&crate::screens::written(&name, &face(BODY, 15.5), &look.accent, 0.0)));
+            parts.steer.setConfiguration(Some(&key));
+            parts.steer.setContentHorizontalAlignment(UIControlContentHorizontalAlignment::Trailing);
+        }
         let (free, icon) = if !ear { ("Hands-free", "ear") } else if well { ("He listens", "ear") } else { ("He hears nothing", "ear.trianglebadge.exclamationmark") };
         named(&parts.free, icon, free, if ear { &look.accent } else { &look.muted });
         // (A guest talks to him with the key alone.)
@@ -747,7 +762,8 @@ impl TalkScreen {
         let two = all.width >= 1000.0 || all.width >= 560.0 && all.height <= 480.0;
         let put = |what: &UIView, x: f64, y: f64, w: f64, h: f64| what.setFrame(CGRect::new(CGPoint::new(x, y), CGSize::new(w.max(0.0), h.max(0.0))));
         put(&parts.stage, 0.0, 0.0, all.width, all.height);
-        put(&parts.whose, left + 20.0, free.top, right - left - 40.0, 18.0);
+        put(&parts.whose, left + 20.0, free.top + 4.0, (right - left) / 2.0 - 20.0, 20.0);
+        put(&parts.steer, left + (right - left) / 2.0, free.top - 8.0, (right - left) / 2.0 - 8.0, 44.0);
         if let (Some(him), None) = (parts.him.borrow().as_ref(), parts.host.borrow().as_ref()) {
             CATransaction::begin();
             CATransaction::setDisableActions(true);

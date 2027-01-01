@@ -91,17 +91,12 @@ fn over_it(heard: Heard) {
         }
         Heard::Bytes(_) => {}
         Heard::Shut => {
-            // (One that was ended is not missed.)
-            if now(|n| {
-                n.open = false;
-                n.wire.take().is_some()
-            }) {
-                after(1500, || {
-                    if screen(|s| s.ivars().beat.get().is_some_and(|beat| !beat.isPaused())) == Some(true) {
-                        seen(true);
-                    }
-                });
-            }
+            now(|n| (n.open, n.wire) = (false, None));
+            after(1500, || {
+                if screen(|s| s.ivars().beat.get().is_some_and(|beat| !beat.isPaused())) == Some(true) {
+                    seen(true);
+                }
+            });
         }
     }
     shows();

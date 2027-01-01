@@ -322,13 +322,13 @@ pub fn logged_out(why: &str) {
     talking::forgets();
     let navs = stage(|s| {
         s.know.said.clear();
-        s.know.note = why.into();
         s.navs.clone()
     });
     for (_, nav) in navs.iter().flatten() {
         nav.popToRootViewControllerAnimated(false);
     }
     lies_over(Some(GATE));
+    notes(why);
 }
 
 /// Where the device is goes to the PC, no more often than every so many seconds.
@@ -476,11 +476,8 @@ fn over_it(heard: Heard) {
         }
         Heard::Bytes(_) => {}
         Heard::Shut => {
-            // (Gone by itself: it is tried again. One that was ended is not missed.)
-            if stage(|s| s.wire.take().is_some()) == Some(true) {
-                stage(|s| (s.know.wired, s.know.tv) = (false, Value::Null));
-                after(1500, wired);
-            }
+            stage(|s| (s.wire, s.know.wired, s.know.tv) = (None, false, Value::Null));
+            after(1500, wired);
         }
     }
     each(Screen::sees);

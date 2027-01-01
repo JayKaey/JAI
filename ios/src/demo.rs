@@ -17,7 +17,7 @@ pub fn answer(path: &str) -> Option<Answer> {
     Some(Answer::json(&match path {
         "/api/state" if part() == "lost" => return Some(Answer { status: 503, form: "application/json", body: b"{}".to_vec() }),
         "/api/state" if part() != "gate" => json!({
-            "role": "sir", "version": env!("CARGO_PKG_VERSION"), "name": "Max Mustermann", "touch": [], "sounds": 0, "state": "idle", "detail": "", "outbox": [], "whatsapp_unread": 2,
+            "role": "sir", "version": env!("CARGO_PKG_VERSION"), "name": "Max Mustermann", "touch": ["Earth"], "sounds": 0, "state": "idle", "detail": "", "outbox": [], "whatsapp_unread": 2,
             "telemetry": { "cpu_usage_pct": 12, "ram_used_gb": 9.4, "gpu": { "utilization_pct": 3 } }, "guardian": { "processes": [], "notifications": [] },
             "tunnel": { "state": "active" }, "widgets": [{ "name": "battery", "called": "Battery", "stands": true, "tv": true, "screen": false }], "protocols": ["Good night", "Focus"],
             "board": [{ "id": "weather", "title": "Weather", "text": "", "on": "pc", "goes": true }], "views": [{ "id": "earth", "title": "Earth" }, { "id": "chess", "title": "Chess" }],

@@ -197,6 +197,14 @@ pub fn whose(state: &Value, lost: bool) -> String {
     }
 }
 
+/// A view of his stands on the PC that the fingers can work: what the key is called that leads to them.
+pub fn steers(state: &Value) -> Option<String> {
+    match state["touch"][0].as_str()? {
+        "Earth" => Some("Steer the Earth".into()),
+        view => Some(format!("Steer {view}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -254,6 +262,7 @@ mod tests {
         assert_eq!(word(&of("idle", ""), false, true, true, false, false, false), "Speaking");
         assert_eq!(word(&of("idle", ""), true, false, false, false, true, true), "");
         assert_eq!(word(&json!({ "paused": "18:00" }), false, false, false, false, false, false), "Paused");
+        assert_eq!((steers(&json!({ "touch": ["Earth", "Chess"] })), steers(&json!({ "touch": [] }))), (Some("Steer the Earth".into()), None));
         assert_eq!(whose(&json!({ "role": "sir", "inside": true }), false), "Without the PC");
         assert_eq!(whose(&json!({ "role": "sir", "tv": { "there": true } }), true), "No connection to the PC");
         assert_eq!((whose(&json!({ "role": "guest", "name": "max" }), false), whose(&json!({ "role": "sir" }), false)), ("max".into(), String::new()));

@@ -4,10 +4,11 @@
 
 use crate::door::COOKIE;
 use serde_json::Value;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// What this device is ("iPhone"): the PC names it so in Sir's list of devices.
 pub static DEVICE: OnceLock<&'static str> = OnceLock::new();
@@ -66,11 +67,18 @@ pub enum Heard {
     Open,
     Words(Value),
     Bytes(Vec<u8>),
-    /// It is over, or there was no way.
+    /// It is over by itself, or there was no way. (One that was shut from here says nothing of it.)
     Shut,
 }
 
-pub struct Wire(Mutex<Option<TcpStream>>);
+#[derive(Default)]
+pub struct Wire {
+    line: Mutex<Option<TcpStream>>,
+    ended: AtomicBool,
+}
+
+/// How often it says that it is still there: the PC gives up a line of which it hears nothing for half a minute.
+const LIFE: Duration = Duration::from_millis(if cfg!(test) { 500 } else { 9000 });
 
 /// The longest one thing may be (a picture of a window of his).
 const LONG: usize = 64 << 20;
@@ -79,12 +87,14 @@ impl Wire {
     /// `address`: the door's own ("http://127.0.0.1:1/?pass=x"); `path`: what is wanted behind it. `hears` gets what comes, on a thread of
     /// its own, and `Shut` at the end.
     pub fn opens(address: &str, path: &str, mut hears: impl FnMut(Heard) + Send + 'static) -> Arc<Self> {
-        let this = Arc::new(Self(Mutex::new(None)));
+        let this = Arc::new(Self::default());
         let (wire, address, path) = (Arc::clone(&this), address.to_string(), path.to_string());
         let _ = std::thread::Builder::new().name("wire".into()).stack_size(512 * 1024).spawn(move || {
             let _ = wire.runs(&address, &path, &mut hears);
-            wire.shuts();
-            hears(Heard::Shut);
+            wire.cuts();
+            if !wire.ended.load(Ordering::Acquire) {
+                hears(Heard::Shut);
+            }
         });
         this
     }
@@ -100,9 +110,24 @@ impl Wire {
             return Err(none());
         }
         *self.line() = Some(line.try_clone()?);
+        // (Shut before it stood.)
+        if self.ended.load(Ordering::Acquire) {
+            return Ok(());
+        }
         hears(Heard::Open);
-        let mut all = Vec::new();
+        let (mut all, mut told) = (Vec::new(), Instant::now());
         loop {
+            line.set_read_timeout(Some(LIFE))?;
+            loop {
+                if told.elapsed() >= LIFE {
+                    self.sends(1, b"{}");
+                    told = Instant::now();
+                }
+                if !matches!(line.peek(&mut [0]), Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)) {
+                    break;
+                }
+            }
+            line.set_read_timeout(None)?;
             let mut two = [0; 2];
             line.read_exact(&mut two)?;
             let (last, kind) = (two[0] & 0x80 != 0, two[0] & 0x0f);
@@ -146,7 +171,7 @@ impl Wire {
     }
 
     fn line(&self) -> std::sync::MutexGuard<'_, Option<TcpStream>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.line.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Says that (false: the line does not stand).
@@ -179,7 +204,13 @@ impl Wire {
         }
     }
 
+    /// The end of it, from here: nothing of it is heard any more.
     pub fn shuts(&self) {
+        self.ended.store(true, Ordering::Release);
+        self.cuts();
+    }
+
+    fn cuts(&self) {
         if let Some(line) = self.line().take() {
             let _ = line.shutdown(Shutdown::Both);
         }
@@ -219,6 +250,28 @@ mod tests {
     }
 
     /// Words go and come, also long ones and such that come in pieces; and both ends learn that it is over.
+    /// A line over which nothing goes shows now and then that it is there; and one that was shut from here is not missed.
+    #[test]
+    fn a_quiet_line_says_that_it_is_there() {
+        let door = TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = door.local_addr().unwrap();
+        let other = std::thread::spawn(move || {
+            let (mut line, _) = door.accept().unwrap();
+            let _ = line.read(&mut [0; 4096]).unwrap();
+            line.write_all(b"HTTP/1.1 101 Switching Protocols\r\n\r\n").unwrap();
+            let mut twice = [0; 16];
+            line.read_exact(&mut twice).unwrap();
+            (twice, line)
+        });
+        let (to, from) = channel();
+        let wire = Wire::opens(&format!("http://{at}/?pass=x"), "/api/view", move |heard| _ = to.send(heard));
+        assert_eq!(from.recv_timeout(Duration::from_secs(5)).unwrap(), Heard::Open);
+        let (twice, _line) = other.join().unwrap();
+        assert_eq!(&twice, b"\x81\x82\0\0\0\0{}\x81\x82\0\0\0\0{}");
+        wire.shuts();
+        assert!(from.recv_timeout(Duration::from_millis(300)).is_err());
+    }
+
     #[test]
     fn words_go_and_come() {
         let door = TcpListener::bind("127.0.0.1:0").unwrap();
