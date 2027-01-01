@@ -36,6 +36,8 @@ enum Store {
     Registry { key: String, name: String },
     /// Windows' taskbar hiding itself.
     Appbar,
+    /// Something of every mouse that is there (KWin's name for it; on Windows "speed", "flat" or "size").
+    Mouse { property: String },
 }
 
 #[derive(Debug, Deserialize)]
@@ -61,6 +63,9 @@ struct Entry {
     /// What is kept = what is said × scale (a percentage kept as a fraction).
     #[serde(default = "one")]
     scale: f64,
+    /// … + offset (a mouse's speed from -1 to 1 is 0 to 100 percent).
+    #[serde(default)]
+    offset: f64,
     /// Words for a step up or down, and words that turn a number around ("30 % transparent").
     #[serde(default)]
     up: Option<String>,
@@ -158,7 +163,8 @@ fn said_value(r: &Recipe, s: &str) -> Option<Value> {
         // ("After five minutes": a number in words counts where the setting's unit follows it.)
         let spelled = || s.split(' ').zip(s.split(' ').skip(1)).find(|(_, unit)| unit.get(..5).is_some_and(|start| r.e.unit.starts_with(start))).and_then(|(n, _)| crate::reminders::number(n));
         let n = if high >= 1000.0 { THOUSANDS.captures(s).and_then(|c| format!("{}{}", &c[1], &c[2]).parse::<f64>().ok()) } else { NUMBER.captures(s).and_then(|c| c[1].replace(',', ".").parse::<f64>().ok()).or_else(spelled) };
-        if let Some(n) = n {
+        // (Of a percentage there is no 800: "set the mouse sensitivity to 800 dpi" is the mouse's own affair.)
+        if let Some(n) = n.filter(|n| r.e.unit != "percent" || *n <= high) {
             let n = if r.e.scale < 1.0 && n <= 1.0 { n / r.e.scale } else { n };
             let n = if r.invert.as_ref().is_some_and(|i| i.is_match(s)) { 100.0 - n } else { n };
             return Some(json!(n));
@@ -209,7 +215,11 @@ pub fn command(s: &str) -> Option<Value> {
     }
     // (His own look stays his: "clock with seconds" is the clock on his desktop, not the taskbar's.)
     // ("Every evening at eight, turn on night light" is a rule for that hour: `kit_notes`.)
-    let (r, value) = order(s, os(), &mut terminal).filter(|_| crate::hud_feel::command(s).is_none() && !crate::kit_notes::comes_again(s))?;
+    // ("Read the notifications at the bottom" and "your notifications" say nothing of where the desktop shows its own.)
+    static OTHERS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^(?:read|close|open|clear|dismiss|hide|lies|öffne|schlie(?:ß|ss)e?|lösche?)\b.*\b(?:notifications?|benachrichtigungen|mitteilungen)\b|\b(?:your|jais?|jays?|deine)\b.*\b(?:notifications?|benachrichtigungen|mitteilungen)\b").expect("notification words")
+    });
+    let (r, value) = order(s, os(), &mut terminal).filter(|(r, _)| !(r.e.id.starts_with("notifications.") && OTHERS.is_match(s)) && crate::hud_feel::command(s).is_none() && !crate::kit_notes::comes_again(s))?;
     Some(match value {
         Some(value) => json!({"action": "set", "id": r.e.id, "value": value}),
         None => json!({"action": "get", "id": r.e.id}),
@@ -336,7 +346,7 @@ fn value_for(r: &Recipe, given: &Value, old: &Value) -> Result<Value, String> {
     };
     let said = match lower.as_str() {
         "+" | "-" => {
-            let base = number(first(old)).or_else(|| number(&r.e.default)).unwrap_or(low * r.e.scale) / r.e.scale;
+            let base = number(first(old)).or_else(|| number(&r.e.default)).map_or(low, |kept| (kept - r.e.offset) / r.e.scale);
             if lower == "+" {
                 base + step
             } else {
@@ -347,7 +357,7 @@ fn value_for(r: &Recipe, given: &Value, old: &Value) -> Result<Value, String> {
     };
     let said = said.clamp(low, high);
     // (What is kept keeps its kind: a word in a config file, a number in JSON.)
-    let kept = (said * r.e.scale * 1000.0).round() / 1000.0;
+    let kept = ((said * r.e.scale + r.e.offset) * 1000.0).round() / 1000.0;
     Ok(match (&r.e.store, first(old)) {
         (Store::Kconfig { .. }, _) | (_, Value::String(_)) => json!(trim_number(kept)),
         _ if kept.fract() == 0.0 && r.e.scale == 1.0 => json!(kept as i64),
@@ -405,7 +415,7 @@ fn shown(r: &Recipe, v: &Value) -> String {
         return c.0.clone();
     }
     match number(v) {
-        Some(n) if r.e.range.is_some() => format!("{} {}", trim_number((n / r.e.scale * 10.0).round() / 10.0), r.e.unit),
+        Some(n) if r.e.range.is_some() => format!("{} {}", trim_number(((n - r.e.offset) / r.e.scale * 10.0).round() / 10.0), r.e.unit),
         _ => v.to_string().trim_matches('"').to_string(),
     }
 }
@@ -433,6 +443,7 @@ async fn read(r: &Recipe) -> Result<Value, String> {
         }
         Store::Registry { key, name } => registry_read(key, name).await,
         Store::Appbar => appbar(None).map(Value::Bool),
+        Store::Mouse { property } => mice(property, None).await,
     }
 }
 
@@ -469,6 +480,7 @@ async fn write(r: &Recipe, value: &Value) -> Result<(), String> {
         }
         Store::Registry { key, name } => registry_write(key, name, value).await,
         Store::Appbar => appbar(Some(value.as_bool().unwrap_or(false))).map(drop),
+        Store::Mouse { property } => mice(property, Some(value)).await.map(drop),
     }
 }
 
@@ -631,6 +643,76 @@ async fn apply(command: &[String]) {
     }
 }
 
+/// A `property` of every mouse as it stands, one value for each (`set`: first made so, where it is a list each mouse's own). KWin keeps it
+/// for the mouse, as its own settings do.
+#[cfg(not(windows))]
+async fn mice(property: &str, set: Option<&Value>) -> Result<Value, String> {
+    const KWIN: [&str; 2] = ["org.kde.KWin", "/org/kde/KWin/InputDevice"];
+    const MOUSE: &str = "org.kde.KWin.InputDevice";
+    let there = helper("busctl", &["--user", "--json=short", "call", KWIN[0], KWIN[1], "org.kde.KWin.InputDeviceManager", "ListPointers"]).await?;
+    let there: Value = serde_json::from_str(&there).map_err(|e| e.to_string())?;
+    let mut values = Vec::new();
+    for name in there["data"][0].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        let path = format!("{}/{name}", KWIN[1]);
+        let said = helper("busctl", &["--user", "--json=short", "get-property", KWIN[0], &path, MOUSE, "touchpad", "supportsPointerAcceleration", property]).await?;
+        let told: Vec<Value> = said.lines().filter_map(|line| Some(serde_json::from_str::<Value>(line).ok()?["data"].clone())).collect();
+        // (A touchpad has settings of its own, and a keyboard that counts as a pointer has none.)
+        let [Value::Bool(false), Value::Bool(true), now] = &told[..] else { continue };
+        let new = set.and_then(|set| if let Value::Array(each) = set { each.get(values.len()) } else { Some(set) });
+        if let Some(new) = new {
+            let (kind, text) = match new {
+                Value::Bool(on) => ("b", on.to_string()),
+                new => ("d", number(new).map(trim_number).ok_or("That is no number, Sir.")?),
+            };
+            helper("busctl", &["--user", "set-property", KWIN[0], &path, MOUSE, property, kind, "--", &text]).await?;
+        }
+        values.push(now.clone());
+    }
+    if values.is_empty() { Err("I see no mouse at this PC, Sir.".into()) } else { Ok(Value::Array(values)) }
+}
+
+/// Windows' mouse: its speed (1 to 20), whether it goes only as far as the hand does ("flat": no acceleration) and the pointer's size.
+#[cfg(windows)]
+async fn mice(property: &str, set: Option<&Value>) -> Result<Value, String> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SystemParametersInfoW, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_GETMOUSE, SPI_GETMOUSESPEED, SPI_SETMOUSE, SPI_SETMOUSESPEED, SYSTEM_PARAMETERS_INFO_ACTION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    };
+    // (What Windows' own settings call for the pointer's size; it has no name in the headers.)
+    const SET_CURSOR_SIZE: SYSTEM_PARAMETERS_INFO_ACTION = SYSTEM_PARAMETERS_INFO_ACTION(0x2029);
+    let tell = |action, pointer: *mut std::ffi::c_void, keep: bool| {
+        let keep = if keep { SPIF_UPDATEINIFILE | SPIF_SENDCHANGE } else { SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0) };
+        // SAFETY: each action below gets what it is documented to take: a number in the pointer's place, or three numbers that outlive the call.
+        unsafe { SystemParametersInfoW(action, 0, Some(pointer), keep) }.map_err(|e| e.to_string())
+    };
+    let set = set.map(first);
+    match property {
+        "speed" => {
+            if let Some(speed) = set.and_then(number) {
+                tell(SPI_SETMOUSESPEED, speed.round().clamp(1.0, 20.0) as usize as *mut _, true)?;
+            }
+            let mut now = 0i32;
+            tell(SPI_GETMOUSESPEED, std::ptr::from_mut(&mut now).cast(), false)?;
+            Ok(json!(now))
+        }
+        "flat" => {
+            // (Two thresholds, and whether it speeds up beyond them: as Windows comes, or not at all.)
+            if let Some(flat) = set.and_then(Value::as_bool) {
+                let mut how: [i32; 3] = if flat { [0; 3] } else { [6, 10, 1] };
+                tell(SPI_SETMOUSE, how.as_mut_ptr().cast(), true)?;
+            }
+            let mut now = [0i32; 3];
+            tell(SPI_GETMOUSE, now.as_mut_ptr().cast(), false)?;
+            Ok(json!(now[2] == 0))
+        }
+        _ => {
+            if let Some(size) = set.and_then(number) {
+                tell(SET_CURSOR_SIZE, size.round().clamp(32.0, 256.0) as usize as *mut _, true)?;
+            }
+            registry_read(r"HKCU\Control Panel\Cursors", "CursorBaseSize").await
+        }
+    }
+}
+
 /// Windows' taskbar hiding itself: whether it does (`set`: first make it so).
 #[cfg(windows)]
 fn appbar(set: Option<bool>) -> Result<bool, String> {
@@ -746,6 +828,46 @@ mod tests {
             assert_eq!(command(s), None, "{s}");
         }
         assert_eq!(command("show seconds on the clock").map(|c| c["id"].clone()), Some(json!("clock.seconds")));
+    }
+
+    /// The mouse, its wheel and the notifications, and the orders about them that are others' ("move the mouse there", "scroll down").
+    #[test]
+    fn the_mouse_and_the_notifications_go_by_word() {
+        for (said, id, value) in [
+            ("make my mouse faster", "pointer.speed", json!("+")),
+            ("set the mouse speed to 60 percent", "pointer.speed", json!(60.0)),
+            ("mach die maus langsamer", "pointer.speed", json!("-")),
+            ("make the mouse pointer bigger", "pointer.size", json!("+")),
+            ("turn off mouse acceleration", "pointer.acceleration", json!("off")),
+            ("keep notifications on screen for 10 seconds", "notifications.time", json!(10.0)),
+        ] {
+            for os in ["kde", "windows"] {
+                assert_eq!(route(said, os, "kitty"), Some((id.to_string(), Some(value.clone()))), "{said} on {os}");
+            }
+        }
+        for (said, id) in [
+            ("make the mouse wheel faster", "pointer.wheel"), ("reverse the scroll direction", "pointer.scrolling"), ("notifications position top right", "notifications.position"),
+            ("turn off the hot corner", "corner.overview"), ("turn num lock on at startup", "keyboard.numlock"),
+        ] {
+            assert_eq!(route(said, "kde", "kitty").map(|(id, _)| id).as_deref(), Some(id), "{said}");
+        }
+        for other in ["scroll down", "where is my mouse", "put discord in the top left corner", "move discord to the top left corner of my second monitor", "pause the music for 10 seconds", "show my notifications", "turn on num lock", "make the game faster", "what is the fastest mouse"] {
+            assert!(route(other, "kde", "kitty").is_none_or(|(_, value)| value.is_none()), "{other}");
+        }
+        for other in ["read the notifications at the bottom", "move your notifications to the top right", "make jais notifications stay longer", "set the mouse sensitivity to 800 dpi", "make the popups stay on top"] {
+            assert_eq!(command(other), None, "{other}");
+        }
+        let r = |id: &str, os: &str| ATLAS.iter().find(|r| r.e.id == id && r.e.os == os).unwrap();
+        // (KWin keeps a mouse's speed from -1 to 1, one for each mouse.)
+        let speed = r("pointer.speed", "kde");
+        assert_eq!(value_for(speed, &json!(60), &json!([-0.6])).unwrap(), json!(0.2));
+        assert_eq!(value_for(speed, &json!("+"), &json!([-0.6, 0.0])).unwrap(), json!(-0.4));
+        assert_eq!(value_for(speed, &json!(400), &Value::Null).unwrap(), json!(1.0));
+        assert_eq!((shown(speed, &json!([-0.6, 0.0])), shown(speed, &Value::Null)), ("20 percent".to_string(), "50 percent".to_string()));
+        assert_eq!(value_for(r("pointer.speed", "windows"), &json!(60), &json!(10)).unwrap(), json!(12.0));
+        assert_eq!(value_for(r("notifications.time", "kde"), &json!(10), &Value::Null).unwrap(), json!("10000"));
+        assert_eq!(shown(r("notifications.time", "kde"), &json!("5000")), "5 seconds");
+        assert_eq!(shown(r("pointer.wheel", "kde"), &json!([1.5])), "150 percent");
     }
 
     /// What Sir says becomes what the setting keeps, and only that.

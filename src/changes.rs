@@ -95,6 +95,9 @@ pub const RELEASES: &[Release] = &[
         date: "2027-01-01",
         name: "He listens to every word",
         entries: &[
+            added("The mouse by word", "“Make my mouse faster”, “turn off mouse acceleration”, “make the pointer bigger”."),
+            added("Where your notifications stand", "“Move the notifications to the top right”, “keep notifications on screen for 10 seconds”."),
+            added("The hot corner and Num Lock", "On KDE: “turn off the hot corner”, “turn num lock on at startup”. “Undo that” takes each back."),
             better("His orb on the TV draws easier", "The TV's graphics chip makes its glow now, so fewer pictures of him come too late."),
             fixed("“Fahr den PC runter in einer Stunde”", "He forgot the hour. Now the time counts wherever it stands in the sentence."),
             fixed("“Mach Nicht stören an”", "He took the “nicht” for a “don't”. Now do not disturb goes on, and off the same way."),

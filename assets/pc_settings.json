@@ -80,7 +80,7 @@
     "default": "false", "done": "The title bars of maximised windows are {} now, Sir.",
     "say": ["hide the title bars of maximized windows", "show the title bars of maximised windows", "Titelleisten maximierter Fenster ausblenden"],
     "store": {"kconfig": {"file": "kwinrc", "group": "Windows", "key": "BorderlessMaximizedWindows"}},
-    "apply": [["qdbus6", "org.kde.KWin", "/KWin", "reconfigure"]]
+    "apply": [["busctl", "--user", "call", "org.kde.KWin", "/KWin", "org.kde.KWin", "reconfigure"]]
   },
   {
     "id": "night_light", "os": "kde",
@@ -89,7 +89,7 @@
     "default": "false", "done": "Night light is {} now, Sir.",
     "say": ["turn on night light", "night light off", "Nachtlicht an"],
     "store": {"kconfig": {"file": "kwinrc", "group": "NightColor", "key": "Active"}},
-    "apply": [["qdbus6", "org.kde.KWin", "/KWin", "reconfigure"]]
+    "apply": [["busctl", "--user", "call", "org.kde.KWin", "/KWin", "org.kde.KWin", "reconfigure"]]
   },
   {
     "id": "do_not_disturb", "os": "kde",
@@ -106,7 +106,7 @@
     "default": "1", "done": "The animations are {} now, Sir.",
     "say": ["turn off animations", "make the animations faster", "Animationen aus"],
     "store": {"kconfig": {"file": "kdeglobals", "group": "KDE", "key": "AnimationDurationFactor"}},
-    "apply": [["qdbus6", "org.kde.KWin", "/KWin", "reconfigure"]]
+    "apply": [["busctl", "--user", "call", "org.kde.KWin", "/KWin", "org.kde.KWin", "reconfigure"]]
   },
   {
     "id": "single_click", "os": "kde",
@@ -118,13 +118,90 @@
     "store": {"kconfig": {"file": "kdeglobals", "group": "KDE", "key": "SingleClick"}}
   },
   {
+    "id": "pointer.size", "os": "kde",
+    "subject": "(mouse )?(pointer|cursor)|mouse|mauszeiger|mauspfeil|maus", "aspect": "size|big\\w*|larg\\w*|small\\w*|pixels?|größ\\w*|klein\\w*|vergrößer\\w*|verkleiner\\w*",
+    "unit": "pixels", "up": "bigger|larger|increase|größer|vergrößer\\w*", "down": "smaller|decrease|kleiner|verkleiner\\w*",
+    "done": "Your mouse pointer is {} high now, Sir.",
+    "say": ["make the mouse pointer bigger", "set the cursor size to 48", "mach den Mauszeiger kleiner"],
+    "range": [16, 96, 12], "default": "24",
+    "store": {"kconfig": {"file": "kcminputrc", "group": "Mouse", "key": "cursorSize"}},
+    "apply": [["busctl", "--user", "emit", "/KGlobalSettings", "org.kde.KGlobalSettings", "notifyChange", "ii", "5", "0"]]
+  },
+  {
+    "id": "pointer.wheel", "os": "kde",
+    "subject": "scroll(ing)? ?(wheel|speed|direction)|scrolling|(mouse )?wheel|mausrad|scrollrad|scrollrichtung|scrollgeschwindigkeit", "aspect": "speed|fast\\w*|quick\\w*|slow\\w*|schnell\\w*|langsam\\w*|scrollgeschwindigkeit",
+    "range": [25, 500, 50], "unit": "percent", "scale": 0.01, "up": "faster|quicker|schneller", "down": "slower|langsamer",
+    "default": 1.0, "done": "Your mouse wheel scrolls at {} now, Sir.",
+    "say": ["make the mouse wheel faster", "set the scroll speed to 200 percent", "Mausrad langsamer"],
+    "store": {"mouse": {"property": "scrollFactor"}}
+  },
+  {
+    "id": "pointer.scrolling", "os": "kde",
+    "subject": "scroll(ing)? ?(wheel|speed|direction)|scrolling|(mouse )?wheel|mausrad|scrollrad|scrollrichtung|scrollgeschwindigkeit", "aspect": "natural\\w*|revers\\w*|invert\\w*|(scroll )?direction|other way|scrollrichtung|umgekehrt\\w*|andersrum|umdreh\\w*|natürlich\\w*",
+    "choices": [["as usual", "off|aus|stop\\w*|disable\\w*|normal\\w*|usual|back|deaktivier\\w*|zurück", false], ["the other way round", "natural\\w*|revers\\w*|invert\\w*|other way|on|an|um|umgekehrt\\w*|andersrum|umdreh\\w*|natürlich\\w*", true]],
+    "default": false, "done": "Your mouse wheel scrolls {} now, Sir.",
+    "say": ["reverse the scroll direction", "turn off natural scrolling", "natural scrolling on", "dreh die Scrollrichtung um"],
+    "store": {"mouse": {"property": "naturalScroll"}}
+  },
+  {
+    "id": "pointer.acceleration", "os": "kde",
+    "subject": "(mouse|pointer|cursor)( pointer)? (acceleration|accel|precision)|mausbeschleunigung|zeigerbeschleunigung",
+    "choices": [["off", "off|aus|no|without|disable\\w*|remove\\w*|deaktivier\\w*|ausschalt\\w*", true], ["on", "on|an|ein|enable\\w*|aktivier\\w*|einschalt\\w*", false]],
+    "default": false, "done": "Mouse acceleration is {} now, Sir.",
+    "say": ["turn off mouse acceleration", "turn mouse acceleration on", "Mausbeschleunigung aus"],
+    "store": {"mouse": {"property": "pointerAccelerationProfileFlat"}}
+  },
+  {
+    "id": "pointer.speed", "os": "kde",
+    "subject": "mouse( pointer| cursor)?|pointer|cursor|maus|mauszeiger|mausgeschwindigkeit", "aspect": "speed|sensitiv\\w*|fast\\w*|quick\\w*|slow\\w*|schnell\\w*|langsam\\w*|geschwindigkeit|mausgeschwindigkeit|empfindlich\\w*",
+    "unit": "percent", "up": "faster|quicker|more sensitive|increase|raise|up|schneller|empfindlicher|erhöh\\w*|höher", "down": "slower|less sensitive|decrease|lower|reduce|down|langsamer|unempfindlicher|verringer\\w*|niedriger",
+    "done": "Your mouse runs at {} now, Sir.",
+    "say": ["make my mouse faster", "set the mouse speed to 60 percent", "mach die Maus langsamer"],
+    "range": [0, 100, 10], "scale": 0.02, "offset": -1, "default": 0,
+    "store": {"mouse": {"property": "pointerAcceleration"}}
+  },
+  {
+    "id": "notifications.time", "os": "kde",
+    "subject": "notifications?|benachrichtigungen|mitteilungen", "aspect": "(stay\\w*|keep|show|display|leave|anzeig\\w*|bleib\\w*|zeig\\w*)\\b.*\\b(longer|shorter|seconds?|sekunden?|länger|kürzer)|(longer|shorter|länger|kürzer|seconds?|sekunden)\\b.*\\b(anzeig\\w*|bleib\\w*|zeig\\w*)",
+    "unit": "seconds", "up": "longer|länger", "down": "shorter|kürzer",
+    "done": "Notifications stay for {} now, Sir.",
+    "say": ["keep notifications on screen for 10 seconds", "make the notifications stay longer", "Benachrichtigungen länger anzeigen"],
+    "range": [2, 60, 5], "scale": 1000, "default": "5000",
+    "store": {"kconfig": {"file": "plasmanotifyrc", "group": "Notifications", "key": "PopupTimeout"}}
+  },
+  {
+    "id": "notifications.position", "os": "kde",
+    "subject": "notifications?|benachrichtigungen|mitteilungen", "aspect": "top|bottom|upper|lower|oben|unten|position",
+    "choices": [["at the top left", "(top|upper|oben)\\W+(\\w+\\W+)?(left|links)|links\\W+oben", "TopLeft"], ["at the top right", "(top|upper|oben)\\W+(\\w+\\W+)?(right|rechts)|rechts\\W+oben", "TopRight"], ["at the bottom left", "(bottom|lower|unten)\\W+(\\w+\\W+)?(left|links)|links\\W+unten", "BottomLeft"], ["at the bottom right", "(bottom|lower|unten)\\W+(\\w+\\W+)?(right|rechts)|rechts\\W+unten", "BottomRight"], ["in the middle at the top", "top|upper|oben", "TopCenter"], ["in the middle at the bottom", "bottom|lower|unten", "BottomCenter"], ["beside the bell", "default|usual|standard|bell|glocke", "CloseToWidget"]],
+    "default": "CloseToWidget", "done": "Notifications come up {} now, Sir.",
+    "say": ["notifications position top right", "put the notifications at the bottom left", "Benachrichtigungen oben rechts"],
+    "store": {"kconfig": {"file": "plasmanotifyrc", "group": "Notifications", "key": "PopupPosition"}}
+  },
+  {
+    "id": "corner.overview", "os": "kde",
+    "subject": "hot ?corners?|active corners?|(screen|monitor) corners?|corner\\b.*\\boverview|overview\\b.*\\bcorner|aktive (bildschirm)?ecken?",
+    "choices": [["off", "off|aus|no|disable\\w*|stop\\w*|don'?t|never|remove\\w*|deaktivier\\w*|ausschalt\\w*", "9"], ["on", "on|an|ein|enable\\w*|aktivier\\w*|einschalt\\w*", "7"]],
+    "default": "7", "done": "The hot corner is {} now, Sir.",
+    "say": ["turn off the hot corner", "stop the top left corner from opening the overview", "turn the hot corner back on", "aktive Ecke aus"],
+    "store": {"kconfig": {"file": "kwinrc", "group": "Effect-overview", "key": "BorderActivate"}},
+    "apply": [["busctl", "--user", "call", "org.kde.KWin", "/Effects", "org.kde.kwin.Effects", "reconfigureEffect", "s", "overview"]]
+  },
+  {
+    "id": "keyboard.numlock", "os": "kde",
+    "subject": "num(ber)? ?lock|nummernblock|ziffernblock|zahlenblock", "aspect": "start\\w*|boot\\w*|log ?in|logging in|always|every time|immer|beim",
+    "choices": [["off", "off|aus|never|nie|disable\\w*|ausschalt\\w*", "1"], ["on", "on|an|ein|always|immer|enable\\w*|einschalt\\w*", "0"], ["as it was", "as it was|unchanged", "2"]],
+    "default": "2", "done": "Num Lock will be {} when you log in now, Sir.",
+    "say": ["turn num lock on at startup", "Nummernblock beim Start an"],
+    "store": {"kconfig": {"file": "kcminputrc", "group": "Keyboard", "key": "NumLock"}}
+  },
+  {
     "id": "lock.timeout", "os": "kde",
     "subject": "lock\\w*|screen ?saver|sperr\\w*|bildschirmsperre", "aspect": "idle|inactiv\\w*|timeout|automatic\\w*|by itself|after (?:\\w+ )+minutes?|nach (?:\\w+ )+minuten?|untätig\\w*|inaktiv\\w*|automatisch\\w*|von selbst",
     "range": [1, 120, 5], "unit": "minutes", "up": "later|longer|später|länger", "down": "sooner|earlier|shorter|früher|eher|kürzer",
     "default": "5", "done": "Your screen locks itself after {} now, Sir.",
     "say": ["lock my screen automatically after 10 minutes", "set the screen lock timeout to 15 minutes", "sperr den Bildschirm automatisch nach 5 Minuten"],
     "store": {"kconfig": {"file": "kscreenlockerrc", "group": "Daemon", "key": "Timeout"}},
-    "apply": [["kwriteconfig6", "--file", "kscreenlockerrc", "--group", "Daemon", "--key", "Autolock", "--type", "bool", "true"], ["qdbus6", "org.freedesktop.ScreenSaver", "/ScreenSaver", "configure"]]
+    "apply": [["kwriteconfig6", "--file", "kscreenlockerrc", "--group", "Daemon", "--key", "Autolock", "--type", "bool", "true"], ["busctl", "--user", "call", "org.freedesktop.ScreenSaver", "/ScreenSaver", "org.kde.screensaver", "configure"]]
   },
   {
     "id": "terminal.font_size", "os": "kde", "app": "kitty",
@@ -188,6 +265,42 @@
     "say": ["turn on do not disturb", "do not disturb off", "Nicht stören an"],
     "store": {"registry": {"key": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications", "name": "ToastEnabled"}},
     "apply": [["powershell", "-NoProfile", "-Command", "Restart-Service -Name WpnUserService* -Force"]]
+  },
+  {
+    "id": "pointer.size", "os": "windows",
+    "subject": "(mouse )?(pointer|cursor)|mouse|mauszeiger|mauspfeil|maus", "aspect": "size|big\\w*|larg\\w*|small\\w*|pixels?|größ\\w*|klein\\w*|vergrößer\\w*|verkleiner\\w*",
+    "unit": "pixels", "up": "bigger|larger|increase|größer|vergrößer\\w*", "down": "smaller|decrease|kleiner|verkleiner\\w*",
+    "done": "Your mouse pointer is {} high now, Sir.",
+    "say": ["make the mouse pointer bigger", "set the cursor size to 48", "mach den Mauszeiger kleiner"],
+    "range": [32, 256, 16], "default": 32,
+    "store": {"mouse": {"property": "size"}}
+  },
+  {
+    "id": "pointer.acceleration", "os": "windows",
+    "subject": "(mouse|pointer|cursor)( pointer)? (acceleration|accel|precision)|mausbeschleunigung|zeigerbeschleunigung",
+    "choices": [["off", "off|aus|no|without|disable\\w*|remove\\w*|deaktivier\\w*|ausschalt\\w*", true], ["on", "on|an|ein|enable\\w*|aktivier\\w*|einschalt\\w*", false]],
+    "default": false, "done": "Mouse acceleration is {} now, Sir.",
+    "say": ["turn off mouse acceleration", "turn mouse acceleration on", "Mausbeschleunigung aus"],
+    "store": {"mouse": {"property": "flat"}}
+  },
+  {
+    "id": "pointer.speed", "os": "windows",
+    "subject": "mouse( pointer| cursor)?|pointer|cursor|maus|mauszeiger|mausgeschwindigkeit", "aspect": "speed|sensitiv\\w*|fast\\w*|quick\\w*|slow\\w*|schnell\\w*|langsam\\w*|geschwindigkeit|mausgeschwindigkeit|empfindlich\\w*",
+    "unit": "percent", "up": "faster|quicker|more sensitive|increase|raise|up|schneller|empfindlicher|erhöh\\w*|höher", "down": "slower|less sensitive|decrease|lower|reduce|down|langsamer|unempfindlicher|verringer\\w*|niedriger",
+    "done": "Your mouse runs at {} now, Sir.",
+    "say": ["make my mouse faster", "set the mouse speed to 60 percent", "mach die Maus langsamer"],
+    "range": [5, 100, 10], "scale": 0.2, "default": 10,
+    "store": {"mouse": {"property": "speed"}}
+  },
+  {
+    "id": "notifications.time", "os": "windows",
+    "subject": "notifications?|benachrichtigungen|mitteilungen", "aspect": "(stay\\w*|keep|show|display|leave|anzeig\\w*|bleib\\w*|zeig\\w*)\\b.*\\b(longer|shorter|seconds?|sekunden?|länger|kürzer)|(longer|shorter|länger|kürzer|seconds?|sekunden)\\b.*\\b(anzeig\\w*|bleib\\w*|zeig\\w*)",
+    "unit": "seconds", "up": "longer|länger", "down": "shorter|kürzer",
+    "done": "Notifications stay for {} now, Sir.",
+    "say": ["keep notifications on screen for 10 seconds", "make the notifications stay longer", "Benachrichtigungen länger anzeigen"],
+    "range": [5, 300, 5], "default": 5,
+    "store": {"registry": {"key": "HKCU\\Control Panel\\Accessibility", "name": "MessageDuration"}},
+    "apply": [["broadcast", ""]]
   },
   {
     "id": "files.extensions", "os": "windows",

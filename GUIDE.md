@@ -1764,12 +1764,17 @@ on the desktop.
   - the taskbar: where it stands, hiding itself, height, floating, width, see-through and alignment;
   - the clock's seconds, night light and how warm it is ("make night light warmer"), animations, opening files with one click, and when the screen locks itself;
   - the title bars of maximised windows ("hide the title bars of maximized windows");
+  - the mouse: its speed ("make my mouse faster", "my mouse is too slow"), acceleration, the pointer's size, the wheel's speed and
+    which way it scrolls ("reverse the scroll direction"), for every mouse that is plugged in;
+  - notifications: where they come up ("move the notifications to the top right") and for how long;
+  - the hot corner that opens the overview, and Num Lock when you log in;
   - the terminal Plasma starts (kitty or Konsole): its font size, and kitty's see-through;
   - do not disturb ("turn on do not disturb", "is do not disturb on?", "turn off my notifications", "don't bother me until six", "lass mich eine Stunde in Ruhe"): Plasma's messages wait until you turn it off again, or as long as you say ("do not disturb for an hour", "turn off notifications until six"): Plasma ends that by itself, also while he is closed.
 - **On Windows:**
   - the taskbar's alignment and hiding itself;
   - the clock's seconds, file extensions and hidden files;
   - Windows Terminal's font size and see-through;
+  - the mouse's speed and acceleration, the pointer's size, and how long notifications stay;
   - do not disturb: Windows' own messages stay away until you turn it off again.
 
 Each setting is a recipe in `assets/pc_settings.json`: where the setting lives, the words for it
