@@ -29,6 +29,7 @@
   body { position:fixed; inset:var(--y,0px) 0 auto 0; height:var(--h,100%); max-width:620px; margin:0 auto; display:flex; flex-direction:column; overflow:hidden; overscroll-behavior:none; color:var(--text); background:var(--bg); font:400 17px/1.4 var(--body); }
   h2,p { margin:0; font-weight:400; } svg.i { width:24px; height:24px; flex:none; fill:none; stroke:currentColor; stroke-width:1.4; }
   .hidden { display:none !important; }
+  button,input { border-radius:0; }
   button { display:flex; align-items:center; justify-content:center; gap:12px; margin:0; padding:0; border:0; background:none; color:inherit; font:inherit; cursor:pointer; }
   button:active { opacity:.55; } button:disabled { opacity:.4; } button:focus-visible,input:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
 
@@ -155,6 +156,9 @@
   textarea { padding:14px 2px; min-height:120px; resize:vertical; } select option { background:#0b0c0e; color:#eef3f7; } ::placeholder { color:rgba(var(--ink),.45); opacity:1; } input:not([type=checkbox]):focus,select:focus,textarea:focus { border-color:var(--accent); }
   #tvApp ol { margin:10px 0 0; padding-left:24px; line-height:1.7; } #tvApp ol b { font-weight:400; color:var(--accent); }
   #appSign { display:block; margin:18px 0 6px; padding:19px 0; border:1px solid var(--accent); color:var(--accent); text-align:center; text-decoration:none; font-size:16px; } #appShown { min-height:84px; -webkit-text-security:disc; }
+  .fact { display:flex; align-items:center; gap:18px; min-height:56px; border-bottom:1px solid var(--rule); } .fact b { margin-left:auto; font-weight:400; color:var(--muted); text-align:right; } .rows > .do { justify-content:center; margin-top:16px; border:1px solid var(--edge); } body:not(.in-app) .app-only { display:none !important; }
+  .one { display:flex; flex-wrap:wrap; align-items:center; gap:8px 18px; min-height:64px; padding:12px 0; border-top:1px solid var(--rule); } .one > span { flex:1 1 60%; min-width:0; } .one small { display:block; margin-top:2px; font-size:14px; line-height:1.3; color:var(--muted); } label.one { cursor:pointer; } #along:empty { display:none; }
+  .one .choose { width:100%; margin:0; flex-wrap:wrap; gap:0 26px; } .one input[type=range] { width:100%; min-height:34px; accent-color:var(--accent); } .one b { font-weight:400; color:var(--muted); } .one select,.one input[type=text] { min-height:46px; }
   .note { min-height:20px; margin-top:14px; font-size:16px; color:var(--muted); } .err { margin-top:14px; font-size:15px; color:var(--red); }
   .facts { display:grid; grid-template-columns:auto 1fr; } .facts > * { min-height:56px; padding:15px 0; border-bottom:1px solid var(--rule); } .facts span { color:var(--muted); } .facts b { padding-left:20px; font-weight:400; text-align:right; }
   .measures { display:grid; grid-template-columns:1fr 1fr; gap:18px 22px; margin-top:20px; font-size:15px; color:var(--muted); } .measures input { font:300 26px var(--figure); color:var(--text); }
@@ -185,7 +189,8 @@
     #s-touch { display:grid; grid-template:auto 1fr auto / auto 1fr; gap:14px 44px; padding-bottom:var(--low); } #pad,#padWrites,#where.hidden + #views { grid-column:1/-1; }
     .choose { gap:36px; } .choose button { min-width:44px; } #parts { gap:36px; justify-content:flex-start; } #cover { width:min(340px, calc(var(--h,800px) * .3)); }
     #toOpen,#themes,#tiles { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px,1fr)); column-gap:48px; align-content:start; } #tiles { grid-template-columns:repeat(auto-fill, minmax(min(300px,100%),1fr)); }
-    #s-more { display:grid; grid-template:auto 1fr / repeat(2, minmax(0,1fr)); column-gap:56px; align-content:start; } #s-more > :first-child { grid-row:1 / span 2; }
+    #s-more,#s-settings { display:grid; grid-template:auto 1fr / repeat(2, minmax(0,1fr)); column-gap:56px; align-content:start; } #s-settings > :last-child { grid-area:1 / 2 / span 2 / 3; }
+    #s-more { grid-template-rows:auto auto 1fr; } #s-more > :first-child { grid-column:1 / -1; } #s-more > :nth-child(2) { grid-row:2 / span 2; }
     #p-tv:not(.off) #tv-apps.on { grid-template-columns:repeat(auto-fill, minmax(170px,1fr)); }
     #entry { width:100%; max-width:484px; margin:0 auto; }
   }
@@ -215,6 +220,7 @@
   <symbol id="i-control" viewBox="0 0 24 24"><path d="M5 4v7M5 15v5M12 4v3M12 11v9M19 4v9M19 17v3M3 13h4M10 9h4M17 15h4"/></symbol>
   <symbol id="i-board" viewBox="0 0 24 24"><path d="M4 5h7v6H4zM14 5h6v10h-6zM4 14h7v5H4zM14 18.5h6"/></symbol>
   <symbol id="i-tools" viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM17 14v6M14 17h6"/></symbol>
+  <symbol id="i-set" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.9"/><path d="M10.4 3.6h3.2l.5 2.4 1.9 1.1 2.3-.8 1.6 2.8-1.8 1.6v2.6l1.8 1.6-1.6 2.8-2.3-.8-1.9 1.1-.5 2.4h-3.2l-.5-2.4-1.9-1.1-2.3.8-1.6-2.8 1.8-1.6v-2.6L4.1 9.1l1.6-2.8 2.3.8 1.9-1.1z"/></symbol>
   <symbol id="i-look" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M12 3.8v16.4M12 8.4l7-1.2M12 12h8.2M12 15.6l7 1.2"/></symbol>
   <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 3.5a2.6 2.6 0 0 1 2.6 2.6v5a2.6 2.6 0 0 1-5.2 0v-5A2.6 2.6 0 0 1 12 3.5zM6.5 11a5.5 5.5 0 0 0 11 0M12 16.5v4M8.5 20.5h7"/></symbol>
   <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6"/></symbol>
@@ -374,6 +380,9 @@
 </section>
 
 <section id="s-more" class="screen">
+  <div class="rows">
+    <button data-open="settings"><svg class="i"><use href="#i-set"/></svg>Settings<svg class="i end"><use href="#i-go"/></svg></button>
+  </div>
   <div class="rows"><h2>Ask him</h2>
     <button data-ask="How's the weather where I am?"><svg class="i"><use href="#i-weather"/></svg>Weather here</button>
     <button class="sir-only" data-ask="How is the weather for riding my motorcycle right now and later today?"><svg class="i"><use href="#i-ride"/></svg>Good weather to ride?</button>
@@ -392,13 +401,26 @@
     <button class="sir-only" data-open="scan"><svg class="i"><use href="#i-scan"/></svg>Scan a code or a page<svg class="i end"><use href="#i-go"/></svg></button>
     <button class="sir-only" data-open="gym"><svg class="i"><use href="#i-gym"/></svg>Workout<svg class="i end"><use href="#i-go"/></svg></button>
     <button data-open="where"><svg class="i"><use href="#i-pin"/></svg>Where I am<svg class="i end"><use href="#i-go"/></svg></button>
-    <label><svg class="i"><use href="#i-voice"/></svg>Read answers aloud<input id="speak" class="switch" type="checkbox" checked></label>
-    <button data-open="look"><svg class="i"><use href="#i-look"/></svg>Colours<svg class="i end"><use href="#i-go"/></svg></button>
-    <button class="sir-only pc-only" data-open="account"><svg class="i"><use href="#i-lock"/></svg>Logged-in devices<svg class="i end"><use href="#i-go"/></svg></button>
     <button class="guest-only logout"><svg class="i"><use href="#i-off"/></svg>Log out</button>
   </div>
   <p id="acct" class="note guest-only"></p>
-  <p id="along" class="note sir-only"></p>
+</section>
+
+<section id="s-settings" class="screen">
+  <div class="rows"><h2>Versions</h2>
+    <p class="fact"><span id="setWhose">J.A.I. on the PC</span><b id="setJai"></b></p>
+    <p class="fact app-only"><span>This app</span><b id="setApp"></b></p>
+    <p class="fact app-only sir-only"><span>Signed until</span><b id="setUntil"></b></p>
+    <button id="setNew" class="do sir-only hidden"></button>
+    <p id="setNote" class="note app-only sir-only" role="status"></p>
+  </div>
+  <div class="rows"><h2>This <span class="me">phone</span></h2>
+    <label><svg class="i"><use href="#i-voice"/></svg>Read answers aloud<input id="speak" class="switch" type="checkbox" checked></label>
+    <button data-open="look"><svg class="i"><use href="#i-look"/></svg>Colours<svg class="i end"><use href="#i-go"/></svg></button>
+    <button class="sir-only pc-only" data-open="account"><svg class="i"><use href="#i-lock"/></svg>Logged-in devices<svg class="i end"><use href="#i-go"/></svg></button>
+    <p id="along" class="note sir-only"></p>
+  </div>
+  <div class="rows sir-only pc-only"><h2>J.A.I.</h2><div id="setHis"></div></div>
 </section>
 
 
@@ -934,7 +956,7 @@ async function poll() {
     // (In his app he goes on inside the phone where the PC answers nowhere: two lists of messages, each with its own numbers.)
     if (!!j.inside !== inApp) { inApp = !!j.inside; since = 0; told = false; document.body.classList.toggle("alone", inApp); if (inApp) withoutPc(); }
     else if (j.version && j.version !== "__JAI_VERSION__" && !inApp) renew(j.version);
-    awaited = j.sounds || 0; anew();
+    awaited = j.sounds || 0; anew(); hisVersion = j.version || ""; if (on === "settings") $("setJai").textContent = hisVersion;
     const view = (j.touch || [])[0]; $("steer").classList.toggle("hidden", !view); $("steer").textContent = view === "Earth" ? "Steer the Earth" : "Steer " + view;
     const guest = j.role === "guest";
     document.body.classList.toggle("guest", guest);
@@ -968,6 +990,46 @@ async function poll() {
   } catch (e) { link(false); }
 }
 setInterval(poll, 3000); poll();
+
+// ---- settings: what is there, this phone's own, and his: the rows of the settings window on the PC, each as the phone's own switch ----
+var hisVersion = "", turnOfApp = 0;
+document.body.classList.toggle("in-app", !!app);
+async function versions() {
+  clearTimeout(turnOfApp); if (on !== "settings") return;
+  $("setWhose").textContent = inApp ? "J.A.I. on this " + MINE : "J.A.I. on the PC"; $("setJai").textContent = hisVersion;
+  if (!app) return;
+  // (An app from before this page does not tell of itself: then the PC does, which put it there.)
+  const [own, pc] = await Promise.all([app("about").catch(() => null), inApp ? null : fetch("/api/phone/app?at=" + MINE).then((r) => r.ok ? r.json() : null).catch(() => null)]).then((all) => all.map((j) => j || {}));
+  const is = own.app || pc.app || "", until = Math.max(own.expires || 0, pc.until || 0), newer = !!pc.newest && !!is && pc.newest !== is;
+  $("setApp").textContent = is; $("setUntil").parentNode.classList.toggle("hidden", !until); $("setUntil").textContent = until ? new Date(until * 1000).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  $("setNew").classList.toggle("hidden", !pc.app || !!pc.doing); $("setNew").textContent = newer ? "Update to " + pc.newest + " now" : "Renew it now";
+  $("setNote").textContent = pc.doing ? pc.doing + ". The app closes by itself at the end: open it again then." : pc.why || (inApp ? "Your PC renews it as soon as it is there again." : pc.app ? "Your PC renews and updates it by itself, at home, while it is closed." : "");
+  if (pc.doing) turnOfApp = setTimeout(versions, 1500);
+}
+$("setNew").onclick = async () => {
+  $("setNew").classList.add("hidden"); $("setNote").textContent = "One moment";
+  await fetch("/api/phone/app", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ at: MINE }) }).catch(() => {});
+  turnOfApp = setTimeout(versions, 900);
+};
+async function hisRows() {
+  if (inApp || document.body.classList.contains("guest")) return;
+  let rows; try { rows = (await (await fetch("/api/settings")).json()).rows || []; } catch (e) { return; }
+  const open = [...document.querySelectorAll("#setHis details[open]")].map((d) => d.dataset.of), plain = (word) => word[0] + word.slice(1).toLowerCase();
+  $("setHis").replaceChildren(...[...new Set(rows.map((r) => r.group))].map((of) => {
+    const group = document.createElement("details"), name = document.createElement("summary"); group.dataset.of = of; group.open = open.includes(of); name.textContent = plain(of);
+    group.append(name, ...rows.filter((r) => r.group === of).map((r) => hisRow(r, plain))); return group;
+  }));
+}
+function hisRow(r, plain) {
+  const made = (what, type) => { const e = document.createElement(what); if (type) e.type = type; return e; }, row = made(r.kind === "switch" ? "label" : "div"), says = made("span"), line = made("small"); row.className = "one"; line.textContent = r.explain; says.append(r.name, line); row.append(says);
+  const set = (value) => fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: r.name, value }) }).then((a) => { if (!a.ok) throw 0; }).catch(() => { toast("That did not reach the PC."); hisRows(); });
+  if (r.kind === "switch") { const i = made("input", "checkbox"); i.className = "switch"; i.checked = r.value; i.onchange = () => set(i.checked); row.append(i); return row; }
+  if (r.kind === "keys") { const keys = made("div"); keys.className = "choose"; keys.append(...r.value.map(([label, is]) => { const b = made("button", "button"); b.textContent = plain(label); b.classList.toggle("on", is); b.onclick = () => { for (const k of keys.children) k.classList.toggle("on", k === b); set(label); }; return b; })); row.append(keys); return row; }
+  if (r.kind === "size") { const [at, least, most] = r.value, i = made("input", "range"), much = made("b"), tells = () => { much.textContent = Math.round(i.value * 100) + " %"; }; i.min = least; i.max = most; i.step = .05; i.value = at; i.setAttribute("aria-label", r.name); tells(); i.oninput = tells; i.onchange = () => set(+i.value); row.append(much, i); return row; }
+  if (r.kind === "pick") { const i = made("select"), { at, all } = r.value; if (!all.some(([id]) => id === at)) all.unshift([at, at.replace("custom:", "Your own colour ")]);
+    i.append(...all.map(([id, name]) => new Option(name === name.toUpperCase() ? plain(name) : name, id, false, id === at))); i.setAttribute("aria-label", r.name); i.onchange = () => set(i.value); row.append(i); return row; }
+  const i = made("input", "text"); i.value = r.value; i.autocomplete = "off"; i.setAttribute("aria-label", r.name); i.onchange = () => set(i.value.trim()); row.append(i); return row;
+}
 
 // ---- input --------------------------------------------------------------------------
 $("send").onclick = () => chat($("text").value);
@@ -1194,7 +1256,7 @@ async function heardAfar(out, sound) {
 $("ear").onchange = () => { if ($("ear").checked) earOn().catch((e) => { earOff(); $("ear").checked = false; add("The microphone is not available here: " + e.message, "push"); }); else earOff(); };
 
 // ---- his three screens, and the pages behind the last one --------------------------------------------
-const TABS = ["talk", "touch", "control", "more"], TITLES = { talk: "J.A.I.", touch: "Touch", control: "Control", more: "More", lists: "Lists", send: "Send to the PC", scan: "Scan", gym: "Workout", where: "Where I am", look: "Colours", account: "Logged-in devices", password: "Your password" };
+const TABS = ["talk", "touch", "control", "more"], TITLES = { talk: "J.A.I.", touch: "Touch", control: "Control", more: "More", lists: "Lists", send: "Send to the PC", scan: "Scan", gym: "Workout", where: "Where I am", look: "Colours", settings: "Settings", account: "Logged-in devices", password: "Your password" };
 // (A long title gets smaller before it is cut.)
 function titled(text) {
   const h = $("title"); h.style.fontSize = ""; h.textContent = text;
@@ -1206,7 +1268,7 @@ var on = "talk", came = "more", steady = false;
 // Each page below a tab and each window of his is a step of the phone's own way: a swipe from the edge leads back, and forth again.
 const trail = () => history.state || { deep: 0 }, further = (to) => history.pushState({ ...to, deep: (trail().deep || 0) + 1 }, "");
 function show(name, back) {
-  if (document.body.classList.contains("guest") && !["talk", "more", "where", "look"].includes(name)) name = "talk";
+  if (document.body.classList.contains("guest") && !["talk", "more", "where", "look", "settings"].includes(name)) name = "talk";
   const deeper = !TABS.includes(name), was = !TABS.includes(on);
   // (The phone's own way back leads to the list, not out of the page. A tab ends the steps below another one.)
   if (deeper && !was) came = on;
@@ -1217,7 +1279,7 @@ function show(name, back) {
   document.querySelectorAll(".screen").forEach(s => s.classList.toggle("on", s.id === "s-" + name));
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.to === (deeper ? came : name)));
   if (name !== "talk" && !$("text").value.trim()) document.body.classList.remove("writes");
-  $("toast").classList.remove("on"); if (name === "control") { poll(); if ($("p-tv").classList.contains("on")) hisApp(); } if (name === "account") phones(); wired(); watched(); if (wide) fit(); else place();
+  $("toast").classList.remove("on"); if (name === "control") { poll(); if ($("p-tv").classList.contains("on")) hisApp(); } if (name === "account") phones(); if (name === "settings") { versions(); hisRows(); } wired(); watched(); if (wide) fit(); else place();
   if (name !== "scan" && $("scanVideo").srcObject) stopScan();
 }
 document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => show(b.dataset.to));

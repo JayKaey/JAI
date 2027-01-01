@@ -24,9 +24,10 @@ use idevice::tcp::{adapter::Adapter, handle::AdapterHandle};
 use idevice::usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdConnection};
 use idevice::{IdeviceError, IdeviceService, RsdService};
 use isideload::anisette::remote_v3::{RemoteV3AnisetteProvider, DEFAULT_ANISETTE_V3_URL};
-use isideload::auth::apple_account::{AppleAccount, TwoFactorCallbackParams, TwoFactorCallbackResponse};
+use isideload::auth::apple_account::{AppToken, AppleAccount, TwoFactorCallbackParams, TwoFactorCallbackResponse};
 use isideload::dev::certificates::DevelopmentCertificate;
 use isideload::dev::developer_session::{AppIdsApi, DeveloperSession, DevicesApi};
+use isideload::dev::teams::TeamsApi;
 use isideload::sideload::install::{install_app, install_app_rsd};
 use isideload::sideload::builder::{ExtensionsBehavior, ExtensionsBehaviorSelection, MaxCertsBehavior, SideloaderBuilder, TeamSelection};
 use isideload::util::callbacks::{ExtensionsBehaviorCallbackFuture, MaxCertsCallbackFuture};
@@ -195,6 +196,7 @@ impl SideloadingStorage for Shelf {
     }
 }
 
+const SIGN_IN: &str = "Apple wants you to sign in once more: “Renew it now” in my window for the phone, on the PC.";
 const TURNED_AWAY: &str = "Apple changed its sign-in and turns my program away for now. Your name and password are not the reason.";
 
 /// What went wrong at Apple or on the phone, in a sentence.
@@ -209,6 +211,9 @@ fn plain(what: impl std::fmt::Display) -> String {
     // (Apple says "entered incorrectly" of any name and password to a program it doesn't take for its own any more.)
     if has(&["-20970", "-29004"]) {
         return TURNED_AWAY.into();
+    }
+    if has(&["-22411", "session has expired", "please log in"]) {
+        return SIGN_IN.into();
     }
     if has(&["-20101", "-22406", "-22421", "incorrect"]) {
         return "Apple doesn't know that name with that password.".into();
@@ -297,23 +302,25 @@ async fn signs_in(vault: &Vault, which: usize, email: &str, password: &str) -> R
     Ok(account)
 }
 
-/// Signed in at Apple: by what the last sign-in left, else (`asks`) by asking Sir.
+/// Signed in at Apple: by the token the last sign-in left, else (`asks`) by asking Sir. (That token signs for a year, as Apple says.
+/// What the sign-in itself leaves gets another one only within the first hour or so: "-22411" after that.)
 async fn session(vault: &Vault, asks: bool) -> Result<(DeveloperSession, String), String> {
     let mut why = String::new();
     if let Some(kept) = vault.secret(KEPT, "account").and_then(|kept| serde_json::from_str::<Value>(&kept).ok()) {
         let email = kept["email"].as_str().unwrap_or_default().to_string();
         let which = kept["helper"].as_u64().unwrap_or(0) as usize;
-        let papers = kept["papers"].as_str().and_then(|xml| plist::from_bytes(xml.as_bytes()).ok());
-        let mut account = AppleAccount::builder(&email).anisette_provider(helper(vault, which)?).err_429_retries(None).build().await.map_err(plain)?;
-        account.spd = papers;
-        match DeveloperSession::from_account(&mut account).await {
-            Ok(session) => return Ok((session, email)),
-            Err(e) if !asks => return Err(plain(e)),
-            Err(e) => why = plain(e),
+        if let (Ok(token), Some(own)) = (serde_json::from_value::<AppToken>(kept["token"].clone()), kept["adsid"].as_str()) {
+            let account = AppleAccount::builder(&email).anisette_provider(helper(vault, which)?).err_429_retries(None).build().await.map_err(plain)?;
+            let mut session = DeveloperSession::new(token, own.to_string(), account.grandslam_client.clone(), account.anisette_generator.clone());
+            match session.list_teams().await {
+                Ok(_) => return Ok((session, email)),
+                Err(e) if !asks => return Err(plain(e)),
+                Err(e) => why = plain(e),
+            }
         }
     }
     if !asks {
-        return Err("I am not signed in at Apple any more.".into());
+        return Err(SIGN_IN.into());
     }
     loop {
         let Reply::Account(email, password) = ask(Wants::Account(std::mem::take(&mut why))).await? else { return Err("I stopped.".into()) };
@@ -344,11 +351,7 @@ async fn session(vault: &Vault, asks: bool) -> Result<(DeveloperSession, String)
             continue;
         };
         let session = DeveloperSession::from_account(&mut account).await.map_err(plain)?;
-        let mut xml = Vec::new();
-        if let Some(papers) = &account.spd {
-            let _ = plist::to_writer_xml(&mut xml, papers);
-        }
-        vault.set_secret(KEPT, "account", &json!({ "email": email.trim(), "papers": String::from_utf8_lossy(&xml), "helper": which }).to_string())?;
+        vault.set_secret(KEPT, "account", &json!({ "email": email.trim(), "token": session.token, "adsid": session.adsid, "helper": which }).to_string())?;
         return Ok((session, email.trim().to_string()));
     }
 }
@@ -852,8 +855,8 @@ async fn keep(vault: &Vault, config: &ConfigStore, phone: &Phone, whole: bool) -
     Ok(())
 }
 
-/// Sir wants it now, from the window: why it did not work stands there then.
-pub async fn renew_now(vault: &Vault, config: &ConfigStore, udid: &str) {
+/// Sir wants it now, from the window or from the phone: why it did not work stands there then. `asks`: he sits before the window.
+pub async fn renew_now(vault: &Vault, config: &ConfigStore, udid: &str, asks: bool) {
     let Some(phone) = phones().into_iter().find(|p| p.udid == udid) else { return };
     {
         let mut work = lock(&WORK);
@@ -864,10 +867,34 @@ pub async fn renew_now(vault: &Vault, config: &ConfigStore, udid: &str) {
     }
     // (Where the newest one is there already, it runs on, and only its signature is a new one.)
     let whole = newest_app(&reqwest::Client::new()).await.is_ok_and(|(newest, _)| newest != phone.app);
-    let end = keep(vault, config, &phone, whole).await;
+    // (First the sign-in, where one is due: the phone would sleep again meanwhile.)
+    let end = match if asks { session(vault, true).await.map(drop) } else { Ok(()) } {
+        Ok(()) => keep(vault, config, &phone, whole).await,
+        Err(why) => Err(why),
+    };
     *lock(&WORK) = None;
     *lock(&ENDED) = end.err().map(|why| if why.is_empty() { format!("{} doesn't answer: it has to be unlocked and in this Wi-Fi, or on the cable.", phone.name) } else { why }).unwrap_or_default();
     crate::gui::refresh();
+}
+
+/// Which of them asks: by where it is in this network, else by what it is (`at`: as its page says it).
+fn asks(all: &[Phone], from: IpAddr, at: &str) -> Option<Phone> {
+    let kind = if crate::phone_sound::is_pad(at) { "iPad" } else { "iPhone" };
+    all.iter().find(|p| p.at == from.to_string()).or_else(|| all.iter().find(|p| p.kind == kind)).cloned()
+}
+
+/// What its settings page shows: the app there, until when its signature holds, the newest there is, and what goes on.
+pub async fn told(from: IpAddr, at: &str) -> Value {
+    let Some(phone) = asks(&phones(), from, at) else { return json!({}) };
+    let newest = newest_app(&reqwest::Client::new()).await.ok().map(|(newest, _)| newest);
+    json!({ "app": phone.app, "until": phone.until, "newest": newest, "doing": work().map(|work| work.doing), "why": fault() })
+}
+
+/// Sir wants it renewed now, from the phone itself: whether this PC knows that phone.
+pub fn renews(vault: Vault, config: ConfigStore, from: IpAddr, at: &str) -> bool {
+    let Some(phone) = asks(&phones(), from, at) else { return false };
+    tokio::spawn(async move { renew_now(&vault, &config, &phone.udid, false).await });
+    true
 }
 
 /// Looks every five minutes, and when a phone says hello, whether one of them needs something, and sees to it when it is there.
@@ -903,6 +930,18 @@ pub fn watch(tools: crate::tools::ToolContext) {
 mod tests {
     use super::*;
 
+    /// The settings page on a phone is told of that phone, at home and from where no address says which one it is.
+    #[test]
+    fn the_phone_that_asks_is_told_of_itself() {
+        let of = |kind: &str, at: &str| Phone { udid: format!("{kind} {at}"), kind: kind.into(), at: at.into(), ..Default::default() };
+        let all = [of("iPhone", "192.168.0.11"), of("iPad", "192.168.0.12"), of("iPhone", "192.168.0.13")];
+        let who = |from: &str, at: &str| asks(&all, from.parse().unwrap(), at).map(|p| p.udid).unwrap_or_default();
+        assert_eq!(who("192.168.0.13", "phone"), "iPhone 192.168.0.13");
+        assert_eq!(who("192.168.0.12", "iPad"), "iPad 192.168.0.12");
+        assert_eq!((who("127.0.0.1", "iPad"), who("127.0.0.1", "phone")), ("iPad 192.168.0.12".into(), "iPhone 192.168.0.11".into()));
+        assert!(asks(&all[..1], "127.0.0.1".parse().unwrap(), "iPad").is_none());
+    }
+
     #[test]
     fn the_newest_release_with_an_app_is_taken() {
         let release = |tag: &str, files: &[&str]| json!({ "tag_name": tag, "assets": files.iter().map(|name| json!({ "name": name })).collect::<Vec<_>>() });
@@ -936,6 +975,8 @@ mod tests {
     fn what_apple_says_is_said_plainly() {
         assert!(plain("Auth error -20101: Your Apple ID or password is incorrect").contains("doesn't know that name"));
         assert!(plain("Auth error -20970: Your account information was entered incorrectly.").contains("not the reason"));
+        assert!(plain(" \u{25CF} GrandSlam error during app token request\n \u{25CF} Auth error -22411: This action cannot be completed at this time").contains("once more"));
+        assert!(plain("Developer error 1100: Your session has expired. Please log in.").contains("once more"));
         assert!(plain("HTTP 429 Too Many Requests").contains("pause"));
         assert!(plain("This device has reached the maximum number of installed apps using a free developer profile").contains("three apps"));
         assert!(plain("No developer teams available").contains("developer.apple.com"));

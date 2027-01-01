@@ -1300,6 +1300,21 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
                 Some(_) => respond_json(&mut stream, "404 Not Found", &json!({ "error": "no such file" })).await,
             }
         }
+        // The settings page: his own settings, as the rows of his window have them …
+        ("GET", "/api/settings") => respond_json(&mut stream, "200 OK", &json!({ "rows": crate::gui::settings_panel::for_page(&tools.config.snapshot()) })).await,
+        ("POST", "/api/settings") => {
+            let body = req.json();
+            let done = crate::gui::settings_panel::from_page(&tools.config, body["name"].as_str().unwrap_or(""), &body["value"]);
+            respond_json(&mut stream, if done { "200 OK" } else { "400 Bad Request" }, &json!({ "ok": done })).await;
+        }
+        // … and the app on that phone, which this PC renews and updates.
+        #[cfg(any(windows, target_os = "linux"))]
+        ("GET", "/api/phone/app") => respond_json(&mut stream, "200 OK", &crate::iphone_app::told(peer.ip(), req.param("at").unwrap_or("")).await).await,
+        #[cfg(any(windows, target_os = "linux"))]
+        ("POST", "/api/phone/app") => {
+            let done = crate::iphone_app::renews(tools.pim.config().vault().clone(), tools.config.clone(), peer.ip(), req.json()["at"].as_str().unwrap_or(""));
+            respond_json(&mut stream, if done { "200 OK" } else { "404 Not Found" }, &json!({ "ok": done })).await;
+        }
         // What the app takes along of him, for where there is no line to this PC.
         ("GET", "/api/phone/self") => {
             // (The weather and the timetable as they are now: on its way the phone has no others.)

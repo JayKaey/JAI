@@ -2738,26 +2738,31 @@ enum DrawerTab {
     Look,
 }
 
+/// Sir changed how things look or behave: kept, and taken up at once.
+fn keep_interface(config: &ConfigStore, mut settings: InterfaceSettings) {
+    config.update(|c| {
+        // (Mini mode borrows the orb's window: what it set for that is not Sir's setting.)
+        if settings.orb_anchor == MINI_STRIP {
+            settings.orb_mode = c.interface.orb_mode && !settings.mini_strip;
+            settings.orb_anchor = c.interface.orb_anchor.clone();
+            settings.orb_on_top = c.interface.orb_on_top;
+        }
+        settings.reconcile(&c.interface);
+        c.interface = settings;
+    });
+    // (The frame that sets it has read the settings already: the next one takes it up, at
+    // once, not when a board nobody sees next draws. Sir, 2026-12-12, of a theme he chose:
+    // "it should be immediately applied".)
+    request_repaint();
+}
+
 impl HudApp {
     fn command(&self, cmd: HudCommand) {
         send(&self.app, &self.rt, &self.model, cmd);
     }
 
-    fn set_interface(&self, mut settings: InterfaceSettings) {
-        self.app.config().update(|c| {
-            // (Mini mode borrows the orb's window: what it set for that is not Sir's setting.)
-            if settings.orb_anchor == MINI_STRIP {
-                settings.orb_mode = c.interface.orb_mode && !settings.mini_strip;
-                settings.orb_anchor = c.interface.orb_anchor.clone();
-                settings.orb_on_top = c.interface.orb_on_top;
-            }
-            settings.reconcile(&c.interface);
-            c.interface = settings;
-        });
-        // (The frame that sets it has read the settings already: the next one takes it up, at
-        // once, not when a board nobody sees next draws. Sir, 2026-12-12, of a theme he chose:
-        // "it should be immediately applied".)
-        request_repaint();
+    fn set_interface(&self, settings: InterfaceSettings) {
+        keep_interface(self.app.config(), settings);
     }
 
     /// The fullscreen board on monitor `index` (1-based; None or a monitor that is gone: the

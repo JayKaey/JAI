@@ -7,10 +7,10 @@
 use super::{far, lock, strip_font, strip_ink, strip_muted, ts};
 use std::sync::Mutex;
 use crate::holo::{self, Face};
-use crate::config::JaiConfig;
+use crate::config::{ConfigStore, JaiConfig};
 use crate::interface::InterfaceSettings;
 use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, FontId, Layout, Rect, RichText, Rounding, Sense, Ui};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) const ID: &str = "settings";
@@ -252,6 +252,65 @@ fn rows() -> impl Iterator<Item = &'static Row> {
 /// What every `Flag` row shows, read from the settings (one for each of `ROWS`, in its order).
 pub(super) fn flags(c: &JaiConfig) -> Vec<bool> {
     rows().map(|r| matches!(r.control, Control::Flag(get, _) if get(c))).collect()
+}
+
+// ---- the same rows on Sir's phone, as its own switches (`satellite`, `/api/settings`) ----
+
+/// Every theme there is: what it is kept as, and its name.
+fn themes() -> impl Iterator<Item = (String, String)> {
+    let own = crate::theme_store::custom_themes().into_iter().map(|t| (t.key(), t.name));
+    crate::holo_theme::PRESETS.iter().map(|(name, label, _)| (name.to_string(), label.to_string())).chain(own)
+}
+
+/// What the phone's page shows of them, in their order: all but what a window of the PC is needed for.
+pub(crate) fn for_page(c: &JaiConfig) -> Vec<Value> {
+    let i = &c.interface;
+    // (A slider's steps reach its end only where the end is a round number.)
+    let round = |v: f32| (f64::from(v) * 100.0).round() / 100.0;
+    rows()
+        .filter_map(|row| {
+            let (kind, value) = match row.control {
+                Control::Switch(get, _) | Control::Moment(get, _) => ("switch", json!(get(i))),
+                Control::Flag(get, _) => ("switch", json!(get(c))),
+                Control::Size(get, _, least, most) => ("size", json!([round(get(i)), round(least), round(most)])),
+                Control::Keys(keys) => ("keys", keys.iter().map(|(label, chosen, _)| json!([label, chosen(i)])).collect()),
+                Control::Pick(first, all, get, _) => ("pick", json!({ "at": get(i), "all": all().into_iter().map(|name| [name, if name.is_empty() { first } else { name }]).collect::<Vec<_>>() })),
+                Control::Text(get, _) => ("text", json!(get(i))),
+                Control::Theme => ("pick", json!({ "at": crate::holo_theme::preset_name(&i.hud_palette).unwrap_or(&i.hud_palette), "all": themes().collect::<Vec<_>>() })),
+                Control::Open(..) | Control::Media => return None,
+            };
+            Some(json!({ "group": row.group, "name": row.name, "explain": row.explain, "kind": kind, "value": value }))
+        })
+        .collect()
+}
+
+/// What Sir changed there: the row's name and its new value. Whether that row takes it.
+pub(crate) fn from_page(config: &ConfigStore, name: &str, value: &Value) -> bool {
+    let Some(row) = rows().find(|row| row.name == name) else { return false };
+    let mut next = config.read(|c| c.interface.clone());
+    match (&row.control, value) {
+        (Control::Flag(_, set), Value::Bool(on)) => {
+            config.update(|c| set(c, *on));
+            return true;
+        }
+        (Control::Moment(_, key), Value::Bool(on)) => {
+            crate::hud_feel::apply(&json!({ *key: on }));
+            return true;
+        }
+        (Control::Switch(_, set), Value::Bool(on)) => set(&mut next, *on),
+        (Control::Size(_, set, least, most), Value::Number(to)) => set(&mut next, (to.as_f64().unwrap_or_default() as f32).clamp(*least, *most)),
+        (Control::Keys(keys), Value::String(to)) => match keys.iter().find(|(label, ..)| label == to) {
+            Some((_, _, choose)) => choose(&mut next),
+            None => return false,
+        },
+        (Control::Pick(_, all, _, set), Value::String(to)) if all().contains(&to.as_str()) => set(&mut next, to.clone()),
+        (Control::Theme, Value::String(to)) if themes().any(|(name, _)| name == *to) => next.hud_palette = to.clone(),
+        (Control::Text(_, set), Value::String(to)) => set(&mut next, to.chars().filter(|c| !c.is_control()).take(60).collect()),
+        _ => return false,
+    }
+    next.sanitize();
+    super::keep_interface(config, next);
+    true
 }
 
 /// Whether `row` answers the search: every word typed is found in its group, name, line or
@@ -685,6 +744,31 @@ mod tests {
             assert!(own > 0 && found(&group.to_lowercase()).len() >= own, "{group}");
         }
         assert!(rows().all(|r| GROUPS.contains(&r.group)), "every row stands in a group that has a key");
+    }
+
+    /// The phone's settings page shows the same rows, and what Sir changes there is kept here.
+    #[test]
+    fn the_phone_shows_and_changes_the_same_rows() {
+        let config = ConfigStore::new(JaiConfig::default());
+        let of = |name: &str| for_page(&config.snapshot()).into_iter().find(|r| r["name"] == name).unwrap_or_else(|| panic!("{name}"));
+        // (Nothing on it opens a window of the PC, and every row has a control the page draws.)
+        let all = for_page(&config.snapshot());
+        assert_eq!(all.len(), rows().filter(|r| !matches!(r.control, Control::Open(..) | Control::Media)).count());
+        assert!(all.iter().all(|r| ["switch", "size", "keys", "pick", "text"].contains(&r["kind"].as_str().unwrap())), "{all:?}");
+        for (name, to) in [("Animations", json!(!InterfaceSettings::default().animations)), ("Rain heads-up", json!(!JaiConfig::default().live_layers.rain_heads_up)), ("Name", json!("Hall"))] {
+            assert!(from_page(&config, name, &to), "{name}");
+            assert_eq!(of(name)["value"], to, "{name}");
+        }
+        assert!(from_page(&config, "Core", &json!("COMPLEX")) && of("Core")["value"] == json!([["SIMPLE", false], ["COMPLEX", true]]), "{}", of("Core"));
+        assert!(from_page(&config, "Theme", &json!("mono")) && of("Theme")["value"]["at"] == "mono", "{}", of("Theme"));
+        // A size stays inside its bounds; what a row does not take changes nothing.
+        assert!(from_page(&config, "Core size", &json!(99)) && of("Core size")["value"][0] == of("Core size")["value"][2], "{}", of("Core size"));
+        assert_eq!(of("Opacity")["value"], json!([1.0, 0.15, 1.0]));
+        let before = config.snapshot().interface;
+        for (name, to) in [("Core", json!("ROUND")), ("Animations", json!("yes")), ("Name", json!(1)), ("Theme", json!("no such")), ("Nothing of the kind", json!(true))] {
+            assert!(!from_page(&config, name, &to), "{name}");
+        }
+        assert_eq!(config.snapshot().interface, before);
     }
 
     /// Every switch is found under one name, says in a line what it does, and really sets what

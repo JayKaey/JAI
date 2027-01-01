@@ -57,7 +57,12 @@ impl Act {
                 app::begin(vault, config, udid);
             }
             Act::Renew(udid) => {
-                host.rt.spawn(async move { app::renew_now(&vault, &config, &udid).await });
+                // (Where Apple wants to know him again, his name stands there already.)
+                let mut typed = TYPED.lock().unwrap_or_else(|e| e.into_inner());
+                if typed.email.is_empty() {
+                    typed.email = app::account(&vault).unwrap_or_default();
+                }
+                host.rt.spawn(async move { app::renew_now(&vault, &config, &udid, true).await });
             }
             Act::Say(reply) => app::answer(reply),
             Act::Done => app::done(),

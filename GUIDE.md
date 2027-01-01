@@ -2063,7 +2063,7 @@ on the PC (Accounts), once per phone and browser; after that the phone stays log
 itself opens nothing. What the phone keeps is a key in a cookie that no script can read and no other
 page can use, and J.A.I. keeps only its fingerprint. Wrong passwords are counted: a handful for one
 name within ten minutes, and thirty a day from outside your home, whoever they come from; then the
-door is shut for a while, out there alone: at home you get in all the same. The PC notes quietly when a phone logs in. More, Logged-in devices lists them
+door is shut for a while, out there alone: at home you get in all the same. The PC notes quietly when a phone logs in. More, Settings, Logged-in devices lists them
 and logs one out, or all but this one; so do the Accounts window and "log out all my phones". Friends
 with an account of their own get their own page, without your PC's keys.
 
@@ -2167,13 +2167,18 @@ is there without a PC.
   unlocked then). Over the Wi-Fi it has two ways in, the one for a trusted PC and, where a newer iOS keeps that shut, the one
   for developers; both are made ready on the cable the first time. A new version comes the same way by itself, while the app is closed and it has been
   there for eight hours ("Renew it now" in the window fetches it at once). What is on its pages it has from this PC, so that is new without any of this. The window shows until when it holds. Was the phone away from home for a week, the app opens again once
-  it is renewed. The password goes to Apple alone and is not kept; what the sign-in leaves lies sealed in
-  the vault. Apple talks of such things only with a Mac: what a Mac would say of itself comes from a helper
+  it is renewed. The password goes to Apple alone and is not kept; what lies sealed in the vault is Apple's
+  token for signing, which holds for a year. After that, or where Apple wants to know you again, "Renew it now" in the window asks for
+  the sign-in once more. Apple talks of such things only with a Mac: what a Mac would say of itself comes from a helper
   on the web (`ani.iloader.app`; `mac-ani.jkcoxson.com` where Apple turns that one away), which learns neither your name nor your password. An account that pays
   nothing may have three apps of its own on a phone and make ten names for apps a week. Where another program
   (AltStore, SideStore) holds the last certificate Apple gives it, the window asks whether J.A.I. may take its place; the
   apps of that program open again only once it has signed them anew. (On Windows the
   talk with a phone needs Apple's app Apple Devices; on Linux `usbmuxd`.)
+- **Settings** (More, Settings; on the phone page without the app too): which version J.A.I. has on the PC and which the app, until
+  when its signature holds, and a key that renews or updates it at once while you hold the phone. Below stand what is this phone's
+  own (answers read aloud, colours, logged-in devices, how much of him is on it) and J.A.I.'s own settings: every row of the settings
+  window on the PC (`gui_settings.rs`, `for_page`), as the phone's own switches. What you change there holds on the PC at once.
 - **Hands-free:** the switch beside the talk key. The phone listens from then on, also behind other apps,
   with the screen off and beside the music it plays; the orange point at the top says so. It cuts out
   sentences and what may be claps, and only those go to the PC, which finds out whether one was for him.
@@ -2189,7 +2194,7 @@ is there without a PC.
 - **Without your PC** (it is off, you are on the train, in airplane mode) he runs on the phone itself: all of him is in the app,
   with his ears (Whisper), his voice (Kokoro) and his language model on the phone's processor. At the top of the page stands
   "Without the PC". He has taken along what he knows of you (his memory and your settings, without passwords and keys), and what
-  he hears, speaks and thinks with: two gigabytes, fetched once over the Wi-Fi at home; the page says under "This phone" how much
+  he hears, speaks and thinks with: two gigabytes, fetched once over the Wi-Fi at home; the page says under Settings how much
   of it is there. Then he answers as at home: the time, sums, facts, your lists, notes, calendar, timers, alarms, reminders, the
   phone's flashlight, calls, apps and music. His windows open too (the Earth, chess, 3D models, pictures, news, departures, your
   contacts, finances, widgets, the simulation lab, settings). Without any internet he says the weather and your timetable as he

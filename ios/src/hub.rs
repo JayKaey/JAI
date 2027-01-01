@@ -677,6 +677,8 @@ impl House for Home {
                 fine()
             }
             // (What the phone itself plays no app is told by name.)
+            // (Its version, and until when its signature holds: for the settings page.)
+            "/app/about" => Answer::json(&hub.phone().map_or(Value::Null, |phone| phone.about())),
             "/app/plays" => Answer::json(&json!({ "plays": !hub.plays().is_empty() })),
             "/app/bar" => Answer::json(&json!({ "tall": hub.phone().map_or(0.0, |phone| phone.bar(&said)) })),
             // What the page knows: what it stands on, whether answers are spoken, and which sounds he waits for.
