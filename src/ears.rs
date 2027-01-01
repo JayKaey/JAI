@@ -178,6 +178,10 @@ pub fn order_or_guess(text: &str, gaming: bool) -> (bool, bool) {
 }
 
 fn plain_order(text: &str) -> bool {
+    // ("He told me wake me up at seven" is told, and no order that reaches him over a game.)
+    if crate::intents::said_aside(text) {
+        return false;
+    }
     crate::intents::parse_as_said(text).is_some()
         || crate::intents::ui_layout_command(text).is_some()
         || crate::integration_router::route_text(text).is_some()

@@ -1127,6 +1127,29 @@ fn of_task(text: &str, at: &std::ops::Range<usize>) -> bool {
         || BEFORE.captures(&text[..at.start]).is_some_and(|c| !matches!(c["by"].trim_end_matches('s'), "reminder" | "erinnerung" | "alarm" | "wecker" | "timer" | "me" | "mich"))
 }
 
+/// Whether the days at `days` of a sentence say when its reminder comes, and not what it is about: they follow the order at once ("remind
+/// me at six on Mondays and Fridays …"), or end it behind an "on" where nothing before them says when ("… water the plants on Monday and
+/// Thursday"). "Remind me to ask if the shop opens Monday to Saturday" has none. An alarm is about nothing.
+pub(crate) fn says_its_days(s: &str, days: std::ops::Range<usize>) -> bool {
+    static REMINDS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:remind me|erinnere? mich|reminder|erinnerung)\b"));
+    static AT_ONCE: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"(?i)^(?:please |bitte )?(?:remind me|erinnere? mich|(?:set|make|create|add|stelle?) .{0,24}?(?:reminder|erinnerung))",
+            r"(?: (?:at|um|gegen) (?:half past |quarter (?:to|past) |halb |viertel (?:vor|nach) )?\S+(?: (?:am|pm|uhr|o['’]?clock|thirty|fifteen))?)?(?: (?:on|am|for|für))?$"
+        ))
+    });
+    static ENDS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:at|um|gegen) .{1,24})?[.!]*$"));
+    static ON: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:on|am|every|each|jeden|jede)\b|\b(?:mon|tues|wednes|thurs|fri|satur|sun)days\b|\b(?:\p{L}+tags|mittwochs)\b"));
+    static SAYS: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"(?i)\b(?:that|if|whether|when|what|which|how|who|dass|ob|wann|was|wie|wer|tomorrow|today|tonight|morgen|heute|(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:mon|diens|donners|frei|sams|sonn)tag|mittwoch|in \S+ (?:minutes?|hours?|days?|weeks?|minuten?|stunden?|tagen?|wochen?))\b")
+    });
+    if !REMINDS.is_match(s) {
+        return true;
+    }
+    let (before, said, behind) = (s[..days.start].trim_end(), s[days.clone()].trim(), s[days.end..].trim());
+    AT_ONCE.is_match(before) || ENDS.is_match(behind) && !SAYS.is_match(before) && (ON.is_match(said) || !behind.is_empty())
+}
+
 /// Whether the reminder these words ask for has its time.
 pub(crate) fn says_when(text: &str) -> bool {
     let now = Local::now();

@@ -462,9 +462,21 @@ pub async fn run(args: &Value) -> Result<String, String> {
         }
         "theme" => {
             not_a_test()?;
+            // (Back to the very colours that stood there before: `undo`.)
+            #[cfg(not(windows))]
+            if let Some(scheme) = args["scheme"].as_str() {
+                run_tool("plasma-apply-colorscheme", &[scheme]).await.map_err(|e| format!("I couldn't change {OS}'s colours, Sir: {e}."))?;
+                return Ok(say("Your colours are back.", "Done, Sir."));
+            }
             let dark = args["dark"].as_bool().unwrap_or(true);
+            let named = if dark { "dark" } else { "light" };
+            // (Colours of his own that are dark already stay.)
+            if is_dark().await == Some(dark) {
+                return Ok(say(&format!("{OS} is {named} already, Sir."), &format!("It is {named} already, Sir.")));
+            }
+            let was = if cfg!(windows) { None } else { crate::pc_settings::kread("kdeglobals", "General", "ColorScheme").await.ok().flatten() };
             set_dark(dark).await.map_err(|e| format!("I couldn't change {OS}'s colours, Sir: {e}."))?;
-            Ok(say(&format!("{OS} is {} now, Sir.", if dark { "dark" } else { "light" }), "Done, Sir."))
+            Ok(say(&format!("{OS} is {named} now, Sir.{}", was.map_or(String::new(), |was| format!(" [was: {was}]"))), "Done, Sir."))
         }
         "awake" => {
             not_a_test()?;

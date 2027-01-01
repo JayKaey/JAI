@@ -187,6 +187,19 @@ pub fn last_note(ctx: &crate::tools::ToolContext) -> Result<String, String> {
     Ok(say(format!("{}\n{text}", at.get(..16).unwrap_or(&at)), &text))
 }
 
+/// What stands in the notebook: each note's key and its words.
+pub(crate) fn noted() -> Vec<(String, String)> {
+    crate::kit::list(NOTE).into_iter().map(|(key, v, _)| (key, v["text"].as_str().unwrap_or("").to_string())).collect()
+}
+
+/// Takes one note out of the notebook.
+pub(crate) fn forget(key: &str) {
+    crate::kit::remove(NOTE, key);
+    if crate::kit::text_is_up(NOTEBOOK) {
+        crate::kit::show_text(NOTEBOOK, "Notebook // your notes", &notes_text(None, None).0, [460.0, 440.0]);
+    }
+}
+
 pub fn notebook(args: &Value) -> Result<String, String> {
     match args["action"].as_str().unwrap_or("show") {
         "add" => {
@@ -200,13 +213,10 @@ pub fn notebook(args: &Value) -> Result<String, String> {
             }
             Ok(say(format!("Noted: {text}"), "Noted, Sir."))
         }
-        "delete_last" => match crate::kit::list(NOTE).pop() {
-            Some((key, v, _)) => {
-                crate::kit::remove(NOTE, &key);
-                if crate::kit::text_is_up(NOTEBOOK) {
-                    crate::kit::show_text(NOTEBOOK, "Notebook // your notes", &notes_text(None, None).0, [460.0, 440.0]);
-                }
-                Ok(say(format!("Deleted the note: {}", v["text"].as_str().unwrap_or("")), "The last note is gone, Sir."))
+        "delete_last" => match noted().pop() {
+            Some((key, text)) => {
+                forget(&key);
+                Ok(say(format!("Deleted the note: {text}"), "The last note is gone, Sir."))
             }
             None => Err("There is no note to delete, Sir.".to_string()),
         },

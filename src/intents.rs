@@ -1538,6 +1538,11 @@ fn assistant_command(s: &str, original: &str) -> Option<Intent> {
     if COPY_THAT.is_match(s) {
         return tool("clipboard", json!({ "action": "write", "from_last_reply": true }));
     }
+    // ("Copy the last screenshot": the picture itself, to be pasted into a chat.)
+    static COPY_SHOT: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:copy|kopiere?) (?:(?:the|my|den|meinen) )?(?:(?:last|latest|letzten|neuesten) )?(?:screenshot|screen shot)(?: (?:to|into|in) (?:the |my |die )?(?:clipboard|zwischenablage))?$"));
+    if COPY_SHOT.is_match(s) {
+        return tool("clipboard", json!({ "action": "copy_screenshot" }));
+    }
     if let Some(c) = COPY_TEXT.captures(s) {
         let window = c.get(1).or(c.get(2)).is_some_and(|m| matches!(m.as_str(), "window" | "fenster"));
         return tool("inspect_screen_or_selection", if window { json!({ "mode": "copy_text" }) } else { json!({ "mode": "copy_text", "target_monitor": "primary" }) });
@@ -6919,7 +6924,36 @@ pub(crate) fn tells_a_habit(text: &str) -> bool {
 
 /// He only tells something: a sum as a story, or what he does as a rule.
 pub(crate) fn no_order(text: &str) -> bool {
-    crate::word_sums::told(text) || tells_a_habit(text)
+    crate::word_sums::told(text) || tells_a_habit(text) || said_aside(text)
+}
+
+/// Somebody's words, a time long gone, an idea for some day, what is said to another in the room, a remark about a song: "then he said
+/// turn it up", "I used to set an alarm for five", "wir sollten mal Musik spielen", "Mama, kannst du das Licht ausmachen". (Each was carried out.)
+pub(crate) fn said_aside(text: &str) -> bool {
+    static SAID: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"(?i)^(?:(?:and|und|then|dann|so|also|but|aber),? )*(?:",
+            r"(?P<words>(?:he|she|they|er|sie|mom|mum|dad|mama|papa|someone|somebody|jemand|my \p{L}+|meine? \p{L}+) (?:then |just |dann |hat |haben )*(?:said|says|told me|tells me|was like|were like|goes|meinte|meinten|sagte|sagten|sagt|gesagt)\b.+",
+            r"|hat (?:er|sie|mama|papa|meine? \p{L}+) (?:\p{L}+ ){0,3}gesagt\b.+|(?:meinte|sagte|sagt) (?:er|sie|mama|papa|meine? \p{L}+|\p{L}+) .+|i was like,? .+|ich so,? .+)",
+            r"|(?:i|we) used to .+|(?:früher|damals) (?:habe?n?|hatten?|waren?|bin) .+",
+            r"|(?:wir|ich) (?:sollten?|müssten?) (?:irgendwann|vielleicht|eigentlich|echt|wirklich|mal|dringend|auch) .+|(?:i think )?i(?:['’]ll| will|['’]m going to|['’]m gonna) .+ (?:soon|at some point|eventually|in a bit)",
+            r"|(?P<them>(?:mama|mami|papa|papi|mom|mum|mommy|dad|daddy|oma|opa|schatz|honey|leute|guys),? (?:kannst|könntest|könnt|machs?t?|gib|bring|can|could|would|will) .+)",
+            r"|(?:shut up|leave me alone|be quiet|go away|halt die klappe|lass mich in ruhe),? (?P<who>\p{L}+)",
+            r"|(?P<song>.+) is (?:such |really |still |just |actually )*(?:an? |my |the )?(?:great|good|nice|bad|best|favou?rite|awesome|amazing|banger|classic)(?: \p{L}+)? (?:song|track|album|movie|film|band|show|book)",
+            r"|\p{L}+ is (?:still |already )?(?:on mute|muted)",
+            r"|the (?:song|track|movie|film|game|band|album) is called .+|the news (?:on|about|in|from) .+ (?:is|was|are|were) \p{L}+(?: \p{L}+)?",
+            r"|kannst du überhaupt .+\??|(?:let['’]?s |we['’]?ll )?play it by ear",
+            r")[.!]*$"
+        ))
+    });
+    // ("I used to like this song, play it again": an order stands behind it.)
+    static MORE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:jai|jay)\b|, (?:so |and |also |und )?(?:play|pause|stop|turn|open|close|set|remind|wake|put|mute|show|skip|spiele?|mache?|schalte?|öffne|schlie(?:ß|ss)e?|stelle?|erinnere?|weck|zeig)\b"));
+    const HIM: [&str; 12] = ["jay", "jai", "sir", "now", "please", "already", "discord", "spotify", "music", "everyone", "bitte", "jetzt"];
+    // ("He said he would come at five, remind me at four": an order of his own.)
+    static FOR_ME: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:said|says|told me|tells me|meinte|sagte|sagt|gesagt)\b [^,]{4,}, (?:so |and |also |und )?(?:remind me|wake me|set (?:a|an|my)|lock|shut ?down|restart|turn|switch|pause|stop|play|open|close|mute|dim|erinnere? mich|weck mich|stelle? (?:mir|einen)|sperre?|fahre?|mache?|schalte?|spiele?|pausiere?)\b"));
+    // (Nor is it one where the next sentence is an order: "He said so. Next song.")
+    static SENTENCES: LazyLock<Regex> = LazyLock::new(|| re(r"[.!?]\s+\S"));
+    SAID.captures(text.trim()).filter(|c| !FOR_ME.is_match(text) && !SENTENCES.is_match(text.trim()) && (["words", "them", "who"].iter().any(|of| c.name(of).is_some()) || !MORE.is_match(text))).filter(|c| c.name("song").is_none_or(|song| !["play ", "put on ", "queue ", "spiel", "add "].iter().any(|play| song.as_str().to_lowercase().starts_with(play)))).is_some_and(|c| c.name("who").is_none_or(|who| !HIM.contains(&who.as_str().to_lowercase().as_str()) && !crate::audio_mixer::is_app_name(who.as_str())))
 }
 
 /// He tells something and wants nothing looked up: "the weather was so nice yesterday", "I left
@@ -7837,6 +7871,16 @@ mod tests {
         assert!(live_info_query("Archiviere meine gelesenen Nachrichten").is_none() && live_info_query("Lies meine Facebook Neuigkeiten").is_none() && live_info_query("Was gibt es Neues in den Nachrichten?").is_some());
         assert!(live_info_query("Show me my local news").is_some() && live_info_query("Zeig mir meine lokalen Nachrichten").is_some());
         assert!(live_info_query("Close the news").is_none() && live_info_query("Make the news bigger").is_none() && live_info_query("Mach die Nachrichten zu").is_none());
+    }
+
+    #[test]
+    fn what_he_only_tells_of_is_no_order() {
+        for said in ["Then he said turn it up", "He told me wake me up at seven", "Und dann meinte er mach mal lauter", "I used to set an alarm for five every day", "Früher hab ich mir immer einen Wecker auf fünf gestellt", "Wir sollten irgendwann mal Musik auf der Party spielen", "Mama, kannst du das Licht in der Küche ausmachen", "Shut up, Max", "Wake Me Up Before You Go-Go is such a good song", "The song is called Purple Rain.", "Play it by ear", "Mom, can you turn off the light", "Mama, mach mal das Licht aus", "He said, wake me up at seven"] {
+            assert!(no_order(said), "{said}");
+        }
+        for said in ["Shut up", "Shut up, Jay", "Leave me alone", "Play Hells Bells, it is a good song", "Turn it up", "I said turn it up", "Mama anrufen", "I'll need a timer for ten minutes", "I used to like this song, play it again", "Wir sollten mal wieder Queen hören, spiel was von Queen", "He said he would come at five, remind me at four", "He said so. Next song.", "My mum says good night, lock the PC", "Ich sollte einen Timer haben", "Tell Max he said hi"] {
+            assert!(!no_order(said), "{said}");
+        }
     }
 
     #[test]

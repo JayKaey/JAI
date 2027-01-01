@@ -44,7 +44,7 @@ pub enum Which {
 impl Which {
     fn of(text: &str) -> Which {
         // ("upright" ends as "right" does.)
-        let t = text.to_lowercase().replace("upright", "portrait");
+        let t = text.to_lowercase().replace("upright", "portrait").replace("bright", "");
         let number = t.split(|c: char| !c.is_ascii_digit()).find_map(|d| d.parse::<usize>().ok()).filter(|n| (1..=8).contains(n));
         let has = |words: &[&str]| words.iter().any(|w| t.contains(w));
         match number {
@@ -221,6 +221,19 @@ pub fn brightness_command(s: &str) -> Option<Value> {
     }
     if BRIGHT_FULL.is_match(s) {
         return Some(json!({"action": "set", "level": 100, "monitors": "all"}));
+    }
+    // ("Turn the brightness up by 10", "make the screen 20 percent darker": by so much. It went to 10.)
+    static BY: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"\b(?:brightness|helligkeit|screens?|monitors?|displays?|bildschirme?|monitore?)\b.*?(?:\b(?:by|um) (?P<n>\d{1,2})\b|\b(?P<n2>\d{1,2}) ?(?:percent|prozent|%) (?:brighter|lighter|darker|dimmer|heller|dunkler)\b|\b(?:up|down|hoch|runter) (?P<n3>\d{1,2})(?: ?(?:percent|prozent|%))?$)",
+            r"|\b(?:dim|brighten)\b.* by (?P<n4>\d{1,2})\b"
+        ))
+    });
+    static UP: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:up|brighter|brighten|lighter|higher|raise|increase|heller|höher|hoch|rauf|erhöhe?)\b"));
+    static DOWN: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:down|darker|dimmer|dim|lower|reduce|decrease|dunkler|runter|niedriger|senke?)\b"));
+    let figures = crate::calc::as_digits(s);
+    if let Some(by) = BY.captures(&figures).and_then(|c| ["n", "n2", "n3", "n4"].iter().find_map(|n| c.name(n))?.as_str().parse::<i64>().ok()).filter(|_| UP.is_match(s) != DOWN.is_match(s)) {
+        return Some(json!({"action": "step", "by": if UP.is_match(s) { by } else { -by }, "monitors": Which::of(&figures.replace(&by.to_string(), "")).name()}));
     }
     let level_of = |c: &regex::Captures| {
         let said = c.name("n").or(c.name("n2")).or(c.name("n3"))?.as_str();
@@ -702,6 +715,14 @@ pub fn gather(tools: &ToolContext) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn brightness_goes_by_as_much_as_he_says() {
+        for (said, by) in [("turn the brightness up by 10", 10), ("make the screen 20 percent darker", -20), ("turn the brightness down by twenty percent", -20), ("mach den bildschirm um 15 heller", 15)] {
+            assert_eq!(brightness_command(said), Some(json!({"action": "step", "by": by, "monitors": "all"})), "{said}");
+        }
+        assert_eq!(brightness_command("set the brightness to 30 percent").unwrap()["action"], "set");
+    }
 
     #[test]
     fn brightness_is_asked_for_by_level_step_and_monitor() {

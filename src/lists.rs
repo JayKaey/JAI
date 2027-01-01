@@ -92,7 +92,25 @@ fn target(title: &str, start: bool) -> Value {
 fn items(list: &str) -> Vec<Value> {
     static SEPARATOR: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\s*[,;&]\s*(?:and\s+|und\s+)?|\s+(?:and|und)\s+"));
     static SOME: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:also|some|and|auch|noch|etwas)\s+)+"));
-    SEPARATOR.split(list).map(|item| SOME.replace(item.trim(), "").trim().to_string()).filter(|item| !item.is_empty()).map(|item| json!({ "text": item })).collect()
+    // ("Mac and cheese", "salt and vinegar crisps": one thing. So is "call mum and dad", "Oma und Opa anrufen", "wash and iron the shirts".)
+    static PAIR: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"(?i)\b(mac(?:aroni)?|fish|peanut butter|salt|cheese|sour cream|black|rock|half|cookies|gin|rum|sweet|nuts|arts) and ",
+            r"(cheese|chips|jelly|vinegar (?:crisps|chips)|onion (?:crisps|chips|dip)|white \S+|roll|half|cream|tonic|coke|sour \S+|bolts|crafts)\b"
+        ))
+    });
+    const PAIRS: &str = "mac and cheese|macaroni and cheese|fish and chips|peanut butter and jelly|salt and vinegar|cheese and onion|sour cream and onion|black and white|rock and roll|half and half|cookies and cream|gin and tonic|rum and coke|sweet and sour|nuts and bolts|arts and crafts";
+    static ONE_TASK: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"(?i)^(?:(?:wash|dry|clean|cut|print|sign|scan|sort) and (?:iron|fold|dry|sign|send|print|put away|cook|file|pack) .+|(?:call|text|visit|e?mail|ask|invite|thank|meet|pick up|message) \S+ and (?:dad|mum|mom|grandma|grandpa)",
+            r"|\S+ und \S+ (?:anrufen|besuchen|fragen|einladen|schreiben|abholen|treffen|gratulieren))$"
+        ))
+    });
+    if ONE_TASK.is_match(list.trim()) {
+        return vec![json!({ "text": list.trim() })];
+    }
+    let list = PAIR.replace_all(list, |c: &regex::Captures| if PAIRS.split('|').any(|pair| c[0].to_lowercase().starts_with(pair)) { format!("{}\u{1}{}", &c[1], &c[2]) } else { c[0].to_string() });
+    SEPARATOR.split(&list).map(|item| SOME.replace(item.trim(), "").trim().replace('\u{1}', " and ")).filter(|item| !item.is_empty()).map(|item| json!({ "text": item })).collect()
 }
 
 /// A sentence about one of his lists. `s`: normalised; `text`: as he said it (an item keeps his
@@ -373,6 +391,13 @@ mod tests {
         match crate::intents::parse(text)? {
             Intent::Tool { name, args } => Some((name, args)),
             _ => None,
+        }
+    }
+
+    #[test]
+    fn one_thing_stays_one_thing() {
+        for (said, count) in [("milk and eggs", 2), ("mac and cheese", 1), ("milk, fish and chips and bread", 3), ("salt and vinegar crisps", 1), ("fish and cheese", 2), ("call mum and dad", 1), ("Oma und Opa anrufen", 1), ("Brot und Eier kaufen", 2), ("wash and iron the shirts", 1)] {
+            assert_eq!(items(said).len(), count, "{said}: {:?}", items(said));
         }
     }
 

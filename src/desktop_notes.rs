@@ -93,8 +93,13 @@ fn meant(what: &str) -> Option<(String, String)> {
     if newest(what) {
         return notes().pop();
     }
+    fitting(notes(), what).map(|(_, key, text)| (key, text))
+}
+
+/// The one of these `notes` that holds most of his words, the newest of equals: how many it lacks, its key, its text.
+fn fitting(notes: Vec<(String, String)>, what: &str) -> Option<(usize, String, String)> {
     let asked: Vec<String> = crate::ear::words(what).into_iter().filter(|w| !matches!(w.as_str(), "the" | "a" | "my" | "about" | "die" | "meine")).collect();
-    notes()
+    notes
         .into_iter()
         .map(|(key, text)| {
             let words = crate::ear::words(&text);
@@ -103,7 +108,7 @@ fn meant(what: &str) -> Option<(String, String)> {
         })
         .filter(|(held, _, _)| *held > 0)
         .max_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)))
-        .map(|(_, key, text)| (key, text))
+        .map(|(held, key, text)| (asked.len() - held, key, text))
 }
 
 pub fn run(args: &Value) -> Result<String, String> {
@@ -123,7 +128,12 @@ pub fn run(args: &Value) -> Result<String, String> {
         }
         "done" => {
             let what = args["what"].as_str().unwrap_or("");
-            let (key, text) = meant(what).ok_or_else(|| format!("I have no note about {what}, Sir."))?;
+            let Some((key, text)) = meant(what) else {
+                // (One of the notebook's, where it holds every word: "take a note, the garage code is 4711".)
+                let (_, key, text) = fitting(crate::kit_notes::noted(), what).filter(|(lacks, ..)| *lacks == 0).ok_or_else(|| format!("I have no note about {what}, Sir."))?;
+                crate::kit_notes::forget(&key);
+                return Ok(say(format!("Deleted the note: {text}"), "That note is gone, Sir."));
+            };
             crate::kit::remove(KIND, &key);
             crate::kit::close_text(&format!("{CARD}{key}"));
             Ok(say(format!("Note done: {text}"), "Done, Sir. The note is gone."))
@@ -146,6 +156,18 @@ pub fn run(args: &Value) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_note_of_the_notebook_goes_by_all_its_words() {
+        let _kit = crate::kit::test_lock();
+        for text in ["The garage code is 4711", "The code of the gym is 12"] {
+            crate::kit_notes::notebook(&json!({"action": "add", "text": text})).unwrap();
+        }
+        let gone = |what: &str| run(&json!({"action": "done", "what": what}));
+        assert!(gone("the cellar code").is_err() && crate::kit_notes::noted().len() == 2, "none that holds only a word of it");
+        assert!(gone("the garage code").is_ok());
+        assert_eq!(crate::kit_notes::noted().into_iter().map(|(_, text)| text).collect::<Vec<_>>(), ["The code of the gym is 12"]);
+    }
 
     /// Sir chose them on 2026-12-04: "put a note on my screen: call mom at 5" stays until
     /// "done with the mom note".

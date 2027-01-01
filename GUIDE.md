@@ -611,7 +611,8 @@ More of your windows by word (your programs' windows, not his own):
 | "Undo that" | The windows go back to where they stood, for ten minutes. |
 
 "Take a screenshot" ("mach einen Screenshot") keeps a picture of the monitor you are using in
-Pictures/Screenshots; add "of this window", "of my second monitor" or "of everything". His own
+Pictures/Screenshots; add "of this window", "of my second monitor" or "of everything", and "and copy it" puts it into
+the clipboard, ready for a chat ("copy the last screenshot" does too). His own
 windows are in it on Linux; Windows leaves them out.
 
 ### Recording the screen
@@ -1741,8 +1742,8 @@ still only asks about: "lock the PC every hour".
 
 The quick settings run straight away too: "turn off the Wi-Fi", "Bluetooth on", "airplane mode
 on" (every radio off), "switch to high performance mode" (or balanced, or power saving: Windows'
-power plans, of which many PCs have only Balanced) and "switch Windows to dark mode" (or light:
-its apps and taskbar). "Dark mode" alone is still his own look.
+power plans, of which many PCs have only Balanced) and "switch to dark mode" (or light:
+the desktop's apps and taskbar; "for an hour" puts your colours back after it). "Dark mode" alone is still his own look.
 
 "Keep the PC awake for two hours" (or "don't let the PC sleep until 6 pm", "keep it awake",
 "lass den PC zwei Stunden wach") keeps the PC from sleeping until then, through Windows' own
@@ -3441,7 +3442,7 @@ mobile" (Settings → General → Network → Expert settings). Its name and its
 connections, under Samsung TV.
 
 **He works it** as its remote does: "turn the TV on", "turn the TV down", "set the TV to 15", "mute the
-TV", "pause the TV", "next channel on the TV", "switch the TV to HDMI 2", "open YouTube on the TV" (also
+TV", "pause the TV", "next channel", "channel twelve", "set the TV volume to fifteen", "switch the TV to HDMI 2", "open YouTube on the TV" (also
 Netflix, Prime Video, Disney Plus, Spotify, Apple TV, the ARD and ZDF Mediathek, Joyn, RTL+, DAZN and some
 more), "press OK on the TV", "go back on the TV", "is the TV on?". "Forget my TV" ends the connection.
 "Switch to ZDF" or "put RTL on" presses the channel's number; where a channel stands only your TV knows, so he
@@ -3940,7 +3941,8 @@ take the language model a few seconds.
   "wake me tomorrow at quarter to 8 with playlist Morning", "wake me with Highway to Hell at seven", "weck mich jeden Werktag um halb sieben".
   A time may be said in words anywhere: "half past six", "seven fifteen", "viertel vor acht", "ten to midnight",
   "half an hour before eight", "ten minutes before 7:30",
-  "shortly after midnight".
+  "shortly after midnight". Several days stand in one sentence: "on Monday and Wednesday at six", "montags
+  und freitags", "Monday to Thursday", "every day except Sunday", "but only on weekdays".
   So may a date, a feast or your school days: "on January 3rd at 9", "on New Year's Day at 10", "on
   school days at 6:30". "Make sure I'm up by six" and "don't let me sleep past seven" set one, "I need
   to get up at ten" is offered. "Cancel my alarm for tomorrow" and "don't wake me tomorrow" leave out
@@ -4026,10 +4028,11 @@ take the language model a few seconds.
 - **Reminders and timers.** "Remind me at 3" is the next 3 o'clock by day: this afternoon, or
   tomorrow's; the night only if you say so ("at 3 am", "tonight at 1"). A day without a time is at
   nine ("tomorrow", "the day after tomorrow", "next week on Friday", "this weekend"), "in the
-  evening" at seven. A day that belongs to the task stays there: "remind me tomorrow to book the
+  evening" at seven, and a day counted ahead: "a week from Friday", "Freitag in einer Woche", "in a
+  fortnight", "in two months". A day that belongs to the task stays there: "remind me tomorrow to book the
   tickets for next week". Timers take any length and a
   name: "an hour and a half", "one minute thirty", "ten minutes for the pasta". "Add two minutes to
-  the timer" makes one longer, also when it has rung. What rang in the last ten minutes comes back
+  the timer" ("gib dem Timer noch zwei Minuten") makes one longer, also when it has rung. What rang in the last ten minutes comes back
   with "snooze", "five more minutes", "not now, in two hours" or "remind me again in an hour": without a time a timer gets
   five minutes, a reminder ten, and "later" is half an hour. Right after one is set, "when's that due?" tells its time.
   Without a day it rings the next time the clock shows that time; said between midnight and five, "tomorrow" is the day that comes. With a playlist the music fades

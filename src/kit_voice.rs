@@ -850,6 +850,11 @@ pub fn spell_command(s: &str, original: &str) -> Option<Value> {
     let clean = |t: &str| t.trim().trim_end_matches(['?', '.', '!']).trim().to_string();
     let (typed, heard) = (clean(original), clean(s));
     let word = SPELL.captures(&typed).or_else(|| SPELL.captures(&heard))?.name("w")?.as_str().to_string();
+    // ("Wednesday please", "Rhythmus nochmal": one word, and how he asks for it.)
+    static ASIDE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:eigentlich|nochmal|noch|mal|nochmals)\s+)+|(?:\s+(?:please|for me|correctly|properly|bitte|eigentlich))+$"));
+    // ("Mississippi again", but "see you again".)
+    static AGAIN: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(\S+)\s+(?:again|nochmal|noch mal|nochmals|richtig)$"));
+    let word = AGAIN.replace(&ASIDE.replace_all(&word, ""), "$1").to_string();
     // "how is it spelled" is about a word said before; "how is your day" is no spelling.
     let asked_how = s.starts_with("how is") || s.starts_with("wie wird");
     let said_spelled = ["spelled", "spelt", "geschrieben", "buchstabiert"].iter().any(|w| s.ends_with(w));

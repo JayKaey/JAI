@@ -140,6 +140,10 @@ pub async fn tool(args: &serde_json::Value) -> Result<String, String> {
             write(text).await?;
             Ok(format!("Copied {} characters to the clipboard.", text.chars().count()))
         }
+        "copy_screenshot" => {
+            write_file(&crate::image_viewer::latest_screenshot().ok_or("There is no screenshot yet, Sir.")?).await?;
+            Ok("The screenshot is in your clipboard, Sir.".into())
+        }
         _ => {
             let text = read().await?;
             if text.trim().is_empty() {
@@ -155,9 +159,9 @@ pub async fn tool(args: &serde_json::Value) -> Result<String, String> {
 pub fn tool_definition() -> serde_json::Value {
     serde_json::json!({"type": "function", "function": {
         "name": "clipboard",
-        "description": "Sir's clipboard: action read (returns the copied text, e.g. to summarise, translate or explain it) or write (text) to copy something for him.",
+        "description": "Sir's clipboard: action read (returns the copied text, e.g. to summarise, translate or explain it) or write (text) to copy something for him, or copy_screenshot for his newest screenshot.",
         "parameters": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["read", "write"]},
+            "action": {"type": "string", "enum": ["read", "write", "copy_screenshot"]},
             "text": {"type": "string"}
         }, "required": ["action"]}
     }})

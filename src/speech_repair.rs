@@ -73,6 +73,11 @@ const DICTATION: &[&str] = &[
 const TAKEN_BACK: &[&[&str]] = &[
     &["never", "mind"],
     &["nevermind"],
+    &["leave", "it", "open"],
+    &["leave", "it", "on"],
+    &["leave", "it", "running"],
+    &["leave", "it", "alone"],
+    &["leave", "it"],
     &["forget", "it"],
     &["forget", "that"],
     &["don't"],
@@ -322,14 +327,29 @@ fn corrected(tokens: Vec<String>) -> Vec<String> {
             return vec!["never mind".to_string()];
         }
         // Dictated words keep their corrections; so does a question about meaning ("what I mean").
-        let dictated = left.iter().any(|t| DICTATION.contains(&core(t).as_str()));
+        // ("Remind me in an hour, sorry, two hours, to call mum", "… to call mum, no, dad, in ten minutes": a word or two put right.)
+        let clause = right.iter().position(|t| breaks(t)).map_or(right.len(), |k| k + 1);
+        let short = clause <= 3 && !right.first().is_some_and(|t| matches!(core(t).as_str(), "to" | "that" | "dass" | "zu"));
+        let dictated = left.iter().any(|t| DICTATION.contains(&core(t).as_str()) && !(short && matches!(core(t).as_str(), "remind" | "reminder" | "erinnere" | "erinnerung")));
         let asks = left.last().is_some_and(|t| matches!(core(t).as_str(), "what" | "was" | "how" | "wie" | "why" | "warum" | "know" | "weißt"));
         if dictated || asks || right.iter().all(|t| core(t).is_empty()) {
             // ("Close Discord. No, wait.": taken back, as with "never mind".)
             let clear = MARKERS.iter().any(|m| m.clear && m.words.len() == len && tokens[at..at + len].iter().zip(m.words).all(|(t, w)| core(t) == *w));
             return if clear && !dictated && !asks && at + len == tokens.len() && breaks(&tokens[at - 1]) { vec!["never mind".to_string()] } else { original };
         }
-        let Some(mut fixed) = applied(left, right) else { return original };
+        // ("Remind me to call Max, sorry, tomorrow at six": when, and nothing put right.)
+        let when = |t: &String| matches!(core(t).as_str(), "at" | "in" | "on" | "tomorrow" | "tonight" | "today" | "next" | "um" | "am" | "morgen" | "heute" | "übermorgen");
+        let reminds = left.len() > 3 && matches!(core(&left[0]).as_str(), "remind" | "erinnere" | "erinner");
+        let fixed = if reminds && right.first().is_some_and(when) && !left[2..].iter().any(when) {
+            let mut left = left;
+            if let Some(last) = left.last_mut() {
+                *last = last.trim_end_matches([',', ';', '.', '-', '–', '—', '…']).to_string();
+            }
+            Some(left.into_iter().chain(right).collect())
+        } else {
+            applied(left, right)
+        };
+        let Some(mut fixed) = fixed else { return original };
         let rest = tokens[end..].to_vec();
         from = fixed.len().max(1);
         fixed.extend(rest);
@@ -416,10 +436,34 @@ fn applied(mut left: Vec<String>, right: Vec<String>) -> Option<Vec<String>> {
         out.extend(rest.iter().cloned());
         out
     };
+    // ("Add milk to the list, no, oat milk": the thing, and not the list.)
+    let lists = left.first().is_some_and(|t| matches!(core(t).as_str(), "add" | "put" | "setz" | "setze" | "schreib" | "schreibe" | "pack" | "packe")) && left.last().is_some_and(|t| core(t).ends_with("list") || core(t).ends_with("liste") || core(t).ends_with("zettel"));
+    if let Some(to) = left.iter().rposition(|t| matches!(core(t).as_str(), "to" | "on" | "auf" | "onto")).filter(|to| lists && *to > 1 && fix.len() <= 4) {
+        // ("No, also jam": that one too. "No, wait, two of them": how many, which the list keeps no count of.)
+        let also = fix_cores.iter().take_while(|c| matches!(c.as_str(), "also" | "and" | "auch" | "und" | "noch" | "too")).count();
+        if fix_cores.iter().any(|c| matches!(c.as_str(), "them" | "those" | "it" | "davon" | "more" | "less" | "mehr")) || also == fix.len() {
+            return None;
+        }
+        if also > 0 {
+            let mut out = left[..to].to_vec();
+            out.push("and".into());
+            out.extend(bare[also..].iter().cloned());
+            out.extend(left[to..].iter().cloned());
+            return Some(out);
+        }
+        return Some(replace(&left, 1, to - 1));
+    }
     // A number for a number: "a timer for 5 minutes, no, 10" → "a timer for 10 minutes", "for 7
     // tomorrow, no, 7:30 pm" → "for 7:30 pm tomorrow".
-    if figure(first) {
-        if let Some(p) = left.iter().rposition(|t| figure(&core(t))) {
+    // ("Auf sieben, nein, halb acht", "in an hour, sorry, two hours".)
+    let past = |c: &str| matches!(c, "halb" | "viertel" | "dreiviertel" | "half" | "quarter" | "past" | "vor" | "nach");
+    if figure(first) || past(first) {
+        let one = |k: usize| matches!(core(&left[k]).as_str(), "a" | "an" | "einer" | "einem") && left.get(k + 1).is_some_and(|unit| ["minute", "hour", "day", "week", "stunde", "tag", "woche"].contains(&core(unit).as_str()));
+        if let Some(mut p) = left.iter().rposition(|t| figure(&core(t))).or_else(|| (0..left.len()).rev().find(|k| fix.len() > 1 && one(*k))) {
+            while p > 1 && past(&core(&left[p - 1])) {
+                left.remove(p - 1);
+                p -= 1;
+            }
             const OTHERS: &[&str] = &["tomorrow", "today", "tonight", "on", "in", "at", "for", "to", "and", "with", "from", "until", "every", "next", "this", "morgen", "heute", "am", "um", "im", "für", "mit", "bis", "und"];
             let own = left[p + 1..].iter().take(fix.len() - 1).take_while(|t| !OTHERS.contains(&core(t).as_str())).count();
             return Some(replace(&left, p, 1 + own));
@@ -444,11 +488,19 @@ fn applied(mut left: Vec<String>, right: Vec<String>) -> Option<Vec<String>> {
     }
     // A word or two for the last ones of an order: "play rock, I mean jazz"; "play some rock
     // music, I mean jazz" → "play some jazz music" (never a remark's: "it's nice, actually, cold").
+    // ("Remind me in an hour, make that two": the unit goes along, `typos`.)
+    let reminds = matches!(core(&left[0]).as_str(), "remind" | "erinnere" | "erinner");
+    if reminds && figure(first) && fix.len() == 1 {
+        return None;
+    }
     let an_order = left.iter().take(3).any(|t| VERBS.contains(&core(t).as_str()));
     if an_order && (1..=3).contains(&fix.len()) {
         let head = usize::from(left.last().is_some_and(|t| HEADS.contains(&core(t).as_str())));
-        if left.len() > fix.len() + head {
-            return Some(replace(&left, left.len() - head - fix.len(), fix.len()));
+        // ("Remind me to buy milk, no wait, oat milk": what he is to do stays.)
+        let first_of = left.iter().position(|t| reminds && core(t) == "to").map_or(0, |to| to + 2);
+        let from = (left.len().saturating_sub(head + fix.len())).max(first_of);
+        if left.len() > fix.len() + head && from + head < left.len() {
+            return Some(replace(&left, from, left.len() - head - from));
         }
     }
     None
@@ -556,6 +608,14 @@ mod tests {
     fn a_correction_is_followed() {
         for (said, meant) in [
             ("Open Chrome, no wait, Firefox.", "Open Firefox."),
+            ("Wecker auf sieben, nein, halb acht", "Wecker auf halb acht"),
+            ("Remind me in an hour, sorry, two hours, to call mum", "Remind me in two hours to call mum"),
+            ("Remind me to call mum, no, dad, in ten minutes", "Remind me to call dad in ten minutes"),
+            ("Add milk to the list, no, oat milk", "Add oat milk to the list"),
+            ("Add butter to the list, no, also jam", "Add butter and jam to the list"),
+            ("Remind me to call Max, sorry, tomorrow at six", "Remind me to call Max tomorrow at six"),
+            ("Remind me to buy milk, no wait, oat milk", "Remind me to buy oat milk"),
+            ("Open Steam, no, leave it", "never mind"),
             ("open Chrome no wait Firefox", "open Firefox"),
             // (Joined after a pause: "Open Chrome, no wait" … "Firefox".)
             ("Open Chrome, no wait Firefox", "Open Firefox"),
@@ -638,7 +698,7 @@ mod tests {
             "There's no sound and open the mixer.",
             "Play No Doubt",
             "Send Max a message saying I'm late, sorry, the bus was late.",
-            "Remind me to call mom, no, dad.",
+
             "Write a note: buy milk, no, eggs.",
             "When I say this card, I mean Discord.",
             "You know what I mean",

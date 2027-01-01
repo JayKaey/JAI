@@ -4845,6 +4845,10 @@ pub(crate) struct Asked {
 pub(crate) fn asked_of(text: &str) -> Option<Asked> {
     use std::collections::{HashMap, HashSet};
     type Words = HashSet<String>;
+    // ("He said so" is told, and asks nothing.)
+    if intents::said_aside(text) {
+        return None;
+    }
     fn add(text: &str, to: &mut Words) {
         to.extend(text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().any(char::is_alphabetic)).map(str::to_string));
     }

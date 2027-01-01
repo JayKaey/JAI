@@ -218,6 +218,10 @@ pub(crate) fn needs_confirmation(tool: &str) -> bool {
 /// What one clause asks for. A plain question only reads, whichever parser took it for an order:
 /// what looks it up answers, or nothing does here.
 fn resolve(clause: &str, ctx: &ReflexContext) -> Option<Resolved> {
+    // ("Install updates and shut down": in the middle of them the PC stays on.)
+    if clause.trim_end_matches('.').eq_ignore_ascii_case("keep the PC on for the updates") {
+        return Some(Resolved::Call("quick_helper", json!({"action": "tell", "line": "The PC stays on until they are in, Sir."})));
+    }
     // ("Don't leave the call and shut down the PC": the call stays. "Leave the lights on and turn off the TV": so do they.)
     static LEFT_ON: std::sync::LazyLock<crate::pattern::Regex> =
         std::sync::LazyLock::new(|| crate::pattern::re(r"(?i)^(?:(?:let['’]?s|please|just|bitte) )*(?:(?:leave|keep) (?:(?:all|the|my) )*(?:\w+ )?(?:lights?|lamps?) on|lass (?:bitte )?(?:das|die) (?:lichte?r?|lampen?) an)$"));
@@ -431,7 +435,7 @@ fn both_reminders(text: &str) -> Option<[String; 2]> {
     // ("Remind me at midnight and at one to drink water.")
     static TWICE: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
         const AT: &str = r"(?:at|in) \S+(?: (?:minutes?|hours?|[ap]m|o'?clock|thirty|fifteen))?";
-        crate::pattern::re(&format!(r"(?i)^(?:please )?remind me (?P<a>{AT}) and (?P<b>{AT}) (?P<x>(?:to|that|about) .+)$"))
+        crate::pattern::re(&format!(r"(?i)^(?:please )?remind me (?P<a>{AT}),? and (?:(?:then )?again )?(?P<b>{AT}) (?P<x>(?:to|that|about) .+)$"))
     });
     if let Some(c) = TWICE.captures(text.trim()) {
         return Some(["a", "b"].map(|at| format!("remind me {} {}", &c[at], &c["x"])));
@@ -442,7 +446,33 @@ fn both_reminders(text: &str) -> Option<[String; 2]> {
 
 /// Whether a sentence holds more than one errand.
 pub(crate) fn several(text: &str) -> bool {
-    one_each(&crate::intents::normalize_phrase(text)).is_some() || both_reminders(text).is_some() || both_times(text).is_some() || clauses(text).len() > 1
+    one_each(&crate::intents::normalize_phrase(text)).is_some() || both_reminders(text).is_some() || both_times(text).is_some() || each_day(text).is_some() || clauses(text).len() > 1
+}
+
+/// "Wake me on Monday and Wednesday at six", "remind me on Monday at six and on Thursday at seven to run", "weck mich morgen und am
+/// Samstag um zehn": the same order, a sentence for each day. (Only the first of them was kept.)
+fn each_day(text: &str) -> Option<Vec<String>> {
+    use crate::pattern::{re, Regex};
+    const DAY: &str = r"(?:(?:on |am )?(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:mon|diens|donners|frei|sams|sonn)tag|mittwoch|sonnabend)|tomorrow|übermorgen|morgen|today|heute)";
+    const AT: &str = r"(?: (?:at|um) (?:half past |quarter (?:past|to) |halb |viertel (?:vor|nach) )?\S+?(?: (?:uhr|[ap]m|o['’]?clock|thirty|fifteen))?)";
+    static DAYS: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| re(&format!(r"(?i)^(?P<head>.*?) (?P<days>{DAY}{AT}?(?:(?:,| and| und|, and) {DAY}{AT}?)+)(?P<tail>(?: .*)?)$")));
+    static ONE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| re(&format!(r"(?i)^(?P<day>{DAY})(?P<at>{AT})?$")));
+    static JOIN: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| re(r"(?i), and |, | and | und "));
+    static OF: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| re(r"(?i)^(?:please |bitte )?(?:remind me|erinnere? mich|wake me|weckt? mich|(?:set|make|create|stelle?) .*(?:alarm|wecker|reminder|erinnerung))\b"));
+    let text = text.trim().trim_end_matches(['.', '!']);
+    // ("Every Monday and Thursday", "next Monday and Tuesday": read as they stand.)
+    const LEADS: [&str; 11] = ["every", "each", "jeden", "jede", "next", "this", "last", "nächsten", "diesen", "until", "bis"];
+    let c = DAYS.captures(text).filter(|c| OF.is_match(text) && !LEADS.contains(&c["head"].split(' ').last().unwrap_or_default().to_lowercase().as_str()))?;
+    let each: Vec<(String, String)> = JOIN.split(&c["days"]).map(|one| ONE.captures(one).map(|one| (one["day"].to_string(), one.name("at").map_or(String::new(), |at| at.as_str().to_string())))).collect::<Option<_>>()?;
+    if !crate::reminders::says_its_days(text, c.name("days")?.range()) {
+        return None;
+    }
+    // ("On Monday and Wednesday at six": both at six.)
+    let last = each.last()?.1.clone();
+    // ("Set a reminder for Monday and Thursday.")
+    let on = if c["head"].ends_with(" for") || c["head"].ends_with(" für") { "" } else if ["erinner", "weck", "stell"].iter().any(|verb| text.to_lowercase().starts_with(verb)) { "am " } else { "on " };
+    let named = |day: &str| if day.contains(' ') || ["tomorrow", "übermorgen", "morgen", "today", "heute"].contains(&day.to_lowercase().as_str()) { day.to_string() } else { format!("{on}{day}") };
+    (2..=5).contains(&each.len()).then(|| each.iter().map(|(day, at)| format!("{} {}{}{}", &c["head"], named(day), if at.is_empty() { &last } else { at }, &c["tail"])).collect())
 }
 
 /// "Wake me at eight and at nine", "a timer for ten minutes and one for twenty": the same order for two times, as
@@ -592,10 +622,11 @@ pub fn plan(text: &str, ctx: &ReflexContext) -> Option<Plan> {
     }
     // JAI's own words spelt right first, as a single command gets them ("close your car").
     let text = crate::typos::normalize_user_input_typos(text.trim());
-    if let Some(each) = both_reminders(&text).or_else(|| both_times(&text)) {
+    if let Some(each) = both_reminders(&text).or_else(|| both_times(&text)).map(Vec::from).or_else(|| each_day(&text)) {
         let tools = ["set_smart_morning_alarm", "reminders", "create_or_update_widget", crate::later::TOOL];
+        let count = each.len();
         let plan = resolved(each.into_iter().map(|one| (one, false)).collect(), ctx);
-        if let Some(plan) = plan.filter(|plan| plan.calls.len() == 2 && plan.calls[0].tool == plan.calls[1].tool && tools.contains(&plan.calls[0].tool)) {
+        if let Some(plan) = plan.filter(|plan| plan.calls.len() == count && plan.calls.iter().all(|call| call.tool == plan.calls[0].tool) && tools.contains(&plan.calls[0].tool)) {
             return Some(plan);
         }
     }
@@ -746,6 +777,14 @@ pub fn before_the_question(text: &str, ctx: &ReflexContext) -> Option<(Vec<Call>
     let last = at + 1 == parts.len() && after.is_empty();
     let over = tool == MESSAGE && message_ends(&message, &parts[at + 1..], ctx) && (after.is_empty() || whole_message(&message));
     let (clause, _) = parts.remove(at);
+    // ("Text Max I'm late and call him": once it is sent.)
+    static CALL: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"(?i)^(?:then )?(?:call|ring|phone) (?P<who>him|her|them|\S+)$"));
+    let call = (tool == MESSAGE && whole_message(&message) && parts.len() == 1 && at == 0).then(|| CALL.captures(&parts[0].0).map(|c| c["who"].to_string())).flatten();
+    if let Some(who) = call {
+        let who = if ["him", "her", "them"].contains(&who.to_lowercase().as_str()) { args["recipient_name_or_phone"].as_str()?.to_string() } else { who };
+        args["then"] = json!(args["then"].as_str().map_or(String::new(), |then| format!("{then} and ")) + &format!("call {who}"));
+        return Some((Vec::new(), Call { clause, tool, args, stage: 0 }));
+    }
     let power = (tool == MESSAGE && !crate::system_power::only_spoken_of(&text)).then(|| parts.iter().position(|(clause, _)| crate::system_power::request(clause).is_some())).flatten().map(|at| parts.remove(at).0);
     // (The same message to the others goes before them.)
     let others = args["then"].as_str().map(str::to_string);
@@ -861,7 +900,7 @@ fn resolved(parts: Vec<(String, bool)>, ctx: &ReflexContext) -> Option<Plan> {
         let video = plan.calls.last().filter(|c| c.tool == crate::youtube::TOOL)
             .and_then(|_| crate::youtube::control(&intents::normalize_phrase(&clause)));
         // ("Zip my school folder and open it": once that file is there.)
-        let made = makes_a_file(plan.calls.last()) && intents::normalize_phrase(&clause).split(' ').any(|word| matches!(word, "it" | "es" | "sie" | "ihn"));
+        let made = makes_a_file(plan.calls.last()) && intents::normalize_phrase(&clause).split(' ').any(|word| matches!(word, "it" | "es" | "sie" | "ihn" | "screenshot"));
         if made && !begins_stage {
             stage += 1;
         }
@@ -964,6 +1003,20 @@ pub fn lanes(calls: &[Call]) -> Vec<Vec<Vec<usize>>> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn an_order_for_several_days_is_one_for_each() {
+        assert_eq!(each_day("Wake me on Monday and Wednesday at six").unwrap(), ["Wake me on Monday at six", "Wake me on Wednesday at six"]);
+        assert_eq!(each_day("Remind me on Monday at six and on Thursday at seven to run").unwrap(), ["Remind me on Monday at six to run", "Remind me on Thursday at seven to run"]);
+        assert_eq!(each_day("Weck mich morgen und am Samstag um zehn").unwrap(), ["Weck mich morgen um zehn", "Weck mich am Samstag um zehn"]);
+        assert!(each_day("Remind me every Monday and Thursday at six about football").is_none() && each_day("Remind me to buy tickets for Saturday and Sunday").is_none());
+        for about in ["Remind me to watch the Saturday and Sunday games", "Remind me to book Saturday and Sunday off", "Remind me on Friday to call Max about Monday and Tuesday"] {
+            assert!(each_day(about).is_none(), "{about}");
+        }
+        assert_eq!(each_day("Remind me to water the plants on Monday and Thursday").unwrap().len(), 2);
+        assert_eq!(each_day("Set a reminder for Monday and Thursday at six to go running").unwrap()[1], "Set a reminder for Thursday at six to go running");
+        assert!(each_day("Cancel my alarms on Monday and Tuesday").is_none() && each_day("Wake me on Monday at six").is_none());
+    }
+
+    #[test]
     fn what_rings_or_runs_goes_together() {
         let each = |text: &str| super::one_each(text).unwrap_or_default().join(" + ");
         assert_eq!(each("cancel the timer and the alarm"), "cancel the timer + cancel the alarm");
@@ -983,6 +1036,7 @@ mod tests {
             ("Zip my school folder and open it", [("file_helper", json!({"action": "zip", "folder": "school"})), ("file_helper", json!({"action": "open_named"}))]),
             ("Rename the last screenshot to map and open it", [("file_helper", json!({"action": "rename", "name": "map", "shot": "last"})), ("file_helper", json!({"action": "open_named"}))]),
             ("Take a screenshot and open it", [("screenshot", json!({})), ("file_helper", json!({"action": "open_named"}))]),
+            ("Take a screenshot and copy it", [("screenshot", json!({})), ("clipboard", json!({"action": "copy_screenshot"}))]),
         ] {
             let plan = plan(said, &ReflexContext::default()).unwrap_or_else(|| panic!("{said}"));
             assert_eq!(plan.calls.iter().map(|call| (call.tool, call.args.clone())).collect::<Vec<_>>(), calls, "{said}");

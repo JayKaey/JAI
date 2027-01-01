@@ -686,10 +686,286 @@ fn counted_from_an_hour(s: &str) -> Option<String> {
     })
 }
 
+const DAY_NAME: &str = r"(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days?|(?:mon|diens|donners|frei|sams|sonn)tags?|mittwochs?|sonnabends?)";
+
+/// "Montags und freitags", "Monday to Thursday", "every day except Sunday", "but only on weekdays", said of an alarm or a
+/// reminder: its days as both read them ("every Monday, Tuesday, Friday"). Days meant once stay for the planner (`each_day`).
+fn days_in_a_row(s: &str) -> Option<String> {
+    const D: &str = DAY_NAME;
+    static OF: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:remind me|erinnere? mich|wake me|weckt? mich|wecker|alarm|(?:set|make|create|stelle?|add) .*(?:alarm|reminder|wecker|erinnerung))\b"));
+    static ALL: LazyLock<Regex> = LazyLock::new(|| re(r" (?:every ?day|each day|daily|jeden tag|täglich|(?P<work>every weekday|on weekdays|werktags))\b"));
+    static NOT: LazyLock<Regex> = LazyLock::new(|| {
+        re(&format!(r" (?:(?P<but>(?:but|and|aber|und) )?(?:not|nicht)|(?P<except>(?:(?:but|and) )?except(?: for)?|other than|apart from|au(?:ß|ss)er))(?: on| at| am| an)?(?: the)? (?P<days>(?:{D}|weekends?|wochenenden?)(?:(?: and| und)?(?: on| am)? {D})*)\b"))
+    });
+    static ONLY: LazyLock<Regex> = LazyLock::new(|| re(r" (?:(?:but|and|aber|und) )?(?:(?:only|nur|just)(?: on| an| am)?(?: the)? (?P<days>weekdays|weekends?|werktags|werktagen|wochentags|wochentagen|wochenenden?)|(?:nur )?unter der woche|during the week)\b"));
+    static RANGE: LazyLock<Regex> = LazyLock::new(|| re(&format!(r" (?:(?:from|von|on|am|every|jeden) )?(?P<from>{D}) (?:to|through|thru|till|until|bis)(?: am)? (?P<to>{D})\b")));
+    static LIST: LazyLock<Regex> = LazyLock::new(|| re(&format!(r" (?P<each>(?:every|each|jeden|jede) )?(?:(?:on|am|immer) )?(?P<days>{D}(?:(?: and| und)?(?: on| am| every| jeden)? {D})+)\b")));
+    if !OF.is_match(s) {
+        return None;
+    }
+    let of = crate::reminders::days_mask;
+    let its = |c: &regex::Captures| c.get(0).is_some_and(|days| crate::reminders::says_its_days(s, days.range()));
+    let label = |mask: u8| format!(" {}", crate::reminders::repeat_label(mask));
+    if let Some(c) = NOT.captures(s) {
+        let all = ALL.captures(s);
+        // ("Weck mich nicht am Montag" takes one back.)
+        if all.is_none() && c.name("but").is_none() && c.name("except").is_none() {
+            return None;
+        }
+        let days = if all.as_ref().is_some_and(|all| all.name("work").is_some()) { 31 } else { 127 } & !of(&c["days"])?;
+        let said = all.map(|all| all[0].to_string());
+        return (days != 0).then(|| match said {
+            Some(all) => s.replacen(&c[0], "", 1).replacen(&all, &label(days), 1),
+            None => s.replacen(&c[0], &label(days), 1),
+        });
+    }
+    if let Some(c) = ONLY.captures(s).filter(|c| its(c)) {
+        let days = c.name("days").map_or(Some(31), |days| of(days.as_str()))?;
+        let rest = s.replacen(&c[0], &label(days), 1);
+        return Some(ALL.find(s).filter(|all| !c[0].contains(all.as_str())).map_or(rest.clone(), |all| rest.replacen(all.as_str(), "", 1)));
+    }
+    // ("Erinnere mich am Montag, bis Freitag aufzuräumen" is one of Monday.)
+    if let Some(c) = RANGE.captures(s).filter(|c| its(c) && (!s.starts_with("erinner") || [" um ", " gegen "].iter().any(|at| s.replacen(&c[0], "", 1).contains(at)))) {
+        let (from, to) = (of(&c["from"])?.trailing_zeros(), of(&c["to"])?.trailing_zeros());
+        return Some(s.replacen(&c[0], &label((0..=(to + 7 - from) % 7).fold(0, |mask, k| mask | 1 << ((from + k) % 7))), 1));
+    }
+    let c = LIST.captures(s).filter(|c| its(c))?;
+    let often = |day: &str| day.ends_with("days") || ["tags", "wochs", "abends"].iter().any(|end| day.ends_with(end));
+    (c.name("each").is_some() || c["days"].split(' ').any(often)).then(|| Some(s.replacen(&c[0], &label(of(&c["days"])?), 1)))?
+}
+
+/// "Remind me a week from Friday", "Freitag in einer Woche", "the Friday after next", "in a fortnight", "in two months": the day itself.
+fn weeks_ahead(s: &str) -> Option<String> {
+    use chrono::Datelike;
+    const N: &str = r"two|three|four|five|six|\d{1,2}|zwei|drei|vier|fünf|sechs";
+    static SAID: LazyLock<Regex> = LazyLock::new(|| {
+        re(&format!(
+            r"^(?P<order>remind me|erinnere? mich|wake me(?: up)?|weckt? mich) (?:(?:a|one|(?P<n>{N})) weeks? from (?:this |next )?(?P<from>today|tomorrow|{DAY_NAME})|(?:am )?(?P<on>heute|morgen|{DAY_NAME}) in (?:einer|(?P<m>{N})) wochen?|(?:on )?(?:the )?(?P<after>{DAY_NAME}) after next|(?:on )?(?P<week>{DAY_NAME}) week|in (?:(?:a|one|einem) |(?P<months>{N}) )(?P<unit>months?|monate?n?)|in (?:a fortnight|two weeks time|vierzehn tagen|14 tagen))(?P<rest>(?: .*)?)$"
+        ))
+    });
+    let c = SAID.captures(s)?;
+    let today = chrono::Local::now().date_naive();
+    let many = |name: &str| c.name(name).map_or(Some(1), |n| crate::reminders::number(n.as_str()).map(|n| n as u32));
+    let next = |day: &str, from: u64| {
+        let day = crate::reminders::days_mask(day)?.trailing_zeros();
+        Some(today + chrono::Days::new(from + u64::from((day + 7 - (today + chrono::Days::new(from)).weekday().num_days_from_monday()) % 7)))
+    };
+    let on = if c.name("unit").is_some() {
+        today.checked_add_months(chrono::Months::new(many("months")?))?
+    } else if let Some(day) = c.name("after").or(c.name("week")) {
+        next(day.as_str(), 1)? + chrono::Days::new(7)
+    } else if let Some(day) = c.name("from").or(c.name("on")) {
+        let first = match day.as_str() {
+            "today" | "heute" => today,
+            "tomorrow" | "morgen" => today + chrono::Days::new(1),
+            day => next(day, 0)?,
+        };
+        first + chrono::Days::new(7 * u64::from(many("n")?.max(many("m")?)))
+    } else {
+        today + chrono::Days::new(14)
+    };
+    let german = ["erinner", "weck"].iter().any(|verb| s.starts_with(verb));
+    Some(format!("{} {} {} {}{}", &c["order"], if german { "am" } else { "on" }, on.day(), on.format("%B").to_string().to_lowercase(), &c["rest"]))
+}
+
+/// "Mach um zehn Prozent leiser", "die Lautstärke um zehn runter", "Spotify um fünf lauter": by so much, and nothing for ten o'clock.
+fn by_so_much(s: &str) -> Option<String> {
+    static SAID: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?:mach|dreh|stell|regel|regle)e? )?(?:(?:die|den|das) )?(?:(?P<what>\S+) )?um (?P<n>\S+)(?: prozent| punkte| stufen)? (?P<way>lauter|leiser|runter|herunter|niedriger|hoch|rauf|höher|heller|dunkler)$",
+            r"|^(?:(?:mach|dreh|stell)e? )?(?:(?P<what2>\S+) )?(?P<way2>lauter|leiser) um (?P<n2>\S+)(?: prozent| punkte| stufen)?$",
+            r"|^(?P<n3>\S+) prozent (?P<way3>lauter|leiser|heller|dunkler)$"
+        ))
+    });
+    const OTHER: [&str; 13] = ["heizung", "thermostat", "licht", "lampe", "lampen", "rollos", "rollladen", "jalousien", "pc", "computer", "rechner", "temperatur", "fernseher"];
+    if !s.contains("um ") && !s.contains(" prozent ") {
+        return None;
+    }
+    let c = SAID.captures(s)?;
+    let (what, way) = (c.name("what").or(c.name("what2")).map_or("", |what| what.as_str()), c.name("way").or(c.name("way2")).or(c.name("way3"))?.as_str());
+    let by = crate::calc::as_digits(c.name("n").or(c.name("n2")).or(c.name("n3"))?.as_str()).parse::<u32>().ok().filter(|by| (1..=100).contains(by) && !OTHER.contains(&what))?;
+    // ("Mach die Musik um acht leiser" is for eight o'clock.)
+    if by % 5 != 0 && ![" prozent", " punkte", " stufen"].iter().any(|unit| s.contains(unit)) {
+        return None;
+    }
+    if ["heller", "dunkler"].contains(&way) {
+        return Some(format!("turn the brightness {} by {by}", if way == "heller" { "up" } else { "down" }));
+    }
+    let what = match what {
+        "" | "lautstärke" | "es" | "ton" | "sound" | "laut" | "mal" => "the volume",
+        "musik" => "the music",
+        what => what,
+    };
+    Some(format!("turn {what} {} by {by}", if ["lauter", "hoch", "rauf", "höher"].contains(&way) { "up" } else { "down" }))
+}
+
+/// "Gib dem Timer noch zwei Minuten", "two more minutes on the pizza timer", "stell den Wecker eine halbe Stunde später": the one
+/// that runs, longer or later. (A new timer began, or the alarm was set to ten.)
+fn longer_or_later(s: &str) -> Option<String> {
+    static TIMER: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:the|my|den|dem|meinen|meinem) (?P<name>\p{L}+ )?(?P<glued>\p{L}*)timer\b"));
+    static MORE: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:more|extra|another|longer|noch|weitere|länger|mehr|drauf|dran|dazu)\b"));
+    static LESS: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:shorter|less|kürzer|weniger)\b"));
+    static VERB: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:give|add|put|tack|make|gib|gebe?|hänge?|packe?|lege?|tu|mache?|stelle?|setze?|noch|another)\b|\S+ more\b)"));
+    static ALARM: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:stelle?|verschiebe?|schiebe?|lege?|setze?|mache?|set|push|put|make) (?:den|meinen|the|my) (?:wecker|alarm) (?:um |by )?(?P<by>.+?) (?:(?P<later>später|later|nach hinten)|früher|earlier|nach vorne?)$"));
+    let whole = |said: &str| {
+        let words: Vec<&str> = said.split(' ').collect();
+        crate::listening_lock::span_in(&words).filter(|(_, all)| *all == (0..words.len())).map(|(by, _)| by.as_secs())
+    };
+    if !["timer", "wecker", "alarm"].iter().any(|one| s.contains(one)) {
+        return None;
+    }
+    if let Some(c) = ALARM.captures(s) {
+        return Some(format!("move my alarm {} minutes {}", whole(&c["by"])? / 60, if c.name("later").is_some() { "later" } else { "earlier" }));
+    }
+    let c = TIMER.captures(s)?;
+    let less = LESS.is_match(s);
+    // (The sleep timer is the music's, and none of those.)
+    if !VERB.is_match(s) || !less && !MORE.is_match(s) || c.name("name").is_some_and(|name| name.as_str() == "sleep ") {
+        return None;
+    }
+    let rest = s.replacen(&c[0], "timer", 1);
+    let words: Vec<&str> = rest.split(' ').filter(|word| !["more", "extra", "another", "noch", "weitere"].contains(word)).collect();
+    let (by, at) = crate::listening_lock::span_in(&words)?;
+    // ("Stell den Timer noch mal auf fünf Minuten": anew.)
+    if at.start > 0 && ["auf", "to", "for", "at"].contains(&words[at.start - 1]) {
+        return None;
+    }
+    let name = c.name("name").map_or(String::new(), |name| name.as_str().to_string()) + &c["glued"];
+    Some(format!("{} {} seconds {} the {}timer", if less { "take" } else { "add" }, by.as_secs(), if less { "off" } else { "to" }, if name.is_empty() || name.ends_with(' ') { name } else { format!("{name} ") }))
+}
+
+/// "Set the TV volume to fifteen", "Helligkeit auf dreißig Prozent", "switch to channel twelve", "nächster Sender": the words both
+/// know, with the number in figures. (The TV's fifteen went to the PC.)
+fn level_in_figures(s: &str) -> Option<String> {
+    static TV: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?:set|put|turn|stelle?|mache?|drehe?) )?(?:the |my |den |die )?(?:(?:tv|television) (?:volume|sound)|(?:volume|sound) (?:of|on) (?:the )?(?:tv|television)|fernseher|(?:fernseh|fernseher)lautstärke|lautstärke (?:vom|am|des|auf dem) fernsehers?)",
+            r"(?:(?: up| down)? (?:to|at|auf))? (?P<n>\S+(?:[ -]\S+)?)(?: percent| prozent)?$"
+        ))
+    });
+    static BRIGHT: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:set|put|turn|stelle?|mache?) )?(?:the |die )?(?:screen |monitor )?(?:brightness|helligkeit|bildschirmhelligkeit)(?: up| down)? (?:to|at|auf) (?P<n>\p{L}\S*(?:[ -]\S+)?)(?: percent| prozent)?$"));
+    static CHANNEL: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:switch|change|go|turn|put|put on|schalte?|mache?|geh|wechsle?)(?: it| mal)?(?: over)? (?:to |on |auf |zu |in )?)?(?:channel|programm|kanal|sender) (?P<n>\S+(?:[ -]\S+)?)(?: an| ein| um)?$"));
+    static STEP: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:(?P<up>(?:go to the |switch to the )?next channel|channel up|(?:der |zum )?nächste[rn]? (?:sender|kanal)|nächstes programm|(?:sender|kanal|programm) (?:hoch|rauf|weiter))|(?:go to the )?previous channel|channel down|go back (?:a|one) channel|(?:der |zum )?(?:vorherige|letzte)[rn]? (?:sender|kanal)|(?:sender|kanal|programm) (?:runter|zurück))$")
+    });
+    if !["tv", "television", "fernseh", "brightness", "helligkeit", "channel", "programm", "kanal", "sender"].iter().any(|one| s.contains(one)) {
+        return None;
+    }
+    let s = s.trim_end_matches(" percent").trim_end_matches(" prozent");
+    let figure = |c: regex::Captures| crate::calc::as_digits(&c["n"]).parse::<u32>().ok();
+    if let Some(c) = STEP.captures(s) {
+        return Some(format!("TV channel {}", if c.name("up").is_some() { "up" } else { "down" }));
+    }
+    if let Some(n) = CHANNEL.captures(s).and_then(figure) {
+        return Some(format!("channel {n} on the TV"));
+    }
+    if let Some(n) = BRIGHT.captures(s).and_then(figure).filter(|n| *n <= 100) {
+        return Some(format!("set the brightness to {n} percent"));
+    }
+    // ("Turn the TV volume down 10": by so much.)
+    static TV_BY: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:turn )?(?:the )?(?:tv|television) (?:volume |sound )?(?P<way>up|down) (?P<n>\S+)$"));
+    if let Some((way, n)) = TV_BY.captures(s).and_then(|c| Some((c["way"].to_string(), figure(c)?))) {
+        return Some(format!("turn the TV {way} by {n}"));
+    }
+    TV.captures(s).and_then(figure).filter(|n| *n <= 100).map(|n| format!("set the volume on the TV to {n}"))
+}
+
+/// "I'm out of coffee, put it on the shopping list", "Milch auf die Einkaufsliste", "add milk to the list, oh and eggs too".
+fn on_the_list(s: &str) -> Option<String> {
+    static NEEDS: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?:i|we)(?:m|re| am| are)? (?:almost )?(?:need|out of|running out of|running low on|low on|ran out of|have no) (?:some |more |any )?(?P<a>.+?) (?:so )?(?:put|add|write) (?:it|them|that|this|some)(?: down)?(?: (?:on|to|onto) (?:the|my|our) (?:shopping |grocery )?list)?",
+            r"|(?:ich muss|wir müssen|ich brauche?|wir brauchen) (?:noch |unbedingt )*(?P<b>.+?)(?: kaufen| holen| besorgen| mitbringen)? (?:schreibe?|setze?|packe?|tu|notiere?) (?:das|es|sie|ihn|die) auf (?:die|den|meinen?|unsere) (?:einkaufs)?(?:liste|zettel))$"
+        ))
+    });
+    static BARE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?P<what>.+?) (?:auf|on|onto) (?:die|den|the|my|meinen?) (?:einkaufsliste|einkaufszettel|shopping list|grocery list)$"));
+    static ALSO: LazyLock<Regex> = LazyLock::new(|| re(r"^(?P<put>(?:add|put) .+?) (?P<list>(?:to|on) (?:the|my) (?:shopping |grocery )?list) (?:oh )?and (?:also )?(?:some )?(?P<more>.+?)(?: too| as well| also)$"));
+    static AND_REMIND: LazyLock<Regex> = LazyLock::new(|| re(r"^(?P<put>(?:add|put) (?P<what>.+?) (?:to|on) (?:the|my) (?:shopping |grocery )?list) and remind me (?P<when>(?:at|in|on) .+|tomorrow.*|tonight.*)$"));
+    if !["list", "zettel", " it", " them", " that", " some"].iter().any(|one| s.contains(one)) {
+        return None;
+    }
+    if let Some(c) = NEEDS.captures(s) {
+        return Some(format!("add {} to the shopping list", c.name("a").or(c.name("b"))?.as_str()));
+    }
+    if let Some(c) = ALSO.captures(s).filter(|c| !crate::typos::begins_an_order(&c["more"])) {
+        return Some(format!("{} and {} {}", &c["put"], &c["more"], &c["list"]));
+    }
+    if let Some(c) = AND_REMIND.captures(s).filter(|c| ![" to ", " about ", " that "].iter().any(|what| c["when"].contains(what))) {
+        return Some(format!("{} and remind me {} to buy {}", &c["put"], &c["when"], &c["what"]));
+    }
+    // (A question about the list, and what is to go from it.)
+    const NO_THING: &str = "do does did are is am was were have has had can could will would should may what whats which who how where when why anything something nothing everything i we you he she they it this that there theres cross scratch strike tick \
+        check look read see got any still not no steht stehen stand habt haben hab habe ist sind war waren wer wie wo gibt gibts ich wir du ihr er sie es fehlt fehlen kannst könntest streich streiche hak hake";
+    BARE.captures(s).filter(|c| !crate::typos::begins_an_order(&c["what"]) && !c["what"].split(' ').any(|word| NO_THING.split_whitespace().any(|no| no == word))).map(|c| format!("add {} to the shopping list", &c["what"]))
+}
+
+/// "Dinner with Anna on Saturday at 7, put it in", "Zahnarzt am Montag um 10, trag das ein": an entry. (It pasted the clipboard.)
+fn into_the_calendar(s: &str) -> Option<String> {
+    static IN: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:(?:i|we)(?: have|ve)?(?: got)? (?:an? |the )?|(?:were|we are|im|i am) (?:writing|having|taking) (?:an? |the )?|theres (?:an? )?)?(?P<what>.+?) (?:so )?(?:put|add|write|enter) (?:it|that|this) (?:in|down|(?:in|into|to|on|down in) (?:my|the) (?:calendar|agenda|diary|schedule))$")
+    });
+    static EIN: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?:(?:ich|wir) (?:habe?n?|schreiben?) (?:eine[nrm]? |den |die |das )?)?(?P<a>.+?) (?:(?:trage?|schreibe?|setze?) (?:das|es|ihn|sie|den) (?:ein|in (?:den|meinen) kalender)|eintragen)",
+            r"|(?:schreibe?|setze?|packe?) (?:den |die |das |eine[nrm]? )?(?P<b>.+?) in (?:den|meinen) kalender)$"
+        ))
+    });
+    if ![" it ", " that ", " this ", "kalender", "eintragen", " ein"].iter().any(|one| s.contains(one)) {
+        return None;
+    }
+    let fits = |what: &str| !crate::typos::begins_an_order(what) && (crate::reminders::says_when(&format!("remind me {what}")) || crate::pim::named_date(what, chrono::Local::now().date_naive()).is_some());
+    if let Some(c) = IN.captures(s).filter(|c| fits(&c["what"])) {
+        return Some(format!("add {} to my calendar", &c["what"]));
+    }
+    let c = EIN.captures(s)?;
+    let what = c.name("a").or(c.name("b"))?.as_str();
+    fits(what).then(|| format!("trag {what} ein"))
+}
+
+/// "Move the haircut an hour later", "push the meeting back an hour": by how much.
+fn moved_by(s: &str) -> Option<String> {
+    const BY: &str = r"(?:an|one|two|three|four|half an|\d{1,3}|ten|fifteen|twenty|thirty) (?:hours?|minutes?|days?|weeks?)";
+    static SAID: LazyLock<Regex> = LazyLock::new(|| {
+        re(&format!(r"^(?:move|push|shift|put) (?:the |my )?(?P<what>.+?) (?:(?:back (?:by )?(?P<a>{BY})|(?P<b>{BY}) (?:later|back))|(?:forward (?:by )?(?P<c>{BY})|(?P<d>{BY}) (?:earlier|forward)))$"))
+    });
+    let c = SAID.captures(s)?;
+    let back = c.name("a").or(c.name("b"));
+    let by = back.or(c.name("c")).or(c.name("d"))?.as_str();
+    (!["alarm", "timer", "reminder", "window", "song", "video", "music", "it", "that"].iter().any(|own| c["what"].split(' ').any(|word| word == *own))).then(|| format!("move the {} {} by {by}", &c["what"], if back.is_some() { "back" } else { "forward" }))
+}
+
+/// "Max stummschalten", "Max ist zu laut", "Max entstummen": the friend in the call. (All of the PC went silent.)
+fn friend_in_call(s: &str) -> Option<String> {
+    static SAID: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:(?P<a>\S+?)(?: (?:in|im|auf) (?:discord|call))? (?:stumm ?schalten|muten)|(?P<b>\S+?)(?: (?:in|im|auf) (?:discord|call))? (?:entstummen|unmuten|laut ?schalten)|(?P<c>\S+) (?:is|ist) (?:way |much |viel |echt |so )*(?:too|zu) (?P<loud>loud|laut|quiet|leise))$")
+    });
+    const THINGS: &str = "discord spotify sonora musik music ton mikrofon mikro mic microphone pc computer alles everything youtube browser firefox chrome fernseher tv das es it that this ihn sie uns mich headset kopfhörer lautsprecher handy phone benachrichtigungen spiel game video steam alle jeder anruf call er she he they wir system windows teams zoom obs netflix twitch werbung klingel wecker alarm roblox minecraft radio stream film serie hund tür lüfter regen nachbar";
+    if !["schalten", "muten", "stummen", "loud", "laut", "quiet", "leise"].iter().any(|one| s.ends_with(one)) {
+        return None;
+    }
+    let c = SAID.captures(s)?;
+    let name = c.name("a").or(c.name("b")).or(c.name("c"))?.as_str();
+    // (Outside a call only the one whose name is a word for "as loud as it goes".)
+    let of_a_call = name == "max" || crate::call_mode::in_call() || [" in discord ", " im call ", " in call "].iter().any(|there| s.contains(there));
+    if !of_a_call || THINGS.split(' ').any(|thing| thing == name) || crate::whatsapp_client::person(name).is_none() || crate::audio_mixer::is_app_name(name) {
+        return None;
+    }
+    Some(match c.name("loud").map(|loud| loud.as_str()) {
+        Some("loud" | "laut") => format!("turn {name} down in Discord"),
+        Some(_) => format!("turn {name} up in Discord"),
+        None if c.name("a").is_some() => format!("mute {name} in Discord"),
+        None => format!("unmute {name} in Discord"),
+    })
+}
+
 fn in_other_words(s: &str) -> Option<String> {
     use chrono::Datelike;
-    if let Some(timed) = counted_from_an_hour(s) {
+    let days = days_in_a_row(s).or_else(|| weeks_ahead(s));
+    if let Some(timed) = counted_from_an_hour(days.as_deref().unwrap_or(s)).or(days) {
         return Some(timed);
+    }
+    if let Some(amount) = [by_so_much, longer_or_later, level_in_figures, on_the_list, into_the_calendar, moved_by, friend_in_call].iter().find_map(|read| read(s)) {
+        return Some(amount);
     }
     let today = chrono::Local::now().date_naive();
     let last_day = today.format("%m-%d").to_string() == "12-31";
@@ -754,6 +1030,7 @@ fn in_other_words(s: &str) -> Option<String> {
         return Some(format!("how many hours did i play {game}"));
     }
     const GAME: &str = r"(?:the |my |this )?game";
+    const SUBJECT: &str = r"(maths?|mathematics|german|english|french|spanish|latin|physics|chemistry|biology|history|geography|art|music|religion|ethics|politics|computer science|science)";
     const WISH: &str = r"(happy (?:new year|birthday|easter|holidays|anniversary)|merry christmas|good ?night|good (?:morning|luck)|get well soon)";
     const WUNSCH: &str = r"((?:frohes|gutes|schönes) neues(?: jahr)?|guten rutsch|alles gute(?: zum geburtstag)?|frohe (?:weihnachten|ostern)|gute (?:nacht|besserung)|guten morgen|viel (?:glück|spaß|erfolg))";
     // (What German strews in: "mach das mal eben kurz".)
@@ -824,6 +1101,93 @@ fn in_other_words(s: &str) -> Option<String> {
             // ("Remind me 5 to 10 minutes before the film": ten, and no five o'clock.)
             (r"^(remind me|erinnere? mich) (?:\d{1,2}|five|ten|fifteen|twenty|fünf|zehn|fünfzehn|zwanzig) (?:to|or|bis|oder) (\d{1,2}|ten|fifteen|twenty|thirty|zehn|fünfzehn|zwanzig|dreißig) ((?:minutes?|hours?|days?|minuten?|stunden?|tage) (?:before|after|vor|nach) .+)$".into(), "$1 $2 $3"),
             (r"^wake me(?: up)? (.+?) before my (?:next |usual |normal )?alarm(?: goes off| rings)?$".into(), "set my alarm $1 earlier next time"),
+            (r"^(weckt? mich|wake me(?: up)?|stelle? .*wecker|set an alarm)(.*?) (?:am wochenende|(?:on|at|over) the weekend|this weekend)\b(.*)$".into(), "$1$2 on Saturday and on Sunday$3"),
+            (r"^(?:(?:kannst|könntest) du )?mir (in .+?|um .+?) bescheid (?:sagen|geben)$".into(), "sag mir $1 bescheid"),
+            (r"^(?:set )?(?:a )?timers? for (?:the )?(\S+)(?: for)? (\S+) minutes and (?:one )?for (?:the )?(\S+)(?: for)? (\S+)(?: minutes)?$".into(), "set a $1 timer for $2 minutes and a $3 timer for $4 minutes"),
+            (r"^(?:stelle? )?(?:einen )?timer (?:auf |für |mit )?(\S+) minuten und (?:noch )?einen (?:auf |für |mit )(\S+)(?: minuten)?$".into(), "set a $1 minute timer and a $2 minute timer"),
+            // (Amounts, things and wordings he took for something else, found by nine testers on 2027-01-01.)
+            (r"^(?:spule? vor|vorspulen|skip forward)$".into(), "skip forward 10 seconds"),
+            (r"^zurückspulen$".into(), "spul zurück"),
+            (r"^(\S+ sekunden) vorspulen$".into(), "spul $1 vor"),
+            (r"^(\S+ sekunden) zurückspulen$".into(), "spul $1 zurück"),
+            (r"^(?:(?:mache?|spiele?) )?(?:(?:mal|etwas|ein bisschen) )*(?:leisen? )?regen(?:geräusche|rauschen|sound|klänge)?(?: an| ab)? (?:(?:ganz |etwas )?leise|(?:aber )?nicht (?:so|zu) laut)(?: an| ab)?$|^(?:mache?|spiele?) (?:(?:mal|etwas) )*leisen? regen(?:geräusche|rauschen|sound|klänge)?(?: an| ab)?$".into(), "play rain sounds quietly"),
+            (r"^(?:play|put on|spiele?)(?: me| mir)? (?:a couple of|a few|some more|ein paar|\d{1,2}|two|three|four|five|six|ten|zwei|drei|vier|fünf|sechs|zehn) (?:songs?|tracks?|lieder|titel) (?:by|from|of|von) (.+)$".into(), "play some songs by $1"),
+            (r"^(?:add|put|queue(?: up)?) (?:a couple of|a few|some|\d{1,2}|two|three|four|five|six|ten) (?:songs?|tracks?) (?:by|from|of) (.+?)(?: (?:to|in|into|on) (?:the |my )?queue)?$".into(), "add $1 to the queue"),
+            (r"^(?:add|put|queue(?: up)?) (?:a couple of|a few|some|\d{1,2}|two|three|four|five|six|ten) (.+?) (?:songs?|tracks?)(?: (?:to|in|into|on) (?:the |my )?queue)?$".into(), "add $1 to the queue"),
+            // (Not "Now and Then".)
+            (r"^queue(?: up)? (\S{4,}.*?) (?:and )?then (.+)$".into(), "queue $1 and queue $2"),
+            (r"^(?:mache?|schalte?) (?:mal )?(?:das )?radio (?:an|ein)$".into(), "turn on the radio"),
+            (r"^(?:play|put on) (?:some |the |my )?music (?:in|for) (?:the )?(?:kitchen|living room|bedroom|bathroom|office|room|house|hall|garage)$|^(?:spiele?|mache?) (?:mal |etwas )?musik (?:in der|im|in dem) (?:küche|wohnzimmer|schlafzimmer|bad|badezimmer|büro|zimmer|garage|flur)(?: an| ab)?$".into(), "play music"),
+            (r"^play the (?:song|track|one) before(?: this(?: one)?)?(?: not this one)?$".into(), "previous song"),
+            (r"^mache? (?:mal )?youtube (?:wieder )?zu$".into(), "close YouTube"),
+            (r"^mache? (?:mal )?(?:den|diesen) tab (?:wieder )?zu$|^close (?:the|this) tab (?:in|on|of) (?:\S+|the browser|my browser)$".into(), "close this tab"),
+            (r"^mache? (?:mal )?(?:die )?party ?lyrics (?:wieder )?(?:zu|aus|weg)$".into(), "stop the party lyrics"),
+            (r"^mache? (?:das|es) (?:mal |wieder )?aus$".into(), "turn it off"),
+            (r"^mache? (?:das|es) (?:mal |wieder )?an$".into(), "turn it on"),
+            (r"^(?:close|schlie(?:ß|ss)e?) (?:all |alle )?(?:the |die )?(?:other )?(?:windows?|everything|alles|fenster|programs|apps|programme)(?: zu)? (?:except|but|besides|apart from|other than|au(?:ß|ss)er|bis auf) (?:for )?(?:this|this window|the current one|the active one|diese[msn]?(?: fenster| hier)?|das hier)$".into(), "close everything except this one"),
+            (r"^(open|start|launch|öffne|starte) (.+?) (?:but|aber) (mute|minimi[sz]e|hide|maximi[sz]e) (?:it|es|das)$".into(), "$1 $2 and $3 it"),
+            (r"^(?:open|start|launch|show(?: me)?)(?: up)? (?:the |my |a )?(?:file (?:manager|explorer|browser)|files app)$|^öffne (?:den |mal )?(?:datei ?manager|datei ?explorer|dateibrowser)$".into(), "open the explorer"),
+            (r"^(?:starte? (?:dich )?neu|neu ?starten)$".into(), "restart"),
+            (r"^mache? (?:mal )?(?:den|die|das) (letzten? (?:download|screenshot|aufnahme|datei)) auf$".into(), "öffne den $1"),
+            (r"^mache? (?:mal )?das letzte (?:bild|foto) auf$|^öffne das letzte (?:bild|foto)$".into(), "show me my pictures"),
+            (r"^(?:kill|close|end|quit|force quit|stop) (?:the |that |this )?(?:frozen|stuck|hanging|hung|unresponsive|crashed) (?:program|programme|app|application|window|process|one|thing)$|^(?:beende|schlie(?:ß|ss)e?) (?:das |die )?(?:eingefrorene|hängende|abgestürzte) (?:programm|app|fenster|anwendung)$".into(), "which program is frozen"),
+            (r"^(record (?:the |my |this )?(?:screen|window)) (?:and )?(?:then )?stop(?: it| recording)? (?:after|in) (.+)$".into(), "$1 for $2"),
+            // ("Dark mode" alone is his own look.)
+            (r"^(?:switch|change|go|turn)(?: over| back)? (?:to|into) dark ?mode$|^(?:wechsle?|schalte?|geh) (?:in den |auf |zum |den )?(?:dunkelmodus|dunklen modus)(?: an| ein| um)?$".into(), "turn on dark mode"),
+            (r"^(?:switch|change|go|turn)(?: over| back)? (?:to|into) light ?mode$|^(?:wechsle?|schalte?|geh) (?:in den |auf |zum |den )?(?:hellmodus|hellen modus)(?: an| ein| um)?$".into(), "turn on light mode"),
+            (r"^(in .+?) (?:den (?:pc|computer) )?sperren$".into(), "lock the PC $1"),
+            (r"^(?:schicke?|lege?|versetze?) (?:den |meinen )?(?:pc|computer|rechner) (in (?:\S+ ){1,2}(?:minuten?|stunden?)|um \S+(?: uhr)?) (?:schlafen|in den (?:ruhezustand|schlafmodus|schlaf|standby))$".into(), "put the PC to sleep $1"),
+            (r"^drop (\S+) a (?:quick )?(?:line|note) (?:that|saying|to say(?: that)?) (.+)$".into(), "text $1 that $2"),
+            (r"^send (\S+(?: \S+)??) a (?:quick )?(message|text|whatsapp) (?:that|which) says (.+)$".into(), "send $1 a $2 saying $3"),
+            (r"^(?:gibts|gibt es|hab ich|habe ich|sind) (?:was |irgendwelche )?neue[sn]? (?:discord|whatsapp) nachrichten(?: da)?$".into(), "habe ich neue nachrichten"),
+            (r"^(?:do i have|are there) (?:any )?(?:new )?(?:discord|whatsapp) messages$".into(), "do i have new messages"),
+            (r"^weckt? mich(?: (?P<a>.+?))? (?:mit|per) (?:einem )?anruf(?: (?P<b>.+))?$".into(), "ruf mich $a$b an"),
+            (r"^wake me(?: up)?(?: (?P<a>.+?))? (?:with|by) (?:an? )?(?:phone )?call(?: (?P<b>.+))?$".into(), "call me $a$b"),
+            (r"^rufe? (?:(?:mal|eben|kurz|schnell|doch|einfach|jetzt) )+(?:bei )?(.+?)(?: (?:mal|eben|kurz|schnell))* an$|^rufe? bei (.+?)(?: (?:mal|eben|kurz|schnell))* an$".into(), "ruf $1$2 an"),
+            (r"^mache? mich (?:wieder )?(?:laut|hörbar)$|^entstumme? mich$|^(?:hebe?|nimm) (?:die |meine )?stummschaltung (?:auf|weg|raus)$|^(?:take|get|bring) (?:me|my (?:mic|microphone|mike)) off mute$".into(), "unmute me"),
+            (r"^(?:mache?|stelle?|schalte?) mich (?:mal )?stumm$|^stumme? mich(?: mal)?$".into(), "mute me"),
+            (r"^(?:tell|text|message) ((?:my )?(?:mom|mum|mama|mommy|mummy|grandma|granny|oma|aunt|sister|girlfriend|wife)) (?:that )?i (love|miss) her( so much| very much| a lot| too)?$".into(), "text $1 I $2 you$3"),
+            (r"^(?:tell|text|message) ((?:my )?(?:dad|daddy|papa|grandpa|opa|uncle|brother|boyfriend|husband)) (?:that )?i (love|miss) him( so much| very much| a lot| too)?$".into(), "text $1 I $2 you$3"),
+            (r"^(?:sage?|schreibe?) ((?:meinem? |meiner )?(?:mama|oma|mutter|schwester|freundin|papa|opa|vater|bruder|freund)) dass ich (?:sie|ihn) lieb ?habe?$".into(), "schreib $1 ich hab dich lieb"),
+            (r"^(?:sage?|schreibe?) ((?:meinem? |meiner )?(?:mama|oma|mutter|schwester|freundin|papa|opa|vater|bruder|freund)) dass ich (?:sie|ihn) (liebe|vermisse)$".into(), "schreib $1 ich $2 dich"),
+            (r"^(text|message|call|ring) (\S+) when i (?:get|come|am|arrive|im) (?:back )?(home|back|there)$".into(), "remind me to $1 $2 when i get $3"),
+            (format!(r"^(?:text|message|write|send) (\S+) ((?:tomorrow|tonight|on \w+day) at \S+(?: [ap]m| oclock)?) ({WISH}|(?:that|saying) .+)$"), "$2 text $1 $3"),
+            (r"^(i .+?) (?:so )?(?:tick|check|cross) it off$".into(), "$1"),
+            (format!(r"^(?:cross|tick|check|mark) off (?:the |my )?{SUBJECT} homework$|^(?:cross|tick|check|mark) (?:the |my )?{SUBJECT} homework off$|^(?:im |i am )?done with (?:the |my )?{SUBJECT} homework$|^(?:my |the )?{SUBJECT} homework is (?:done|finished)$"), "i finished the $1$2$3$4 homework"),
+            (r"^(?:hake?|streiche?) (?:die |meine )?(.+?) ?hausaufgaben? ab$|^(?:ich )?(?:habe?|bin) (?:die |meine |mit den |mit der )?(.+?) ?hausaufgaben? (?:fertig|gemacht|erledigt)$|^(?:die |meine )(.+?) ?hausaufgaben? (?:sind |ist )?(?:fertig|gemacht|erledigt)$|^(mathe|deutsch|englisch|bio|physik|chemie|geschichte|französisch|latein|spanisch|erdkunde|religion|ethik|informatik|politik) (?:habe? ich |ist )(?:fertig|gemacht|erledigt)$".into(), "$1$2$3$4 hausaufgaben sind fertig"),
+            (r"^(\S+) (?:gave|brought) back (?:the|my) (.+)$".into(), "$1 gave me the $2 back"),
+
+            (r"^ich habe? (\S+) (?:das|den|die|sein|ihr|seinen|ihren|seine|ihre) (.+?) (?:zurückgegeben|wiedergegeben|zurückgebracht)$".into(), "i gave the $2 back to $1"),
+            (r"^ich habe? (\S+) (?:mein|meinen|meine) (.+?) (?:geliehen|ausgeliehen|verliehen|geborgt)$".into(), "i lent $1 my $2"),
+            (r"^(?:take|put) the (.+?) widget off (?:the|my) (?:screen|desktop)$|^(?:take|put|remove) the (weather|clock|calendar|music|news|cpu) (?:off|from) (?:the|my) (?:screen|desktop)$|^(?:mache?|nimm) (?:das |die |den )?(wetter|uhr|musik|kalender|nachrichten|timer|cpu|pc)[ -]?(?:widget|anzeige) (?:wieder )?weg$|^(wetter|uhr|musik|kalender|nachrichten|cpu|pc)[ -]?(?:widget|anzeige) weg$".into(), "remove the $1$2$3$4 widget"),
+            (r"^(?:remove|delete|drop) the (.+?) from (?:the |my )?(.+?) widget$".into(), "take the $1 off the $2 widget"),
+            (r"^(?:(?:die|das|den|der|the|my) )?(wetter|weather|nachrichten|news|erde|earth|schach|chess|fotos|photos|kalender|calendar|stundenplan|timetable) (?:auf den fernseher|aufs? den tv|on (?:the )?tv)$".into(), "put the $1 on the TV"),
+            (r"^(?:(?:die|das|den|der|the|my) )?(wetter|weather|nachrichten|news|erde|earth|kalender|calendar|stundenplan|timetable) (?:aufs|auf das|auf mein|on my) (?:handy|telefon|iphone|phone)$".into(), "put the $1 on my phone"),
+            (r"^(play (?:the |my )?music on (?:the )?tv) instead$".into(), "$1"),
+            (r"^zeige? (?:mir )?(?:mal )?den (?:gäste ?code|code für die gäste)$|^open (?:the |a )?party for (?:my |the )?guests$".into(), "show the guest code"),
+            (r"^close (?:the )?party for (?:my |the )?guests$|^(?:no )?more (?:song )?wishes$|^keine (?:lieder|song)?wünsche mehr$|^(?:kick|throw) (?:the |my |all )?guests out$|^(?:schmei(?:ß|ss)|wirf) (?:die |alle )?gäste raus$".into(), "no more wishes"),
+            (r"^wake me(?: up)? with the tv (at .+)$|^wake me(?: up)? (at .+) with the tv$".into(), "wake me $1$2 and turn on the TV $1$2"),
+            // ("Schnell" goes with the little words.)
+            (r"^(?:spriche?|rede?) nicht so(?: schnell)?$".into(), "sprich langsamer"),
+            (r"^(?:spriche?|rede?) nicht so langsam$".into(), "sprich schneller"),
+            (r"^((?:will|is) it (?:be |going to be |gonna be )?(?:warm|cold|hot|cool|dry|nice|sunny|windy)) enough (?:for|to) .+?( (?:on \w+day|tomorrow|today|tonight|this weekend|next week))?$".into(), "$1$2"),
+            (r"^(?:if|when) (?:its|it is) (\d{1,2}(?::\d\d)?) ?([ap]m) (.+)$".into(), "when its $1 $2 $3"),
+            (r"^wenn es hier (\d{1,2}:\d\d)(?: uhr)? ist (?:wie spät|wie viel uhr) ist es (?:dann )?(in .+)$".into(), "when its $1 here what time is it $2"),
+            (r"^wenn es hier (\d{1,2})(?: uhr)? ist (?:wie spät|wie viel uhr) ist es (?:dann )?(in .+)$".into(), "when its $1:00 here what time is it $2"),
+            (r"^wenn es (in .+?) (\d{1,2}:\d\d)(?: uhr)? ist (?:wie spät|wie viel uhr) ist es (?:dann )?hier$".into(), "when its $2 $1 what time is it here"),
+            (r"^wenn es (in .+?) (\d{1,2})(?: uhr)? ist (?:wie spät|wie viel uhr) ist es (?:dann )?hier$".into(), "when its $2:00 $1 what time is it here"),
+
+            (r"^how late is it (?:now |right now )?in (.+?)(?: right now| now)?$".into(), "what time is it in $1"),
+            (r"^(?:turn|set|put|crank) (?:up |down )?(?:the )?heat(?:ing|er)?(?: up| down)? to (\S+)(?: degrees?| celsius)*$|^(?:drehe?|mache?) (?:mal )?(?:die )?heizung (?:hoch |runter )?auf (\S+)(?: grad)?$".into(), "set the thermostat to $1$2 degrees"),
+            (r"^google (?:it|this)$".into(), "look it up"),
+            (r"^((?:take|make) (?:a|another) (?:screenshot|picture of (?:this window|my screen|the screen))(?: of .+?)?)(?: and copy (?:it|that)| and put (?:it|that) (?:in|into|on) (?:the |my )?clipboard| (?:to|into|in) (?:the |my )?clipboard)$".into(), "$1 and copy the screenshot"),
+            (r"^screenshot (?:to|into|in) (?:the |my )?clipboard$".into(), "take a screenshot and copy the screenshot"),
+            (r"^add (\S+) more minutes$".into(), "add $1 minutes to the timer"), (r"^give me (\S+) more minutes$".into(), "$1 more minutes"),
+            (r"^(text|tell|message) (mom|mum|mama|dad|papa|grandma|grandpa) (that .+?) and (mom|mum|mama|dad|papa|grandma|grandpa) too$".into(), "$1 $2 and $4 $3"),
+            (r"^(add|put) (.+?) (to|on) (the|my) (shopping |grocery )?list not .+$".into(), "$1 $2 $3 $4 ${5}list"),
+            (r"^(?:pause|stop) (?:only|just) the video$|^(?:pause|stop) the video (?:only|(?:but|and) (?:not|keep|leave) the music(?: on| playing| running)?)$".into(), "pause YouTube"),
+            (r"^(?:(?:install|do|run) (?:the |all |any )*updates?|update(?: (?:everything|the pc|my pc|the computer|my computer|the system|windows))?) (?:and |then |and then )(?:shut ?down|restart|reboot|turn off|power off)(?: (?:the |my )?(?:pc|computer))?$|^update (?:everything|the pc|my pc|the computer|my computer) (?:and |then |and then )(?:shut|turn) (?:the |my )?(?:pc|computer) (?:down|off)$".into(), "update my computer and keep the PC on for the updates"),
+            (r"^ich habe? (am \w+tag|morgen|übermorgen)( um \S+(?: uhr)?(?: \d\d)?)? (friseur|zahnarzt|arzt|tierarzt|training|fußball|fußballtraining|fahrstunde|nachhilfe|physiotherapie|klavier|gitarre|probe|besprechung)$".into(), "ich habe $1$2 einen termin $3"),
             (r"^wake me(?: up)? (.+?) after my (?:next |usual |normal )?alarm(?: goes off| rings)?$".into(), "set my alarm $1 later next time"),
             // ("Can you not …" is a "don't".)
             (r"^(?:(?:can|could|would) (?:you|we) )?(?:please )?not ((?:shut|turn|switch|restart|reboot|lock|close|open|play|pause|stop|mute|unmute|start|delete|cancel|skip|touch|change|move|read|send|call|wake|put|set|clean|clear|remind|interrupt)\b.+)$".into(), "dont $1"),
@@ -1025,7 +1389,9 @@ fn in_other_words(s: &str) -> Option<String> {
             (format!(r"^lasse? (?:(?:den|meinen) )?(?:pc|rechner|computer) {MAL}(?:an|wach|laufen)$"), "keep my pc awake"),
             (format!(r"^(?:nimm|speichere?|sichere?) {MAL}die letzten (\S+) (sekunden|minuten) (?:auf|ab)$"), "speichere die letzten $1 $2"),
             (r"^(?:hören (?:die|sie|alle|meine freunde) mich|hören mich (?:die|alle|meine freunde)|können (?:die|sie|alle|meine freunde) mich hören|hört man mich|hört mich (?:jemand|einer|wer|man))(?: (?:im|in dem) (?:call|anruf|discord))?$".into(), "am I muted in Discord"),
-            (r"^(?:(?:ach|nee|nein|ne|ja|ok|okay|na) )*(?:passt schon|egal|ist (?:doch )?egal|lass (?:gut sein|stecken|es)|vergiss es|macht nichts|nicht so wichtig)$|^(?:(?:ach|nee|nein|ne|ok|na) )*lass(?: mal)?$".into(), "never mind"),
+            // (Right after an order it took that order back.)
+            (r"^(?:(?:ach|nee|nein|ne|ja|ok|okay|na|das) )*(?:passt (?:schon|so)|schon (?:okay|ok|in ordnung))$".into(), "thats fine"),
+            (r"^(?:(?:ach|nee|nein|ne|ja|ok|okay|na) )*(?:egal|ist (?:doch )?egal|lass (?:gut sein|stecken|es)|vergiss es|macht nichts|nicht so wichtig)$|^(?:(?:ach|nee|nein|ne|ok|na) )*lass(?: mal)?$".into(), "never mind"),
             (r"^(?:(?:ah|oh|nah|no|ok|okay|yeah|well) )*(?:its fine|its okay|it doesnt matter|doesnt matter|no worries|(?:its )?not (?:that )?important|dont bother)$".into(), "never mind"),
             (r"^is my (mouse|keyboard|headset|headphones|controller) (?:still |really )?(?:on|connected|charged|turned on|switched on|paired|empty|dead|off)$".into(), "how much battery does my $1 have"),
             (r"^ist meine? (maus|tastatur|headset|kopfhörer|controller) (?:noch |überhaupt )?(?:an|aus|verbunden|geladen|aufgeladen|leer|eingeschaltet)$".into(), "wie viel akku hat mein $1 noch"),
@@ -1560,6 +1926,46 @@ mod tests {
         }
     }
 
+    #[test]
+    fn days_amounts_lists_and_friends_are_read_as_he_means_them() {
+        for (said, meant) in [
+            ("Weck mich montags und freitags um sieben", "weck mich every monday and friday um sieben"),
+            ("Wake me Monday to Thursday at six", "wake me every monday, tuesday, wednesday, thursday at six"),
+            ("Wake me every day at seven except on weekends", "wake me every weekday at seven"),
+            ("Weck mich jeden Tag außer Sonntag um acht", "weck mich every monday, tuesday, wednesday, thursday, friday, saturday um acht"),
+            ("Set an alarm for seven but only on weekdays", "set an alarm for seven every weekday"),
+            ("Mach um zehn Prozent leiser", "turn the volume down by 10"),
+            ("Um fünf Prozent lauter", "turn the volume up by 5"),
+            ("Helligkeit auf dreißig Prozent", "set the brightness to 30 percent"),
+            ("Sprich nicht so schnell", "sprich langsamer"),
+            ("Wenn es hier 15 Uhr ist, wie spät ist es in Tokio?", "when its 15:00 here what time is it in tokio"),
+            ("If it is 9pm in London, what time is it here?", "when its 9 pm in london what time is it here"),
+            ("I'm done with my German homework", "i finished the german homework"),
+            ("Take a screenshot and copy it", "take a screenshot and copy the screenshot"),
+            ("Die Lautstärke um zehn runter", "turn the volume down by 10"),
+            ("Spotify um fünf lauter", "turn spotify up by 5"),
+            ("Mach den Bildschirm um zehn Prozent heller", "turn the brightness up by 10"),
+            ("Gib dem Timer noch zwei Minuten", "add 120 seconds to the timer"),
+            ("Two more minutes on the pizza timer", "add 120 seconds to the pizza timer"),
+            ("Stell den Wecker eine halbe Stunde später", "move my alarm 30 minutes later"),
+            ("Set the TV volume to fifteen", "set the volume on the tv to 15"),
+            ("Switch to channel twelve", "channel 12 on the tv"),
+            ("Max stummschalten", "mute max in discord"),
+            ("I'm out of coffee, put it on the shopping list", "add coffee to the shopping list"),
+            ("Dinner with Anna on Saturday at 7, put it in", "add dinner with anna on saturday at 7 to my calendar"),
+            ("Move the haircut an hour later", "move the haircut back by an hour"),
+        ] {
+            assert_eq!(known(said).map(|found| found.to_lowercase()).as_deref(), Some(meant), "{said}");
+        }
+        for said in ["weck mich nicht am montag", "fahr den pc um zehn runter", "schalte den bildschirm um zehn aus", "stell den timer noch mal auf fünf minuten", "stell noch einen timer auf fünf minuten", "mach die musik um acht leiser", "discord stummschalten", "die musik ist zu laut", "whats on the shopping list", "remind me on monday and thursday at six to run", "play music on the tv"] {
+            assert!([days_in_a_row, by_so_much, longer_or_later, level_in_figures, on_the_list, into_the_calendar, moved_by, friend_in_call].iter().all(|read| read(said).is_none()), "{said}");
+        }
+        use chrono::Datelike;
+        let on = |ahead: u64| (chrono::Local::now().date_naive() + chrono::Days::new(ahead)).day().to_string();
+        assert!(weeks_ahead("remind me in a fortnight to pay").unwrap().starts_with(&format!("remind me on {} ", on(14))));
+        assert!(weeks_ahead("erinnere mich heute in einer woche an den müll").unwrap().starts_with(&format!("erinnere mich am {} ", on(7))));
+    }
+
     /// (Such a wording made the program fall over: "open the browser on the left monitor and Discord on the right one".)
     #[test]
     fn a_wording_is_not_put_in_other_words_again_and_again() {
@@ -1612,7 +2018,7 @@ mod tests {
             ("Kannst du mal kurz Pause machen?", "pause"), ("Halt mal kurz an", "pause"), ("Was läuft da gerade für ein Lied?", "what song is this"), ("Wann muss ich morgen raus?", "what alarms do i have tomorrow"),
             ("Wann schreiben wir Mathe?", "wann schreiben wir die mathearbeit"), ("Wann hab ich Schluss?", "when does school end"), ("Wann haben wir morgen Schluss?", "when does school end tomorrow"),
             ("Wen hab ich in Mathe?", "who do i have in mathe"), ("Was haben wir in Deutsch auf?", "what homework do we have in deutsch"), ("Lass den PC an", "keep my pc awake"),
-            ("Nimm die letzten dreißig Sekunden auf", "speichere die letzten dreißig sekunden"), ("Hören die mich?", "am i muted in discord"), ("Passt schon", "never mind"), ("Nee, lass mal", "never mind"), ("Ach egal", "never mind"),
+            ("Nimm die letzten dreißig Sekunden auf", "speichere die letzten dreißig sekunden"), ("Hören die mich?", "am i muted in discord"), ("Passt schon", "thats fine"), ("Nee, lass mal", "never mind"), ("Ach egal", "never mind"),
             ("Wake me a bit later", "set the alarm 15 minutes later next time"), ("Wake me up a little earlier tomorrow", "set the alarm 15 minutes earlier tomorrow"), ("Weck mich morgen etwas früher", "set the alarm 15 minutes earlier tomorrow"),
             ("Cancel everything on Friday", "clear my calendar for friday"), ("Sag alles am Freitag ab", "clear my calendar for freitag"), ("Did the backup run?", "when was the last backup"), ("Send me that clip", "send the last clip to my phone"),
             ("Go back to the old one", "undo that"), ("I don't want to talk to anyone right now", "turn on do not disturb"),

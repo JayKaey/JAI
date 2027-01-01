@@ -60,7 +60,7 @@ pub fn has_way_back(tool: &str, args: &Value) -> bool {
         "monitor_brightness" => matches!(action, "set" | "step" | "off"),
         "subtitle_place" => action == "set",
         "take_dictation" | crate::screen_recorder::TOOL => action == "start",
-        "pc_helper" => action == "awake",
+        "pc_helper" => matches!(action, "awake" | "theme"),
         "control_jai_lifecycle" => action == "mute_tts",
         "hud_board" => matches!(action, "close" | "close_board"),
         crate::pc_settings::TOOL => action == "set",
@@ -367,6 +367,14 @@ pub fn way_back(tool: &str, args: &Value, said: &str, before: &Snapshot, after: 
             }
         }
 
+        ("pc_helper", "theme") => {
+            // (Dark already: nothing was changed.)
+            if let Some(dark) = args["dark"].as_bool().filter(|_| said.contains(" now, Sir")) {
+                let was = said.split("[was: ").nth(1).and_then(|rest| rest.split(']').next());
+                step.calls.push(("pc_helper", was.map_or_else(|| json!({ "action": "theme", "dark": !dark }), |was| json!({ "action": "theme", "scheme": was }))));
+                step.done = "the colours are back as they were";
+            }
+        }
         ("pc_helper", "awake") => {
             step.calls.push(("pc_helper", json!({ "action": "awake_off" })));
             step.done = "the PC may sleep again";
@@ -750,6 +758,8 @@ mod tests {
         for (tool, args) in [("close_application", json!({"app_name": "discord"})), ("control_music", json!({"action": "pick_music", "style": "jazz"})), (crate::larger_mind::TOOL, json!({"use": "small"})), (crate::room_camera::TOOL, json!({"action": "stop"}))] {
             assert!(has_way_back(tool, &args), "{tool} {args}");
         }
+        let back = way_back("pc_helper", &json!({"action": "theme", "dark": true}), "KDE is dark now, Sir. [was: Mine]", &snapshot(), &snapshot()).expect("a way back");
+        assert_eq!(back.calls, vec![("pc_helper", json!({"action": "theme", "scheme": "Mine"}))]);
         assert!(has_way_back("pc_helper", &json!({"action": "awake"})) && !has_way_back("pc_helper", &json!({"action": "awake_off"})));
         assert!(has_way_back(crate::music_memory::TOOL, &json!({"action": "never"})) && !has_way_back(crate::music_memory::TOOL, &json!({"action": "forget"})));
         assert!(!has_way_back("close_application", &json!({"app_name": "it"})) && !has_way_back(crate::larger_mind::TOOL, &json!({"use": "status"})) && !has_way_back(crate::room_camera::TOOL, &json!({"action": "look"})));

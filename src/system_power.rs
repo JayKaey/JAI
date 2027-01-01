@@ -411,7 +411,7 @@ pub(crate) fn power_meant(text: &str) -> Option<PowerAction> {
     // (2026-11-07: sleep and lock run without a double-check).
     // ("Not the PC, shut down the TV.")
     static SPARED: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"^(?:(?:no|nein),? )?(?:not|nicht) (?:(?:the|my|this|that|den|meinen|diesen) )?{PC}\b")).expect("valid regex"));
-    if s.is_empty() || SPARED.is_match(&s) || NEGATED.is_match(&s) || EXPLANATION.is_match(&s) || CALLS_OFF.is_match(&s) || only_spoken_of(text) || crate::intents::only_asks(text) || crate::intents::tells_a_habit(text) {
+    if s.is_empty() || SPARED.is_match(&s) || NEGATED.is_match(&s) || EXPLANATION.is_match(&s) || CALLS_OFF.is_match(&s) || only_spoken_of(text) || crate::intents::only_asks(text) || crate::intents::no_order(text) || text.split_once(',').is_some_and(|(told, rest)| crate::intents::no_order(told) && power_request(rest).is_none()) {
         return None;
     }
     let action = if RESTART_PC.is_match(&s) {

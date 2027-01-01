@@ -402,6 +402,17 @@ pub(crate) fn goes_on(text: &str) -> bool {
     further(text).iter().any(|part| begins_an_order(part) && !SAME.contains(&part.split(' ').next().unwrap_or("").to_lowercase().as_str()))
 }
 
+/// "Am 15. um 10 Uhr": of this month, or of the next once that day is over. (The day was read as the hour.)
+fn in_which_month(text: &str) -> Option<String> {
+    use chrono::Datelike;
+    static DAY: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)\b((?:bis )?(?:am|zum|vom)) (\d{1,2})\.( (?:um|ab|gegen|an|ans|den|die|das|ein|eine|einen|einem|mit|nach|vor|zu|daran|dass)\b|$)"));
+    const MONTHS: [&str; 12] = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+    let (c, today) = (DAY.captures(text)?, chrono::Local::now().date_naive());
+    let day: u32 = c[2].parse().ok().filter(|day| (1..=31).contains(day))?;
+    let on = (0..12).filter_map(|ahead| today.with_day(1)?.checked_add_months(chrono::Months::new(ahead))?.with_day(day)).find(|on| *on >= today)?;
+    Some(DAY.replace(text, format!("$1 $2. {}$3", MONTHS[on.month0() as usize])).into_owned())
+}
+
 /// What is not to happen, however it is said: "don't clean up my desktop", "don't open Discord and Spotify", "lösch den
 /// Wecker nicht", "Musik nicht ausmachen", "starte keinen Timer". (The rules that knew the order behind it carried it out.)
 pub(crate) fn held_off(text: &str) -> bool {
@@ -439,6 +450,18 @@ pub(crate) fn held_off(text: &str) -> bool {
     static LEADS: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(GERMAN));
     static ASIDE: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)^[^,]+, *(?:(?:aber|und|nur|bitte) )*nicht "));
     static TITLE: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)^spiele? nicht (\p{L}+) \S"));
+    // ("Du musst das Licht nicht ausmachen", "you don't have to close Discord".)
+    static NO_NEED: LazyLock<Regex> = LazyLock::new(|| {
+        crate::pattern::re(concat!(
+            r"(?i)^(?:(?:please|bitte|jai|jay|no|nein)[,. ]+)*(?:(?:du (?:musst|brauchst)|(?:\S+ ){1,3}(?:musst|brauchst) du) (?:\S+ ){0,6}?nicht (?:\S+ ){0,3}?",
+            r"(?:schlie(?:ß|ss)en|(?:zu|aus|an|auf)machen|(?:aus|ab|ein|an)schalten|stumm ?schalten|löschen|stoppen|anhalten|pausieren|beenden|starten|öffnen|anrufen|spielen|sperren|(?:he)?runterfahren)",
+            r"|you (?:(?:don['’]?t|do not) (?:have|need) to|needn['’]?t) (?P<order>[^,;.]+))[.!]*$"
+        ))
+    });
+    const DONE: [&str; 20] = ["turn", "switch", "close", "open", "mute", "unmute", "stop", "pause", "play", "lock", "shut", "cancel", "delete", "set", "start", "move", "minimize", "maximize", "restart", "quit"];
+    if NO_NEED.captures(text).is_some_and(|c| c.name("order").is_none_or(|order| DONE.contains(&order.as_str().split(' ').next().unwrap_or_default().to_lowercase().as_str()))) {
+        return true;
+    }
     let lower = text.to_lowercase();
     if text.len() > 110 || !["don", "do not", "never", "nicht", "kein"].iter().any(|no| lower.contains(no)) || text.trim_end().ends_with('?') || OTHERWISE.is_match(text) {
         return false;
@@ -686,6 +709,9 @@ pub fn normalize_user_input_typos(text: &str) -> String {
     if let Some(meant) = crate::speech_repair::repaired(text) {
         return normalize_user_input_typos(&meant);
     }
+    if let Some(dated) = in_which_month(text) {
+        return normalize_user_input_typos(&dated);
+    }
     // ("Never mind the weather, play music": the order behind it counts.)
     static LET_GO: LazyLock<Regex> = LazyLock::new(|| {
         crate::pattern::re(r"(?i)^(?:(?:oh|ah|no|nein|ach|okay|ok),? )?(?:never ?mind\b[^,.;!?]{0,30}|(?:forget|scrap|vergiss) (?:about )?(?:it|that|this|es|das)|egal|schon gut)[,.;!]\s*(?:(?:and|just|but|und|aber|then|dann)\s+)?(?P<rest>\S+\s.+)$")
@@ -698,6 +724,36 @@ pub fn normalize_user_input_typos(text: &str) -> String {
     }
     if let Some(whole) = cut_in_two(text) {
         return normalize_user_input_typos(&whole);
+    }
+    // ("Pause the video but not the music": what is not meant goes along here, since "the video" alone is every player.)
+    static VIDEO: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)^(?:pause|stop) (?:only |just )?the video(?:,? (?:(?:but|and) )?(?:not|keep|leave) (?:the )?music(?: on| playing| running)?)[.!]*$"));
+    if VIDEO.is_match(text) {
+        return "pause YouTube".into();
+    }
+    // (The "no" in front goes with the little words, and it was light.)
+    static NO_LIGHT: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)^(?:please,? )?no (light|dark) ?mode(?: please)?[.!]*$"));
+    if let Some(c) = NO_LIGHT.captures(text) {
+        return format!("turn off {} mode", c[1].to_lowercase());
+    }
+    // ("I returned Lisa's book": whose it is, is heard in the apostrophe alone.)
+    static RETURNED: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)^i (?:returned|gave back|brought back) (?-i:(\p{Lu}\p{L}+))['’]s (.+?)[.!]*$"));
+    if let Some(c) = RETURNED.captures(text) {
+        return format!("I gave the {} back to {}", &c[2], &c[1]);
+    }
+    // ("Mach mir nen Timer", "play Don't Stop Me Now": its "now" belongs to the song.)
+    static NEN: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)(\s)['’]?nen\b"));
+    if NEN.is_match(text) {
+        return normalize_user_input_typos(&NEN.replace_all(text, "${1}einen"));
+    }
+    static NOW: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)^((?:play|put on|spiele?|queue) (?:(?P<a>don['’]?t stop me now)|(?P<b>right here,? right now)|(?P<c>how soon is now)|(?P<d>need you now)|(?P<e>what about now)))[.!?]*$"));
+    if let Some(c) = NOW.captures(text) {
+        let by = [("a", "Queen"), ("b", "Fatboy Slim"), ("c", "The Smiths"), ("d", "Lady A"), ("e", "Daughtry")].iter().find(|(name, _)| c.name(name).is_some()).map_or("", |(_, by)| by);
+        return normalize_user_input_typos(&format!("{} by {by}", &c[1]));
+    }
+    // ("Was bedeutet Empathie eigentlich?")
+    static REALLY: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)^((?:was|wie|wer|wann|wo|warum|wieso|welche[rsnm]?)\b.*?) eigentlich\b(.*)$"));
+    if let Some(c) = REALLY.captures(text) {
+        return normalize_user_input_typos(&format!("{}{}", &c[1], &c[2]));
     }
     if held_off(text) {
         return "Don't change anything".into();
@@ -770,6 +826,15 @@ pub fn normalize_user_input_typos(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_day_of_the_month_gets_its_month() {
+        let dated = in_which_month("Erinnere mich am 15. um 10 an den Zahnarzt").unwrap();
+        assert!(dated.starts_with("Erinnere mich am 15. ") && dated.ends_with(" um 10 an den Zahnarzt") && dated.split(' ').count() == 10, "{dated}");
+        for said in ["Am 3. Advent", "Erinnere mich am 15. Januar um 10", "Platz 3. um acht"] {
+            assert_eq!(in_which_month(said), None, "{said}");
+        }
+    }
 
     #[test]
     fn a_time_is_put_right_and_a_cut_order_is_one() {

@@ -2249,12 +2249,12 @@ mod tests {
             let as_said = line;
             // (His name in front or behind is written as the ears write it.)
             let typed = crate::typos::normalize_user_input_typos(crate::wake::unnamed(&crate::wake::canon(line)));
-            let alone = crate::reasons::order_alone(&typed);
+            let alone = crate::reasons::order_alone(&typed).filter(|_| !crate::intents::no_order(&typed));
             let line = alone.as_deref().unwrap_or(&typed);
             // (In the order of `Brain::run_turn`: the power and "in an hour" before the plan, what
             // is fetched for the model to tell at the very end.)
             let story = crate::word_sums::told(line).then(|| crate::calc::try_answer(line).map_or("(a sum: the model writes it, the calculator works it out)".to_string(), |line| format!("(answered) {line}")));
-            let story = story.or_else(|| crate::intents::tells_a_habit(line).then(|| "-> THE LANGUAGE MODEL (he only tells it)".to_string()));
+            let story = story.or_else(|| crate::intents::no_order(line).then(|| "-> THE LANGUAGE MODEL (he only tells it)".to_string()));
             let put_off = story.or_else(|| crate::toggles::choice(line).map(|choice| format!("(he looks first) {choice:?}")));
             let put_off = put_off.or_else(|| crate::compound_planner::before_the_power(line, &ctx).map(|(calls, power)| format!("PLAN {} ; {power}", calls.iter().map(|call| format!("{} {}", call.tool, call.args)).collect::<Vec<_>>().join(" ; "))));
             let put_off = put_off.or_else(|| crate::compound_planner::before_the_question(line, &ctx).map(|(calls, last)| format!("PLAN {} ; {} {}", calls.iter().map(|call| format!("{} {}", call.tool, call.args)).collect::<Vec<_>>().join(" ; "), last.tool, last.args)));
