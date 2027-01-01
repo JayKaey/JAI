@@ -41,7 +41,8 @@ pub fn parse_events(body: &str) -> Result<Events, String> {
 
 #[derive(Debug, PartialEq)]
 pub enum Native {
-    Music { cmd: String, query: String },
+    /// (`uri`: the song itself, where the PC found it.)
+    Music { cmd: String, query: String, uri: String },
     Timer { seconds: u32, label: String },
     /// A notification at the next HH:MM (no Shortcut made).
     Alarm { hour: u32, minute: u32, label: String },
@@ -203,7 +204,7 @@ pub fn plan(act: &Action, prefs: &Prefs) -> Plan {
         "music" => {
             let cmd = text(a, "cmd").to_lowercase();
             if ["play", "pause", "toggle", "next", "previous", "like"].contains(&cmd.as_str()) {
-                Plan::Native(Native::Music { cmd, query: text(a, "query") })
+                Plan::Native(Native::Music { cmd, query: text(a, "query"), uri: text(a, "uri") })
             } else {
                 Plan::Fail(format!("Unknown music command {cmd}."))
             }

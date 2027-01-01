@@ -318,6 +318,28 @@ pub fn inside() -> bool {
     cfg!(target_os = "ios") || *TRIED
 }
 
+/// Whether he may fetch his models from the web. Inside the phone they come from the PC, over the Wi-Fi at home: mobile data
+/// costs. (`JAI_FETCHES`: the trial in a simulator, which has no PC.)
+pub fn may_fetch() -> bool {
+    !inside() || std::env::var_os("JAI_FETCHES").is_some()
+}
+
+/// Whether he may compute hard for many seconds now: iOS ends an app that does so behind another one (48 seconds of the
+/// processor within a minute). What a start reads in waits for that; a sentence and its answer are far less.
+pub fn may_work_hard() -> bool {
+    #[cfg(target_os = "ios")]
+    return crate::ios_inside::is_front();
+    #[cfg(not(target_os = "ios"))]
+    true
+}
+
+/// … and waits until he may.
+pub async fn until_he_may_work_hard() {
+    while !may_work_hard() {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+}
+
 pub fn in_test_session() -> bool {
     IN_TEST_SESSION.load(std::sync::atomic::Ordering::Acquire)
 }

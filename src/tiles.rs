@@ -1713,7 +1713,8 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
                 return Ok(set_own_clock(ctx, false).await);
             }
             // (All of them: the HUD's own as well, where his screen is meant.)
-            let huds = if every && (to.is_empty() || screen) { ctx.widgets.widgets() } else { Vec::new() };
+            let mut huds = if every && (to.is_empty() || screen) { ctx.widgets.widgets() } else { Vec::new() };
+            huds.retain(|w| w.dock != crate::widgets::Dock::Away);
             if gone.is_empty() && huds.is_empty() {
                 return Ok(if every { "No widget stands there, Sir.".into() } else { "No such widget stands there, Sir.".into() });
             }

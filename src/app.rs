@@ -2104,6 +2104,10 @@ impl Jai {
     /// `text` in his own voice as a 24 kHz mono 16-bit WAV, rendered without playing it (the
     /// phone app's replies). None when the voice is not ready or says nothing.
     pub async fn render_wav(&self, text: String) -> Option<Vec<u8>> {
+        // (On its way to a new phone still: that one speaks with its own voice meanwhile.)
+        if crate::models::being_fetched() {
+            return None;
+        }
         let tts = self.inner.tts.clone();
         tokio::task::spawn_blocking(move || tts.render_wav(&text)).await.ok().flatten()
     }

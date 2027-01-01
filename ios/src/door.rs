@@ -201,12 +201,8 @@ impl Door {
             return self.house.tell(guest);
         }
         if ask.path.starts_with("/app/") {
-            while rest.len() < ask.length.min(40_000_000) {
-                let mut piece = [0; 16 * 1024];
-                match guest.read(&mut piece) {
-                    Ok(n) if n > 0 => rest.extend_from_slice(&piece[..n]),
-                    _ => return,
-                }
+            if !takes_in(&mut guest, &mut rest, ask.length.min(40_000_000)) {
+                return;
             }
             ask.body = rest;
             return respond(&guest, &self.house.ask(&ask), "");
@@ -271,32 +267,60 @@ impl Door {
     }
 
     /// Hands a request on to the PC and its answer back, both ways for as long as either speaks.
-    fn on_to_him(&self, guest: TcpStream, ask: &Ask, rest: Vec<u8>) {
-        let line: Line = match self.places.line() {
-            Ok(line) => line,
-            Err(why) => return respond(&guest, &Answer::plain(503, &why), ""),
-        };
-        let mut head = format!("{} {} HTTP/1.1\r\nHost: {}\r\n{}\r\n", ask.method, ask.target, line.host, line.pass);
-        for (name, value) in &ask.fields {
-            match name.to_ascii_lowercase().as_str() {
-                "host" | "cookie" | "referer" => {}
-                // (His page's own place, as it stands on the PC.)
-                "origin" => head += &format!("Origin: {}\r\n", line.origin()),
-                "connection" if !value.eq_ignore_ascii_case("upgrade") => {}
-                _ => head += &format!("{name}: {value}\r\n"),
+    fn on_to_him(&self, mut guest: TcpStream, ask: &Ask, mut rest: Vec<u8>) {
+        // (An order is held here whole: where the PC is gone without a word, he inside the app gets it.)
+        let order = ask.path == "/api/chat" && takes_in(&mut guest, &mut rest, ask.length.min(1_000_000));
+        for last in [false, true] {
+            let line: Line = match self.places.line() {
+                Ok(line) => line,
+                Err(why) => return respond(&guest, &Answer::plain(503, &why), ""),
+            };
+            let asks = self.places.asks(&line);
+            let mut head = format!("{} {} HTTP/1.1\r\nHost: {}\r\n{}\r\n", ask.method, ask.target, line.host, line.pass);
+            for (name, value) in &ask.fields {
+                match name.to_ascii_lowercase().as_str() {
+                    "host" | "cookie" | "referer" => {}
+                    // (His page's own place, as it stands on the PC.)
+                    "origin" => head += &format!("Origin: {}\r\n", line.origin()),
+                    "connection" if !value.eq_ignore_ascii_case("upgrade") => {}
+                    _ => head += &format!("{name}: {value}\r\n"),
+                }
             }
-        }
-        if matches!(ask.path.as_str(), "/api/chat" | "/api/voice") {
-            head += self.house.adds();
-        }
-        head += if ask.field("Upgrade").is_some() { "\r\n" } else { "Connection: close\r\n\r\n" };
-        let first = if ask.path == "/api/state" { Duration::from_secs(6) } else { Duration::from_secs(190) };
-        let (places, inside) = (&self.places, line.inside());
-        if let Err(why) = line.carry(Some(&guest), [head.into_bytes(), rest].concat(), first, |head| places.keeps_key(head, inside), |_| true) {
-            respond(&guest, &Answer::plain(503, &why), "");
+            if matches!(ask.path.as_str(), "/api/chat" | "/api/voice") {
+                head += self.house.adds();
+            }
+            head += if ask.field("Upgrade").is_some() { "\r\n" } else { "Connection: close\r\n\r\n" };
+            let first = if ask.path == "/api/state" { Duration::from_secs(6) } else { Duration::from_secs(190) };
+            let (places, inside, none) = (&self.places, line.inside(), line.tells());
+            let hears = |head: &[u8]| {
+                if none(head) {
+                    places.nobody();
+                    return None;
+                }
+                asks.begins();
+                Some(places.keeps_key(head, inside))
+            };
+            match line.carry(Some(&guest), [head.as_bytes(), &rest].concat(), first, hears, |_| true) {
+                Err(_) if order && !last && asks.hung() => continue,
+                Err(why) => respond(&guest, &Answer::plain(503, &why), ""),
+                Ok(()) => {}
+            }
+            break;
         }
         let _ = guest.shutdown(Shutdown::Both);
     }
+}
+
+/// Takes in what a page sends until so much is there: whether it came.
+fn takes_in(guest: &mut TcpStream, rest: &mut Vec<u8>, long: usize) -> bool {
+    while rest.len() < long {
+        let mut piece = [0; 16 * 1024];
+        match guest.read(&mut piece) {
+            Ok(n) if n > 0 => rest.extend_from_slice(&piece[..n]),
+            _ => return false,
+        }
+    }
+    true
 }
 
 #[cfg(test)]
@@ -425,8 +449,8 @@ mod tests {
     #[test]
     fn without_the_pc_he_answers_from_inside_the_app() {
         let (drawer, (inner, asked), (pc_at, _)) = (Arc::new(Drawer::default()), pc(), pc());
-        let gone = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-        drawer.0.lock().unwrap().extend([("home".to_string(), format!("http://{gone}")), ("key".to_string(), "s3cret".to_string())]);
+        // (A port nobody listens at; one that was free a moment ago might be another test's by now.)
+        drawer.0.lock().unwrap().extend([("home".to_string(), "http://127.0.0.1:1".to_string()), ("key".to_string(), "s3cret".to_string())]);
         let kept = std::env::temp_dir().join(format!("jai-door-inside-{}", std::process::id()));
         let places = Places::new(Box::new(Arc::clone(&drawer)));
         let starts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -443,6 +467,64 @@ mod tests {
         assert_eq!(drawer.0.lock().unwrap()["key"], "s3cret", "his own keys inside are none of the PC's");
         // The PC is there again, somewhere else.
         places.told(Some((&pc_at, "")), None);
+        places.moved();
+        assert!(asks(&door, &format!("GET /api/state HTTP/1.1\r\n{IN}\r\n"), b"").1.starts_with(b"0x") && !places.is_inside());
+    }
+
+    /// The PC is gone without a word (asleep, without power) and the lines to it still stand: an order over one of them reaches him
+    /// inside the app within seconds.
+    #[test]
+    fn an_order_to_a_pc_that_fell_silent_goes_to_him_inside_the_app() {
+        let (drawer, (inner, asked)) = (Arc::new(Drawer::default()), pc());
+        let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", silent.local_addr().unwrap());
+        drawer.0.lock().unwrap().extend([("home".to_string(), address), ("key".to_string(), "s3cret".to_string())]);
+        let places = Places::new(Box::new(Arc::clone(&drawer)));
+        places.has_inside(crate::line::Inside { port: inner.rsplit(':').next().unwrap().parse().unwrap(), key: "inner".into(), start: Box::new(|| ()) });
+        let kept = std::env::temp_dir().join(format!("jai-door-silent-{}", std::process::id()));
+        let door = Door::open("p4ss".into(), Arc::clone(&places), Arc::new(Empty), kept).unwrap();
+        // (Two lines stand ready, and another for the one the order takes; then nobody gets in any more, and the three say nothing.)
+        places.awake(Duration::from_secs(40));
+        let mut held: Vec<_> = (0..2).map(|_| silent.accept().unwrap()).collect();
+        let from = std::time::Instant::now();
+        let (head, body) = std::thread::scope(|all| {
+            let order = all.spawn(|| asks(&door, &format!("POST /api/chat HTTP/1.1\r\n{IN}Content-Length: 4\r\n\r\n"), b"time"));
+            held.push(silent.accept().unwrap());
+            drop(silent);
+            order.join().unwrap()
+        });
+        assert!(head.starts_with("HTTP/1.1 200") && body.starts_with(b"4x") && places.is_inside(), "{head}");
+        assert!(from.elapsed() < Duration::from_secs(9), "{:?}", from.elapsed());
+        assert!(asked.lock().unwrap().last().unwrap().contains("X-JAI-Key: inner\r\n"));
+    }
+
+    /// Before the worldwide address stands somebody else's door, which opens also while J.A.I. is closed: that is not him.
+    #[test]
+    fn a_door_in_the_world_behind_which_nobody_answers_is_not_him() {
+        let (drawer, (inner, _), (pc_at, _)) = (Arc::new(Drawer::default()), pc(), pc());
+        let empty = TcpListener::bind("127.0.0.1:0").unwrap();
+        drawer.0.lock().unwrap().extend([("world".to_string(), format!("http://{}", empty.local_addr().unwrap())), ("key".to_string(), "s3cret".to_string())]);
+        std::thread::spawn(move || {
+            for line in empty.incoming().flatten() {
+                std::thread::spawn(move || {
+                    let (mut line, mut piece) = (line, [0; 4096]);
+                    let _ = line.read(&mut piece);
+                    let _ = line.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                });
+            }
+        });
+        let places = Places::new(Box::new(Arc::clone(&drawer)));
+        places.has_inside(crate::line::Inside { port: inner.rsplit(':').next().unwrap().parse().unwrap(), key: "inner".into(), start: Box::new(|| ()) });
+        let kept = std::env::temp_dir().join(format!("jai-door-empty-{}", std::process::id()));
+        let door = Door::open("p4ss".into(), Arc::clone(&places), Arc::new(Empty), kept).unwrap();
+        for _ in 0..3 {
+            let (head, body) = asks(&door, &format!("POST /api/chat HTTP/1.1\r\n{IN}Content-Length: 4\r\n\r\n"), b"time");
+            assert!(head.starts_with("HTTP/1.1 200") && body.starts_with(b"4x") && places.is_inside(), "{head}");
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        // (He is there again, behind the same kind of door.)
+        drawer.0.lock().unwrap().insert("world".into(), pc_at);
+        places.told(None, None);
         places.moved();
         assert!(asks(&door, &format!("GET /api/state HTTP/1.1\r\n{IN}\r\n"), b"").1.starts_with(b"0x") && !places.is_inside());
     }

@@ -475,17 +475,46 @@ fn f(v: &Value) -> f64 {
     v.as_f64().unwrap_or(0.0)
 }
 
+/// Whether a forecast kept for "48.78,9.18" is one for this place too: within some forty kilometres.
+fn near(kept: &str, lat: f64, lon: f64) -> bool {
+    let at: Vec<f64> = kept.split(',').filter_map(|n| n.parse().ok()).collect();
+    at.len() == 2 && (at[0] - lat).hypot((at[1] - lon) * lat.to_radians().cos()) < 0.35
+}
+
+/// A forecast read earlier, as if it were read now: what it says of this hour is how it is.
+fn this_hour(mut v: Value) -> Option<Value> {
+    let now = Local::now();
+    let time = now.format("%Y-%m-%dT%H:00").to_string();
+    let i = v["hourly"]["time"].as_array()?.iter().position(|at| *at == time.as_str())?;
+    let of = |key: &str| v["hourly"][key][i].clone();
+    let current = json!({
+        "time": time, "temperature_2m": of("temperature_2m"), "apparent_temperature": of("temperature_2m"), "precipitation": of("precipitation"), "rain": of("precipitation"),
+        "weather_code": of("weather_code"), "wind_speed_10m": of("wind_speed_10m"), "wind_gusts_10m": of("wind_gusts_10m"), "is_day": i32::from((7..20).contains(&now.hour())),
+    });
+    v["current"] = current;
+    Some(v)
+}
+
 /// Open-Meteo for exact coordinates: current conditions and the hourly forecast, `ahead` days on (two at least).
 pub async fn fetch_weather(http: &reqwest::Client, lat: f64, lon: f64, ahead: i64) -> Result<(CurrentWeather, Vec<HourWeather>), String> {
     let url = format!(
         "https://api.open-meteo.com/v1/forecast?latitude={lat:.5}&longitude={lon:.5}&current=is_day,temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,rain,weather_code,wind_speed_10m,wind_gusts_10m&hourly=temperature_2m,precipitation_probability,precipitation,wind_speed_10m,wind_gusts_10m,weather_code,uv_index&timezone=auto&forecast_days={}",
         (ahead + 1).clamp(3, 16)
     );
-    let resp = http.get(url).send().await.map_err(|e| format!("Open-Meteo is not reachable ({e})"))?;
-    if !resp.status().is_success() {
-        return Err(format!("Open-Meteo answered HTTP {}", resp.status()));
-    }
-    let v: Value = resp.json().await.map_err(|e| e.to_string())?;
+    let read = async {
+        let resp = http.get(url).send().await.map_err(|e| format!("Open-Meteo is not reachable ({e})"))?;
+        if !resp.status().is_success() {
+            return Err(format!("Open-Meteo answered HTTP {}", resp.status()));
+        }
+        resp.json::<Value>().await.map_err(|e| e.to_string())
+    };
+    let v = match read.await {
+        Ok(v) => {
+            crate::phone_self::keep("weather", std::iter::once((format!("{lat:.2},{lon:.2}"), json!({ "hourly": v["hourly"] }))), 8);
+            v
+        }
+        Err(why) => crate::phone_self::kept("weather", 24 * 3, |key| near(key, lat, lon)).and_then(this_hour).ok_or(why)?,
+    };
     let c = &v["current"];
     let current = CurrentWeather {
         temperature: f(&c["temperature_2m"]),

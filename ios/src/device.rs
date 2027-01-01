@@ -126,7 +126,7 @@ fn remote(key: u32) -> bool {
     }
 }
 
-fn music(cmd: &str, query: &str) -> (bool, String) {
+fn music(cmd: &str, query: &str, uri: &str) -> (bool, String) {
     if query.is_empty() {
         let key = match cmd {
             "play" => 0,
@@ -157,15 +157,16 @@ fn music(cmd: &str, query: &str) -> (bool, String) {
                     return (true, format!("Playing {query} from the library."));
                 }
             }
-            // (Spotify takes a search from outside, and nothing more: one touch there starts it.)
-            let spotify = format!("spotify:search:{}", crate::pair::percent_encode(query));
+            // (Given the song itself, Spotify goes to it. Of a search it only shows what it found: one touch there starts that.)
+            let found = uri.starts_with("spotify:track:");
+            let spotify = if found { uri.to_string() } else { format!("spotify:search:{}", crate::pair::percent_encode(query)) };
             let there = NSURL::URLWithString(&NSString::from_str(&spotify)).filter(|url| UIApplication::sharedApplication(mtm()).canOpenURL(url));
             if there.is_some() {
                 if UIApplication::sharedApplication(mtm()).applicationState() != UIApplicationState::Active {
                     return (false, "The phone opens Spotify only while J.A.I. is in front there.".into());
                 }
                 open_url(&spotify, Box::new(|_, _| {}));
-                return (true, format!("Spotify shows {query}: one tap starts it."));
+                return (true, if found { format!("Spotify opens {query}.") } else { format!("Spotify shows {query}: one tap starts it.") });
             }
             return (false, format!("Nothing called {query} in the music library."));
         }
@@ -313,8 +314,8 @@ pub fn run(plan: Native, done: Done) {
             let (ok, d) = volume(to, by);
             done(ok, d)
         }
-        Native::Music { cmd, query } => {
-            let (ok, d) = music(&cmd, &query);
+        Native::Music { cmd, query, uri } => {
+            let (ok, d) = music(&cmd, &query, &uri);
             done(ok, d)
         }
         Native::Timer { seconds, label } => {

@@ -118,7 +118,7 @@ syn = { version = "2", features = ["full", "visit"] }
 toml = "0.8"
 
 # Long-term memory (WAL + FTS5)
-rusqlite = { version = "0.32.1", features = ["bundled"] }
+rusqlite = { version = "0.32.1", features = ["bundled", "backup"] }
 
 # Sir's WhatsApp as a linked device (`whatsapp_link`). Without its bundled SQLite: it shares
 # rusqlite's, and two copies of the library cannot be linked into one program.
@@ -170,7 +170,7 @@ glutin = { version = "0.32.3", default-features = false, features = ["egl", "glx
 # His app on Sir's iPhone and iPad (`iphone_app`): Apple's sign-in and signature for an account that pays nothing, and the
 # talk with a phone on the cable or in the Wi-Fi.
 isideload = { version = "1.0.3", default-features = false, features = ["install", "tokio-mt"] }
-idevice = { version = "0.1.69", default-features = false, features = ["afc", "amfi", "installation_proxy", "misagent", "pair", "ring", "tcp", "usbmuxd"] }
+idevice = { version = "0.1.69", default-features = false, features = ["afc", "amfi", "installation_proxy", "misagent", "pair", "remote_pairing", "ring", "rsd", "tcp", "tunnel_tcp_stack", "usbmuxd"] }
 rootcause = "0.13"
 plist = "1.11"
 

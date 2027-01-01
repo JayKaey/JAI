@@ -229,6 +229,10 @@ pub fn fetching(on: bool) {
     FETCHING.1.notify_all();
 }
 
+pub fn being_fetched() -> bool {
+    *FETCHING.0.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Whoever loads a model waits here while it is still being fetched.
 pub fn wait() {
     let mut fetching = FETCHING.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -286,6 +290,9 @@ pub async fn ensure(cfg: &JaiConfig, said: &(dyn Fn(String) + Sync)) -> Vec<Mode
 /// response body") goes on where it stopped, by a Range, until five tries in a row bring no
 /// byte; `size` (else the server's) must come whole. `got(bytes, of)` hears it each second.
 pub(crate) async fn download_to(client: &reqwest::Client, url: &str, to: &Path, size: Option<u64>, got: &(dyn Fn(u64, Option<u64>) + Sync)) -> Result<u64, String> {
+    if !crate::platform::may_fetch() {
+        return Err("it comes over the Wi-Fi at home".into());
+    }
     if let Some(dir) = to.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }

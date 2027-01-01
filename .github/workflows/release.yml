@@ -1,7 +1,7 @@
 # J.A.I.'s setups: pushing a tag `v…` builds JAI-setup.exe (Windows) and JAI-setup-linux, one file
 # each for a new PC or an update (setup/: J.A.I.'s installer inside), checks both, and publishes
-# them (and the iPhone app's JAI-iOS.ipa) as that version's release (an older release or draft of the
-# same tag is replaced). A tag is pushed only when Sir asks for a release. A change to this file or to setup/ on main builds and
+# them as that version's release (an older release or draft of the same tag is replaced); the iPhone
+# app's JAI-iOS.ipa follows when it is built. A tag is pushed only when Sir asks for a release. A change to this file or to setup/ on main builds and
 # checks both without a release; so does "Run workflow" on the Actions page.
 name: Release
 
@@ -133,13 +133,19 @@ jobs:
             JAI-setup-linux
             jai-linux
 
-  # J.A.I. for iPhone and iPad (ios/): the .ipa that J.A.I. on the PC signs and puts onto the phone. (Built with the tools of
-  # iOS 26: only such an app gets Liquid Glass.)
-  ios:
-    runs-on: macos-26
-    timeout-minutes: 60
+  # J.A.I. for iPhone and iPad (ios/), in three parts: he himself as a program for the phone (it needs more memory to build than
+  # the newer runners have: 14 GB here, 7 there), his engine and his pronunciation as libraries, and the .ipa out of both, which
+  # J.A.I. on the PC signs and puts onto the phone. (Built with the tools of iOS 26: only then the bar at the bottom is Apple's
+  # glass.) It takes an hour, so the release goes out without it, and it is attached when it is ready.
+  ios-him:
+    runs-on: macos-15-intel
+    timeout-minutes: 200
     env:
       IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "64"
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "2"
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -148,13 +154,46 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ios
+          cache-on-failure: true
       - name: Build
         working-directory: ios
         shell: bash
-        run: cargo build --release --target aarch64-apple-ios 2>&1 | tee ../build.txt || { cd ..; eval "$FAILED"; }
+        run: cargo build --release --target aarch64-apple-ios --features inside --config profile.release.package.jai.opt-level=1 2>&1 | tee ../build.txt || { cd ..; eval "$FAILED"; }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ios-him
+          path: ios/target/aarch64-apple-ios/release/jai
+
+  ios-libraries:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - id: kept
+        uses: actions/cache@v6
+        with:
+          path: libraries
+          key: ios-libraries-${{ hashFiles('ios/libraries.sh') }}
+      - if: steps.kept.outputs.cache-hit != 'true'
+        run: brew install ninja && ios/libraries.sh iphoneos libraries
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ios-libraries
+          path: libraries
+
+  ios:
+    needs: [ios-him, ios-libraries]
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: ios-him, path: program }
+      - uses: actions/download-artifact@v8
+        with: { name: ios-libraries, path: libraries }
       - name: JAI-iOS.ipa
         run: |
-          ios/bundle.sh ios/target/aarch64-apple-ios/release/jai build/device
+          chmod +x program/jai; ios/bundle.sh program/jai build/device libraries
           mkdir -p ipa/Payload && cp -R build/device/JAI.app ipa/Payload/
           (cd ipa && zip -qry ../JAI-iOS.ipa Payload)
           ls -l JAI-iOS.ipa
@@ -162,6 +201,20 @@ jobs:
         with:
           name: ios
           path: JAI-iOS.ipa
+
+  ios-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [release, ios]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name ios
+          gh release upload "$GITHUB_REF_NAME" JAI-iOS.ipa --repo "$GITHUB_REPOSITORY" --clobber
 
   # The Linux setup on a bare Arch: it installs the packages J.A.I. needs, and the jai it carries
   # starts there.
@@ -187,9 +240,8 @@ jobs:
           pacman -Q alsa-lib opus vulkan-icd-loader espeak-ng tesseract-data-deu discover ffmpeg
 
   release:
-    # The iPhone app is a passenger: its .ipa is attached when it built, and its failure holds up nothing.
     if: startsWith(github.ref, 'refs/tags/v') && !cancelled() && needs.windows.result == 'success' && needs.linux.result == 'success' && needs.linux-check.result == 'success'
-    needs: [windows, linux, linux-check, ios]
+    needs: [windows, linux, linux-check]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -219,5 +271,5 @@ jobs:
           for id in $(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .id"); do
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
           done
-          gh release create "$GITHUB_REF_NAME" out/windows/JAI-setup.exe out/linux/JAI-setup-linux out/windows/JAI.exe out/linux/jai-linux $(ls out/ios/JAI-iOS.ipa 2>/dev/null) \
+          gh release create "$GITHUB_REF_NAME" out/windows/JAI-setup.exe out/linux/JAI-setup-linux out/windows/JAI.exe out/linux/jai-linux \
             --repo "$GITHUB_REPOSITORY" --verify-tag --title "J.A.I. $GITHUB_REF_NAME" --notes-file notes.md

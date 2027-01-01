@@ -168,7 +168,7 @@
   #entry { display:none; position:relative; z-index:3; flex:1; min-height:0; padding:0 var(--side) max(26px, env(safe-area-inset-bottom)); flex-direction:column; } #gateSpot { flex:1; min-height:110px; } #gate .main { margin:26px 0 8px; } #gSwitch { width:100%; min-height:48px; color:var(--muted); } #gate > a { display:block; margin-top:8px; text-align:center; font-size:15px; color:var(--muted); }
   body.out #entry { display:flex; } body.out main,body.out #dock,body.out #line,body.out #tabs,body.out #who { display:none !important; }
   body.wait #dock,body.wait #line,body.wait #tabs,body.wait #s-talk { visibility:hidden; }
-  body.guest .sir-only,body:not(.guest) .guest-only { display:none !important; }
+  body.guest .sir-only,body:not(.guest) .guest-only,body.alone .pc-only { display:none !important; }   /* alone: he runs in the app itself, without the PC */
   /* wide> */
   /* ---- a tablet, a laptop, a phone held sideways: the tabs stand at his side, and the column is as wide as what is on it ---- */
   @media (min-width:640px), (min-width:560px) and (max-height:480px) {
@@ -262,7 +262,7 @@
   <button id="back" aria-label="Back"><svg class="i"><use href="#i-back"/></svg></button>
   <h1 id="title">J.A.I.</h1>
   <span id="who" role="status"></span>
-  <span id="glassKeys"><button id="toTv" aria-label="Show it on the TV"><svg class="i"><use href="#i-tv"/></svg>TV</button><button id="toPc" aria-label="Show it on the PC"><svg class="i"><use href="#i-pc"/></svg>PC</button></span>
+  <span id="glassKeys" class="pc-only"><button id="toTv" aria-label="Show it on the TV"><svg class="i"><use href="#i-tv"/></svg>TV</button><button id="toPc" aria-label="Show it on the PC"><svg class="i"><use href="#i-pc"/></svg>PC</button></span>
   <button id="emblem" aria-label="Talk to him"></button>
 </header>
 
@@ -294,7 +294,7 @@
 </section>
 <section id="s-view" class="screen sir-only"><canvas id="glass"></canvas><p id="glassSays" role="status"></p><a id="glassLink" target="_blank" rel="noopener" hidden>Open the page</a><input id="glassText" type="text" tabindex="-1" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" aria-label="Write in this window"></section>
 <section id="s-control" class="screen sir-only">
-  <div class="choose" id="parts"><button data-part="music" class="on">Music</button><button data-part="windows">Windows</button><button data-part="tv">TV</button><button data-part="pc">PC</button><button data-part="widgets">Widgets</button></div>
+  <div class="choose" id="parts"><button data-part="music" class="on">Music</button><button data-part="windows">Windows</button><button data-part="tv" class="pc-only">TV</button><button data-part="pc" class="pc-only">PC</button><button data-part="widgets" class="pc-only">Widgets</button></div>
   <div id="p-music" class="part on">
     <div id="cover"><svg class="i"><use href="#i-song"/></svg></div>
     <div id="song">Nothing plays</div><div id="artist"></div>
@@ -307,8 +307,8 @@
     </div>
     <div class="level"><button data-q="Volume down" aria-label="Quieter">&minus;</button>Volume<button data-q="Volume up" aria-label="Louder">+</button></div>
     <div class="rows">
-      <label><svg class="i"><use href="#i-hear"/></svg><span id="hearLine">Listen on this <span class="me">phone</span></span><input id="listen" class="switch" type="checkbox"></label>
-      <button data-q="Play the music through my TV"><svg class="i"><use href="#i-tv"/></svg>Play it on the TV</button>
+      <label class="pc-only"><svg class="i"><use href="#i-hear"/></svg><span id="hearLine">Listen on this <span class="me">phone</span></span><input id="listen" class="switch" type="checkbox"></label>
+      <button class="pc-only" data-q="Play the music through my TV"><svg class="i"><use href="#i-tv"/></svg>Play it on the TV</button>
       <button data-q="Sleep timer 30 minutes"><svg class="i"><use href="#i-moon"/></svg>Stop in 30 minutes</button>
     </div>
   </div>
@@ -377,13 +377,13 @@
     <button data-ask="How's the weather where I am?"><svg class="i"><use href="#i-weather"/></svg>Weather here</button>
     <button class="sir-only" data-ask="How is the weather for riding my motorcycle right now and later today?"><svg class="i"><use href="#i-ride"/></svg>Good weather to ride?</button>
     <button class="sir-only" data-ask="When do I need to leave for school tomorrow?"><svg class="i"><use href="#i-school"/></svg>When to leave for school</button>
-    <button class="sir-only" data-ask="Check all my messages"><svg class="i"><use href="#i-mail"/></svg>New messages<b id="unread" class="end"></b></button>
-    <button class="sir-only" data-ask="What did I miss?"><svg class="i"><use href="#i-clock"/></svg>What I missed</button>
+    <button class="sir-only pc-only" data-ask="Check all my messages"><svg class="i"><use href="#i-mail"/></svg>New messages<b id="unread" class="end"></b></button>
+    <button class="sir-only pc-only" data-ask="What did I miss?"><svg class="i"><use href="#i-clock"/></svg>What I missed</button>
     <button class="sir-only" data-fill="Note: "><svg class="i"><use href="#i-note"/></svg>Write a note</button>
     <p id="answers" class="note sir-only hidden"></p>
   </div>
-  <div class="rows sir-only"><h2>Your PC</h2>
-    <button data-open="send"><svg class="i"><use href="#i-drop"/></svg>Send something to it<svg class="i end"><use href="#i-go"/></svg></button>
+  <div class="rows sir-only"><h2 class="pc-only">Your PC</h2>
+    <button class="pc-only" data-open="send"><svg class="i"><use href="#i-drop"/></svg>Send something to it<svg class="i end"><use href="#i-go"/></svg></button>
 
     <button data-open="lists"><svg class="i"><use href="#i-list"/></svg>Lists<svg class="i end"><use href="#i-go"/></svg></button>
   </div>
@@ -393,7 +393,7 @@
     <button data-open="where"><svg class="i"><use href="#i-pin"/></svg>Where I am<svg class="i end"><use href="#i-go"/></svg></button>
     <label><svg class="i"><use href="#i-voice"/></svg>Read answers aloud<input id="speak" class="switch" type="checkbox" checked></label>
     <button data-open="look"><svg class="i"><use href="#i-look"/></svg>Colours<svg class="i end"><use href="#i-go"/></svg></button>
-    <button class="sir-only" data-open="account"><svg class="i"><use href="#i-lock"/></svg>Logged-in devices<svg class="i end"><use href="#i-go"/></svg></button>
+    <button class="sir-only pc-only" data-open="account"><svg class="i"><use href="#i-lock"/></svg>Logged-in devices<svg class="i end"><use href="#i-go"/></svg></button>
     <button class="guest-only logout"><svg class="i"><use href="#i-off"/></svg>Log out</button>
   </div>
   <p id="acct" class="note guest-only"></p>
@@ -414,7 +414,7 @@
 <section id="s-scan" class="screen">
   <div class="rows">
     <button id="scanCode"><svg class="i"><use href="#i-scan"/></svg>A code</button>
-    <button id="scanDoc"><svg class="i"><use href="#i-note"/></svg>A page of text</button><input id="docFile" type="file" accept="image/*" capture="environment" class="hidden">
+    <button id="scanDoc" class="pc-only"><svg class="i"><use href="#i-note"/></svg>A page of text</button><input id="docFile" type="file" accept="image/*" capture="environment" class="hidden">
   </div>
   <div id="scanBox"><video id="scanVideo" playsinline muted></video><button id="scanStop" class="main">Stop</button></div>
   <div id="scanNote" class="note" role="status"></div>
@@ -457,7 +457,7 @@
 <div id="line"><input id="text" type="text" placeholder="Write to J.A.I." aria-label="Write to J.A.I." autocomplete="off" enterkeyhint="send"><button id="send" aria-label="Send"><svg class="i"><use href="#i-send"/></svg></button></div>
 <nav id="tabs">
   <button data-to="talk" class="on"><svg class="i"><use href="#i-him"/></svg>Talk</button>
-  <button data-to="touch" class="sir-only"><svg class="i"><use href="#i-touch"/></svg>Touch</button>
+  <button data-to="touch" class="sir-only pc-only"><svg class="i"><use href="#i-touch"/></svg>Touch</button>
   <button data-to="control" class="sir-only"><svg class="i"><use href="#i-control"/></svg>Control</button>
   <button data-to="more"><svg class="i"><use href="#i-dots"/></svg>More</button>
 </nav>
@@ -931,7 +931,7 @@ async function poll() {
       try { const at = sessionStorage.getItem("jai_at"); sessionStorage.removeItem("jai_at"); if (TABS.includes(at)) show(at); } catch (e) {}
     }
     // (In his app he goes on inside the phone where the PC answers nowhere: two lists of messages, each with its own numbers.)
-    if (!!j.inside !== inApp) { inApp = !!j.inside; since = 0; told = false; }
+    if (!!j.inside !== inApp) { inApp = !!j.inside; since = 0; told = false; document.body.classList.toggle("alone", inApp); if (inApp) withoutPc(); }
     else if (j.version && j.version !== "__JAI_VERSION__" && !inApp) renew(j.version);
     awaited = j.sounds || 0; anew();
     const view = (j.touch || [])[0]; $("steer").classList.toggle("hidden", !view); $("steer").textContent = view === "Earth" ? "Steer the Earth" : "Steer " + view;
@@ -1226,6 +1226,11 @@ function part(name) {
 }
 document.querySelectorAll("#parts button").forEach(b => b.onclick = () => part(b.dataset.part));
 try { if ($("p-" + localStorage.getItem("jai_part"))) part(localStorage.getItem("jai_part")); } catch (e) {}
+// (He runs in the app alone now: a page that is there for the PC has nothing to show.)
+function withoutPc() {
+  if (["touch", "send", "account"].includes(on)) show("talk");
+  if (!["p-music", "p-windows"].includes((document.querySelector(".part.on") || {}).id)) part("music");
+}
 
 // ---- his app on the TV: what is still missing for it, one thing after the other ---------
 var appAsked = 0;

@@ -44,6 +44,8 @@ struct State {
     hello: Option<Value>,
     seen: Option<Instant>,
     acks: HashMap<u64, (bool, String)>,
+    /// The actions somebody waits for right now.
+    open: Vec<u64>,
 }
 
 impl PhoneLink {
@@ -80,9 +82,9 @@ impl PhoneLink {
         true
     }
 
-    /// Spoke within three minutes, or an events poll is waiting.
+    /// Spoke within three minutes, or an events poll is waiting. (Inside the app he is the phone.)
     pub fn connected(&self) -> bool {
-        self.0.polling.load(Ordering::Acquire) > 0 || self.state().seen.is_some_and(|at| at.elapsed() < CONNECTED_FOR)
+        crate::platform::inside() || self.0.polling.load(Ordering::Acquire) > 0 || self.state().seen.is_some_and(|at| at.elapsed() < CONNECTED_FOR)
     }
 
     /// The action kinds its app listed (none listed: it has not said).
@@ -181,7 +183,13 @@ pub async fn poll(stark: &StarkSystems, since: u64, wait: u64, state: &str) -> V
         let woken = link.0.wake.notified();
         tokio::pin!(woken);
         woken.as_mut().enable();
-        let items = stark.satellite_since(since);
+        // (Who asks for the first time, with a number from beyond the last, gets only what somebody waits for this very moment.)
+        let items = if since > stark.satellite_last() {
+            let open = link.state().open.clone();
+            stark.satellite_since(0).into_iter().filter(|(id, _)| open.contains(id)).collect()
+        } else {
+            stark.satellite_since(since)
+        };
         if !items.is_empty() || tokio::time::timeout_at(deadline, woken).await.is_err() {
             return events_json(&items, stark.satellite_last(), state);
         }
@@ -264,7 +272,7 @@ pub fn build_action(raw: &Value) -> Result<(String, Value), String> {
                 "like" => "like",
                 other => return Err(format!("\"{other}\" is not something I can ask your phone's music to do, Sir.")),
             };
-            json!({ "cmd": cmd, "query": text(&["query", "song", "artist", "title"]) })
+            json!({ "cmd": cmd, "query": text(&["query", "song", "artist", "title"]), "uri": text(&["uri"]) })
         }
         "timer" => {
             let num = |k: &str| a[k].as_f64().or_else(|| a[k].as_str().and_then(|s| s.trim().parse().ok()));
@@ -333,6 +341,13 @@ pub async fn send(stark: &StarkSystems, raw: &Value, wait: Duration) -> Result<S
         return Err("Your phone's app can't do that yet, Sir.".into());
     }
     let id = stark.push_phone_action(&kind, &args);
+    link.state().open.push(id);
+    let said = answer_of(link, id, wait).await;
+    link.state().open.retain(|open| *open != id);
+    said
+}
+
+async fn answer_of(link: &PhoneLink, id: u64, wait: Duration) -> Result<String, String> {
     let deadline = Instant::now() + wait;
     loop {
         if let Some((ok, detail)) = link.take_ack(id) {
@@ -361,8 +376,21 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
         _ if args["kind"] == "music" && !tools.stark.phone.connected() && matches!(args["args"]["cmd"].as_str(), Some("play" | "pause")) => {
             crate::phone_sound::run(tools, &json!({ "on": args["args"]["cmd"] == "play", "play": args["args"]["query"].as_str().unwrap_or("the music") })).await
         }
-        _ => send(&tools.stark, args, ACK_WAIT).await,
+        _ => send(&tools.stark, &with_the_song(args).await, ACK_WAIT).await,
     }
+}
+
+/// An order for the phone's music that names a song, with the song itself where this PC finds it: Spotify on the phone goes
+/// to one it is given, and of a search it only shows what it found.
+async fn with_the_song(args: &Value) -> Value {
+    let mut args = args.clone();
+    if let Some(query) = args["args"]["query"].as_str().filter(|_| args["kind"] == "music").map(str::to_string) {
+        let found = crate::music::offered(&query, 1).await;
+        if let Some(song) = found.first().and_then(|song| crate::music::spotify_uri(&song.link)) {
+            args["args"]["uri"] = json!(song);
+        }
+    }
+    args
 }
 
 // ---------------------------------------------------------- orders spoken into the app ----
@@ -554,7 +582,7 @@ pub fn command(text: &str, from_app: bool) -> Option<(&'static str, Value)> {
     }
 
     // (A remark about the phone is no order for it: "my phone's flashlight is so bright", "its battery died".)
-    if re!(r"(?i)\b(?:battery|akku|batterie)\b").is_match(c) && words <= 9 && !re!(r"(?i)\b(?:died|dead|drains?|drained|sucks|bad|laptop|pc|computer|mouse|maus|keyboard|tastatur|headphones?|kopfh\w+|airpods|controller|watch)\b").is_match(c) && marked {
+    if re!(r"(?i)\b(?:battery|akku|batterie)\b").is_match(c) && words <= 9 && !re!(r"(?i)\b(?:died|dead|drains?|drained|sucks|bad|laptop|pc|computer|mouse|maus|keyboard|tastatur|headphones?|headset|kopfh\w+|airpods|controller|watch)\b").is_match(c) && (marked || from_app) {
         return Some((STATUS, json!({})));
     }
     if re!(r"(?i)\b(?:flash\s*light|torch|taschenlampe)\b").is_match(c) && words <= 8 && !re!(r"(?i)\b(?:is|was|are|isnt|broken|keeps|too|so|dead|bad)\b").is_match(c) {
@@ -808,6 +836,22 @@ mod tests {
         assert_eq!(v["actions"], json!([]));
     }
 
+    /// An app that comes just now gets what somebody waits for, and nothing older.
+    #[tokio::test]
+    async fn who_asks_for_the_first_time_gets_the_order_that_waits() {
+        let stark = StarkSystems::in_memory();
+        stark.push_phone_action("torch", &json!({ "on": true }));
+        let first = || poll(&stark, 1 << 62, 0, "idle");
+        assert_eq!(first().await["actions"], json!([]), "that one is over");
+        stark.phone.hello(&json!({ "kinds": ["torch"] }));
+        let (waits, torch) = (stark.clone(), json!({ "kind": "torch", "args": { "on": false } }));
+        let said = tokio::spawn(async move { send(&waits, &torch, Duration::from_millis(400)).await });
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert_eq!(first().await["actions"][0]["args"]["on"], json!(false));
+        said.await.unwrap().unwrap();
+        assert_eq!(first().await["actions"], json!([]));
+    }
+
     #[tokio::test]
     async fn the_tool_tells_the_truth_about_the_ack() {
         let stark = StarkSystems::in_memory();
@@ -888,6 +932,8 @@ mod tests {
         assert_eq!(t("set my phone's brightness to 40 percent"), Some(("brightness".into(), json!({ "level": 0.4 }))));
         assert_eq!(cmd("how much battery does my phone have", false), Some((STATUS.into(), json!({}))));
         assert_eq!(cmd("wie viel Akku hat mein Handy", false), Some((STATUS.into(), json!({}))));
+        assert_eq!(cmd("how much battery do I have", true), Some((STATUS.into(), json!({}))), "said into the phone it is the phone's");
+        assert!(cmd("how much battery do I have", false).is_none() && cmd("how much battery does my headset have", true).is_none());
     }
 
     #[test]

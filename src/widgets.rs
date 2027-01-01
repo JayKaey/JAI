@@ -221,6 +221,8 @@ pub enum Dock {
     Panel,
     /// Only inside native windows that list it.
     Window,
+    /// A list of Sir's that left the panel at a start: he knows it all the same, and it is back there once something is put on it.
+    Away,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -628,6 +630,10 @@ struct Recalled {
 
 /// Widgets that come and go on their own (a timer, the reminders list, a focus session, a
 /// self-test's probe): no part of what Sir had open.
+fn is_list(spec: &DynamicWidgetSpec) -> bool {
+    matches!(spec.kind, WidgetKind::Checklist { .. })
+}
+
 fn passing(spec: &DynamicWidgetSpec) -> bool {
     matches!(spec.kind, WidgetKind::CountdownOrStopwatch { .. }) || matches!(spec.id.as_str(), "reminders" | "focus_session") || spec.id.starts_with("selftest_") || spec.id.starts_with("exhaustive_")
 }
@@ -767,7 +773,9 @@ impl WidgetEngine {
                 }
             }
         }
-        let (kept, put_away): (Vec<DynamicWidgetSpec>, Vec<DynamicWidgetSpec>) = saved.into_iter().partition(|w| w.keep_at_start);
+        let (kept, mut put_away): (Vec<DynamicWidgetSpec>, Vec<DynamicWidgetSpec>) = saved.into_iter().partition(|w| w.keep_at_start);
+        // (A list is his for good: it leaves the panel, and he finds it all the same.)
+        let lists: Vec<DynamicWidgetSpec> = put_away.iter().filter(|w| is_list(w) && w.dock != Dock::Window).map(|w| DynamicWidgetSpec { dock: Dock::Away, ..w.clone() }).collect();
         // The windows Sir asked to see again at the start.
         let mut windows: Vec<NativeWindowSpec> = Vec::new();
         let mut window_widgets: Vec<DynamicWidgetSpec> = Vec::new();
@@ -794,8 +802,12 @@ impl WidgetEngine {
                     params![spec.id, view, last_session],
                 )?;
             }
+            put_away.retain(|w| !lists.iter().any(|list| list.id == w.id));
             for spec in &put_away {
                 conn.execute("DELETE FROM widgets WHERE id = ?1", params![spec.id])?;
+            }
+            for list in &lists {
+                conn.execute("UPDATE widgets SET spec_json = ?2 WHERE id = ?1", params![list.id, serde_json::to_string(list).unwrap_or_default()])?;
             }
             conn.execute("DELETE FROM recent_views WHERE seen_at < datetime('now', '-30 days')", [])?;
             // What is kept for the start is open in this session from its first moment.
@@ -808,6 +820,7 @@ impl WidgetEngine {
         }
         info!("[WIDGET] A clean start: {} widget(s) and {} window(s) kept for it, {} put away (\"bring back my windows\" returns them)", kept.len(), windows.len(), put_away.len());
         let mut live = kept;
+        live.extend(lists);
         for spec in window_widgets {
             if !live.iter().any(|w| w.id == spec.id) {
                 live.push(spec);
@@ -816,6 +829,18 @@ impl WidgetEngine {
         let engine = Self::with(live, Some(conn), if new_session { last_session + 1 } else { 0 });
         *engine.inner.windows.write().unwrap_or_else(|e| e.into_inner()) = windows;
         Ok(engine)
+    }
+
+    /// His lists as they stand in `db`, which is another one now (`phone_self::takes_over`).
+    pub fn reload(&self, db: &Path) -> Result<(), rusqlite::Error> {
+        let fresh = Self::open_untouched(db)?.widgets();
+        {
+            let mut here = self.inner.widgets.write().unwrap_or_else(|e| e.into_inner());
+            here.retain(|w| !is_list(w));
+            here.extend(fresh.into_iter().filter(is_list));
+        }
+        self.bump();
+        Ok(())
     }
 
     /// Not persisted (tests, self-test).
@@ -898,7 +923,13 @@ impl WidgetEngine {
             let Ok(view) = serde_json::from_str::<Recalled>(&raw) else { continue };
             for spec in view.widgets {
                 let title = spec.title.clone();
-                if self.widget(&spec.id).is_none() && self.upsert(spec).is_ok() && kind == "widget" {
+                let (there, id) = (self.widget(&spec.id), spec.id.clone());
+                let back_again = match there {
+                    None => self.upsert(spec).is_ok(),
+                    // (A list as it is by now.)
+                    Some(list) => list.dock == Dock::Away && self.modify(&id, true, |w| w.dock = Dock::Panel).is_some(),
+                };
+                if back_again && kind == "widget" {
                     back.push(title);
                 }
             }
@@ -1083,7 +1114,7 @@ impl WidgetEngine {
             match list.iter_mut().find(|w| w.id == spec.id) {
                 Some(existing) => *existing = spec.clone(),
                 None => {
-                    if list.len() >= MAX_WIDGETS {
+                    if list.iter().filter(|w| w.dock != Dock::Away).count() >= MAX_WIDGETS {
                         return Err(format!("There are already {MAX_WIDGETS} widgets; remove one first."));
                     }
                     list.push(spec.clone());
@@ -1126,7 +1157,7 @@ impl WidgetEngine {
         if removed {
             self.unpersist(id);
             // A panel widget Sir had open stays within reach of "bring back my windows".
-            if let Some(spec) = closed.filter(|w| w.dock == Dock::Panel && !passing(w)) {
+            if let Some(spec) = closed.filter(|w| w.dock != Dock::Window && !passing(w)).map(|w| DynamicWidgetSpec { dock: Dock::Panel, ..w }) {
                 self.recall("widget", id, &Recalled { window: None, widgets: vec![spec] }, false);
             }
             for w in self.inner.windows.write().unwrap_or_else(|e| e.into_inner()).iter_mut() {
@@ -1143,7 +1174,7 @@ impl WidgetEngine {
     fn resolve_id(&self, raw: &str) -> Option<String> {
         let list = self.inner.widgets.read().unwrap_or_else(|e| e.into_inner());
         if raw == "last" {
-            return list.last().map(|w| w.id.clone());
+            return list.iter().rfind(|w| w.dock != Dock::Away).map(|w| w.id.clone());
         }
         let key = snake(raw);
         list.iter()
@@ -1230,6 +1261,9 @@ impl WidgetEngine {
             None => json!({}),
         };
         let obj = base.as_object_mut().ok_or("internal widget error")?;
+        if existing.as_ref().is_some_and(|w| w.dock == Dock::Away) {
+            obj.insert("dock".into(), json!(Dock::Panel));
+        }
         for (k, v) in &patch {
             if !CONTROL_KEYS.contains(&k.as_str()) && k != "id" {
                 obj.insert(k.clone(), v.clone());
@@ -1279,7 +1313,7 @@ impl WidgetEngine {
     pub fn remove_tool(&self, args: &Value) -> Result<String, String> {
         let target = str_arg(args, &["id", "widget_id", "title", "name"]).ok_or("remove_widget needs 'id'.")?;
         if target == "all" {
-            let ids: Vec<String> = self.widgets().into_iter().map(|w| w.id).collect();
+            let ids: Vec<String> = self.widgets().into_iter().filter(|w| w.dock != Dock::Away).map(|w| w.id).collect();
             for id in &ids {
                 self.remove(id);
             }
@@ -2304,6 +2338,41 @@ mod tests {
             let back = e.restore_recent().unwrap();
             assert!(!back.contains("Probe") && back.contains("Notes"), "{back}");
         }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// The panel starts empty, and his lists are his all the same: read, ticked and added to after any number of starts. (Until
+    /// 2027-01-01 "There is no shopping list yet" was the answer after each.)
+    #[test]
+    fn a_list_outlives_every_start() {
+        let path = std::env::temp_dir().join(format!("jai_lists_{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let items = |e: &WidgetEngine| match e.widget("shopping_list").map(|w| w.kind) {
+            Some(WidgetKind::Checklist { items }) => items.into_iter().map(|i| (i.text, i.done)).collect::<Vec<_>>(),
+            other => panic!("{other:?}"),
+        };
+        WidgetEngine::open(&path).unwrap().create_or_update(&json!({"type": "Checklist", "title": "Shopping list", "items": ["milk"]})).unwrap();
+        for done in [true, false, true] {
+            let e = WidgetEngine::open(&path).unwrap();
+            assert_eq!(e.widget("shopping_list").unwrap().dock, Dock::Away, "the panel is empty");
+            e.toggle_item("shopping_list", 0);
+            assert_eq!(items(&e), [("milk".to_string(), done)]);
+        }
+        // Something put on it brings it back onto the panel; "remove all widgets" means only what is there.
+        let e = WidgetEngine::open(&path).unwrap();
+        assert_eq!(e.remove_tool(&json!({"id": "all"})).unwrap(), "Removed all 0 widgets.");
+        e.create_or_update(&json!({"type": "Checklist", "title": "Shopping list", "add_items": [{"text": "bread"}]})).unwrap();
+        assert_eq!((e.widget("shopping_list").unwrap().dock, items(&e).len()), (Dock::Panel, 2));
+        let e = WidgetEngine::open(&path).unwrap();
+        assert_eq!(e.restore_recent().unwrap(), "Brought back one view: Shopping list.");
+        assert_eq!((e.widget("shopping_list").unwrap().dock, items(&e).len()), (Dock::Panel, 2));
+        // Another J.A.I.'s lists take their place, and one he throws away is gone for good.
+        let other = WidgetEngine::in_memory();
+        other.reload(&path).unwrap();
+        assert_eq!(items(&other).len(), 2);
+        let e = WidgetEngine::open(&path).unwrap();
+        e.remove_tool(&json!({"id": "shopping list"})).unwrap();
+        assert!(WidgetEngine::open(&path).unwrap().widget("shopping_list").is_none());
         let _ = std::fs::remove_file(&path);
     }
 

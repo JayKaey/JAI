@@ -525,7 +525,8 @@ pub fn hide_password() {
 /// Whether this is Sir's main PC without his admin account yet: it answers nobody until he
 /// makes it. (A scripted session and the tests go on without one.)
 pub fn needs_setup(config: &ConfigStore) -> bool {
-    !cfg!(test) && !crate::platform::in_test_session() && !other_pc(config) && accounts::admin(&config.read(|c| c.memory_db_path.clone())).is_none()
+    // (Inside the phone's app nobody but Sir gets to him.)
+    !cfg!(test) && !crate::platform::in_test_session() && !crate::platform::inside() && !other_pc(config) && accounts::admin(&config.read(|c| c.memory_db_path.clone())).is_none()
 }
 
 /// Sir makes his admin account on his main PC (the pop-up, once).

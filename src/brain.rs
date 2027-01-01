@@ -3476,6 +3476,8 @@ impl Brain {
             }
             // (One order of several in a sentence was put off: its own line, "In one minute, Sir.")
             later if later == crate::later::TOOL => Some(out.rsplit_once("\nSpoken: ").map(|(_, s)| s.trim().to_string()).unwrap_or_else(|| first_sentence(out))),
+            // (Its battery is what he asked for, and where a tap of his is left to do there, he has to know.)
+            phone if phone == crate::phone_link::STATUS || phone == crate::phone_link::DO && out.contains("one tap") => Some(out.to_string()),
             _ => Some("Done, Sir.".into()),
         }
     }
@@ -3637,7 +3639,9 @@ impl Brain {
                 // need the very model that is down).
                 st.say(&format!("Sir, my local language engine reported: {}. Attempting automatic recovery.", status.detail));
             } else {
-                st.say(if status.phase == Phase::Installing {
+                st.say(if status.phase == Phase::Installing && !crate::platform::may_fetch() {
+                    "For that I need my language model, Sir, and it is not on this phone yet. It comes over the Wi-Fi at home."
+                } else if status.phase == Phase::Installing {
                     "Forgive me, Sir, I'm still installing my language model. It will be ready shortly."
                 } else {
                     "Forgive me, Sir, my language model is unavailable at the moment."

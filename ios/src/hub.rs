@@ -189,7 +189,8 @@ impl Hub {
                     continue;
                 }
                 let (to, part) = (home.join(path), home.join(format!("{path}.part")));
-                if std::fs::metadata(&to).is_ok_and(|m| m.len() == *size) {
+                // (What he worked out himself grows here too: the longer one stays.)
+                if std::fs::metadata(&to).is_ok_and(|m| m.len() == *size || path.ends_with(".cache") && m.len() > *size) {
                     have += size;
                     continue;
                 }
@@ -547,6 +548,7 @@ impl Hub {
 
     fn orders(self: Arc<Self>) {
         let (mut told, mut since, mut took): (Option<Instant>, Option<i64>, Option<Instant>) = (None, None, None);
+        let mut misses = 0;
         loop {
             if self.phone().is_none() || !self.places.known() || self.places.key().is_empty() {
                 std::thread::sleep(Duration::from_millis(700));
@@ -567,20 +569,27 @@ impl Hub {
                 }
                 told = Some(Instant::now());
                 self.hands_over();
-                if took.is_none_or(|at| at.elapsed() > Duration::from_secs(3 * 3600)) && self.take_along() {
+                // (At home often: it is two megabytes, and what Sir puts on a list now he may ask for on the way.)
+                let often = Duration::from_secs(if self.places.at_home() { 20 * 60 } else { 3 * 3600 });
+                if took.is_none_or(|at| at.elapsed() > often) && self.take_along() {
                     took = Some(Instant::now());
+                    self.places.tells_inside("/api/phone/along");
                 }
             }
-            // (The first time it only asks where his list stands: what came while the app was closed is over.)
+            // (The first time it asks where his list stands, and gets what somebody waits for this very moment: what came while the app
+            // was closed is over.)
             let path = format!("/api/phone/events?since={}&wait={}", since.unwrap_or(i64::MAX / 2), if since.is_some() { 85 } else { 0 });
             let got = self.places.waits(&path, Duration::from_secs(110)).ok().filter(|(status, _)| *status == 200);
             let Some(events) = got.and_then(|(_, body)| actions::parse_events(&String::from_utf8_lossy(&body)).ok()) else {
                 (told, since) = (None, None);
-                std::thread::sleep(Duration::from_secs(4));
+                // (The first time at once: there may be another one to ask now.)
+                std::thread::sleep(Duration::from_millis(if misses == 0 { 100 } else { 4000 }));
+                misses += 1;
                 continue;
             };
-            let first = since.replace(events.next).is_none();
-            for order in events.actions.into_iter().filter(|_| !first) {
+            misses = 0;
+            since = Some(events.next);
+            for order in events.actions {
                 let (id, of) = (order.id, Arc::clone(&self));
                 let done: Done = Box::new(move |ok, detail| {
                     std::thread::spawn(move || of.places.ask("POST", "/api/phone/ack", Some(("application/json", json!({ "id": id, "ok": ok, "detail": detail }).to_string().as_bytes())), Duration::from_secs(15)));

@@ -9,7 +9,7 @@ use objc2::{class, msg_send};
 use serde_json::{json, Value};
 use std::ffi::{c_char, c_int, CString, OsString};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 #[link(name = "OpenGLES", kind = "framework")]
 extern "C" {}
@@ -36,6 +36,26 @@ pub(crate) fn render(draw: impl FnOnce(Arc<glow::Context>) -> Result<(), String>
         let _: () = msg_send![context, release];
         result
     }
+}
+
+/// Whether the app is in front. (iOS ends one whose drawing goes on behind another.)
+static FRONT: Mutex<bool> = Mutex::new(true);
+
+/// Whether the app is in front now.
+pub(crate) fn is_front() -> bool {
+    *FRONT.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Held while he draws a frame; None: not now.
+pub(crate) fn draws() -> Option<MutexGuard<'static, bool>> {
+    Some(FRONT.lock().unwrap_or_else(PoisonError::into_inner)).filter(|front| **front)
+}
+
+/// The app comes to the front, or leaves it: a frame that is being drawn is finished first.
+pub fn in_front(is: bool) {
+    // (A view that waits for something to change lets go of it.)
+    crate::gui::far::wakes();
+    *FRONT.lock().unwrap_or_else(PoisonError::into_inner) = is;
 }
 
 /// Where the app's own libraries lie (`Frameworks`).
@@ -93,7 +113,7 @@ pub fn inside(home: &Path, brought: &Path, port: u16, key: &str) -> Result<(), S
     if settings["config_version"].is_null() {
         settings["config_version"] = json!(crate::config::CONFIG_VERSION);
     }
-    for (name, value) in [("startup_greeting", json!(false)), ("whisper_gpu", json!(false)), ("proactive_alerts", json!(false)), ("main_pc", json!("")), ("espeak_path", json!(brought.join("espeak-ng.framework/espeak-ng")))] {
+    for (name, value) in [("startup_greeting", json!(false)), ("num_ctx", json!(4096)), ("whisper_gpu", json!(false)), ("proactive_alerts", json!(false)), ("main_pc", json!("")), ("espeak_path", json!(brought.join("espeak-ng.framework/espeak-ng")))] {
         settings[name] = value;
     }
     std::fs::write(crate::config::CONFIG_FILE, settings.to_string()).map_err(|e| e.to_string())?;

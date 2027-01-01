@@ -2869,7 +2869,7 @@ async fn ensure_spotify_ready() -> Result<(), String> {
 }
 
 /// `spotify:playlist:…` from a URI or an open.spotify.com link.
-fn spotify_uri(s: &str) -> Option<String> {
+pub(crate) fn spotify_uri(s: &str) -> Option<String> {
     let s = s.trim();
     if s.starts_with("spotify:") {
         return Some(s.to_string());

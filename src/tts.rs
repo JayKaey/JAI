@@ -2898,7 +2898,7 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
                 }
                 // Idle: pre-render one common phrase per tick for the current voice — never during
                 // a turn, where a clause arriving mid-render would wait for it.
-                if unloaded || inner.controls.turn_active.load(Ordering::Acquire) {
+                if unloaded || inner.controls.turn_active.load(Ordering::Acquire) || !crate::platform::may_work_hard() {
                     continue;
                 }
                 let current = inner.voice.read().unwrap_or_else(|e| e.into_inner());

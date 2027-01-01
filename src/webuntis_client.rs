@@ -32,7 +32,7 @@ use tracing::{info, warn};
 /// Renew the session before it gets this old.
 const SESSION_MAX_IDLE: Duration = Duration::from_secs(8 * 60);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum LessonStatus {
     Regular,
     /// `code == "cancelled"`: Entfall / free period.
@@ -41,7 +41,7 @@ pub enum LessonStatus {
     Irregular,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Lesson {
     pub date: NaiveDate,
     pub start: NaiveTime,

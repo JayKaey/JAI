@@ -744,7 +744,7 @@ impl ToolContext {
 
         let pointed = crate::room_camera::at_his_finger(name, &args).await;
         let result: Result<String, String> = match name {
-            _ if crate::platform::inside() && crate::phone_self::works_the_pc(name) => Err(crate::phone_self::NO_PC.into()),
+            _ if crate::platform::inside() && crate::phone_self::needs_the_pc(name, &args) => Err(crate::phone_self::NO_PC.into()),
             _ if pointed.is_some() => pointed.unwrap_or_else(|| Err(String::new())),
             "list_jai_features" => Ok(self.what_he_can_do(str_arg(&args, &["topic"]))),
             "open_jai_view" => crate::jai_views::run(self, &args).await,
@@ -1482,7 +1482,7 @@ impl ToolContext {
         if !views.is_empty() {
             lines.push(format!("{}.", crate::briefing::join_and(&views)));
         }
-        let widgets = named(self.widgets.widgets().into_iter().map(|w| w.title).collect());
+        let widgets = named(self.widgets.widgets().into_iter().filter(|w| w.dock != crate::widgets::Dock::Away).map(|w| w.title).collect());
         if !widgets.is_empty() {
             lines.push(format!("On the widgets panel: {}.", crate::briefing::join_and(&widgets)));
         }

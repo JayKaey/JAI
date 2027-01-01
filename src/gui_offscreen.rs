@@ -325,7 +325,9 @@ pub(crate) fn start(app: Jai, rt: Handle, size: Vec2) {
     let spawned = std::thread::Builder::new().name("offscreen-hud".into()).stack_size(16 * 1024 * 1024).spawn(move || {
         let mut hud = VirtualHud::new(app, rt, size);
         loop {
-            match rx.recv_timeout(IDLE_FRAME) {
+            // (Inside a phone nobody sees his board: between two orders a few frames a second will do.)
+            let rests = crate::platform::inside() && !super::far::asked();
+            match rx.recv_timeout(if rests { IDLE_FRAME * 8 } else { IDLE_FRAME }) {
                 Ok(job) => job(&mut hud),
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     hud.frame(0.0);

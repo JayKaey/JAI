@@ -99,6 +99,9 @@ impl Profile {
     /// to. The engine keeps prompts it has read in memory to answer a repeated one at once: up
     /// to 8 GB as it comes, a quarter of one here (a few dozen of his short prompts).
     pub fn voice(cfg: &JaiConfig) -> Self {
+        // (An iPhone ends an app that takes too much: there the engine reads the weights where they lie, and keeps less of what
+        // it has read. Measured: 390 MB of its own instead of 1130, as fast as before.)
+        let keeps: &[&str] = if crate::platform::inside() { &["--cache-ram", "0", "--no-repack", "--ctx-checkpoints", "2"] } else { &["--cache-ram", "256"] };
         Self {
             engine_dir: PathBuf::from(&cfg.llm_runtime_dir),
             models_dir: PathBuf::from(&cfg.llm_models_dir),
@@ -107,7 +110,7 @@ impl Profile {
             slots: SLOTS,
             threads: cfg.num_thread,
             port: cfg.llm_port,
-            args: ["--no-webui", "--reasoning", "off", "--cache-ram", "256", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "-b", "512", "-ub", "256"].map(String::from).to_vec(),
+            args: [&["--no-webui", "--reasoning", "off"], keeps, &["-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "-b", "512", "-ub", "256"]].concat().into_iter().map(String::from).collect(),
             log: "jai-llm.log",
             load_window: LOAD_WINDOW,
             idle: false,
@@ -415,6 +418,13 @@ impl LlmRuntime {
         let path = self.models_dir.join(&name);
         if path.is_file() {
             return Ok(path);
+        }
+        while !crate::platform::may_fetch() && !self.stopped() {
+            self.set_status(Phase::Installing, "it comes over the Wi-Fi at home");
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            if path.is_file() {
+                return Ok(path);
+            }
         }
         let url = model_url(&spec).ok_or_else(|| format!("'{spec}' is not in {}", self.models_dir.display()))?;
         std::fs::create_dir_all(&self.models_dir).map_err(|e| format!("{}: {e}", self.models_dir.display()))?;

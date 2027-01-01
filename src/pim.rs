@@ -183,8 +183,20 @@ impl Pim {
         self.watchers().restore(self);
     }
 
-    /// Lessons in a range (for the briefing, the study sync and the watcher).
+    /// Lessons in a range (for the briefing, the study sync and the watcher). Each day is kept as it was read: inside the phone,
+    /// where no password is, and without a line he answers from that.
     pub async fn lessons(&self, from: NaiveDate, to: NaiveDate) -> Result<Vec<webuntis_client::Lesson>, String> {
+        let days = || from.iter_days().take_while(|day| *day <= to);
+        let read = self.read_lessons(from, to).await;
+        if let Ok(lessons) = &read {
+            crate::phone_self::keep("lessons", days().map(|day| (day.to_string(), json!(lessons.iter().filter(|l| l.date == day).collect::<Vec<_>>()))), 21);
+            return read;
+        }
+        let kept: Vec<Vec<webuntis_client::Lesson>> = days().map_while(|day| serde_json::from_value(crate::phone_self::kept("lessons", 24 * 14, |key| key == day.to_string())?).ok()).collect();
+        if kept.is_empty() { read } else { Ok(kept.concat()) }
+    }
+
+    async fn read_lessons(&self, from: NaiveDate, to: NaiveDate) -> Result<Vec<webuntis_client::Lesson>, String> {
         if let Some(why) = self.config().missing(WEBUNTIS) {
             return Err(why);
         }

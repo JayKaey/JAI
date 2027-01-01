@@ -68,13 +68,16 @@ fn body(ui: &mut Ui, rt: &Handle) {
     // The header: the station, when it was updated, LIVE or DEMO.
     ui.horizontal(|ui| {
         let name = board.stop.as_ref().map(|s| s.name.clone()).or_else(|| board.asked.clone()).unwrap_or_else(|| "Finding your station…".into());
-        ui.label(egui::RichText::new(name.to_uppercase()).font(bold(15.0)).color(strip_ink()));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let (tag, colour) = if board.demo { ("DEMO", strip_muted()) } else if board.loading { ("…", strip_muted()) } else { ("LIVE", crate::holo::theme().accent()) };
             ui.label(egui::RichText::new(tag).font(label(9.0)).color(colour));
             if !board.updated.is_empty() {
                 ui.label(egui::RichText::new(format!("UPDATED {}", board.updated)).font(label(9.0)).color(strip_muted()));
             }
+            // (What is left is the station's: a long name is cut, not written over the time.)
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(name.to_uppercase()).font(bold(15.0)).color(strip_ink())).truncate());
+            });
         });
     });
     ui.add_space(4.0);

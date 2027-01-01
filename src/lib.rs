@@ -492,7 +492,7 @@ mod android;
 #[cfg(target_os = "ios")]
 mod ios_inside;
 #[cfg(target_os = "ios")]
-pub use ios_inside::inside;
+pub use ios_inside::{in_front, inside};
 // J.A.I.OS's desktop shell (`--shell`): what it draws is drawn offscreen in the tests anywhere,
 // its surfaces and its bus side exist on Linux.
 #[cfg(any(target_os = "linux", test))]
@@ -1268,6 +1268,7 @@ pub fn run() -> ExitCode {
         let app = session.app.clone();
         runtime.spawn(async move {
             tokio::time::sleep(Duration::from_secs(3)).await;
+            platform::until_he_may_work_hard().await;
             live_self_tester::warm_up(&app).await;
         });
     }
@@ -1408,7 +1409,7 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     // A phone has no setup that fetched the models first, and a start that waits for them there
     // is a black screen for minutes: its window comes up at once, the models are fetched beside
     // it (at the end of this start), and whoever loads one waits for it (`models::wait`).
-    let fetch_beside = cfg!(any(target_os = "android", target_os = "ios")) && !cli.download_models && cfg.auto_download_models && !models::missing(&cfg).is_empty();
+    let fetch_beside = (cfg!(target_os = "android") || platform::inside()) && !cli.download_models && cfg.auto_download_models && !models::missing(&cfg).is_empty();
     if fetch_beside {
         models::fetching(true);
     } else if cli.download_models || cfg.auto_download_models {
@@ -1687,6 +1688,7 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
         tokio::spawn(async move {
             if engine.settled().await {
                 startup_sequence::up(0);
+                platform::until_he_may_work_hard().await;
                 warm.prime().await;
             }
             // (An engine that comes up later is one, too.)
@@ -1695,6 +1697,9 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     }
     // Regex compilation for the fast path / speech filters, off the critical path.
     tokio::task::spawn_blocking(|| {
+        while !platform::may_work_hard() {
+            std::thread::sleep(Duration::from_secs(1));
+        }
         intents::warm_up();
         examples::warm_up();
         meaning::warm_up();
@@ -1722,6 +1727,9 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     if fetch_beside {
         let (cfg, telling) = (cfg.clone(), app.clone());
         tokio::spawn(async move {
+            while !platform::may_fetch() && !models::missing(&cfg).is_empty() {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
             let missing = models::ensure(&cfg, &|line| telling.badge(line.to_uppercase())).await;
             models::fetching(false);
             match missing.len() {

@@ -1750,15 +1750,26 @@ impl ReminderStore {
         )?;
         // (Added later: an old database gets the column, a new one already has it.)
         let _ = conn.execute("ALTER TABLE reminders ADD COLUMN repeat INTEGER NOT NULL DEFAULT 0", []);
-        let items: Vec<Reminder> = {
-            let mut stmt = conn.prepare("SELECT id, text, due_ms, repeat FROM reminders ORDER BY due_ms ASC")?;
-            let rows = stmt.query_map([], |r| Ok(Reminder { id: r.get(0)?, text: r.get(1)?, due_ms: r.get(2)?, repeat: r.get(3)? }))?;
-            rows.flatten().collect()
-        };
+        let items = Self::kept(&conn)?;
         info!("[REMIND] {} pending reminder(s)", items.len());
         let store = Self::with(items, Some(conn), Some(widgets));
         store.sync_widget();
         Ok(store)
+    }
+
+    fn kept(conn: &Connection) -> Result<Vec<Reminder>, rusqlite::Error> {
+        let mut stmt = conn.prepare("SELECT id, text, due_ms, repeat FROM reminders ORDER BY due_ms ASC")?;
+        let rows = stmt.query_map([], |r| Ok(Reminder { id: r.get(0)?, text: r.get(1)?, due_ms: r.get(2)?, repeat: r.get(3)? }))?;
+        Ok(rows.flatten().collect())
+    }
+
+    /// As they stand in the database, which is another one now (`phone_self::takes_over`).
+    pub fn reload(&self) {
+        let Some(conn) = &self.inner.conn else { return };
+        if let Ok(items) = Self::kept(&conn.lock().unwrap_or_else(|e| e.into_inner())) {
+            *self.inner.items.write().unwrap_or_else(|e| e.into_inner()) = items;
+        }
+        self.sync_widget();
     }
 
     pub fn in_memory() -> Self {

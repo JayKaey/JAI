@@ -516,6 +516,10 @@ impl SttEngine {
 
 /// Hands a clip to a worker and waits for its words.
 async fn ask(worker: &mpsc::Sender<Job>, pcm: Vec<f32>, voiced_ms: u32, called_off: Option<Arc<AtomicBool>>, careful: Option<String>, unwritten: bool) -> Result<Transcript, String> {
+    // (The worker waits for its model: whoever speaks on a new phone is told so at once.)
+    if crate::models::being_fetched() {
+        return Err("My ears are not on this phone yet, Sir.".into());
+    }
     let (reply, rx) = oneshot::channel();
     worker.send(Job { pcm, voiced_ms, reply, called_off, subtitle: None, careful, unwritten }).map_err(|_| "speech recognition worker is not running".to_string())?;
     rx.await.map_err(|_| "speech recognition worker stopped".to_string())?

@@ -46,6 +46,8 @@ cmake --build engine --target llama-server-impl > engine.txt 2>&1 || { tail -60 
 echo 'int llama_server(int, char **); extern "C" int jai_engine(int count, char **args) { return llama_server(count, args); }' > engine/name.cpp
 xcrun --sdk "$sdk" clang++ -target "$target" -isysroot "$root" -O2 -c engine/name.cpp -o engine/name.o && xcrun ar rcs engine/libname.a engine/name.o
 framework JaiEngine engine jai_engine
+# (It allows 160 letters for the way to its data; an app's folder may lie deeper.)
+sed -i.bak -E 's/(define N_PATH_HOME_DEF +)160/\1500/' espeak/src/libespeak-ng/speech.h; grep -q 'N_PATH_HOME_DEF *500' espeak/src/libespeak-ng/speech.h
 # (Apple's systems read numbers as the files hold them, and have no function that says so.)
 printf '#define le16toh(x) (x)\n#define le32toh(x) (x)\n' > little.h
 cmake -S espeak -B speech -DCMAKE_C_FLAGS="-include $work/little.h" "${apple[@]}" -DUSE_ASYNC=OFF -DUSE_MBROLA=OFF -DUSE_LIBSONIC=OFF -DUSE_LIBPCAUDIO=OFF -DUSE_KLATT=OFF -DUSE_SPEECHPLAYER=OFF > speech.txt 2>&1 || { tail -40 speech.txt; exit 1; }

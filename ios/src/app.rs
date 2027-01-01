@@ -116,6 +116,11 @@ mod keychain {
 impl Keeper for Drawer {
     fn read(&self, what: &str) -> Option<String> {
         if what == "key" {
+            // (A simulator has no keychain for an app without Apple's papers.)
+            #[cfg(feature = "demo")]
+            if crate::demo::part().starts_with("inside") {
+                return Some("demo".into());
+            }
             return keychain::read(what);
         }
         NSUserDefaults::standardUserDefaults().stringForKey(&NSString::from_str(what)).map(|s| s.to_string())
@@ -301,11 +306,14 @@ fn build(delegate: &Delegate) {
         knows(&places, &pc);
     }
     #[cfg(feature = "inside")]
-    places.has_inside(himself());
+    match starts_that_failed() {
+        // (Twice in a row he ended the app with his start: it goes on without him until its next version.)
+        2.. => Drawer.keep("ended", "J.A.I. could not start inside the app, twice"),
+        _ => places.has_inside(himself()),
+    }
     // (A PC that answers nowhere, for the trial of him inside: an address nobody has.)
     #[cfg(all(feature = "demo", feature = "inside"))]
     if crate::demo::part().starts_with("inside") {
-        Drawer.keep("key", "demo");
         places.told(Some(("https://192.0.2.1:8443", &"0".repeat(64))), None);
     }
     let (hub, sound) = (Hub::new(Arc::clone(&places), Arc::new(Drawer)), Sound::new());
@@ -353,6 +361,11 @@ fn himself() -> crate::line::Inside {
     let his = key.clone();
     let start = move || {
         let (key, home) = (his.clone(), his_home());
+        Drawer.keep("starts", &format!("{} {}", env!("CARGO_PKG_VERSION"), starts_that_failed() + 1));
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_secs(40));
+            Drawer.keep("starts", "");
+        });
         let brought = std::env::current_exe().unwrap_or_default().with_file_name("Frameworks");
         let _ = std::thread::Builder::new().name("jai".into()).stack_size(16 * 1024 * 1024).spawn(move || {
             if let Err(why) = jai::inside(&home, &brought, PORT, &key) {
@@ -361,6 +374,13 @@ fn himself() -> crate::line::Inside {
         });
     };
     crate::line::Inside { port: PORT, key, start: Box::new(start) }
+}
+
+/// How often in a row this version of the app ended while he started inside it.
+#[cfg(feature = "inside")]
+fn starts_that_failed() -> u32 {
+    let kept = Drawer.read("starts").unwrap_or_default();
+    kept.split_once(' ').filter(|(version, _)| *version == env!("CARGO_PKG_VERSION")).and_then(|(_, count)| count.parse().ok()).unwrap_or(0)
 }
 
 /// Where J.A.I. inside the app lives, and what he takes along from the PC.
@@ -608,6 +628,8 @@ define_class!(
             if with(|a| a.follows) == Some(true) {
                 locate(None);
             }
+            #[cfg(feature = "inside")]
+            jai::in_front(true);
             parts.places.awake(Duration::from_secs(60));
             std::thread::spawn(move || {
                 // (The system may have taken the door away while the app slept.)
@@ -618,8 +640,20 @@ define_class!(
             });
         }
 
+        // (The next step is that iOS ends the app: the PC's log tells of it.)
+        #[unsafe(method(applicationDidReceiveMemoryWarning:))]
+        fn memory_is_short(&self, _app: &UIApplication) {
+            extern "C" {
+                fn os_proc_available_memory() -> usize;
+            }
+            // SAFETY: a question without arguments.
+            Drawer.keep("ended", &format!("iOS warned that memory is short: {} MB left", unsafe { os_proc_available_memory() } / 1_000_000));
+        }
+
         #[unsafe(method(applicationDidEnterBackground:))]
         fn did_leave(&self, _app: &UIApplication) {
+            #[cfg(feature = "inside")]
+            jai::in_front(false);
             with(|a| {
                 if let Some(m) = &a.manager {
                     // SAFETY: as in `locate`.

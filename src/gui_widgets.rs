@@ -792,7 +792,10 @@ pub(super) fn show_windows(ctx: &egui::Context, host: &WidgetHost) {
     let mut shown_now: Vec<(NativeWindowSpec, ViewportBuilder)> = Vec::new();
     for spec in windows {
         if !crate::hud_dock::adopt(&spec.id) {
-            in_a_block(ctx, host, &spec);
+            // (Nor here while it is on his phone or his TV.)
+            if super::detached_keep(ctx, &spec.id, viewport_id(&spec.id), true) {
+                in_a_block(ctx, host, &spec);
+            }
             continue;
         }
         if changed {

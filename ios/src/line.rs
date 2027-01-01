@@ -63,6 +63,14 @@ pub struct Line {
     address: String,
     /// What shows him who asks: one line of the request's head.
     pub pass: String,
+    /// Somebody else's door stands before him (the worldwide address): it opens also while he does not answer behind it.
+    shared: bool,
+}
+
+/// The answer of such a door alone.
+fn nobody(head: &[u8]) -> bool {
+    let status = String::from_utf8_lossy(&head[..head.len().min(64)]).split(' ').nth(1).and_then(|n| n.parse::<u16>().ok());
+    matches!(status, Some(502 | 504 | 520..=530))
 }
 
 impl Line {
@@ -93,13 +101,30 @@ impl Line {
                 tls = Some(Box::new(hello));
             }
             sock.set_nonblocking(true).map_err(|e| e.to_string())?;
-            return Ok(Self { sock, tls, host: if matches!(port, 80 | 443) { name.to_string() } else { format!("{name}:{port}") }, address: place.address.clone(), pass: String::new() });
+            return Ok(Self { sock, tls, host: if matches!(port, 80 | 443) { name.to_string() } else { format!("{name}:{port}") }, address: place.address.clone(), pass: String::new(), shared: place.print.is_empty() });
         }
         Err(why)
     }
 
     pub fn inside(&self) -> bool {
         self.pass.starts_with("X-JAI-Key")
+    }
+
+    /// Whether an answer with this head, over this line, is none of his.
+    pub fn tells(&self) -> impl Fn(&[u8]) -> bool {
+        let shared = self.shared && !self.inside();
+        move |head| shared && nobody(head)
+    }
+
+    /// Whether he himself answers there.
+    fn is_him(self) -> bool {
+        let (none, mut him) = (self.tells(), false);
+        let ask = format!("GET /satellite/static/none HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n", self.host);
+        let _ = self.carry(None, ask.into_bytes(), Duration::from_secs(4), |head| {
+            him = !none(head);
+            None
+        }, |_| false);
+        him
     }
 
     pub fn origin(&self) -> &str {
@@ -176,7 +201,7 @@ impl Line {
     /// Sends `up`, then hands on what either side says until one of them ends it. `first`: how long his first word may take.
     /// `head` sees the head of his answer and gives what is to be handed on instead. The answer goes to `guest`, or piece by
     /// piece to `each` (false: enough).
-    pub fn carry(mut self, guest: Option<&TcpStream>, mut up: Vec<u8>, first: Duration, mut head: impl FnMut(&[u8]) -> Vec<u8>, mut each: impl FnMut(&[u8]) -> bool) -> Result<(), String> {
+    pub fn carry(mut self, guest: Option<&TcpStream>, mut up: Vec<u8>, first: Duration, mut head: impl FnMut(&[u8]) -> Option<Vec<u8>>, mut each: impl FnMut(&[u8]) -> bool) -> Result<(), String> {
         let (mut down, mut seen, mut goes, began) = (Vec::new(), false, true, Instant::now());
         if let Some(guest) = guest {
             guest.set_nonblocking(true).map_err(|e| e.to_string())?;
@@ -186,8 +211,8 @@ impl Line {
             if !seen {
                 if let Some(end) = down.windows(4).position(|w| w == b"\r\n\r\n") {
                     let rest = down.split_off(end + 4);
-                    down = head(&down);
-                    down.extend(rest);
+                    let Some(new) = head(&down) else { return Err(NO_LINE.into()) };
+                    down = [new, rest].concat();
                     seen = true;
                 } else if !goes || down.len() > WAITS {
                     return Err("The line broke.".into());
@@ -302,11 +327,37 @@ pub struct Places {
     started: AtomicBool,
     /// The line that waits for what the PC asks of the phone.
     waiting: Mutex<Option<TcpStream>>,
+    /// The lines something is being asked over, each with its number and, until its answer begins, since when it waits; and the
+    /// last number given.
+    asked: Mutex<(u64, Vec<(u64, TcpStream, Option<Instant>)>)>,
+}
+
+/// A question on its way to the PC.
+pub struct Asked<'a>(&'a Places, Option<u64>);
+
+impl Asked<'_> {
+    /// Its line was hung up: the PC was gone without a word (asleep, without power), and may not even have heard it.
+    pub fn hung(&self) -> bool {
+        self.1.is_some_and(|number| !lock(&self.0.asked).1.iter().any(|(n, ..)| *n == number))
+    }
+
+    /// Its answer comes now.
+    pub fn begins(&self) {
+        for (_, _, since) in lock(&self.0.asked).1.iter_mut().filter(|(n, ..)| Some(*n) == self.1) {
+            *since = None;
+        }
+    }
+}
+
+impl Drop for Asked<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.asked).1.retain(|(n, ..)| Some(*n) != self.1);
+    }
 }
 
 impl Places {
     pub fn new(keeper: Box<dyn Keeper>) -> Arc<Self> {
-        let this = Arc::new(Self { keeper, now: Mutex::default(), ready: Mutex::default(), wanted: Condvar::new(), inside: OnceLock::new(), started: AtomicBool::new(false), waiting: Mutex::default() });
+        let this = Arc::new(Self { keeper, now: Mutex::default(), ready: Mutex::default(), wanted: Condvar::new(), inside: OnceLock::new(), started: AtomicBool::new(false), waiting: Mutex::default(), asked: Mutex::default() });
         this.read();
         let of = Arc::clone(&this);
         let _ = std::thread::Builder::new().name("lines".into()).stack_size(256 * 1024).spawn(move || of.keep_ready());
@@ -350,6 +401,15 @@ impl Places {
                 Ok(line) => return Some(Line { pass: format!("X-JAI-Key: {}", inside.key), ..line }),
                 Err(_) if Instant::now() < until => std::thread::sleep(Duration::from_millis(80)),
                 Err(_) => return None,
+            }
+        }
+    }
+
+    /// Tells him inside the app something while the PC answers, where he runs already.
+    pub fn tells_inside(&self, path: &str) {
+        if self.started.load(Ordering::Acquire) {
+            if let Some(line) = self.inner() {
+                let _ = self.whole(line, "POST", path, None, Duration::from_secs(40));
             }
         }
     }
@@ -403,9 +463,7 @@ impl Places {
             now.moves += 1;
         }
         lock(&self.ready).clear();
-        if let Some(waiting) = lock(&self.waiting).take() {
-            let _ = waiting.shutdown(std::net::Shutdown::Both);
-        }
+        self.orders_anew();
         self.wanted.notify_all();
     }
 
@@ -422,24 +480,38 @@ impl Places {
 
     fn keep_ready(&self) {
         loop {
-            let awake = lock(&self.now).until.is_some_and(|until| until > Instant::now());
+            let waits = |long: u64| lock(&self.asked).1.iter().any(|(_, _, since)| since.is_some_and(|since| since.elapsed() >= Duration::from_secs(long)));
+            // (An answer that is long in coming: is he still there? What stood ready before says nothing of that.)
+            let stuck = waits(2);
+            let awake = stuck || lock(&self.now).until.is_some_and(|until| until > Instant::now());
             let missing = {
                 let mut ready = lock(&self.ready);
-                ready.retain(|(at, _)| at.elapsed() < FRESH);
-                awake && ready.len() < READY
+                ready.retain(|(at, _)| at.elapsed() < if stuck { Duration::from_secs(2) } else { FRESH });
+                awake && ready.len() < if stuck { 1 } else { READY }
             };
             if missing && self.known() {
                 // (Where the PC answered nowhere, this finds it again.)
-                let moves = lock(&self.now).moves;
-                let found = self.dial(Duration::from_secs(6));
+                let (moves, from) = (lock(&self.now).moves, Instant::now());
+                let mut found = self.dial(Duration::from_secs(if waits(0) { 3 } else { 4 }));
+                // (Nobody hung up, and yet he can't be reached: once more, where that was not two tries already, and what waits
+                // for him there waits in vain.)
+                if found.is_err() && waits(0) && from.elapsed() < Duration::from_secs(4) {
+                    found = self.dial(Duration::from_secs(3));
+                }
                 self.is_away(found.is_err(), moves);
+                let holds = lock(&self.now).moves == moves;
+                if found.is_err() && holds {
+                    self.hangs_up();
+                }
                 if let Ok(line) = found {
-                    lock(&self.ready).push((Instant::now(), line));
+                    if holds {
+                        lock(&self.ready).push((Instant::now(), line));
+                    }
                     continue;
                 }
             }
-            let ready = lock(&self.ready);
-            let _ = self.wanted.wait_timeout(ready, Duration::from_secs(if awake { 5 } else { 60 }));
+            let rests = if waits(0) { 2 } else if awake { 5 } else { 60 };
+            let _ = self.wanted.wait_timeout(lock(&self.ready), Duration::from_secs(rests));
         }
     }
 
@@ -475,12 +547,55 @@ impl Places {
         }
     }
 
+    /// Something is asked over this line: for as long as what comes back is held, it is hung up where the PC is gone.
+    pub fn asks(&self, line: &Line) -> Asked<'_> {
+        let sock = (!line.inside()).then(|| line.sock.try_clone().ok()).flatten();
+        let mut asked = lock(&self.asked);
+        asked.0 += 1;
+        let number = asked.0;
+        let asks = Asked(self, sock.map(|sock| asked.1.push((number, sock, Some(Instant::now())))).map(|()| number));
+        drop(asked);
+        self.wanted.notify_all();
+        asks
+    }
+
+    /// Whatever still waits for the PC waits in vain.
+    fn hangs_up(&self) {
+        for (_, sock, _) in lock(&self.asked).1.drain(..) {
+            let _ = sock.shutdown(std::net::Shutdown::Both);
+        }
+    }
+
+    /// The door in the world opened, and behind it nobody answered.
+    pub fn nobody(&self) {
+        {
+            // (In one go: a search begun before this may still take that door for him, and is void now.)
+            let mut now = lock(&self.now);
+            (now.best, now.moves) = (None, now.moves + 1);
+            now.away.get_or_insert_with(Instant::now);
+        }
+        lock(&self.ready).clear();
+        self.orders_anew();
+        self.hangs_up();
+    }
+
+    /// Whoever waits for orders asks anew, and maybe the other one.
+    fn orders_anew(&self) {
+        if let Some(waiting) = lock(&self.waiting).take() {
+            let _ = waiting.shutdown(std::net::Shutdown::Both);
+        }
+    }
+
     /// What a search for the PC found, begun after so many `moves`.
     fn is_away(&self, away: bool, moves: u64) {
-        let mut now = lock(&self.now);
-        if now.moves == moves {
-            now.away = away.then(|| now.away.unwrap_or_else(Instant::now));
+        {
+            let mut now = lock(&self.now);
+            if now.moves != moves || now.away.is_some() == away {
+                return;
+            }
+            now.away = away.then(Instant::now);
         }
+        self.orders_anew();
     }
 
     fn pass(&self) -> String {
@@ -489,9 +604,9 @@ impl Places {
 
     /// To the PC, `within` so long.
     fn dial(&self, within: Duration) -> Result<Line, String> {
-        let (places, best) = {
+        let (places, best, doubt, moves) = {
             let now = lock(&self.now);
-            (now.places.clone(), now.best)
+            (now.places.clone(), now.best, now.away.is_some(), now.moves)
         };
         if places.is_empty() {
             return Err("This app does not know your PC yet.".into());
@@ -511,7 +626,10 @@ impl Places {
             let to = to.clone();
             let _ = std::thread::Builder::new().stack_size(256 * 1024).spawn(move || {
                 std::thread::sleep(Duration::from_millis(if place.print.is_empty() && count > 1 { 220 } else { 0 }));
-                let _ = to.send((at, Line::open(&place, Duration::from_secs(6))));
+                let open = || Line::open(&place, Duration::from_secs(6));
+                // (Was he gone, a door that opens is not enough.)
+                let there = doubt && place.print.is_empty();
+                let _ = to.send((at, open().and_then(|line| if !there { Ok(line) } else if line.is_him() { open() } else { Err(NO_LINE.into()) })));
             });
         }
         drop(to);
@@ -520,7 +638,10 @@ impl Places {
         while let Ok((at, line)) = from.recv_timeout(until.saturating_duration_since(Instant::now())) {
             match line {
                 Ok(line) => {
-                    lock(&self.now).best = Some((at, Instant::now()));
+                    let mut now = lock(&self.now);
+                    if now.moves == moves {
+                        now.best = Some((at, Instant::now()));
+                    }
                     return Ok(line);
                 }
                 Err(e) => why = e,
@@ -531,7 +652,13 @@ impl Places {
 
     /// Asks him for something for the app itself: the number of his answer and what it holds.
     pub fn ask(&self, method: &str, path: &str, body: Option<(&str, &[u8])>, within: Duration) -> Result<(u16, Vec<u8>), String> {
-        self.whole(self.line()?, method, path, body, within)
+        let line = self.line()?;
+        let asks = self.asks(&line);
+        match self.whole(line, method, path, body, within) {
+            // (He inside the app gets it instead.)
+            Err(_) if asks.hung() => self.whole(self.line()?, method, path, body, within),
+            end => end,
+        }
     }
 
     /// Asks for something that may be long in coming, and lets the phone rest meanwhile.
@@ -570,12 +697,16 @@ impl Places {
         let form = if form.is_empty() { String::new() } else { format!("Content-Type: {form}\r\n") };
         let head = format!("{method} {path} HTTP/1.1\r\nHost: {}\r\n{}\r\n{form}Content-Length: {}\r\nConnection: close\r\n\r\n", line.host, line.pass, body.len());
         let status = std::cell::Cell::new(0);
-        let inside = line.inside();
+        let (inside, none) = (line.inside(), line.tells());
         line.carry(None, [head.as_bytes(), body].concat(), first, |head| {
+            if none(head) {
+                self.nobody();
+                return None;
+            }
             let head = String::from_utf8_lossy(&self.keeps_key(head, inside)).into_owned();
             status.set(head.split(' ').nth(1).and_then(|n| n.parse().ok()).unwrap_or(0));
             heads(&head);
-            Vec::new()
+            Some(Vec::new())
         }, |piece| each(piece))?;
         Ok(status.get())
     }

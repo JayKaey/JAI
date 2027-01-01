@@ -715,7 +715,9 @@ On Windows a see-through window lets every click through, so there you draw on a
 screen, and only a kept drawing lies over the living one.
 
 JAI starts with an empty HUD. "Open that widget again next time" keeps one for the next
-start; "bring back my windows" reopens what was open last, also after a restart.
+start; "bring back my windows" reopens what was open last, also after a restart. A list of yours leaves the
+panel too, but stays yours until you remove it: he reads it, ticks things off and sends it as before, and it is back on the
+panel once you put something on it.
 
 ## Panels
 
@@ -2160,11 +2162,13 @@ is there without a PC.
   Settings › Privacy & Security › Developer Mode. Then open the app and log in with your own name.
 - **It stays there:** Apple signs an app of an account that pays nothing for seven days. While half of
   it is left, this PC renews the signature by itself over the Wi-Fi at home, or over the cable; nothing
-  is installed anew and the app runs on. A new version comes the same way, while the app is closed, and not more than
+  is installed anew and the app runs on. It looks every five minutes, and whenever you open the app at home (the phone is
+  unlocked then). Over the Wi-Fi it has two ways in, the one for a trusted PC and, where a newer iOS keeps that shut, the one
+  for developers; both are made ready on the cable the first time. A new version comes the same way, while the app is closed, and not more than
   once a day ("Renew it now" in the window fetches it at once). The window shows until when it holds. Was the phone away from home for a week, the app opens again once
   it is renewed. The password goes to Apple alone and is not kept; what the sign-in leaves lies sealed in
   the vault. Apple talks of such things only with a Mac: what a Mac would say of itself comes from a helper
-  on the web (`ani.iloader.app`), which learns neither your name nor your password. An account that pays
+  on the web (`ani.iloader.app`; `mac-ani.jkcoxson.com` where Apple turns that one away), which learns neither your name nor your password. An account that pays
   nothing may have three apps of its own on a phone and make ten names for apps a week. (On Windows the
   talk with a phone needs Apple's app Apple Devices; on Linux `usbmuxd`.)
 - **Hands-free:** the switch beside the talk key. The phone listens from then on, also behind other apps,
@@ -2177,8 +2181,17 @@ is there without a PC.
 - **Short orders are quick:** he looks at what you have said as soon as you pause (0.4 s), and carries it out if it is a whole
   order. Anything else waits until you are done (0.9 s hands-free, 1.3 s at the talk key).
 - **Music:** the page's keys and your words steer what plays on the PC. Where the PC plays nothing and the phone does, "pause",
-  "next song" and "louder" go to the phone: to its Spotify, or whatever else plays there. Spotify lets another app start no
-  song of its own choice: "play …" opens it there with the search done, and one tap starts it.
+  "next song" and "louder" go to the phone: to its Spotify, or whatever else plays there. "Play …" opens the song itself there where the PC finds it
+  (through Sonora); else Spotify opens with the search done. Where it does not start by itself, one tap does it.
+- **Without your PC** (it is off, you are on the train, in airplane mode) he runs on the phone itself: all of him is in the app,
+  with his ears (Whisper), his voice (Kokoro) and his language model on the phone's processor. At the top of the page stands
+  "Without the PC". He has taken along what he knows of you (his memory and your settings, without passwords and keys), and what
+  he hears, speaks and thinks with: two gigabytes, fetched once over the Wi-Fi at home; the page says under "This phone" how much
+  of it is there. Then he answers as at home: the time, sums, facts, your lists, notes, calendar, timers, alarms, reminders, the
+  phone's flashlight, calls, apps and music. His windows open too (the Earth, chess, 3D models, pictures, news, departures, your
+  contacts, finances, widgets, the simulation lab, settings). Without any internet he says the weather and your timetable as he
+  read them last, and from when that is. The app shows only what works without the PC then, and what needs the PC he says so of ("That needs your PC …"). Notes, lists and dates you
+  gave him on the way reach the PC by themselves as soon as the phone finds it again, and from then on the PC answers.
 - **Where the PC is,** the app knows from J.A.I., who wrote it in and tells it anew each time: the address
   at home, where it takes this PC's own certificate and no other, and the worldwide one. An app that
   finds no PC gets both from the code in the same window (`jai://pair?home=…&print=…&world=…`, read by the
@@ -2213,7 +2226,11 @@ is there without a PC.
   action `{id, kind, args}`), `POST /api/phone/ack {id, ok, detail}`, `POST /api/tts {text}` (a 24 kHz WAV in
   his voice). The tools are `phone_do` and `phone_status`. Nothing of it is OS-specific: Linux serves it as
   Windows does.
-- Built by the `iOS` workflow (`ios.yml`) on macOS; the release attaches the `.ipa`. The workflow takes
+- **He inside the app** (`src/ios_inside.rs`, the app's feature `inside`): the whole library as it runs on a PC, with no window, no
+  microphone of its own and his page on the phone's own address (127.0.0.1, with a key only the app has). It starts the first time the
+  PC answers nowhere. An app may start no programs, so his engine and eSpeak NG are libraries beside it (`ios/libraries.sh`).
+  `phone_self.rs` holds what goes along, what needs the PC, and what he has to tell the PC later.
+- Built by the `iOS` workflow (`ios.yml`) on macOS; the release attaches the `.ipa` about an hour after the rest. The workflow takes
   pictures of the page in the simulators of an iPhone and an iPad, with made-up answers (`--features demo`).
 
 ## Accounts

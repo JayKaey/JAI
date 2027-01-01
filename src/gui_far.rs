@@ -218,6 +218,12 @@ pub(crate) fn view_of(docked: String) -> String {
     docked.strip_prefix("window:").and_then(|title| lock(&PLACES).titled.get(title).cloned()).unwrap_or(docked)
 }
 
+/// Whether something is being carried out for a far screen: by word, or by a touch there.
+pub(super) fn asked() -> bool {
+    let places = lock(&PLACES);
+    places.orders + places.errands > 0
+}
+
 /// Whether an order given on the phone's page is being carried out.
 pub(crate) fn on_the_page() -> bool {
     lock(&PLACES).orders > 0
@@ -970,6 +976,12 @@ fn fineness(trip: f32) -> f32 {
     }
 }
 
+/// The phone's view looks again whether there is something to draw.
+#[cfg(target_os = "ios")]
+pub(crate) fn wakes() {
+    PHONE.1.notify_all();
+}
+
 /// Draws view `id` for the phone until it is closed, there or here, or another screen has it.
 fn on_the_phone(id: &str) -> Result<(), String> {
     use crate::mc_render::Fbo;
@@ -992,6 +1004,12 @@ fn on_the_phone(id: &str) -> Result<(), String> {
         let (mut due, mut touched, mut fine) = (Instant::now(), Instant::now(), (2.0, Instant::now()));
         let mut size = vec2(390.0, 700.0);
         let result = loop {
+            // (Inside a phone he draws only while his app is in front.)
+            #[cfg(target_os = "ios")]
+            let Some(_draws) = crate::ios_inside::draws() else {
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            };
             // (One beneath that another screen has by now is let go of.)
             while let Some(at) = beneath.iter().position(|below| seat_of(&below.id) != Some(Seat::Phone)) {
                 beneath.remove(at).rest();

@@ -252,7 +252,10 @@ pub(super) fn show_simulations(ctx: &egui::Context, host: &WidgetHost) {
     let mut shown_now: Vec<(Simulation, ViewportBuilder)> = Vec::new();
     for sim in sims {
         if !crate::hud_dock::adopt(&dock_key(&sim.id)) {
-            in_a_block(ctx, host, &sim);
+            // (Nor here while it is on his phone or his TV.)
+            if super::detached_keep(ctx, &dock_key(&sim.id), viewport_id(&sim.id), true) {
+                in_a_block(ctx, host, &sim);
+            }
             continue;
         }
         if changed {

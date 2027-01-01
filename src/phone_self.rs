@@ -7,12 +7,14 @@
 //! What Sir has him write down there (a list, a note, a fact, a date) is kept as the calls it was (`note`), and made here too as
 //! soon as the phone is back (`/api/phone/journal`).
 
+use chrono::{DateTime, Duration, Local};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// Tables the phone has no use for, or no right to.
-const STAYS: [&str; 9] = ["vault_secrets", "sir_phones", "account_keys", "account_log", "remote_nodes", "voice_clips", "research_sources", "research_facts", "whatsapp_messages"];
+const STAYS: [&str; 10] = ["sonora_tracks", "vault_secrets", "sir_phones", "account_keys", "account_log", "remote_nodes", "voice_clips", "research_sources", "research_facts", "whatsapp_messages"];
 /// Settings that belong to this PC and not to him.
 const MINE: [&str; 9] = ["satellite", "hud_window", "hud_maximized", "preferred_mic", "preferred_speaker", "discord_call_output", "discord_listen_source", "memory_db_path", "llm_runtime_dir"];
 
@@ -26,16 +28,18 @@ const WORKS_THE_PC: &[&str] = &[
     "set_auto_responder", "check_unread_emails", "summarize_email", "search_emails", "check_all_communications", "start_background_research",
 ];
 /// Windows of his that show the PC.
-const SHOWS_THE_PC: &[&str] = &["disk_map", "network_radar", "clips", "audio_mixer"];
+const SHOWS_THE_PC: &[&str] = &["disk_map", "network_radar", "clips", "audio_mixer", "system_stats", "mobile_qr"];
 /// Calls that write something of Sir's down: made on the phone without the PC, they are made on the PC later. (What the phone
 /// itself keeps, its timers, alarms and reminders, is none of them.)
 const WRITES: &[&str] = &["create_or_update_widget", "remove_widget", "notebook", "remember_fact", "delete_memory", "create_calendar_event", "modify_or_delete_calendar_event", "manage_contacts", "manage_workout", "manage_finances_and_goals", "manage_flashcards"];
-pub const NO_PC: &str = "That needs your PC, Sir, and it doesn't answer just now.";
+pub const NO_PC: &str = "That needs your PC, and it doesn't answer just now, Sir.";
 /// The calls made without the PC, one a line.
 const JOURNAL: &str = "without_the_pc.jsonl";
 
-pub fn works_the_pc(tool: &str) -> bool {
-    WORKS_THE_PC.contains(&tool)
+/// Whether this call needs the PC: a tool that works it, or one of his windows that shows it.
+pub fn needs_the_pc(tool: &str, args: &Value) -> bool {
+    let view = || args["view"].as_str().and_then(crate::jai_views::JaiSubWindow::parse).is_some_and(|view| shows_the_pc(view.id()));
+    WORKS_THE_PC.contains(&tool) || tool == "open_jai_view" && view()
 }
 
 pub fn shows_the_pc(view: &str) -> bool {
@@ -44,8 +48,10 @@ pub fn shows_the_pc(view: &str) -> bool {
 
 /// Writes a call down that the PC is to make too.
 pub fn note(tool: &str, args: &Value) {
-    if WRITES.contains(&tool) {
-        let line = json!({ "tool": tool, "args": args, "at": chrono::Local::now().to_rfc3339() });
+    // (Looked at only: nothing for the PC.)
+    let reads = matches!(args["action"].as_str(), Some("list" | "show" | "read" | "search" | "find" | "due" | "summary" | "status"));
+    if WRITES.contains(&tool) && !reads {
+        let line = json!({ "tool": tool, "args": args, "at": Local::now().to_rfc3339() });
         let _ = std::fs::OpenOptions::new().create(true).append(true).open(JOURNAL).and_then(|mut file| writeln!(file, "{line}"));
     }
 }
@@ -61,6 +67,69 @@ pub async fn caught_up(tools: &crate::tools::ToolContext, journal: &str) -> (usi
     (fine, all)
 }
 
+/// What the phone took along came anew while he runs there: his memory is that one from now on. (What was written down there has
+/// gone to the PC before, and came back with it.)
+pub fn takes_over(tools: &crate::tools::ToolContext, db: &Path) -> Result<(), String> {
+    let (along, new) = (Path::new("taken_along.bin"), db.with_extension("along"));
+    unpack(&std::fs::read(along).map_err(|e| e.to_string())?, &new)?;
+    let said = |e: rusqlite::Error| e.to_string();
+    {
+        let from = rusqlite::Connection::open(&new).map_err(said)?;
+        let mut to = rusqlite::Connection::open(db).map_err(said)?;
+        to.busy_timeout(std::time::Duration::from_secs(5)).map_err(said)?;
+        rusqlite::backup::Backup::new(&from, &mut to).and_then(|copy| copy.run_to_completion(1000, std::time::Duration::from_millis(2), None)).map_err(said)?;
+    }
+    for done in [along, &new] {
+        let _ = std::fs::remove_file(done);
+    }
+    tools.reminders.reload();
+    tools.widgets.reload(db).map_err(said)
+}
+
+// ---- what was last read of the world: the weather, Sir's timetable ----
+
+/// When what he answers from was read, where that was not just now.
+static READ_AT: Mutex<Option<DateTime<Local>>> = Mutex::new(None);
+
+/// Keeps what was just read, each under its key and the newest `most` of them, for when there is no line (here or on the phone,
+/// which takes it along).
+pub fn keep(kind: &str, new: impl Iterator<Item = (String, Value)>, most: usize) {
+    let mut all = crate::kit::get("last_read", kind).and_then(|kept| kept.as_object().cloned()).unwrap_or_default();
+    let now = Local::now().to_rfc3339();
+    all.extend(new.map(|(key, value)| (key, json!({ "at": now, "value": value }))));
+    while all.len() > most {
+        let Some(oldest) = all.iter().min_by_key(|(key, kept)| (kept["at"].as_str().unwrap_or("").to_string(), key.to_string())).map(|(key, _)| key.clone()) else { break };
+        all.remove(&oldest);
+    }
+    let _ = crate::kit::put("last_read", kind, &Value::Object(all));
+}
+
+/// What was kept so, if it is no older than `hours`: inside the phone alone, and he says when it was read (`as_of`).
+pub fn kept(kind: &str, hours: i64, picks: impl Fn(&str) -> bool) -> Option<Value> {
+    let (at, value) = crate::platform::inside().then(|| last(kind, hours, picks)).flatten()?;
+    let mut read = READ_AT.lock().unwrap_or_else(|e| e.into_inner());
+    *read = Some(read.map_or(at, |was| was.min(at)));
+    Some(value)
+}
+
+fn last(kind: &str, hours: i64, picks: impl Fn(&str) -> bool) -> Option<(DateTime<Local>, Value)> {
+    let all = crate::kit::get("last_read", kind)?;
+    let (_, kept) = all.as_object()?.iter().filter(|(key, _)| picks(key)).max_by_key(|(_, kept)| kept["at"].as_str().unwrap_or("").to_string())?;
+    let at = DateTime::parse_from_rfc3339(kept["at"].as_str()?).ok()?.with_timezone(&Local);
+    (Local::now() - at < Duration::hours(hours)).then(|| (at, kept["value"].clone()))
+}
+
+/// "That is as of yesterday, 18:04.": said behind an answer out of what was kept.
+pub fn as_of() -> Option<String> {
+    let at = READ_AT.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+    let day = match (Local::now().date_naive() - at.date_naive()).num_days() {
+        0 => String::new(),
+        1 => "yesterday, ".to_string(),
+        _ => at.format("%A, ").to_string(),
+    };
+    Some(format!("That is as of {day}{}.", at.format("%H:%M")))
+}
+
 /// What he hears, speaks and thinks with, as it lies here, two gigabytes in all: the phone takes it along over the Wi-Fi at
 /// home, and looks for it in the same places.
 pub fn carries(c: &crate::config::JaiConfig) -> Vec<(String, u64)> {
@@ -72,7 +141,8 @@ pub fn carries(c: &crate::config::JaiConfig) -> Vec<(String, u64)> {
     for folder in ["sound", "speaker", "private_voice/fp16"] {
         all.extend(inside(models.join(folder)));
     }
-    all.push(models.join("private_voice/profile.json"));
+    // (With what the sentences he knows mean, so that the phone need not work it out for minutes.)
+    all.extend(["private_voice/profile.json", "jai_meaning.cache"].map(|file| models.join(file)));
     all.push(Path::new(&c.llm_models_dir).join(crate::runtime::model_file(&c.primary_model)));
     let plain = |path: &Path| path.components().all(|part| matches!(part, std::path::Component::Normal(_)));
     all.into_iter().filter(|path| plain(path)).filter_map(|path| Some((path.to_string_lossy().replace('\\', "/"), std::fs::metadata(&path).ok().filter(std::fs::Metadata::is_file)?.len()))).collect()
@@ -114,7 +184,6 @@ pub fn pack(db: &str, mut settings: Value) -> Result<Vec<u8>, String> {
 }
 
 /// Puts a package where he starts from: his memory as `db`, and the settings, which he gives back.
-#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
 pub fn unpack(package: &[u8], db: &Path) -> Result<Value, String> {
     let (long, rest) = package.split_first_chunk::<4>().ok_or("no package")?;
     let (settings, packed) = rest.split_at_checked(u32::from_le_bytes(*long) as usize).ok_or("half a package")?;
@@ -144,7 +213,20 @@ mod tests {
         for tool in WORKS_THE_PC.iter().chain(WRITES) {
             assert!(crate::tools::built_in(tool) || crate::kit::is_tool(tool), "{tool} is no tool");
         }
-        assert!(WRITES.iter().all(|tool| !works_the_pc(tool)) && works_the_pc("window_management") && !works_the_pc("phone_do"));
+        let needs = |tool: &str, args: Value| needs_the_pc(tool, &args);
+        assert!(WRITES.iter().all(|tool| !needs(tool, json!({}))) && needs("window_management", json!({})) && !needs("phone_do", json!({})));
+        assert!(needs("open_jai_view", json!({ "view": "disk map" })) && !needs("open_jai_view", json!({ "view": "contacts" })));
+    }
+
+    #[test]
+    fn what_was_last_read_is_kept_and_the_oldest_goes() {
+        let day = |d: u32| (format!("2027-01-0{d}"), json!([d]));
+        keep("a test", [day(1), day(2)].into_iter(), 3);
+        keep("a test", [day(3), day(4)].into_iter(), 3);
+        let of = |day: &str| last("a test", 1, |key| key == day).map(|(_, value)| value);
+        assert_eq!((of("2027-01-01"), of("2027-01-02"), of("2027-01-04")), (None, Some(json!([2])), Some(json!([4]))));
+        assert!(last("a test", 0, |_| true).is_none(), "too old");
+        assert!(kept("a test", 1, |_| true).is_none() && as_of().is_none(), "on the PC he reads it anew, or says that he can't");
     }
 
     #[test]

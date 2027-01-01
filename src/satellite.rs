@@ -706,8 +706,13 @@ fn lists(widgets: Vec<crate::widgets::DynamicWidgetSpec>) -> Vec<Value> {
 async fn chat(app: &Jai, text: &str, audio: bool) -> Value {
     // (Inside his app every order is one for the phone: there is nothing else.)
     let turn = (audio || crate::platform::inside()).then(crate::phone_link::AppTurn::begin);
+    crate::phone_self::as_of();
     let mut reply = chat_turn(app, text).await;
     drop(turn);
+    // (Without a line he answers from what he read last, and says so.)
+    if let Some(when) = crate::phone_self::as_of() {
+        reply["reply"] = json!(format!("{} {when}", reply["reply"].as_str().unwrap_or("")).trim());
+    }
     // (He is on the TV: Sir sits before it with the phone in his hand, and hears him from there.)
     if let Some(spoken) = reply["reply"].as_str().filter(|r| !r.is_empty() && crate::tv::on_stage()).map(str::to_string) {
         // (Where every answer is spoken, the turn itself has said this one.)
@@ -762,8 +767,9 @@ async fn chat_there(app: &Jai, text: &str, req: &Request) -> Value {
     let again = shows.as_deref().and_then(crate::phone_windows::stands);
     let seat = if crate::tv::on_stage() && !here { Seat::Tv } else { Seat::Phone };
     // (His board notices what opened only as it draws: hidden, or with the PC's screens off, that is seconds later. So the answer
-    // waits for it only where he asked to see something; what opened by any other order is offered to the page behind it.)
-    if shows.is_none() {
+    // waits for it only where he asked to see something, and the answer does not hold it already, as his notes do; what opened
+    // by any other order is offered to the page behind it.)
+    if shows.is_none() || reply["reply"].as_str().is_some_and(|said| said.contains('\n')) {
         let (app, at) = (app.clone(), if at.is_empty() { "phone".to_string() } else { at });
         tokio::spawn(async move {
             let Some(id) = errand.opened(seat, None).await else { return };
@@ -1272,6 +1278,13 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
             }
             respond_json(&mut stream, "200 OK", &answer).await;
         }
+        // The app took him along anew, and he runs inside it already.
+        ("POST", "/api/phone/along") if crate::platform::inside() => {
+            let (at, all) = (std::path::PathBuf::from(tools.config.read(|c| c.memory_db_path.clone())), tools.clone());
+            let over = tokio::task::spawn_blocking(move || crate::phone_self::takes_over(&all, &at)).await.unwrap_or_else(|e| Err(e.to_string()));
+            info!("[INSIDE] What he knows is as on the PC now: {}", over.as_ref().err().map_or("yes", |why| why));
+            respond_json(&mut stream, if over.is_ok() { "200 OK" } else { "503 Service Unavailable" }, &json!({ "ok": over.is_ok() })).await;
+        }
         // What Sir had him write down on the phone without this PC.
         ("POST", "/api/phone/journal") => {
             let (fine, all) = crate::phone_self::caught_up(&tools, &String::from_utf8_lossy(&req.body)).await;
@@ -1289,6 +1302,14 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
         }
         // What the app takes along of him, for where there is no line to this PC.
         ("GET", "/api/phone/self") => {
+            // (The weather and the timetable as they are now: on its way the phone has no others.)
+            let today = chrono::Local::now().date_naive();
+            let fresh = async { tokio::join!(tools.pim.lessons(today, today + chrono::Duration::days(7)), crate::location_engine::home_weather(&tools)) };
+            static READ: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+            let due = READ.lock().unwrap_or_else(|e| e.into_inner()).is_none_or(|at| at.elapsed() > Duration::from_secs(3600));
+            if due && tokio::time::timeout(Duration::from_secs(8), fresh).await.is_ok() {
+                *READ.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+            }
             let settings = tools.config.read(|c| serde_json::to_value(c).unwrap_or_default());
             match tokio::task::spawn_blocking(move || crate::phone_self::pack(&db, settings)).await.unwrap_or_else(|e| Err(e.to_string())) {
                 Ok(package) => respond(&mut stream, "200 OK", "application/octet-stream", &package).await,
