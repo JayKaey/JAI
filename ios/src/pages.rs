@@ -96,7 +96,7 @@ pub enum Act {
     /// He is to get his app onto the TV (with what Samsung's page showed, where that is wanted).
     TvApp,
     /// A page of somebody else's, in the phone's browser.
-    Link(&'static str),
+    Link(String),
     /// Asked first: what of, and what the key that does it is called.
     Sure { of: String, key: &'static str, then: Box<Act> },
     Photo,
@@ -210,6 +210,8 @@ pub struct Know {
     /// What the TV said of itself, over the line; whether that line stands.
     pub tv: Value,
     pub wired: bool,
+    /// It was told to go on, or off, and takes its time.
+    pub turns: Option<bool>,
     /// What the PC plays sounds on this device.
     pub listens: bool,
     /// The phone itself plays something.
@@ -686,6 +688,8 @@ fn tv(know: &Know) -> Vec<Group> {
     let on = tv["on"] == true;
     let says = match () {
         () if !know.wired => "No connection to the PC",
+        () if know.turns == Some(true) => "Turning it on",
+        () if know.turns == Some(false) => "Turning it off",
         () if tv.is_null() => "Asking the TV",
         () if tv["known"] != true => "No TV is connected yet",
         () if on => "Your TV is on",
@@ -706,7 +710,7 @@ fn tv(know: &Know) -> Vec<Group> {
     let front = tv["apps"].as_array().into_iter().flatten().find(|a| a["front"] == true).and_then(|a| a["name"].as_str());
     let more = if stands.is_empty() { front.map(|name| format!("{} is open", plus(name))).unwrap_or_default() } else { stands.into() };
     let mut head = vec![Row::Key { icon: "tv", colour: None, name: says.into(), more, on: Mark::None, act: WORD }];
-    if tv["known"] == true {
+    if tv["known"] == true && know.turns.is_none() {
         head.push(does("power", if on { "Turn it off" } else { "Turn it on" }, Act::Tv(json!({ "power": !on }))));
     }
     let sides = [(Side::Remote, "Remote"), (Side::Apps, "Apps"), (Side::Show, "Show")];
@@ -779,12 +783,18 @@ fn his_app(j: &Value) -> Option<Group> {
     let mut rows = Vec::new();
     if is("on") && is("open") && of("doing").is_none() {
         if !is("papers") {
-            rows.push(leads("person.badge.key", "Sign in at Samsung", Act::Link(SAMSUNG)));
-            rows.push(Row::Field { name: "What Samsung shows".into(), more: String::new(), text: String::new(), hidden: false, sets: Sets::Here("shown") });
+            rows.push(leads("person.badge.key", "Sign in at Samsung", Act::Link(SAMSUNG.into())));
+            rows.push(field("What Samsung shows", "shown", "", true));
         }
         rows.push(Row::Main { name: if is("app") { "Put it there anew".into() } else { "Put him on the TV".into() }, act: Act::TvApp });
     }
-    let says = if is("on") && is("open") && !is("papers") && of("doing").is_none() { "Samsung wants to know whose TV this is, once a year. After the sign-in its page shows a few lines of text: select all of it, copy it, and paste it here.".into() } else { says };
+    let wants = "Samsung wants to know whose TV this is, once a year. After the sign-in its page shows a few lines of text: select all of it, copy it, and paste it here.";
+    // (Why it came to nothing the last time stands above it.)
+    let says = match of("ended") {
+        _ if !is("on") || !is("open") || is("papers") || of("doing").is_some() => says,
+        Some(ended) => format!("{ended}\n\n{wants}"),
+        None => wants.into(),
+    };
     Some(group("His app on the TV", rows, &says))
 }
 
@@ -796,11 +806,13 @@ fn pcs(s: &Value) -> Vec<Group> {
     let does_it = vec![does("lock", "Lock", Act::Pc("lock", String::new())), does("moon.zzz", "Sleep", sleep), does("power", "Wake", Act::Pc("wake", String::new())), orders("moon", "Night mode", "Night mode")];
     let protocols = s["protocols"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|name| does("play", name, Act::Pc("protocol", name.into())));
     let world = if s["tunnel"]["state"] == "active" { "You can reach him from anywhere." } else { "" };
+    let mut more = vec![leads("list.bullet.rectangle", "What runs on it", Act::Opens(Id::Runs)), leads("bell", "Its notices", Act::Opens(Id::Notices))];
+    more.extend(s["wake_relay_url"].as_str().filter(|url| url.starts_with("https://")).map(|url| leads("link", "Open the wake relay", Act::Link(url.into()))));
     vec![
         group("", vec![Row::Figures(figures)], ""),
         group("", does_it, ""),
         group("Protocols", protocols.collect(), ""),
-        group("", vec![leads("list.bullet.rectangle", "What runs on it", Act::Opens(Id::Runs)), leads("bell", "Its notices", Act::Opens(Id::Notices))], world),
+        group("", more, world),
     ]
 }
 
@@ -993,6 +1005,9 @@ mod tests {
         (k.part, k.wired) = (Part::Tv, true);
         assert!(of(&k).contains(&"Asking the TV".to_string()));
         k.tv = json!({ "known": true, "on": true, "volume": 12, "channels": [{ "name": "ZDF", "number": 2 }], "apps": [{ "name": "Disney Plus", "front": true }] });
+        k.turns = Some(false);
+        assert!(of(&k).contains(&"Turning it off".to_string()) && !of(&k).contains(&"Turn it off".to_string()));
+        k.turns = None;
         assert!(["Your TV is on", "Turn it off", "pad", "TV quieter | Volume 12 | TV louder", "ZDF", "Add a channel"].iter().all(|name| of(&k).contains(&name.to_string())), "{:?}", of(&k));
         k.figures = true;
         assert!(of(&k).contains(&"Live TV | 0 | OK".to_string()) && !of(&k).contains(&"pad".to_string()));
@@ -1004,7 +1019,14 @@ mod tests {
         assert!(of(&k).contains(&"Put him on the TV".to_string()) && !of(&k).contains(&"Sign in at Samsung".to_string()));
         k.said.insert(TV_APP.into(), json!({ "tv": "the TV", "on": true, "open": true, "papers": false, "app": false }));
         assert!(of(&k).contains(&"Sign in at Samsung".to_string()) && of(&k).contains(&"What Samsung shows".to_string()));
+        // (Samsung refused it: why stands there, and what it wants once more.)
+        k.said.insert(TV_APP.into(), json!({ "tv": "the TV", "on": true, "open": true, "papers": false, "app": false, "ended": "Samsung says no." }));
+        let note = page(&Id::Control, &k).groups.last().unwrap().note.clone();
+        assert!(note.starts_with("Samsung says no.\n\nSamsung wants"), "{note}");
         k.part = Part::Pc;
+        assert!(!of(&k).contains(&"Open the wake relay".to_string()));
+        k.said.get_mut(STATE).unwrap()["wake_relay_url"] = json!("https://relay.example/wake");
+        assert!(of(&k).contains(&"Open the wake relay".to_string()));
         assert!(of(&k).contains(&"Processor 12 % | Graphics 3 % | Memory, GB 9.4".to_string()) && of(&k).contains(&"Good night".to_string()));
         k.part = Part::Widgets;
         assert!(matches!(&page(&Id::Control, &k).groups[1].rows[0], Row::Tile { tv: (true, Act::Orders(off)), pc: (false, Act::Orders(on)), .. } if off == "Take the battery widget off the TV" && on == "Put the battery widget on my screen"));

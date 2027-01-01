@@ -234,10 +234,12 @@ impl Sound {
         if !allowed() {
             return Err(NOT_ALLOWED.into());
         }
-        if self.mic.swap(true, Ordering::AcqRel) && self.now() < self.gave.load(Ordering::Acquire) + 1500 {
+        let was = self.mic.swap(true, Ordering::AcqRel);
+        if was && self.now() < self.gave.load(Ordering::Acquire) + 1500 {
             return Ok(());
         }
-        self.opens().inspect_err(|_| self.mic.store(false, Ordering::Release))
+        // (One that was open stays wanted where a call has it right now: `guards` opens it again as soon as the call lets go.)
+        self.opens().inspect_err(|_| self.mic.store(was, Ordering::Release))
     }
 
     fn opens(self: &Arc<Self>) -> Result<(), String> {

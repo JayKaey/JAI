@@ -15,6 +15,7 @@ use objc2_quartz_core::{CADisplayLink, CAMetalLayer, CATransaction};
 use objc2_ui_kit::*;
 use serde_json::{json, Value};
 use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 /// What goes on between Sir and him.
@@ -30,8 +31,10 @@ struct Now {
     /// Hands-free, and whether he hears anything.
     ear: bool,
     well: bool,
-    /// What he says: its wave, how many samples of it a second, and when it begins to sound.
-    says: Option<(Vec<f32>, f32, Instant)>,
+    /// What he says, a piece after the other: its wave, how many samples of it a second, and when it begins to sound.
+    says: VecDeque<(Vec<f32>, f32, Instant)>,
+    /// Why he hears nothing though he is to, as it was said last.
+    why: String,
     loud: f32,
     aloud: bool,
     at: String,
@@ -67,6 +70,10 @@ pub fn chat(what: &str) {
         return;
     }
     hush();
+    // (Who writes while he listens at the talk key has thought better of it.)
+    if now(|n| n.hears) {
+        ends(true);
+    }
     now(|n| n.talk.asks(Some(&what)));
     shows();
     let at = now(|n| n.at.clone());
@@ -189,13 +196,18 @@ pub fn frees(on: bool) {
 pub fn forgets() {
     now(|n| {
         n.talk = Talk::default();
-        (n.state, n.says, n.hears, n.lost) = (Value::Null, None, false, false);
+        (n.state, n.hears, n.lost) = (Value::Null, false, false);
+        n.says.clear();
     });
     shows();
 }
 
 /// What the app's own parts tell (`Hub`).
 pub fn told(what: &Value) {
+    // (Why he hears nothing is said once, over whatever page is looked at.)
+    if let Some(why) = what["ear"]["why"].as_str().filter(|why| now(|n| std::mem::replace(&mut n.why, why.to_string())) != *why) {
+        toast(why);
+    }
     let opens = now(|n| {
         if what["ear"].is_object() {
             (n.ear, n.well) = (what["ear"]["on"] == true, what["ear"]["hears"] == true);
@@ -208,11 +220,11 @@ pub fn told(what: &Value) {
             n.talk.asks(None);
         }
         if what["says"].is_null() && what.get("says").is_some() {
-            n.says = None;
+            n.says.clear();
         }
         if let Some(wave) = what["says"]["wave"].as_str().and_then(|wave| base64::engine::general_purpose::STANDARD.decode(wave).ok()) {
             let begins = Instant::now() + Duration::from_millis(what["says"]["in"].as_u64().unwrap_or(0));
-            n.says = Some((wave.iter().map(|v| (f32::from(*v) - 128.0) / 128.0).collect(), what["says"]["rate"].as_f64().unwrap_or(8000.0) as f32, begins));
+            n.says.push_back((wave.iter().map(|v| (f32::from(*v) - 128.0) / 128.0).collect(), what["says"]["rate"].as_f64().unwrap_or(8000.0) as f32, begins));
         }
         if what["heard"].is_object() { n.talk.heard(&what["heard"]) } else { None }
     });
@@ -347,7 +359,7 @@ define_class!(
 
         #[unsafe(method(micDown:))]
         fn mic_down(&self, _key: &UIButton) {
-            let spoke = now(|n| n.says.is_some());
+            let spoke = now(|n| !n.says.is_empty());
             if now(|n| n.hears) {
                 return ends(false);
             }
@@ -388,6 +400,14 @@ define_class!(
             self.writes(true);
         }
 
+        /// The line itself was touched, which stands there all the time on a wide screen.
+        #[unsafe(method(begins:))]
+        fn begins(&self, _field: &UITextField) {
+            if !self.ivars().writing.get() {
+                self.writes(true);
+            }
+        }
+
         #[unsafe(method(frees:))]
         fn frees(&self, _key: &UIButton) {
             frees(!now(|n| n.ear));
@@ -401,6 +421,11 @@ define_class!(
         #[unsafe(method(sends:))]
         fn sends(&self, _key: &UIButton) {
             self.says();
+        }
+
+        #[unsafe(method(typed:))]
+        fn typed(&self, _field: &UITextField) {
+            self.send_is();
         }
 
         #[unsafe(method(left:))]
@@ -595,7 +620,8 @@ impl TalkScreen {
             parts.send.addTarget_action_forControlEvents(Some(self), sel!(sends:), UIControlEvents::TouchUpInside);
             parts.field.addTarget_action_forControlEvents(Some(self), sel!(left:), UIControlEvents::EditingDidEnd);
             let _: () = msg_send![&parts.field, setReturnKeyType: UIReturnKeyType::Send];
-            let _: () = msg_send![&parts.field, setEnablesReturnKeyAutomatically: true];
+            parts.field.addTarget_action_forControlEvents(Some(self), sel!(begins:), UIControlEvents::EditingDidBegin);
+            parts.field.addTarget_action_forControlEvents(Some(self), sel!(typed:), UIControlEvents::EditingChanged);
         }
         parts.field.setDelegate(Some(ProtocolObject::from_ref(self)));
         parts.field.setPlaceholder(Some(&text("Write to J.A.I.")));
@@ -647,15 +673,33 @@ impl TalkScreen {
         } else {
             parts.field.resignFirstResponder();
         }
+        self.send_is();
         if let Some(view) = self.view() {
             view.setNeedsLayout();
         }
     }
 
+    /// The key beside the line: it sends what stands there, or puts the keyboard away.
+    fn send_is(&self) {
+        let parts = self.ivars();
+        let away = parts.writing.get() && parts.field.text().is_none_or(|t| t.to_string().trim().is_empty());
+        let (icon, name) = if away { ("keyboard.chevron.compact.down", "Close the keyboard") } else { ("arrow.up", "Send") };
+        if let Some(key) = parts.send.configuration() {
+            key.setImage(UIImage::systemImageNamed(&text(icon)).as_deref());
+            parts.send.setConfiguration(Some(&key));
+        }
+        parts.send.setAccessibilityLabel(Some(&text(name)), mtm());
+    }
+
     fn says(&self) {
         let field = &self.ivars().field;
         let what = field.text().map(|t| t.to_string()).unwrap_or_default();
+        // (Nothing stands there: the key, and the keyboard's own, put the keyboard away.)
         if what.trim().is_empty() {
+            return self.writes(false);
+        }
+        // (He is still at the answer before: what is written waits with Sir.)
+        if now(|n| n.talk.waits()) {
             return;
         }
         field.setText(None);
@@ -695,7 +739,7 @@ impl TalkScreen {
     /// The word under him, and how the keys look.
     fn words(&self) {
         let (parts, look) = (self.ivars(), Look::now());
-        let (says, hears, ear, well) = now(|n| (n.says.is_some(), n.hears, n.ear, n.well));
+        let (says, hears, ear, well) = now(|n| (!n.says.is_empty(), n.hears, n.ear, n.well));
         let is = now(|n| word(&n.state, n.lost, says, n.talk.waits(), hears, ear, n.talk.lines.is_empty()));
         parts.word.setText(Some(&text(&is)));
         let (top, lost) = now(|n| (whose(&n.state, n.lost), n.lost));
@@ -762,8 +806,6 @@ impl TalkScreen {
         let two = all.width >= 1000.0 || all.width >= 560.0 && all.height <= 480.0;
         let put = |what: &UIView, x: f64, y: f64, w: f64, h: f64| what.setFrame(CGRect::new(CGPoint::new(x, y), CGSize::new(w.max(0.0), h.max(0.0))));
         put(&parts.stage, 0.0, 0.0, all.width, all.height);
-        put(&parts.whose, left + 20.0, free.top + 4.0, (right - left) / 2.0 - 20.0, 20.0);
-        put(&parts.steer, left + (right - left) / 2.0, free.top - 8.0, (right - left) / 2.0 - 8.0, 44.0);
         if let (Some(him), None) = (parts.him.borrow().as_ref(), parts.host.borrow().as_ref()) {
             CATransaction::begin();
             CATransaction::setDisableActions(true);
@@ -772,6 +814,9 @@ impl TalkScreen {
             CATransaction::commit();
         }
         let (half, line) = (if two { (left + right) / 2.0 } else { right }, 52.0);
+        // (Above him: what was said stands beside him on a wide screen, and begins as high.)
+        put(&parts.whose, left + 20.0, free.top + 4.0, (half - left) / 2.0 - 20.0, 20.0);
+        put(&parts.steer, (left + half) / 2.0, free.top - 8.0, (half - left) / 2.0 - 8.0, 44.0);
         let shows_line = two || writing;
         // The keys: under him, and away while Sir writes in one column.
         let dock = if writing && !two { 0.0 } else { 104.0 };
@@ -821,20 +866,20 @@ impl TalkScreen {
         let (spot, goal) = (parts.spot.get(), parts.goal.get());
         let moves = (goal.0 - spot.0).abs() + (goal.1 - spot.1).abs() + (goal.2 - spot.2).abs() > 0.4;
         let (lively, mood) = now(|n| {
-            // (His voice is over once its wave is.)
-            if n.says.as_ref().is_some_and(|(wave, rate, begins)| begins.elapsed().as_secs_f32() > wave.len() as f32 / rate.max(1.0) + 0.6) {
-                n.says = None;
+            // (The next piece of it sounds by now, or the last one's wave is over.)
+            while n.says.get(1).is_some_and(|(_, _, begins)| *begins <= Instant::now()) || n.says.len() == 1 && n.says.front().is_some_and(|(wave, rate, begins)| begins.elapsed().as_secs_f32() > wave.len() as f32 / rate.max(1.0) + 0.6) {
+                n.says.pop_front();
             }
             let waits = n.talk.waits();
             let mood = match n.state["state"].as_str().unwrap_or("").to_lowercase().as_str() {
-                _ if n.says.is_some() => 3,
+                _ if !n.says.is_empty() => 3,
                 _ if waits => 2,
                 _ if n.hears => 1,
                 "thinking" => 2,
                 "listening" => 1,
                 _ => 0,
             };
-            (n.says.is_some() || waits || n.hears || mood > 0, mood)
+            (!n.says.is_empty() || waits || n.hears || mood > 0, mood)
         });
         let dt = (at - parts.last.get()) as f32;
         // (Nothing goes on: half as many pictures do.)
@@ -849,9 +894,10 @@ impl TalkScreen {
         let (moment, rate, says, sirs, mind, lost) = now(|n| {
             let mut moment = [0f32; 1024];
             let mut rate = 8000.0;
-            if let Some((wave, of, begins)) = &n.says {
+            if let Some((wave, of, begins)) = n.says.front() {
                 rate = *of;
-                let from = Instant::now().checked_duration_since(*begins).map_or(-1.0, |gone| gone.as_secs_f32() * of);
+                // (Before it begins he is still.)
+                let from = Instant::now().checked_duration_since(*begins).map_or(f32::NEG_INFINITY, |gone| gone.as_secs_f32() * of);
                 // (As fine as the sound itself was: his drawing looks for its bands in it.)
                 for (i, v) in moment.iter_mut().enumerate() {
                     let at = from + i as f32 * of / 48_000.0;
@@ -865,7 +911,7 @@ impl TalkScreen {
             let to = ((moment.iter().map(|v| v * v).sum::<f32>() / moment.len() as f32).sqrt() * 6.0).min(1.0);
             n.loud += (to - n.loud) * (1.0 - (if to > n.loud { 0.5f32 } else { 0.88 }).powf(dt * 60.0));
             let mind = std::array::from_fn(|k| n.state["core"]["mind"][k].as_f64().unwrap_or(0.0) as f32 / 10.0);
-            ((moment, n.loud), rate, n.says.is_some(), if n.hears { n.sirs } else { 0.0 }, mind, n.lost)
+            ((moment, n.loud), rate, !n.says.is_empty(), if n.hears { n.sirs } else { 0.0 }, mind, n.lost)
         });
         let grows = 1.0 + 0.55 * f64::from(sirs);
         parts.ring.setTransform(objc2_core_foundation::CGAffineTransform { a: grows, b: 0.0, c: 0.0, d: grows, tx: 0.0, ty: 0.0 });

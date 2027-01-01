@@ -13,6 +13,13 @@ use std::time::{Duration, Instant};
 /// What this device is ("iPhone"): the PC names it so in Sir's list of devices.
 pub static DEVICE: OnceLock<&'static str> = OnceLock::new();
 
+/// The moment it is for what moves (ms since the app began). The PC reads it with seven figures: counted since 1970 it would stand still
+/// for two minutes at a time.
+pub fn moment() -> u64 {
+    static BEGAN: OnceLock<Instant> = OnceLock::new();
+    BEGAN.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
 /// How every request to the door begins.
 fn begins(what: &str, host: &str, pass: &str) -> String {
     format!("{what} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nCookie: {COOKIE}={pass}\r\nUser-Agent: J.A.I. ({})\r\n", DEVICE.get().unwrap_or(&"app"))

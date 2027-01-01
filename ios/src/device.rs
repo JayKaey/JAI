@@ -7,7 +7,7 @@ use block2::RcBlock;
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyObject, Bool};
 use objc2::{class, msg_send, MainThreadMarker};
-use objc2_avf_audio::{AVAudioSession, AVSpeechSynthesisVoice, AVSpeechSynthesizer, AVSpeechUtterance};
+use objc2_avf_audio::{AVAudioSession, AVSpeechBoundary, AVSpeechSynthesisVoice, AVSpeechSynthesizer, AVSpeechUtterance};
 use objc2_av_foundation::{AVCaptureDevice, AVCaptureTorchMode, AVMediaTypeVideo};
 use objc2_contacts::{CNContact, CNContactPhoneNumbersKey, CNContactStore, CNEntityType};
 use objc2_core_foundation::{CGFloat, CGPoint, CGRect, CGSize};
@@ -332,12 +332,19 @@ pub fn run(plan: Native, done: Done) {
     }
 }
 
+thread_local! {
+    /// The phone's own voice. (It stays: one that is let go falls silent.)
+    static VOICE: RefCell<Option<Retained<AVSpeechSynthesizer>>> = const { RefCell::new(None) };
+}
+
+/// Nothing more of what the phone's own voice says.
+pub fn hush() {
+    // SAFETY: on the main thread, as `speak`.
+    VOICE.with(|voice| _ = voice.borrow().as_ref().map(|voice| unsafe { voice.stopSpeakingAtBoundary(AVSpeechBoundary::Immediate) }));
+}
+
 /// Says it in the phone's own voice.
 pub fn speak(text: &str) {
-    thread_local! {
-        // (It stays: one that is let go falls silent.)
-        static VOICE: RefCell<Option<Retained<AVSpeechSynthesizer>>> = const { RefCell::new(None) };
-    }
     VOICE.with(|voice| {
         // SAFETY: on the main thread, with a voice of the phone's own.
         unsafe {

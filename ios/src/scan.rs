@@ -8,7 +8,7 @@ use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadOnly, Message};
 use objc2_av_foundation::*;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::NSArray;
+use objc2_foundation::{NSArray, NSNotificationCenter};
 use objc2_ui_kit::*;
 use std::cell::Cell;
 
@@ -67,6 +67,9 @@ define_class!(
             }
             view.addSubview(&parts.says);
             view.addSubview(&parts.ends);
+            // (Turned half round it keeps its size, and nothing is laid out anew by itself.)
+            // SAFETY: this page has that method, and Apple forgets it with the page.
+            unsafe { NSNotificationCenter::defaultCenter().addObserver_selector_name_object(self, sel!(turned:), Some(UIApplicationDidChangeStatusBarOrientationNotification), None) };
             Sees(parts.sees.clone()).runs(true);
         }
         #[unsafe(method(viewDidLayoutSubviews))]
@@ -76,6 +79,20 @@ define_class!(
             let (Some(view), parts) = (self.view(), self.ivars()) else { return };
             let (all, free) = (view.bounds(), view.safeAreaInsets());
             parts.shows.setFrame(all);
+            // (The camera lies across the device: what it shows stands as the device is held.)
+            let held = view.window().and_then(|w| w.windowScene()).map(|scene| scene.interfaceOrientation());
+            let angle = match held {
+                Some(UIInterfaceOrientation::LandscapeRight) => 0.0,
+                Some(UIInterfaceOrientation::LandscapeLeft) => 180.0,
+                Some(UIInterfaceOrientation::PortraitUpsideDown) => 270.0,
+                _ => 90.0,
+            };
+            // SAFETY: plain messages of the line between the camera and its picture, the second only where the first says it may.
+            unsafe {
+                if let Some(line) = parts.shows.connection().filter(|line| line.isVideoRotationAngleSupported(angle)) {
+                    line.setVideoRotationAngle(angle);
+                }
+            }
             parts.ends.setFrame(CGRect::new(CGPoint::new(all.size.width - free.right - 60.0, free.top + 8.0), CGSize::new(48.0, 48.0)));
             parts.says.setFrame(CGRect::new(CGPoint::new(20.0, all.size.height - free.bottom - 70.0), CGSize::new(all.size.width - 40.0, 30.0)));
         }
@@ -84,6 +101,10 @@ define_class!(
             // SAFETY: as above.
             let _: () = unsafe { msg_send![super(self), viewDidDisappear: animated] };
             Sees(self.ivars().sees.clone()).runs(false);
+        }
+        #[unsafe(method(turned:))]
+        fn turned(&self, _note: Option<&AnyObject>) {
+            self.view().inspect(|view| view.setNeedsLayout());
         }
         #[unsafe(method(ends:))]
         fn ends(&self, _key: Option<&AnyObject>) {

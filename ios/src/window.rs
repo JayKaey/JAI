@@ -46,7 +46,12 @@ impl Sheet {
 }
 
 /// Six numbers, then a picture: where it goes in one of what size. (Only what changed comes.)
+/// (In a pool of its own: this thread paints for as long as the window is open.)
 fn painted(data: &[u8], sheet: &mut Option<Sheet>) -> Option<Done> {
+    objc2::rc::autoreleasepool(|_| paints(data, sheet))
+}
+
+fn paints(data: &[u8], sheet: &mut Option<Sheet>) -> Option<Done> {
     let n: Vec<usize> = data.get(..12)?.chunks_exact(2).map(|b| usize::from(u16::from_le_bytes([b[0], b[1]]))).collect();
     let part = UIImage::imageWithData(&NSData::with_bytes(&data[12..]))?;
     // SAFETY: a picture out of a file has one.
@@ -96,7 +101,7 @@ pub fn opens(nav: &UINavigationController, id: &str, title: &str) {
     if top(|t| t.ivars().id == id) == Some(true) {
         return;
     }
-    let over = TOP.with(|t| t.borrow().is_some());
+    let over = nav.topViewController().is_some_and(|top| top.downcast_ref::<WindowScreen>().is_some());
     nav.pushViewController_animated(&WindowScreen::new(id, title, over), true);
 }
 
@@ -320,8 +325,21 @@ define_class!(
             }
             full(true);
             talking::seen(false);
-            TOP.with(|t| *t.borrow_mut() = Some(objc2::Message::retain(self)));
-            if wire().is_some() { self.asks() } else { reaches() }
+            // (A new one is asked for at once. One that waited below is, once it is really there again: a swipe back may be let go halfway.)
+            if !self.ivars().seen.get() {
+                self.leads();
+            }
+        }
+        #[unsafe(method(viewDidAppear:))]
+        fn came(&self, animated: bool) {
+            // SAFETY: as above.
+            let _: () = unsafe { msg_send![super(self), viewDidAppear: animated] };
+            if let Some(nav) = self.navigationController() {
+                swipes_anywhere(&nav, false);
+            }
+            if top(|t| std::ptr::eq(t, self)) != Some(true) {
+                self.leads();
+            }
         }
         #[unsafe(method(viewWillDisappear:))]
         fn goes(&self, animated: bool) {
@@ -335,12 +353,15 @@ define_class!(
         fn went(&self, animated: bool) {
             // SAFETY: as above.
             let _: () = unsafe { msg_send![super(self), viewDidDisappear: animated] };
-            // (Another window of his lies over it, or it is closed: and where no other waits below, the line with it.)
-            if top(|t| std::ptr::eq(t, self)) == Some(true) {
-                TOP.with(|t| *t.borrow_mut() = None);
-                leaves("close");
-                full(false);
-            }
+            // (Another window of his lies over it, or it is closed: and where no other stands there a moment later, the line with it.)
+            let me = std::ptr::from_ref(self) as usize;
+            on_main(move || {
+                if top(|t| std::ptr::from_ref(t) as usize == me) == Some(true) {
+                    TOP.with(|t| *t.borrow_mut() = None);
+                    leaves("close");
+                    full(false);
+                }
+            });
         }
         #[unsafe(method(toTv:))]
         fn to_tv(&self, _key: Option<&AnyObject>) {
@@ -486,6 +507,12 @@ impl WindowScreen {
         json!({ "w": w, "h": h, "dpr": (sharp * self.ivars().grown.get()).min(3.0), "at": screens::at() })
     }
 
+    /// This is the window one looks at from here on.
+    fn leads(&self) {
+        TOP.with(|t| *t.borrow_mut() = Some(objc2::Message::retain(self)));
+        if wire().is_some() { self.asks() } else { reaches() }
+    }
+
     /// The PC is to draw this one now.
     fn asks(&self) {
         if let Some(view) = self.view() {
@@ -511,7 +538,7 @@ impl WindowScreen {
         let grown = self.ivars().grown.get();
         let tenth = |v: f64| (10.0 * v / grown).round() / 10.0;
         let all: Vec<Value> = self.ivars().down.borrow().iter().map(|(_, name, at)| json!([name, tenth(at.x), tenth(at.y)])).collect();
-        tells(&json!({ "t": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64), "f": all }));
+        tells(&json!({ "t": crate::wire::moment(), "f": all }));
     }
 
     fn turns(&self, by: (f64, f64), pinch: bool, at: CGPoint) {

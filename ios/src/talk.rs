@@ -74,7 +74,8 @@ impl Talk {
     pub fn answered(&mut self, answer: &Value) -> Option<Opens> {
         let of = |what: &str| answer[what].as_str().filter(|text| !text.trim().is_empty()).map(str::to_string);
         let window = answer["view"]["id"].as_str().map(|id| (id.to_string(), answer["view"]["title"].as_str().unwrap_or("The window").to_string()));
-        let mut open = self.lines.iter_mut().filter(|line| line.text.is_empty()).collect::<Vec<_>>();
+        // (The newest that waits: what was heard hands-free has its lines under a question that still waits for its own answer.)
+        let mut open = self.lines.iter_mut().rev().filter(|line| line.text.is_empty()).collect::<Vec<_>>();
         if let Some(line) = open.iter_mut().find(|line| line.who == Who::Sir) {
             line.text = of("heard").unwrap_or_else(|| "(nothing heard)".into());
         }
@@ -131,6 +132,10 @@ impl Talk {
             "OFFER" => {
                 let (id, title, to) = (next(), next(), next());
                 if !old && for_me(&to) {
+                    // (Where he has answered nothing here, on another device of Sir's, it gets a line of its own.)
+                    if !self.lines.iter().any(|line| line.who == Who::Jai && line.key.is_none()) {
+                        self.adds(Who::Jai, &format!("{title} is open."));
+                    }
                     if let Some(line) = self.lines.iter_mut().rev().find(|line| line.who == Who::Jai && line.key.is_none()) {
                         line.key = Some((format!("Show {title}"), Opens::Window(id, title)));
                     }
@@ -153,10 +158,10 @@ impl Talk {
                 }
                 None
             }
-            "SCAN" => {
+            "SCAN" => (!old).then(|| {
                 self.adds(Who::Pushed, "J.A.I. opened the scanner.");
-                (!old).then(|| Order::Scans(if text.ends_with("document") { Act::Paper } else { Act::Code }))
-            }
+                Order::Scans(if text.ends_with("document") { Act::Paper } else { Act::Code })
+            }),
             _ => {
                 self.adds(Who::Pushed, text);
                 let link = text.split_whitespace().find(|word| word.starts_with("https://") || word.starts_with("http://"));
@@ -228,6 +233,11 @@ mod tests {
         assert_eq!(talk.lines[3].key, Some(("Show Earth".into(), Opens::Window("earth".into(), "Earth".into()))));
         assert!(talk.heard(&json!({ "error": "Link lost", "view": { "id": "chess", "title": "Chess", "now": true } })).is_some());
         assert_eq!(texts(&talk)[4..], ["(nothing heard)", "Link lost"]);
+        // Heard hands-free while a typed question waits: each answer comes to its own.
+        talk.asks(Some("Who wrote Faust?"));
+        talk.heard(&json!({ "heard": "Pause", "reply": "Paused." }));
+        talk.answered(&json!({ "reply": "Goethe, Sir." }));
+        assert_eq!(texts(&talk)[6..], ["Who wrote Faust?", "Goethe, Sir.", "Pause", "Paused."]);
         for n in 0..300 {
             talk.adds(Who::Pushed, &n.to_string());
         }
@@ -239,10 +249,16 @@ mod tests {
     fn what_the_pc_sends_comes_once_and_to_the_right_one() {
         let state = |from: u64, all: &[&str]| json!({ "outbox": all.iter().enumerate().map(|(n, text)| json!({ "id": from + n as u64, "text": text })).collect::<Vec<_>>() });
         let mut talk = Talk::default();
-        assert_eq!(talk.takes(&state(1, &["VIEW|chess|Chess", "See https://example.org/a."]), "phone"), []);
+        assert_eq!(talk.takes(&state(1, &["SCAN|code", "See https://example.org/a."]), "phone"), []);
         assert_eq!((texts(&talk), talk.since()), (vec!["See https://example.org/a."], 2));
         assert_eq!(talk.lines[0].key, Some(("Open the link".into(), Opens::Link("https://example.org/a".into()))));
         assert_eq!(talk.takes(&state(1, &["VIEW|chess|Chess", "See it"]), "phone"), [], "seen already");
+        // (A window he opened for another device: nothing was said here that it could hang on.)
+        let mut other = Talk::default();
+        other.takes(&state(1, &[]), "iPad");
+        other.takes(&state(1, &["OFFER|chess|Chess|iPad", "OFFER|earth|Earth|phone"]), "iPad");
+        assert_eq!((texts(&other), other.waits()), (vec!["Chess is open."], false));
+        assert_eq!(other.lines[0].key, Some(("Show Chess".into(), Opens::Window("chess".into(), "Chess".into()))));
         let now = talk.takes(&state(3, &["VIEW|earth|Earth|phone", "VIEW|chess|Chess|iPad", "LISTEN|phone|ear", "LISTEN||off", "SCAN|document", "AIRDROP|7|plan.pdf", "ACT|9|call"]), "phone");
         assert_eq!(now, [Order::Shows("earth".into(), "Earth".into()), Order::Listens { ear: Some(true), sound: None }, Order::Listens { ear: None, sound: Some(false) }, Order::Scans(Act::Paper)]);
         assert_eq!(talk.lines.last().unwrap().key, Some(("Save it".into(), Opens::File("7".into(), "plan.pdf".into()))));

@@ -164,11 +164,6 @@ pub fn mtm() -> MainThreadMarker {
     MainThreadMarker::new().expect("on the main thread")
 }
 
-/// Another app is in front of it: nobody looks at a page.
-pub fn behind() -> bool {
-    UIApplication::sharedApplication(mtm()).applicationState() == UIApplicationState::Background
-}
-
 fn in_front() -> bool {
     UIApplication::sharedApplication(mtm()).applicationState() == UIApplicationState::Active
 }
@@ -355,10 +350,18 @@ pub fn keeps(what: &str, is: &str) {
     Drawer.keep(what, is);
 }
 
-/// Where the device is, from now on, for as long as the app is looked at. (It asks Sir for that the first time.)
-pub fn follows() {
-    with(|a| a.follows = true);
-    locate(None);
+/// Where the device is, from now on, for as long as the app is looked at, or no longer. (It asks Sir for that the first time.)
+pub fn follows(is: bool) {
+    with(|a| {
+        a.follows = is;
+        if let Some(m) = a.manager.as_ref().filter(|_| !is) {
+            // SAFETY: as in `locate`.
+            unsafe { m.stopUpdatingLocation() };
+        }
+    });
+    if is {
+        locate(None);
+    }
 }
 
 /// What the PC plays sounds on this device, or no longer.
@@ -448,6 +451,7 @@ fn build(delegate: &Delegate) {
     match crate::demo::part().as_str() {
         "said" => after(3000, crate::talking::example),
         "writes" => after(3000, || crate::talking::write("Add milk to my shopping list")),
+        "empty" => after(3000, || crate::talking::write("")),
         "hands" => after(3000, || crate::talking::frees(true)),
         "touch" => after(3000, || {
             screens::goes("touch");
@@ -588,6 +592,7 @@ impl Phone for Me {
     }
     fn hush(&self) {
         self.sound.hush();
+        on_main(device::hush);
     }
     fn plainly(&self, text: &str) {
         let text = text.to_string();
@@ -755,8 +760,7 @@ define_class!(
             #[cfg(feature = "inside")]
             jai::in_front(true);
             parts.places.awake(Duration::from_secs(60));
-            crate::window::awake(true);
-            screens::awake();
+            screens::awake(true);
             std::thread::spawn(move || {
                 // (The system may have taken the door away while the app slept.)
                 if !parts.door.stands() {
@@ -778,7 +782,7 @@ define_class!(
 
         #[unsafe(method(applicationDidEnterBackground:))]
         fn did_leave(&self, _app: &UIApplication) {
-            crate::window::awake(false);
+            screens::awake(false);
             #[cfg(feature = "inside")]
             jai::in_front(false);
             with(|a| {

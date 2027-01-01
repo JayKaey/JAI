@@ -14,7 +14,7 @@ use base64::Engine;
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
@@ -87,6 +87,8 @@ pub struct Hub {
     done: Mutex<Vec<u64>>,
     sound: Mutex<Option<Sender<(Vec<f32>, f64)>>>,
     turn: AtomicU64,
+    /// Somebody waits for the microphone (`again`).
+    waits: AtomicBool,
     /// Where what he takes along from the PC is put, for J.A.I. inside the app.
     along: OnceLock<PathBuf>,
 }
@@ -128,6 +130,7 @@ impl Hub {
             done: Mutex::default(),
             sound: Mutex::default(),
             turn: AtomicU64::new(0),
+            waits: AtomicBool::new(false),
             along: OnceLock::new(),
         });
         let (to, from) = channel();
@@ -390,10 +393,15 @@ impl Hub {
         Ok(())
     }
 
-    /// As it was when the app was last open: he listens again, without a touch.
+    /// As it was when the app was last open: he listens again, without a touch. (It waits while a call has the microphone: the app may have
+    /// been opened in the middle of one.)
     pub fn again(&self) {
-        if self.keeper.read("ear").as_deref() == Some("yes") {
-            let _ = self.ear(true);
+        for _ in 0..120 {
+            if self.keeper.read("ear").as_deref() != Some("yes") || self.ear(true).is_ok() || self.waits.swap(true, Ordering::AcqRel) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(if cfg!(test) { 20 } else { 5000 }));
+            self.waits.store(false, Ordering::Release);
         }
     }
 
@@ -648,7 +656,11 @@ mod tests {
     struct Drawer(String);
     impl Keeper for Drawer {
         fn read(&self, what: &str) -> Option<String> {
-            (what == "home").then(|| self.0.clone())
+            match what {
+                "home" => Some(self.0.clone()),
+                "ear" => Some("yes".into()),
+                _ => None,
+            }
         }
         fn keep(&self, _: &str, _: &str) {}
     }
@@ -656,10 +668,13 @@ mod tests {
     struct Pretended {
         spoken: Arc<AtomicUsize>,
         told: Mutex<Sender<String>>,
+        /// So many times yet a call has the microphone.
+        call: AtomicUsize,
     }
     impl Phone for Pretended {
-        fn microphone(&self, _: bool) -> Result<(), String> {
-            Ok(())
+        fn microphone(&self, on: bool) -> Result<(), String> {
+            let call = on && self.call.fetch_update(Ordering::AcqRel, Ordering::Acquire, |left| left.checked_sub(1)).is_ok();
+            if call { Err("a call has it".into()) } else { Ok(()) }
         }
         fn speak(&self, _: Vec<i16>, _: u32) {
             self.spoken.fetch_add(1, Ordering::AcqRel);
@@ -707,6 +722,16 @@ mod tests {
         at
     }
 
+    /// The app is opened in the middle of a call: he listens again as soon as the call lets the microphone go.
+    #[test]
+    fn he_listens_again_after_the_call() {
+        let hub = Hub::new(Places::new(Box::new(Drawer(String::new()))), Arc::new(Drawer(String::new())));
+        let (to, page) = channel();
+        hub.on(Box::new(Pretended { spoken: Arc::default(), told: Mutex::new(to), call: AtomicUsize::new(3) }));
+        hub.again();
+        assert!(lock(&hub.now).ear && page.try_iter().any(|told| told.contains(r#""hears":true"#)));
+    }
+
     #[test]
     fn a_long_answer_begins_with_a_short_piece() {
         let text = "It is 21.5 degrees. Tomorrow it will rain from seven in the morning until late at night. Take an umbrella. And a coat!";
@@ -721,7 +746,7 @@ mod tests {
         let drawer = || Drawer(pc());
         let hub = Hub::new(Places::new(Box::new(drawer())), Arc::new(drawer()));
         let (to, page) = channel();
-        let phone = Pretended { spoken: Arc::default(), told: Mutex::new(to) };
+        let phone = Pretended { spoken: Arc::default(), told: Mutex::new(to), call: AtomicUsize::new(0) };
         let spoken = Arc::clone(&phone.spoken);
         hub.on(Box::new(phone));
         let of = Arc::clone(&hub);

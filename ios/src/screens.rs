@@ -2,7 +2,7 @@
 //! a large title, and a swipe from the edge leads back. What stands on a page and what a touch does says `pages.rs`; what the PC
 //! answers is asked here, as long as somebody looks at it.
 
-use crate::app::{after, bar, behind, follows, kept, keeps, listens, mtm, on_main, PARTS};
+use crate::app::{after, bar, follows, kept, keeps, listens, mtm, on_main, PARTS};
 use crate::pages::{enters, keys, lifted, page, sources, Act, Id, Key, Know, Mark, Page, Part, Row, Sets, WORD};
 use crate::{device, scan, talking, touching, window};
 use crate::wire::{Heard, Wire};
@@ -70,6 +70,8 @@ struct Stage {
     his: Value,
     mine: Value,
     shown: Option<&'static str>,
+    /// Another app is in front: nobody looks at a page.
+    behind: bool,
     /// How much room there was when everything was laid out last.
     laid: [f64; 6],
     /// When the PC was told last where the device is; and which rest it was whose end has been told.
@@ -163,7 +165,7 @@ pub fn build(root: &UIViewController, under: &UIView, until: i64) {
     let nav = |first: &UIViewController| UINavigationController::initWithRootViewController(UINavigationController::alloc(mtm()), first);
     let navs = [("talk", nav(&talking::build(name))), ("touch", nav(&touching::build())), ("control", nav(&Screen::new(Id::Control))), ("more", nav(&Screen::new(Id::More))), (GATE, nav(&Screen::new(Id::Gate)))];
     let tops: Vec<(&'static str, Retained<UIViewController>)> = navs.iter().map(|(name, nav)| (*name, Retained::into_super(nav.clone()))).collect();
-    STAGE.with(|s| *s.borrow_mut() = Some(Stage { tops: tops.clone(), navs: navs.clone(), root: all.clone(), edges: (0.0, 0.0), full: false, word: None, wire: None, know, asked: HashMap::new(), look, his, mine, shown: None, laid: [0.0; 6], placed: None, rested: 0, greeted: false, refused: 0 }));
+    STAGE.with(|s| *s.borrow_mut() = Some(Stage { tops: tops.clone(), navs: navs.clone(), root: all.clone(), edges: (0.0, 0.0), full: false, word: None, wire: None, know, asked: HashMap::new(), look, his, mine, shown: None, behind: false, laid: [0.0; 6], placed: None, rested: 0, greeted: false, refused: 0 }));
     for (_, nav) in &navs {
         nav.navigationBar().setPrefersLargeTitles(true);
         dresses(nav);
@@ -192,14 +194,7 @@ pub fn begins(known: bool) {
 /// The colours the app wore last: the PC's, those picked on this device, and by which theme.
 fn colours_kept() -> (Value, Value, String) {
     let of = |name: &str| kept(name).and_then(|is| serde_json::from_str::<Value>(&is).ok()).unwrap_or_default();
-    match of("his_colours") {
-        // (An app from before kept all of it in one.)
-        Value::Null => {
-            let worn = of("worn");
-            (worn["colours"].clone(), worn["colours"].clone(), worn["theme"].as_str().unwrap_or("").into())
-        }
-        his => (his, of("my_colours"), kept("theme").unwrap_or_default()),
-    }
+    (of("his_colours"), of("my_colours"), kept("theme").unwrap_or_default())
 }
 
 /// The bar's titles in his face, and everything that can be touched in his colour.
@@ -289,7 +284,7 @@ fn stood(said: &Value) {
     match known {
         Some((_, false)) => {
             bars();
-            follows();
+            follows(true);
         }
         Some((true, _)) => {
             if stage(|s| s.shown.is_some_and(|at| at != GATE && !keys(&s.know).iter().any(|(key, _)| *key == at))) == Some(true) {
@@ -319,9 +314,11 @@ pub fn logged_out(why: &str) {
         let _ = std::thread::Builder::new().name("ear".into()).spawn(|| PARTS.get().map(|parts| parts.hub.ear(false)));
     }
     listens(false);
+    follows(false);
     talking::forgets();
     let navs = stage(|s| {
         s.know.said.clear();
+        (s.greeted, s.know.place) = (false, Value::Null);
         s.navs.clone()
     });
     for (_, nav) in navs.iter().flatten() {
@@ -441,7 +438,7 @@ impl Stage {
 /// it how it is.
 fn wired() {
     let change = stage(|s| {
-        let wanted = s.shown == Some("control") && s.know.part == Part::Tv && !s.know.alone();
+        let wanted = s.shown == Some("control") && s.know.part == Part::Tv && !s.know.alone() && !s.behind;
         match (wanted, s.wire.is_some()) {
             (true, false) => Some(true),
             (false, true) => Some(false),
@@ -470,9 +467,15 @@ fn over_it(heard: Heard) {
             if let Some(note) = words["note"].as_str() {
                 toast(note);
             }
-            if words["state"].is_object() {
-                stage(|s| s.know.tv = words["state"].clone());
-            }
+            stage(|s| {
+                if words["state"].is_object() {
+                    s.know.tv = words["state"].clone();
+                }
+                // (It did what it was told, or said why not.)
+                if s.know.turns.is_some_and(|on| words["note"].is_string() || s.know.tv["on"] == on) {
+                    s.know.turns = None;
+                }
+            });
         }
         Heard::Bytes(_) => {}
         Heard::Shut => {
@@ -494,6 +497,9 @@ fn to_the_tv(what: Value) -> bool {
 
 /// What he says of an order stands over the page for a moment, on a pane of glass.
 pub fn toast(what: &str) {
+    if what.trim().is_empty() {
+        return;
+    }
     let Some((root, old, look, low)) = stage(|s| (s.root.clone(), s.word.take(), s.look.clone(), s.tops.first().map_or(0.0, |(_, top)| top.additionalSafeAreaInsets().bottom))) else { return };
     if let Some(old) = old {
         old.removeFromSuperview();
@@ -566,17 +572,18 @@ pub fn window(id: &str, title: &str) {
 pub fn told(what: &Value) {
     talking::told(what);
     let news = stage(|s| {
-        let know = &mut s.know;
+        let (know, mut news) = (&mut s.know, false);
+        // (One message may hold several of them.)
         if let Some([have, all]) = what["along"].as_array().map(|a| [a[0].as_u64().unwrap_or(0), a[1].as_u64().unwrap_or(0)]) {
-            know.along = (have, all);
-        } else if what["place"].is_object() {
-            know.place = what["place"].clone();
-        } else if what["radio"].is_boolean() {
-            know.listens = what["radio"] == true;
-        } else {
-            return false;
+            (know.along, news) = ((have, all), true);
         }
-        true
+        if what["place"].is_object() {
+            (know.place, news) = (what["place"].clone(), true);
+        }
+        if let Some(radio) = what["radio"].as_bool() {
+            (know.listens, news) = (radio, true);
+        }
+        news
     });
     if news == Some(true) {
         sends_place(3);
@@ -605,7 +612,7 @@ fn pulse() {
         if gate && PARTS.get().is_none_or(|parts| parts.places.key().is_empty()) {
             return None;
         }
-        let rests = gate || behind();
+        let rests = gate || s.behind;
         s.know.own = crate::sound::others_play();
         (s.know.now, s.know.today) = today();
         let over = s.know.state_of_rest().filter(|until| *until <= s.know.now && std::mem::replace(&mut s.rested, *until) != *until);
@@ -691,18 +698,32 @@ fn asks(path: String) {
                 talking::state(said.as_ref());
                 said.iter().for_each(stood);
             }
-            if let Some(said) = said {
-                stage(|s| _ = s.know.said.insert(path, said));
-                each(Screen::sees);
+            match said {
+                Some(said) => {
+                    stage(|s| _ = s.know.said.insert(path, said));
+                    each(Screen::sees);
+                }
+                // (What a page asks once is asked again where nothing came.)
+                None if !is_state => after(3000, move || _ = stage(|s| s.asked.remove(&path))),
+                None => {}
             }
         },
     );
 }
 
-/// The app is looked at again: everything on its page is asked at once.
-pub fn awake() {
-    stage(|s| s.asked.clear());
-    pulse();
+/// The app is looked at again, or no longer: the lines of its pages stand only while it is, and then everything is asked at once.
+pub fn awake(is: bool) {
+    let touch = stage(|s| {
+        s.behind = !is;
+        s.asked.clear();
+        s.shown == Some("touch")
+    });
+    window::awake(is);
+    touching::seen(is && touch == Some(true));
+    wired();
+    if is {
+        pulse();
+    }
 }
 
 /// What is made from `path` is asked again, now.
@@ -714,9 +735,14 @@ fn anew(path: &str) {
 }
 
 fn posts(path: &'static str, body: Value, again: &'static str, from: Id) {
+    posts_then(path, move || body, again, from, || {});
+}
+
+/// … with what is made only there, on a thread of its own; `done`: once the PC has it.
+fn posts_then(path: &'static str, makes: impl FnOnce() -> Value + Send + 'static, again: &'static str, from: Id, done: impl FnOnce() + Send + 'static) {
     with_the_pc(
         move |pc| {
-            let said = pc.ask("POST", path, Some(("application/json", body.to_string().as_bytes())), Duration::from_secs(60));
+            let said = pc.ask("POST", path, Some(("application/json", makes().to_string().as_bytes())), Duration::from_secs(60));
             Some(match said {
                 Ok((status, body)) => {
                     let mut said: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
@@ -731,6 +757,9 @@ fn posts(path: &'static str, body: Value, again: &'static str, from: Id) {
         move |said| {
             let said = said.unwrap_or_else(|| json!({ "error": "That did not reach the PC." }));
             let wrong = said["error"].as_str().map(str::to_string);
+            if wrong.is_none() {
+                done();
+            }
             match (&from, &wrong) {
                 // (What it has to say stands on the page itself.)
                 (Id::Password, None) => {
@@ -741,7 +770,13 @@ fn posts(path: &'static str, body: Value, again: &'static str, from: Id) {
                 }
                 (Id::Workout, None) => notes(if said["result"]["new_personal_record"] == true { "A new best of yours." } else { "Saved." }),
                 (Id::Password | Id::Send | Id::Scan | Id::Workout, _) => notes(wrong.as_deref().or(said["message"].as_str()).unwrap_or("Done.")),
-                (_, Some(why)) => says(why),
+                (_, Some(why)) => {
+                    says(why);
+                    // (A setting the PC did not take stands as it is there.)
+                    if from == Id::Settings {
+                        anew("/api/settings");
+                    }
+                }
                 _ => {}
             }
             if path == PHONE_APP {
@@ -855,7 +890,8 @@ define_class!(
                 nav.setNavigationBarHidden_animated(self.ivars().id == Id::Gate, animated);
             }
             self.sees();
-            if stage(|s| s.shown.is_some()) == Some(true) {
+            // (Where a sheet over the whole screen closes, every page is told that it comes, also those that are hidden.)
+            if self.navigationController().is_some_and(|nav| stage(|s| s.nav()).flatten() == Some(nav)) {
                 self.hosts();
             }
             on_main(pulse);
@@ -1036,11 +1072,14 @@ define_class!(
         fn left(&self, field: &UITextField) {
             self.ivars().types.set(false);
             let is = field.text().map(|t| t.to_string()).unwrap_or_default();
-            if let Some(Row::Field { sets: sets @ Sets::His(_), text: was, .. }) = self.at(field.tag()) {
-                if is.trim() != was {
+            match self.at(field.tag()) {
+                Some(Row::Field { sets: sets @ Sets::His(_), text: was, .. }) if is.trim() != was => {
                     set(&sets, json!(is.trim()));
                     self.keeps();
                 }
+                // (The phone's password manager may have filled it without a word.)
+                Some(Row::Field { sets: Sets::Here(name), .. }) => _ = self.ivars().typed.borrow_mut().insert(name, is),
+                _ => {}
             }
         }
     }
@@ -1079,12 +1118,7 @@ define_class!(
     unsafe impl UIDocumentPickerDelegate for Screen {
         #[unsafe(method(documentPicker:didPickDocumentsAtURLs:))]
         fn picked(&self, _from: &UIDocumentPickerViewController, all: &NSArray<NSURL>) {
-            for file in all.to_vec() {
-                let name = file.lastPathComponent().map(|n| n.to_string()).unwrap_or_else(|| "file".into());
-                if let Some(data) = NSData::dataWithContentsOfURL(&file) {
-                    sends(name, data.to_vec());
-                }
-            }
+            all.to_vec().iter().for_each(|file| sends(file, "file"));
         }
     }
 
@@ -1100,9 +1134,7 @@ define_class!(
             // SAFETY: under this name stands the picture's own file.
             let file = info.objectForKey(unsafe { UIImagePickerControllerImageURL }).and_then(|file| file.downcast::<NSURL>().ok());
             from.dismissViewControllerAnimated_completion(true, None);
-            if let Some((file, data)) = file.and_then(|file| NSData::dataWithContentsOfURL(&file).map(|data| (file, data))) {
-                sends(file.lastPathComponent().map(|n| n.to_string()).unwrap_or_else(|| "photo.jpg".into()), data.to_vec());
-            }
+            file.iter().for_each(|file| sends(file, "photo.jpg"));
         }
     }
 );
@@ -1195,11 +1227,33 @@ fn stepped(at: f32) -> f64 {
     (f64::from(at) * 20.0).round() / 20.0
 }
 
-/// A file goes to the PC.
-fn sends(name: String, data: Vec<u8>) {
+/// The PC takes 48 MB at once, and a file grows by a third on its way.
+const MOST: u64 = 36_000_000;
+
+/// A file of this device's goes to the PC (`else_`: what it is called where it has no name).
+fn sends(file: &NSURL, else_: &str) {
+    let name = file.lastPathComponent().map_or_else(|| else_.to_string(), |name| name.to_string());
+    let Some(at) = file.path().map(|at| at.to_string()) else { return };
+    match std::fs::metadata(&at) {
+        Ok(is) if is.len() <= MOST => {}
+        Ok(_) => return notes(&format!("{name} is too large. 36 MB is the most.")),
+        Err(_) => return notes(&format!("{name} can't be read.")),
+    }
     notes(&format!("Sending {name} …"));
-    let data = format!("data:application/octet-stream;base64,{}", base64::engine::general_purpose::STANDARD.encode(data));
-    posts("/api/airdrop", json!({ "name": name, "data": data, "ocr": false }), "", Id::Send);
+    let makes = move || json!({ "name": name, "data": format!("data:application/octet-stream;base64,{}", base64::engine::general_purpose::STANDARD.encode(std::fs::read(at).unwrap_or_default())), "ocr": false });
+    posts_then("/api/airdrop", makes, "", Id::Send, || {});
+}
+
+/// What was sent from a field of that page has arrived: it is empty again, where nothing else stands in it by now.
+fn arrived(page: Id, field: &'static str, what: &str) {
+    each(|screen| {
+        if screen.ivars().id == page && screen.stands_in(field) == what {
+            screen.ivars().typed.borrow_mut().remove(field);
+            if !screen.ivars().types.get() {
+                screen.draws();
+            }
+        }
+    });
 }
 
 /// The moment it is (ms since 1970), and the day by the device's own clock ("2027-01-01").
@@ -1409,6 +1463,11 @@ impl Screen {
 
     fn does(&self, act: Act) {
         let Some(nav) = self.navigationController() else { return };
+        // (Whoever touches a key writes no more: while a field has the keyboard the list stands still, and a word about what is wrong with
+        // it would not show.)
+        if self.ivars().types.get() {
+            self.leaves();
+        }
         match act {
             Act::Orders(what) => orders(what),
             Act::OrdersWith { before, field, behind } => {
@@ -1425,9 +1484,22 @@ impl Screen {
             ),
             Act::Window(id, title) => window(&id, &title),
             Act::Tv(what) => {
-                let app = what["app"].as_str().map(str::to_string);
+                let (app, turns) = (what["app"].as_str().map(str::to_string), what["power"].as_bool());
                 if to_the_tv(what) {
                     app.into_iter().for_each(|app| toast(&format!("{app} opens")));
+                    // (A TV takes its time to wake, and some say nothing of it at all.)
+                    if turns.is_some() {
+                        static LAST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                        let mine = LAST.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+                        stage(|s| s.know.turns = turns);
+                        each(Screen::sees);
+                        after(26_000, move || {
+                            if LAST.load(std::sync::atomic::Ordering::Acquire) == mine {
+                                stage(|s| s.know.turns = None);
+                                each(Screen::sees);
+                            }
+                        });
+                    }
                 }
             }
             Act::TvWrites => {
@@ -1465,12 +1537,16 @@ impl Screen {
             }
             Act::Listens(on) => set(&Sets::Listens, json!(on)),
             Act::TvApp => {
-                let shown = self.ivars().typed.borrow_mut().remove("shown").unwrap_or_default();
-                self.leaves();
-                posts("/api/tv/app", json!({ "shown": shown }), "/api/tv/app", Id::Control);
+                let shown = self.stands_in("shown");
+                let body = json!({ "shown": shown });
+                posts_then("/api/tv/app", move || body, "/api/tv/app", Id::Control, move || arrived(Id::Control, "shown", &shown));
             }
-            Act::Link(link) => opens_link(link),
-            Act::Opens(id) if id != self.ivars().id => nav.pushViewController_animated(&Screen::new(id), true),
+            Act::Link(link) => opens_link(&link),
+            // (An account is asked for anew each time: Sir may have said no.)
+            Act::Opens(id) if id != self.ivars().id => {
+                stage(|s| s.know.asked &= id != Id::Join);
+                nav.pushViewController_animated(&Screen::new(id), true);
+            }
             Act::Opens(_) => {}
             Act::Enters => self.enters(),
             Act::Code => scan::opens(),
@@ -1496,18 +1572,23 @@ impl Screen {
                 writes(what);
             }
             Act::Posts { path, mut body, anew } => {
-                let typed = self.ivars().typed.borrow().clone();
+                let (typed, id) = (self.ivars().typed.borrow().clone(), self.ivars().id.clone());
                 if body.is_null() {
                     body = json!(typed);
                     if typed.values().all(|t| t.trim().is_empty()) {
                         return;
                     }
                 }
-                if self.ivars().id == Id::Send {
-                    self.ivars().typed.borrow_mut().clear();
+                // (A word at once, and no second one while it is on its way: the PC would open the link twice.)
+                if id == Id::Send {
+                    const GOES: &str = "Sending …";
+                    if stage(|s| s.know.note == GOES) == Some(true) {
+                        return;
+                    }
+                    notes(GOES);
                 }
-                self.leaves();
-                posts(path, body, anew, self.ivars().id.clone());
+                let from = id.clone();
+                posts_then(path, move || body, anew, id, move || if let Some(text) = typed.get("text") { arrived(from, "text", text) });
             }
             Act::Theme(id) => {
                 let mine = stage(|s| {
@@ -1737,7 +1818,10 @@ impl Screen {
                     unsafe {
                         if *hidden {
                             let _: () = msg_send![&field, setSecureTextEntry: true];
-                            let _: () = msg_send![&field, setTextContentType: if *here == "new" { UITextContentTypeNewPassword } else { UITextContentTypePassword }];
+                            // (What Samsung shows is no password of Sir's.)
+                            if *here != "shown" {
+                                let _: () = msg_send![&field, setTextContentType: if *here == "new" { UITextContentTypeNewPassword } else { UITextContentTypePassword }];
+                            }
                         }
                         if matches!(*here, "number" | "key") {
                             let _: () = msg_send![&field, setKeyboardType: UIKeyboardType::NumberPad];

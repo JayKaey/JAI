@@ -162,6 +162,8 @@ define_class!(
     impl Pad {
         #[unsafe(method(touchesBegan:withEvent:))]
         fn begin(&self, touches: &NSSet<UITouch>, _event: Option<&UIEvent>) {
+            // (Who touches the pad writes no more: the keyboard goes, and the bar is there again.)
+            screen(|s| _ = s.view().map(|view| view.endEditing(true)));
             for touch in touches.to_vec() {
                 let at = touch.locationInView(Some(self));
                 now(|n| {
@@ -204,12 +206,46 @@ fn lifted(touches: &NSSet<UITouch>) {
     fingers();
 }
 
+/// Two fingers that are none, as the PC is told of them: so many points from where they were set down, and so much further apart. (They
+/// are set down before they move.)
+fn pretends(state: UIGestureRecognizerState, at: CGPoint, by: (f64, f64), apart: f64) {
+    const THEY: [usize; 2] = [1, 2];
+    let lifts = || now(|n| n.down.retain(|(of, ..)| !THEY.contains(of)));
+    let lay = |by: (f64, f64), wide: f64| {
+        lifts();
+        now(|n| n.down.extend([(THEY[0], 1_000_001, -wide), (THEY[1], 1_000_002, wide)].map(|(of, name, aside)| (of, name, CGPoint::new(at.x + by.0 + aside, at.y + by.1)))));
+    };
+    let wide = (90.0 * apart).clamp(30.0, 500.0);
+    match state {
+        UIGestureRecognizerState::Began => {
+            lay((0.0, 0.0), 90.0);
+            fingers();
+            // (A little aside first, which moves nothing: a very short scroll would be a tap with two fingers, which is a right click.)
+            lay((10.0, 0.0), 90.0);
+            fingers();
+            lay(by, wide);
+            fingers();
+        }
+        UIGestureRecognizerState::Changed => {
+            lay(by, wide);
+            now(|n| n.moved = true);
+        }
+        _ => {
+            if now(|n| std::mem::take(&mut n.moved)) {
+                fingers();
+            }
+            lifts();
+            fingers();
+        }
+    }
+}
+
 /// Where the fingers are, to the PC; and a ring under each.
 fn fingers() {
-    let Some((wide, began)) = screen(|s| (s.ivars().pad.frame().size.width, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64))) else { return };
+    let Some(wide) = screen(|s| s.ivars().pad.frame().size.width) else { return };
     let tenth = |v: f64| (v * 10.0).round() / 10.0;
     let all: Vec<Value> = now(|n| n.down.iter().map(|(_, name, at)| json!([name, tenth(at.x), tenth(at.y)])).collect());
-    tells(&json!({ "t": began, "w": wide.round(), "f": all }));
+    tells(&json!({ "t": crate::wire::moment(), "w": wide.round(), "f": all }));
     screen(TouchScreen::rings);
 }
 
@@ -243,6 +279,22 @@ define_class!(
             if let Some(nav) = self.navigationController() {
                 nav.setNavigationBarHidden_animated(true, animated);
             }
+        }
+        /// A mouse's wheel, or two fingers on the trackpad of an iPad's keyboard: two fingers on the pad. Over a view of his they pinch.
+        #[unsafe(method(rolls:))]
+        fn rolls(&self, wheel: &UIPanGestureRecognizer) {
+            let pad = Some(&**self.ivars().pad as &UIView);
+            let (at, by) = (wheel.locationInView(pad), wheel.translationInView(pad));
+            let (views, on) = now(|n| all(&n.said));
+            if views[on].view {
+                pretends(wheel.state(), at, (0.0, 0.0), (by.y / 300.0).exp());
+            } else {
+                pretends(wheel.state(), at, (by.x, by.y), 1.0);
+            }
+        }
+        #[unsafe(method(pinches:))]
+        fn pinches(&self, pinch: &UIPinchGestureRecognizer) {
+            pretends(pinch.state(), pinch.locationInView(Some(&**self.ivars().pad as &UIView)), (0.0, 0.0), pinch.scale());
         }
         #[unsafe(method(beat:))]
         fn beat(&self, _link: &CADisplayLink) {
@@ -284,7 +336,9 @@ define_class!(
         #[unsafe(method(textFieldShouldReturn:))]
         fn returns(&self, field: &UITextField) -> bool {
             let what = field.text().map(|t| t.to_string()).unwrap_or_default();
-            if !what.is_empty() {
+            if what.is_empty() {
+                field.resignFirstResponder();
+            } else {
                 let (views, at) = now(|n| all(&n.said));
                 if tells(&if views[at].tv { json!({ "tv": { "write": what } }) } else { json!({ "type": what }) }) {
                     field.setText(None);
@@ -363,6 +417,16 @@ impl TouchScreen {
             view.addSubview(part);
         }
         parts.pad.addSubview(&parts.says);
+        // SAFETY: this page lives as long as the app, and has these methods.
+        unsafe {
+            let wheel = UIPanGestureRecognizer::initWithTarget_action(UIPanGestureRecognizer::alloc(mtm()), Some(self), Some(sel!(rolls:)));
+            wheel.setAllowedScrollTypesMask(UIScrollTypeMask::All);
+            let pinch = UIPinchGestureRecognizer::initWithTarget_action(UIPinchGestureRecognizer::alloc(mtm()), Some(self), Some(sel!(pinches:)));
+            for one in [&*wheel as &UIGestureRecognizer, &pinch] {
+                one.setAllowedTouchTypes(&NSArray::new());
+                parts.pad.addGestureRecognizer(one);
+            }
+        }
         parts.foot.setHidden(true);
         parts.foot.setTranslatesAutoresizingMaskIntoConstraints(false);
         let guide = view.keyboardLayoutGuide();
@@ -497,7 +561,8 @@ impl TouchScreen {
     /// A ring of light under each finger.
     fn rings(&self) {
         let (parts, look) = (self.ivars(), Look::now());
-        let at: Vec<CGPoint> = now(|n| n.down.iter().map(|(_, _, at)| *at).collect());
+        // (Under those that are really there.)
+        let at: Vec<CGPoint> = now(|n| n.down.iter().filter(|(of, ..)| *of > 2).map(|(_, _, at)| *at).collect());
         let mut tips = parts.tips.borrow_mut();
         while tips.len() > at.len() {
             if let Some(tip) = tips.pop() {
