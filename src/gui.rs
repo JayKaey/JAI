@@ -3235,9 +3235,9 @@ impl HudApp {
                     self.command(HudCommand::SetSpeakerDevice { device });
                 }
                 row(ui, "Active", &cfg.active_speaker);
-                // (A wireless headset that is switched off: `headset`.)
+                // (A wireless headset that is switched off or lies on the table: `headset`.)
                 const STAYS: &str = "Stay with the headset";
-                muted(ui, "While your headset is off");
+                muted(ui, "While you don't wear your headset");
                 let places: Vec<String> = m.speakers.iter().cloned().chain([STAYS.to_string()]).collect();
                 let now = match cfg.headset_off_speaker.as_str() {
                     crate::headset::ALL => None,

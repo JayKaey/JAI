@@ -309,12 +309,20 @@ impl Looker {
             if near != eye.near.0 {
                 eye.near = (near, now);
             }
+            if desk {
+                let mut data = lock(&session.data);
+                data.fine = self.engine.fine;
+                if near {
+                    data.at_head = now.max(1);
+                }
+            }
             let hands = eye.near.1 > 0 && now.saturating_sub(eye.near.1) < 5000;
             let every = (12 * eye.head.1).max(if game { 15_000 } else { 5000 });
             let since = now.saturating_sub(eye.head.0);
             if !follows && (eye.head.0 == 0 || doubts || since >= every && stirs || hands && since >= if game { 2500 } else { 700 }) {
                 let began = Instant::now();
-                eye.wearing = worn(&self.engine.things(image, person.head(), HEAD)?, person);
+                // (A hand there may hide it.)
+                eye.wearing = worn(&self.engine.things(image, person.head(), HEAD)?, person).filter(|on| *on || !near);
                 eye.head = (now.max(1), began.elapsed().as_millis() as u64);
                 scene.reading.wearing = eye.wearing;
             }
@@ -354,11 +362,12 @@ impl Looker {
         Ok(())
     }
 
-    /// What the last look found is still so.
+    /// What the last look found is still so. (One that missed his headset is no second one that did.)
     fn still(&self, side: usize, eye: &mut Eye, now: u64, image: &ColorImage) {
         eye.scene.at = Some(now);
         eye.scene.fresh_things = false;
-        eye.scene.reading.wearing = eye.wearing.filter(|_| eye.scene.sir.is_some());
+        let doubts = lock(&self.session.data).edges.doubts_headset();
+        eye.scene.reading.wearing = eye.wearing.filter(|on| eye.scene.sir.is_some() && (*on || !doubts));
         self.tell(side, eye.scene.clone(), image);
     }
 
@@ -429,9 +438,10 @@ fn close_up(scene: &Scene, whole: Rect) -> Rect {
     if part.is_positive() { part } else { whole }
 }
 
-/// Whether the close look at his head shows a headset. Not seen counts only where his face is.
+/// Whether the close look at his head shows a headset. Not seen counts only where his face is, and round his neck it is off.
 fn worn(things: &[Thing], person: &Person) -> Option<bool> {
-    let best = things.iter().filter(|t| matches!(t.name, "headphones" | "earphones")).map(|t| t.score).fold(0., f32::max);
+    let on_it = |t: &&Thing| matches!(t.name, "headphones" | "earphones") && person.face.is_none_or(|face| t.rect.center().y <= face.bottom());
+    let best = things.iter().filter(on_it).map(|t| t.score).fold(0., f32::max);
     if best >= 0.4 {
         Some(true)
     } else if best == 0. && person.face.is_some() {
@@ -475,6 +485,7 @@ async fn happened(session: &Session, tools: &ToolContext, event: Event, who: &st
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eframe::egui::{pos2, vec2};
 
     #[test]
     fn a_look_is_spent_on_what_moves_and_not_on_the_light() {
@@ -514,5 +525,9 @@ mod tests {
         assert_eq!(worn(&[thing("headphones", 0.33)], &person(true)), None);
         assert_eq!(worn(&[thing("microphone", 0.8)], &person(true)), Some(false));
         assert_eq!(worn(&[], &person(false)), None);
+        // Round his neck, as in a public picture: its middle a third of a face below his chin.
+        let he = Person { face: Some(Rect::from_min_size(pos2(100., 50.), vec2(40., 60.))), ..person(true) };
+        let at = |y: f32| [Thing { rect: Rect::from_center_size(pos2(120., y), vec2(50., 30.)), ..thing("headphones", 0.6) }];
+        assert_eq!((worn(&at(45.), &he), worn(&at(88.), &he), worn(&at(130.), &he)), (Some(true), Some(true), Some(false)));
     }
 }

@@ -1405,7 +1405,8 @@ pub fn set_voice_exclusive(on: bool) {
     TAP_EXCLUSIVE.store(on, Ordering::Release);
 }
 
-fn voice_exclusive() -> bool {
+/// His voice goes elsewhere alone (the TV, a phone call): the speaker of the PC is silent.
+pub fn voice_exclusive() -> bool {
     TAP_EXCLUSIVE.load(Ordering::Acquire) && VOICE_TAP.lock().unwrap_or_else(|e| e.into_inner()).is_some()
 }
 

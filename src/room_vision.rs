@@ -340,6 +340,7 @@ pub(super) struct Engine {
     things: Session,
     /// The finer finder of things, once it is open and quick enough here.
     finer: std::sync::mpsc::Receiver<Session>,
+    pub(super) fine: bool,
     /// (The thread that follows Sir's hand reads with them as well.)
     pub(super) hands: Arc<HandNets>,
 }
@@ -707,7 +708,7 @@ impl Engine {
         if !cfg!(test) && super::hands::learnt(Some(&dir.join("my_hands.bin"))) {
             tracing::info!("[camera] He knows Sir's own hands");
         }
-        Ok(Self { people: open(0)?, faces: open(1)?, identity: open(2)?, pose: open(3)?, things: open(6)?, finer: finer(dir.join(FINER.1)), hands: Arc::new(hands) })
+        Ok(Self { people: open(0)?, faces: open(1)?, identity: open(2)?, pose: open(3)?, things: open(6)?, finer: finer(dir.join(FINER.1)), fine: false, hands: Arc::new(hands) })
     }
 
     /// The faces alone, while a hand steers: they take less than the time to the next picture.
@@ -817,7 +818,7 @@ impl Engine {
     /// The things in this part of the picture.
     pub(super) fn things(&mut self, image: &ColorImage, part: Rect, size: [usize; 2]) -> ort::Result<Vec<Thing>> {
         if let Ok(finer) = self.finer.try_recv() {
-            self.things = finer;
+            (self.things, self.fine) = (finer, true);
         }
         things_by(&mut self.things, image, part, size)
     }

@@ -43,6 +43,7 @@ macro_rules! slot {
 const PARTS: &[Part] = &[
     ("ears", |_| crate::listening_lock::stands(), |_, was| crate::listening_lock::take_up(was)),
     ("standby", |_| crate::lifecycle::is_sleeping().then_some(Value::Null), |_, _| sleep_on()),
+    ("headset", |_| crate::headset::stands(), |_, was| crate::headset::take_up(was)),
     ("no voice", |tools| tools.modality.voice_muted().then_some(Value::Null), |tools, _| tools.modality.set_voice_muted(true)),
     slot!("night", crate::hud_feel::NIGHT_OVERRIDE),
     ("guests", |_| crate::speaker_id::guests_stand(), |_, was| crate::speaker_id::guests_take_up(was)),

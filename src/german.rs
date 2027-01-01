@@ -654,7 +654,7 @@ fn volume(s: &mut Said) -> Option<String> {
         return s.done().then(|| if span.is_some() { format!("don't talk{long}") } else { "be quiet".into() });
     }
     // (Himself.)
-    if s.take("ich höre dich nicht|ich höre dich kaum|ich kann dich nicht hören|ich kann dich kaum hören|ich verstehe dich kaum") {
+    if s.take("ich höre dich kaum|ich kann dich kaum hören|ich verstehe dich kaum") {
         return s.done().then(|| "speak louder".into());
     }
     let own = s.take("sprechen|sprich|spreche|rede|reden|sprichst|redest") || s.has("deine|deiner") && s.has("stimme|lautstärke") && s.take("stimme|lautstärke|deine|deiner");

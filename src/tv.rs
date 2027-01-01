@@ -1176,7 +1176,7 @@ fn as_said(original: &str) -> Option<Value> {
     });
     static BACK: LazyLock<Regex> = LazyLock::new(|| {
         rule(concat!(
-            r"stop (?:talking|speaking|answering) (?:from|on|through|via|over) TV|(?:leave|get off|go off|come off) TV|(?:come|go) back (?:from TV|(?:to|on) (?:the |my )?(?:pc|computer|speakers?))|(?:talk|speak|answer)(?: to me)? (?:from|on|through|at) (?:the |my )?(?:pc|computer|speakers?)(?: again)?",
+            r"stop (?:talking|speaking|answering) (?:from|on|through|via|over) TV|(?:leave|get off|go off|come off) TV|(?:come|go) back (?:from TV|(?:to|on) (?:the |my )?(?:pc|computer|speakers?))|(?:talk|speak|answer)(?: to me)? (?:from|on|through|at) (?:the |my )?(?:pc|computer)(?: again)?",
             r"|(?:sprich|rede|antworte)(?: wieder)? (?:am|vom|über den|auf dem) (?:pc|computer|rechner)|(?:verlass|verlasse) TV|(?:geh|komm)(?: wieder)? (?:vom|von) TV(?: weg| runter| zurück)?|(?:geh|komm)(?: wieder)? (?:zurück )?(?:zum|auf den|an den) (?:pc|computer|rechner)(?: zurück)?"
         ))
     });

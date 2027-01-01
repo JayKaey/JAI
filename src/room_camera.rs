@@ -356,6 +356,9 @@ struct Live {
     source: [String; 2],
     info: String,
     edges: events::Edges,
+    /// When a hand was at Sir's head last, and whether the finer finder looks for his headset there.
+    at_head: u64,
+    fine: bool,
     guests: Guests,
     /// How he holds himself (standing: true), and since when.
     posture: Option<(bool, u64)>,
@@ -385,6 +388,8 @@ impl Live {
             source: ["Connecting".into(), "Connecting".into()],
             info: "Preparing local vision".into(),
             edges: Default::default(),
+            at_head: 0,
+            fine: false,
             guests: Default::default(),
             posture: None,
             here: None,
@@ -993,6 +998,17 @@ pub fn hands_in_view() -> (Vec<Hand>, eframe::egui::Vec2) {
 
 pub fn reading() -> Reading {
     session().map(|s| lock(&s.data).edges.reading(s.now())).unwrap_or_default()
+}
+
+/// What he sees, for one who speaks aloud where Sir has his headset off (`headset`), and whether Sir's hands have just been at his head.
+/// None: he is not watching.
+pub fn headset() -> Option<(Reading, bool)> {
+    let s = session()?;
+    let (data, now) = (lock(&s.data), s.now());
+    let mut seen = data.edges.reading(now);
+    // (The smaller finder misses every second headset.)
+    seen.wearing = seen.wearing.filter(|on| *on || data.fine);
+    Some((seen, data.at_head > 0 && now.saturating_sub(data.at_head) < 10_000))
 }
 
 pub fn definition() -> Value {

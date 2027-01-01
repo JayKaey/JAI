@@ -95,6 +95,8 @@ pub const RELEASES: &[Release] = &[
         date: "2027-01-01",
         name: "He listens to every word",
         entries: &[
+            better_see("Your headset on the table", "While he watches, he sees that you don't wear it, and speaks from your monitors as well.", "headset"),
+            better_see("“I can't hear you”", "Your headset may lie somewhere: you hear him from your monitors at once.", "headset"),
             new("His app is a real app now", "Every page of it is Apple's own, in his colours: nothing of a web page is left in it.", "iphone_app"),
             better("He himself in the app", "The phone's graphics chip draws him, by the very code of the PC, on every page of the app."),
             better("His app is there at once", "It opens where you talk to him, in your theme, before the PC has said a word."),
@@ -2484,9 +2486,9 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "headset",
         title: "You hear him without your headset",
-        what: "A wireless headset that is switched off still counts as a speaker for the PC, because its receiver stays plugged in. So he asks the headset itself. While it is off, his voice comes from your monitors' speakers; a few seconds after you switch it on again he is back on the headset alone. Your music and your mixer stay as they are. He has a loudness of his own there: move the slider, or tell him to speak louder, while he speaks from the monitors.",
-        say: &["Jay, speak over my monitors when my headset is off.", "Jay, is my headset on?", "Jay, stay quiet when my headset is off."],
-        know: "For wireless Logitech headsets such as the G733. Every monitor with sound plays him (on Windows one speaker); pick a single one under Settings, Microphone, devices and memory. Should that one be gone, the others do it. A headset that lies on the table switched on counts as worn.",
+        what: "A wireless headset that is switched off still counts as a speaker for the PC, because its receiver stays plugged in. So he asks the headset itself. While it is off, his voice comes from your monitors' speakers; a few seconds after you switch it on again he is back on the headset alone. So it is with a headset that is on but not on your head: he sees that while he watches through the room camera, and without it you tell him. Your music and your mixer stay as they are. He has a loudness of his own there: move the slider, or tell him to speak louder, while he speaks from the monitors.",
+        say: &["Jay, I can't hear you.", "Jay, speak over my headset again.", "Jay, speak over my monitors when my headset is off.", "Jay, is my headset on?", "Jay, stay quiet when my headset is off."],
+        know: "For wireless Logitech headsets such as the G733. Every monitor with sound plays him (on Windows one speaker); pick a single one under Settings, Microphone, devices and memory. Should that one be gone, the others do it. The camera counts only once it has seen the headset on your head, and never in a call. Should he speak aloud while you wear it, tell him that you have it on, and he goes by your hands at your head alone until you switch the headset off.",
     },
     Explanation {
         id: "on_a_monitor",

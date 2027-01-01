@@ -1509,12 +1509,26 @@ Solaar's or Steam's device rules let programs talk to it). While it is off he is
 monitor and speaker with sound, and a few seconds after it is on again from the headset alone. "Is
 my headset on?" asks him. On Linux his voice is linked to the monitors beside its own way, so your
 mixer keeps it where you put it; on Windows, where a program has one output, it moves to the first
-speaker that is no headset and back. Settings, "Microphone, devices and memory", has "While your
-headset is off": every monitor and speaker, a single one, or none of it. "Speak over my monitors
-when my headset is off", "use the MM2400 when my headset is off" and "stay quiet when my headset
-is off" say the same. Should the chosen one be gone, he is heard from the others. His loudness there is one of its own: the slider, or "speak louder"
-while he speaks from there. What only Windows or Plasma plays, and your music, stays where it is.
-A headset that is on but lies on the table counts as worn.
+speaker that is no headset and back. Settings, "Microphone, devices and memory", has "While you
+don't wear your headset": every monitor and speaker, a single one, or none of it. "Speak over my
+monitors when my headset is off", "use the MM2400 when my headset is off" and "stay quiet when my
+headset is off" say the same. Should the chosen one be gone, he is heard from the others. His
+loudness there is one of its own: the slider, or "speak louder" while he speaks from there. What
+only Windows or Plasma plays, and your music, stays where it is.
+
+**A headset that is on but not on your head.** While he watches through the
+[room camera](#room-camera) he sees it: take the headset off, or hang it round your neck, and some
+seconds later he is heard from the monitors as well, until you wear it again. He is careful with
+that, since he would speak aloud while you wear it: his eyes count only once they have seen the
+headset on your head, only with the finer finder of things (on public pictures it found the headset
+in every one of 24 views of four people, the smaller one in half of them), and where your hands were
+not at your head right before, only after a minute. In a call he goes by the headset alone, and once
+he no longer watches, or saw nothing for five minutes, what he saw before counts no more. Without
+the camera, or where he is wrong, a word of yours does it: "I can't hear you", "I took my headset
+off" or "speak over my monitors" brings him to the monitors at once, "I have my headset on again" or
+"speak over my headset" back, and so does switching the headset off and on. At "I can't hear you" he
+looks first whether he was told to be silent or is muted in the mixer, and where no headset is in the
+way he speaks up.
 
 He also listens for what you mean while a sound is active. "That's too loud" after starting a
 focus sound lowers that sound. "The rain can stop" applies to rain. If he hears "the rain
