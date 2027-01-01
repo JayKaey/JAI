@@ -3952,7 +3952,7 @@ dependencies = [
 
 [[package]]
 name = "jai-ios"
-version = "3.124.0"
+version = "3.125.0"
 dependencies = [
  "base64 0.22.1",
  "block2 0.6.2",
