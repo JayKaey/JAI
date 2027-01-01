@@ -95,6 +95,7 @@ pub const RELEASES: &[Release] = &[
         date: "2027-01-01",
         name: "He listens to every word",
         entries: &[
+            better("His orb on the TV draws easier", "The TV's graphics chip makes its glow now, so fewer pictures of him come too late."),
             fixed("“Fahr den PC runter in einer Stunde”", "He forgot the hour. Now the time counts wherever it stands in the sentence."),
             fixed("“Mach Nicht stören an”", "He took the “nicht” for a “don't”. Now do not disturb goes on, and off the same way."),
             fixed("“Mute me for a second”", "He unmuted you after one second. Now you stay muted until you say so."),

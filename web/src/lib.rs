@@ -71,8 +71,8 @@ struct Stage {
     /// His voice's last moment, written by the page.
     sound: Vec<f32>,
     meshes: Vec<(u32, egui::Mesh)>,
-    /// (Texture, x, y, width, height, a whole new one, its pixels.)
-    pictures: Vec<(u32, [usize; 4], bool, Vec<Color32>)>,
+    /// (Texture, x, y, width, height, 1 a whole new one and 2 a glow's bare map, its pixels.)
+    pictures: Vec<(u32, [usize; 4], u32, Vec<Color32>)>,
     table: Vec<u32>,
 }
 
@@ -123,6 +123,8 @@ impl Stage {
             }
         });
         let of = |id: TextureId| if let TextureId::Managed(n) = id { n as u32 } else { u32::MAX };
+        let named = self.ctx.tex_manager();
+        let bare = |id: TextureId| holo::BY_THE_CARD.load(std::sync::atomic::Ordering::Relaxed) && named.read().meta(id).is_some_and(|meta| meta.name == "holo-bloom");
         self.pictures = out
             .textures_delta
             .set
@@ -133,13 +135,13 @@ impl Stage {
                     ImageData::Font(image) => (image.size, image.srgba_pixels(None).collect()),
                 };
                 let [x, y] = delta.pos.unwrap_or_default();
-                (of(id), [x, y, w, h], delta.pos.is_none(), pixels)
+                (of(id), [x, y, w, h], u32::from(delta.pos.is_none()) | u32::from(bare(id)) << 1, pixels)
             })
             .collect();
         self.meshes = self.ctx.tessellate(out.shapes, ppp).into_iter().filter_map(|part| if let Primitive::Mesh(mesh) = part.primitive { Some((of(mesh.texture_id), mesh)) } else { None }).collect();
         self.table.clear();
         for (id, [x, y, w, h], whole, pixels) in &self.pictures {
-            self.table.extend([*id, *x as u32, *y as u32, *w as u32, *h as u32, u32::from(*whole), pixels.as_ptr() as u32]);
+            self.table.extend([*id, *x as u32, *y as u32, *w as u32, *h as u32, *whole, pixels.as_ptr() as u32]);
         }
         for (id, mesh) in &self.meshes {
             self.table.extend([*id, mesh.vertices.as_ptr() as u32, mesh.vertices.len() as u32, mesh.indices.as_ptr() as u32, mesh.indices.len() as u32]);
@@ -155,6 +157,12 @@ pub extern "C" fn look(accent: u32, deep: u32, ink: u32, void: u32, alert: u32, 
         s.theme = holo_theme::Theme { accent: colour(accent), deep: colour(deep), ink: colour(ink), void: colour(void), alert: colour(alert) };
         s.core.style = if complex == 0 { CoreStyle::Simple } else { CoreStyle::Complex };
     });
+}
+
+/// Whether the page's graphics card blurs and colours his glow.
+#[no_mangle]
+pub extern "C" fn glow(by_the_card: u32) {
+    holo::BY_THE_CARD.store(by_the_card != 0, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// What he is doing (0 nothing, 1 listening, 2 thinking, 3 speaking), whether he sleeps, whether nothing has happened for

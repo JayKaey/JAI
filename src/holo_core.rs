@@ -262,10 +262,14 @@ impl Tilted {
     /// looks.
     pub fn arc(&self, radius: f32, from: f32, to: f32, n: usize, colour: Color32) -> (Vec<Pos2>, Vec<Color32>, Vec<f32>) {
         let (mut points, mut colours, mut sizes) = (Vec::with_capacity(n + 1), Vec::with_capacity(n + 1), Vec::with_capacity(n + 1));
-        for i in 0..=n {
-            let (at, z) = self.at(radius, from + (to - from) * i as f32 / n as f32);
+        // (Turned on from point to point: a sine and a cosine for each cost more than all the rest.)
+        let (depth, turn) = (Depth::new(), ((to - from) / n as f32).sin_cos());
+        let (mut sin, mut cos) = from.sin_cos();
+        for _ in 0..=n {
+            let (at, z) = self.place(radius * cos, radius * sin, 0.0);
+            (sin, cos) = (sin * turn.1 + cos * turn.0, cos * turn.1 - sin * turn.0);
             points.push(at);
-            colours.push(by_depth(colour, z, radius));
+            colours.push(depth.of(colour, z, radius));
             sizes.push(self.scale(z));
         }
         (points, colours, sizes)
@@ -299,12 +303,28 @@ pub(crate) fn fog(z: f32, radius: f32) -> f32 {
 /// behind it dims and falls back into the deep tone (a dim accent would read as olive). The
 /// colour keeps its own strength and opacity, so additive light stays additive.
 pub(crate) fn by_depth(colour: Color32, z: f32, radius: f32) -> Color32 {
-    let t = holo::theme();
-    let k = (z / radius.max(1.0)).clamp(-1.0, 1.0);
-    let (tone, share) = if k >= 0.0 { (t.hot(), 0.5 * k) } else { (t.deep(), -0.85 * k) };
-    let strength = colour.r().max(colour.g()).max(colour.b()) as f32 / tone.r().max(tone.g()).max(tone.b()).max(1) as f32;
-    let turn = |c: u8, d: u8| (c as f32 + ((d as f32 * strength).min(255.0) - c as f32) * share).round() as u8;
-    a(Color32::from_rgba_premultiplied(turn(colour.r(), tone.r()), turn(colour.g(), tone.g()), turn(colour.b(), tone.b()), colour.a()), fog(z, radius))
+    Depth::new().of(colour, z, radius)
+}
+
+/// The tones of [`by_depth`], read once for a whole line of points.
+struct Depth {
+    near: Color32,
+    far: Color32,
+}
+
+impl Depth {
+    fn new() -> Self {
+        let t = holo::theme();
+        Self { near: t.hot(), far: t.deep() }
+    }
+
+    fn of(&self, colour: Color32, z: f32, radius: f32) -> Color32 {
+        let k = (z / radius.max(1.0)).clamp(-1.0, 1.0);
+        let (tone, share) = if k >= 0.0 { (self.near, 0.5 * k) } else { (self.far, -0.85 * k) };
+        let strength = colour.r().max(colour.g()).max(colour.b()) as f32 / tone.r().max(tone.g()).max(tone.b()).max(1) as f32;
+        let turn = |c: u8, d: u8| (c as f32 + ((d as f32 * strength).min(255.0) - c as f32) * share + 0.5) as u8;
+        a(Color32::from_rgba_premultiplied(turn(colour.r(), tone.r()), turn(colour.g(), tone.g()), turn(colour.b(), tone.b()), colour.a()), fog(z, radius))
+    }
 }
 
 /// How far the simple core's band and its orbits have turned: faster while he thinks, without

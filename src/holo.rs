@@ -273,6 +273,10 @@ fn brightness(c: Color32) -> f32 {
 
 // --------------------------------------------------------------------------------- bloom ----
 
+/// Whether the page's graphics card makes the glow out of the bare map.
+#[cfg(target_arch = "wasm32")]
+pub static BY_THE_CARD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Light that spills. Lines put their energy into a small map; the map is blurred twice (a
 /// tight glow that hugs the line, a wide one that fills the air), coloured by brightness
 /// ([`glow_colour`]) and laid under the sharp lines. This is what makes a ring of light look
@@ -313,7 +317,7 @@ impl Bloom {
 
     /// A line of brightness `e` (per point of its length: long or short, it glows the same).
     pub fn line(&mut self, from: Pos2, to: Pos2, e: f32) {
-        let cells = (to - from).length() * self.per_point;
+        let cells = long(to - from) * self.per_point;
         let n = (cells / 0.7).ceil().max(1.0) as usize;
         let each = e * cells.max(0.3) / n as f32;
         for s in 0..n {
@@ -409,6 +413,14 @@ impl Bloom {
         (half, w)
     }
 
+    /// The map as the lines filled it, each cell's energy as the four bytes of a number: a page's graphics card blurs and colours it
+    /// as `image` does (`assets/core.js`), which took half the time of a picture on a TV's processor.
+    #[cfg(target_arch = "wasm32")]
+    fn raw(&self, strength: f32) -> egui::ColorImage {
+        let bytes = |e: &f32| (e * strength).to_le_bytes();
+        egui::ColorImage { size: [self.w, self.h], pixels: self.energy.iter().map(|e| { let [r, g, b, a] = bytes(e); Color32::from_rgba_premultiplied(r, g, b, a) }).collect() }
+    }
+
     /// The glow as a picture: premultiplied light with no alpha (it adds to what is under it).
     fn image(&self, strength: f32) -> egui::ColorImage {
         let (tight, (wide, across)) = (self.tight(), self.wide());
@@ -435,6 +447,9 @@ impl Bloom {
         if strength <= 0.0 || self.energy.iter().all(|e| *e <= 0.0) {
             return;
         }
+        #[cfg(target_arch = "wasm32")]
+        let image = if BY_THE_CARD.load(std::sync::atomic::Ordering::Relaxed) { self.raw(strength) } else { self.image(strength) };
+        #[cfg(not(target_arch = "wasm32"))]
         let image = self.image(strength);
         let ctx = p.ctx();
         // (Read first, set outside: the context's lock is not re-entrant.)
@@ -463,6 +478,12 @@ pub fn mix(from: Color32, to: Color32, t: f32) -> Color32 {
 }
 
 // ------------------------------------------------------------------------------ geometry ----
+
+/// How long `v` is, by the square root alone: `Vec2::length` goes through the library's `hypot`, several times as slow, and a picture
+/// of his core asks for thousands.
+fn long(v: Vec2) -> f32 {
+    (v.x * v.x + v.y * v.y).sqrt()
+}
 
 pub fn ppp(p: &Painter) -> f32 {
     p.ctx().pixels_per_point()
@@ -562,18 +583,21 @@ impl Light {
         let width = |i: usize| widths[i.min(widths.len() - 1)];
         let dir = |i: usize, j: usize| {
             let d = points[j] - points[i];
-            let len = d.length();
+            let len = long(d);
             if len > 1e-5 { d / len } else { Vec2::ZERO }
         };
-        let mut first = 0;
-        let mut last_row = None;
+        let mut last_row: Option<u32> = None;
         let count = if closed { n + 1 } else { n };
+        self.mesh.reserve_vertices(4 * count);
+        self.mesh.reserve_triangles(6 * count);
+        let mut before = if closed { dir(n - 1, 0) } else { dir(0, 1) };
         for k in 0..count {
-            let i = k % n;
-            let before = if i == 0 { if closed { dir(n - 1, 0) } else { dir(0, 1) } } else { dir(i - 1, i) };
-            let after = if i + 1 == n { if closed { dir(n - 1, 0) } else { dir(n - 2, n - 1) } } else { dir(i, i + 1) };
-            let tangent = (before + after).normalized();
-            let tangent = if tangent == Vec2::ZERO { after } else { tangent };
+            let i = if k == n { 0 } else { k };
+            let after = if i + 1 < n { dir(i, i + 1) } else if closed { dir(i, 0) } else { before };
+            let along = before + after;
+            before = after;
+            let len = long(along);
+            let tangent = if len > 0.0 { along / len } else { after };
             // A mitre keeps the width through a bend (capped: a hairpin would shoot out).
             let mitre = (1.0 / tangent.dot(after).abs().max(0.5)).min(2.0);
             let normal = vec2(-tangent.y, tangent.x) * mitre;
@@ -581,24 +605,22 @@ impl Light {
             let (half, dim) = if width(i) < f { (f / 2.0, (width(i) / f).max(0.0)) } else { (width(i) / 2.0, 1.0) };
             let c = if dim < 1.0 { a(colours[i.min(colours.len() - 1)], dim) } else { colours[i.min(colours.len() - 1)] };
             let at = points[i];
-            let row = [
-                self.vertex(at - normal * (half + f), Color32::TRANSPARENT),
-                self.vertex(at - normal * half, c),
-                self.vertex(at + normal * half, c),
-                self.vertex(at + normal * (half + f), Color32::TRANSPARENT),
-            ];
-            if k == 0 {
-                first = row[0];
-            }
-            if let Some(prev) = last_row {
-                let prev: [u32; 4] = prev;
-                for s in 0..3 {
-                    self.quad(prev[s], prev[s + 1], row[s], row[s + 1]);
-                }
+            let row = self.mesh.vertices.len() as u32;
+            let corner = |pos: Pos2, color: Color32| egui::epaint::Vertex { pos, uv: egui::epaint::WHITE_UV, color };
+            self.mesh.vertices.extend_from_slice(&[
+                corner(at - normal * (half + f), Color32::TRANSPARENT),
+                corner(at - normal * half, c),
+                corner(at + normal * half, c),
+                corner(at + normal * (half + f), Color32::TRANSPARENT),
+            ]);
+            if let Some(p) = last_row {
+                let (a, b) = (|s: u32| p + s, |s: u32| row + s);
+                self.mesh.indices.extend_from_slice(&[
+                    a(0), a(1), b(0), a(1), b(1), b(0), a(1), a(2), b(1), a(2), b(2), b(1), a(2), a(3), b(2), a(3), b(3), b(2),
+                ]);
             }
             last_row = Some(row);
         }
-        let _ = first;
         if let Some(bloom) = &mut self.bloom {
             // A wider line gives more light, a hairline its share.
             let gain = |i: usize, j: usize| ((width(i) + width(j)) / 2.0 / f).clamp(0.5, 5.0);
@@ -630,14 +652,15 @@ impl Light {
         }
         let k = brightness(colour);
         let mid = lit(mix(colour, self.warm, 0.7), 1.0).gamma_multiply(k * 0.30);
-        let dir = |i: usize, j: usize| (points[j] - points[i]).normalized();
+        let unit = |v: Vec2| { let len = long(v); if len > 0.0 { v / len } else { v } };
+        let dir = |i: usize, j: usize| unit(points[j] - points[i]);
         let mut last_row: Option<[u32; 5]> = None;
         let count = if closed { n + 1 } else { n };
         for s in 0..count {
             let i = s % n;
             let before = if i == 0 { if closed { dir(n - 1, 0) } else { dir(0, 1) } } else { dir(i - 1, i) };
             let after = if i + 1 == n { if closed { dir(n - 1, 0) } else { dir(n - 2, n - 1) } } else { dir(i, i + 1) };
-            let tangent = (before + after).normalized();
+            let tangent = unit(before + after);
             let tangent = if tangent == Vec2::ZERO { after } else { tangent };
             let normal = vec2(-tangent.y, tangent.x);
             let at = points[i];
