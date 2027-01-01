@@ -62,7 +62,7 @@ pub use guess::mark as guessed;
 pub use hands::{Hand, Shape, Sign};
 #[cfg(test)]
 pub use remote::FORESAW;
-pub use remote::{foresees, holds_view, is_new_sign, keep as keep_moves, moves, ring, scaled, screens_known, stays, takes_hold, taught, teach, to_edit, Doing, Edit, Taught};
+pub use remote::{foresees, holds_view, is_new_sign, keep as keep_moves, moves, ring, scaled, screens_known, stays, takes_hold, taught, teach, to_edit, unsure, Doing, Edit, Taught};
 pub use targets::{controls_wanted, drawn};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -966,6 +966,15 @@ pub fn preview() -> Option<Preview> {
         doing: data.doing.clone(),
         news: data.news.iter().cloned().collect(),
         photo: data.photo.map(|at| (live.desk(), at)),
+    })
+}
+
+/// Several people are there and he cannot tell which one is Sir: nobody's hands steer.
+pub(crate) fn cannot_tell() -> bool {
+    session().is_some_and(|session| {
+        let (data, desk) = (lock(&session.data), session.desk());
+        let scene = &data.scenes[desk];
+        scene.look.company && scene.sir.is_none() && scene.look.people.len() > 1
     })
 }
 

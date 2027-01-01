@@ -321,6 +321,17 @@ pub struct Doing {
     pub other: Option<Hand>,
     /// What it did last, and when.
     pub last: Option<(String, Instant)>,
+    /// It is only held up, and takes no hold: why.
+    pub unsure: Option<&'static str>,
+}
+
+/// A hand held up among several people that is nobody's for all he sees. (Sir, 2026-12-27: what
+/// keeps his hands out has to be shown, and why.)
+static UNSURE: Mutex<Option<(Instant, Doing)>> = Mutex::new(None);
+
+/// That hand, while it is held up. (A look may miss it.)
+pub fn unsure() -> Option<Doing> {
+    lock(&UNSURE).as_ref().filter(|(at, _)| at.elapsed() < Duration::from_millis(700)).map(|(_, doing)| doing.clone())
 }
 
 pub(super) struct Remote {
@@ -535,6 +546,17 @@ fn strangers(look: &Look, hand: &Hand, sir: usize, before: u8) -> u8 {
     }
 }
 
+/// A hand that has been held up for half a second and cannot be told to be Sir's or somebody
+/// else's, and why.
+fn doubted<'a>(look: &Look, hands: &'a [Hand], sir: Option<usize>, lies: &dyn Fn(&Hand) -> u64) -> Option<(&'a Hand, &'static str)> {
+    let why = |hand: &Hand| match (sir, look.whose(hand)) {
+        (None, _) => Some("I can't make out your face"),
+        (_, None) => Some("I can't tell if it's yours"),
+        _ => None,
+    };
+    hands.iter().filter(|hand| look.company && raised(hand) && lies(hand) > 500).find_map(|hand| Some((hand, why(hand)?)))
+}
+
 /// Whether a hand shows the sign with which Sir's takes hold.
 pub(super) fn raised(hand: &Hand) -> bool {
     Seen::of(hand).starts(moves().start) > 0.2
@@ -590,6 +612,16 @@ impl Remote {
     /// The one hand does its part of a gesture for both.
     pub fn waits_for_both(&self) -> bool {
         self.control.waits_for_both()
+    }
+
+    /// The card at the edge of the screen shows a hand that takes no hold, and why.
+    pub fn doubts(&self, at: u64, look: &Look, hands: &[Hand], sir: Option<usize>) {
+        let Some((hand, why)) = doubted(look, hands, sir, &|hand| self.still.long(at, hand)).filter(|_| !self.held()) else { return };
+        let new = unsure().is_none();
+        *lock(&UNSURE) = Some((Instant::now(), Doing { deed: None, step: None, hand: hand.clone(), other: None, last: None, unsure: Some(why) }));
+        if new {
+            crate::gui::refresh();
+        }
     }
 
     /// What the PC does along with his hands, and whether it takes both.
@@ -718,7 +750,7 @@ impl Remote {
         if let Some(hand) = hand.filter(|_| self.control.held()) {
             let mut data = lock(&self.session.data);
             let last = data.doing.take().and_then(|doing| doing.last);
-            data.doing = Some(Doing { deed: self.control.does().cloned(), step: self.control.step(), hand: hand.clone(), other: other.cloned(), last });
+            data.doing = Some(Doing { deed: self.control.does().cloned(), step: self.control.step(), hand: hand.clone(), other: other.cloned(), last, unsure: None });
             drop(data);
             if !HELD.swap(true, Ordering::AcqRel) {
                 crate::gui::refresh();
@@ -1323,6 +1355,14 @@ mod tests {
         let pair = [hand(pos2(600., 300.), 60.), hand(pos2(690., 300.), 50.)];
         assert_eq!(his(&asleep, &pair, Some((pos2(600., 288.), 3., Some(pos2(680., 290.)))), 33), [Some(600.), Some(690.)]);
         assert_eq!(his(&asleep, &pair, Some((pos2(600., 288.), 3., None)), 33), [Some(600.), None]);
+        // Held up for a moment, the card says why it takes no hold: nobody can tell whose it is, or which of them is
+        // Sir. Not while it is plainly the friend's, and not at once.
+        let raised = [hand(pos2(590., 300.), 60.)];
+        let says = |look: &Look, hands: &[Hand], sir, lies: u64| doubted(look, hands, sir, &|_| lies).map(|(_, why)| why);
+        assert_eq!(says(&asleep, &raised, Some(0), 600), Some("I can't tell if it's yours"));
+        assert_eq!(says(&asleep, &raised, None, 600), Some("I can't make out your face"));
+        assert_eq!((says(&asleep, &raised, Some(0), 300), says(&crossed, &hands, Some(0), 600), says(&crossed, &hands, Some(1), 600)), (None, None, None));
+        assert_eq!(says(&Look { company: false, ..asleep.clone() }, &raised, None, 600), None, "alone nothing of it");
         // On two arms at once the faces tell it, or nobody.
         assert_eq!(his(&two(pos2(430., 335.), pos2(425., 322.)), &hands, None, 0), [Some(430.), None]);
         assert_eq!(his(&two(pos2(602., 303.), pos2(598., 303.)), &[hand(pos2(600., 300.), 60.)], None, 0), [None, None]);

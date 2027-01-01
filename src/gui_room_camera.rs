@@ -268,6 +268,8 @@ impl Panel {
         }
         if let Some(game) = camera::kept_out() {
             ui.label(RichText::new(format!("Your hands have no say while {game} is in front.")).color(holo::theme().accent()));
+        } else if camera::cannot_tell() {
+            ui.label(RichText::new("Several people are here, and I can't tell which one is you: nobody's hands steer.").color(holo::theme().accent()));
         }
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 22.;
@@ -391,6 +393,9 @@ fn readings(ui: &mut Ui, preview: &camera::Preview) {
 
 /// What his hands do right now, and how they go on.
 fn mode(doing: &Doing) -> (String, &'static str) {
+    if let Some(why) = doing.unsure {
+        return ("Whose hand?".into(), why);
+    }
     if let (Some(Deed::Window | Deed::Size), Some(turns)) = (&doing.deed, camera::holds_view()) {
         return ("In your hand".into(), if turns { "Turn it, let go and it spins on" } else { "It goes where your hand goes" });
     }
@@ -721,14 +726,17 @@ pub(super) fn hand_card(ctx: &egui::Context) {
     let ppp = ctx.native_pixels_per_point().unwrap_or(1.).max(0.5);
     let doing = camera::doing().filter(|_| !ctx.embed_viewports());
     marks(ctx, doing.is_some(), ppp);
-    let at = doing.and_then(|_| crate::wallpaper::monitor_in_use(&crate::monitors::recent())).map(|monitor| {
+    let shown = doing.is_some() || !ctx.embed_viewports() && camera::unsure().is_some();
+    let at = shown.then(|| crate::wallpaper::monitor_in_use(&crate::monitors::recent())).flatten().map(|monitor| {
         camera::scaled(ppp);
         let [_, top, right, bottom] = monitor.work.map(|v| v as f32 / ppp);
         pos2(right - CARD.x - 24., (top + bottom - CARD.y) / 2.)
     });
     overlay(ctx, HAND_TITLE, &HAND, at.map(|at| Rect::from_min_size(at, CARD)), |ctx, open| {
-        if let Some(doing) = camera::doing() {
-            card(&ctx.layer_painter(egui::LayerId::background()), ctx.screen_rect(), &doing, open);
+        match camera::doing().or_else(camera::unsure) {
+            Some(doing) => card(&ctx.layer_painter(egui::LayerId::background()), ctx.screen_rect(), &doing, open),
+            // (The HUD takes the card away.)
+            None => ctx.request_repaint_of(ViewportId::ROOT),
         }
         ctx.request_repaint_after(Duration::from_millis(33));
     });
@@ -905,15 +913,17 @@ fn card(p: &Painter, r: Rect, doing: &Doing, open: f32) {
     crate::holo_frame::card(p, crate::holo_frame::unfolded(r, open), 0.75, 1.);
     let ink = |alpha: f32| holo::a(t.ink(), alpha * ((open - 0.6) / 0.4).max(0.));
     let (name, next) = mode(doing);
-    let name = holo::galley_within(p, Face::Label, &name, 11., holo::a(t.accent(), open), r.width() - 28.);
-    p.galley(r.min + vec2(14., 13.), name, t.accent());
+    // (Yellow is what is live: a hand that takes no hold is not.)
+    let live = if doing.unsure.is_some() { t.ink() } else { t.accent() };
+    let name = holo::galley_within(p, Face::Label, &name, 11., holo::a(live, open), r.width() - 28.);
+    p.galley(r.min + vec2(14., 13.), name, live);
     holo::rule(p, r.min + vec2(14., 32.), pos2(r.right() - 14., r.top() + 32.), ink(0.16));
     // His hands as in a mirror, always as large.
     let mut light = Light::new(p);
     let mut show = |hand: &Hand, x: f32, size: f32| {
         let (palm, scale, middle) = (hand.palm(), size / hand.long(), pos2(r.center().x + x, r.top() + 146.));
         let points: Vec<Pos2> = hand.points.iter().map(|q| middle + vec2(palm.x - q.x, q.y - palm.y) * scale).collect();
-        bones(&mut light, &points, hand.up, t.accent(), if size < 50. { 1.3 } else { 1.8 });
+        bones(&mut light, &points, hand.up, live, if size < 50. { 1.3 } else { 1.8 });
         if hand.up[1] && hand.gap < 1. {
             // How near the thumb is to a pinch.
             let near = 1. - hand.gap.clamp(0., 1.);
@@ -931,7 +941,7 @@ fn card(p: &Painter, r: Rect, doing: &Doing, open: f32) {
     }
     light.paint(p);
     let done = doing.last.as_ref().filter(|(_, at)| at.elapsed() < Duration::from_secs(2)).map(|(what, _)| what.as_str());
-    let (words, colour) = done.map_or((next, ink(0.7)), |done| (done, t.accent()));
+    let (words, colour) = done.map_or((next, ink(if doing.unsure.is_some() { 1. } else { 0.7 })), |done| (done, t.accent()));
     let g = holo::galley_within(p, Face::Body, words, 13., colour, r.width() - 24.);
     p.galley(pos2(r.center().x - g.size().x / 2., r.bottom() - 28.), g, colour);
 }
@@ -1190,21 +1200,22 @@ mod tests {
             (Some(Deed::Volume), None, [false, true, true, true, false], Some("Volume 42 %")),
             (Some(Deed::Size), None, [true, true, false, false, false], None),
             (None, Some((1, 3)), [false; 5], None),
+            (None, None, [true; 5], None),
         ];
-        let mut stage = Stage::new(vec2(5. * (CARD.x + 16.) + 16., CARD.y + 32.));
+        let mut stage = Stage::new(vec2(6. * (CARD.x + 16.) + 16., CARD.y + 32.));
         let frame = stage.frames(2, &mut |ctx| {
             let p = ctx.layer_painter(egui::LayerId::background());
             p.rect_filled(ctx.screen_rect(), 0., Color32::from_gray(70));
             for (i, (deed, step, up, last)) in deeds.iter().enumerate() {
                 let r = Rect::from_min_size(pos2(16. + i as f32 * (CARD.x + 16.), 16.), CARD);
                 let hand = |x: f32| hand(pos2(x, 300.), 110., *up);
-                let doing = Doing { deed: deed.clone(), step: *step, hand: hand(600.), other: (*deed == Some(Deed::Size)).then(|| hand(900.)), last: last.map(|l| (l.to_string(), Instant::now())) };
+                let doing = Doing { deed: deed.clone(), step: *step, hand: hand(600.), other: (*deed == Some(Deed::Size)).then(|| hand(900.)), last: last.map(|l| (l.to_string(), Instant::now())), unsure: (i == 5).then_some("I can't tell if it's yours") };
                 card(&p, r, &doing, 2.);
             }
         });
         stage.raster(&frame).save("hand_card");
         assert_eq!(visual::clipped_text(&frame), Vec::<String>::new());
-        for words in ["Ready", "Pointer", "Volume 42 %", "Apart or together", "Step 1 of 3"] {
+        for words in ["Ready", "Pointer", "Volume 42 %", "Apart or together", "Step 1 of 3", "Whose hand?"] {
             assert!(!frame.find_text(words).is_empty(), "{words}");
         }
     }

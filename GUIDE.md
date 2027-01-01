@@ -2891,7 +2891,8 @@ mode” ends that.
 With others in the room, only your own hands count. He knows you by your face (“remember my face”),
 which he then reads every other second, and follows each arm to its hand, so a friend's hand in
 front of you steers nothing, and yours does in front of them. While he sees no arm that leads to a
-hand, and it is about as near to both of you, it counts for nobody. If your face was never shown to
+hand, and it is about as near to both of you, it counts for nobody. Hold up your palm then, and the
+small card at the edge of the screen says why it takes no hold. If your face was never shown to
 him, you are the one who was there first.
 
 ### He guesses with you

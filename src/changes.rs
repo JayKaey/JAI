@@ -100,6 +100,7 @@ pub const RELEASES: &[Release] = &[
             new("Settings on your phone", "More, Settings: his version and the app's, “Renew it now”, and every setting of his as a switch.", "iphone_app"),
             fixed("Renewing your phone's app", "Apple took the kept sign-in for an hour only. Sign in once more, and it holds for a year."),
             fixed("Only your hands, also among friends", "He knows you by your face and follows each arm to its hand. Nobody else's hand counts."),
+            added("Whose hand is that?", "Among friends the small card says why a raised hand takes no hold of your PC."),
             fixed("A window you let go of by hand", "It still lines up with edges and other windows, and keeps the size you gave it."),
             added("A camera you no longer have", "“Remove the other camera from my room camera” takes it out, and its login with it."),
             fixed("Spoken of, he stays silent", "“… better than Jay”, “… nur bei Jay”: said about him to a friend, it calls him no more."),

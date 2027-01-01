@@ -196,6 +196,7 @@ impl Fingers {
         let steers = self.remote.his(at, &look, &hands, sir)[0];
         let seen = steers.is_some();
         self.remote.see(at, &look, &hands, sir, speaking);
+        self.remote.doubts(at, &look, &hands, sir);
         let behind = frame.at.elapsed();
         let both = seen && hands.len() < 2 && self.remote.wants_both() && at.saturating_sub(self.sought) >= if self.remote.waits_for_both() { 0 } else { OTHER };
         if follows && !alone && !self.seeking && (!seen || both) {
