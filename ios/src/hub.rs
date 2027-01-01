@@ -625,10 +625,14 @@ impl Hub {
         }
     }
 
-    /// A key of the lock screen's, as an order of Sir's.
-    pub fn order(self: &Arc<Self>, words: &'static str) {
-        let of = Arc::clone(self);
-        std::thread::spawn(move || of.places.ask("POST", "/api/chat", Some(("application/json", json!({ "text": words }).to_string().as_bytes())), Duration::from_secs(60)));
+    /// A word over whatever page is looked at.
+    pub fn notes(&self, what: &str) {
+        self.tell(&json!({ "note": what }));
+    }
+
+    /// J.A.I. inside the app answers, since the PC does not.
+    pub fn inside(&self) -> bool {
+        self.places.is_inside()
     }
 }
 

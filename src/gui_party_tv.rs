@@ -308,27 +308,47 @@ fn write(mut pipe: ChildStdin, pictures: Receiver<(Vec<u8>, u64)>, used: Sender<
 /// What the PC plays, sample by sample as it plays it, to the page at the other end of `to`: until `stop`, or until nobody
 /// takes it any more. (It is heard there ten times sooner than a film, which has to be stored before it runs.)
 pub(crate) fn plain(mut to: &TcpStream, stop: &AtomicBool) {
-    let Ok(Sound { form, second, next, mut follow }) = heard() else {
+    let Ok(sound) = heard() else {
         // (Then the page asks for the film, and that says what is wrong.)
         let _ = to.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         return;
     };
     // (Every second word of what ffmpeg is told: "s16le 48000 2".)
-    let form: Vec<&str> = form.split(' ').skip(1).step_by(2).collect();
+    let form: Vec<&str> = sound.form.split(' ').skip(1).step_by(2).collect();
     let head = format!("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nX-Sound: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", form.join(" "));
-    if to.set_nodelay(true).and_then(|()| to.write_all(head.as_bytes())).is_err() {
-        return;
+    if to.set_nodelay(true).and_then(|()| to.write_all(head.as_bytes())).is_ok() {
+        hands_on(sound, || to.try_clone().ok(), &[stop]);
     }
+}
+
+/// … made into a `form` of ffmpeg's on its way, for the phone: begun as soon as it is asked for, and a tenth of a second behind.
+pub(crate) fn plain_as(form: &str, to: &TcpStream, stop: &AtomicBool) -> Result<(), String> {
+    let (ffmpeg, sound) = (crate::features::find_tool("ffmpeg").ok_or("ffmpeg is missing")?, heard()?);
+    let mut command = Command::new(ffmpeg);
+    command.args(format!("-hide_banner -loglevel error -probesize 32 -analyzeduration 0 {} -i pipe:0 {form}", sound.form).split(' ')).stdin(Stdio::piped()).stderr(Stdio::null());
+    let (mut writer, gone) = recorder::sent(&mut command, Some(to))?;
+    let takes = Mutex::new(writer.stdin.take());
+    hands_on(sound, || lock(&takes).take(), &[stop, &gone]);
+    recorder::finish(&mut writer, Duration::from_secs(1));
+    Ok(())
+}
+
+/// Hands on what is heard, until one of these is set or nobody takes it any more.
+fn hands_on<W: Write>(Sound { second, next, mut follow, .. }: Sound, opened: impl Fn() -> Option<W> + Send, ends: &[&AtomicBool]) {
     let over = &AtomicBool::new(false);
     std::thread::scope(|threads| {
         threads.spawn(move || {
             // (Linux' recorder hands silence over by itself.)
-            listen(next, second, if cfg!(windows) { 0.08 } else { f64::INFINITY }, || to.try_clone().ok(), &Mutex::new(None), over);
+            listen(next, second, if cfg!(windows) { 0.08 } else { f64::INFINITY }, opened, &Mutex::new(None), over);
             over.store(true, Ordering::Release);
         });
-        while !stop.load(Ordering::Acquire) && !over.load(Ordering::Acquire) {
-            follow();
-            std::thread::sleep(Duration::from_secs(1));
+        let mut looks = 0;
+        while !over.load(Ordering::Acquire) && !ends.iter().any(|end| end.load(Ordering::Acquire)) {
+            if looks % 10 == 0 {
+                follow();
+            }
+            looks += 1;
+            std::thread::sleep(Duration::from_millis(100));
         }
         over.store(true, Ordering::Release);
         drop(follow);
@@ -337,8 +357,8 @@ pub(crate) fn plain(mut to: &TcpStream, stop: &AtomicBool) {
 
 /// Hands the sound on down the line that is `opened`, and sets the film's clock by it. Where nothing comes for longer than
 /// `patience` (s), that is silence.
-fn listen(mut next: impl FnMut() -> Option<Vec<u8>>, second: usize, patience: f64, opened: impl Fn() -> Option<TcpStream>, clock: &Mutex<Option<Clock>>, over: &AtomicBool) {
-    let (mut line, mut waiting, mut sound) = (None::<TcpStream>, Vec::new(), 0);
+fn listen<W: Write>(mut next: impl FnMut() -> Option<Vec<u8>>, second: usize, patience: f64, opened: impl Fn() -> Option<W>, clock: &Mutex<Option<Clock>>, over: &AtomicBool) {
+    let (mut line, mut waiting, mut sound) = (None::<W>, Vec::new(), 0);
     while !over.load(Ordering::Acquire) {
         let Some(piece) = next() else { return };
         let seconds = |bytes: usize| bytes as f64 / second as f64;

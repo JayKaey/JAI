@@ -158,7 +158,13 @@ jobs:
       - name: Build
         working-directory: ios
         shell: bash
-        run: cargo build --release --target aarch64-apple-ios --features inside --config profile.release.package.jai.opt-level=1 2>&1 | tee ../build.txt || { cd ..; eval "$FAILED"; }
+        # (GitHub's Mac can't look up a server's name now and then: then it is tried again, and not the whole release for nothing.)
+        run: |
+          for n in 1 2 3; do
+            cargo build --release --target aarch64-apple-ios --features inside --config profile.release.package.jai.opt-level=1 2>&1 | tee ../build.txt && exit 0
+            grep -q "failed to download\|failed to lookup" ../build.txt || break; sleep 30
+          done
+          cd ..; eval "$FAILED"
       - uses: actions/upload-artifact@v7
         with:
           name: ios-him

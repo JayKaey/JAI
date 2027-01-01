@@ -152,7 +152,7 @@ pub struct Parts {
     pub places: Arc<Places>,
     pub hub: Arc<Hub>,
     pub door: Arc<Door>,
-    sound: Arc<Sound>,
+    pub sound: Arc<Sound>,
 }
 pub static PARTS: OnceLock<Parts> = OnceLock::new();
 
@@ -367,9 +367,21 @@ pub fn follows(is: bool) {
 /// What the PC plays sounds on this device, or no longer.
 pub fn listens(on: bool) {
     if let Some(parts) = PARTS.get() {
-        parts.sound.radio(on.then(|| parts.door.address().replace("/?pass=", "/api/sound.mp3?pass=")));
+        parts.sound.listens(on);
         parts.hub.radio_is(on);
     }
+}
+
+/// The app's own door stands open. (The system may have taken it away while the app slept.)
+pub fn opens_again() {
+    if let Some(parts) = PARTS.get().filter(|parts| !parts.door.stands()) {
+        parts.door.again();
+    }
+}
+
+/// Sir pauses the PC's sound here, or goes on (None: the other way than it stands on the lock screen). Whether it is paused then.
+pub fn holds(is: Option<bool>) -> bool {
+    PARTS.get().is_some_and(|parts| parts.sound.holds(is))
 }
 
 define_class!(
@@ -762,10 +774,7 @@ define_class!(
             parts.places.awake(Duration::from_secs(60));
             screens::awake(true);
             std::thread::spawn(move || {
-                // (The system may have taken the door away while the app slept.)
-                if !parts.door.stands() {
-                    parts.door.again();
-                }
+                opens_again();
                 parts.hub.again();
             });
         }

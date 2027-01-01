@@ -3979,6 +3979,7 @@ dependencies = [
  "ring",
  "rustls",
  "serde_json",
+ "symphonia",
  "webpki-roots 1.0.12",
 ]
 

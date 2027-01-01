@@ -4,30 +4,31 @@
 //! nothing.
 
 use crate::hub::Hub;
+use crate::mp3::Mp3;
+use crate::radio::{Does, Radio, Store};
 use crate::{device, wav};
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
-use objc2::{msg_send, AnyThread};
-use objc2_av_foundation::AVPlayer;
+use objc2::AnyThread;
 use objc2_avf_audio::{
     AVAudioApplication, AVAudioEngine, AVAudioEngineConfigurationChangeNotification, AVAudioFormat, AVAudioPCMBuffer, AVAudioPlayerNode, AVAudioPlayerNodeBufferOptions, AVAudioSession, AVAudioSessionCategoryOptions,
-    AVAudioSessionCategoryPlayAndRecord, AVAudioSessionCategoryPlayback, AVAudioSessionInterruptionNotification, AVAudioSessionMediaServicesWereResetNotification, AVAudioSessionModeDefault, AVAudioTime,
+    AVAudioSessionCategoryPlayAndRecord, AVAudioSessionCategoryPlayback, AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionOptionKey, AVAudioSessionInterruptionType, AVAudioSessionInterruptionTypeKey, AVAudioSessionMediaServicesWereResetNotification, AVAudioSessionModeDefault, AVAudioSessionRouteChangeNotification, AVAudioSessionRouteChangeReason, AVAudioSessionRouteChangeReasonKey, AVAudioSessionSetActiveOptions, AVAudioTime,
 };
-use objc2_foundation::{NSError, NSNotification, NSNotificationCenter, NSString, NSURL};
+use objc2_foundation::{NSError, NSNotification, NSNotificationCenter, NSNumber, NSString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const NOT_ALLOWED: &str = "J.A.I. may not use the microphone: allow it in Settings > J.A.I.";
 const TAKEN: &str = "He hears nothing now: a call or another app has the microphone.";
 
-/// What plays one after the other, and how many samples a second it has.
+/// What plays one after the other: how many sides it has, and how many samples a second.
 struct Mouth {
     node: Retained<AVAudioPlayerNode>,
+    sides: u32,
     rate: u32,
 }
 
@@ -37,7 +38,9 @@ struct Engine {
     voice: Mouth,
     #[cfg(feature = "inside")]
     inner: Mouth,
-    radio: Option<Retained<AVPlayer>>,
+    /// What the PC plays, and how much of it lies ready.
+    radio: Mouth,
+    store: Store,
     /// The microphone hangs on it.
     hears: bool,
 }
@@ -54,11 +57,27 @@ pub struct Sound {
     gave: AtomicU64,
     began: Instant,
     ringing: AtomicBool,
+    /// Until when his voice sounds (ms since the start).
+    says: AtomicU64,
+    /// What the PC plays, here.
+    radio: Mutex<Radio>,
+    /// Which fetching of it counts: an older one ends by itself. How much of it has come (ms), and whether its line is over.
+    turn: AtomicU32,
+    came: AtomicU64,
+    over: AtomicBool,
 }
 
 fn said(e: Retained<NSError>) -> String {
     e.localizedDescription().to_string()
 }
+
+/// A number that came with a word of Apple's (nought where it has none).
+fn number(note: &NSNotification, name: Option<&'static NSString>) -> usize {
+    note.userInfo().zip(name).and_then(|(all, name)| all.objectForKey(name)).and_then(|is| is.downcast::<NSNumber>().ok()).map_or(0, |is| is.as_usize())
+}
+
+/// This app has the phone's sound: until it gives that back, whatever it silenced stays silent.
+static HAS_IT: AtomicBool = AtomicBool::new(false);
 
 /// How the phone's sound is set up: for the microphone beside whatever else plays, or for his voice alone. (Headphones keep
 /// their good sound: theirs is never the microphone.)
@@ -74,8 +93,15 @@ fn session(mic: bool, alone: bool) -> Result<(), String> {
         it.setCategory_mode_options_error(kind.ok_or("no category")?, AVAudioSessionModeDefault.ok_or("no mode")?, options).map_err(said)?;
         // (A call that rings takes nothing away yet: only one that is answered.)
         let _ = it.setPrefersNoInterruptionsFromSystemAlerts_error(mic);
-        it.setActive_error(true).map_err(said)
+        it.setActive_error(true).map_err(said)?;
     }
+    HAS_IT.store(true, Ordering::Release);
+    Ok(())
+}
+
+/// The clock on the wall (s): the other one stands still while the phone sleeps.
+fn wall() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_secs())
 }
 
 /// Whether another app of the phone's plays something now.
@@ -100,27 +126,28 @@ impl Engine {
         // SAFETY: a fresh engine and a node of its own.
         unsafe {
             let engine = AVAudioEngine::new();
-            let mouth = || {
+            let mouth = |sides| {
                 let node = AVAudioPlayerNode::new();
                 engine.attachNode(&node);
-                Mouth { node, rate: 0 }
+                Mouth { node, sides, rate: 0 }
             };
-            let (voice, _inner) = (mouth(), mouth());
+            let (voice, _inner, radio) = (mouth(1), mouth(1), mouth(2));
             Self {
                 engine,
                 voice,
                 #[cfg(feature = "inside")]
                 inner: _inner,
-                radio: None,
+                radio,
+                store: Store::default(),
                 hears: false,
             }
         }
     }
 
     /// A new one in the old one's place. (One that was there before the microphone knows nothing of it, and one that had it
-    /// starts with none no more.) The PC's sound goes on.
+    /// starts with none no more.) The PC's sound goes on with its next piece.
     fn anew(kept: &mut Option<Self>) -> &mut Self {
-        let radio = kept.take().and_then(|mut was| {
+        if let Some(was) = kept.take() {
             let _ = catch_unwind(AssertUnwindSafe(|| {
                 // SAFETY: the one tap this app lays there.
                 unsafe {
@@ -130,16 +157,15 @@ impl Engine {
                     was.engine.stop();
                 }
             }));
-            was.radio.take()
-        });
-        kept.insert(Self { radio, ..Self::new() })
+        }
+        kept.insert(Self::new())
     }
 
     /// It leads to the loudspeaker, at so many samples a second.
     fn leads(engine: &AVAudioEngine, mouth: &mut Mouth, rate: u32) -> Option<Retained<AVAudioFormat>> {
         // SAFETY: nodes of this engine, and a format made for them.
         unsafe {
-            let form = AVAudioFormat::initStandardFormatWithSampleRate_channels(AVAudioFormat::alloc(), f64::from(rate), 1)?;
+            let form = AVAudioFormat::initStandardFormatWithSampleRate_channels(AVAudioFormat::alloc(), f64::from(rate), mouth.sides)?;
             if mouth.rate != rate {
                 engine.connect_to_format(&mouth.node, &engine.mainMixerNode(), Some(&form));
                 mouth.rate = rate;
@@ -163,11 +189,12 @@ impl Engine {
     fn plays(&mut self, sound: &[i16], rate: u32, again: bool) -> Result<(), String> {
         let form = Self::leads(&self.engine, &mut self.voice, rate).ok_or("no such sound")?;
         self.start()?;
-        Self::put(&self.voice, &form, sound.iter().map(|s| f32::from(*s) / 32_768.0), sound.len(), again)
+        Self::put(&self.voice, &form, sound.len(), again, |_, n| f32::from(sound[n]) / 32_768.0)
     }
 
-    fn put(mouth: &Mouth, form: &AVAudioFormat, sound: impl Iterator<Item = f32>, count: usize, again: bool) -> Result<(), String> {
-        // SAFETY: the buffer holds as many samples of one channel as are written to it.
+    /// So many samples of each side; `sound`: this side's, and the how manieth.
+    fn put(mouth: &Mouth, form: &AVAudioFormat, count: usize, again: bool, sound: impl Fn(usize, usize) -> f32) -> Result<(), String> {
+        // SAFETY: the buffer holds as many samples of each side as are written to it.
         unsafe {
             let piece = AVAudioPCMBuffer::initWithPCMFormat_frameCapacity(AVAudioPCMBuffer::alloc(), form, count as u32).ok_or("no room for the sound")?;
             piece.setFrameLength(count as u32);
@@ -175,8 +202,10 @@ impl Engine {
             if to.is_null() {
                 return Err("no room for the sound".into());
             }
-            let to = std::slice::from_raw_parts_mut((*to).as_ptr(), count);
-            to.iter_mut().zip(sound).for_each(|(to, sample)| *to = sample);
+            for side in 0..mouth.sides as usize {
+                let to = std::slice::from_raw_parts_mut((*to.add(side)).as_ptr(), count);
+                to.iter_mut().enumerate().for_each(|(n, to)| *to = sound(side, n));
+            }
             if again {
                 mouth.node.scheduleBuffer_atTime_options_completionHandler(&piece, None, AVAudioPlayerNodeBufferOptions::Loops, std::ptr::null_mut());
             } else {
@@ -190,7 +219,7 @@ impl Engine {
 
 impl Sound {
     pub fn new() -> Arc<Self> {
-        let this = Arc::new(Self { hub: OnceLock::new(), engine: Mutex::default(), mic: AtomicBool::new(false), gave: AtomicU64::new(0), began: Instant::now(), ringing: AtomicBool::new(false) });
+        let this = Arc::new(Self { hub: OnceLock::new(), engine: Mutex::default(), mic: AtomicBool::new(false), gave: AtomicU64::new(0), began: Instant::now(), ringing: AtomicBool::new(false), says: AtomicU64::new(0), radio: Mutex::default(), turn: AtomicU32::new(0), came: AtomicU64::new(0), over: AtomicBool::new(false) });
         this.watch();
         let of = Arc::clone(&this);
         let _ = std::thread::Builder::new().name("ear's guard".into()).spawn(move || of.guards());
@@ -226,8 +255,8 @@ impl Sound {
             self.mic.store(false, Ordering::Release);
             let mut kept = self.lock();
             if kept.is_some() {
-                let radio = Engine::anew(&mut kept).radio.is_some();
-                let _ = session(false, radio);
+                Engine::anew(&mut kept);
+                let _ = session(false, self.alone());
             }
             return Ok(());
         }
@@ -273,16 +302,86 @@ impl Sound {
                 input.installTapOnBus_bufferSize_format_block(0, 4096, Some(&form), RcBlock::as_ptr(&block));
                 engine.hears = true;
             }
+            // (What may sound beside it is connected before it starts.)
             Engine::leads(&engine.engine, &mut engine.voice, 24_000);
+            Engine::leads(&engine.engine, &mut engine.radio, 48_000);
             engine.start()
         })?;
         self.gave.store(self.now(), Ordering::Release);
         Ok(())
     }
 
+    /// Once a second: whether the microphone still gives something, whether the PC's sound goes on, and whether the phone may rest.
+    fn guards(self: Arc<Self>) {
+        let of = Arc::clone(&self);
+        let _ = std::thread::Builder::new().name("sound's guard".into()).spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(1));
+            objc2::rc::autoreleasepool(|_| {
+                of.guards_radio();
+                of.rests();
+            });
+        });
+        self.guards_ear();
+    }
+
+    /// Where the PC's sound broke off it is fetched once more, a few times.
+    fn guards_radio(self: &Arc<Self>) {
+        let came = (!self.over.load(Ordering::Acquire)).then(|| self.came.load(Ordering::Acquire) as f64 / 1000.0);
+        let does = self.radio().looks(came, self.now());
+        match does {
+            Does::Nothing => {}
+            Does::Anew => self.fetches(),
+            Does::GivesUp => {
+                self.fetches();
+                if let Some(hub) = self.hub.get() {
+                    hub.notes("The sound broke off.");
+                }
+            }
+        }
+    }
+
+    /// His last word is over, nothing else sounds and nobody is heard: the phone may rest, and whoever played before may go on. (An engine
+    /// that runs keeps the app awake behind other apps. J.A.I. inside the app has timers that ring only while he is awake: there it goes
+    /// on. What is paused on the lock screen keeps its place there, and a call gives back what it took by itself.)
+    fn rests(&self) {
+        let inside = self.hub.get().is_none_or(|hub| hub.inside());
+        if self.lock().is_none() {
+            return;
+        }
+        let _ = self.with(|engine| {
+            // (Asked in here: whoever wants a sound says so before he gets the engine.)
+            let (plays, waits) = { let radio = self.radio(); (radio.plays(), radio.waits()) };
+            // SAFETY: as above, and the one session of this app.
+            let runs = unsafe { engine.engine.isRunning() };
+            if plays || runs && inside || self.mic.load(Ordering::Acquire) || self.ringing.load(Ordering::Acquire) || self.now() < self.says.load(Ordering::Acquire) + 5000 {
+                return Ok(());
+            }
+            unsafe {
+                if runs {
+                    engine.engine.stop();
+                }
+                if !waits && HAS_IT.swap(false, Ordering::AcqRel) {
+                    let _ = AVAudioSession::sharedInstance().setActive_withOptions_error(false, AVAudioSessionSetActiveOptions::NotifyOthersOnDeactivation);
+                }
+            }
+            Ok(())
+        });
+    }
+
+    fn radio(&self) -> MutexGuard<'_, Radio> {
+        self.radio.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The phone's sound is for this app alone: only then the PC's song stands on the lock screen. (Paused there it keeps that place, until
+    /// another app plays.)
+    fn alone(&self) -> bool {
+        let (plays, wanted) = { let radio = self.radio(); (radio.plays(), radio.wanted()) };
+        plays || wanted && !others_play()
+    }
+
     /// Looks every second whether the microphone still gives something; where it doesn't, he opens it again, and says so where
     /// he can't.
-    fn guards(self: Arc<Self>) {
+    fn guards_ear(self: Arc<Self>) {
         let (mut tries, mut next, mut told) = (0u32, 0, false);
         loop {
             std::thread::sleep(Duration::from_secs(1));
@@ -319,6 +418,10 @@ impl Sound {
         std::thread::spawn(move || {
             if all {
                 of.lock().take();
+                // (The phone forgot how its sound was set up, too.)
+                if of.radio().plays() {
+                    of.fetches();
+                }
             }
             // (Headphones take a moment to be there, and a microphone that was just opened one to give something.)
             std::thread::sleep(Duration::from_secs(1));
@@ -341,15 +444,44 @@ impl Sound {
                 let seen = NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(Some(name), None, None, &block);
                 std::mem::forget(seen);
             }
+            // (A call or Siri takes the PC's sound away, and the phone says whether it may come back. Headphones that are pulled out pause it.)
+            for (name, call) in [(AVAudioSessionInterruptionNotification, true), (AVAudioSessionRouteChangeNotification, false)] {
+                let of = Arc::downgrade(self);
+                let block = RcBlock::new(move |note: NonNull<NSNotification>| {
+                    let Some(of) = of.upgrade() else { return };
+                    let note = note.as_ref();
+                    if !call {
+                        if number(note, AVAudioSessionRouteChangeReasonKey) == AVAudioSessionRouteChangeReason::OldDeviceUnavailable.0 && of.radio().is_unplugged() {
+                            of.fetches();
+                        }
+                        return;
+                    }
+                    let begins = number(note, AVAudioSessionInterruptionTypeKey) == AVAudioSessionInterruptionType::Began.0;
+                    of.taken(begins, number(note, AVAudioSessionInterruptionOptionKey) & 1 == 1);
+                });
+                if let Some(name) = name {
+                    std::mem::forget(NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(Some(name), None, None, &block));
+                }
+            }
+        }
+    }
+
+    /// The phone takes the sound, or gives it back (`goes_on`: what played before may go on). The switch shows what one hears.
+    fn taken(self: &Arc<Self>, begins: bool, goes_on: bool) {
+        let follows = if begins { self.radio().is_taken(wall()) } else { self.radio().given_back(goes_on, wall()) };
+        if follows {
+            self.fetches();
         }
     }
 
     /// Plays this after what he is saying already.
     pub fn speak(&self, sound: &[i16], rate: u32) -> Result<(), String> {
+        let from = self.says.load(Ordering::Acquire).max(self.now());
+        self.says.store(from + sound.len() as u64 * 1000 / u64::from(rate.max(1)), Ordering::Release);
         self.with(|engine| {
             // SAFETY: as above.
             if !self.mic.load(Ordering::Acquire) && !unsafe { engine.engine.isRunning() } {
-                session(false, engine.radio.is_some())?;
+                session(false, self.alone())?;
             }
             engine.plays(sound, rate, false)
         })
@@ -357,6 +489,7 @@ impl Sound {
 
     pub fn hush(&self) {
         self.ringing.store(false, Ordering::Release);
+        self.says.store(self.now(), Ordering::Release);
         let _ = self.with(|engine| {
             // SAFETY: a node of this engine: it lets go of everything that waits.
             unsafe { engine.voice.node.stop() };
@@ -364,26 +497,92 @@ impl Sound {
         });
     }
 
-    /// What the PC plays, from this address of the door's; None: no more.
-    pub fn radio(&self, from: Option<String>) {
-        let _ = self.with(|engine| {
-            // SAFETY: a player of its own, which plays from this phone's own door.
-            unsafe {
-                if let Some(was) = engine.radio.take() {
-                    was.pause();
-                }
-                let Some(url) = from.and_then(|from| NSURL::URLWithString(&NSString::from_str(&from))) else { return Ok(()) };
+    /// What the PC plays is to sound here, or no longer.
+    pub fn listens(self: &Arc<Self>, on: bool) {
+        self.radio().wants(on);
+        self.fetches();
+    }
+
+    /// Sir pauses it on the lock screen, or goes on (None: the other way than it stands there). Whether it is paused then.
+    pub fn holds(self: &Arc<Self>, is: Option<bool>) -> bool {
+        let (paused, follows) = self.radio().holds(is, wall());
+        if follows {
+            self.fetches();
+        }
+        paused
+    }
+
+    /// What the PC says of its song (None: it knows of none). Whether it stands on the lock screen as playing.
+    pub fn song(self: &Arc<Self>, plays: Option<bool>) -> bool {
+        let others = others_play();
+        let (follows, goes) = { let mut radio = self.radio(); (radio.tells(plays, others, wall()), radio.goes()) };
+        if follows {
+            self.fetches();
+        }
+        goes
+    }
+
+    /// The PC's sound from now on, or no longer, as it is wanted at this very moment (the switch shows it): on a thread of its own, which
+    /// ends with it.
+    fn fetches(self: &Arc<Self>) {
+        let of = Arc::clone(self);
+        let _ = std::thread::Builder::new().name("the PC's sound".into()).spawn(move || {
+            let turn = of.turn.fetch_add(1, Ordering::AcqRel) + 1;
+            of.came.store(0, Ordering::Release);
+            of.over.store(false, Ordering::Release);
+            let _ = of.with(|engine| {
+                // SAFETY: a node of this engine: it lets go of everything that waits.
+                unsafe { engine.radio.node.stop() };
+                engine.store = Store::default();
                 // (Alone, where he need not listen beside it: then it stands on the lock screen, with its keys.)
-                if !self.mic.load(Ordering::Acquire) {
+                if of.radio().plays() && !of.mic.load(Ordering::Acquire) {
                     let _ = session(false, true);
                 }
-                let class = objc2::class!(AVPlayer);
-                let player: Retained<AVPlayer> = { let new: objc2::rc::Allocated<AnyObject> = msg_send![class, alloc]; let it: Retained<AnyObject> = msg_send![new, initWithURL: &*url]; Retained::cast_unchecked(it) };
-                player.setAutomaticallyWaitsToMinimizeStalling(false);
-                player.play();
-                engine.radio = Some(player);
+                Ok(())
+            });
+            let plays = of.radio().plays();
+            if let Some(hub) = of.hub.get() {
+                hub.radio_is(of.radio().wanted());
             }
-            Ok(())
+            if plays {
+                of.hears_the_pc(turn);
+            }
+        });
+    }
+
+    /// What the PC plays, as it comes, until that ends or is no longer wanted.
+    fn hears_the_pc(&self, turn: u32) {
+        let mine = || self.turn.load(Ordering::Acquire) == turn;
+        if let (Some(parts), Some(mut mp3)) = (crate::app::PARTS.get(), Mp3::new()) {
+            let _ = parts.places.stream("GET", "/api/sound.mp3", None, Duration::from_secs(25), |piece| {
+                objc2::rc::autoreleasepool(|_| mp3.takes(piece, |rate, sound| self.lays(turn, rate, sound)));
+                mine()
+            }, |_| {});
+        }
+        if mine() {
+            self.over.store(true, Ordering::Release);
+        }
+    }
+
+    /// The next of it, left and right in turn.
+    fn lays(&self, turn: u32, rate: u32, sound: &[f32]) {
+        let count = sound.len() / 2;
+        let _ = self.with(|engine| {
+            // (Asked in here: whoever switches it off says so before he gets the engine.)
+            if self.turn.load(Ordering::Acquire) != turn {
+                return Ok(());
+            }
+            let form = Engine::leads(&engine.engine, &mut engine.radio, rate).ok_or("no such sound")?;
+            engine.start()?;
+            // (Only what can be heard has come: where a call has the sound, it is fetched anew later.)
+            self.came.fetch_add(count as u64 * 1000 / u64::from(rate), Ordering::AcqRel);
+            // SAFETY: readings of a node of this engine, which has no time before it plays.
+            let at = unsafe { engine.radio.node.lastRenderTime().and_then(|now| engine.radio.node.playerTimeForNodeTime(&now)).map_or(0, |at| at.sampleTime()) };
+            let Some(still) = engine.store.takes(at, count as i64, i64::from(rate)) else { return Ok(()) };
+            if still > 0 {
+                Engine::put(&engine.radio, &form, still as usize, false, |_, _| 0.0)?;
+            }
+            Engine::put(&engine.radio, &form, count, false, |side, n| sound[2 * n + side])
         });
     }
 
@@ -407,11 +606,11 @@ impl Sound {
                     let played = of.with(|engine| {
                         // SAFETY: as above.
                         if !of.mic.load(Ordering::Acquire) && !unsafe { engine.engine.isRunning() } {
-                            let _ = session(false, engine.radio.is_some());
+                            let _ = session(false, of.alone());
                         }
                         let form = Engine::leads(&engine.engine, &mut engine.inner, cpal::RATE).ok_or("no such sound")?;
                         engine.start()?;
-                        Engine::put(&engine.inner, &form, both.chunks(2).map(|s| (s[0] + s[1]) / 2.0), PIECE, false)
+                        Engine::put(&engine.inner, &form, PIECE, false, |_, n| (both[2 * n] + both[2 * n + 1]) / 2.0)
                     });
                     if played.is_err() {
                         std::thread::sleep(Duration::from_secs(1));
@@ -428,7 +627,8 @@ impl Sound {
         self.ringing.store(true, Ordering::Release);
         self.with(|engine| {
             if !self.mic.load(Ordering::Acquire) {
-                session(false, true)?;
+                // (Beside another app's music where the phone's sound is not given back afterwards.)
+                session(false, !(self.radio().waits() && others_play()))?;
             }
             engine.plays(&tone, rate, true)
         })?;

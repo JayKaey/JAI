@@ -29,6 +29,8 @@ base64 = "0.22"
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 webpki-roots = "1"
+# The PC's sound on the device comes as MP3.
+symphonia = { version = "0.5.4", default-features = false, features = ["mp3"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

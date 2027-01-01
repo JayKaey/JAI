@@ -4,7 +4,7 @@
 
 use crate::app::{after, bar, follows, kept, keeps, listens, mtm, on_main, PARTS};
 use crate::pages::{enters, keys, lifted, page, sources, Act, Id, Key, Know, Mark, Page, Part, Row, Sets, WORD};
-use crate::{device, scan, talking, touching, window};
+use crate::{device, lockscreen, scan, talking, touching, window};
 use crate::wire::{Heard, Wire};
 use base64::Engine;
 use block2::RcBlock;
@@ -278,6 +278,9 @@ fn stood(said: &Value) {
         (keys(&s.know) != were, std::mem::replace(&mut s.greeted, true))
     });
     dressed();
+    if stage(|s| s.know.listens) == Some(true) {
+        on_the_lock_screen(&said["music"]);
+    }
     if let Some(parts) = PARTS.get() {
         parts.hub.knows(None, None, Some(said["sounds"].as_u64().unwrap_or(0)));
     }
@@ -294,6 +297,29 @@ fn stood(said: &Value) {
         }
         _ => {}
     }
+}
+
+/// The song whose sound plays here, where the phone is locked.
+fn on_the_lock_screen(song: &Value) {
+    thread_local! {
+        /// Its title, and when its cover was asked for.
+        static LAST: RefCell<Option<(String, Instant)>> = const { RefCell::new(None) };
+    }
+    let of = |name: &str| song[name].as_str().unwrap_or("").to_string();
+    let (title, number) = (of("title"), |name: &str| song[name].as_f64().unwrap_or(0.0));
+    let plays = PARTS.get().is_some_and(|parts| parts.sound.song((!title.is_empty()).then_some(song["playing"] == true)));
+    lockscreen::shows(&lockscreen::Song { title: title.clone(), artist: of("artist"), at: number("position"), long: number("length"), plays });
+    // (Its cover, as soon as the PC has one. One that comes when another song stands there is too late.)
+    let asked = |title: &str| LAST.with_borrow(|last| last.as_ref().filter(|(of, _)| of == title).map(|(_, at)| *at));
+    if title.is_empty() || lockscreen::has_cover(&title) || asked(&title).is_some_and(|at| at.elapsed() < Duration::from_secs(15)) {
+        return;
+    }
+    LAST.set(Some((title.clone(), Instant::now())));
+    cover_of(&title.clone(), move |cover| {
+        if asked(&title).is_some() {
+            lockscreen::covers(&title, cover);
+        }
+    });
 }
 
 /// Somebody logged in: to him.
@@ -540,7 +566,11 @@ pub fn toast(what: &str) {
 
 /// An order of his, carried out where it was touched: what he says of it stands there for a moment, and a window of his that goes
 /// with it opens.
-fn orders(what: String) {
+pub fn orders(what: String) {
+    // (Its sound may be paused here, from the lock screen.)
+    if what == "Resume the music" {
+        crate::app::holds(Some(false));
+    }
     let at = stage(|s| s.know.at.clone()).unwrap_or_default();
     with_the_pc(
         move |pc| {
@@ -582,9 +612,13 @@ pub fn told(what: &Value) {
         }
         if let Some(radio) = what["radio"].as_bool() {
             (know.listens, news) = (radio, true);
+            lockscreen::keys(radio);
         }
         news
     });
+    if let Some(note) = what["note"].as_str() {
+        toast(note);
+    }
     if news == Some(true) {
         sends_place(3);
         each(Screen::sees);
@@ -618,7 +652,7 @@ fn pulse() {
         let over = s.know.state_of_rest().filter(|until| *until <= s.know.now && std::mem::replace(&mut s.rested, *until) != *until);
         over.inspect(|_| (0..3).for_each(|n| after(n * 260, device::tap)));
         let now = Instant::now();
-        let all = sources(&id, &s.know).into_iter().filter(|(path, _)| !rests || path == STATE).map(|(path, every)| (path, if rests { 20 } else { every }));
+        let all = sources(&id, &s.know).into_iter().filter(|(path, _)| !rests || path == STATE).map(|(path, every)| (path, if !rests { every } else if s.know.listens { 5 } else { 20 }));
         let due: Vec<String> = all.filter(|(path, every)| s.asked.get(path).is_none_or(|at| *every > 0 && now.duration_since(*at) >= Duration::from_secs(*every))).map(|(path, _)| path).collect();
         due.iter().for_each(|path| _ = s.asked.insert(path.clone(), now));
         Some((due, id == Id::Workout, rests))
@@ -661,7 +695,7 @@ pub fn with_the_pc(does: impl FnOnce(&Pc) -> Option<Value> + Send + 'static, the
 
 fn asks(path: String) {
     let is_state = path == "/api/state";
-    let real = if is_state { format!("/api/state?since={}&at={}{}", talking::since(), stage(|s| s.know.at.clone()).unwrap_or_default(), if stage(|s| s.shown) == Some(Some("control")) { "&music=1" } else { "" }) } else { path.clone() };
+    let real = if is_state { format!("/api/state?since={}&at={}{}", talking::since(), stage(|s| s.know.at.clone()).unwrap_or_default(), if stage(|s| s.shown == Some("control") || s.know.listens) == Some(true) { "&music=1" } else { "" }) } else { path.clone() };
     with_the_pc(
         move |pc| {
             let (status, body) = pc.ask("GET", &real, None, Duration::from_secs(8)).ok()?;
@@ -2074,26 +2108,30 @@ pub fn wears(parts: &UISegmentedControl, look: &Look) {
 /// The TV's arrows about its OK: where each stands, what it shows, what it is called, and what the TV calls it.
 const PAD: [((f64, f64), &str, &str, &str); 5] = [((0.0, -1.0), "chevron.up", "Up", "up"), ((-1.0, 0.0), "chevron.left", "Left", "left"), ((0.0, 0.0), "", "OK", "ok"), ((1.0, 0.0), "chevron.right", "Right", "right"), ((0.0, 1.0), "chevron.down", "Down", "down")];
 
-/// The cover of a song, as soon as the PC has it. (The last few are kept.)
+/// The cover of a song, as soon as the PC has it.
 fn covers(title: &str, into: Retained<UIImageView>) {
+    cover_of(title, move |cover| {
+        into.setContentMode(UIViewContentMode::ScaleAspectFill);
+        into.setImage(Some(cover));
+    });
+}
+
+/// … for whatever wants it. (The last few are kept.)
+fn cover_of(title: &str, then: impl FnOnce(&UIImage) + 'static) {
     thread_local! {
         static KEPT: RefCell<Vec<(String, Retained<UIImage>)>> = const { RefCell::new(Vec::new()) };
     }
-    fn stands(into: &UIImageView, cover: &UIImage) {
-        into.setContentMode(UIViewContentMode::ScaleAspectFill);
-        into.setImage(Some(cover));
-    }
     if let Some(cover) = KEPT.with(|k| k.borrow().iter().find(|(of, _)| of == title).map(|(_, cover)| cover.clone())) {
-        return stands(&into, &cover);
+        return then(&cover);
     }
     let (of, asked): (String, String) = (title.to_string(), title.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect());
-    let into = MainThreadBound::new(into, mtm());
+    let then = MainThreadBound::new(then, mtm());
     let _ = std::thread::Builder::new().name("cover".into()).stack_size(512 * 1024).spawn(move || {
         let got = PARTS.get().and_then(|parts| Pc(parts.door.address()).ask("GET", &format!("/api/cover?of={asked}"), None, Duration::from_secs(15)).ok()).filter(|(status, _)| *status == 200);
         let Some((_, file)) = got else { return };
         on_main(move || {
             if let Some(cover) = UIImage::imageWithData(&NSData::with_bytes(&file)) {
-                stands(into.get(mtm()), &cover);
+                then.into_inner(mtm())(&cover);
                 KEPT.with(|k| {
                     let mut all = k.borrow_mut();
                     all.truncate(7);

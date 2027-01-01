@@ -232,8 +232,13 @@ impl Line {
             // (It wakes by itself only to give up.)
             let wakes = if seen { 10_000 } else { first.saturating_sub(began.elapsed()).as_millis().clamp(20, 10_000) as i32 };
             // SAFETY: two descriptors that live as long as this call, in an array of two.
-            if unsafe { libc::poll(ends.as_mut_ptr(), 2, wakes) } < 0 && std::io::Error::last_os_error().kind() != ErrorKind::Interrupted {
+            let woken = unsafe { libc::poll(ends.as_mut_ptr(), 2, wakes) };
+            if woken < 0 && std::io::Error::last_os_error().kind() != ErrorKind::Interrupted {
                 return Err("The line broke.".into());
+            }
+            // (Nothing comes: whether it is still wanted?)
+            if woken == 0 && seen && guest.is_none() && !each(&[]) {
+                return Ok(());
             }
             if ends[0].revents != 0 {
                 let was = down.len();
@@ -690,7 +695,7 @@ impl Places {
         now.away.is_none() && now.best.is_some_and(|(at, when)| when.elapsed() < Duration::from_secs(60) && !now.places[at].print.is_empty())
     }
 
-    /// … and hears it piece by piece, for as long as `each` wants more.
+    /// … and hears it piece by piece, for as long as `each` wants more. (An empty piece: nothing came for ten seconds.)
     pub fn stream(&self, method: &str, path: &str, body: Option<(&str, &[u8])>, first: Duration, each: impl FnMut(&[u8]) -> bool, heads: impl FnMut(&str)) -> Result<u16, String> {
         self.over(self.line()?, method, path, body, first, each, heads)
     }

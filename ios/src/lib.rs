@@ -11,6 +11,8 @@ pub mod line;
 pub mod net;
 pub mod pages;
 pub mod pair;
+pub mod mp3;
+pub mod radio;
 pub mod sign;
 pub mod talk;
 pub mod wav;
@@ -25,6 +27,8 @@ pub mod app;
 mod device;
 #[cfg(target_os = "ios")]
 mod him;
+#[cfg(target_os = "ios")]
+mod lockscreen;
 #[cfg(target_os = "ios")]
 #[allow(deprecated)]
 mod scan;

@@ -4,7 +4,6 @@
 
 use crate::crash_guard::lock;
 use crate::pattern::{re, Regex};
-use crate::screen_recorder as recorder;
 use crate::tools::ToolContext;
 use serde_json::{json, Value};
 use std::net::{TcpListener, TcpStream};
@@ -161,7 +160,10 @@ pub async fn serve<S: AsyncWrite + Unpin>(page: &mut S, allowed: impl Fn() -> bo
     };
     let stop = Arc::new(AtomicBool::new(false));
     let until = Arc::clone(&stop);
-    let made = tokio::task::spawn_blocking(move || recorder::live(recorder::Target::Sound, MP3, &to, &until));
+    #[cfg(any(windows, target_os = "linux"))]
+    let made = tokio::task::spawn_blocking(move || crate::gui::party_tv::plain_as(MP3, &to, &until));
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let made = tokio::task::spawn_blocking(move || crate::screen_recorder::live(crate::screen_recorder::Target::Sound, MP3, &to, &until));
     let mut some = vec![0u8; 8192];
     // (Answered once there is something to hear.)
     let mut got = tokio::time::timeout(Duration::from_secs(20), from.read(&mut some)).await.ok().and_then(Result::ok).unwrap_or(0);

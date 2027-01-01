@@ -2142,7 +2142,8 @@ once, as on the phone.
 the music on my phone" sends what the PC plays there: the music player's sound, or while it is silent
 that of every other program. It is an MP3 stream of 192 kbit/s, about 86 MB an hour, taken from the
 programs themselves: neither the PC's volume nor its speakers matter. It goes on with the phone's
-screen off, and the lock screen shows the song and its keys. It is two or three seconds late. When the
+screen off, and the lock screen shows the song and its keys. It begins at once; a browser keeps it two
+or three seconds late, the app (below) half a second. When the
 line breaks (from the Wi-Fi into the street) the page asks for it again by itself. An iPhone starts
 sound only after a tap, so by word alone it may ask for one. A phone you log out stops within seconds.
 
@@ -2215,6 +2216,13 @@ It goes on listening behind other apps and with the screen off, and works withou
 - **Music:** the page's keys and your words steer what plays on the PC. Where the PC plays nothing and the phone does, "pause",
   "next song" and "louder" go to the phone: to its Spotify, or whatever else plays there. "Play …" opens the song itself there where the PC finds it
   (through Sonora); else Spotify opens with the search done. Where it does not start by itself, one tap does it.
+- **The PC's sound here:** "Listen on this iPhone" (Control, Music) plays on the phone what the PC plays, also behind other apps and
+  with the screen off. The app decodes it itself (`ios/src/mp3.rs`): it begins at once, half a second behind the PC, and a line that
+  stutters gets a little more in store each time it ran dry (`ios/src/radio.rs`). The song and its cover stand on the lock screen with
+  play, pause, next and previous, and the keys of your headphones and of the Control Centre do the same. (With hands-free on iOS keeps
+  the lock screen for other apps.) After a call it goes on where the phone allows that, and headphones that are pulled out pause it. It
+  begins by itself only within a quarter of an hour, and never over another app's music. Where the line breaks it is fetched anew, five
+  times. Once it is switched off, what played on the phone before may go on, and the app lets the phone rest.
 - **Without your PC** (it is off, you are on the train, in airplane mode) he runs on the phone itself: all of him is in the app,
   with his ears (Whisper), his voice (Kokoro) and his language model on the phone's processor. At the top of the page stands
   "Without the PC". He has taken along what he knows of you (his memory and your settings, without passwords and keys), and what
