@@ -7,7 +7,7 @@ use serde_json::Value;
 /// The kinds this app announces in its hello.
 pub const KINDS: &[&str] = &[
     "call", "facetime", "sms", "whatsapp", "mail", "open_url", "open_app", "maps", "music", "timer", "alarm", "reminder", "torch",
-    "brightness", "shortcut", "clipboard", "speak", "show", "locate", "battery", "ring",
+    "brightness", "shortcut", "clipboard", "speak", "show", "locate", "battery", "ring", "volume",
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -48,6 +48,8 @@ pub enum Native {
     Reminder { text: String, due: Option<Due> },
     Torch { on: bool, level: f32 },
     Brightness(f32),
+    /// To this (0 to 1), or by so much.
+    Volume { to: Option<f32>, by: f32 },
     Clipboard(String),
     Speak(String),
     Show(String),
@@ -200,12 +202,13 @@ pub fn plan(act: &Action, prefs: &Prefs) -> Plan {
         }
         "music" => {
             let cmd = text(a, "cmd").to_lowercase();
-            if ["play", "pause", "toggle", "next", "previous"].contains(&cmd.as_str()) {
+            if ["play", "pause", "toggle", "next", "previous", "like"].contains(&cmd.as_str()) {
                 Plan::Native(Native::Music { cmd, query: text(a, "query") })
             } else {
                 Plan::Fail(format!("Unknown music command {cmd}."))
             }
         }
+        "volume" => Plan::Native(Native::Volume { to: number(a, "level").map(|l| (l / 100.0).clamp(0.0, 1.0) as f32), by: number(a, "by").map_or(0.0, |by| (by / 100.0) as f32) }),
         "timer" => match number(a, "seconds") {
             Some(s) if s >= 1.0 && s <= 86_400.0 * 7.0 => Plan::Native(Native::Timer { seconds: s as u32, label: text(a, "label") }),
             _ => Plan::Fail("A timer needs between 1 second and 7 days.".into()),

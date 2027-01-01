@@ -18,6 +18,13 @@ const KIND: &str = "pc_macs";
 const WAITS: Duration = Duration::from_secs(240);
 
 /// This PC's network card: the busiest with an address of its own ("aa:bb:cc:dd:ee:ff").
+#[cfg(target_os = "ios")]
+pub fn this_pc_mac() -> Option<String> {
+    None
+}
+
+/// This PC's network card: the busiest with an address of its own ("aa:bb:cc:dd:ee:ff").
+#[cfg(not(target_os = "ios"))]
 pub fn this_pc_mac() -> Option<String> {
     static MAC: OnceLock<Option<String>> = OnceLock::new();
     MAC.get_or_init(|| {

@@ -1,4 +1,6 @@
 #![recursion_limit = "256"]
+// (What only a PC needs, he carries along unused inside an iPhone.)
+#![cfg_attr(target_os = "ios", allow(dead_code, unused_imports))]
 
 //! J.A.I. — local, offline, low-latency voice assistant.
 //!
@@ -230,6 +232,8 @@ mod hyper_cortex;
 mod image_viewer;
 mod instant_replay;
 mod installer;
+#[cfg(any(windows, target_os = "linux"))]
+mod iphone_app;
 mod os_install;
 mod os_install_run;
 mod integration_registry;
@@ -336,6 +340,7 @@ mod persona;
 mod phonemizer;
 mod phone_ear;
 mod phone_link;
+mod phone_self;
 mod phone_sound;
 mod phone_windows;
 mod prices;
@@ -467,7 +472,10 @@ mod winctl;
 // (The phone builds them too, as everything not Windows does: there each answers "not there".)
 #[cfg(unix)]
 mod kde;
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "ios")))]
+mod plasma;
+#[cfg(target_os = "ios")]
+#[path = "plasma_none.rs"]
 mod plasma;
 #[cfg(target_os = "linux")]
 mod plasma_colours;
@@ -480,6 +488,11 @@ mod x11;
 // The phone: how Android starts him and what he asks of it (apps, calls, the light).
 #[cfg(target_os = "android")]
 mod android;
+// The iPhone: all of him inside his app (`ios/`).
+#[cfg(target_os = "ios")]
+mod ios_inside;
+#[cfg(target_os = "ios")]
+pub use ios_inside::inside;
 // J.A.I.OS's desktop shell (`--shell`): what it draws is drawn offscreen in the tests anywhere,
 // its surfaces and its bus side exist on Linux.
 #[cfg(any(target_os = "linux", test))]
@@ -575,7 +588,9 @@ struct Cli {
 fn started_with() -> Vec<String> {
     #[cfg(target_os = "android")]
     return android::args();
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "ios")]
+    return ios_inside::args();
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     std::env::args().skip(1).collect()
 }
 
@@ -778,7 +793,7 @@ ENV: JAI_LOG (e.g. jai=debug), JAI_PROFILE, JAI_PRIMARY_MODEL (owner/repository/
 /// there is one (JAI.exe on its own, downloaded, has none: it is the installer).
 fn ensure_working_directory() -> bool {
     // The phone: his home is the app's own folder, and `android_main` went there already.
-    if cfg!(target_os = "android") {
+    if cfg!(any(target_os = "android", target_os = "ios")) {
         return true;
     }
     let is_home =|p: &Path| p.join("models").is_dir() || p.join("runtime").is_dir() || p.join(config::CONFIG_FILE).is_file();
@@ -984,7 +999,7 @@ pub fn run() -> ExitCode {
     // Starting JAI again only brings the running instance's HUD to the front. After a restart
     // the previous instance may still be finishing its shutdown, so wait for it. A test session
     // runs where nobody sees it: it gives way to the JAI Sir starts himself.
-    let instance = if cli.is_diagnostic() {
+    let instance = if cli.is_diagnostic() || cfg!(target_os = "ios") {
         None
     } else {
         let mut deadline = std::time::Instant::now() + Duration::from_secs(if cli.restarted { 30 } else { 0 });
@@ -1010,7 +1025,7 @@ pub fn run() -> ExitCode {
 
     // A packaged JAI.exe that twice did not get going hands over to the last version that ran
     // well (JAI.prev.exe); a start that runs 30 s keeps itself as that version.
-    let counted = !cli.is_diagnostic() && !cli.live_test && !cli.silent && !cli.fallback;
+    let counted = !cfg!(target_os = "ios") && !cli.is_diagnostic() && !cli.live_test && !cli.silent && !cli.fallback;
     if counted {
         if let Some(prev) = lifecycle::count_start() {
             drop(instance);
@@ -1063,7 +1078,7 @@ pub fn run() -> ExitCode {
     // KDE gives Plasma's window list, keys and screenshots to the program its menu entry names:
     // the entry is put right before anything of his asks KDE for them.
     #[cfg(not(windows))]
-    if !cfg!(target_os = "android") && !platform::in_test_session() && installer::keep_menu_entry() {
+    if cfg!(target_os = "linux") && !platform::in_test_session() && installer::keep_menu_entry() {
         info!("[KDE] My menu entry now names this program, so KDE lets me see and move windows");
     }
     // The window's icon is drawn, not loaded: it is drawn now, beside the start, so that the
@@ -1139,9 +1154,10 @@ pub fn run() -> ExitCode {
     // scripted session, the self-test and a restart of his own come up without ceremony.)
     let boot = (cli.chat.is_empty() && !cli.live_test && !cli.restarted && !cli.silent).then(|| startup_sequence::plan(session.app.tools().memory.last_turn_at()));
     let hud = if cli.headless || !platform::has_display() {
-        if cli.live_test || cli.silent {
+        if cli.live_test || cli.silent || platform::inside() {
             // The self-test still has a HUD to test (and a silent session one to work in): the
-            // real one, drawn offscreen at the main monitor's size.
+            // real one, drawn offscreen at the main monitor's size. (Inside his app on a phone too: what
+            // opens there is asked of the HUD, and his windows are drawn for the app's page, `gui::far`.)
             let size = monitors::list().iter().find(|m| m.primary).map_or([2560.0, 1440.0], |m| [m.width() as f32, m.height() as f32]);
             gui::offscreen::start(session.app.clone(), runtime.handle().clone(), size.into());
         } else {
@@ -1320,7 +1336,13 @@ fn leave(code: i32) -> ! {
         // SAFETY: ends the process at once; no other thread's work is waited for or needed.
         unsafe { libc::_exit(code) }
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "ios")]
+    // (He is a part of the app there, which goes on without him.)
+    loop {
+        std::thread::park();
+        let _ = code;
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "ios")))]
     std::process::exit(code)
 }
 
@@ -1386,7 +1408,7 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     // A phone has no setup that fetched the models first, and a start that waits for them there
     // is a black screen for minutes: its window comes up at once, the models are fetched beside
     // it (at the end of this start), and whoever loads one waits for it (`models::wait`).
-    let fetch_beside = cfg!(target_os = "android") && !cli.download_models && cfg.auto_download_models && !models::missing(&cfg).is_empty();
+    let fetch_beside = cfg!(any(target_os = "android", target_os = "ios")) && !cli.download_models && cfg.auto_download_models && !models::missing(&cfg).is_empty();
     if fetch_beside {
         models::fetching(true);
     } else if cli.download_models || cfg.auto_download_models {
@@ -1586,6 +1608,8 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
         kit::set_db(&store.read(|c| c.memory_db_path.clone()));
     }
     satellite::start(app.clone(), shutdown.clone());
+    #[cfg(any(windows, target_os = "linux"))]
+    iphone_app::watch(app.tools().clone());
     // On another PC than Sir's: his PC's orders, version and voice (`fleet`).
     tokio::spawn(fleet::client(app.clone()));
     remote_guardian::start(app.clone(), shutdown.clone());

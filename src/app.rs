@@ -1978,6 +1978,19 @@ impl Jai {
         if better && (self.may_be_named(&clear) || !self.may_be_named(&text)) { clear } else { text }
     }
 
+    /// What a phone has heard of a sentence while its speaker pauses: where that is a whole order already, and from `afar` one
+    /// that calls him. Of anything else nothing is kept, and the whole sentence is heard anew at its end.
+    pub async fn hear_so_far(&self, pcm: Vec<f32>, afar: bool) -> Option<String> {
+        if afar && (!crate::vram_guard::voice_wake_allowed() || self.inner.config.read(|c| crate::name_ear::knows(&c.wake_words)) && name_heard(&pcm).await == Verdict::No) {
+            return None;
+        }
+        let ms = (pcm.len() / 16) as u32;
+        let heard = self.inner.stt.overhear(pcm, ms, |text| !afar || self.may_be_named(text)).await.ok()?;
+        let said = crate::wake::canon(&heard.text);
+        let whole = crate::ear::leads_somewhere(&said, &crate::ear::is_read) && !crate::intents::looks_incomplete(&said);
+        (whole && (!afar || said.starts_with("JAI"))).then_some(said)
+    }
+
     /// What a phone hears that lies in another room and listens all the time: only what calls him by his name comes back.
     /// Nothing else is written down, not even in the log. `sharp`: claps, a snap or a knock, as its page took it for;
     /// `ear`: which page.

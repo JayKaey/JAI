@@ -57,6 +57,8 @@ impl VirtualHud {
         // question reach it exactly as they reach the window's.
         *lock(&SHARED.ctx) = Some(ctx.clone());
         feed_model(&app, &rt, &model);
+        // (His windows are drawn from here too, for the page of a phone he runs inside of.)
+        let _ = far::HOME.set((app.clone(), rt.clone(), model.clone()));
         SHARED.running.store(true, Ordering::Release);
         let hud = HudApp::build(app, rt, model, 0);
         info!("[HUD] Offscreen HUD up at {}x{} (no window)", size.x, size.y);

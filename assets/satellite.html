@@ -81,7 +81,7 @@
   /* ---- one key to talk, and what stands beside it ---- */
   #dock { position:relative; z-index:3; flex:none; display:grid; grid-template-columns:1fr 88px 1fr; align-items:center; padding:4px var(--side) 22px; }
   .side { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:7px; min-height:66px; font:400 14px/1 var(--body); color:var(--muted); cursor:pointer; }
-  #free input { position:absolute; opacity:0; width:1px; height:1px; } #free:has(input:checked) { color:var(--accent); } #free:has(input:focus-visible) { outline:2px solid var(--accent); }
+  #free input { position:absolute; opacity:0; width:1px; height:1px; } #free:has(input:checked) { color:var(--accent); } #free.lost:has(input:checked) { color:var(--red); } #free:has(input:focus-visible) { outline:2px solid var(--accent); }
   #talk { width:88px; height:88px; border-radius:50%; background:var(--accent); color:#000; touch-action:none; -webkit-user-select:none; user-select:none; transition:box-shadow .08s linear; } #talk:active { opacity:1; }
   #talk svg.i { width:34px; height:34px; } #talk.live { box-shadow:0 0 0 calc(5px + 24px * var(--level,0)) rgba(var(--accent-rgb),.24); }
   #line { position:relative; z-index:3; flex:none; display:none; gap:14px; align-items:center; padding:8px var(--side) 18px; } #line input { flex:1; height:56px; font-size:18px; }
@@ -91,6 +91,8 @@
   #tabs { position:relative; z-index:3; flex:none; display:flex; padding:0 var(--side) max(8px, calc(env(safe-area-inset-bottom) - 12px)); border-top:1px solid var(--rule); background:var(--bg); } .short #tabs { padding-bottom:0; }
   #tabs button { position:relative; flex:1 1 0; min-height:64px; flex-direction:column; gap:6px; font:400 14px/1 var(--body); color:var(--muted); } #tabs button.on { color:var(--accent); }
   #tabs button.on::before { content:""; position:absolute; top:-1px; width:40px; height:2px; background:var(--accent); }
+  /* (In his app the bar at the bottom is the phone's own, of its glass: what scrolls goes on beneath it, and ends above it.) */
+  .glass #tabs { display:none; } .glass .screen { padding-bottom:calc(var(--bar) + 20px); } .glass #s-touch { padding-bottom:calc(var(--bar) + 8px); } .glass #dock,.glass #line { margin-bottom:var(--bar); } .glass #toast { bottom:calc(var(--bar) + 10px); }
 
   /* ---- plain rows, one under the other ---- */
   .rows { margin-bottom:30px; } .rows h2 { margin-bottom:2px; font-size:15px; color:var(--muted); }
@@ -395,6 +397,7 @@
     <button class="guest-only logout"><svg class="i"><use href="#i-off"/></svg>Log out</button>
   </div>
   <p id="acct" class="note guest-only"></p>
+  <p id="along" class="note sir-only"></p>
 </section>
 
 
@@ -470,6 +473,9 @@ const MINE = /iPad|Macintosh/.test(AGENT) && navigator.maxTouchPoints > 1 ? (SMA
   // (A large tablet asks for the pages of a computer.)
   : /Linux/.test(AGENT) && navigator.maxTouchPoints > 1 && matchMedia("(pointer: coarse)").matches ? (SMALL ? "phone" : "tablet") : "computer";
 document.querySelectorAll(".me").forEach(e => { e.textContent = MINE; });
+// (In his app, `ios/`, the phone itself hears, speaks and plays, also behind other apps: the page asks it at /app/. What is
+// otherwise there stands at the end.)
+const app = window.JAI_APP ? (path, body) => fetch("/app/" + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) }).then(r => r.json()) : null;
 const kind = (at) => at === "tablet" ? "iPad" : at, forMe = (to) => !to || kind(to) === kind(MINE);
 // (Who is logged in here lies in a cookie that no script reads. Older pages kept a key and links held one: both go.)
 let inside = false;
@@ -567,7 +573,7 @@ $("pw").onsubmit = async (e) => {
   e.preventDefault(); $("pwNote").textContent = "8 to 20 characters. All your other devices have to log in again.";
   try { await post("/api/password", { old: $("pwOld").value, new: $("pwNew").value }); $("pw").reset(); show("account"); toast("Your password is changed."); } catch (x) { $("pwNote").textContent = x.message; }
 };
-let since = 0, lastSent = 0, pending = null, busy = false, song = null, hears = false, told = false;
+let inApp = false, since = 0, lastSent = 0, pending = null, busy = false, song = null, hears = false, told = false;
 let workout = null, restDeadline = 0, restNotified = 0;
 
 function add(text, cls) {
@@ -581,8 +587,9 @@ function put(d, text) { d.classList.remove("wait"); d.textContent = text; place(
 // Pushed content: "AIRDROP|id|name" is a file, "SCAN|mode" opens the scanner, links are clickable.
 function pushed(text, old) {
   if (text.startsWith("ACT|")) return; // an order for the iPhone app, not for this page
-  if (old && /^(SCAN|LISTEN|VIEW)\|/.test(text)) return; // what he did here before the page was opened anew
+  if (old && /^(SCAN|LISTEN|VIEW|OFFER)\|/.test(text)) return; // what he did here before the page was opened anew
   if (text.startsWith("VIEW|")) { const [, id, title, to] = text.split("|"); if (inside && forMe(to)) look(id, title); return; }   // a window of his, brought here by word
+  if (text.startsWith("OFFER|")) { const [, id, title, to] = text.split("|"); if (inside && forMe(to)) shows({ view: { id, title } }); return; }   // … and one that opened by an order of his
   // ("on" and "off": the PC's sound here. "ear": he is to listen here. "deaf": neither any more.)
   if (text.startsWith("LISTEN|")) {
     const [, to, how] = text.split("|"), key = $("ear"); if (!forMe(to)) return;
@@ -852,11 +859,12 @@ function onGpsError(e) {
   $("gpsErr").textContent = !window.isSecureContext ? "A browser gives the position to an https address alone." : e && e.code === 1 ? "This " + MINE + " keeps its position from the page." : "This " + MINE + " doesn't know where it is right now.";
 }
 
-if ("geolocation" in navigator) {
+if (app) { /* (asked once he is logged in: `poll`) */ }
+else if ("geolocation" in navigator) {
   navigator.geolocation.watchPosition(onFix, onGpsError, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
-  // Keep streaming every few seconds even when standing still.
-  setInterval(() => { if (pending && Date.now() - lastSent > 8000) sendFix(pending); }, 4000);
 } else onGpsError({ message: "This browser has no geolocation." });
+// (Keep streaming every few seconds even when standing still.)
+setInterval(() => { if (pending && Date.now() - lastSent > 8000) sendFix(pending); }, 4000);
 
 // ---- his windows: those that are open, on whatever screen, and those that can be opened here --------------------
 function renderBoard(items, more) {
@@ -904,7 +912,7 @@ function renew(version) {
   // (What stands on after its work: the last exercise, the field of a window that is left.)
   const typing = [...document.querySelectorAll("input[type=text], input[type=password], textarea")].some(e => !e.closest("#gate") && (e === document.activeElement || e.value && e.id !== "exercise" && e.id !== "glassText"));
   const speaks = speaking || talk || window.speechSynthesis?.speaking, sends = $("dropFile").value || $("docFile").value || on === "send" || on === "scan";
-  if (typing || busy || speaks || sends || hears || on === "view" || scanStream || $("ear").checked) return;
+  if (typing || busy || speaks || sends || on === "view" || scanStream || !app && (hears || $("ear").checked)) return;
   try { if (sessionStorage.getItem("jai_new") === version) return; sessionStorage.setItem("jai_new", version); sessionStorage.setItem("jai_at", TABS.includes(on) ? on : came); } catch (e) { return; }
   location.reload();
 }
@@ -919,15 +927,18 @@ async function poll() {
     if (!r.ok) throw new Error(j.error || "Unauthorized");
     if (!inside) {
       inside = true; document.body.classList.remove("wait"); place(); wired(); watched();
+      if (app) app("place").catch(() => {});
       try { const at = sessionStorage.getItem("jai_at"); sessionStorage.removeItem("jai_at"); if (TABS.includes(at)) show(at); } catch (e) {}
     }
-    if (j.version && j.version !== "__JAI_VERSION__") renew(j.version);
+    // (In his app he goes on inside the phone where the PC answers nowhere: two lists of messages, each with its own numbers.)
+    if (!!j.inside !== inApp) { inApp = !!j.inside; since = 0; told = false; }
+    else if (j.version && j.version !== "__JAI_VERSION__" && !inApp) renew(j.version);
     awaited = j.sounds || 0; anew();
     const view = (j.touch || [])[0]; $("steer").classList.toggle("hidden", !view); $("steer").textContent = view === "Earth" ? "Steer the Earth" : "Steer " + view;
     const guest = j.role === "guest";
     document.body.classList.toggle("guest", guest);
     if (document.body.dataset.role !== j.role) { document.body.dataset.role = j.role; show(on); }
-    whose = guest ? String(j.name || "") : j.tv && j.tv.there ? "On the TV" : ""; link(true);
+    whose = guest ? String(j.name || "") : inApp ? "Without the PC" : j.tv && j.tv.there ? "On the TV" : ""; link(true);
     if (j.core) { layers = j.core.mind.map(l => l / 10); if (complex !== j.core.complex) { complex = j.core.complex; if (him) him.look(colours, complex); } }
     if (!guest) $("mine").textContent = j.name ? "Logged in as " + j.name + "." : "";
     $("unread").textContent = j.whatsapp_unread ? j.whatsapp_unread + " on WhatsApp" : "";
@@ -972,6 +983,7 @@ $("text").addEventListener("blur", () => setTimeout(() => { if (!$("text").value
 // ---- talking: the phone's microphone, heard by JAI's own recogniser on the PC. A tap, and he hears when the sentence
 // is over; or the key is held as long as it lasts --------------------------------------------------------------
 let talk = null, press = 0, open = false;
+function opens() { open = true; }
 // To 16 kHz, 16 bit: what his recogniser hears with. (`gain`: a microphone that nothing helps is a soft one.)
 function hearing(chunks, rate, gain = 1) {
   const n = chunks.reduce((a, c) => a + c.length, 0), all = new Float32Array(n); let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
@@ -1036,7 +1048,7 @@ async function talkEnd(nothing) {
   } catch (e) { mine.remove(); put(waiting, "Link lost: " + e); }
   busy = false;
 }
-if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+if (app || navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
   // (The key, or he himself: while he speaks, a touch silences him.)
   let down = 0, spoke = false;
   // (His core in the corner of a window of his is that key too.)
@@ -1047,8 +1059,8 @@ if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
       e.preventDefault(); down = 0; if (talk) return void talkEnd();
       try { key.setPointerCapture(e.pointerId); } catch (x) {} spoke = !!voice; down = Date.now(); talkStart();
     });
-    ["pointerup", "pointercancel"].forEach(n => key.addEventListener(n, () => { if (!down) return; const tapped = Date.now() - down < 350; down = 0; if (tapped && !spoke) open = true; else talkEnd(tapped); }));
-    key.addEventListener("click", (e) => { if (!e.detail && there()) { if (talk) talkEnd(); else { talkStart().then(() => { open = true; }); } } });   // (by a keyboard or a screen reader)
+    ["pointerup", "pointercancel"].forEach(n => key.addEventListener(n, () => { if (!down) return; const tapped = Date.now() - down < 350; down = 0; if (tapped && !spoke) opens(); else talkEnd(tapped); }));
+    key.addEventListener("click", (e) => { if (!e.detail && there()) { if (talk) talkEnd(); else { talkStart().then(opens); } } });   // (by a keyboard or a screen reader)
     key.addEventListener("contextmenu", (e) => e.preventDefault());
   }
 } else { document.body.classList.add("deaf"); $("coreKey").onclick = hush; }
@@ -1533,6 +1545,76 @@ $("docFile").onchange = async () => {
   catch (e) { $("scanNote").textContent = "Upload failed: " + e; }
   $("docFile").value = "";
 };
+
+// ---- in his app (`ios/src/hub.rs`): the phone itself hears, speaks and plays, and goes on with it behind other apps --------
+if (app) {
+  let wave = null, waits = null, awaitedThere = 0;
+  // (His voice sounds from the app. The page gets its wave, and draws him from that.)
+  audio = { state: "running", sampleRate: 48000, resume: async () => {}, suspend() {} };
+  ears = { getFloatTimeDomainData(to) {
+    const step = wave ? wave.rate / 48000 : 0, from = wave ? (performance.now() - wave.from) / 1000 * wave.rate : -1;
+    for (let i = 0; i < to.length; i++) { const at = from + i * step, a = at | 0; to[i] = at >= 0 && a + 1 < wave.of.length ? (wave.of[a] + (wave.of[a + 1] - wave.of[a]) * (at - a) - 128) / 128 : 0; }
+  } };
+  const quiet = () => { clearTimeout(waits); wave = voice = null; speaking = false; };
+  sounds = flows = onLockScreen = () => {};
+  session = (speaks) => { speaking = !!speaks; };
+  hush = () => { turn++; quiet(); app("hush").catch(() => {}); };
+  say = async (text) => { if ($("speak").checked && text) app("say", { text }).catch(() => {}); };
+  listen = (wanted) => { hears = wanted; held = false; $("listen").checked = wanted; app("radio", { on: wanted }).catch((e) => toast(e.message)); };
+  earOn = async () => { const j = await app("ear", { on: true }); if (j.error) throw new Error(j.error); };
+  shut = () => { app("ear", { on: false }).catch(() => {}); };
+  anew = () => { if (awaited !== awaitedThere) { awaitedThere = awaited; app("set", { awaited }).catch(() => {}); } };
+  // The talk key: the app hears until his sentence is over or the key is let go, and answers with what he said to it.
+  let mine = null, waiting = null;
+  const written = () => { if (mine) return; talk = null; sirs = 0; $("talk").classList.remove("live"); busy = true; mine = add("…", "sir"); waiting = add("…", "jai"); };
+  opens = () => { app("talk/open").catch(() => {}); };
+  talkEnd = async (nothing) => { press++; if (talk) app("talk/end", { nothing: !!nothing }).catch(() => {}); };
+  talkStart = async () => {
+    if (talk || busy) return;
+    quiet(); turn++; press++; talk = {}; $("talk").classList.add("live");
+    app("talk").catch((e) => ({ error: "Link lost: " + e })).then((j) => {
+      const nothing = j.nothing; if (!nothing) written();
+      if (!nothing) { put(mine, j.heard || "(nothing heard)"); put(waiting, j.reply || j.error || j.did || "Done."); if (on === "view") toast(j.reply || j.error || j.did || "I did not catch that."); shows(j); }
+      talk = mine = waiting = null; busy = false; sirs = 0; $("talk").classList.remove("live");
+    });
+    // (Who lets go in the same moment is heard after it began.)
+    await new Promise((on) => setTimeout(on, 120));
+  };
+  const told = (j) => {
+    if (j.ear) {
+      $("ear").checked = j.ear.on; $("free").lastChild.textContent = !j.ear.on ? "Hands-free" : j.ear.hears ? "He listens" : "He hears nothing"; $("free").classList.toggle("lost", j.ear.on && !j.ear.hears);
+      if (j.ear.why) toast(j.ear.why);
+      hears = !!j.radio; $("listen").checked = hears;
+    }
+    if (j.sirs !== undefined && talk) sirs = j.sirs;
+    if (j.talk === "over") written();
+    if (j.says) { const of = Uint8Array.from(atob(j.says.wave), (c) => c.charCodeAt(0)), comes = { of, rate: j.says.rate, from: performance.now() + j.says.in }; speaking = true; clearTimeout(waits); waits = setTimeout(() => { voice = { stop() {} }; wave = comes; }, j.says.in); }
+    else if (j.says === null) quiet();
+    if (j.heard) { add(j.heard.heard, "sir"); add(j.heard.reply || j.heard.error || j.heard.did || "Done.", "jai"); shows(j.heard); }
+    if (j.place) onFix({ coords: j.place });
+    // (How much of him is on the phone itself, for where there is no line to the PC.)
+    if (j.along && j.along[1]) { const [have, all] = j.along; $("along").textContent = have >= all ? "He answers on this " + MINE + " without the PC too." : "Without the PC: " + Math.floor(100 * have / all) + " % of him is here. The rest comes over the Wi-Fi at home."; }
+  };
+  const shown = plays; plays = async (m) => {
+    if (!m || !m.playing) { const j = await app("plays").catch(() => ({})); if (j.plays) m = { title: "Music on this " + MINE, artist: "", playing: true }; }
+    shown(m);
+  };
+  // The bar at the bottom is the phone's own, of its glass (`Glass` in ios/src/app.rs): the page says what stands on it and
+  // keeps clear of it. A touch on it calls `show` here.
+  const wide = matchMedia("(min-width:640px), (min-width:560px) and (max-height:480px)"), root = document.documentElement, is = document.body.classList; let said = "", tall = 0;
+  const bar = () => {
+    const keys = [...document.querySelectorAll("#tabs button")].filter((b) => getComputedStyle(b).display !== "none").map((b) => [b.dataset.to, b.textContent.trim()]), writes = innerHeight - (window.visualViewport || window).height > 120;
+    const shows = !wide.matches && on !== "view" && !is.contains("out") && !is.contains("wait"), now = JSON.stringify({ keys, at: shows ? TABS.includes(on) ? on : came : null, tint: colours.accent, size: [innerWidth, innerHeight] });
+    root.classList.toggle("glass", !wide.matches); root.style.setProperty("--bar", shows && !writes ? tall + "px" : "0px");
+    if (now !== said) { said = now; app("bar", JSON.parse(now)).then((j) => { if (tall !== j.tall) { tall = j.tall; bar(); } place(); }, () => { said = ""; }); }
+  };
+  new MutationObserver(bar).observe(document.body, { attributes: true, attributeFilter: ["class", "data-on"] }); wide.onchange = bar; (window.visualViewport || window).addEventListener("resize", bar);
+  const dressed = wear; wear = (c) => { dressed(c); bar(); }; bar();
+  new EventSource("/app/events").onmessage = (e) => told(JSON.parse(e.data));
+  const set = () => app("set", { at: MINE, aloud: $("speak").checked }).then(told, () => {});
+  $("speak").addEventListener("change", set); set();
+  if (!navigator.vibrate) navigator.vibrate = () => { app("tap").catch(() => {}); return true; };
+}
 </script>
 </body>
 </html>

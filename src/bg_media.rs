@@ -755,7 +755,12 @@ fn annex_b(sample: &[u8], key: bool, sps: &[u8], pps: &[u8]) -> Vec<u8> {
     out
 }
 
+/// (A phone has no desktop whose background it could be.)
+#[cfg(target_os = "ios")]
+fn run_video(_: Arc<Shared>, _: egui::Context, _: PathBuf, _: (u32, u32), _: bool) {}
+
 /// A decoded frame as RGBA at `size` (nearest neighbour when it is smaller than the frame).
+#[cfg(not(target_os = "ios"))]
 fn frame_rgba(yuv: &openh264::decoder::DecodedYUV<'_>, size: (u32, u32)) -> Vec<u8> {
     use openh264::formats::YUVSource;
     let (w, h) = yuv.dimensions();
@@ -782,6 +787,7 @@ fn frame_rgba(yuv: &openh264::decoder::DecodedYUV<'_>, size: (u32, u32)) -> Vec<
 
 /// A video, looped: frames on their own clock (the clock stops while the background cannot be
 /// seen); a frame later than `LATE` is skipped, and no more than `MAX_FPS` are shown.
+#[cfg(not(target_os = "ios"))]
 fn run_video(sh: Arc<Shared>, ctx: egui::Context, path: PathBuf, monitor: (u32, u32), sound: bool) {
     let Ok(info) = probe(&path) else { return };
     let Ok(mut reader) = open_mp4(&path) else { return };

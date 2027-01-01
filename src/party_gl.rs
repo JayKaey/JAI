@@ -1,6 +1,6 @@
 //! An export has a separate GL context and framebuffer on its own thread.
 //! No shared objects, readback of a real window or dependency on its visibility.
-use eframe::glow;
+use egui_glow::glow;
 use glutin::config::ConfigTemplateBuilder;
 use glutin::context::{ContextApi, ContextAttributesBuilder, PossiblyCurrentGlContext, Version};
 use glutin::display::GlDisplay;

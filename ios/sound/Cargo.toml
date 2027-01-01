@@ -1,0 +1,13 @@
+# The part of `cpal` that J.A.I. uses, for the iPhone app: there one sound engine of the app's own plays and hears (it alone
+# may say how the phone's sound is set up), and the real cpal needs Apple's headers to build.
+[package]
+name = "jai-phone-sound"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "cpal"
+
+[dependencies]
+dasp_sample = "0.11"

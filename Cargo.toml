@@ -35,7 +35,8 @@ tokio-util = "0.7.12"
 futures-util = "0.3.30"
 
 # Native desktop HUD: egui rendered with OpenGL straight into a Win32/X11/Wayland window (no browser).
-eframe = { version = "0.29.1", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
+eframe = { version = "0.29.1", default-features = false, features = ["accesskit", "default_fonts"] }
+egui_glow = { version = "0.29.1", default-features = false }
 # The party lyrics' kerning: egui reads only a font's old `kern` table, Inter keeps its pairs in GPOS.
 # (The version egui's own font loader already builds.)
 ttf-parser = { version = "0.25", default-features = false, features = ["std", "opentype-layout"] }
@@ -86,10 +87,8 @@ symphonia = { version = "0.5.4", default-features = false, features = ["mp3", "w
 # The desktop background's videos (`bg_media`): MP4 demuxing and H.264 decoding, in Rust or built
 # from the bundled source (no system library).
 mp4 = { version = "0.14", default-features = false }
-openh264 = "0.6"
 
-# Audio I/O + lock-free SPSC ring buffers
-cpal = "0.15.3"
+# A lock-free ring buffer (the sound itself is `cpal`'s, below)
 ringbuf = "0.3.3"
 
 # ONNX Runtime (Silero VAD v5 + Kokoro TTS). Pinned: the rc API changes between releases.
@@ -126,8 +125,6 @@ rusqlite = { version = "0.32.1", features = ["bundled"] }
 whatsapp-rust = { version = "0.8.0", default-features = false, features = ["sqlite-storage", "tokio-transport", "tokio-native", "ureq-client"] }
 
 # Telemetry & process control
-# (Without "multithread": a look at every process woke all the processor's cores at once.)
-sysinfo = { version = "0.31.4", default-features = false, features = ["component", "disk", "network", "system", "user"] }
 nvml-wrapper = { version = "0.10.0", optional = true }
 serial2 = "0.2.41"
 
@@ -150,9 +147,32 @@ davey = "0.2"
 # The voice transport's fallback mode (aead_xchacha20_poly1305_rtpsize), next to aes-gcm's AES-256-GCM.
 chacha20poly1305 = "0.10"
 
+# (An iPhone builds neither the window of `eframe`, nor Apple's sound headers, nor the numbers of its network cards: its app gives him
+# a picture to draw on and a loudspeaker of its own, `ios/sound`.)
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+openh264 = "0.6"
+eframe = { version = "0.29.1", default-features = false, features = ["glow", "wayland", "x11"] }
+# Audio I/O
+cpal = "0.15.3"
+# (Without "multithread": a look at every process woke all the processor's cores at once.)
+sysinfo = { version = "0.31.4", default-features = false, features = ["component", "disk", "network", "system", "user"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+jai-phone-sound = { path = "ios/sound" }
+objc2 = "0.6"
+sysinfo = { version = "0.31.4", default-features = false, features = ["component", "disk", "system", "user"] }
+zbus = "5"
+
 # An independent GL context on the export thread, even with no lyrics window.
+# (An iPhone has no window of eframe's: `ios`.)
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 glutin = { version = "0.32.3", default-features = false, features = ["egl", "glx", "wgl"] }
+# His app on Sir's iPhone and iPad (`iphone_app`): Apple's sign-in and signature for an account that pays nothing, and the
+# talk with a phone on the cable or in the Wi-Fi.
+isideload = { version = "1.0.3", default-features = false, features = ["install", "tokio-mt"] }
+idevice = { version = "0.1.69", default-features = false, features = ["afc", "amfi", "installation_proxy", "misagent", "pair", "ring", "tcp", "usbmuxd"] }
+rootcause = "0.13"
+plist = "1.11"
 
 [target.'cfg(windows)'.dependencies]
 # The prebuilt Windows ONNX Runtime always ships with DirectML; this only exposes the API so
@@ -237,22 +257,25 @@ windows = { version = "0.54", features = [
 # which has none of KDE's services and is answered "not there" by each of them. Every crate here
 # is one the window toolkit already builds.
 [target.'cfg(unix)'.dependencies]
-# KDE's services over the session bus: KWin's screenshots and window shortcuts, the global keys
-# (KGlobalAccel), the tray icon (StatusNotifierItem), brightness and notifications.
-zbus = "4.4"
 # His own windows run on X11 (XWayland under Plasma), where a program may place its windows; the
 # input shape makes a window click-through. Present tells when the screen refreshes under a window
 # (it needs the other three).
 x11rb = { version = "0.13", features = ["dri3", "present", "randr", "resource_manager", "shape", "sync", "xfixes"] }
 raw-window-handle = "0.6"
+# pipe2, the parent-death signal of the engine, nice levels, statvfs, the camera's ioctls.
+libc = "0.2"
+
+# (Wayland doesn't build for an iPhone: `plasma_none`.)
+[target.'cfg(all(unix, not(target_os = "ios")))'.dependencies]
+# KDE's services over the session bus: KWin's screenshots and window shortcuts, the global keys
+# (KGlobalAccel), the tray icon (StatusNotifierItem), brightness and notifications.
+zbus = "4.4"
 # Other programs' windows (org_kde_plasma_window_management) and keys pressed for him (KWin's
 # fake input); both need the lines `installer::menu_entry` writes into jai.desktop.
 wayland-client = "0.31"
 wayland-protocols-plasma = { version = "0.3", features = ["client"] }
 # Sir's idle time from the compositor (ext-idle-notify), as Windows' last-input time.
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
-# pipe2, the parent-death signal of the engine, nice levels, statvfs, the camera's ioctls.
-libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 winit = { version = "0.30", default-features = false, features = ["x11"] }

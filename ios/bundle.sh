@@ -1,21 +1,25 @@
 #!/bin/sh
 # Assembles JAI.app from a built binary and ad-hoc signs it (run on macOS, from the repo root).
-# usage: ios/bundle.sh <binary> <out dir>        e.g. ios/bundle.sh target/aarch64-apple-ios/release/jai build/device
-# AltStore, SideStore and Sideloadly re-sign the app with Sir's Apple ID, so the ad-hoc signature only
-# has to make the bundle structurally valid (and lets the simulator run it).
+# usage: ios/bundle.sh <binary> <out dir> [libraries]        e.g. ios/bundle.sh target/aarch64-apple-ios/release/jai build/device
+# (libraries: the folder ios/libraries.sh filled, for J.A.I. inside the app.)
+# J.A.I. on the PC signs it anew for the phone it goes to (src/iphone_app.rs), so the ad-hoc signature only has to make the
+# bundle structurally valid, and lets the simulator run it.
 set -eu
-bin="$1"; out="$2"
+bin="$1"; out="$2"; libraries="${3:-}"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' ios/Cargo.toml | head -n 1)
 app="$out/JAI.app"
 rm -rf "$app"; mkdir -p "$app"
 cp "$bin" "$app/jai"
 sed "s/@VERSION@/$version/g" ios/Info.plist > "$app/Info.plist"
-for f in Michroma-Regular Oxanium-Light Oxanium-SemiBold Barlow-Medium Barlow-SemiBold ShareTechMono-Regular; do
-  cp "assets/fonts/$f.ttf" "$app/"
+# The icon: an iPhone looks for AppIcon60x60@2x and @3x, an iPad for AppIcon76x76@2x~ipad and AppIcon83.5x83.5@2x~ipad.
+for size in "120 60x60@2x" "180 60x60@3x" "152 76x76@2x~ipad" "167 83.5x83.5@2x~ipad"; do
+  set -- $size
+  sips -z "$1" "$1" os/phone/res/mipmap/jai.png --out "$app/AppIcon$2.png" >/dev/null
 done
-# iOS looks for AppIcon60x60@2x.png and @3x.png.
-sips -z 120 120 os/phone/res/mipmap/jai.png --out "$app/AppIcon60x60@2x.png" >/dev/null
-sips -z 180 180 os/phone/res/mipmap/jai.png --out "$app/AppIcon60x60@3x.png" >/dev/null
 printf 'APPL????' > "$app/PkgInfo"
+if [ -n "$libraries" ]; then
+  mkdir -p "$app/Frameworks"
+  cp -R "$libraries"/*.framework "$app/Frameworks/"
+fi
 codesign -s - --force --deep "$app"
 echo "$app ($version)"

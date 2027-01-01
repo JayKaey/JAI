@@ -2345,6 +2345,9 @@ impl Brain {
             Some(name) => crate::accounts::get(&self.inner.config.read(|c| c.memory_db_path.clone()), name).is_some_and(|a| a.here.allows(crate::accounts::POWER)),
             None => self.inner.tools.caller == crate::accounts::Caller::Remote || crate::admin::may_power(&self.inner.config),
         };
+        if crate::platform::inside() {
+            return Some(Intent::Answer(crate::phone_self::NO_PC.into()));
+        }
         if !allowed {
             info!("[POWER] '{text}' for {:?}: not allowed", self.inner.tools.caller);
             return Some(Intent::Answer(crate::admin::NOT_YOURS.into()));

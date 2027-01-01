@@ -21,8 +21,8 @@ const API: u32 = 1;
 const CONNECTED_FOR: Duration = Duration::from_secs(180);
 /// How long a tool waits for the phone's ack.
 const ACK_WAIT: Duration = Duration::from_secs(6);
-/// The longest an events poll is held.
-pub const MAX_WAIT: u64 = 25;
+/// The longest an events poll is held. (The app asks anew each time, which costs its battery; a tunnel lets go after 100 s.)
+pub const MAX_WAIT: u64 = 90;
 const NOT_CONNECTED: &str = "Your phone isn't connected, Sir.";
 
 // ------------------------------------------------------------------ the phone's state ----
@@ -114,7 +114,7 @@ impl PhoneLink {
 fn expiry_note(hello: &Value, now: chrono::DateTime<chrono::Local>) -> Option<String> {
     let at = chrono::DateTime::from_timestamp(hello["expires"].as_i64()?, 0)?.with_timezone(&chrono::Local);
     if at <= now {
-        return Some(" The J.A.I. app on it has run out: refresh it in SideStore or AltStore.".into());
+        return Some(" The J.A.I. app on it has run out: I renew it once it is at home and unlocked.".into());
     }
     let when = match (at.date_naive() - now.date_naive()).num_days() {
         0 => "today",
@@ -122,7 +122,7 @@ fn expiry_note(hello: &Value, now: chrono::DateTime<chrono::Local>) -> Option<St
         2 => "the day after tomorrow",
         _ => return None,
     };
-    Some(format!(" The J.A.I. app on it runs out {when} at {}: refresh it in SideStore or AltStore.", at.format("%H:%M")))
+    Some(format!(" The J.A.I. app on it runs out {when} at {}: I renew it once it is at home and unlocked.", at.format("%H:%M")))
 }
 
 struct Polling<'a>(&'a PhoneLink);
@@ -159,7 +159,7 @@ pub fn action_of(id: u64, text: &str) -> Option<Value> {
             }
         }
     }
-    if ["AIRDROP|", "SCAN|", "LISTEN|", "VIEW|"].iter().any(|page| text.starts_with(page)) {
+    if ["AIRDROP|", "SCAN|", "LISTEN|", "VIEW|", "OFFER|"].iter().any(|page| text.starts_with(page)) {
         return None;
     }
     Some(json!({ "id": id, "kind": "show", "args": { "text": text } }))
@@ -171,7 +171,7 @@ pub fn events_json(items: &[(u64, String)], next: u64, state: &str) -> Value {
 }
 
 /// `GET /api/phone/events?since=&wait=`: at once when there is something newer than `since`,
-/// else held for up to `wait` seconds (25 at most) and answered the moment the outbox gets one.
+/// else held for up to `wait` seconds (90 at most) and answered the moment the outbox gets one.
 pub async fn poll(stark: &StarkSystems, since: u64, wait: u64, state: &str) -> Value {
     let link = &stark.phone;
     let _polling = Polling::new(link);
@@ -261,6 +261,7 @@ pub fn build_action(raw: &Value) -> Result<(String, Value), String> {
                 "toggle" | "play_pause" => "toggle",
                 "next" | "skip" | "next_track" => "next",
                 "previous" | "back" | "prev" | "previous_track" => "previous",
+                "like" => "like",
                 other => return Err(format!("\"{other}\" is not something I can ask your phone's music to do, Sir.")),
             };
             json!({ "cmd": cmd, "query": text(&["query", "song", "artist", "title"]) })
@@ -287,6 +288,11 @@ pub fn build_action(raw: &Value) -> Result<(String, Value), String> {
             let level = a["level"].as_f64().or_else(|| a["level"].as_str().and_then(|s| s.trim().parse().ok())).ok_or("I need a brightness level for that, Sir.")?;
             json!({ "level": (if level > 1.0 { level / 100.0 } else { level }).clamp(0.0, 1.0) })
         }
+        "volume" => match (a["level"].as_f64(), a["by"].as_f64()) {
+            (Some(level), _) => json!({ "level": level.clamp(0.0, 100.0) }),
+            (None, Some(by)) => json!({ "by": by.clamp(-100.0, 100.0) }),
+            _ => return Err("I need a loudness for that, Sir.".into()),
+        },
         "shortcut" => json!({ "name": need("the Shortcut's name", text(&["name", "shortcut"]))?, "input": text(&["input", "text"]) }),
         "clipboard" | "speak" | "show" => json!({ "text": need("the text", text(&["text", "body", "message"]))? }),
         _ => json!({}),
@@ -298,7 +304,7 @@ pub fn build_action(raw: &Value) -> Result<(String, Value), String> {
 
 /// Every kind the phone is asked for.
 pub const KINDS: &[&str] = &[
-    "call", "facetime", "sms", "whatsapp", "mail", "open_url", "open_app", "maps", "music", "timer", "alarm", "reminder", "torch", "brightness", "shortcut", "clipboard", "speak", "show", "locate", "battery", "ring",
+    "call", "facetime", "sms", "whatsapp", "mail", "open_url", "open_app", "maps", "music", "timer", "alarm", "reminder", "torch", "brightness", "shortcut", "clipboard", "speak", "show", "locate", "battery", "ring", "volume",
 ];
 
 /// "7", "7:30", "07.30", "7 pm", "19 Uhr" as "HH:MM".
@@ -380,6 +386,31 @@ impl Drop for AppTurn {
     }
 }
 
+static MUSIC_THERE: AtomicUsize = AtomicUsize::new(0);
+
+/// The phone itself plays something (its own Spotify) and this PC nothing: while this lives, "pause", "next song" and
+/// "louder", said there, mean the phone.
+pub struct MusicThere;
+
+impl MusicThere {
+    pub fn begin() -> Self {
+        MUSIC_THERE.fetch_add(1, Ordering::AcqRel);
+        Self
+    }
+}
+
+impl Drop for MusicThere {
+    fn drop(&mut self) {
+        MUSIC_THERE.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// The phone's own action in place of a PC tool's call, where the turn is the phone's.
+pub fn in_place(name: &str, args: &Value) -> Option<Value> {
+    let music = MUSIC_THERE.load(Ordering::Acquire) > 0 && matches!(name, "control_music" | "media_and_volume_control");
+    (app_turn() || music).then(|| redirect(name, args)).flatten()
+}
+
 /// Whether the turn being answered came from the phone app (it asks for the reply as audio):
 /// its reply is not spoken on the PC and its orders act on the phone where they can.
 pub fn app_turn() -> bool {
@@ -425,6 +456,7 @@ pub fn redirect(name: &str, args: &Value) -> Option<Value> {
                 "pause" | "stop_all" => "pause",
                 "next_track" => "next",
                 "previous_track" => "previous",
+                "like" => "like",
                 _ => return None,
             };
             json!({ "kind": "music", "args": { "cmd": cmd, "query": (cmd == "play" && !query.is_empty()).then_some(query) } })
@@ -434,6 +466,11 @@ pub fn redirect(name: &str, args: &Value) -> Option<Value> {
                 "play_pause" => "toggle",
                 "next_track" => "next",
                 "prev_track" => "previous",
+                "set_volume" => return Some(json!({ "kind": "volume", "args": { "level": args["level"].as_f64()? } })),
+                "volume_up" | "volume_down" => {
+                    let step = args["level"].as_f64().unwrap_or(10.0) * if action == "volume_up" { 1.0 } else { -1.0 };
+                    return Some(json!({ "kind": "volume", "args": { "by": step } }));
+                }
                 _ => return None,
             };
             json!({ "kind": "music", "args": { "cmd": cmd } })
@@ -735,7 +772,7 @@ mod tests {
         use chrono::TimeZone;
         let now = chrono::Local.with_ymd_and_hms(2026, 12, 10, 23, 0, 0).unwrap();
         let at = |d: u32, h: u32| json!({ "expires": chrono::Local.with_ymd_and_hms(2026, 12, d, h, 30, 0).unwrap().timestamp() });
-        assert_eq!(expiry_note(&at(11, 3), now).as_deref(), Some(" The J.A.I. app on it runs out tomorrow at 03:30: refresh it in SideStore or AltStore."));
+        assert_eq!(expiry_note(&at(11, 3), now).as_deref(), Some(" The J.A.I. app on it runs out tomorrow at 03:30: I renew it once it is at home and unlocked."));
         assert!(expiry_note(&at(12, 23), now).unwrap().contains("the day after tomorrow at 23:30"));
         assert_eq!(expiry_note(&at(13, 0), now), None, "three days ahead: nothing yet");
         assert!(expiry_note(&at(10, 22), now).unwrap().contains("has run out"));
@@ -953,9 +990,21 @@ mod tests {
         assert_eq!(r("open_application", json!({ "app_name": "spotify" })), Some(json!({ "kind": "open_app", "args": { "app": "spotify" } })));
         assert_eq!(r("open_application", json!({ "app_name": "/home/max/file.txt" })), None);
         assert_eq!(r("control_music", json!({ "action": "play", "song_name": "Back in Black", "artist_name": "AC/DC" })), Some(json!({ "kind": "music", "args": { "cmd": "play", "query": "Back in Black AC/DC" } })));
+        assert_eq!(r("control_music", json!({ "action": "like" })), Some(json!({ "kind": "music", "args": { "cmd": "like", "query": null } })));
         assert_eq!(r("control_music", json!({ "action": "stop_all" })), Some(json!({ "kind": "music", "args": { "cmd": "pause", "query": null } })));
         assert_eq!(r("media_and_volume_control", json!({ "action": "next_track" })), Some(json!({ "kind": "music", "args": { "cmd": "next" } })));
         assert_eq!(r("media_and_volume_control", json!({ "action": "set_volume" })), None);
+        assert_eq!(r("media_and_volume_control", json!({ "action": "set_volume", "level": 30 })), Some(json!({ "kind": "volume", "args": { "level": 30.0 } })));
+        assert_eq!(r("media_and_volume_control", json!({ "action": "volume_down" })), Some(json!({ "kind": "volume", "args": { "by": -10.0 } })));
+        assert_eq!(build_action(&json!({ "kind": "volume", "args": { "by": -10.0 } })).unwrap(), ("volume".into(), json!({ "by": -10.0 })));
+        // Said where the phone itself plays: its music, and nothing else of the PC's.
+        let pause = ("media_and_volume_control", json!({ "action": "play_pause" }));
+        assert_eq!(in_place(pause.0, &pause.1), None);
+        let there = MusicThere::begin();
+        assert_eq!(in_place(pause.0, &pause.1), Some(json!({ "kind": "music", "args": { "cmd": "toggle" } })));
+        assert_eq!(in_place("open_application", &json!({ "app_name": "spotify" })), None);
+        drop(there);
+        assert_eq!(in_place(pause.0, &pause.1), None);
         assert_eq!(r("web_search", json!({})), None);
         // What the redirect makes is accepted by the tool's own check.
         let call = r("control_music", json!({ "action": "next_track" })).unwrap();

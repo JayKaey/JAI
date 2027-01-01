@@ -79,21 +79,27 @@ fn cert_fp(https: bool) -> Option<String> {
     https.then(|| std::fs::read(CERT_FILE).ok()).flatten().map(|der| ring::digest::digest(&ring::digest::SHA256, &der).as_ref().iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// The iPhone app's pairing link: `jai://pair?u=<base>&k=<token>[&fp=<SHA-256 hex of the certificate>]`.
-/// `fp` only for a LAN address (the self-signed certificate: the app trusts that one and nothing else).
-pub fn iphone_link(base: &str, token: &str, fp: Option<&str>) -> String {
-    let fp = fp.map(|f| format!("&fp={f}")).unwrap_or_default();
-    format!("jai://pair?u={}&k={}{fp}", urlencoding::encode(base), urlencoding::encode(token))
+/// Where the app on his phone finds this PC: at home by this PC's own certificate and no other, elsewhere by the worldwide
+/// address. It lets nobody in: he logs in on the page.
+fn places(config: &ConfigStore) -> [(&'static str, String); 3] {
+    let s = config.read(|c| c.satellite.clone());
+    let print = cert_fp(s.https).unwrap_or_default();
+    let home = if print.is_empty() { String::new() } else { format!("https://{}:{}", lan_ip(), s.port) };
+    let world = crate::worldwide_tunnel::snapshot().public_url.map(|url| url.trim_end_matches('/').to_string()).unwrap_or_default();
+    [("home", home), ("print", print), ("world", world)]
 }
 
-/// The same link for this PC: the worldwide address when the tunnel is up (a real certificate),
-/// else the LAN address with the fingerprint of its own.
-pub fn iphone_pairing_url(config: &ConfigStore) -> String {
-    let s = config.read(|c| c.satellite.clone());
-    if let Some(base) = crate::worldwide_tunnel::snapshot().public_url {
-        return iphone_link(base.trim_end_matches('/'), &s.token, None);
-    }
-    iphone_link(&format!("{}://{}:{}", if s.https { "https" } else { "http" }, lan_ip(), s.port), &s.token, cert_fp(s.https).as_deref())
+/// What the app is told of this PC when it is put on a phone: where it is, and which phone that is.
+pub fn for_phone(config: &ConfigStore, id: &str) -> Value {
+    let mut all: serde_json::Map<String, Value> = places(config).into_iter().map(|(name, at)| (name.to_string(), json!(at))).collect();
+    all.insert("id".into(), json!(id));
+    Value::Object(all)
+}
+
+/// The app's link to this PC (`ios/src/pair.rs`): `jai://pair?home=…&print=…&world=…`.
+pub fn iphone_link(config: &ConfigStore) -> String {
+    let parts: Vec<String> = places(config).iter().filter(|(_, at)| !at.is_empty()).map(|(name, at)| format!("{name}={}", urlencoding::encode(at))).collect();
+    format!("jai://pair?{}", parts.join("&"))
 }
 
 /// A key of the phone app's PC remote as his own tool's call (music, volume, "open"); None for
@@ -231,7 +237,7 @@ pub(crate) mod cert {
             assert_eq!(cert[0], 0x30);
             assert!(cert.len() > 300 && key.len() > 100);
             // rustls accepts the pair.
-            let config = rustls::ServerConfig::builder_with_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider()))
+            let config = rustls::ServerConfig::builder_with_provider(std::sync::Arc::new(crate::ws_client::provider()))
                 .with_safe_default_protocol_versions()
                 .unwrap()
                 .with_no_client_auth()
@@ -266,7 +272,7 @@ fn tls_material() -> Result<(Vec<u8>, Vec<u8>), String> {
 
 fn acceptor() -> Result<tokio_rustls::TlsAcceptor, String> {
     let (cert, key) = tls_material()?;
-    let config = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(crate::ws_client::provider()))
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?
         .with_no_client_auth()
@@ -577,7 +583,7 @@ async fn read_request<S: AsyncRead + Unpin>(stream: &mut S, known: impl Fn(&Requ
         Some((_, value)) => value.parse::<usize>().map_err(|_| "invalid Content-Length")?,
         None => 0,
     };
-    let upload = target.starts_with("/api/airdrop") || target.starts_with("/api/scan") || target.starts_with("/api/voice");
+    let upload = target.starts_with("/api/airdrop") || target.starts_with("/api/scan") || target.starts_with("/api/voice") || target.starts_with("/api/phone/journal");
     if length > if target.starts_with("/party/picture") { MAX_PARTY } else if upload { MAX_UPLOAD } else { MAX_BODY } {
         return Err("body too large".into());
     }
@@ -626,12 +632,15 @@ async fn respond_with<S: AsyncWrite + Unpin>(stream: &mut S, status: &str, conte
     let _ = stream.flush().await;
 }
 
-/// A file sent as it is read (a program: up to a hundred megabytes).
-async fn respond_file<S: AsyncWrite + Unpin>(stream: &mut S, path: &std::path::Path) {
+/// A file sent as it is read (a program, a model: up to a gigabyte and more), `from` a byte of it on.
+async fn respond_file<S: AsyncWrite + Unpin>(stream: &mut S, path: &std::path::Path, from: u64) {
     let Ok(mut file) = tokio::fs::File::open(path).await else {
         return respond_json(stream, "404 Not Found", &json!({ "error": "no such file" })).await;
     };
-    let size = file.metadata().await.map_or(0, |m| m.len());
+    let size = file.metadata().await.map_or(0, |m| m.len()).saturating_sub(from);
+    if from > 0 && tokio::io::AsyncSeekExt::seek(&mut file, std::io::SeekFrom::Start(from)).await.is_err() {
+        return;
+    }
     let head = format!("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {size}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n");
     let _ = stream.write_all(head.as_bytes()).await;
     let _ = tokio::io::copy(&mut file, stream).await;
@@ -695,7 +704,8 @@ fn lists(widgets: Vec<crate::widgets::DynamicWidgetSpec>) -> Vec<Value> {
 /// One turn. `audio`: asked for by the phone app, which plays the reply as a WAV (`wav`, base64,
 /// his own voice) and whose orders act on the phone: the PC says nothing aloud then.
 async fn chat(app: &Jai, text: &str, audio: bool) -> Value {
-    let turn = audio.then(crate::phone_link::AppTurn::begin);
+    // (Inside his app every order is one for the phone: there is nothing else.)
+    let turn = (audio || crate::platform::inside()).then(crate::phone_link::AppTurn::begin);
     let mut reply = chat_turn(app, text).await;
     drop(turn);
     // (He is on the TV: Sir sits before it with the phone in his hand, and hears him from there.)
@@ -715,10 +725,18 @@ async fn chat(app: &Jai, text: &str, audio: bool) -> Value {
     reply
 }
 
+async fn on_the_tv(app: &Jai, id: &str) {
+    let did = app.tools().execute(crate::tv::TOOL, &json!({ "action": "show", "what": "window", "view": id })).await;
+    info!("[SATELLITE] {id} on the TV: {}", if did.success { "done" } else { "not possible" });
+}
+
 /// … for a page that shows his views itself (`"views": true`): what the order opens comes up there and on none of the PC's
 /// screens, or, while he talks from the TV, on that. ("Show me …" fetches one that was open before, too.)
 async fn chat_there(app: &Jai, text: &str, req: &Request) -> Value {
     use crate::gui::far::{self, Seat};
+    // (The app says that the phone itself plays: where this PC does not, the music is the phone's.)
+    let plays_there = (req.header("X-Phone-Plays").is_some() || req.param("plays").is_some()) && !crate::music::now_playing().await.is_some_and(|now| now.playing);
+    let _music = plays_there.then(crate::phone_link::MusicThere::begin);
     static AT_THE_PC: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:on|at|to|onto) (?:my|the|this) (?:(?:first|second|third|other|left|right|main|upper|lower|top|middle|upright) )?(?:pc|computer|monitor|screen|desktop|laptop)\b|\b(?:monitor|screen) \d\b|\boff (?:my|the|this) (?:phone|iphone|mobile|ipad|tablet)\b|\b(?:am|auf dem|auf meinem|auf den|auf meinen|aufn|an den) (?:\w+en )?(?:pc|computer|rechner|monitor|bildschirm)\b"));
     static HERE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)[ ,]*\b(?:(?:on|to|onto) (?:my|the|this) (?:phone|iphone|handy|smartphone|ipad(?: pro| mini| air)?|tablet)|(?:aufs|ans|(?:auf|an) (?:mein|meinem|dem|das|diesem|dieses)) (?:handy|telefon|iphone|smartphone|ipad(?: pro| mini| air)?|tablet))\b"));
     static SHOWS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:show|open|display|bring|put|pull up|let me see|zeige?|öffne)(?: (?:me|up|mir))? (?:(?:the|my|your|die|den|das|meine?|deine?) )?(?P<what>.+)$"));
@@ -743,10 +761,23 @@ async fn chat_there(app: &Jai, text: &str, req: &Request) -> Value {
     let shows = SHOWS.captures(&crate::intents::normalize_phrase(&order)).map(|c| c["what"].to_string());
     let again = shows.as_deref().and_then(crate::phone_windows::stands);
     let seat = if crate::tv::on_stage() && !here { Seat::Tv } else { Seat::Phone };
+    // (His board notices what opened only as it draws: hidden, or with the PC's screens off, that is seconds later. So the answer
+    // waits for it only where he asked to see something; what opened by any other order is offered to the page behind it.)
+    if shows.is_none() {
+        let (app, at) = (app.clone(), if at.is_empty() { "phone".to_string() } else { at });
+        tokio::spawn(async move {
+            let Some(id) = errand.opened(seat, None).await else { return };
+            if seat == Seat::Tv {
+                on_the_tv(&app, &id).await;
+            } else {
+                app.tools().stark.push_to_satellite(&format!("OFFER|{id}|{}|{}", far::name(&id), other.unwrap_or(&at)));
+            }
+        });
+        return reply;
+    }
     if let Some(id) = errand.opened(seat, again.as_deref()).await {
         if seat == Seat::Tv {
-            let did = app.tools().execute(crate::tv::TOOL, &json!({ "action": "show", "what": "window", "view": id })).await;
-            info!("[SATELLITE] {id} on the TV: {}", if did.success { "done" } else { "not possible" });
+            on_the_tv(app, &id).await;
         } else if let Some(on) = other {
             app.tools().stark.push_to_satellite(&format!("VIEW|{id}|{}|{on}", far::name(&id)));
         } else {
@@ -1003,7 +1034,7 @@ async fn for_account<S: AsyncWrite + Unpin>(stream: &mut S, app: &Jai, req: &Req
         // … and the version Sir's PC runs, which it takes at once.
         ("GET", "/api/pc/update") => {
             info!("[FLEET] {name}'s PC fetches this version");
-            respond_file(stream, &std::env::current_exe().unwrap_or_default()).await;
+            respond_file(stream, &std::env::current_exe().unwrap_or_default(), 0).await;
         }
         _ => respond_json(stream, "403 Forbidden", &json!({ "error": "Sir has not given you that permission." })).await,
     }
@@ -1147,6 +1178,18 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
             // (A phone that listens all the time: what isn't for him is thrown away.)
             let afar = req.param("afar").is_some();
             let ear = req.param("at").unwrap_or("phone");
+            // (`maybe`: he has paused, and may go on. A whole order is carried out now, anything else waits for the sentence's end.)
+            if req.param("maybe").is_some() {
+                let Some(heard) = app.hear_so_far(pcm, afar).await else {
+                    respond_json(&mut stream, "200 OK", &json!({ "heard": "", "more": true })).await;
+                    return;
+                };
+                info!("[SATELLITE] Spoken on the phone at {peer}, heard in the pause: {heard}");
+                let mut reply = if crate::phone_ear::first(&heard, ear) { chat_there(&app, &heard, &req).await } else { json!({ "reply": "" }) };
+                reply["heard"] = json!(heard);
+                respond_json(&mut stream, "200 OK", &reply).await;
+                return;
+            }
             let heard = if afar { app.hear_from_afar(pcm, req.param("sound").is_some(), ear).await } else { app.hear_clip(pcm, true).await };
             if afar && !heard.as_ref().is_ok_and(|heard| !heard.trim().is_empty()) {
                 respond_json(&mut stream, "200 OK", &json!({ "heard": "" })).await;
@@ -1213,7 +1256,45 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
         }
         // The phone app (`phone_link`): its status and heartbeat, the actions the PC has for it
         // (a long poll), its answers to them, and speech rendered by his own voice.
-        ("POST", "/api/phone/hello") => respond_json(&mut stream, "200 OK", &tools.stark.phone.hello(&req.json())).await,
+        ("POST", "/api/phone/hello") => {
+            let about = req.json();
+            if let Some(why) = about["ended"].as_str() {
+                warn!("[IPHONE] The app stopped by itself, or nearly: {}", why.chars().filter(|c| !c.is_control()).take(400).collect::<String>());
+            }
+            let mut answer = tools.stark.phone.hello(&about);
+            // (His PC may be somewhere else tomorrow: another address at home, another one in the world.)
+            for (name, at) in places(&tools.config) {
+                answer[name] = json!(at);
+            }
+            #[cfg(any(windows, target_os = "linux"))]
+            if let Some(until) = crate::iphone_app::seen(&about, peer.ip()) {
+                answer["until"] = json!(until);
+            }
+            respond_json(&mut stream, "200 OK", &answer).await;
+        }
+        // What Sir had him write down on the phone without this PC.
+        ("POST", "/api/phone/journal") => {
+            let (fine, all) = crate::phone_self::caught_up(&tools, &String::from_utf8_lossy(&req.body)).await;
+            info!("[PHONE] {fine} of {all} things written down on the phone without this PC are here too now");
+            respond_json(&mut stream, "200 OK", &json!({ "fine": fine, "all": all })).await;
+        }
+        // What he hears, speaks and thinks with: the list, or one file of it from a byte on.
+        ("GET", "/api/phone/models") => {
+            let all = tools.config.read(crate::phone_self::carries);
+            match req.param("file") {
+                None => respond_json(&mut stream, "200 OK", &json!({ "files": all.iter().map(|(path, size)| json!({ "path": path, "size": size })).collect::<Vec<_>>() })).await,
+                Some(file) if all.iter().any(|(path, _)| path == file) => respond_file(&mut stream, std::path::Path::new(file), req.param("from").and_then(|n| n.parse().ok()).unwrap_or(0)).await,
+                Some(_) => respond_json(&mut stream, "404 Not Found", &json!({ "error": "no such file" })).await,
+            }
+        }
+        // What the app takes along of him, for where there is no line to this PC.
+        ("GET", "/api/phone/self") => {
+            let settings = tools.config.read(|c| serde_json::to_value(c).unwrap_or_default());
+            match tokio::task::spawn_blocking(move || crate::phone_self::pack(&db, settings)).await.unwrap_or_else(|e| Err(e.to_string())) {
+                Ok(package) => respond(&mut stream, "200 OK", "application/octet-stream", &package).await,
+                Err(why) => respond_json(&mut stream, "503 Service Unavailable", &json!({ "error": why })).await,
+            }
+        }
         ("GET", "/api/phone/events") => {
             let since = req.param("since").and_then(|s| s.parse().ok()).unwrap_or(0);
             let wait = req.param("wait").and_then(|s| s.parse().ok()).unwrap_or(0);
@@ -1263,6 +1344,7 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
                 "200 OK",
                 &json!({
                     "role": "sir",
+                    "inside": crate::platform::inside(),
                     "version": env!("CARGO_PKG_VERSION"),
                     "name": crate::accounts::admin(&db).map(|a| a.name),
                     "touch": crate::touch::views(),
@@ -1454,7 +1536,8 @@ pub fn start(app: Jai, shutdown: tokio_util::sync::CancellationToken) {
         });
     }
     tokio::spawn(async move {
-        let addr = SocketAddr::from(([0, 0, 0, 0], settings.port));
+        // (Inside his app on a phone nobody but the app itself reaches him.)
+        let addr = SocketAddr::from((if crate::platform::inside() { Ipv4Addr::LOCALHOST } else { Ipv4Addr::UNSPECIFIED }, settings.port));
         let listener = match tokio::net::TcpListener::bind(addr).await {
             Ok(l) => l,
             Err(e) => {
@@ -1611,7 +1694,7 @@ pub async fn run_tool(tools: &crate::tools::ToolContext) -> Result<String, Strin
     let steps = "1. Scan the Worldwide HTTPS QR code on the PC screen with your phone's camera (or open the link on your phone).\n\
          2. It runs through a secure HTTPS tunnel, so it works from anywhere in the world over 4G/5G mobile data or any Wi-Fi — no same Wi-Fi needed.\n\
          3. In Safari or Chrome tap Share → \"Add to Home Screen\", open it from there and allow Microphone and Location (GPS).\n\
-         The J.A.I. iPhone app: tap SCAN CODE in it and point it at the app's own code in the pairing window; it pairs by itself.";
+         As an app of its own on an iPhone or iPad, which listens behind other apps too: the same window leads the way, once by cable.";
     // Whether the address stays: a permanent one keeps the home-screen icon working for good.
     let stays = if tunnel.permanent {
         "This address is permanent: it is the same after every restart, so the home-screen icon keeps working."
@@ -1645,17 +1728,14 @@ mod tests {
     use super::*;
 
 
-    /// The iPhone app's link: the base address and key encoded, the fingerprint only when given.
+    /// The links say where he is, and hold nothing that lets anybody in.
     #[test]
-    fn the_iphone_pairing_link_carries_address_key_and_the_lan_fingerprint() {
-        assert_eq!(iphone_link("https://192.168.0.10:8443", "ab cd", Some("00ff")), "jai://pair?u=https%3A%2F%2F192.168.0.10%3A8443&k=ab%20cd&fp=00ff");
-        assert_eq!(iphone_link("https://example.trycloudflare.com", "k1", None), "jai://pair?u=https%3A%2F%2Fexample.trycloudflare.com&k=k1");
+    fn the_links_to_him_hold_no_key() {
         let mut cfg = crate::config::JaiConfig::default();
         cfg.satellite.token = "t0k3n".into();
-        cfg.satellite.https = false;
         let store = crate::config::ConfigStore::new(cfg);
-        let url = iphone_pairing_url(&store);
-        assert!(url.starts_with("jai://pair?u=http%3A%2F%2F") && url.ends_with("&k=t0k3n") && !url.contains("fp="), "{url}");
+        let link = iphone_link(&store);
+        assert!(link.starts_with("jai://pair?") && !link.contains("t0k3n") && !link.contains("http%3A"), "{link}");
         let page = pairing_url(&store);
         assert!(page.ends_with("/satellite") && !page.contains("t0k3n"), "a link to the page lets nobody in: {page}");
     }

@@ -25,6 +25,9 @@ mod simlab_view;
 
 #[path = "gui_pairing.rs"]
 mod pairing_view;
+#[cfg(any(windows, target_os = "linux"))]
+#[path = "gui_iphone_app.rs"]
+mod iphone_view;
 
 #[path = "gui_features.rs"]
 mod features_view;
@@ -688,8 +691,15 @@ pub fn show_devices() {
     request_repaint();
 }
 
+/// (None on an iPhone: the app is installed by his PC.)
+#[cfg(target_os = "ios")]
+pub fn run_installer(_: Handle, _: crate::config::ConfigStore, _: std::path::PathBuf) -> Result<(), String> {
+    Err("there is no window on a phone".into())
+}
+
 /// The installer's window (`installer::run`): the login of another PC in his look, then
 /// everything fetched.
+#[cfg(not(target_os = "ios"))]
 pub fn run_installer(rt: Handle, config: crate::config::ConfigStore, into: std::path::PathBuf) -> Result<(), String> {
     let brain = config.read(|c| crate::runtime::model_file(&c.primary_model).trim_end_matches(".gguf").to_string());
     login_view::installing(config.read(|c| c.main_pc.clone()), crate::installer::logged_in(&config), brain, &into);
@@ -717,11 +727,13 @@ pub fn run_installer(rt: Handle, config: crate::config::ConfigStore, into: std::
     .map_err(|e| e.to_string())
 }
 
+#[cfg(not(target_os = "ios"))]
 struct Installer {
     rt: Handle,
     config: crate::config::ConfigStore,
 }
 
+#[cfg(not(target_os = "ios"))]
 impl eframe::App for Installer {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         login_view::installer(ctx, &self.rt, &self.config);
@@ -1378,6 +1390,13 @@ fn place_where_sir_works(builder: &egui::ViewportBuilder) -> Option<Rect> {
     Some(at)
 }
 
+/// (An iPhone's app shows his views one by one: `far`.)
+#[cfg(target_os = "ios")]
+fn open_window(_: &Jai, _: &Handle, _: &Arc<Mutex<HudModel>>) -> Result<(), String> {
+    Err("there is no window on a phone".into())
+}
+
+#[cfg(not(target_os = "ios"))]
 fn open_window(app: &Jai, rt: &Handle, model: &Arc<Mutex<HudModel>>) -> Result<(), String> {
     let (iface, placement, maximized) = app.config().read(|c| (c.interface.clone(), c.hud_window, c.hud_maximized));
     let level = if iface.always_on_top { egui::viewport::WindowLevel::AlwaysOnTop } else { egui::viewport::WindowLevel::Normal };
@@ -1783,6 +1802,7 @@ fn primary_screen_points() -> Option<(f32, f32)> {
     (w > 0 && h > 0).then(|| (w as f32 / scale, h as f32 / scale))
 }
 
+#[cfg(not(target_os = "ios"))]
 fn native_window(cc: &eframe::CreationContext<'_>) -> isize {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     match cc.window_handle().map(|handle| handle.as_raw()) {
@@ -1798,7 +1818,7 @@ fn native_window(cc: &eframe::CreationContext<'_>) -> isize {
 
 /// On Linux his windows run on X11 (XWayland under KDE Plasma) when there is one: there a program
 /// may place, raise and pin its windows, which Wayland lets none do.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "ios")))]
 pub(crate) fn on_x11() -> Option<eframe::EventLoopBuilderHook> {
     // The phone has one window system; there his window is the activity Android started him as.
     #[cfg(target_os = "android")]
@@ -4716,6 +4736,7 @@ fn emblem_inputs(m: &HudModel, console_open: bool, core_open: bool, centre_cover
 }
 
 impl HudApp {
+    #[cfg(not(target_os = "ios"))]
     fn new(cc: &eframe::CreationContext<'_>, app: Jai, rt: Handle, model: Arc<Mutex<HudModel>>, restore: Option<[i32; 4]>) -> Self {
         holo::install_fonts(&cc.egui_ctx);
         configure_style(&cc.egui_ctx, app.config().read(|c| c.interface.font_scale));
@@ -8462,10 +8483,10 @@ pub(super) fn paint_window_border(ctx: &egui::Context) {
 /// to its alpha, and the desktop shows through. (KWin keys no colour out as Windows does.)
 #[cfg(target_os = "linux")]
 fn hole(screen: Rect) -> egui::PaintCallback {
-    use eframe::glow::HasContext;
-    let wipe = eframe::egui_glow::CallbackFn::new(|_, painter| unsafe {
+    use egui_glow::glow::HasContext;
+    let wipe = egui_glow::CallbackFn::new(|_, painter| unsafe {
         painter.gl().clear_color(0.0, 0.0, 0.0, 0.0);
-        painter.gl().clear(eframe::glow::COLOR_BUFFER_BIT);
+        painter.gl().clear(egui_glow::glow::COLOR_BUFFER_BIT);
     });
     egui::PaintCallback { rect: screen, callback: Arc::new(wipe) }
 }
@@ -10565,6 +10586,7 @@ fn dot_tile(ink: Color32) -> egui::ColorImage {
     image
 }
 
+#[cfg(not(target_os = "ios"))]
 impl eframe::App for HudApp {
     /// Transparent: the canvas paints the background (pure orb mode stays see-through).
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
@@ -10610,7 +10632,7 @@ impl eframe::App for HudApp {
         frame_stats(started.elapsed(), &frame_parts(Instant::now()));
     }
 
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+    fn on_exit(&mut self, _gl: Option<&egui_glow::glow::Context>) {
         lock(&SHARED.ctx).take();
         SHARED.hwnd.store(0, Ordering::Release);
         crate::camera_feed::stop();

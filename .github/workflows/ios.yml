@@ -1,19 +1,22 @@
-# J.A.I. for iPhone (ios/): builds the app for a device and for the simulator, packs the device
-# build as JAI-iOS.ipa (sign it with AltStore, SideStore or Sideloadly), and starts the simulator
-# build on each screen with sample data (`--demo chat|pair|remote|setup`, no PC needed) to take their pictures. A change to ios/ or to this
-# file on main builds and checks it; so does "Run workflow" on the Actions page. The release
-# workflow builds the same .ipa for a tagged release.
+# J.A.I. for iPhone and iPad (ios/): builds the app for a device and for the simulator, packs the device build as JAI-iOS.ipa
+# (J.A.I. on the PC signs it and puts it onto the phone), and takes pictures of his page in the simulators of an iPhone and
+# an iPad, with made-up answers in place of a PC (`--features demo`). A change to ios/, to his page or to this file on main
+# builds and checks it; so does "Run workflow" on the Actions page. The release workflow builds the same .ipa for a tag.
 name: iOS
 
 on:
   push:
     branches: [main, v3.2-tested-features]
-    paths: ['ios/**', '.github/workflows/ios.yml']
+    paths: ['ios/**', 'assets/satellite.html', 'assets/core.*', '.github/workflows/ios.yml']
   workflow_dispatch:
 
+env:
+  IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+
 jobs:
-  ios:
-    runs-on: macos-15
+  app:
+    # (With the tools of iOS 26: only an app built with them gets its bar of Liquid Glass.)
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -23,39 +26,66 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ios
-      - name: The plain modules (sound, links, actions, the PC's protocol)
+      - name: The plain modules (the door, the line to the PC, the ear, orders)
         working-directory: ios
         run: cargo test --release
       - name: Build for the device and for the simulator
         working-directory: ios
         run: |
           cargo build --release --target aarch64-apple-ios
-          cargo build --release --target aarch64-apple-ios-sim
+          cargo build --release --target aarch64-apple-ios-sim --features demo
       - name: JAI.app and JAI-iOS.ipa
         run: |
           ios/bundle.sh ios/target/aarch64-apple-ios/release/jai build/device
           ios/bundle.sh ios/target/aarch64-apple-ios-sim/release/jai build/sim
           mkdir -p ipa/Payload && cp -R build/device/JAI.app ipa/Payload/
           (cd ipa && zip -qry ../JAI-iOS.ipa Payload)
+          tar -C build/sim -czf JAI-simulator.tar.gz JAI.app
           ls -l JAI-iOS.ipa
-      - name: The simulator shows each screen with sample data
-        run: |
-          DEV=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test("iPhone"))] | .[0].udid')
-          echo "Simulator $DEV"
-          xcrun simctl boot "$DEV"
-          xcrun simctl bootstatus "$DEV" -b
-          xcrun simctl install "$DEV" build/sim/JAI.app
-          # The conversation, the pairing card, the PC remote and the setup sheet.
-          for MODE in chat pair remote setup; do
-            xcrun simctl launch --terminate-running-process "$DEV" io.github.jaykaey.jai --demo "$MODE"
-            sleep 6
-            xcrun simctl io "$DEV" screenshot "ios-demo-$MODE.png"
-            # Still running after six seconds: it did not crash on start.
-            xcrun simctl spawn "$DEV" launchctl list | grep io.github.jaykaey.jai || { echo "::error::J.A.I. is not running in the simulator ($MODE)"; exit 1; }
-          done
+          SDK=$(otool -l build/device/JAI.app/jai | awk '/LC_BUILD_VERSION/{b=1} b&&/ sdk /{print $2; exit}'); echo "Built with iOS $SDK"
+          [ "${SDK%%.*}" -ge 26 ] || { echo "::error::Built with iOS $SDK: no Liquid Glass"; exit 1; }
       - uses: actions/upload-artifact@v7
         with:
           name: ios
           path: |
             JAI-iOS.ipa
-            ios-demo-*.png
+            JAI-simulator.tar.gz
+
+  pictures:
+    needs: app
+    runs-on: macos-26
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { kind: iPhone, name: "^iPhone 17$" }
+          - { kind: iPad, name: "^iPad Pro 11-inch" }
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ios
+      - name: His page on an ${{ matrix.kind }}
+        run: |
+          tar -xzf JAI-simulator.tar.gz; ID=io.github.jaykaey.jai
+          DEV=$(xcrun simctl list devices available -j | jq -r --arg name "${{ matrix.name }}" '[.devices | to_entries[] | select(.key | test("iOS-")) | .key as $k | .value[] | select(.name | test($name)) | {at: ($k | capture("iOS-(?<a>[0-9]+)-(?<b>[0-9]+)") | [(.a | tonumber), (.b | tonumber)]), udid}] | sort_by(.at) | last | .udid')
+          xcrun simctl list devices | grep "$DEV"
+          xcrun simctl boot "$DEV"; xcrun simctl bootstatus "$DEV" -b
+          xcrun simctl install "$DEV" JAI.app
+          xcrun simctl privacy "$DEV" grant microphone $ID; xcrun simctl privacy "$DEV" grant location $ID
+          for PART in talk gate touch control more hands touched; do
+            xcrun simctl launch --terminate-running-process --stderr="$PWD/said.txt" "$DEV" $ID --demo "$PART"
+            sleep 9
+            xcrun simctl io "$DEV" screenshot "ios-${{ matrix.kind }}-$PART.png"
+            # Still running after nine seconds: it did not crash on start.
+            xcrun simctl spawn "$DEV" launchctl list | grep $ID || {
+              echo "::error::J.A.I. is not running in the simulator ($PART)"; tail -20 said.txt; sleep 8
+              for REPORT in $HOME/Library/Logs/DiagnosticReports/jai*.ips; do tail -n +2 "$REPORT" | jq -c '.exception, .termination, .asi, (.lastExceptionBacktrace // [])[:12], (.threads[] | select(.triggered) | .frames[:16] | map(.symbol // .imageOffset))'; done
+              exit 1
+            }
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-${{ matrix.kind }}
+          path: ios-*.png

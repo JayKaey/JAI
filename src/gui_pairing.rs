@@ -11,6 +11,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
+/// What Sir's touch in it asks for.
+#[cfg(any(windows, target_os = "linux"))]
+type Act = super::iphone_view::Act;
+#[cfg(not(any(windows, target_os = "linux")))]
+type Act = ();
+
 static OPEN: AtomicBool = AtomicBool::new(false);
 /// (url, side, modules) of the QR code drawn last.
 static QR: Mutex<Option<(String, usize, Vec<bool>)>> = Mutex::new(None);
@@ -103,6 +109,9 @@ struct Shown {
     ip: String,
     /// The paired phone's GPS line.
     gps: Option<String>,
+    /// The app on his phones: the ones there are, and what goes on.
+    #[cfg(any(windows, target_os = "linux"))]
+    app: super::iphone_view::Seen,
 }
 
 /// A link as long as it is: wrapped inside the view (one unbroken line pushed the whole view
@@ -119,10 +128,27 @@ fn link(ui: &mut egui::Ui, url: &str, colour: Color32, copy: &str) {
 
 /// The view itself: the QR code and its link, the three steps, the link for home and the
 /// phone's state. It scrolls where the window is shorter than it.
-fn body(ui: &mut egui::Ui, p: &Palette, s: &Shown) {
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(unused_mut))]
+fn body(ui: &mut egui::Ui, p: &Palette, s: &Shown) -> Option<Act> {
+    let mut act = None;
     crate::holo_block::faded(ui, egui::ScrollArea::vertical().auto_shrink([false, false]), |ui| {
+        // (First his own app: it goes on listening behind other apps, which no page can.)
+        crate::holo_ui::fold(ui, "pairing_iphone_app", "AS AN APP ON YOUR IPHONE OR IPAD", true, |ui| {
+            #[cfg(any(windows, target_os = "linux"))]
+            {
+                act = super::iphone_view::part(ui, p, &s.app);
+            }
+            ui.add_space(6.0);
+            // (A `jai://` link the phone's camera opens in the app. It too holds only where he is.)
+            crate::holo_ui::fold(ui, "pairing_iphone_code", "The app is there and finds no PC", false, |ui| {
+                muted(ui, "Point the phone's camera at this code: the app opens and knows this PC. You log in there with your own name.");
+                ui.vertical_centered(|ui| paint_qr(ui, &s.iphone, ui.available_width().min(240.0)));
+                link(ui, &s.iphone, p.muted, "Copy app link");
+            });
+        });
+        ui.add_space(10.0);
         ui.vertical_centered(|ui| {
-            muted(ui, "J.A.I. on your phone or iPad, anywhere in the world");
+            muted(ui, "As a page on your phone or iPad, anywhere in the world");
             ui.add_space(8.0);
             // (As large as the view is wide: a narrow one still shows the whole code.)
             let wide = ui.available_width();
@@ -188,14 +214,6 @@ fn body(ui: &mut egui::Ui, p: &Palette, s: &Shown) {
                 link(ui, &s.local, p.muted, "Copy local link");
             });
         }
-        // The app has a QR code of its own (a `jai://` link the iPhone's camera opens in it), the only one here that
-        // lets anything in: the page's codes hold its address alone.
-        ui.add_space(4.0);
-        crate::holo_ui::fold(ui, "pairing_iphone_app", "IPHONE APP: its own QR code", true, |ui| {
-            muted(ui, "In the J.A.I. app tap SCAN CODE and point it at this code, or scan it with the iPhone's camera: either pairs it. Whoever scans it controls this PC: show it to nobody.");
-            ui.vertical_centered(|ui| paint_qr(ui, &s.iphone, ui.available_width().min(240.0)));
-            link(ui, &s.iphone, p.muted, "Copy app link");
-        });
         ui.add_space(8.0);
         let (colour, text) = match &s.gps {
             Some(line) => (p.nominal, line.as_str()),
@@ -203,6 +221,7 @@ fn body(ui: &mut egui::Ui, p: &Palette, s: &Shown) {
         };
         ui.label(RichText::new(text).font(face(Face::Body, 12.0)).color(colour));
     });
+    act
 }
 
 /// One frame of the pairing view: `class` None = the block inside the HUD.
@@ -219,13 +238,21 @@ fn frame(ctx: &egui::Context, class: Option<ViewportClass>, host: &WidgetHost) {
     }
     let shown = Shown {
         local: crate::satellite::pairing_url(host.app.config()),
-        iphone: crate::satellite::iphone_pairing_url(host.app.config()),
+        iphone: crate::satellite::iphone_link(host.app.config()),
         worldwide: crate::worldwide_tunnel::page_url(),
         tunnel: crate::worldwide_tunnel::snapshot(),
         ip: crate::satellite::lan_ip().to_string(),
         gps: host.app.tools().stark.location.phone_fix().map(|f| format!("GPS LOCK ACTIVE · ±{:.0} m{}", f.accuracy_m, f.address.as_deref().map(|a| format!(" · {a}")).unwrap_or_default())),
+        #[cfg(any(windows, target_os = "linux"))]
+        app: super::iphone_view::Seen::now(host),
     };
-    let body = |ui: &mut egui::Ui| body(ui, &p, &shown);
+    let body = |ui: &mut egui::Ui| {
+        let _act = body(ui, &p, &shown);
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Some(act) = _act {
+            act.does(host);
+        }
+    };
     if class.is_none() {
         let action = super::hud_block_window(ctx, "pairing", "Mobile Satellite // QR link", [480.0, 640.0], body);
         if action.close {
@@ -254,7 +281,7 @@ mod tests {
 
     fn shown(worldwide: bool) -> Shown {
         let tunnel = crate::worldwide_tunnel::TunnelStatus { state: if worldwide { "online" } else { "connecting" }.into(), detail: "Waiting for the tunnel's address".into(), provider: "cloudflare".into(), ..Default::default() };
-        Shown { local: "https://192.168.0.10:8443/satellite?token=0123456789abcdef0123456789abcdef".into(), iphone: "jai://pair?u=https%3A%2F%2F192.168.0.10%3A8443&k=0123456789abcdef0123456789abcdef&fp=00".into(), worldwide: worldwide.then(|| LINK.to_string()), tunnel, ip: "192.168.0.10".into(), gps: None }
+        Shown { local: "https://192.168.0.10:8443/satellite?token=0123456789abcdef0123456789abcdef".into(), iphone: "jai://pair?home=https%3A%2F%2F192.168.0.10%3A8443&print=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into(), worldwide: worldwide.then(|| LINK.to_string()), tunnel, ip: "192.168.0.10".into(), gps: None, app: Default::default() }
     }
 
     /// The window of 2026-11-19: its link, one unbroken line, was wider than the window, and
@@ -304,7 +331,7 @@ mod tests {
         });
         stage.raster(&frame).save("panel_pairing_tailnet");
         let flat: String = frame.all_text().split_whitespace().collect();
-        for said in ["INSIDEYOURTAILNETONLY", "Tailscaleswitchedon", "IPHONEAPP", LINK, tailnet.local.as_str()] {
+        for said in ["INSIDEYOURTAILNETONLY", "Tailscaleswitchedon", "ASANAPPONYOURIPHONEORIPAD", LINK, tailnet.local.as_str()] {
             assert!(flat.contains(said), "{said} is not on the view:\n{}", frame.all_text());
         }
         assert!(!flat.contains("WORLDWIDEHTTPSONLINE") && !flat.contains("itworksfromanywhere") && flat.contains("WiththeTailscaleappswitchedon"), "{}", frame.all_text());

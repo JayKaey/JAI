@@ -2536,7 +2536,7 @@ fn body(ui: &mut Ui, rt: &Handle) {
 }
 
 /// It leaves a far screen: `gl` and what of it is there go with that.
-pub(super) fn leaves(gl: &eframe::glow::Context) {
+pub(super) fn leaves(gl: &egui_glow::glow::Context) {
     crate::earth::forget_waker();
     LET_GO.store(true, Ordering::Release);
     crate::earth::let_go(true);

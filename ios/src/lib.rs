@@ -1,10 +1,16 @@
-//! J.A.I. for iPhone. The plain modules (sound, links, actions, the PC's protocol) build and test
-//! on any host; `app` and what it uses are the UIKit side, built for iOS only.
+//! J.A.I. for iPhone and iPad. The plain modules (the door, the line to the PC, the ear, orders) build and test on any host;
+//! `app` and what it uses are the phone's own frameworks, built for iOS only.
 
 pub mod actions;
+pub mod brought;
+#[cfg(feature = "demo")]
+mod demo;
+pub mod door;
+pub mod ear;
+pub mod hub;
+pub mod line;
 pub mod net;
 pub mod pair;
-pub mod pcm;
 pub mod sign;
 pub mod wav;
 
@@ -14,16 +20,7 @@ pub mod wav;
 pub mod app;
 #[cfg(target_os = "ios")]
 #[allow(deprecated)]
-mod audio;
-#[cfg(target_os = "ios")]
-#[allow(deprecated)]
 mod device;
 #[cfg(target_os = "ios")]
 #[allow(deprecated)]
-mod remote;
-#[cfg(target_os = "ios")]
-#[allow(deprecated)]
-mod scan;
-#[cfg(target_os = "ios")]
-#[allow(deprecated)]
-mod ui;
+mod sound;

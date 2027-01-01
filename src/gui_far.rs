@@ -10,8 +10,7 @@
 use super::*;
 use crate::touch::Fingers;
 use crate::ws_client::{Message, Reader, Writer};
-use eframe::egui_glow;
-use eframe::glow;
+use egui_glow::glow;
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -548,8 +547,10 @@ pub(crate) async fn bring(tools: &crate::tools::ToolContext, id: &str, seat: Sea
 
 #[cfg(any(windows, target_os = "linux"))]
 use crate::party_gl::render;
+#[cfg(target_os = "ios")]
+use crate::ios_inside::render;
 /// (Where he runs on a phone himself there is no other screen.)
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "ios")))]
 fn render(_: impl FnOnce(Arc<glow::Context>) -> Result<(), String>) -> Result<(), String> {
     Err("no screen here".into())
 }
@@ -1285,7 +1286,7 @@ pub(crate) fn plain(title: &str) -> String {
 /// What else could be opened there: its name with the dock, and in the list.
 pub(crate) fn closed() -> Vec<Value> {
     let open = views();
-    OPENS.iter().filter(|(_, id, _)| !open.iter().any(|(there, _)| there == id)).map(|(name, id, _)| json!({ "id": id, "title": name })).collect()
+    OPENS.iter().filter(|(_, id, _)| !open.iter().any(|(there, _)| there == id) && !(crate::platform::inside() && crate::phone_self::shows_the_pc(id))).map(|(name, id, _)| json!({ "id": id, "title": name })).collect()
 }
 
 /// The line of a phone that shows a view, for as long as its page does and Sir is `still` logged in on it.

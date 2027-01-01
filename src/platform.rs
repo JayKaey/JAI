@@ -311,6 +311,13 @@ pub fn mark_test_session() {
     let _ = crate::tray::own_bus_name(crate::tray::TEST_SESSION);
 }
 
+/// Whether he runs inside his own app on an iPhone or iPad (`ios_inside`), with no screen, no other programs and no PC around
+/// him. (`JAI_INSIDE`: a trial of that on a PC.)
+pub fn inside() -> bool {
+    static TRIED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("JAI_INSIDE").is_some());
+    cfg!(target_os = "ios") || *TRIED
+}
+
 pub fn in_test_session() -> bool {
     IN_TEST_SESSION.load(std::sync::atomic::Ordering::Acquire)
 }

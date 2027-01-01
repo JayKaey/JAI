@@ -611,12 +611,14 @@ pub(super) fn body(ui: &mut Ui, w: &mut Wizard, rt: &Handle) {
     });
 }
 
+#[cfg(not(target_os = "ios"))]
 struct App {
     rt: Handle,
     wizard: Wizard,
     frames: u8,
 }
 
+#[cfg(not(target_os = "ios"))]
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         egui::CentralPanel::default().frame(Frame::none().fill(super::block_slate()).inner_margin(Margin::same(14.0))).show(ctx, |ui| {
@@ -642,7 +644,13 @@ impl eframe::App for App {
     }
 }
 
+#[cfg(target_os = "ios")]
+pub fn run(_: Handle) -> Result<(), String> {
+    Err("there is no disk to install on".into())
+}
+
 /// The installer's window (`os_install_run::run`).
+#[cfg(not(target_os = "ios"))]
 pub fn run(rt: Handle) -> Result<(), String> {
     let viewport = egui::ViewportBuilder::default().with_title("Install J.A.I.OS").with_app_id("jai").with_inner_size([1040.0, 700.0]).with_min_inner_size([940.0, 640.0]).with_decorations(false).with_icon(crate::app_icon::window_icon());
     let options = eframe::NativeOptions {

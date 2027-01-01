@@ -10,7 +10,7 @@
 use crate::mc_assets::Pack;
 use crate::mc_text::Mask;
 use crate::mc_world::{add, cross, dot, norm, scale, sub, Affine, Built, MeshData, Textures, Vertex, V3};
-use eframe::glow::{self, HasContext};
+use egui_glow::glow::{self, HasContext};
 use std::collections::HashMap;
 use std::sync::Arc;
 

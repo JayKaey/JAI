@@ -7,7 +7,7 @@ mod projection;
 
 use super::super::projection::{self as cinema, Pictures, Projector, Slot};
 use crate::mc_render::{as_bytes, bloom, Fbo, Program, Target, DOWN_FS, SCREEN_VS, UP_FS};
-use eframe::glow::{self, HasContext};
+use egui_glow::glow::{self, HasContext};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Shot {

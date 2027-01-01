@@ -3,10 +3,7 @@
 use super::{compose, egui, holo, paint, party_styles, staging, styles, Handle, Look, Lyrics, Rect, Score, Shown};
 use crate::party_export::{check, FPS, RATE, SIZE};
 use crate::{music::NowPlaying, music_lyrics::Timed, party_colours, pc_audio};
-use eframe::{
-    egui_glow,
-    glow::{self, HasContext},
-};
+use egui_glow::glow::{self, HasContext};
 use std::io::{BufReader, Read};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;

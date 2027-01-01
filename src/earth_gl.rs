@@ -26,8 +26,7 @@
 //! actually drawn (`proven`), and for good when the shader would not build (`failed`).
 
 use eframe::egui::{self, Rect};
-use eframe::egui_glow;
-use eframe::glow::{self, HasContext};
+use egui_glow::glow::{self, HasContext};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use tracing::{info, warn};
@@ -994,14 +993,14 @@ const UNIFORMS: [&str; 33] = [
     "u_coast", "u_border", "u_detail", "u_overlay", "u_mask_size", "u_time", "t_day", "t_night", "t_mask", "t_detail", "t_detail_ok", "t_overlay", "t_overlay_ok", "u_tilt",
 ];
 
-/// The shader program (GLSL 3.30, or 1.40 where 3.30 does not build), its vertex array and the
+/// The shader program (GLSL 3.30, else 1.40, else that of a phone), its vertex array and the
 /// two 1 x 1 stand-in textures.
 unsafe fn build(gl: &glow::Context) -> Result<Gpu, String> {
     // SAFETY (whole function): the caller is on the GL thread inside a paint callback.
     unsafe {
         let mut last = String::new();
         let mut program = None;
-        for header in ["#version 330 core\n", "#version 140\n"] {
+        for header in ["#version 330 core\n", "#version 140\n", "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n"] {
             match link(gl, header) {
                 Ok(p) => {
                     program = Some(p);

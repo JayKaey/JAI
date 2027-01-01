@@ -133,10 +133,13 @@ jobs:
             JAI-setup-linux
             jai-linux
 
-  # J.A.I. for iPhone (ios/): the .ipa to sign with AltStore, SideStore or Sideloadly.
+  # J.A.I. for iPhone and iPad (ios/): the .ipa that J.A.I. on the PC signs and puts onto the phone. (Built with the tools of
+  # iOS 26: only such an app gets Liquid Glass.)
   ios:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
+    env:
+      IPHONEOS_DEPLOYMENT_TARGET: "17.0"
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable

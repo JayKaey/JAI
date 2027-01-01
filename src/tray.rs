@@ -415,7 +415,7 @@ mod sni {
     use std::sync::OnceLock;
     use tokio::sync::mpsc::UnboundedSender;
     use tracing::{info, warn};
-    use zbus::zvariant::{ObjectPath, OwnedValue, StructureBuilder, Value};
+    use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 
     /// The name the J.A.I. that runs holds, and the one a scripted session holds besides.
     pub const INSTANCE: &str = "org.jai.JAI";
@@ -682,7 +682,7 @@ mod sni {
             let layout = if parent_id == 0 {
                 let children = entries
                     .into_iter()
-                    .filter_map(|(id, props)| owned(Value::from(StructureBuilder::new().add_field(id).add_field(props).add_field(Vec::<OwnedValue>::new()).build())))
+                    .filter_map(|(id, props)| owned(Value::from((id, props, Vec::<OwnedValue>::new()))))
                     .collect();
                 let root = owned(Value::from("submenu")).map(|v| Props::from([("children-display".to_string(), v)])).unwrap_or_default();
                 Layout { id: 0, properties: root, children }

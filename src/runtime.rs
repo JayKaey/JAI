@@ -345,7 +345,7 @@ impl LlmRuntime {
 
     /// Fetches the model if it is missing, spawns the engine and waits until it answers.
     async fn launch(&self, engine: &Path) -> Result<(), String> {
-        if cfg!(target_os = "android") {
+        if cfg!(any(target_os = "android", target_os = "ios")) {
             let mut system = sysinfo::System::new();
             system.refresh_memory();
             if phone_lacks_room(system.total_memory()) {
@@ -469,6 +469,12 @@ impl LlmRuntime {
         Ok(path)
     }
 
+    #[cfg(target_os = "ios")]
+    fn spawn_engine(&self, _: &Path, model: &Path) -> Result<(), String> {
+        crate::ios_inside::start_engine(command_line(&self.profile, self.port, model))
+    }
+
+    #[cfg(not(target_os = "ios"))]
     fn spawn_engine(&self, engine: &Path, model: &Path) -> Result<(), String> {
         let log = std::fs::File::create(&self.log_path).map_err(|e| format!("{}: {e}", self.log_path.display()))?;
         let log_err = log.try_clone().map_err(|e| e.to_string())?;
@@ -619,6 +625,10 @@ impl Drop for LlmRuntime {
 
 /// The engine executable inside `dir` (`runtime/llama`).
 pub fn engine_binary(dir: &Path) -> Option<PathBuf> {
+    // (A part of the app: `ios_inside`.)
+    if cfg!(target_os = "ios") {
+        return Some(dir.join("inside"));
+    }
     // The phone: Android lets him start a program only from where it unpacked the app's own.
     #[cfg(target_os = "android")]
     let (_, dir, names) = (dir, crate::android::programs()?, ["libllama-server.so"]);

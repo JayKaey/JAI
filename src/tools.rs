@@ -644,7 +644,7 @@ impl ToolContext {
             return recorded;
         }
         // Spoken into the phone app, an order the PC would carry out acts on the phone instead.
-        let (name, args) = match crate::phone_link::app_turn().then(|| crate::phone_link::redirect(name, &args)).flatten() {
+        let (name, args) = match crate::phone_link::in_place(name, &args) {
             Some(call) => (crate::phone_link::DO, call),
             None => (name, args),
         };
@@ -744,6 +744,7 @@ impl ToolContext {
 
         let pointed = crate::room_camera::at_his_finger(name, &args).await;
         let result: Result<String, String> = match name {
+            _ if crate::platform::inside() && crate::phone_self::works_the_pc(name) => Err(crate::phone_self::NO_PC.into()),
             _ if pointed.is_some() => pointed.unwrap_or_else(|| Err(String::new())),
             "list_jai_features" => Ok(self.what_he_can_do(str_arg(&args, &["topic"]))),
             "open_jai_view" => crate::jai_views::run(self, &args).await,
@@ -1319,6 +1320,9 @@ impl ToolContext {
         match result {
             Ok(output) => {
                 info!("[TOOL] {name} succeeded in {duration_ms} ms");
+                if crate::platform::inside() {
+                    crate::phone_self::note(name, &args);
+                }
                 let outcome = ToolOutcome {
                     tool: name.to_string(),
                     args,

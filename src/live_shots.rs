@@ -67,8 +67,8 @@ fn save(path: PathBuf, rgba: &[u8], w: u32, h: u32) {
 /// (every view of `gui::block`, the board's pieces, the console), so what the window has
 /// painted is read back from its frame buffer, by a callback drawn last, over everything.
 fn read_back(ctx: &egui::Context, path: PathBuf) {
-    use eframe::glow::{self, HasContext};
-    let callback = eframe::egui_glow::CallbackFn::new(move |info, painter| {
+    use egui_glow::glow::{self, HasContext};
+    let callback = egui_glow::CallbackFn::new(move |info, painter| {
         let [w, h] = info.screen_size_px;
         let mut pixels = vec![0u8; (w * h * 4) as usize];
         // SAFETY: a read of the bound frame buffer into a buffer of exactly its size.

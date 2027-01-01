@@ -2,10 +2,8 @@
 //! own programs and framebuffers until the show closes.
 use super::{world, Cx, Rect};
 use crate::mc_render::{Fbo, Program, Target};
-use eframe::{
-    egui, egui_glow,
-    glow::{self, HasContext},
-};
+use eframe::egui;
+use egui_glow::glow::{self, HasContext};
 use std::{cell::RefCell, sync::Arc, thread::LocalKey};
 
 pub trait Renderer: Sized + 'static {

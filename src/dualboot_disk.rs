@@ -733,6 +733,11 @@ mod os {
     use super::{disks_from_lsblk, Disk, Facts};
     use std::os::unix::fs::OpenOptionsExt;
     use std::time::Duration;
+    /// (A phone has neither the flag nor a stick.)
+    #[cfg(target_os = "ios")]
+    const DIRECT: i32 = 0;
+    #[cfg(not(target_os = "ios"))]
+    const DIRECT: i32 = libc::O_DIRECT;
 
     pub fn disks() -> Result<Vec<Disk>, String> {
         let listed = std::process::Command::new("lsblk").args(["-J", "-b", "-o", "NAME,PATH,SIZE,TRAN,TYPE,MODEL,SERIAL,MOUNTPOINTS"]).output().map_err(|e| format!("lsblk does not run: {e}"))?;
@@ -761,7 +766,7 @@ mod os {
                 return Err(format!("{at} is in use and does not unmount"));
             }
         }
-        std::fs::OpenOptions::new().read(true).write(true).custom_flags(libc::O_DIRECT | libc::O_SYNC | libc::O_EXCL).open(&stick.id).map_err(|e| format!("the stick does not open for writing: {e}"))
+        std::fs::OpenOptions::new().read(true).write(true).custom_flags(DIRECT | libc::O_SYNC | libc::O_EXCL).open(&stick.id).map_err(|e| format!("the stick does not open for writing: {e}"))
     }
 
     pub struct Running(std::process::Child);

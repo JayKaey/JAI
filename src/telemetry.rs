@@ -6,7 +6,9 @@ use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
-use sysinfo::{Components, Disks, Networks, System};
+use sysinfo::{Components, Disks, System};
+#[cfg(not(target_os = "ios"))]
+use sysinfo::Networks;
 use tokio::sync::watch;
 use tracing::info;
 
@@ -194,6 +196,7 @@ struct Sampler {
     disks: Disks,
     disks_refreshed: Instant,
     disk_list_refreshed: Instant,
+    #[cfg(not(target_os = "ios"))]
     networks: Networks,
     networks_refreshed: Instant,
     components: Option<Components>,
@@ -233,6 +236,7 @@ impl Sampler {
             disks: Disks::new_with_refreshed_list(),
             disks_refreshed: Instant::now(),
             disk_list_refreshed: Instant::now(),
+            #[cfg(not(target_os = "ios"))]
             networks: Networks::new_with_refreshed_list(),
             networks_refreshed: Instant::now(),
             components: None,
@@ -319,10 +323,14 @@ impl Sampler {
         disks.truncate(16);
 
         // Bytes since the previous refresh, over physical interfaces only.
+        #[cfg(not(target_os = "ios"))]
         self.networks.refresh();
         let secs = self.networks_refreshed.elapsed().as_secs_f64().max(0.1);
         self.networks_refreshed = Instant::now();
+        #[cfg_attr(target_os = "ios", allow(unused_mut))]
         let (mut rx, mut tx) = (0u64, 0u64);
+        // (An iPhone tells no app what its network moves.)
+        #[cfg(not(target_os = "ios"))]
         for (name, data) in &self.networks {
             let n = name.to_lowercase();
             if n.contains("loopback") || n == "lo" || n.contains("vethernet") || n.contains("virtual") || n.starts_with("docker") || n.starts_with("veth") {

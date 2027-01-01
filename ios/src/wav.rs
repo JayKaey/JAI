@@ -1,6 +1,4 @@
-//! The WAV the PC sends back (RIFF/WAVE, PCM 16-bit mono, 24 kHz) and the base64 it rides in.
-
-use base64::Engine;
+//! The WAV of his voice (RIFF/WAVE, PCM 16-bit mono, 24 kHz).
 
 #[derive(Debug, PartialEq)]
 pub struct Info {
@@ -8,6 +6,8 @@ pub struct Info {
     pub channels: u16,
     pub bits: u16,
     pub data_len: usize,
+    /// Where they begin.
+    pub at: usize,
 }
 
 impl Info {
@@ -40,21 +40,25 @@ pub fn parse(b: &[u8]) -> Result<Info, String> {
         } else if id == b"data" {
             // A streamed WAV may carry 0 or 0xFFFFFFFF here: take what is there.
             let have = b.len() - body;
-            data_len = Some(if len == 0 || len > have { have } else { len });
+            data_len = Some((if len == 0 || len > have { have } else { len }, body));
             break;
         }
         at = body + len + (len & 1);
     }
     match (fmt, data_len) {
-        (Some((channels, rate, bits)), Some(data_len)) if channels > 0 && rate > 0 && bits == 16 => {
-            Ok(Info { rate, channels, bits, data_len })
+        (Some((channels, rate, bits)), Some((data_len, at))) if channels > 0 && rate > 0 && bits == 16 => {
+            Ok(Info { rate, channels, bits, data_len, at })
         }
         _ => Err("incomplete WAV".into()),
     }
 }
 
-pub fn decode_b64(s: &str) -> Result<Vec<u8>, String> {
-    base64::engine::general_purpose::STANDARD.decode(s.trim()).map_err(|e| e.to_string())
+/// The samples of a WAV, as one channel, and how many a second they are.
+pub fn samples(b: &[u8]) -> Result<(u32, Vec<i16>), String> {
+    let of = parse(b)?;
+    let all: Vec<i16> = b[of.at..of.at + of.data_len].chunks_exact(2).map(|s| i16::from_le_bytes([s[0], s[1]])).collect();
+    let sides = of.channels as usize;
+    Ok((of.rate, if sides == 1 { all } else { all.chunks_exact(sides).map(|s| (s.iter().map(|s| i32::from(*s)).sum::<i32>() / sides as i32) as i16).collect() }))
 }
 
 /// Find my phone: two bright tones twice and a rest (1.2 s at 24 kHz, soft-edged so a loop never
@@ -136,11 +140,5 @@ mod tests {
         assert!(pcm[0].abs() < 300 && pcm[pcm.len() - 1] == 0, "it starts and ends at rest, so a loop never clicks");
         let peak = pcm.iter().map(|s| s.unsigned_abs()).max().unwrap();
         assert!((20_000..=i16::MAX as u16).contains(&peak), "loud, never clipped: {peak}");
-    }
-
-    #[test]
-    fn base64_round_trip_and_junk() {
-        assert_eq!(decode_b64(" AAEC\n").unwrap(), vec![0, 1, 2]);
-        assert!(decode_b64("@@@").is_err());
     }
 }

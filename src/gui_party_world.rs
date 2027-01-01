@@ -7,7 +7,8 @@
 
 use super::*;
 use crate::mc_assets::{self, Pack};
-use eframe::{egui, egui_glow, glow};
+use eframe::egui;
+use egui_glow::glow;
 use crate::fairy::{Film, Song};
 use crate::mc_render::{Frame, Renderer, Target};
 use std::hash::{Hash, Hasher};

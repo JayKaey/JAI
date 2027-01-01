@@ -14,6 +14,12 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWrite
 use tokio::net::TcpStream;
 use tokio::sync::Mutex;
 
+/// What secures his lines. (A newer rustls calls it old, for want of an exchange that withstands a quantum computer.)
+#[allow(deprecated)]
+pub(crate) fn provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 /// The largest message accepted (a READY for a big server can be a few megabytes).
 const MAX_MESSAGE: usize = 64 << 20;
 /// RFC 6455's fixed key suffix for `Sec-WebSocket-Accept`.
@@ -167,14 +173,14 @@ impl rustls::client::danger::ServerCertVerifier for ItsOwn {
     }
 
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        rustls::crypto::ring::default_provider().signature_verification_algorithms.supported_schemes()
+        provider().signature_verification_algorithms.supported_schemes()
     }
 }
 
 async fn tls(host: &str, tcp: TcpStream, at_home: bool) -> Result<tokio_rustls::client::TlsStream<TcpStream>, String> {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let config = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider())).with_safe_default_protocol_versions().map_err(|e| e.to_string())?;
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(provider())).with_safe_default_protocol_versions().map_err(|e| e.to_string())?;
     let config = if at_home { config.dangerous().with_custom_certificate_verifier(Arc::new(ItsOwn)).with_no_client_auth() } else { config.with_root_certificates(roots).with_no_client_auth() };
     let name = rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|_| format!("'{host}' is not a valid host name"))?;
     tokio::time::timeout(Duration::from_secs(10), tokio_rustls::TlsConnector::from(Arc::new(config)).connect(name, tcp))

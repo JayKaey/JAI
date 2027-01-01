@@ -16,8 +16,7 @@
 use crate::mesh_io::{math, AlphaMode, Material};
 use crate::model3d::{Look, Scene};
 use eframe::egui;
-use eframe::egui_glow;
-use eframe::glow::{self, HasContext};
+use egui_glow::glow::{self, HasContext};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};

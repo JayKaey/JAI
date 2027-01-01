@@ -6,7 +6,7 @@ use super::{
     Cue,
 };
 use crate::mc_render::{bloom, Program, Target, DOWN_FS, SCREEN_VS, UP_FS};
-use eframe::glow::{self, HasContext};
+use egui_glow::glow::{self, HasContext};
 
 #[path = "rhapsody_stage.rs"]
 mod set;

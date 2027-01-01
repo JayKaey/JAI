@@ -168,14 +168,7 @@ pub fn as_shown(shot: &Shot) -> Result<image::RgbaImage, String> {
 }
 
 fn kwin_shot(shot: &Shot, without_me: bool) -> Result<image::RgbaImage, String> {
-    use std::os::fd::{FromRawFd, OwnedFd};
-    let mut ends = [0; 2];
-    // SAFETY: pipe2 fills two descriptors on success; each is owned exactly once below.
-    if unsafe { libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
-        return Err(std::io::Error::last_os_error().to_string());
-    }
-    // SAFETY: both were just opened by pipe2 and are owned by nothing else.
-    let (read, write) = unsafe { (OwnedFd::from_raw_fd(ends[0]), OwnedFd::from_raw_fd(ends[1])) };
+    let (mut read, write) = std::io::pipe().map_err(|e| e.to_string())?;
     // (A window with its title bar and no shadow: the frame the window list places, so what is
     // read on it can be marked where it stands.)
     let options: HashMap<&str, Value> = HashMap::from([
@@ -195,7 +188,7 @@ fn kwin_shot(shot: &Shot, without_me: bool) -> Result<image::RgbaImage, String> 
     // (KWin writes the pixels after its answer; the copy kept here would hold the pipe open.)
     drop(write);
     let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut std::fs::File::from(read), &mut bytes).map_err(|e| e.to_string())?;
+    std::io::Read::read_to_end(&mut read, &mut bytes).map_err(|e| e.to_string())?;
     let number = |key: &str| results.get(key).and_then(|v| u32::try_from(v.try_clone().ok()?).ok()).ok_or_else(|| format!("KWin's screenshot has no {key}"));
     raw_image(&bytes, number("width")?, number("height")?, number("stride")?, number("format")?)
 }

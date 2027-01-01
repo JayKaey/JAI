@@ -2141,36 +2141,46 @@ Funnel tries.
 
 ## iPhone app
 
-J.A.I. has an iPhone app (`ios/`, its own crate, pure Rust: UIKit through objc2 and Core Animation
-layers, no render loop). It records 16 kHz sound, plays J.A.I.'s own voice from the PC and carries
-out what the PC asks of the phone. Everything heavy (Whisper, the language model, Kokoro) runs on
-the PC; the phone only listens, shows and acts.
+J.A.I. is an app of his own on your iPhone and iPad (`ios/`, its own crate, pure Rust: UIKit through
+objc2, and WebKit's view with his page). It shows the phone page, with all that stands there, and does
+what no page may: it goes on listening behind other apps and with the screen off, and its first picture
+is there without a PC.
 
-- **Install, and keep it installed (no App Store):** a free Apple ID signs an app for 7 days. The
-  way with the least hassle is SideStore, which signs J.A.I. again on the phone itself:
-  1. On the PC, put SideStore on the iPhone with iloader (Linux, Windows or a Mac; your Apple ID
-     signs it). On the iPhone trust your Apple ID once (Settings > General > VPN & Device
-     Management) and switch on Developer Mode (Settings > Privacy & Security).
-  2. Install LocalDevVPN from the App Store and keep it on: SideStore signs through it.
-  3. Open `JAI-iOS.ipa` from the release in SideStore.
-  4. Add the Shortcuts automation from SideStore's guide that refreshes its apps every day.
-
-  The app's SETUP shows how long the signature lasts, the phone notifies you a day before it runs
-  out, and the PC's phone status says so two days ahead. AltStore and Sideloadly work too (they
-  re-sign from a PC); a paid Apple developer account signs for a year.
-- **Pairing:** on the PC say "pair my phone" ("Handy koppeln"), then tap SCAN CODE in the app and
-  point the camera at the IPHONE APP code in the pairing window: it pairs and connects by itself (the
-  codes for the phone page hold no key any more). Scanning it with the Camera app works too (`jai://pair?u=…&k=…&fp=…`; the app shows the PC's
-  address and asks before it pairs, so a stranger's link cannot take it over), and PASTE LINK takes
-  that link from the clipboard. On the home network the app accepts exactly the PC's certificate
-  (pinned by its fingerprint, which the code carries); through the tunnel it verifies normally.
-  SETUP > UNPAIR forgets the PC.
-- **Use:** hold the key and speak (let go to send), tap once for hands-free (the phone's own voice
-  detector ends the sentence and he listens again after each answer), or type; the conversation
-  scrolls. Orders said into the phone act on the phone; from the PC say "on my phone" / "auf meinem
-  Handy" ("call Max on my phone", "turn on my phone's flashlight", "set an alarm for 7 on my
-  phone", "how much battery does my phone have"). He says so truthfully when the phone is not
-  connected or refused.
+- **Onto the phone (no App Store, nothing to pay):** "pair my phone" ("Handy koppeln") opens the window,
+  and its part "As an app on your iPhone or iPad" leads the way. Connect the phone with its cable, unlock
+  it and tap Trust; sign in with an Apple ID in that window, and type the six figures Apple sends you.
+  J.A.I. signs the app and puts it there (`iphone_app.rs`). What is left the phone lets only you do, and
+  the window names it: Settings › General › VPN & Device Management, tap your Apple ID and Trust;
+  Settings › Privacy & Security › Developer Mode. Then open the app and log in with your own name.
+- **It stays there:** Apple signs an app of an account that pays nothing for seven days. While half of
+  it is left, this PC renews the signature by itself over the Wi-Fi at home, or over the cable; nothing
+  is installed anew and the app runs on. A new version comes the same way, while the app is closed, and not more than
+  once a day ("Renew it now" in the window fetches it at once). The window shows until when it holds. Was the phone away from home for a week, the app opens again once
+  it is renewed. The password goes to Apple alone and is not kept; what the sign-in leaves lies sealed in
+  the vault. Apple talks of such things only with a Mac: what a Mac would say of itself comes from a helper
+  on the web (`ani.iloader.app`), which learns neither your name nor your password. An account that pays
+  nothing may have three apps of its own on a phone and make ten names for apps a week. (On Windows the
+  talk with a phone needs Apple's app Apple Devices; on Linux `usbmuxd`.)
+- **Hands-free:** the switch beside the talk key. The phone listens from then on, also behind other apps,
+  with the screen off and beside the music it plays; the orange point at the top says so. It cuts out
+  sentences and what may be claps, and only those go to the PC, which finds out whether one was for him.
+  His answer sounds from the phone. A call or another app may take the microphone away: the switch then
+  says "He hears nothing", and he listens again by himself as soon as he gets it back.
+- **The bar at the bottom** of an iPhone is Apple's own, in Liquid Glass (from iOS 26 on): the page runs on beneath it. On an
+  iPad, and on a phone held sideways, the keys stand at the left side as on the page.
+- **Short orders are quick:** he looks at what you have said as soon as you pause (0.4 s), and carries it out if it is a whole
+  order. Anything else waits until you are done (0.9 s hands-free, 1.3 s at the talk key).
+- **Music:** the page's keys and your words steer what plays on the PC. Where the PC plays nothing and the phone does, "pause",
+  "next song" and "louder" go to the phone: to its Spotify, or whatever else plays there. Spotify lets another app start no
+  song of its own choice: "play …" opens it there with the search done, and one tap starts it.
+- **Where the PC is,** the app knows from J.A.I., who wrote it in and tells it anew each time: the address
+  at home, where it takes this PC's own certificate and no other, and the worldwide one. An app that
+  finds no PC gets both from the code in the same window (`jai://pair?home=…&print=…&world=…`, read by the
+  phone's camera); it asks before it takes them. No link and no code lets anybody in: you log in on the
+  page, and the app keeps that key in the phone's keychain.
+- **Orders for the phone** ("on my phone", "auf meinem Handy"): "call Max on my phone", "turn on my phone's
+  flashlight", "set an alarm for 7 on my phone", "how much battery does my phone have". He says so
+  truthfully when the phone is not connected or refused.
 - **Phone settings:** iOS lets no app switch Wi-Fi, Bluetooth, Focus, Low Power Mode, dark mode,
   airplane mode, mobile data or the volume, but Shortcuts can, and J.A.I. runs them. Make the ones
   you want in the Shortcuts app, named exactly `JAI Wi-Fi On` and `JAI Wi-Fi Off` (action Set
@@ -2180,32 +2190,25 @@ the PC; the phone only listens, shows and acts.
   Volume` (Set Volume to the Shortcut Input). Then "turn off Wi-Fi on my phone" or "set my phone's
   volume to 40" runs them; a Shortcut that is missing is reported, never pretended.
 - **Find my phone:** "find my phone" ("wo ist mein Handy") makes it ring, buzz and flash its torch
-  for half a minute; the talk key stops it. It rings while the app is open: iOS lets no app ring
-  from the background.
-- **PC remote:** the app's PC key shows what this PC is doing (processor, memory, the graphics
-  card's heat, what plays) and has keys for music, volume, lock and sleep (sleep asks "SURE?"
-  first), a field that opens an app, folder or site, and a key for each saved protocol.
-- **Hey Siri, Jay:** Shortcuts app > + > Open URLs > `jai://listen`, named "Jay". iOS unlocks the
-  phone first, and the microphone can only start with the app in front.
+  for half a minute, while the app is open or he listens there.
+- **Hey Siri, Jay:** Shortcuts app > + > Open URLs > `jai://listen`, named "Jay".
 - **What iOS allows:** a call (iOS confirms), FaceTime, a message or WhatsApp with the text filled in
   (you tap send), mail, links, known apps, Maps, music play/pause/next and library songs, timers and
   alarms as notifications, reminders, flashlight, brightness, clipboard, Shortcuts, location and
-  battery. It cannot send or call without your tap, switch a setting without a Shortcut, listen in
-  the background all the time, ring a real alarm without a Shortcut ("JAI Alarm": Get Text from
-  Shortcut Input, then Create Alarm; switch on Alarm via Shortcut in SETUP), or search Apple
-  Music's catalogue. Torch, brightness, ringing and links need the app in front.
-- **The link (API 1)**, served by `satellite.rs` with `X-JAI-Key` on every request:
-  `POST /api/phone/hello` (status, every 60 s; the PC answers with its name), `GET
-  /api/phone/events?since=&wait=` (long poll, 25 s at most; each outbox entry is an action `{id,
-  kind, args}`), `POST /api/phone/ack {id, ok, detail}`, `POST /api/tts {text}` (a 24 kHz WAV in his
-  voice), and `audio=1` on `/api/voice` and `/api/chat`, which adds his reply as WAV and keeps the
-  PC quiet. The remote reads `GET /api/phone/pc` and sends `POST /api/pc/control {action, …}`; both
-  take Sir's key only. The tools are `phone_do` and `phone_status`. Nothing of it is OS-specific:
-  Linux serves it as Windows does.
-- Built by the `iOS` workflow (`ios.yml`) on macOS; the release attaches the `.ipa` when it built.
-  `--demo chat|pair|remote|setup` shows each screen with sample data, and the workflow photographs
-  each in the simulator. It has been compiled for iOS and run in the simulator by CI, never on a
-  real iPhone.
+  battery. It cannot send or call without your tap, switch a setting without a Shortcut, or ring a real
+  alarm. Torch, brightness and links need the app in front.
+- **Inside:** the page talks to a small server in the app (`ios/src/door.rs`, on the phone's own address
+  127.0.0.1, which answers the app alone). It has the page ready at once, keeps lines to the PC open
+  before anything is asked (`line.rs`), and hands everything on. `hub.rs` hears, speaks and plays;
+  `ear.rs` cuts out the sentences as the page does in a browser.
+- **The link (API 1)**, served by `satellite.rs` to whoever is logged in as Sir:
+  `POST /api/phone/hello` (status, every 60 s; the PC answers with its name, where it is, and until when the
+  signature holds), `GET /api/phone/events?since=&wait=` (long poll, 90 s at most; each outbox entry is an
+  action `{id, kind, args}`), `POST /api/phone/ack {id, ok, detail}`, `POST /api/tts {text}` (a 24 kHz WAV in
+  his voice). The tools are `phone_do` and `phone_status`. Nothing of it is OS-specific: Linux serves it as
+  Windows does.
+- Built by the `iOS` workflow (`ios.yml`) on macOS; the release attaches the `.ipa`. The workflow takes
+  pictures of the page in the simulators of an iPhone and an iPad, with made-up answers (`--features demo`).
 
 ## Accounts
 
@@ -2326,7 +2329,7 @@ party lyrics and the light that moves with the music), `gst-plugin-pipewire`, `g
 missing) and `arduino-cli` for the [ESP32 workbench](#esp32-workbench). The NVIDIA driver's `nvidia-smi` tells him the video memory.
 
 ```
-sudo pacman -S --needed espeak-ng vulkan-icd-loader libpulse tesseract tesseract-data-eng tesseract-data-deu pacman-contrib discover geoclue xdg-utils yt-dlp ffmpeg wl-clipboard polkit webkit2gtk-4.1 at-spi2-core pipewire pipewire-audio gst-plugin-pipewire gst-plugins-base gst-plugins-bad gst-plugin-va arduino-cli
+sudo pacman -S --needed espeak-ng vulkan-icd-loader libpulse tesseract tesseract-data-eng tesseract-data-deu pacman-contrib discover geoclue xdg-utils yt-dlp ffmpeg wl-clipboard polkit webkit2gtk-4.1 at-spi2-core pipewire pipewire-audio gst-plugin-pipewire gst-plugins-base gst-plugins-bad gst-plugin-va arduino-cli usbmuxd
 ```
 
 Desktop settings by word and the Workshop need nothing more. The settings use `qdbus6` and
