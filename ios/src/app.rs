@@ -272,6 +272,8 @@ fn web_view(frame: CGRect, delegate: &Delegate) -> Retained<UIView> {
         let _: () = msg_send![&web, setNavigationDelegate: delegate];
         let _: () = msg_send![&web, setUIDelegate: delegate];
         let _: () = msg_send![&web, setAllowsLinkPreview: false];
+        // (A swipe from the edge leads back, as everywhere on the phone: the page keeps its steps in its history.)
+        let _: () = msg_send![&web, setAllowsBackForwardNavigationGestures: true];
         web.setOpaque(false);
         web.setBackgroundColor(Some(&UIColor::blackColor()));
         let scroll: Retained<UIScrollView> = msg_send![&web, scrollView];

@@ -212,10 +212,16 @@ impl Door {
         }
         let keeps = ask.method == "GET" && (ask.path == "/satellite" || KEPT.iter().any(|kept| ask.path.starts_with(kept)));
         if keeps {
-            if let Some(answer) = self.kept(&ask.path) {
+            // (His core is kept under its whole address, with the version it is of.)
+            let what = if ask.path.ends_with(".wasm") { &ask.target } else { &ask.path };
+            if let Some(answer) = self.kept(what) {
                 respond(&guest, &answer, line::RULES);
                 drop(guest);
-                return self.refresh(&ask.path);
+                // (What stands under its version never changes.)
+                if !what.contains("?v=") {
+                    self.refresh(what);
+                }
+                return;
             }
         }
         self.on_to_him(guest, &ask, rest);
@@ -250,7 +256,7 @@ impl Door {
         if let Ok((200, body)) = self.places.ask("GET", path, None, Duration::from_secs(20)) {
             let file = self.file(path);
             // (The page of a J.A.I. from before this app knows nothing of it: the one that came with the app is the better one.)
-            let fits = path != "/satellite" || String::from_utf8_lossy(&body).contains("window.JAI_APP");
+            let fits = path != "/satellite" || { let page = String::from_utf8_lossy(&body); page.contains("window.JAI_APP") && self.has_core(&page) };
             if fits && !body.is_empty() && std::fs::read(&file).ok().as_deref() != Some(&body) {
                 let new = file.with_extension("new");
                 let _ = std::fs::write(&new, &body).and_then(|()| std::fs::rename(&new, &file));
@@ -258,6 +264,15 @@ impl Door {
         }
         std::thread::sleep(Duration::from_secs(60));
         self.fresh.lock().unwrap_or_else(|e| e.into_inner()).retain(|one| one != path);
+    }
+
+    /// Whether his core is here as this page wants it, or comes now: the two fit together alone, and the PC may be gone later.
+    fn has_core(&self, page: &str) -> bool {
+        let Some(core) = page.find("/satellite/static/core.wasm?v=").map(|at| &page[at..]).and_then(|rest| rest.split('"').next()) else { return true };
+        if self.house.brought(core).is_some() || self.file(core).exists() {
+            return true;
+        }
+        matches!(self.places.ask("GET", core, None, Duration::from_secs(20)), Ok((200, body)) if std::fs::write(self.file(core), &body).is_ok())
     }
 
     /// What was kept is another version's.
@@ -421,10 +436,45 @@ mod tests {
         let page = String::from_utf8(page).unwrap();
         assert!(head.starts_with("HTTP/1.1 200") && head.contains("Content-Security-Policy"), "{head}");
         assert!(page.contains("window.JAI_APP = 1;") && !page.contains("__JAI_THEME__") && page.len() > 100_000);
-        assert!(asks(&door, &format!("GET /satellite/static/core.wasm?v=1 HTTP/1.1\r\n{IN}\r\n"), b"").1.starts_with(b"\0asm"));
+        assert!(asks(&door, &format!("GET /satellite/static/core.wasm?v={} HTTP/1.1\r\n{IN}\r\n", env!("CARGO_PKG_VERSION")), b"").1.starts_with(b"\0asm"));
         let (head, why) = asks(&door, &format!("GET /api/state HTTP/1.1\r\n{IN}\r\n"), b"");
         assert!(head.starts_with("HTTP/1.1 503") && why.starts_with(b"{\"error\":"), "{head}");
         assert_eq!(asks(&door, &format!("POST /app/say HTTP/1.1\r\n{IN}Content-Length: 5\r\n\r\n"), b"hello").1, br#"{"long":5,"path":"/app/say"}"#);
+    }
+
+    /// The PC's page of a later version is shown the next time, with the core of that version and no other, also once the PC is gone.
+    #[test]
+    fn a_later_page_is_kept_with_its_own_core() {
+        let his = TcpListener::bind("127.0.0.1:0").unwrap();
+        let drawer = Arc::new(Drawer::default());
+        drawer.0.lock().unwrap().extend([("home".to_string(), format!("http://{}", his.local_addr().unwrap())), ("key".to_string(), "s3cret".to_string())]);
+        let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let is = Arc::clone(&gone);
+        std::thread::spawn(move || {
+            for line in his.incoming().flatten() {
+                let is = Arc::clone(&is);
+                std::thread::spawn(move || {
+                    let (mut line, mut piece) = (line, [0; 4096]);
+                    let n = line.read(&mut piece).unwrap_or(0);
+                    let asked = String::from_utf8_lossy(&piece[..n]).into_owned();
+                    let body = if asked.starts_with("GET /satellite/static/core.wasm?v=99.1 ") { "its own core" } else if asked.starts_with("GET /satellite ") { "<script>window.JAI_APP; JaiCore(\"/satellite/static/core.wasm?v=99.1\")</script>" } else { "another" };
+                    if !is.load(std::sync::atomic::Ordering::Acquire) {
+                        let _ = line.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+                    }
+                });
+            }
+        });
+        let door = opened(&drawer, "later");
+        let get = |what: &str| asks(&door, &format!("GET {what} HTTP/1.1\r\n{IN}\r\n"), b"").1;
+        assert!(get("/satellite").len() > 100_000, "the one that came with the app, at once");
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while get("/satellite").len() > 100_000 && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        gone.store(true, std::sync::atomic::Ordering::Release);
+        assert!(get("/satellite").ends_with(b"core.wasm?v=99.1\")</script>"), "the PC's own, from now on");
+        assert_eq!(get("/satellite/static/core.wasm?v=99.1"), b"its own core");
+        assert!(get(concat!("/satellite/static/core.wasm?v=", env!("CARGO_PKG_VERSION"))).starts_with(b"\0asm"), "the app's page has the app's");
     }
 
     #[test]

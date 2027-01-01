@@ -2,6 +2,8 @@
 
 /// The form of a file of his page, and the file. None: only the PC has it.
 pub fn file(path: &str) -> Option<(&'static str, Vec<u8>)> {
+    // (His core of this very version: a page of another one wants its own.)
+    let path = path.strip_suffix(concat!("?v=", env!("CARGO_PKG_VERSION"))).unwrap_or(path);
     let letters = |bytes: &[u8]| Some(("font/ttf", bytes.to_vec()));
     match path {
         "/satellite" => {

@@ -162,6 +162,15 @@ pub(super) fn part(ui: &mut Ui, p: &Palette, seen: &Seen) -> Option<Act> {
                 }
             }
         }
+        Wants::Certificate(all) => {
+            line(ui, p, "Apple lets this Apple ID sign by no further program, so one has to give way. The apps that one put on your devices open again only once it has signed them anew.");
+            ui.add_space(4.0);
+            for (name, number) in all {
+                if key(ui, format!("Take the place of {name}")).clicked() {
+                    act = Some(Act::Say(Reply::GivesWay(number.clone())));
+                }
+            }
+        }
         Wants::Hand(left) => {
             line(ui, p, "He is on the phone. The rest the phone lets only you do, there:");
             ui.add_space(4.0);
@@ -172,7 +181,7 @@ pub(super) fn part(ui: &mut Ui, p: &Palette, seen: &Seen) -> Option<Act> {
             }
         }
     }
-    if matches!(work.wants, Wants::Account(_) | Wants::Code { .. }) && key(ui, "Stop").clicked() {
+    if matches!(work.wants, Wants::Account(_) | Wants::Code { .. } | Wants::Certificate(_)) && key(ui, "Stop").clicked() {
         (typed.password, typed.code) = Default::default();
         act = Some(Act::Stop);
     }
@@ -198,6 +207,7 @@ mod tests {
             ("trust", works("Asking the phone to let this PC in", 0.02, Wants::Trust), "tap Trust"),
             ("account", works("Signing in at Apple", 0.1, Wants::Account("Apple doesn't know that name with that password.".into())), "PASSWORD"),
             ("code", works("Signing in at Apple", 0.1, Wants::Code { numbers: vec![(1, "12".into())], wrong: false }), "SIX FIGURES"),
+            ("certificate", works("Signing the app at Apple", 0.35, Wants::Certificate(vec![("AltStore".into(), "1".into()), ("another program".into(), "2".into())])), "TAKE THE PLACE OF"),
             ("hand", works("The app is on the phone", 1.0, Wants::Hand(vec!["Settings › General › VPN & Device Management: tap max@example.com and Trust.".into(), "Settings › Privacy & Security › Developer Mode, at the very bottom: switch it on. The phone starts anew and asks once more.".into()])), "Developer Mode"),
             ("there", Seen { phones: vec![phone()], account: Some("max@example.com".into()), ..Default::default() }, "signed until"),
         ];

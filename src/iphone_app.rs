@@ -25,6 +25,7 @@ use idevice::usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdConnection};
 use idevice::{IdeviceError, IdeviceService, RsdService};
 use isideload::anisette::remote_v3::{RemoteV3AnisetteProvider, DEFAULT_ANISETTE_V3_URL};
 use isideload::auth::apple_account::{AppleAccount, TwoFactorCallbackParams, TwoFactorCallbackResponse};
+use isideload::dev::certificates::DevelopmentCertificate;
 use isideload::dev::developer_session::{AppIdsApi, DeveloperSession, DevicesApi};
 use isideload::sideload::install::{install_app, install_app_rsd};
 use isideload::sideload::builder::{ExtensionsBehavior, ExtensionsBehaviorSelection, MaxCertsBehavior, SideloaderBuilder, TeamSelection};
@@ -94,6 +95,9 @@ pub enum Wants {
     Account(String),
     /// The six figures Apple sent: to his devices, or to one of these numbers (its id, its last figures).
     Code { numbers: Vec<(u32, String)>, wrong: bool },
+    /// Apple lets an Apple ID that pays nothing sign by few programs: which of them gives way to J.A.I. (its name, and its
+    /// certificate's number).
+    Certificate(Vec<(String, String)>),
     /// Something only he can do on the phone, one line each.
     Hand(Vec<String>),
 }
@@ -111,6 +115,8 @@ pub enum Reply {
     Code(String),
     /// Apple is to send the figures to this number.
     Sms(u32),
+    /// The certificate of this number gives way.
+    GivesWay(String),
 }
 
 static WORK: Mutex<Option<Work>> = Mutex::new(None);
@@ -189,13 +195,20 @@ impl SideloadingStorage for Shelf {
     }
 }
 
+const TURNED_AWAY: &str = "Apple changed its sign-in and turns my program away for now. Your name and password are not the reason.";
+
 /// What went wrong at Apple or on the phone, in a sentence.
 fn plain(what: impl std::fmt::Display) -> String {
     let all = what.to_string();
     warn!("[IPHONE APP] {all}");
-    let has = |words: &[&str]| words.iter().any(|w| all.contains(w));
-    if has(&["429", "Too Many Requests"]) {
+    let low = all.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| low.contains(w));
+    if has(&["429", "too many requests"]) {
         return "Apple asks for a pause. I try again tomorrow.".into();
+    }
+    // (Apple says "entered incorrectly" of any name and password to a program it doesn't take for its own any more.)
+    if has(&["-20970", "-29004"]) {
+        return TURNED_AWAY.into();
     }
     if has(&["-20101", "-22406", "-22421", "incorrect"]) {
         return "Apple doesn't know that name with that password.".into();
@@ -204,27 +217,49 @@ fn plain(what: impl std::fmt::Display) -> String {
         return "Apple has locked that Apple ID: it has to be unlocked at iforgot.apple.com first.".into();
     }
     // (An Apple ID that never made an app has no team yet: Apple makes it one at the first visit there.)
-    if has(&["agreement", "Agreement", "No developer teams", "no teams", "No teams"]) {
+    if has(&["agreement", "no developer teams", "no teams"]) {
         return "Apple wants to know this Apple ID as a developer's first, free of charge: sign in once at developer.apple.com/account and accept the agreement.".into();
     }
     if has(&["certificate"]) && has(&["maximum", "limit", "already have"]) {
         return "That Apple ID has no certificate left: another program (AltStore, Xcode) holds them.".into();
     }
-    if has(&["maximum number of app", "App ID limit", "10 App IDs"]) {
+    if has(&["maximum number of installed", "maximum number of apps for free"]) {
+        return "An iPhone takes three apps signed for free, and it has them: one of the others has to go first.".into();
+    }
+    if has(&["maximum number of app", "app id limit", "10 app ids"]) {
         return "That Apple ID made ten apps within a week, which is all Apple allows. It goes on in a few days.".into();
     }
-    if has(&["ApplicationVerificationFailed", "0xe8008"]) {
+    if has(&["applicationverificationfailed", "0xe8008"]) {
         return "The phone did not take the signature.".into();
     }
-    all.lines().next().unwrap_or("It did not work.").trim_start_matches(['\u{25CF}', '\u{25CB}', ' ']).to_string()
+    // (A report of many lines: what was being done, and at its end why it did not work.)
+    let marks = ['\u{25CF}', '\u{25CB}', ' '];
+    let said: Vec<&str> = all.lines().filter(|line| all.trim_start().lines().count() == 1 || line.trim_start().starts_with(['\u{25CF}', '\u{25CB}'])).map(|line| line.trim_matches(marks)).filter(|line| !line.is_empty()).collect();
+    match said[..] {
+        [] => all.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("It did not work.").to_string(),
+        [one] => one.to_string(),
+        [first, .., last] => format!("{first}: {last}"),
+    }
 }
 
-type Loader = isideload::sideload::sideloader::Sideloader<fn(Vec<isideload::dev::certificates::DevelopmentCertificate>) -> MaxCertsCallbackFuture, fn(&[isideload::sideload::bundle::Bundle]) -> ExtensionsBehaviorCallbackFuture>;
+type Loader = isideload::sideload::sideloader::Sideloader<fn(Vec<DevelopmentCertificate>) -> MaxCertsCallbackFuture, fn(&[isideload::sideload::bundle::Bundle]) -> ExtensionsBehaviorCallbackFuture>;
 
-fn loader(vault: &Vault, session: DeveloperSession, email: String) -> Loader {
+/// Sir decides, in the window, whose certificate gives way: the apps that other program put somewhere open no more then.
+fn gives_way(all: Vec<DevelopmentCertificate>) -> MaxCertsCallbackFuture {
+    Box::pin(async move {
+        let all = all.into_iter().filter_map(|c| Some((c.machine_name.or(c.name).filter(|name| !name.trim().is_empty()).unwrap_or("another program".into()), c.serial_number?))).collect();
+        Ok(match ask(Wants::Certificate(all)).await {
+            Ok(Reply::GivesWay(number)) => Some(vec![number]),
+            _ => None,
+        })
+    })
+}
+
+/// `asks`: Sir sits before the window.
+fn loader(vault: &Vault, session: DeveloperSession, email: String, asks: bool) -> Loader {
     SideloaderBuilder::new(session, email)
         .team_selection(TeamSelection::First)
-        .max_certs_behavior(MaxCertsBehavior::Error)
+        .max_certs_behavior(if asks { MaxCertsBehavior::Prompt(gives_way as fn(Vec<DevelopmentCertificate>) -> MaxCertsCallbackFuture) } else { MaxCertsBehavior::Error })
         .extensions_behavior(ExtensionsBehaviorSelection::Fixed(ExtensionsBehavior::ReuseMain))
         .storage(Box::new(Shelf(vault.clone(), "")))
         .machine_name("J.A.I.".into())
@@ -303,7 +338,7 @@ async fn session(vault: &Vault, asks: bool) -> Result<(DeveloperSession, String)
         drop(password);
         let Some((which, mut account)) = signed else {
             // (Asked again and again, Apple locks the account.)
-            if why.contains("pause") || why.contains("locked") {
+            if why.contains("pause") || why.contains("locked") || why == TURNED_AWAY {
                 return Err(why);
             }
             continue;
@@ -428,24 +463,23 @@ async fn way(vault: &Vault, phone: &Phone) -> Result<Way, String> {
     let papers = B64.decode(vault.secret(KEPT, &format!("pair:{}", phone.udid)).unwrap_or_default()).unwrap_or_default();
     let papers = PairingFile::from_bytes(&papers).map_err(plain)?;
     let mut at: IpAddr = phone.at.parse().unwrap_or(IpAddr::from([0, 0, 0, 0]));
-    let mut door = dial(at, LOCKDOWN).await;
-    // (Somewhere else than last time: an app whose signature is over can't say hello, but the phone itself names its place.)
-    if let (None, Some(mac)) = (&door, &papers.wifi_mac_address) {
-        let mac = format!("{}@", mac.to_ascii_lowercase());
-        if let Some((there, _)) = names_itself("_apple-mobdev2", |it| it.get_fullname().to_ascii_lowercase().starts_with(&mac)).await {
-            at = there;
-            door = dial(at, LOCKDOWN).await;
-            Phone { at: at.to_string(), ..phone.clone() }.keep();
+    let mut door = dial(at, LOCKDOWN).await.is_some();
+    // (Somewhere else than last time, which an app whose signature is over can't say. Every phone here names itself, though not
+    // which one it is: only this one takes these papers.)
+    if !door {
+        for (there, _) in named("_apple-mobdev2").await {
+            if takes(there, &papers).await.is_ok() {
+                (at, door) = (there, true);
+                Phone { at: at.to_string(), ..phone.clone() }.keep();
+                break;
+            }
         }
     }
     let mut why = Vec::new();
-    if door.is_some() {
-        let air = TcpProvider { addr: at, scope_id: None, pairing_file: papers.clone(), label: "J.A.I.".into() };
-        let goes = async { LockdownClient::connect(&air).await?.start_session(&papers).await.map(|_| ()) };
-        match timeout(Duration::from_secs(8), goes).await {
-            Ok(Ok(())) => return Ok(Way::Air(air)),
-            Ok(Err(e)) => why.push(format!("the door for a trusted PC: {}", plain(e))),
-            Err(_) => why.push("the door for a trusted PC: no answer".into()),
+    if door {
+        match takes(at, &papers).await {
+            Ok(air) => return Ok(Way::Air(air)),
+            Err(e) => why.push(format!("the door for a trusted PC: {e}")),
         }
     }
     match timeout(Duration::from_secs(25), the_second(vault, phone, at)).await {
@@ -458,6 +492,17 @@ async fn way(vault: &Vault, phone: &Phone) -> Result<Way, String> {
         warn!("[IPHONE APP] {} is there, but lets nobody in ({why})", phone.name);
     }
     Err(String::new())
+}
+
+/// The way to the phone at this address, where it takes the papers of a trusted PC.
+async fn takes(at: IpAddr, papers: &PairingFile) -> Result<TcpProvider, String> {
+    let air = TcpProvider { addr: at, scope_id: None, pairing_file: papers.clone(), label: "J.A.I.".into() };
+    let goes = async { LockdownClient::connect(&air).await?.start_session(papers).await.map(|_| ()) };
+    match timeout(Duration::from_secs(8), goes).await {
+        Ok(Ok(())) => Ok(air),
+        Ok(Err(e)) => Err(plain(e)),
+        Err(_) => Err("no answer".into()),
+    }
 }
 
 /// Why a phone that was there let nobody in, the last time.
@@ -483,8 +528,7 @@ async fn papers(vault: &Vault, cable: &UsbmuxdProvider, udid: &str) {
 async fn the_second(vault: &Vault, phone: &Phone, at: IpAddr) -> Result<Second, String> {
     let papers = B64.decode(vault.secret(KEPT, &format!("second:{}", phone.udid)).ok_or("")?).unwrap_or_default();
     let mut papers = RpPairingFile::from_bytes(&papers).map_err(plain)?;
-    // (Most often it is the first of the free ports.)
-    let door = names_itself("_remotepairing", |it| it.get_addresses_v4().iter().any(|a| IpAddr::from(*a) == at)).await.map_or(49152, |(_, door)| door);
+    let door = named("_remotepairing").await.into_iter().find(|(there, _)| *there == at).ok_or("")?.1;
     let mut line = RemotePairingClient::new(RpPairingSocket::new(dial(at, door).await.ok_or("")?), &me());
     line.attempt_pair_verify().await.map_err(plain)?;
     // (Never a new pairing from here: the phone would ask for it on its screen.)
@@ -498,22 +542,19 @@ async fn the_second(vault: &Vault, phone: &Phone, at: IpAddr) -> Result<Second, 
     Ok(Second { _line: line, inside, services })
 }
 
-/// What a phone says of itself in the home network: where it offers this.
-async fn names_itself(what: &str, picks: impl Fn(&mdns_sd::ResolvedService) -> bool) -> Option<(IpAddr, u16)> {
-    let names = mdns_sd::ServiceDaemon::new().ok()?;
-    let (mut found, until) = (None, Instant::now() + Duration::from_secs(3));
+/// Every phone that offers this in the home network, by its own word: where, and at which door.
+async fn named(what: &str) -> Vec<(IpAddr, u16)> {
+    let Ok(names) = mdns_sd::ServiceDaemon::new() else { return Vec::new() };
+    let (mut all, until) = (Vec::new(), Instant::now() + Duration::from_secs(3));
     if let Ok(events) = names.browse(&format!("{what}._tcp.local.")) {
         while let Ok(Ok(event)) = timeout_at(until, events.recv_async()).await {
             if let mdns_sd::ServiceEvent::ServiceResolved(it) = event {
-                found = it.get_addresses_v4().into_iter().find(|at| at.is_private()).filter(|_| picks(&it)).map(|at| (at.into(), it.get_port()));
-                if found.is_some() {
-                    break;
-                }
+                all.extend(it.get_addresses_v4().into_iter().filter(|at| at.is_private()).map(|at| (IpAddr::from(at), it.get_port())));
             }
         }
     }
     let _ = names.shutdown();
-    found
+    all
 }
 
 /// The phone lets this PC in: by the papers of an earlier time, else it asks Sir, on its screen.
@@ -569,8 +610,7 @@ async fn the_app(http: &reqwest::Client, pc: &Value) -> Result<(PathBuf, String)
     let (packed, version) = match std::env::var_os("JAI_IPA") {
         Some(other) => (PathBuf::from(other), crate::fleet::VERSION.to_string()),
         None => {
-            let releases: Value = http.get("https://api.github.com/repos/JayKaey/JAI/releases?per_page=20").header("User-Agent", "J.A.I.").send().await.map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
-            let (version, file) = newest(&releases).ok_or("GitHub has no app for the phone just now.")?;
+            let (version, file) = newest_app(http).await?;
             let (url, size, sum) = (file["browser_download_url"].as_str().unwrap_or(""), file["size"].as_u64().unwrap_or(0), file["digest"].as_str().unwrap_or("").trim_start_matches("sha256:").to_string());
             let name = format!("JAI-iOS-{version}.ipa");
             for old in std::fs::read_dir(&folder).into_iter().flatten().flatten().filter(|old| *old.file_name() != *name) {
@@ -585,6 +625,18 @@ async fn the_app(http: &reqwest::Client, pc: &Value) -> Result<(PathBuf, String)
     let pc = pc.to_string();
     let app = tokio::task::spawn_blocking(move || unpack(&packed, &into, &pc)).await.map_err(|e| e.to_string())??;
     Ok((app, version))
+}
+
+/// The newest app there is: GitHub is asked once in half an hour at most.
+async fn newest_app(http: &reqwest::Client) -> Result<(String, Value), String> {
+    static LAST: Mutex<Option<(Instant, (String, Value))>> = Mutex::new(None);
+    if let Some((_, app)) = lock(&LAST).as_ref().filter(|(at, _)| at.elapsed() < Duration::from_secs(1800)) {
+        return Ok(app.clone());
+    }
+    let releases: Value = http.get("https://api.github.com/repos/JayKaey/JAI/releases?per_page=20").header("User-Agent", "J.A.I.").send().await.map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
+    let app = newest(&releases).ok_or("GitHub has no app for the phone just now.")?;
+    *lock(&LAST) = Some((Instant::now(), app.clone()));
+    Ok(app)
 }
 
 /// The newest of these releases that holds the app: its version, and the file.
@@ -627,7 +679,7 @@ async fn install(vault: &Vault, to: &mut Way, phone: &Phone, pc: &Value, asks: b
     says("Fetching the app", 0.2);
     let (app, version) = the_app(&http, pc).await?;
     says("Signing the app at Apple", 0.35);
-    let mut loader = loader(vault, session, email);
+    let mut loader = loader(vault, session, email, asks);
     let team = loader.get_team().await.map_err(plain)?;
     loader.get_dev_session().ensure_device_registered(&team, &phone.name, &phone.udid, None).await.map_err(plain)?;
     let none: Option<fn(f32) -> std::future::Ready<()>> = None;
@@ -748,7 +800,7 @@ pub fn seen(hello: &Value, from: IpAddr) -> Option<i64> {
 /// certificate. The app runs on meanwhile.
 async fn renew(vault: &Vault, to: &mut Way) -> Result<i64, String> {
     let (session, email) = session(vault, false).await?;
-    let mut loader = loader(vault, session, email);
+    let mut loader = loader(vault, session, email, false);
     let team = loader.get_team().await.map_err(plain)?;
     let name = format!("{BUNDLE}.{}", team.team_id);
     let apple = loader.get_dev_session();
@@ -760,12 +812,15 @@ async fn renew(vault: &Vault, to: &mut Way) -> Result<i64, String> {
     Ok(until)
 }
 
-/// What a phone needs now: a new signature, the new version, or nothing. `runs`: the app is open there (a new version would
-/// end it, and with it his ear).
-fn needs(phone: &Phone, now: i64, version: &str, runs: bool) -> Option<bool> {
-    // (Each goes on with seven days: one that is there for less than a day stays, however many versions come out meanwhile.)
-    let newer = phone.app != version && !runs && phone.until - now < 6 * 86_400;
-    if newer { Some(true) } else { (phone.until - now < SOON).then_some(false) }
+/// Whether a newer app may go there now. `runs`: it is open there, and a new version would end it, and with it his ear. (Each goes
+/// on with seven days: one that is there for less than eight hours stays, however many versions come out meanwhile.)
+fn takes_new(phone: &Phone, now: i64, runs: bool) -> bool {
+    !runs && phone.until - now < 7 * 86_400 - 8 * 3600
+}
+
+/// What a phone needs now: a new signature, the `newest` version, or nothing.
+fn needs(phone: &Phone, now: i64, newest: Option<&str>, runs: bool) -> Option<bool> {
+    if takes_new(phone, now, runs) && newest.is_some_and(|newest| newest != phone.app) { Some(true) } else { (phone.until - now < SOON).then_some(false) }
 }
 
 async fn keep(vault: &Vault, config: &ConfigStore, phone: &Phone, whole: bool) -> Result<(), String> {
@@ -807,7 +862,9 @@ pub async fn renew_now(vault: &Vault, config: &ConfigStore, udid: &str) {
         }
         *work = Some(Work { doing: format!("Renewing the app on {}", phone.name), part: 0.3, ..Default::default() });
     }
-    let end = keep(vault, config, &phone, phone.app != crate::fleet::VERSION).await;
+    // (Where the newest one is there already, it runs on, and only its signature is a new one.)
+    let whole = newest_app(&reqwest::Client::new()).await.is_ok_and(|(newest, _)| newest != phone.app);
+    let end = keep(vault, config, &phone, whole).await;
     *lock(&WORK) = None;
     *lock(&ENDED) = end.err().map(|why| if why.is_empty() { format!("{} doesn't answer: it has to be unlocked and in this Wi-Fi, or on the cable.", phone.name) } else { why }).unwrap_or_default();
     crate::gui::refresh();
@@ -819,15 +876,19 @@ pub fn watch(tools: crate::tools::ToolContext) {
         return;
     }
     tokio::spawn(async move {
-        let mut later = std::collections::HashMap::<String, Instant>::new();
+        let (mut later, mut waiting) = (std::collections::HashMap::<String, Instant>::new(), false);
         loop {
-            let _ = timeout(Duration::from_secs(300), HERE.notified()).await;
+            // (A phone that is asleep or locked lets nobody in: while something waits for it, it is tried each minute.)
+            let _ = timeout(Duration::from_secs(if std::mem::take(&mut waiting) { 60 } else { 300 }), HERE.notified()).await;
             for phone in phones() {
                 let waits = later.get(&phone.udid).is_some_and(|until| *until > Instant::now());
-                let Some(whole) = needs(&phone, chrono::Utc::now().timestamp(), crate::fleet::VERSION, tools.stark.phone.connected()).filter(|_| !waits && work().is_none()) else { continue };
+                let (now, runs) = (chrono::Utc::now().timestamp(), tools.stark.phone.connected());
+                let newest = if !waits && takes_new(&phone, now, runs) { newest_app(&reqwest::Client::new()).await.ok().map(|(newest, _)| newest) } else { None };
+                let Some(whole) = needs(&phone, now, newest.as_deref(), runs).filter(|_| !waits && work().is_none()) else { continue };
                 let (vault, limit) = (tools.pim.config().vault(), Duration::from_secs(1200));
                 if let Err(why) = timeout(limit, keep(&vault, &tools.config, &phone, whole)).await.unwrap_or_else(|_| Err("it went on and on".into())) {
-                    // (Not there just now: it is asked again in five minutes. Anything else waits, and Apple's pause a day.)
+                    // (Not there just now. Anything else waits an hour, and Apple's pause a day.)
+                    waiting |= why.is_empty();
                     if !why.is_empty() {
                         warn!("[IPHONE APP] {}: {why}", phone.name);
                         later.insert(phone.udid, Instant::now() + Duration::from_secs(if why.contains("pause") { 86_400 } else { 3600 }));
@@ -854,12 +915,13 @@ mod tests {
     fn a_phone_is_seen_to_in_time() {
         let phone = |until: i64, app: &str| Phone { until, app: app.into(), ..Default::default() };
         let day = 86_400;
-        assert_eq!(needs(&phone(6 * day, "3.123.0"), 0, "3.123.0", false), None);
-        assert_eq!(needs(&phone(3 * day, "3.123.0"), 0, "3.123.0", false), Some(false), "half of it is over");
-        assert_eq!(needs(&phone(5 * day, "3.123.0"), 0, "3.124.0", false), Some(true));
-        assert_eq!(needs(&phone(6 * day, "3.123.0"), 0, "3.124.0", false), None, "it was put there today");
-        assert_eq!(needs(&phone(5 * day, "3.123.0"), 0, "3.124.0", true), None, "he listens there: the new version waits");
-        assert_eq!(needs(&phone(3 * day, "3.123.0"), 0, "3.124.0", true), Some(false));
+        assert_eq!(needs(&phone(6 * day, "3.123.0"), 0, Some("3.123.0"), false), None);
+        assert_eq!(needs(&phone(3 * day, "3.123.0"), 0, Some("3.123.0"), false), Some(false), "half of it is over");
+        assert_eq!(needs(&phone(3 * day, "3.123.0"), 0, None, false), Some(false), "GitHub does not answer: its signature at least");
+        assert_eq!(needs(&phone(6 * day, "3.123.0"), 0, Some("3.124.0"), false), Some(true));
+        assert_eq!(needs(&phone(7 * day - 3600, "3.123.0"), 0, Some("3.124.0"), false), None, "it was put there an hour ago");
+        assert_eq!(needs(&phone(5 * day, "3.123.0"), 0, Some("3.124.0"), true), None, "he listens there: the new version waits");
+        assert_eq!(needs(&phone(3 * day, "3.123.0"), 0, Some("3.124.0"), true), Some(false));
     }
 
     #[test]
@@ -873,9 +935,22 @@ mod tests {
     #[test]
     fn what_apple_says_is_said_plainly() {
         assert!(plain("Auth error -20101: Your Apple ID or password is incorrect").contains("doesn't know that name"));
+        assert!(plain("Auth error -20970: Your account information was entered incorrectly.").contains("not the reason"));
         assert!(plain("HTTP 429 Too Many Requests").contains("pause"));
+        assert!(plain("This device has reached the maximum number of installed apps using a free developer profile").contains("three apps"));
         assert!(plain("No developer teams available").contains("developer.apple.com"));
         assert_eq!(plain("\u{25CF} Something else\n  at somewhere"), "Something else");
+        assert!(plain("\n \u{25CF} Failed to retrieve certificate identity\n \u{25CF} Developer error 7460: Maximum number of certificates reached").contains("no certificate left"));
+        assert_eq!(plain("\n \u{25CF} Failed to sign\n \u{251C} somewhere.rs:12\n \u{25CF} No room\n"), "Failed to sign: No room");
+    }
+
+    /// The phones of this network, by their own word. `JAI_REAL_PHONES=1 cargo test --release the_phones_here -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore = "asks the home network"]
+    async fn the_phones_here_name_themselves() {
+        if std::env::var_os("JAI_REAL_PHONES").is_some() {
+            println!("trusted PCs: {:?}, developers: {:?}", named("_apple-mobdev2").await, named("_remotepairing").await);
+        }
     }
 
     /// The way to Apple, without anybody's account: the helper on the web, Apple's own addresses, and what a Mac would say.

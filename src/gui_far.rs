@@ -779,7 +779,8 @@ pub(super) fn block(ctx: &egui::Context, id: &str, title: &str, body: impl FnOnc
     let margin = match (tv, id == earth_view::ID) {
         (_, true) => Margin::ZERO,
         (true, _) => Margin::symmetric(30.0, 20.0),
-        (false, _) => Margin::symmetric(14.0, 6.0),
+        // (Its words stand below the page's own, which keeps as far from the edge.)
+        (false, _) => Margin::symmetric(20.0, 6.0),
     };
     egui::CentralPanel::default().frame(Frame::none().fill(Color32::BLACK).inner_margin(margin)).show(ctx, |ui| {
         // (The phone's page has the name above the picture.)

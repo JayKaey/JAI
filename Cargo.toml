@@ -169,7 +169,7 @@ zbus = "5"
 glutin = { version = "0.32.3", default-features = false, features = ["egl", "glx", "wgl"] }
 # His app on Sir's iPhone and iPad (`iphone_app`): Apple's sign-in and signature for an account that pays nothing, and the
 # talk with a phone on the cable or in the Wi-Fi.
-isideload = { version = "1.0.3", default-features = false, features = ["install", "tokio-mt"] }
+isideload = { version = "1.0.4", default-features = false, features = ["install", "tokio-mt"] }
 idevice = { version = "0.1.69", default-features = false, features = ["afc", "amfi", "installation_proxy", "misagent", "pair", "remote_pairing", "ring", "rsd", "tcp", "tunnel_tcp_stack", "usbmuxd"] }
 rootcause = "0.13"
 plist = "1.11"

@@ -2165,12 +2165,14 @@ is there without a PC.
   it is left, this PC renews the signature by itself over the Wi-Fi at home, or over the cable; nothing
   is installed anew and the app runs on. It looks every five minutes, and whenever you open the app at home (the phone is
   unlocked then). Over the Wi-Fi it has two ways in, the one for a trusted PC and, where a newer iOS keeps that shut, the one
-  for developers; both are made ready on the cable the first time. A new version comes the same way, while the app is closed, and not more than
-  once a day ("Renew it now" in the window fetches it at once). The window shows until when it holds. Was the phone away from home for a week, the app opens again once
+  for developers; both are made ready on the cable the first time. A new version comes the same way by itself, while the app is closed and it has been
+  there for eight hours ("Renew it now" in the window fetches it at once). What is on its pages it has from this PC, so that is new without any of this. The window shows until when it holds. Was the phone away from home for a week, the app opens again once
   it is renewed. The password goes to Apple alone and is not kept; what the sign-in leaves lies sealed in
   the vault. Apple talks of such things only with a Mac: what a Mac would say of itself comes from a helper
   on the web (`ani.iloader.app`; `mac-ani.jkcoxson.com` where Apple turns that one away), which learns neither your name nor your password. An account that pays
-  nothing may have three apps of its own on a phone and make ten names for apps a week. (On Windows the
+  nothing may have three apps of its own on a phone and make ten names for apps a week. Where another program
+  (AltStore, SideStore) holds the last certificate Apple gives it, the window asks whether J.A.I. may take its place; the
+  apps of that program open again only once it has signed them anew. (On Windows the
   talk with a phone needs Apple's app Apple Devices; on Linux `usbmuxd`.)
 - **Hands-free:** the switch beside the talk key. The phone listens from then on, also behind other apps,
   with the screen off and beside the music it plays; the orange point at the top says so. It cuts out

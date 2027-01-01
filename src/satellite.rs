@@ -767,9 +767,9 @@ async fn chat_there(app: &Jai, text: &str, req: &Request) -> Value {
     let again = shows.as_deref().and_then(crate::phone_windows::stands);
     let seat = if crate::tv::on_stage() && !here { Seat::Tv } else { Seat::Phone };
     // (His board notices what opened only as it draws: hidden, or with the PC's screens off, that is seconds later. So the answer
-    // waits for it only where he asked to see something, and the answer does not hold it already, as his notes do; what opened
-    // by any other order is offered to the page behind it.)
-    if shows.is_none() || reply["reply"].as_str().is_some_and(|said| said.contains('\n')) {
+    // waits for it only where he asked to see something (his notes and lists are words, and open none); what opened by any other
+    // order is offered to the page behind it.)
+    if shows.is_none() || far::call_of(&order).is_some_and(|(tool, _)| tool == "notebook") {
         let (app, at) = (app.clone(), if at.is_empty() { "phone".to_string() } else { at });
         tokio::spawn(async move {
             let Some(id) = errand.opened(seat, None).await else { return };

@@ -95,6 +95,11 @@ pub const RELEASES: &[Release] = &[
         date: "2027-01-01",
         name: "He listens to every word",
         entries: &[
+            fixed("Signing in for your phone's app", "Apple changed its sign-in and called your password wrong. Now it goes through again."),
+            better("His app updates itself", "A new version comes over the Wi-Fi by itself while the app is closed, several times a day."),
+            added("Swipe back in his app", "From the left edge, as in every app: out of a page or a window, and forth again."),
+            fixed("His windows on the iPhone", "They end above the line at the bottom, and the page stays in place when the keyboard comes."),
+            added("Another program's certificate", "Where Apple takes no further one, the window asks which program J.A.I. may replace."),
             fixed("His ears and voice without your PC", "The phone takes along every file he needs to hear and speak. He sounds as at home."),
             better("A restart ends nothing any more", "A new version starts him anew at once, and whatever ran goes on with the time it has left."),
             fixed("Your timers", "A timer or stopwatch goes on after a restart; it used to be gone without a word."),

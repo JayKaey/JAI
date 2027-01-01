@@ -25,7 +25,8 @@
           --mono:"JAI Mono",ui-monospace,Menlo,Consolas,monospace; --head:"JAI Head","Segoe UI",sans-serif; --label:"JAI Label","Segoe UI",sans-serif; --figure:"JAI Figure","Segoe UI",sans-serif; --body:"JAI Body",-apple-system,"Segoe UI",Roboto,sans-serif; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html { height:100%; background:var(--bg); }
-  body { position:fixed; inset:0; height:var(--h,100%); max-width:620px; margin:0 auto; display:flex; flex-direction:column; overflow:hidden; overscroll-behavior:none; color:var(--text); background:var(--bg); font:400 17px/1.4 var(--body); }
+  /* (--y: an iPhone pushes the whole page up under its keyboard, and it comes back down that far.) */
+  body { position:fixed; inset:var(--y,0px) 0 auto 0; height:var(--h,100%); max-width:620px; margin:0 auto; display:flex; flex-direction:column; overflow:hidden; overscroll-behavior:none; color:var(--text); background:var(--bg); font:400 17px/1.4 var(--body); }
   h2,p { margin:0; font-weight:400; } svg.i { width:24px; height:24px; flex:none; fill:none; stroke:currentColor; stroke-width:1.4; }
   .hidden { display:none !important; }
   button { display:flex; align-items:center; justify-content:center; gap:12px; margin:0; padding:0; border:0; background:none; color:inherit; font:inherit; cursor:pointer; }
@@ -45,7 +46,7 @@
 
   main { position:relative; z-index:2; flex:1; min-height:0; }
   .screen { position:absolute; inset:0; overflow-y:auto; overscroll-behavior:contain; padding:6px var(--side) 34px; opacity:0; visibility:hidden; transition:opacity .16s, visibility 0s .16s; scrollbar-width:none; }
-  .screen.on { opacity:1; visibility:visible; transition:opacity .24s; } .screen::-webkit-scrollbar { display:none; }
+  .screen.on { opacity:1; visibility:visible; transition:opacity .24s; } .screen::-webkit-scrollbar { display:none; } .still .screen { transition:none !important; }
 
   /* ---- talking to him ---- */
   #s-talk { display:flex; flex-direction:column; overflow:hidden; padding:0; }
@@ -71,7 +72,7 @@
   #padWrites { flex:none; display:flex; gap:6px; align-items:center; } #padWrites input { flex:1; min-width:0; height:52px; } #padWrites button { flex:none; min-width:48px; height:52px; padding:0 6px; color:var(--muted); }
 
   /* ---- a window of his on this phone ---- */
-  #s-view { padding:0; overflow:hidden; } #glass { display:block; width:100%; height:100%; touch-action:none; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+  #s-view { padding:0 0 max(0px, calc(env(safe-area-inset-bottom) - 8px)); overflow:hidden; } #glass { display:block; width:100%; height:100%; touch-action:none; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
   #glassLink { position:absolute; left:50%; bottom:18px; transform:translateX(-50%); padding:13px 22px; background:var(--accent); color:var(--void); text-decoration:none; }
   #glassSays { position:absolute; inset:0; display:grid; place-items:center; color:var(--muted); pointer-events:none; } #glassText { position:absolute; left:0; width:60%; min-height:0; height:1px; opacity:0; pointer-events:none; font-size:16px; }
   #glassKeys { display:none; margin-left:auto; } #glassKeys button { width:46px; height:46px; flex-direction:column; gap:1px; font-size:11px; color:var(--muted); } body[data-on=view] #who:not(.bad) { display:none; }
@@ -1201,12 +1202,16 @@ function titled(text) {
 }
 // (Also when the keys beside it come or go.)
 new ResizeObserver(() => requestAnimationFrame(() => titled($("title").textContent))).observe($("title"));
-var on = "talk", came = "more";
+var on = "talk", came = "more", steady = false;
+// Each page below a tab and each window of his is a step of the phone's own way: a swipe from the edge leads back, and forth again.
+const trail = () => history.state || { deep: 0 }, further = (to) => history.pushState({ ...to, deep: (trail().deep || 0) + 1 }, "");
 function show(name, back) {
   if (document.body.classList.contains("guest") && !["talk", "more", "where", "look"].includes(name)) name = "talk";
-  const deeper = !TABS.includes(name);
-  // (The phone's own way back leads to the list, not out of the page.)
-  if (deeper && !back && TABS.includes(on)) { came = on; history.pushState(null, ""); }
+  const deeper = !TABS.includes(name), was = !TABS.includes(on);
+  // (The phone's own way back leads to the list, not out of the page. A tab ends the steps below another one.)
+  if (deeper && !was) came = on;
+  if (deeper && !back && name !== on) further({ page: name });
+  else if (!deeper && was && !back && trail().deep) { steady = true; setTimeout(() => { steady = false; }, 400); history.go(-trail().deep); }
   const wide = (on === "view") !== (name === "view");
   on = document.body.dataset.on = name; document.body.classList.toggle("sub", deeper); titled(TITLES[name]);
   document.querySelectorAll(".screen").forEach(s => s.classList.toggle("on", s.id === "s-" + name));
@@ -1217,7 +1222,12 @@ function show(name, back) {
 }
 document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => show(b.dataset.to));
 $("emblem").onclick = () => { if (on !== "view") show("talk"); }; $("back").onclick = () => history.back();
-window.addEventListener("popstate", () => { const last = on === "view" && before.pop(); if (last) look(last[0], last[1], true); else if (!TABS.includes(on)) show(came, true); });
+window.addEventListener("popstate", () => {
+  if (steady) { steady = false; return; }   // (The page shows it already.)
+  // (The phone's own swipe has moved the picture already: the page is there without fading in once more.)
+  const to = trail(), body = document.body.classList; body.add("still"); requestAnimationFrame(() => requestAnimationFrame(() => body.remove("still")));
+  if (to.view) look(to.view, to.title, to.beneath); else show(to.page || (TABS.includes(on) ? on : came), true);
+});
 function part(name) {
   document.querySelectorAll(".part").forEach(p => p.classList.toggle("on", p.id === "p-" + name)); document.querySelectorAll("#parts button").forEach(b => b.classList.toggle("on", b.dataset.part === name));
   try { localStorage.setItem("jai_part", name); } catch (e) {}
@@ -1346,15 +1356,16 @@ var line = null, shown = null, slots = [], drawing = Promise.resolve(), soon = 0
 const ask = (words) => { if (line && line.readyState === 1) line.send(JSON.stringify(words)); };
 // (He draws 1600 points at most: on a larger screen each of them is a little larger.)
 var grown = 1;
-const room = () => { const r = $("s-view").getBoundingClientRect(); grown = Math.max(1, r.width / 1600, r.height / 1600); return { w: Math.round(r.width / grown), h: Math.round(r.height / grown), dpr: Math.min(3, (window.devicePixelRatio || 1) * grown), at: MINE }; };
-var before = [];   // (the windows it was opened from: each waits beneath it, and the way back leads there)
-function look(id, title, back) {
+const room = () => { const r = glass.getBoundingClientRect(); grown = Math.max(1, r.width / 1600, r.height / 1600); return { w: Math.round(r.width / grown), h: Math.round(r.height / grown), dpr: Math.min(3, (window.devicePixelRatio || 1) * grown), at: MINE }; };
+// (`beneath`: so many windows it was opened from wait below it, and the way back leads there. Not named: it is a new step.)
+function look(id, title, beneath) {
   if (shown && shown.id === id) return;
-  const over = !back && on === "view" && !!shown;
-  if (over) { before.push([shown.id, TITLES.view]); history.pushState(null, ""); }
-  shown = { id, over, seen: !!back || !!line && line.readyState === 1 }; TITLES.view = title || ""; slots = []; $("glassLink").hidden = true; $("glassSays").textContent = "One moment"; glass.width = glass.height = 1;
-  if (line) ask({ open: id, over, again: !!back, ...room() });
-  show("view");
+  const below = on === "view" && shown ? shown.beneath : -1, known = beneath !== undefined;
+  if (!known) { beneath = below + 1; further({ view: id, title, beneath }); }
+  const over = below >= 0 && beneath > below;
+  shown = { id, over, beneath, seen: known || !!line && line.readyState === 1 }; TITLES.view = title || ""; slots = []; $("glassLink").hidden = true; $("glassSays").textContent = "One moment"; glass.width = glass.height = 1;
+  if (line) ask({ open: id, over, again: known, ...room() });
+  show("view", true);
 }
 // (An order of his opened a window: he sees it here, at once where he asked to, else with a tap below the answer.)
 function shows(j) {
@@ -1365,7 +1376,7 @@ function shows(j) {
   const d = add("", "jai"); d.append(b); place(); $("log").scrollTop = $("log").scrollHeight;
 }
 function watched() {
-  if (on !== "view") { shown = null; before = []; }
+  if (on !== "view") shown = null;
   if (!shown || !inside || document.hidden) {
     const old = line; line = null; if (!old) return;
     // (A phone that is only put away finds it again.)
@@ -1385,7 +1396,7 @@ function watched() {
     if (j.ask) chat(j.ask);
     if (j.view) look(j.view.id, j.view.title);
     if (j.link) { $("glassLink").href = j.link; $("glassLink").hidden = false; }   // (a phone opens a page for a tap alone)
-    if (j.write) { leaves("close"); write(j.write); } else if (j.over) { if (before.length && !j.gone) history.back(); else leaves("close"); }
+    if (j.write) { leaves("close"); write(j.write); } else if (j.over) { if (shown && shown.beneath && !j.gone) history.back(); else leaves("close"); }
   };
   mine.onclose = () => { if (line === mine) { line = null; $("glassSays").textContent = "No connection to the PC"; setTimeout(watched, 1500); } };
 }
@@ -1398,7 +1409,7 @@ async function painted(data) {
 // It goes to another screen, or away.
 function leaves(to) {
   if (to) ask({ leave: to });
-  const old = line, steps = 1 + before.length; line = null; shown = null; before = []; if (old) old.close();
+  const old = line, steps = 1 + (shown ? shown.beneath : 0); line = null; shown = null; if (old) old.close();
   if (on === "view") history.go(-steps);
 }
 $("glassLink").onclick = () => { $("glassLink").hidden = true; };
@@ -1450,7 +1461,7 @@ setInterval(() => {
 // ---- where he stands and what he does -----------------------------------------------------------------
 function place() {
   const all = document.body.getBoundingClientRect(), out = document.body.classList.contains("out"), big = out || on === "talk", e = $(out ? "gateSpot" : big ? "spot" : "emblem").getBoundingClientRect();
-  goal.x = e.left - all.left + e.width / 2; goal.y = e.top - all.top + e.height / 2; goal.r = big ? Math.max(20, Math.min(e.width * .33, e.height * .42)) : 17;
+  goal.x = e.left - all.left + e.width / 2; goal.y = e.top - all.top + e.height / 2; goal.r = big ? Math.max(20, Math.min(e.width * .33, e.height * ($("log").firstChild && !out ? .36 : .42))) : 17;   // (thinking, he reaches further down, to his word there)
   if (!spot.r) Object.assign(spot, goal);
   touched = performance.now();
   if (!big || out) return;
@@ -1475,7 +1486,7 @@ function frame(ms) {
   him.draw(dt, $("him").width / $("him").clientWidth, spot.x, spot.y, spot.r, false, now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds() + now.getMilliseconds() / 1000);
 }
 function fit() {
-  const v = window.visualViewport, h = v ? v.height : window.innerHeight; document.documentElement.style.setProperty("--h", h + "px");
+  const v = window.visualViewport, h = v ? v.height : window.innerHeight; document.documentElement.style.setProperty("--h", h + "px"); document.documentElement.style.setProperty("--y", (v ? v.offsetTop : 0) + "px");
   // (An icon put on an iPhone's home screen while the page still asked for a see-through status bar: the page stands under that bar and is
   // short of its height, and below it a strip stays empty where nothing can be drawn. So the tabs need no room of their own there.)
   const under = parseFloat(getComputedStyle(document.querySelector("header")).paddingTop) || 0, missing = Math.max(screen.width, screen.height) - h;
@@ -1484,7 +1495,7 @@ function fit() {
   if (on === "view") ask(room());
   place();
 }
-(window.visualViewport || window).addEventListener("resize", fit); if (document.fonts) document.fonts.ready.then(place);
+(window.visualViewport || window).addEventListener("resize", fit); if (window.visualViewport) visualViewport.addEventListener("scroll", fit); if (document.fonts) document.fonts.ready.then(place);
 try { $("speak").checked = localStorage.getItem("jai_aloud") !== "no"; } catch (e) {}
 $("speak").addEventListener("change", () => { if (!$("speak").checked) hush(); try { localStorage.setItem("jai_aloud", $("speak").checked ? "yes" : "no"); } catch (e) {} });
 fit(); show("talk");
@@ -1553,6 +1564,8 @@ $("docFile").onchange = async () => {
 
 // ---- in his app (`ios/src/hub.rs`): the phone itself hears, speaks and plays, and goes on with it behind other apps --------
 if (app) {
+  // (An app is no page to zoom into: two quick touches on a key are two touches.)
+  document.querySelector("meta[name=viewport]").content += ", maximum-scale=1";
   let wave = null, waits = null, awaitedThere = 0;
   // (His voice sounds from the app. The page gets its wave, and draws him from that.)
   audio = { state: "running", sampleRate: 48000, resume: async () => {}, suspend() {} };
