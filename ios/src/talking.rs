@@ -2,7 +2,7 @@
 //! What is said is kept in `talk.rs`; who hears and speaks is the `hub`.
 
 use crate::app::{mtm, on_main, PARTS};
-use crate::him::Him;
+use crate::him::{Him, Moment};
 use crate::screens::{colour, face, pane, says as word_to_sir, text, toast, with_the_pc, Look, BODY};
 use crate::talk::{steers, whose, word, Opens, Order, Talk, Who};
 use base64::Engine;
@@ -11,7 +11,7 @@ use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadOnly};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSArray, NSIndexPath, NSRunLoop, NSRunLoopCommonModes, NSURL};
-use objc2_quartz_core::{CADisplayLink, CAMetalLayer, CATransaction};
+use objc2_quartz_core::{CACurrentMediaTime, CADisplayLink, CAFrameRateRange, CAMetalLayer, CATransaction};
 use objc2_ui_kit::*;
 use serde_json::{json, Value};
 use std::cell::{Cell, OnceCell, RefCell};
@@ -21,6 +21,8 @@ use std::time::{Duration, Instant};
 /// What goes on between Sir and him.
 #[derive(Default)]
 struct Now {
+    /// Which of his cores the PC says he wears (None: it has said nothing yet).
+    complex: Option<bool>,
     talk: Talk,
     state: Value,
     /// No way to him at all.
@@ -177,7 +179,10 @@ pub fn state(said: Option<&Value>) {
         }
     }
     shows();
-    screen(TalkScreen::dresses);
+    // (Which of his cores it is, is all that an answer can change of his look.)
+    if now(|n| { let is = n.state["core"]["complex"] == true; n.complex.replace(is) != Some(is) }) {
+        screen(TalkScreen::dresses);
+    }
 }
 
 pub fn since() -> u64 {
@@ -265,14 +270,15 @@ pub fn seen(is: bool) {
 pub fn hosts(view: Option<(Retained<UIView>, f32)>) {
     screen(|s| {
         let parts = s.ivars();
-        if let Some(him) = parts.him.borrow().as_ref() {
-            let (over, room) = view.as_ref().map_or_else(|| (&parts.stage, parts.stage.bounds()), |(over, large)| (over, reach(over, *large)));
-            him.layer.removeFromSuperlayer();
-            over.layer().addSublayer(&him.layer);
-            stands(&him.layer, room, s.sharp());
-        }
+        let (over, room) = view.as_ref().map_or_else(|| (&parts.stage, parts.stage.bounds()), |(over, large)| (over, reach(over, *large)));
+        parts.him.layer.removeFromSuperlayer();
+        over.layer().addSublayer(&parts.him.layer);
+        stands(&parts.him.layer, room, s.sharp());
         *parts.host.borrow_mut() = view;
         s.seen(true);
+        // (He stands there at once, not stretched until the next beat.)
+        parts.last.set(0.0);
+        s.draws(CACurrentMediaTime());
     });
 }
 
@@ -285,6 +291,14 @@ fn stands(layer: &CAMetalLayer, room: CGRect, sharp: f64) {
     CATransaction::commit();
 }
 
+/// Whether any of it is on the screen.
+fn in_sight(what: &UIView) -> bool {
+    what.window().is_some_and(|all| {
+        let (at, all) = (what.convertRect_toView(what.bounds(), None), all.frame().size);
+        at.origin.y + at.size.height > 0.0 && at.origin.y < all.height && at.origin.x + at.size.width > 0.0 && at.origin.x < all.width
+    })
+}
+
 /// The room his light takes about the middle of a place he stands on.
 fn reach(over: &UIView, large: f32) -> CGRect {
     let (all, far) = (over.bounds().size, f64::from(large) * 2.04);
@@ -294,7 +308,7 @@ fn reach(over: &UIView, large: f32) -> CGRect {
 // ---- the page ----
 
 pub struct Parts {
-    him: RefCell<Option<Him>>,
+    him: Him,
     /// Another page he stands on meanwhile, and how large there.
     host: RefCell<Option<(Retained<UIView>, f32)>>,
     stage: Retained<UIView>,
@@ -317,6 +331,8 @@ pub struct Parts {
     foot: Retained<UIView>,
     beat: OnceCell<Retained<CADisplayLink>>,
     last: Cell<f64>,
+    /// How many pictures a second he wants just now.
+    rate: Cell<f32>,
     /// Where he stands, and where he is going (x, y, how large).
     spot: Cell<(f32, f32, f32)>,
     goal: Cell<(f32, f32, f32)>,
@@ -563,7 +579,7 @@ impl TalkScreen {
     fn new() -> Retained<Self> {
         let none = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(0.0, 0.0));
         let parts = Parts {
-            him: RefCell::new(Him::new()),
+            him: Him::new(),
             host: RefCell::new(None),
             stage: UIView::new(mtm()),
             whose: UILabel::new(mtm()),
@@ -581,6 +597,7 @@ impl TalkScreen {
             foot: UIView::new(mtm()),
             beat: OnceCell::new(),
             last: Cell::new(0.0),
+            rate: Cell::new(0.0),
             spot: Cell::new((0.0, 0.0, 0.0)),
             goal: Cell::new((0.0, 0.0, 0.0)),
             rows: RefCell::default(),
@@ -598,9 +615,7 @@ impl TalkScreen {
         let (Some(view), parts) = (self.view(), self.ivars()) else { return };
         view.setBackgroundColor(Some(&UIColor::blackColor()));
         parts.stage.setUserInteractionEnabled(false);
-        if let Some(him) = parts.him.borrow().as_ref() {
-            parts.stage.layer().addSublayer(&him.layer);
-        }
+        parts.stage.layer().addSublayer(&parts.him.layer);
         parts.word.setTextAlignment(NSTextAlignment::Center);
         parts.log.setBackgroundColor(Some(&UIColor::clearColor()));
         parts.log.setSeparatorStyle(UITableViewCellSeparatorStyle::None);
@@ -769,9 +784,7 @@ impl TalkScreen {
     fn dresses(&self) {
         let (parts, look) = (self.ivars(), Look::now());
         let complex = now(|n| n.state["core"]["complex"] == true);
-        if let Some(him) = parts.him.borrow().as_ref() {
-            him.look([&look.hex[0], &look.hex[1], &look.hex[2], &look.hex[3], &look.hex[4]], complex);
-        }
+        parts.him.look([&look.hex[0], &look.hex[1], &look.hex[2], &look.hex[3], &look.hex[4]], complex);
         // SAFETY: plain colours, and a face.
         unsafe {
             parts.word.setTextColor(Some(&look.muted));
@@ -806,12 +819,8 @@ impl TalkScreen {
         let two = all.width >= 1000.0 || all.width >= 560.0 && all.height <= 480.0;
         let put = |what: &UIView, x: f64, y: f64, w: f64, h: f64| what.setFrame(CGRect::new(CGPoint::new(x, y), CGSize::new(w.max(0.0), h.max(0.0))));
         put(&parts.stage, 0.0, 0.0, all.width, all.height);
-        if let (Some(him), None) = (parts.him.borrow().as_ref(), parts.host.borrow().as_ref()) {
-            CATransaction::begin();
-            CATransaction::setDisableActions(true);
-            him.layer.setFrame(parts.stage.bounds());
-            him.layer.setContentsScale(self.sharp());
-            CATransaction::commit();
+        if parts.host.borrow().is_none() {
+            stands(&parts.him.layer, parts.stage.bounds(), self.sharp());
         }
         let (half, line) = (if two { (left + right) / 2.0 } else { right }, 52.0);
         // (Above him: what was said stands beside him on a wide screen, and begins as high.)
@@ -882,8 +891,16 @@ impl TalkScreen {
             (!n.says.is_empty() || waits || n.hears || mood > 0, mood)
         });
         let dt = (at - parts.last.get()) as f32;
-        // (Nothing goes on: half as many pictures do.)
+        // (Nothing goes on: half as many pictures do, and the phone's screen may rest between them.)
+        let rate = if lively || moves { 60.0 } else { 30.0 };
+        if let Some(beat) = parts.beat.get().filter(|_| parts.rate.replace(rate) != rate) {
+            beat.setPreferredFrameRateRange(CAFrameRateRange::new(rate / 2.0, rate, rate));
+        }
         if !(lively || moves) && dt < 0.03 {
+            return;
+        }
+        // (Scrolled away, or on a page that is gone: nobody sees him.)
+        if parts.host.borrow().as_ref().is_some_and(|(over, _)| !in_sight(over)) {
             return;
         }
         let dt = dt.clamp(0.0, 0.1);
@@ -918,18 +935,14 @@ impl TalkScreen {
         // (A page he came to before it was laid out has its size only now.)
         let away = parts.host.borrow().as_ref().map(|(over, large)| {
             let room = reach(over, *large);
-            if let Some(him) = parts.him.borrow().as_ref().filter(|him| him.layer.frame() != room) {
-                stands(&him.layer, room, self.sharp());
+            if parts.him.layer.frame() != room {
+                stands(&parts.him.layer, room, self.sharp());
             }
             (room.size, *large)
         });
         let Some(size) = away.map(|(size, _)| size).or_else(|| self.view().map(|v| v.bounds().size)) else { return };
         let spot = away.map_or(spot, |(size, large)| (size.width as f32 / 2.0, size.height as f32 / 2.0, large));
-        if let Some(him) = parts.him.borrow_mut().as_mut() {
-            him.voice(&moment.0, rate, moment.1, says);
-            him.is(mood, lost, mind, sirs);
-            him.draw(dt, (size.width, size.height), self.sharp(), (spot.0, spot.1), spot.2, crate::screens::day_secs());
-        }
+        parts.him.shows(Moment { dt, size: (size.width, size.height), sharp: self.sharp(), at: (spot.0, spot.1), radius: spot.2, day_secs: crate::screens::day_secs(), mood, lost, mind, sir: sirs, sound: moment.0.to_vec(), rate, loud: moment.1, says });
     }
 }
 

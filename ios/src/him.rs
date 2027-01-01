@@ -1,14 +1,16 @@
 //! His core on the phone: the HUD's own drawing (the crate `web/`, built in here), whose triangles go to the phone's graphics chip,
-//! as `assets/core.js` gives them to a browser's.
+//! as `assets/core.js` gives them to a browser's. It is done on a thread of its own: where his place is out of sight the phone has no
+//! picture to draw on for a whole second, and the fingers' thread must never wait for that.
 
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_core_foundation::CGSize;
 use objc2_foundation::NSString;
 use objc2_metal::*;
-use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
+use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer, CATransaction};
 use std::collections::HashMap;
 use std::ptr::NonNull;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 const SHADERS: &str = "
 #include <metal_stdlib>
@@ -26,8 +28,103 @@ fragment float4 light(Spot s [[stage_in]], texture2d<float> picture [[texture(0)
 type Chip = ProtocolObject<dyn MTLDevice>;
 type Picture = ProtocolObject<dyn MTLTexture>;
 
+/// One picture of him, as it is to be.
+pub struct Moment {
+    /// So many seconds after the last.
+    pub dt: f32,
+    /// How large his room is (points), how sharp, and where in it he stands, so large.
+    pub size: (f64, f64),
+    pub sharp: f64,
+    pub at: (f32, f32),
+    pub radius: f32,
+    pub day_secs: f32,
+    /// 0 nothing, 1 listening, 2 thinking, 3 speaking; and whether nobody reaches him.
+    pub mood: u32,
+    pub lost: bool,
+    /// How hard each layer of his mind works, and how loud Sir is.
+    pub mind: [f32; 4],
+    pub sir: f32,
+    /// His voice just then: its samples, how many a second, and how loud it is from 0 to 1.
+    pub sound: Vec<f32>,
+    pub rate: f32,
+    pub loud: f32,
+    pub says: bool,
+}
+
+/// What is to be drawn next: a newer picture takes the place of one that was not begun.
+#[derive(Default)]
+struct Wanted {
+    look: Option<([String; 5], bool)>,
+    next: Option<Moment>,
+}
+
 pub struct Him {
     pub layer: Retained<CAMetalLayer>,
+    wanted: Arc<(Mutex<Wanted>, Condvar)>,
+}
+
+/// The place he is drawn on, for the thread that draws.
+struct Place(Retained<CAMetalLayer>);
+
+// SAFETY: that thread alone asks it for pictures to draw on; the main thread moves it about.
+unsafe impl Send for Place {}
+
+impl Him {
+    pub fn new() -> Self {
+        let him = Self { layer: CAMetalLayer::new(), wanted: Arc::default() };
+        him.layer.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+        him.layer.setFramebufferOnly(true);
+        him.layer.setOpaque(false);
+        let (place, wanted) = (Place(him.layer.clone()), Arc::clone(&him.wanted));
+        let _ = std::thread::Builder::new().name("him".into()).spawn(move || draws(place, &wanted));
+        him
+    }
+
+    fn wanted(&self) -> MutexGuard<'_, Wanted> {
+        self.wanted.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// His colours (accent, deep, ink, canvas, alert), and which of his cores.
+    pub fn look(&self, colours: [&str; 5], complex: bool) {
+        self.wanted().look = Some((colours.map(str::to_string), complex));
+        self.wanted.1.notify_one();
+    }
+
+    pub fn shows(&self, mut next: Moment) {
+        let mut wanted = self.wanted();
+        // (The time of one that was left out is not lost.)
+        next.dt = (next.dt + wanted.next.take().map_or(0.0, |was| was.dt)).min(0.1);
+        wanted.next = Some(next);
+        self.wanted.1.notify_one();
+    }
+}
+
+/// Draws what is wanted, for as long as the app lives. (A chip that can't do it: then the pages go without him.)
+fn draws(place: Place, wanted: &(Mutex<Wanted>, Condvar)) {
+    // SAFETY: how urgent this thread is, as the one of the fingers.
+    unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0) };
+    let Some(mut pen) = objc2::rc::autoreleasepool(|_| Pen::new(place)) else { return };
+    loop {
+        let (look, next) = {
+            let mut all = wanted.0.lock().unwrap_or_else(|e| e.into_inner());
+            while all.look.is_none() && all.next.is_none() {
+                all = wanted.1.wait(all).unwrap_or_else(|e| e.into_inner());
+            }
+            (all.look.take(), all.next.take())
+        };
+        objc2::rc::autoreleasepool(|_| {
+            if let Some((colours, complex)) = look {
+                pen.look(&colours, complex);
+            }
+            if let Some(next) = next {
+                pen.draw(&next);
+            }
+        });
+    }
+}
+
+struct Pen {
+    layer: Retained<CAMetalLayer>,
     chip: Retained<Chip>,
     orders: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     draws: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
@@ -42,9 +139,8 @@ fn bytes<T>(all: &[T]) -> Option<(NonNull<std::ffi::c_void>, usize)> {
     Some((NonNull::new(all.as_ptr() as *mut std::ffi::c_void)?, std::mem::size_of_val(all)))
 }
 
-impl Him {
-    /// (None: a chip that can't do it. Then the page goes without him.)
-    pub fn new() -> Option<Self> {
+impl Pen {
+    fn new(Place(layer): Place) -> Option<Self> {
         let chip = MTLCreateSystemDefaultDevice()?;
         let orders = chip.newCommandQueue()?;
         let library = chip.newLibraryWithSource_options_error(&NSString::from_str(SHADERS), None).map_err(|e| eprintln!("him: {e}")).ok()?;
@@ -61,50 +157,46 @@ impl Him {
         colour.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
         colour.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
         let draws = chip.newRenderPipelineStateWithDescriptor_error(&way).map_err(|e| eprintln!("him: {e}")).ok()?;
-        let layer = CAMetalLayer::new();
         layer.setDevice(Some(&chip));
-        layer.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
-        layer.setFramebufferOnly(true);
-        layer.setOpaque(false);
         Some(Self { layer, chip, orders, draws, pictures: HashMap::new() })
     }
 
-    /// His colours (accent, deep, ink, canvas, alert), and which of his cores.
-    pub fn look(&self, colours: [&str; 5], complex: bool) {
-        let [accent, deep, ink, void, alert] = colours.map(hex);
+    fn look(&self, colours: &[String; 5], complex: bool) {
+        let [accent, deep, ink, void, alert] = colours.each_ref().map(|colour| hex(colour));
         let chance = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |t| t.subsec_nanos());
         jai_web::look(accent, deep, ink, void, alert, complex.into(), chance);
     }
 
-    /// `mood`: 0 nothing, 1 listening, 2 thinking, 3 speaking. `mind`: how hard each layer of it works, and how loud Sir is.
-    pub fn is(&self, mood: u32, failed: bool, mind: [f32; 4], sir: f32) {
-        jai_web::state(mood, 0, 0, failed.into());
-        jai_web::mind(mind[0], mind[1], mind[2], mind[3], sir);
-    }
-
-    /// His voice at this moment (its samples, and how loud it is from 0 to 1).
-    pub fn voice(&self, sound: &[f32], rate: f32, loud: f32, speaks: bool) {
-        let room = jai_web::sound(sound.len());
-        if !room.is_null() {
-            // SAFETY: it has just made room for as many.
-            unsafe { std::ptr::copy_nonoverlapping(sound.as_ptr(), room, sound.len()) };
-        }
-        jai_web::hear(rate, loud, speaks.into());
-    }
-
-    /// One picture, `dt` seconds after the last: him `radius` large about (`x`, `y`), in a room so large (points), so sharp.
-    pub fn draw(&mut self, dt: f32, size: (f64, f64), sharp: f64, at: (f32, f32), radius: f32, day_secs: f32) {
+    fn draw(&mut self, now: &Moment) {
+        let (size, sharp, mind) = (now.size, now.sharp, now.mind);
         if size.0 < 1.0 || size.1 < 1.0 {
             return;
         }
-        self.layer.setDrawableSize(CGSize::new(size.0 * sharp, size.1 * sharp));
-        jai_web::frame(dt, size.0 as f32, size.1 as f32, sharp as f32, at.0, at.1, radius, 0, day_secs);
-        let Some(onto) = self.layer.nextDrawable() else { return };
+        let room = jai_web::sound(now.sound.len());
+        if !room.is_null() {
+            // SAFETY: it has just made room for as many.
+            unsafe { std::ptr::copy_nonoverlapping(now.sound.as_ptr(), room, now.sound.len()) };
+        }
+        jai_web::hear(now.rate, now.loud, now.says.into());
+        jai_web::state(now.mood, 0, 0, now.lost.into());
+        jai_web::mind(mind[0], mind[1], mind[2], mind[3], now.sir);
+        let large = CGSize::new(size.0 * sharp, size.1 * sharp);
+        if self.layer.drawableSize() != large {
+            // (A change of a layer's is only passed on at the end of a transaction, and this thread has no loop that would end one.)
+            CATransaction::begin();
+            CATransaction::setDisableActions(true);
+            self.layer.setDrawableSize(large);
+            CATransaction::commit();
+        }
+        jai_web::frame(now.dt, size.0 as f32, size.1 as f32, sharp as f32, now.at.0, now.at.1, now.radius, 0, now.day_secs);
         jai_web::drawn(|pictures, meshes| {
+            // (These first: they are told once, also where there is nothing to draw on just now.)
             for (id, [x, y, w, h], whole, pixels) in pictures {
                 self.paints(*id, (*x, *y, *w, *h), whole & 1 == 1, pixels);
             }
-            self.shows(&onto, size, meshes);
+            if let Some(onto) = self.layer.nextDrawable() {
+                self.shows(&onto, size, meshes);
+            }
         });
     }
 

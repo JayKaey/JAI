@@ -490,6 +490,10 @@ impl Sound {
     pub fn hush(&self) {
         self.ringing.store(false, Ordering::Release);
         self.says.store(self.now(), Ordering::Release);
+        // (Nothing has sounded yet: no engine is made for silence.)
+        if self.lock().is_none() {
+            return;
+        }
         let _ = self.with(|engine| {
             // SAFETY: a node of this engine: it lets go of everything that waits.
             unsafe { engine.voice.node.stop() };

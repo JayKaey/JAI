@@ -933,7 +933,9 @@ fn asks(all: &[Phone], from: IpAddr, at: &str) -> Option<Phone> {
 /// What its settings page shows: the app there, until when its signature holds, the newest there is, and what goes on.
 pub async fn told(from: IpAddr, at: &str) -> Value {
     let Some(phone) = asks(&phones(), from, at) else { return json!({}) };
-    let newest = newest_app(&reqwest::Client::new(), 3).await.ok().map(|(newest, _)| newest);
+    // (GitHub may take its time: the page does not wait for it, and the next look has the answer.)
+    let asked = tokio::spawn(async { newest_app(&reqwest::Client::new(), 3).await.ok().map(|(newest, _)| newest) });
+    let newest = timeout(Duration::from_millis(1200), asked).await.ok().and_then(Result::ok).flatten();
     json!({ "app": phone.app, "until": phone.until, "newest": newest, "doing": work().map(|work| work.doing), "why": fault() })
 }
 

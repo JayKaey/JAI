@@ -647,7 +647,10 @@ fn pulse() {
             return None;
         }
         let rests = gate || s.behind;
-        s.know.own = crate::sound::others_play();
+        // (It is asked of the phone's sound service: only where it is shown.)
+        if id == Id::Control {
+            s.know.own = crate::sound::others_play();
+        }
         (s.know.now, s.know.today) = today();
         let over = s.know.state_of_rest().filter(|until| *until <= s.know.now && std::mem::replace(&mut s.rested, *until) != *until);
         over.inspect(|_| (0..3).for_each(|n| after(n * 260, device::tap)));
@@ -695,7 +698,8 @@ pub fn with_the_pc(does: impl FnOnce(&Pc) -> Option<Value> + Send + 'static, the
 
 fn asks(path: String) {
     let is_state = path == "/api/state";
-    let real = if is_state { format!("/api/state?since={}&at={}{}", talking::since(), stage(|s| s.know.at.clone()).unwrap_or_default(), if stage(|s| s.shown == Some("control") || s.know.listens) == Some(true) { "&music=1" } else { "" }) } else { path.clone() };
+    let music = stage(|s| s.shown == Some("control") || s.know.listens) == Some(true);
+    let real = if is_state { format!("/api/state?since={}&at={}{}", talking::since(), stage(|s| s.know.at.clone()).unwrap_or_default(), if music { "&music=1" } else { "" }) } else { path.clone() };
     with_the_pc(
         move |pc| {
             let (status, body) = pc.ask("GET", &real, None, Duration::from_secs(8)).ok()?;
@@ -705,7 +709,11 @@ fn asks(path: String) {
                 _ => None,
             }
         },
-        move |said| {
+        move |mut said| {
+            // (Where the song was not asked for it stays as it was known last: the Control page opens with it.)
+            if let Some(said) = said.as_mut().filter(|said| is_state && !music && said.is_object()) {
+                said["music"] = stage(|s| s.know.said.get(STATE).map(|was| was["music"].clone())).flatten().unwrap_or_default();
+            }
             if is_state {
                 let gate = stage(|s| s.shown) == Some(Some(GATE));
                 // (A key no longer known: logged out on the PC, or the account is gone. Once is no proof: he may just be starting.)
@@ -887,6 +895,23 @@ pub struct Of {
 }
 
 define_class!(
+    // SAFETY: one of Apple's lists, which answers one of its questions in its own way.
+    #[unsafe(super(UITableView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "JaiKeys"]
+    #[ivars = ()]
+    /// A list full of keys: each lights up as soon as a finger is on it, and lets go where that finger moves the list instead.
+    struct Keys;
+
+    impl Keys {
+        #[unsafe(method(touchesShouldCancelInContentView:))]
+        fn lets_go(&self, _of: &UIView) -> bool {
+            true
+        }
+    }
+);
+
+define_class!(
     // SAFETY: one of Apple's lists, asked and answered on the main thread alone.
     #[unsafe(super(UITableViewController))]
     #[thread_kind = MainThreadOnly]
@@ -898,6 +923,24 @@ define_class!(
     unsafe impl UINavigationControllerDelegate for Screen {}
 
     impl Screen {
+        #[unsafe(method(loadView))]
+        fn is_made(&self) {
+            if self.ivars().id != Id::Control {
+                // SAFETY: Apple's own list.
+                return unsafe { msg_send![super(self), loadView] };
+            }
+            let keys = Keys::alloc(mtm()).set_ivars(());
+            let none = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(0.0, 0.0));
+            // SAFETY: Apple's own beginning of a list, whose rows this page answers for as long as it lives.
+            unsafe {
+                let keys: Retained<Keys> = msg_send![super(keys), initWithFrame: none, style: UITableViewStyle::InsetGrouped];
+                keys.setDelaysContentTouches(false);
+                keys.setDataSource(Some(ProtocolObject::from_ref(&**self)));
+                keys.setDelegate(Some(ProtocolObject::from_ref(&**self)));
+                self.setTableView(Some(&keys));
+            }
+        }
+
         #[unsafe(method(viewDidLoad))]
         fn is_there(&self) {
             // SAFETY: Apple's own beginning of it.
@@ -1620,6 +1663,10 @@ impl Screen {
                         return;
                     }
                     notes(GOES);
+                }
+                if path == "/api/list" {
+                    stage(|s| s.know.ticks(&body));
+                    each(Screen::sees);
                 }
                 let from = id.clone();
                 posts_then(path, move || body, anew, id, move || if let Some(text) = typed.get("text") { arrived(from, "text", text) });

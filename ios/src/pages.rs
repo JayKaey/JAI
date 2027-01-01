@@ -267,6 +267,13 @@ impl Know {
             _ => row["value"] = to.clone(),
         }
     }
+
+    /// An item of a list is ticked, or no longer: it stands there at once, and the PC is told.
+    pub fn ticks(&mut self, of: &Value) {
+        let Some(lists) = self.said.get_mut(STATE).and_then(|all| all["lists"].as_array_mut()) else { return };
+        let item = lists.iter_mut().find(|list| list["id"] == of["id"]).and_then(|list| list["items"].get_mut(of["index"].as_u64()? as usize));
+        item.into_iter().for_each(|item| item["done"] = json!(item["done"] != true));
+    }
 }
 
 /// What a page is made from, each with how often it is asked again while the page is looked at (s; 0: once).
@@ -274,6 +281,8 @@ pub fn sources(id: &Id, know: &Know) -> Vec<(String, u64)> {
     let pc = !know.alone();
     let mut all = vec![(STATE.to_string(), 3)];
     match id {
+        // (The pages below it open full: what they show is there before they are touched.)
+        Id::More if pc && !know.guest() => all.extend([SETTINGS.into(), THEMES.into(), PHONES.into(), know.app_path()].into_iter().filter(|path| know.of(path).is_null()).map(|path: String| (path, 0))),
         Id::Settings if pc && !know.guest() => {
             // (While the PC puts a new version here it says how far it is.)
             all.push((know.app_path(), if know.app()["doing"].is_string() { 2 } else { 0 }));
@@ -943,6 +952,11 @@ mod tests {
         k.said.insert("/api/phone/app?at=phone".into(), json!({ "app": "3.140.0", "newest": "3.140.0", "doing": "Signing the app" }));
         assert!(of(&k).groups[0].note.starts_with("Signing the app.") && !names(&of(&k)).iter().any(|n| n.contains("now")));
         assert!(sources(&Id::Settings, &k).contains(&("/api/phone/app?at=phone".into(), 2)));
+        // (What the pages below More show is asked for there already, as long as it is not known.)
+        let ahead = |k: &Know| sources(&Id::More, k).into_iter().map(|(path, _)| path).collect::<Vec<_>>();
+        assert!(!ahead(&k).contains(&"/api/phone/app?at=phone".to_string()));
+        k.said.remove(SETTINGS);
+        assert!(ahead(&k).contains(&SETTINGS.to_string()));
         k.said.insert("/api/phone/app?at=phone".into(), json!({ "app": "3.140.0", "newest": "3.140.0", "doing": null, "why": "" }));
         assert!(names(&of(&k)).contains(&"Renew it now".to_string()));
     }
@@ -980,6 +994,11 @@ mod tests {
         ]);
         let lists = page(&Id::Lists, &k);
         assert!(matches!(&lists.groups[0].rows[1], Row::Key { on: Mark::Tick(true), act: Act::Posts { path: "/api/list", body, .. }, .. } if *body == json!({ "id": "l", "index": 1 })));
+        // (A touch is seen at once.)
+        for (index, is) in [(1, false), (99, false), (1, true)] {
+            k.ticks(&json!({ "id": "l", "index": index }));
+            assert!(matches!(&page(&Id::Lists, &k).groups[0].rows[1], Row::Key { on: Mark::Tick(on), .. } if *on == is));
+        }
         let devices = page(&Id::Devices, &k);
         assert!(matches!(&devices.groups[0].rows[1], Row::Key { more, icon: "ipad", act: Act::Sure { then, .. }, .. } if more == "Last here on day 7" && matches!(&**then, Act::Posts { body, .. } if *body == json!({ "id": "b" }))));
         assert!(names(&devices).contains(&"Log out all the others".to_string()) && devices.groups.last().unwrap().note.contains("short"));
