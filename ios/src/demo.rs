@@ -43,9 +43,21 @@ pub fn answer(path: &str) -> Option<Answer> {
             { "group": "PRESENCE", "name": "Idle screen", "explain": "Unused for five minutes, the HUD dims to the clock.", "kind": "switch", "value": true },
             { "group": "NOTICES", "name": "Call mode", "explain": "While you are in a call he says nothing unprompted.", "kind": "switch", "value": true },
             { "group": "TOOLS", "name": "Remember my music", "explain": "The songs you listen to, kept on this PC alone.", "kind": "switch", "value": true } ] }),
+        "/api/alarms" => alarms(),
         path if path.starts_with("/api/") => json!({ "ok": true }),
         _ => return None,
     }))
+}
+
+/// A list of alarms of the made-up Sir's. ("rings": the last of them in half a minute, for the phone to ring with.)
+fn alarms() -> serde_json::Value {
+    let alarm = |key: &str, time: &str, days: &[u8], repeat: &str, label: &str, on: bool, day: &str, why: &str| json!({ "key": key, "time": time, "days": days, "repeat": repeat, "label": label, "on": on, "adjust": key == "a", "sound": "", "snooze": 9, "music": null, "next": format!("2027-01-04T{}:00", if why.is_empty() { time } else { "08:25" }), "day": day, "at": if part() == "night" { crate::alarms::now() as i64 + 3_600_000 } else { 1_799_047_500_000 }, "why": why });
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64 + 30;
+    json!({
+        "inside": false, "school": true, "rows": [], "news": null, "error": null, "stamp": "1.1",
+        "alarms": [alarm("a", "06:45", &[0, 1, 2, 3, 4], "every weekday", "School", true, "on Monday", "Maths and German cancelled; first real lesson Physics at 09:45"), alarm("b", "09:30", &[5, 6], "on weekends", "", true, "tomorrow", ""), alarm("c", "18:15", &[], "once", "Gym", false, "", "")],
+        "rings": if part() == "rings" { json!([{ "id": "11111111-1111-4111-8111-111111111111", "title": "Good morning, Sir", "at": crate::alarms::written_hour(at as f64), "sound": "Daybreak.caf", "snooze": 1 }, { "id": "22222222-2222-4222-8222-222222222222", "title": "School", "time": "06:45", "days": [0, 1, 2, 3, 4], "sound": "", "snooze": 9 }]) } else { json!([]) },
+    })
 }
 
 /// One of the app's own pages, as its part is called: "own-settings".

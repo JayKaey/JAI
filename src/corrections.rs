@@ -212,6 +212,11 @@ fn meant(last: &Last, text: &str) -> Option<Meant> {
     if !(wrong || also || made) || words.is_empty() {
         return None;
     }
+    // ("No alarm on Monday": an order as it stands, and nothing put right.)
+    static NONE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:no|kein\w*)\s"));
+    if wrong && NONE.is_match(said) && call_of(said).is_some_and(|own| call_of(&words) != Some(own)) {
+        return None;
+    }
     // ("I meant open Firefox", "open Firefox instead": a whole order. "No, open Firefox" is read as it is.)
     if words.contains(' ') && !made && level(&words).is_none() {
         if let Some(own) = call_of(&words) {
@@ -497,6 +502,10 @@ mod tests {
         }
         for whole in ["Cancel all alarms but not the one at seven", "Cancel all alarms, not the one at seven", "Play Gone but Not Forgotten", "Play rock but not metal", "Delete the reminder, not the one about milk", "Open Discord, no, not Discord, Spotify"] {
             assert_eq!(meant(&after("open Firefox"), whole), None, "{whole}");
+        }
+        // ("No alarm on Monday" moved the last one to that day.)
+        for last in [Last::default(), after("Move the gym alarm to 8"), after("Open Firefox")] {
+            assert_eq!(meant(&last, "No alarm on Monday"), None);
         }
         for talk in ["No, I think that's wrong", "No, not really", "No, that's fine", "No", "No, thanks", "No, the red one"] {
             assert_eq!(meant(&Last::default(), talk), None, "{talk}");

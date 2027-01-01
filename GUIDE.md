@@ -2247,6 +2247,32 @@ It goes on listening behind other apps and with the screen off, and works withou
   the lock screen for other apps.) After a call it goes on where the phone allows that, and headphones that are pulled out pause it. It
   begins by itself only within a quarter of an hour, and never over another app's music. Where the line breaks it is fetched anew, five
   times. Once it is switched off, what played on the phone before may go on, and the app lets the phone rest.
+- **Your alarm clock** (the key Alarm; from iOS 26 on). His alarms ring as Apple's own do: in silent mode, in Do Not Disturb and every
+  other Focus, on the lock screen, with the app closed and after the phone was switched off and on. The page has what Apple's has: the
+  hour, the days it comes back on, a label, the sound, snooze from one minute to fifteen, a switch for each; swipe one aside to delete it.
+  The first one asks whether he may ring: allow it. (An app that is hidden or locked with Face ID rings for nobody: that is Apple's rule.)
+  It can ring with six sounds of his own (worked out in `ios/tones.rs`), with Apple's alarm, with Apple's other tones where the phone lets
+  an app read them, and with any audio file of yours, of which the first 28 seconds ring. A touch on one lets you hear it. How loud it is
+  says the phone: Settings, Sounds & Haptics.
+  By word it is the same: "wake me at 6:45 every weekday", "make it seven", "no alarm tomorrow", "when is my alarm?".
+  There is one list, on the PC and on the phone, and of each alarm the later change counts (`phone_alarms.rs`). What the phone holds rings
+  there and not on the PC; one you set at the PC rings there as well while you sit at it. One with music rings on the PC, where the music is.
+  An order given at the PC reaches the phone at once while the app is open or listens, else as soon as it runs again. Until then the PC
+  rings, and where the phone would still ring by the old hour he tells you to open the app once.
+- **Lessons that are cancelled move your alarm.** One with "Sleep in when lessons are cancelled" (a wake-up you set by word has it by
+  itself) he holds against WebUntis from fourteen hours before on, every twenty minutes, and every five in the last three hours. Are the
+  first lessons cancelled, it rings as much later; is there no school at all, it keeps quiet that day; and what the school takes back he
+  takes back too. Your phone tells you of it, as it does of every lesson the timetable watcher finds cancelled; at night without a sound.
+  For that the phone has to hear of it in time: open or listening it does at once; closed, the app is woken by the PC the moment there is
+  something (`ios/src/night.rs`: a download that the phone carries on while the app sleeps, and that the PC lets end then), from fourteen
+  hours before your next alarm on. It takes a PC that is on and has its address in the world; else iOS wakes the app now and then. An app
+  you swiped away is not woken at all. Has the phone not heard, the alarm rings at the hour you know.
+- **Timers** stand on the same page, with wheels for hours, minutes and seconds and keys for the usual ones, and go by word: "set a pizza
+  timer for 12 minutes", "how long is left?", "pause the timer", "five minutes more", "cancel the timer". They ring the same way and count
+  down on the lock screen and in the Dynamic Island. Said in the app a timer runs on the phone, and needs no PC; said at the PC it runs
+  there, and "how long is left on the timer?" finds the phone's too.
+- **While one rings** the keys on the lock screen and in the Dynamic Island stop it or let it sleep on, and so do "stop" and "snooze", said
+  to him. Did you put it aside instead, the app opens with both keys on its page.
 - **Without your PC** (it is off, you are on the train, in airplane mode) he runs on the phone itself: all of him is in the app,
   with his ears (Whisper), his voice (Kokoro) and his language model on the phone's processor. His ears and his voice come up first, in a
   few seconds; what else a start reads in waits until they are there and you want nothing of him (`phone_self::at_rest`). He speaks there in
@@ -2278,14 +2304,16 @@ It goes on listening behind other apps and with the screen off, and works withou
   for half a minute, while the app is open or he listens there.
 - **Hey Siri, Jay:** Shortcuts app > + > Open URLs > `jai://listen`, named "Jay".
 - **What iOS allows:** a call (iOS confirms), FaceTime, a message or WhatsApp with the text filled in
-  (you tap send), mail, links, known apps, Maps, music play/pause/next and library songs, timers and
-  alarms as notifications, reminders, flashlight, brightness, clipboard, Shortcuts, location and
-  battery. It cannot send or call without your tap, switch a setting without a Shortcut, or ring a real
-  alarm. Torch, brightness and links need the app in front.
+  (you tap send), mail, links, known apps, Maps, music play/pause/next and library songs, alarms and timers,
+  reminders, flashlight, brightness, clipboard, Shortcuts, location and
+  battery. It cannot send or call without your tap, or switch a setting without a Shortcut.
+  Torch, brightness and links need the app in front.
 - **Inside:** what stands on a page is plain data made from what the PC answers (`ios/src/pages.rs`), drawn with Apple's lists
   (`screens.rs`). Whatever it asks goes over a small server in the app (`door.rs`, on the phone's own address 127.0.0.1, which
   answers the app alone): it keeps lines to the PC open before anything is asked (`line.rs`), and hands everything on. `hub.rs`
-  hears, speaks and plays; `ear.rs` cuts out the sentences as the phone page does in a browser.
+  hears, speaks and plays; `ear.rs` cuts out the sentences as the phone page does in a browser. Apple gives its alarms to its own
+  language alone: `ios/clock/` is the one part in Swift, a line to them for `alarms.rs` and what stands on the lock screen meanwhile. Where
+  a phone does not take that second part of the app, the PC puts it there without (`iphone_app.rs`): then nothing counts down there.
 - **The link (API 1)**, served by `satellite.rs` to whoever is logged in as Sir:
   `POST /api/phone/hello` (status, every 60 s; the PC answers with its name, where it is, and until when the
   signature holds), `GET /api/phone/events?since=&wait=` (long poll, 90 s at most; each outbox entry is an
@@ -4063,7 +4091,7 @@ take the language model a few seconds.
   to get up at ten" is offered. "Cancel my alarm for tomorrow" and "don't wake me tomorrow" leave out
   that day alone, and "move my alarm to 8" moves the next one. "Cancel the seven o'clock alarm" takes that one,
   "cancel all alarms except the one at eight" keeps that one, and where several can be meant he asks which.
-  "Set alarms for 7, 8 and 9" sets three.
+  "Set alarms for 7, 8 and 9" sets three. With his app your iPhone rings with them (the guide's "iPhone app").
 - **Right after it.** What he has just set may be changed by a word: "make it eight", "no, at ten",
   "an hour later", "make it Friday", "cancel it", "never mind". That goes for an alarm, a reminder, a
   timer, an appointment and an order put off, for two minutes and until you speak of something else;

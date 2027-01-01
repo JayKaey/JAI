@@ -2,6 +2,7 @@
 //! `app` and what it uses are the phone's own frameworks, built for iOS only.
 
 pub mod actions;
+pub mod alarms;
 #[cfg(feature = "demo")]
 mod demo;
 pub mod door;
@@ -32,6 +33,8 @@ mod him;
 #[cfg(target_os = "ios")]
 mod lockscreen;
 #[cfg(target_os = "ios")]
+mod night;
+#[cfg(target_os = "ios")]
 #[allow(deprecated)]
 mod scan;
 #[cfg(target_os = "ios")]
@@ -43,6 +46,8 @@ mod sound;
 #[cfg(target_os = "ios")]
 #[allow(deprecated)]
 mod talking;
+#[cfg(target_os = "ios")]
+mod tones;
 #[cfg(target_os = "ios")]
 #[allow(deprecated)]
 mod touching;

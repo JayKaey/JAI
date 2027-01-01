@@ -23,5 +23,11 @@ if [ -n "$libraries" ]; then
   mkdir -p "$app/Frameworks"
   cp -R "$libraries"/*.framework "$app/Frameworks/"
 fi
+# (His own alarm sounds, worked out here. The phone finds them by their files' names.)
+mkdir -p build/tones
+rustc --edition 2021 -O ios/tones.rs -o build/tones/make
+build/tones/make build/tones
+for tone in build/tones/*.wav; do afconvert -f caff -d ima4 "$tone" "$app/$(basename "$tone" .wav).caf"; done
+ios/clock.sh "$app" "$version"
 codesign -s - --force --deep "$app"
 echo "$app ($version)"

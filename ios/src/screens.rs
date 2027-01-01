@@ -2,18 +2,19 @@
 //! a large title, and a swipe from the edge leads back. What stands on a page and what a touch does says `pages.rs`; what the PC
 //! answers is asked here, as long as somebody looks at it.
 
+use crate::alarms::{self, figures, Timer, ALARMS};
 use crate::app::{after, bar, follows, kept, keeps, listens, mtm, on_main, PARTS};
-use crate::pages::{enters, keys, lifted, page, sources, Act, Id, Key, Know, Mark, Page, Part, Row, Sets, WORD};
-use crate::{device, lockscreen, scan, talking, touching, window};
+use crate::pages::{enters, keys, lifted, page, sleeps_in, sources, Act, Id, Key, Know, Mark, Page, Part, Row, Sets, WORD};
+use crate::{device, lockscreen, scan, talking, tones, touching, window};
 use crate::wire::{Heard, Wire};
 use base64::Engine;
 use block2::RcBlock;
 use dispatch2::MainThreadBound;
 use objc2::rc::{Allocated, Retained};
-use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
+use objc2::runtime::{AnyObject, Bool, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadOnly, Message};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::{NSArray, NSAttributedString, NSData, NSDate, NSDateFormatter, NSDictionary, NSIndexPath, NSLocale, NSNumber, NSString, NSURL};
+use objc2_foundation::{NSArray, NSAttributedString, NSData, NSDate, NSDateFormatter, NSDictionary, NSIndexPath, NSLocale, NSNumber, NSString, NSURL, NSUUID};
 use objc2_ui_kit::*;
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
@@ -52,7 +53,7 @@ struct Stage {
     /// The first page of each key of the bar that is the app's own.
     tops: Vec<(&'static str, Retained<UIViewController>)>,
     /// The pages below each of them.
-    navs: [(&'static str, Retained<UINavigationController>); 5],
+    navs: [(&'static str, Retained<UINavigationController>); 6],
     /// So much of the left and of the bottom is the bar's; a window of his has the whole screen.
     edges: (f64, f64),
     full: bool,
@@ -160,10 +161,10 @@ pub fn build(root: &UIViewController, under: &UIView, until: i64) {
     let _ = crate::wire::DEVICE.set(if pad { "iPad" } else { "iPhone" });
     let (his, mine, theme) = colours_kept();
     let look = Look::of(if theme.is_empty() { &his } else { &mine }).unwrap_or_else(Look::his);
-    let know = Know { device: name.into(), at: name.into(), version: env!("CARGO_PKG_VERSION").into(), until, aloud: kept("aloud").is_none_or(|aloud| aloud != "no"), theme, day: Some(day), ..Default::default() };
+    let know = Know { device: name.into(), at: name.into(), version: env!("CARGO_PKG_VERSION").into(), until, aloud: kept("aloud").is_none_or(|aloud| aloud != "no"), theme, day: Some(day), span: 300, here: alarms::rings_here(), timers: alarms::timers(), timer_sound: kept("timer_sound").unwrap_or_default(), ..Default::default() };
     let Some(all) = root.view() else { return };
     let nav = |first: &UIViewController| UINavigationController::initWithRootViewController(UINavigationController::alloc(mtm()), first);
-    let navs = [("talk", nav(&talking::build(name))), ("touch", nav(&touching::build())), ("control", nav(&Screen::new(Id::Control))), ("more", nav(&Screen::new(Id::More))), (GATE, nav(&Screen::new(Id::Gate)))];
+    let navs = [("talk", nav(&talking::build(name))), ("touch", nav(&touching::build())), ("control", nav(&Screen::new(Id::Control))), ("alarm", nav(&Screen::new(Id::Alarms))), ("more", nav(&Screen::new(Id::More))), (GATE, nav(&Screen::new(Id::Gate)))];
     let tops: Vec<(&'static str, Retained<UIViewController>)> = navs.iter().map(|(name, nav)| (*name, Retained::into_super(nav.clone()))).collect();
     STAGE.with(|s| *s.borrow_mut() = Some(Stage { tops: tops.clone(), navs: navs.clone(), root: all.clone(), edges: (0.0, 0.0), full: false, word: None, wire: None, know, asked: HashMap::new(), look, his, mine, shown: None, behind: false, laid: [0.0; 6], placed: None, rested: 0, greeted: false, refused: 0 }));
     for (_, nav) in &navs {
@@ -697,6 +698,11 @@ pub fn with_the_pc(does: impl FnOnce(&Pc) -> Option<Value> + Send + 'static, the
 }
 
 fn asks(path: String) {
+    // (What he says of his alarms the phone rings with, whoever looks at them.)
+    if path == ALARMS {
+        std::thread::spawn(|| alarms::looks(false));
+        return;
+    }
     let is_state = path == "/api/state";
     let music = stage(|s| s.shown == Some("control") || s.know.listens) == Some(true);
     let real = if is_state { format!("/api/state?since={}&at={}{}", talking::since(), stage(|s| s.know.at.clone()).unwrap_or_default(), if music { "&music=1" } else { "" }) } else { path.clone() };
@@ -832,6 +838,98 @@ fn posts_then(path: &'static str, makes: impl FnOnce() -> Value + Send + 'static
     );
 }
 
+/// What somebody else asked for shows on the pages too.
+pub fn heard(path: &str, said: Value) {
+    stage(|s| _ = s.know.said.insert(path.into(), said));
+    each(Screen::sees);
+}
+
+/// Whether the device lets him ring.
+pub fn rings(may: &str) {
+    stage(|s| s.know.rings = may.into());
+    each(Screen::sees);
+}
+
+/// The timers are others than before, or one is over.
+pub fn timed() {
+    let all: Vec<Timer> = alarms::timers().into_iter().filter(|timer| timer.left(alarms::now()) > 0).collect();
+    stage(|s| (s.know.timers, s.know.ringing) = (all, alarms::ring()));
+    each(Screen::sees);
+}
+
+/// His colour, for what Apple draws: red, green, blue.
+pub fn accent() -> [f64; 3] {
+    let hex = Look::now().hex[0].clone();
+    let part = |at: usize| hex.get(at..at + 2).and_then(|two| u8::from_str_radix(two, 16).ok()).map_or(1.0, |n| f64::from(n) / 255.0);
+    [part(1), part(3), part(5)]
+}
+
+/// Something becomes of his alarms: he is told, the list shows it, and the phone rings with it. `done`: once he has it.
+fn alarmed(what: Value, done: impl FnOnce() + Send + 'static) {
+    std::thread::spawn(move || {
+        let said: Option<Value> = alarms::ask("POST", Some(&what)).ok().filter(|(status, _)| *status == 200).and_then(|(_, body)| serde_json::from_slice(&body).ok());
+        let wrong = match &said {
+            None => Some("He doesn't answer just now, so nothing was changed.".to_string()),
+            Some(said) => said["error"].as_str().map(str::to_string),
+        };
+        let shown = said.clone();
+        on_main(move || {
+            shown.into_iter().for_each(|shown| heard(ALARMS, shown));
+            match wrong {
+                Some(why) => says(&why),
+                None => done(),
+            }
+        });
+        said.iter().for_each(|said| _ = alarms::takes(said));
+    });
+}
+
+/// What stands under an alarm that is swiped aside: the key that takes it away.
+fn swipes(key: String) -> Retained<UISwipeActionsConfiguration> {
+    let goes = RcBlock::new(move |_: NonNull<UIContextualAction>, _: NonNull<UIView>, done: NonNull<block2::DynBlock<dyn Fn(Bool)>>| {
+        alarmed(json!({ "do": "gone", "key": key }), || {});
+        // SAFETY: Apple's own block, which stands while this runs.
+        unsafe { done.as_ref() }.call((Bool::YES,));
+    });
+    // SAFETY: the block stays with the key.
+    let gone = unsafe { UIContextualAction::contextualActionWithStyle_title_handler(UIContextualActionStyle::Destructive, Some(&text("Delete")), RcBlock::as_ptr(&goes), mtm()) };
+    UISwipeActionsConfiguration::configurationWithActions(&NSArray::from_retained_slice(&[gone]), mtm())
+}
+
+/// For a picture: the first of the alarms, or a new one's sounds; and the timers.
+#[cfg(feature = "demo")]
+pub fn alarm_example(what: &str) {
+    goes("alarm");
+    let what = what.to_string();
+    after(1500, move || {
+        each(|screen| if screen.ivars().id == Id::Alarms { screen.does(if what == "timers" { Act::Clocks(true) } else { Act::Alarm("a".into()) }) });
+        if what == "tones" {
+            after(900, || each(|screen| if screen.ivars().id == Id::Alarm { screen.does(Act::Opens(Id::Tones)) }));
+        }
+    });
+}
+
+/// Back from the page of one alarm to the list.
+fn back_from(id: Id) {
+    if let Some(Some(nav)) = stage(|s| s.nav()) {
+        if nav.topViewController().and_then(|top| top.downcast::<Screen>().ok()).is_some_and(|screen| screen.ivars().id == id) {
+            nav.popViewControllerAnimated(true);
+        }
+    }
+}
+
+/// They ring with this from now on: the timers, or the alarm that is looked at.
+fn sounds_with(file: String) {
+    if stage(|s| s.know.timing) == Some(true) {
+        keeps("timer_sound", &file);
+        stage(|s| s.know.timer_sound = file);
+    } else {
+        stage(|s| s.know.alarm["sound"] = json!(file));
+    }
+    stage(|s| s.know.tones = tones::known());
+    each(Screen::sees);
+}
+
 const PHONE_APP: &str = "/api/phone/app";
 
 fn notes(text: &str) {
@@ -845,6 +943,16 @@ pub fn opens_link(link: &str) {
         // SAFETY: an address, and nothing that is waited for.
         unsafe { UIApplication::sharedApplication(mtm()).openURL_options_completionHandler(&url, &NSDictionary::new(), None) };
     }
+}
+
+/// What could not be done is said.
+fn complains() -> device::Done {
+    Box::new(|ok, why| if !ok { on_main(move || says(&capital(&why))) })
+}
+
+/// "no timer runs there." as a sentence of its own.
+fn capital(what: &str) -> String {
+    what.chars().next().map(|first| first.to_uppercase().to_string() + &what[first.len_utf8()..]).unwrap_or_default()
 }
 
 /// A word to Sir over the page.
@@ -874,6 +982,20 @@ fn set(sets: &Sets, to: Value) {
             listens(to == true);
         }
         Sets::Here(_) => {}
+        Sets::Alarm(key) => {
+            stage(|s| {
+                let list = s.know.said.get_mut(ALARMS).and_then(|all| all["alarms"].as_array_mut());
+                list.into_iter().flatten().filter(|a| a["key"] == key.as_str()).for_each(|a| a["on"] = to.clone());
+            });
+            alarmed(json!({ "do": if to == true { "on" } else { "off" }, "key": key }), || {});
+        }
+        Sets::Of("snooze") => _ = stage(|s| s.know.alarm["snooze"] = json!(to.as_str().and_then(|n| n.parse::<u64>().ok()).unwrap_or(9))),
+        Sets::Of(name) => _ = stage(|s| s.know.alarm[*name] = to),
+        Sets::RingsHere => {
+            keeps("rings", if to == true { "yes" } else { "no" });
+            stage(|s| s.know.here = to == true);
+            std::thread::spawn(|| alarms::looks(false));
+        }
     }
 }
 
@@ -888,6 +1010,8 @@ pub struct Of {
     types: Cell<bool>,
     /// The bar that shows how far the song is, its two figures, and where that song was when.
     song: RefCell<Option<(Retained<UIProgressView>, Retained<UILabel>, Instant)>>,
+    /// The figures of the timers that run on this page.
+    counts: RefCell<Vec<(Retained<UILabel>, Timer)>>,
     /// Of the photo that is being picked only the text goes to the PC.
     words: Cell<bool>,
     /// A key that is held, and how often it was pressed by itself.
@@ -1014,6 +1138,11 @@ define_class!(
         #[unsafe(method(also:))]
         fn also(&self, key: &UIButton) {
             match self.at(key.tag() / 10) {
+                Some(Row::Key { on: Mark::Closes(file), .. }) if self.ivars().id == Id::Tones => {
+                    tones::forgets(&file);
+                    stage(|s| s.know.tones = tones::known());
+                    self.sees();
+                }
                 Some(Row::Key { on: Mark::Closes(id), .. }) => {
                     key.setEnabled(false);
                     posts("/api/board", json!({ "id": id }), STATE, self.ivars().id.clone());
@@ -1077,6 +1206,9 @@ define_class!(
                 Some(Row::Pad) => 236.0,
                 Some(Row::Figures(_)) => 84.0,
                 Some(Row::Went { all, .. }) => if all.len() > 1 { 138.0 } else { 54.0 },
+                Some(row @ (Row::Alarm { .. } | Row::Timer(_))) => self.tall_of(&row),
+                Some(Row::Hour(_) | Row::Span(_)) => 190.0,
+                Some(Row::Days(_)) => 62.0,
                 // SAFETY: a number of Apple's.
                 _ => unsafe { UITableViewAutomaticDimension },
             }
@@ -1096,13 +1228,23 @@ define_class!(
             match self.row(at) {
                 Some(Row::Key { act, .. }) => act != WORD,
                 Some(Row::Tile { act, .. }) => act.is_some(),
-                row => matches!(row, Some(Row::Main { .. })),
+                row => matches!(row, Some(Row::Main { .. } | Row::Alarm { .. })),
             }
+        }
+
+        /// An alarm is swiped away.
+        #[unsafe(method_id(tableView:trailingSwipeActionsConfigurationForRowAtIndexPath:))]
+        fn swiped(&self, _table: &UITableView, at: &NSIndexPath) -> Option<Retained<UISwipeActionsConfiguration>> {
+            let key = if let Some(Row::Alarm { key, .. }) = self.row(at) { Some(key) } else { None };
+            key.map(swipes)
         }
 
         #[unsafe(method(tableView:didSelectRowAtIndexPath:))]
         fn touched(&self, table: &UITableView, at: &NSIndexPath) {
             table.deselectRowAtIndexPath_animated(at, true);
+            if let Some(Row::Alarm { key, .. }) = self.row(at) {
+                return self.does(Act::Alarm(key));
+            }
             if let Some(Row::Key { act, .. } | Row::Main { act, .. } | Row::Tile { act: Some(act), .. }) = self.row(at) {
                 if act != WORD {
                     self.does(act);
@@ -1112,9 +1254,43 @@ define_class!(
 
         #[unsafe(method(switched:))]
         fn switched(&self, switch: &UISwitch) {
-            if let Some(Row::Switch { sets, .. }) = self.at(switch.tag()) {
-                set(&sets, json!(switch.isOn()));
-                self.keeps();
+            let sets = match self.at(switch.tag()) {
+                Some(Row::Switch { sets, .. }) => sets,
+                Some(Row::Alarm { key, .. }) => Sets::Alarm(key),
+                _ => return,
+            };
+            set(&sets, json!(switch.isOn()));
+            self.keeps();
+        }
+
+        /// The wheels stand at another hour.
+        #[unsafe(method(hour:))]
+        fn hour(&self, wheels: &UIDatePicker) {
+            set(&Sets::Of("time"), json!(alarms::hour_of(wheels.date().timeIntervalSince1970())));
+            self.keeps();
+        }
+
+        /// A day of the week was touched.
+        #[unsafe(method(day:))]
+        fn day(&self, key: &UIButton) {
+            // (While the label has the keyboard the list stands still.)
+            if self.ivars().types.get() {
+                self.leaves();
+            }
+            if let Some(Row::Days(mut days)) = self.at(key.tag() / 10) {
+                let day = key.tag() as usize % 10;
+                days[day] = !days[day];
+                set(&Sets::Of("days"), json!((0..7).filter(|day| days[*day]).collect::<Vec<_>>()));
+                self.sees();
+            }
+        }
+
+        /// A timer's own keys: it rests, or goes on; it is over.
+        #[unsafe(method(timing:))]
+        fn timing(&self, key: &UIButton) {
+            if let Some(Row::Timer(timer)) = self.at(key.tag() / 10) {
+                let cmd = if key.tag() % 10 == 1 { "cancel" } else if timer.rests.is_some() { "go on" } else { "pause" };
+                self.does(Act::Timer(cmd, timer.id));
             }
         }
 
@@ -1152,7 +1328,7 @@ define_class!(
             self.ivars().types.set(false);
             let is = field.text().map(|t| t.to_string()).unwrap_or_default();
             match self.at(field.tag()) {
-                Some(Row::Field { sets: sets @ Sets::His(_), text: was, .. }) if is.trim() != was => {
+                Some(Row::Field { sets: sets @ (Sets::His(_) | Sets::Of(_)), text: was, .. }) if is.trim() != was => {
                     set(&sets, json!(is.trim()));
                     self.keeps();
                 }
@@ -1160,6 +1336,32 @@ define_class!(
                 Some(Row::Field { sets: Sets::Here(name), .. }) => _ = self.ivars().typed.borrow_mut().insert(name, is),
                 _ => {}
             }
+        }
+    }
+
+    unsafe impl UIPickerViewDataSource for Screen {
+        #[unsafe(method(numberOfComponentsInPickerView:))]
+        fn wheels(&self, _of: &UIPickerView) -> isize {
+            3
+        }
+
+        #[unsafe(method(pickerView:numberOfRowsInComponent:))]
+        fn steps(&self, _of: &UIPickerView, wheel: isize) -> isize {
+            if wheel == 0 { 24 } else { 60 }
+        }
+    }
+
+    unsafe impl UIPickerViewDelegate for Screen {
+        #[unsafe(method_id(pickerView:attributedTitleForRow:forComponent:))]
+        fn step(&self, _of: &UIPickerView, row: isize, wheel: isize) -> Option<Retained<NSAttributedString>> {
+            Some(written(&format!("{row} {}", ["h", "min", "s"][wheel.clamp(0, 2) as usize]), &face(BODY, 20.0), &Look::now().ink, 0.0))
+        }
+
+        #[unsafe(method(pickerView:didSelectRow:inComponent:))]
+        fn stands_at(&self, of: &UIPickerView, _row: isize, _wheel: isize) {
+            let at = |wheel| of.selectedRowInComponent(wheel).max(0) as u32;
+            stage(|s| s.know.span = at(0) * 3600 + at(1) * 60 + at(2));
+            self.keeps();
         }
     }
 
@@ -1197,7 +1399,21 @@ define_class!(
     unsafe impl UIDocumentPickerDelegate for Screen {
         #[unsafe(method(documentPicker:didPickDocumentsAtURLs:))]
         fn picked(&self, _from: &UIDocumentPickerViewController, all: &NSArray<NSURL>) {
-            all.to_vec().iter().for_each(|file| sends(file, "file"));
+            if self.ivars().id != Id::Tones {
+                return all.to_vec().iter().for_each(|file| sends(file, "file"));
+            }
+            // (A sound of Sir's: made into one the phone takes, and rung with.)
+            let Some(file) = all.firstObject().and_then(|file| file.path()).map(|path| std::path::PathBuf::from(path.to_string())) else { return };
+            std::thread::spawn(move || {
+                let taken = tones::takes(&file);
+                on_main(move || match taken {
+                    Ok(file) => {
+                        tones::plays(&file);
+                        sounds_with(file);
+                    }
+                    Err(why) => says(&why),
+                });
+            });
         }
     }
 
@@ -1418,7 +1634,7 @@ impl Screen {
     }
 
     fn new(id: Id) -> Retained<Self> {
-        let of = Of { id, page: RefCell::default(), typed: RefCell::default(), types: Cell::new(false), song: RefCell::new(None), words: Cell::new(false), held: Cell::new(None), orb: UIButton::buttonWithType(UIButtonType::Custom, mtm()) };
+        let of = Of { id, page: RefCell::default(), typed: RefCell::default(), types: Cell::new(false), song: RefCell::new(None), counts: RefCell::default(), words: Cell::new(false), held: Cell::new(None), orb: UIButton::buttonWithType(UIButtonType::Custom, mtm()) };
         let this: Allocated<Self> = Self::alloc(mtm());
         let this = this.set_ivars(of);
         // SAFETY: Apple's own beginning of a list.
@@ -1522,6 +1738,11 @@ impl Screen {
             way.setProgress(if long > 0.0 { (now / long) as f32 } else { 0.0 });
             gone.setText(Some(&text(&if long > 0.0 { clocked(now) } else { String::new() })));
         }
+        let now = alarms::now();
+        of.counts.borrow().iter().for_each(|(figure, timer)| figure.setText(Some(&text(&figures(timer.left(now))))));
+        if of.id == Id::Alarms && stage(|s| s.know.timers.iter().any(|timer| timer.left(now) == 0)) == Some(true) {
+            timed();
+        }
     }
 
     /// What Sir changed by a control stands there already: only what is known of it changes.
@@ -1534,7 +1755,7 @@ impl Screen {
     fn draws(&self) {
         self.navigationItem().setTitle(Some(&text(&self.ivars().page.borrow().title)));
         // (The top of a tab has its title large, a page below it a small one, as on the whole phone.)
-        self.navigationItem().setLargeTitleDisplayMode(if matches!(self.ivars().id, Id::More | Id::Control) { UINavigationItemLargeTitleDisplayMode::Always } else { UINavigationItemLargeTitleDisplayMode::Never });
+        self.navigationItem().setLargeTitleDisplayMode(if matches!(self.ivars().id, Id::More | Id::Control | Id::Alarms) { UINavigationItemLargeTitleDisplayMode::Always } else { UINavigationItemLargeTitleDisplayMode::Never });
         if let Some(table) = self.tableView() {
             table.reloadData();
         }
@@ -1621,6 +1842,60 @@ impl Screen {
                 each(Screen::sees);
             }
             Act::Listens(on) => set(&Sets::Listens, json!(on)),
+            Act::Quiet(on) => _ = std::thread::spawn(move || alarms::stops(on)),
+            Act::Clocks(timing) => {
+                stage(|s| (s.know.timing, s.know.tones) = (timing, tones::known()));
+                timed();
+            }
+            Act::Alarm(key) => {
+                stage(|s| {
+                    let all = s.know.said.get(ALARMS).cloned().unwrap_or_default();
+                    let this = all["alarms"].as_array().into_iter().flatten().find(|a| a["key"] == key.as_str() && !key.is_empty()).cloned();
+                    // (A new one has its name from the start: saved twice, it is still one.)
+                    s.know.alarm = this.unwrap_or_else(|| json!({ "key": NSUUID::UUID().UUIDString().to_string(), "new": true, "time": "07:00", "days": [], "label": "", "sound": "", "snooze": 9 }));
+                    s.know.tones = tones::known();
+                    s.know.note.clear();
+                });
+                nav.pushViewController_animated(&Screen::new(Id::Alarm), true);
+            }
+            Act::KeepsAlarm => {
+                let mut what = stage(|s| s.know.alarm.clone()).unwrap_or_default();
+                (what["do"], what["adjust"]) = (json!("save"), json!(stage(|s| sleeps_in(&s.know)) == Some(true)));
+                alarmed(what, || back_from(Id::Alarm));
+            }
+            Act::NoAlarm => {
+                let key = stage(|s| s.know.alarm["key"].clone()).unwrap_or_default();
+                alarmed(json!({ "do": "gone", "key": key }), || back_from(Id::Alarm));
+            }
+            Act::Timer(cmd, name) => alarms::timer(cmd.into(), name, 0.0, None, complains()),
+            Act::Tries => {
+                let sound = stage(|s| if s.know.timing { s.know.timer_sound.clone() } else { s.know.alarm["sound"].as_str().unwrap_or("").to_string() });
+                alarms::timer("set".into(), "This is how it rings".into(), 10.0, sound, complains());
+            }
+            Act::Starts(secs) => {
+                let secs = if secs == 0 { stage(|s| s.know.span).unwrap_or(0) } else { secs };
+                let name = self.ivars().typed.borrow_mut().remove("timer").unwrap_or_default();
+                if secs > 0 {
+                    alarms::timer("set".into(), name, f64::from(secs), None, complains());
+                    self.leaves();
+                }
+            }
+            Act::Tone(file) => {
+                sounds_with(file.clone());
+                std::thread::spawn(move || {
+                    let ready = tones::ready(&file);
+                    on_main(move || match ready {
+                        Ok(()) => tones::plays(&file),
+                        Err(why) => says(&why),
+                    });
+                });
+            }
+            Act::OwnTone => {
+                let sounds: Retained<NSArray<NSString>> = NSArray::from_retained_slice(&[text("public.audio")]);
+                let from = UIDocumentPickerViewController::initWithDocumentTypes_inMode(UIDocumentPickerViewController::alloc(mtm()), &sounds, UIDocumentPickerMode::Import);
+                from.setDelegate(Some(ProtocolObject::from_ref(self)));
+                self.presentViewController_animated_completion(&from, true, None);
+            }
             Act::TvApp => {
                 let shown = self.stands_in("shown");
                 let body = json!({ "shown": shown });
@@ -1815,7 +2090,7 @@ impl Screen {
                 cell.setAccessoryView(Some(&over));
                 says(if act.is_some() { "square.grid.2x2" } else { "square.grid.2x2.fill" }, &quiet, name, "", false)
             }
-            Row::Parts { .. } | Row::Song { .. } | Row::Keys(_) | Row::Pad | Row::Figures(_) | Row::Went { .. } => {
+            Row::Parts { .. } | Row::Song { .. } | Row::Keys(_) | Row::Pad | Row::Figures(_) | Row::Went { .. } | Row::Alarm { .. } | Row::Hour(_) | Row::Span(_) | Row::Days(_) | Row::Timer(_) => {
                 self.builds(cell, row, tag);
                 if !matches!(row, Row::Parts { .. } | Row::Pad | Row::Song { .. }) {
                     cell.setBackgroundConfiguration(Some(&back));
@@ -1896,7 +2171,7 @@ impl Screen {
                 let stands = self.ivars().typed.borrow().get(here).cloned().unwrap_or_else(|| is.clone());
                 let inside = cell.contentView();
                 let all = inside.bounds();
-                let (fills, near) = (UIViewAutoresizing::FlexibleWidth | UIViewAutoresizing::FlexibleHeight, 16.0);
+                let (fills, near) = (UIViewAutoresizing::FlexibleWidth | UIViewAutoresizing::FlexibleHeight, edge());
                 let place = CGRect::new(CGPoint::new(near, 0.0), CGSize::new(all.size.width - 2.0 * near, all.size.height));
                 // (Only what is sent to the PC may be many lines.)
                 if *here != "text" {
@@ -1987,6 +2262,7 @@ impl Screen {
         let wide = over.bounds().size.width;
         let (left, grows, right) = (UIViewAutoresizing::FlexibleLeftMargin, UIViewAutoresizing::FlexibleWidth, UIViewAutoresizing::FlexibleRightMargin);
         let (middle, column) = (left | right, left | grows | right);
+        let edge = edge();
         let label = |what: &str, letters: &UIFont, colour: &UIColor, (x, y, w, h): (f64, f64, f64, f64), side: NSTextAlignment, goes: UIViewAutoresizing| {
             let is = UILabel::initWithFrame(UILabel::alloc(mtm()), CGRect::new(CGPoint::new(x, y), CGSize::new(w, h)));
             is.setText(Some(&text(what)));
@@ -2087,20 +2363,107 @@ impl Screen {
                 }
             }
             Row::Went { name, is, all, from, to } => {
-                label(name, &face(BODY, 17.5), &ink, (16.0, 12.0, wide - 132.0, 28.0), NSTextAlignment::Left, grows);
-                label(is, &face(HEAD, 17.5), &accent, (wide - 116.0, 12.0, 100.0, 28.0), NSTextAlignment::Right, left);
+                label(name, &face(BODY, 17.5), &ink, (edge, 12.0, wide - 116.0 - edge, 28.0), NSTextAlignment::Left, grows);
+                label(is, &face(HEAD, 17.5), &accent, (wide - 100.0 - edge, 12.0, 100.0, 28.0), NSTextAlignment::Right, left);
                 if all.len() > 1 {
                     let small = face(BODY, 13.0);
-                    label(from, &small, &muted, (16.0, 112.0, 120.0, 18.0), NSTextAlignment::Left, right);
-                    label(to, &small, &muted, (wide - 136.0, 112.0, 120.0, 18.0), NSTextAlignment::Right, left);
+                    label(from, &small, &muted, (edge, 112.0, 120.0, 18.0), NSTextAlignment::Left, right);
+                    label(to, &small, &muted, (wide - 120.0 - edge, 112.0, 120.0, 18.0), NSTextAlignment::Right, left);
                     let line = Line::new(all.clone(), accent.clone());
-                    line.setFrame(CGRect::new(CGPoint::new(16.0, 46.0), CGSize::new(wide - 32.0, 62.0)));
+                    line.setFrame(CGRect::new(CGPoint::new(edge, 46.0), CGSize::new(wide - 2.0 * edge, 62.0)));
                     line.setAutoresizingMask(grows);
                     over.addSubview(&line);
                 }
             }
+            Row::Alarm { time, more, on, .. } => {
+                let tall = self.tall_of(row);
+                label(time, &face(HEAD, 42.0), if *on { &ink } else { &muted }, (edge, 8.0, wide - 94.0 - edge, 46.0), NSTextAlignment::Left, grows);
+                label(more, &face(BODY, 15.0), &muted, (edge, 54.0, wide - 94.0 - edge, tall - 62.0), NSTextAlignment::Left, grows).setNumberOfLines(2);
+                let switch = UISwitch::new(mtm());
+                let size = switch.frame().size;
+                switch.setFrame(CGRect::new(CGPoint::new(wide - edge - size.width, (tall - size.height) / 2.0), size));
+                switch.setAutoresizingMask(left);
+                switch.setOn(*on);
+                switch.setOnTintColor(Some(&accent));
+                switch.setTag(tag);
+                switch.setAccessibilityLabel(Some(&text(&format!("{time} {more}"))), mtm());
+                // SAFETY: this page outlives its rows, and has this method.
+                unsafe { switch.addTarget_action_forControlEvents(Some(self), sel!(switched:), UIControlEvents::ValueChanged) };
+                over.addSubview(&switch);
+            }
+            Row::Hour(at) => {
+                let wheels = UIDatePicker::initWithFrame(UIDatePicker::alloc(mtm()), CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(wide, 190.0)));
+                wheels.setDatePickerMode(UIDatePickerMode::Time);
+                wheels.setPreferredDatePickerStyle(UIDatePickerStyle::Wheels);
+                wheels.setAutoresizingMask(grows);
+                if let Some(at) = alarms::moment_of(at) {
+                    wheels.setDate(&NSDate::dateWithTimeIntervalSince1970(at));
+                }
+                // SAFETY: this page outlives its rows, and has this method.
+                unsafe { wheels.addTarget_action_forControlEvents(Some(self), sel!(hour:), UIControlEvents::ValueChanged) };
+                over.addSubview(&wheels);
+            }
+            Row::Span(secs) => {
+                let wheels = UIPickerView::initWithFrame(UIPickerView::alloc(mtm()), CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(wide, 190.0)));
+                wheels.setAutoresizingMask(grows);
+                wheels.setDataSource(Some(ProtocolObject::from_ref(self)));
+                wheels.setDelegate(Some(ProtocolObject::from_ref(self)));
+                for (wheel, at) in [secs / 3600, secs / 60 % 60, secs % 60].into_iter().enumerate() {
+                    wheels.selectRow_inComponent_animated(at as isize, wheel as isize, false);
+                }
+                over.addSubview(&wheels);
+            }
+            Row::Days(days) => {
+                let (each, black) = ((wide - 20.0) / 7.0, UIColor::blackColor());
+                for (k, (letter, name)) in [("M", "Monday"), ("T", "Tuesday"), ("W", "Wednesday"), ("T", "Thursday"), ("F", "Friday"), ("S", "Saturday"), ("S", "Sunday")].into_iter().enumerate() {
+                    let look = if days[k] { UIButtonConfiguration::filledButtonConfiguration(mtm()) } else { UIButtonConfiguration::grayButtonConfiguration(mtm()) };
+                    if days[k] {
+                        look.setBaseBackgroundColor(Some(&accent));
+                    }
+                    look.setCornerStyle(UIButtonConfigurationCornerStyle::Capsule);
+                    look.setContentInsets(NSDirectionalEdgeInsets { top: 0.0, leading: 0.0, bottom: 0.0, trailing: 0.0 });
+                    look.setAttributedTitle(Some(&written(letter, &face(HEAD, 16.0), if days[k] { &black } else { &ink }, 0.0)));
+                    let key = UIButton::buttonWithConfiguration_primaryAction(&look, None);
+                    key.setFrame(CGRect::new(CGPoint::new(10.0 + each * k as f64 + each / 2.0 - 20.0, 11.0), CGSize::new(40.0, 40.0)));
+                    key.setAutoresizingMask(middle);
+                    key.setTag(tag * 10 + k as isize);
+                    key.setAccessibilityLabel(Some(&text(name)), mtm());
+                    // SAFETY: this page outlives its rows, and has this method.
+                    unsafe { key.addTarget_action_forControlEvents(Some(self), sel!(day:), UIControlEvents::TouchUpInside) };
+                    over.addSubview(&key);
+                }
+            }
+            Row::Timer(timer) => {
+                let (left_ms, rests) = (timer.left(alarms::now()), timer.rests.is_some());
+                let figure = label(&figures(left_ms), &face(HEAD, 42.0), if rests { &muted } else { &ink }, (edge, 8.0, wide - 124.0 - edge, 46.0), NSTextAlignment::Left, grows);
+                let long = alarms::spoken(timer.long * 1000);
+                label(&if timer.name.is_empty() { long } else { format!("{} · {long}", timer.name) }, &face(BODY, 15.0), &muted, (edge, 54.0, wide - 124.0 - edge, 22.0), NSTextAlignment::Left, grows);
+                let mut counts = self.ivars().counts.borrow_mut();
+                counts.retain(|(_, one)| one.id != timer.id);
+                counts.push((figure, timer.clone()));
+                for (k, (icon, name)) in [(if rests { "play.fill" } else { "pause.fill" }, if rests { "Go on" } else { "Pause" }), ("xmark", "Cancel")].into_iter().enumerate() {
+                    let look = UIButtonConfiguration::grayButtonConfiguration(mtm());
+                    look.setCornerStyle(UIButtonConfigurationCornerStyle::Capsule);
+                    look.setImage(UIImage::systemImageNamed(&text(icon)).as_deref());
+                    look.setBaseForegroundColor(Some(if k == 0 { &accent } else { &ink }));
+                    let key = UIButton::buttonWithConfiguration_primaryAction(&look, None);
+                    key.setFrame(CGRect::new(CGPoint::new(wide - 100.0 - edge + 54.0 * k as f64, 20.0), CGSize::new(46.0, 46.0)));
+                    key.setAutoresizingMask(left);
+                    key.setTag(tag * 10 + k as isize);
+                    key.setAccessibilityLabel(Some(&text(name)), mtm());
+                    // SAFETY: this page outlives its rows, and has this method.
+                    unsafe { key.addTarget_action_forControlEvents(Some(self), sel!(timing:), UIControlEvents::TouchUpInside) };
+                    over.addSubview(&key);
+                }
+            }
             _ => {}
         }
+    }
+
+    /// How tall an alarm's row is: a reason that is longer than the row is wide has two lines.
+    fn tall_of(&self, row: &Row) -> f64 {
+        let wide = self.tableView().map_or(402.0, |table| table.frame().size.width);
+        if matches!(row, Row::Alarm { more, .. } if more.chars().count() as f64 * 6.8 > wide - 150.0) { 106.0 } else { 86.0 }
     }
 
     /// One key beside others.
@@ -2114,6 +2477,9 @@ impl Screen {
         }
         let colour = if one.large { UIColor::blackColor() } else { ink };
         if one.icon.is_empty() {
+            // (On one line, as narrow as its place may be.)
+            look.setTitleLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+            look.setContentInsets(NSDirectionalEdgeInsets { top: 6.0, leading: 2.0, bottom: 6.0, trailing: 2.0 });
             look.setAttributedTitle(Some(&written(&one.name, &face(BODY, 17.5), &colour, 0.0)));
         } else {
             look.setImage(UIImage::systemImageNamed(&text(one.icon)).as_deref());
@@ -2146,6 +2512,11 @@ impl Screen {
         }
         field.setDelegate(Some(ProtocolObject::from_ref(self)));
     }
+}
+
+/// Where the letters of a row begin: so much Apple's own rows leave at each side.
+fn edge() -> f64 {
+    if UIDevice::currentDevice(mtm()).userInterfaceIdiom() == UIUserInterfaceIdiom::Pad { 20.0 } else { 16.0 }
 }
 
 /// A choice of a few in his colours: black letters on the one that is chosen.

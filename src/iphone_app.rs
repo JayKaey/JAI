@@ -727,16 +727,47 @@ async fn install(vault: &Vault, to: &mut Way, phone: &Phone, pc: &Value, asks: b
     let http = reqwest::Client::new();
     let (session, email) = session(vault, asks).await?;
     says("Fetching the app", 0.2);
-    let (app, version) = the_app(&http, pc).await?;
-    says("Signing the app at Apple", 0.35);
     let mut loader = loader(vault, session, email, asks);
     let team = loader.get_team().await.map_err(plain)?;
     loader.get_dev_session().ensure_device_registered(&team, &phone.name, &phone.udid, None).await.map_err(plain)?;
-    let none: Option<fn(f32) -> std::future::Ready<()>> = None;
-    let (signed, _) = loader.sign_app(app, Some(team), none, None, Some(&phone.udid)).await.map_err(plain)?;
-    let profile = std::fs::read(signed.join("embedded.mobileprovision")).map_err(|e| e.to_string())?;
-    says("Putting the app on the phone", 0.6);
-    to.brings(&signed).await?;
+    let mut parts = true;
+    let (profile, version) = loop {
+        let (app, version) = the_app(&http, pc).await?;
+        // (What shows its timers on the lock screen is a program of its own in it. Where Apple or the phone takes that from nobody who
+        // pays nothing, the app goes without.)
+        let second = app.join("PlugIns");
+        parts &= second.is_dir();
+        if !parts {
+            let _ = std::fs::remove_dir_all(second);
+        }
+        says("Signing the app at Apple", 0.35);
+        let none: Option<fn(f32) -> std::future::Ready<()>> = None;
+        let signed = match loader.sign_app(app, Some(team.clone()), none, None, Some(&phone.udid)).await.map_err(plain) {
+            Ok((signed, _)) => signed,
+            Err(why) if parts => {
+                warn!("[IPHONE APP] {}: not signed with its second part ({why})", phone.name);
+                parts = false;
+                continue;
+            }
+            Err(why) => return Err(why),
+        };
+        let profile = std::fs::read(signed.join("embedded.mobileprovision")).map_err(|e| e.to_string())?;
+        says("Putting the app on the phone", 0.6);
+        let mut brought = to.brings(&signed).await;
+        // (The line may have broken: once more, over a new one. A phone that doesn't answer any more is no reason to leave anything out.)
+        if brought.is_err() {
+            *to = way(vault, phone).await?;
+            brought = to.brings(&signed).await;
+        }
+        match brought {
+            Ok(()) => break (profile, version),
+            Err(why) if parts => {
+                warn!("[IPHONE APP] {}: not with its second part ({why})", phone.name);
+                parts = false;
+            }
+            Err(why) => return Err(why),
+        }
+    };
     let _ = std::fs::remove_dir_all("phone_app/unpacked");
     let all = ends(&profile).ok_or("The signature says no day.")?;
     Ok((all, number(&profile).unwrap_or_default(), version))

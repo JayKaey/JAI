@@ -1,7 +1,7 @@
 //! The app on the phone: one window with J.A.I.'s page (`door` serves it, `hub` is what it can do besides), and what the
 //! phone's own frameworks do for it. All of UIKit runs on the main thread.
 
-use crate::actions::{self, Action, Native, Plan, Prefs};
+use crate::actions::{self, Action, Native, Plan};
 use crate::door::Door;
 use crate::hub::{Done, Home, Hub, Phone};
 use crate::line::{Keeper, Places};
@@ -230,6 +230,7 @@ fn drawing(key: &str) -> Option<Retained<UIImage>> {
         "talk" => "dot.radiowaves.left.and.right",
         "touch" => "arrow.up.and.down.and.arrow.left.and.right",
         "control" => "slider.vertical.3",
+        "alarm" => "alarm",
         _ => "line.3.horizontal",
     }))
 }
@@ -457,6 +458,7 @@ fn build(delegate: &Delegate) {
     hub.on(Box::new(Me { sound: Arc::clone(&sound) }));
     let known = !places.key().is_empty();
     let _ = PARTS.set(Parts { places, hub, door, sound });
+    crate::alarms::hears();
     // (The app opens where he is talked to.)
     on_main(move || screens::begins(known));
     watch_the_way();
@@ -490,6 +492,16 @@ fn build(delegate: &Delegate) {
         "pc" => after(3000, || screens::control(crate::pages::Part::Pc)),
         "widgets" => after(3000, || screens::control(crate::pages::Part::Widgets)),
         "more" => after(3000, || screens::goes("more")),
+        "alarm" | "rings" => after(3000, || screens::goes("alarm")),
+        "night" => keeps("night_trial", "http://127.0.0.1:8099"),
+        "timers" => {
+            let now = crate::alarms::now();
+            let timer = |id: &str, name: &str, long: u64, left: u64, rests: bool| crate::alarms::Timer { id: id.into(), name: name.into(), long, ends: now + left * 1000, rests: rests.then_some(left * 1000) };
+            keeps("timers", &crate::alarms::written(&[timer("p", "Pizza", 720, 513, false), timer("t", "", 300, 128, true)]));
+            after(3000, || screens::alarm_example("timers"));
+        }
+        "one-alarm" => after(3000, || screens::alarm_example("one")),
+        "tones" => after(3000, || screens::alarm_example("tones")),
         _ => {}
     }
     // (For a picture: a touch on the third key of the bar.)
@@ -651,7 +663,7 @@ impl Phone for Me {
             json!({
                 "device": of.model().to_string(), "model": machine(), "os": of.systemVersion().to_string(), "app": env!("CARGO_PKG_VERSION"),
                 "kinds": actions::KINDS, "battery": if level < 0.0 { Value::Null } else { json!(level) }, "charging": charging,
-                "expires": ends(), "id": brought()["id"], "ended": Drawer.read("ended"), "may": may(),
+                "expires": ends(), "id": brought()["id"], "ended": Drawer.read("ended"), "may": may(), "timers": crate::alarms::told(), "rings": crate::alarms::ring(),
             })
         })
         .unwrap_or_default()
@@ -691,7 +703,7 @@ fn machine() -> String {
 /// Every order is answered, truthfully, once the phone knows how it went.
 fn run(order: Action, done: Done) {
     let Some(parts) = PARTS.get() else { return done(false, "The app is still starting.".into()) };
-    match actions::plan(&order, &Prefs::default()) {
+    match actions::plan(&order) {
         Plan::Fail(e) => done(false, e),
         Plan::Url(u) => device::open_url(&u, done),
         Plan::Contact { name, kind, args } => device::find_number(name, move |r| {
@@ -714,7 +726,7 @@ fn run(order: Action, done: Done) {
             if in_front() {
                 notice(&text);
             } else {
-                device::notify("J.A.I.", &text, 1.0, "", Box::new(|_, _| {}));
+                device::tells(&text, false);
             }
             done(true, "Shown.".into());
         }
@@ -790,6 +802,7 @@ define_class!(
     unsafe impl UIApplicationDelegate for Delegate {
         #[unsafe(method(application:didFinishLaunchingWithOptions:))]
         fn did_finish(&self, _app: &UIApplication, _opts: Option<&NSDictionary<UIApplicationLaunchOptionsKey, AnyObject>>) -> bool {
+            crate::alarms::wakes();
             build(self);
             true
         }
@@ -804,9 +817,13 @@ define_class!(
             jai::in_front(true);
             parts.places.awake(Duration::from_secs(60));
             screens::awake(true);
+            crate::alarms::opened();
+            crate::night::ends();
             std::thread::spawn(move || {
                 opens_again();
                 parts.hub.again();
+                crate::alarms::tidies();
+                crate::alarms::looks(false);
             });
         }
 
@@ -820,9 +837,15 @@ define_class!(
             Drawer.keep("ended", &format!("iOS warned that memory is short: {} MB left", unsafe { os_proc_available_memory() } / 1_000_000));
         }
 
+        #[unsafe(method(applicationWillResignActive:))]
+        fn leaves(&self, _app: &UIApplication) {
+            crate::night::waits();
+        }
+
         #[unsafe(method(applicationDidEnterBackground:))]
         fn did_leave(&self, _app: &UIApplication) {
             screens::awake(false);
+            crate::alarms::asks_to_be_woken();
             #[cfg(feature = "inside")]
             jai::in_front(false);
             with(|a| {
@@ -831,6 +854,12 @@ define_class!(
                     unsafe { m.stopUpdatingLocation() };
                 }
             });
+        }
+
+        /// What the phone carried on for the app is done (`night`).
+        #[unsafe(method(application:handleEventsForBackgroundURLSession:completionHandler:))]
+        fn carried(&self, _app: &UIApplication, _name: &NSString, done: &DynBlock<dyn Fn()>) {
+            crate::night::carried(done.copy());
         }
 
         #[unsafe(method(application:openURL:options:))]

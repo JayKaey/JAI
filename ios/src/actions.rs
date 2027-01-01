@@ -6,7 +6,7 @@ use serde_json::Value;
 
 /// The kinds this app announces in its hello.
 pub const KINDS: &[&str] = &[
-    "call", "facetime", "sms", "whatsapp", "mail", "open_url", "open_app", "maps", "music", "timer", "alarm", "reminder", "torch",
+    "call", "facetime", "sms", "whatsapp", "mail", "open_url", "open_app", "maps", "music", "timer", "alarms", "reminder", "torch",
     "brightness", "shortcut", "clipboard", "speak", "show", "locate", "battery", "ring", "volume",
 ];
 
@@ -31,6 +31,10 @@ pub fn parse_events(body: &str) -> Result<Events, String> {
         .map(|a| {
             a.iter()
                 .filter_map(|x| {
+                    // (A timer is for the device he said it to: every one of his hears of it.)
+                    if x["args"]["device"].as_str().is_some_and(|device| device != *crate::wire::DEVICE.get().unwrap_or(&"iPhone")) {
+                        return None;
+                    }
                     Some(Action { id: x["id"].as_i64()?, kind: x["kind"].as_str()?.to_string(), args: x["args"].clone() })
                 })
                 .collect()
@@ -44,9 +48,11 @@ pub enum Native {
     /// (`query`: what was asked for; `uri`: the thing itself, where he found it; `list`: the playlist a song is to play in, and the rest
     /// of it after that: `mixed`, or as it stands there.)
     Music { cmd: String, query: String, uri: String, list: String, mixed: bool },
-    Timer { seconds: u32, label: String },
+    /// "set" (a new one, `name`: what it is for), or what becomes of one that runs.
+    Timer { cmd: String, name: String, seconds: f64 },
+    /// His alarms are others than before: the phone looks, and rings with them. `stop`: the one that rings falls silent first.
+    Alarms { stop: bool },
     /// A notification at the next HH:MM (no Shortcut made).
-    Alarm { hour: u32, minute: u32, label: String },
     Reminder { text: String, due: Option<Due> },
     Torch { on: bool, level: f32 },
     Brightness(f32),
@@ -77,13 +83,6 @@ pub enum Plan {
     Contact { name: String, kind: String, args: Value },
     Native(Native),
     Fail(String),
-}
-
-/// What the settings sheet holds that changes a plan.
-#[derive(Default, Clone)]
-pub struct Prefs {
-    /// The Shortcut that sets an alarm; empty = the app makes a notification instead.
-    pub alarm_shortcut: String,
 }
 
 fn text(a: &Value, k: &str) -> String {
@@ -147,7 +146,7 @@ pub fn url_for(kind: &str, to: &str, a: &Value) -> Result<String, String> {
     }
 }
 
-pub fn plan(act: &Action, prefs: &Prefs) -> Plan {
+pub fn plan(act: &Action) -> Plan {
     let a = &act.args;
     match act.kind.as_str() {
         "call" | "facetime" | "sms" | "whatsapp" => {
@@ -213,15 +212,12 @@ pub fn plan(act: &Action, prefs: &Prefs) -> Plan {
             }
         }
         "volume" => Plan::Native(Native::Volume { to: number(a, "level").map(|l| (l / 100.0).clamp(0.0, 1.0) as f32), by: number(a, "by").map_or(0.0, |by| (by / 100.0) as f32), back: flag(a, "back") == Some(true) }),
+        "timer" if !text(a, "cmd").is_empty() => Plan::Native(Native::Timer { cmd: text(a, "cmd"), name: text(a, "name"), seconds: number(a, "seconds").unwrap_or(0.0) }),
         "timer" => match number(a, "seconds") {
-            Some(s) if s >= 1.0 && s <= 86_400.0 * 7.0 => Plan::Native(Native::Timer { seconds: s as u32, label: text(a, "label") }),
-            _ => Plan::Fail("A timer needs between 1 second and 7 days.".into()),
+            Some(s) if (1.0..86_400.0).contains(&s) => Plan::Native(Native::Timer { cmd: "set".into(), name: text(a, "label"), seconds: s }),
+            _ => Plan::Fail("a timer runs from a second to a day.".into()),
         },
-        "alarm" => match parse_hhmm(&text(a, "time")) {
-            None => Plan::Fail("An alarm needs a time as HH:MM.".into()),
-            Some((h, m)) if prefs.alarm_shortcut.is_empty() => Plan::Native(Native::Alarm { hour: h, minute: m, label: text(a, "label") }),
-            Some((h, m)) => Plan::Url(shortcut_url(&prefs.alarm_shortcut, &format!("{h:02}:{m:02}"))),
-        },
+        "alarms" => Plan::Native(Native::Alarms { stop: a["stop"] == true }),
         "reminder" => {
             let t = text(a, "text");
             if t.is_empty() {
@@ -261,23 +257,6 @@ pub fn shortcut_url(name: &str, input: &str) -> String {
     let inp = if input.is_empty() { String::new() } else { format!("&input=text&text={}", percent_encode(input)) };
     // (x-error: a Shortcut Sir has not made yet comes back as its error, not as silence.)
     format!("shortcuts://x-callback-url/run-shortcut?name={}{inp}&x-success=jai://done&x-error=jai://failed", percent_encode(name))
-}
-
-/// "07:30", "7:30", "7", "19.30", "07:30:00" -> (7, 30).
-pub fn parse_hhmm(s: &str) -> Option<(u32, u32)> {
-    let mut it = s.trim().split([':', '.']);
-    let h: u32 = it.next()?.trim().parse().ok()?;
-    let m: u32 = match it.next() {
-        Some(m) => m.trim().parse().ok()?,
-        None => 0,
-    };
-    (h < 24 && m < 60).then_some((h, m))
-}
-
-/// Seconds from `now` (seconds into the day) to the next HH:MM; a time that has just passed is tomorrow's.
-pub fn secs_until(h: u32, m: u32, now: u32) -> u32 {
-    let t = h * 3600 + m * 60;
-    if t > now { t - now } else { t + 86_400 - now }
 }
 
 /// "2026-12-10T18:30", "2026-12-10 18:30:00", "2026-12-10" (-> 09:00), any zone suffix ignored (local time).
@@ -363,7 +342,7 @@ mod tests {
         Action { id: 1, kind: kind.into(), args }
     }
     fn p(kind: &str, args: Value) -> Plan {
-        plan(&act(kind, args), &Prefs::default())
+        plan(&act(kind, args))
     }
 
     #[test]
@@ -434,32 +413,16 @@ mod tests {
 
     #[test]
     fn timers_accept_numbers_and_strings_and_refuse_nonsense() {
-        assert_eq!(p("timer", json!({"seconds":600,"label":"Tee"})), Plan::Native(Native::Timer { seconds: 600, label: "Tee".into() }));
-        assert_eq!(p("timer", json!({"seconds":"90"})), Plan::Native(Native::Timer { seconds: 90, label: String::new() }));
+        assert_eq!(p("timer", json!({"seconds":600,"label":"Tee"})), Plan::Native(Native::Timer { cmd: "set".into(), name: "Tee".into(), seconds: 600.0 }));
+        assert_eq!(p("timer", json!({"seconds":"90"})), Plan::Native(Native::Timer { cmd: "set".into(), name: String::new(), seconds: 90.0 }));
+        assert_eq!(p("timer", json!({"cmd":"add","name":"pizza","seconds":300.0})), Plan::Native(Native::Timer { cmd: "add".into(), name: "pizza".into(), seconds: 300.0 }));
+        let meant = |device: &str| parse_events(&json!({ "next": 1, "actions": [{ "id": 1, "kind": "timer", "args": { "seconds": 60, "device": device } }] }).to_string()).unwrap().actions.len();
+        assert_eq!([meant("iPhone"), meant("iPad")], [1, 0]);
+        assert_eq!(p("alarms", json!({})), Plan::Native(Native::Alarms { stop: false }));
+        assert_eq!(p("alarms", json!({"stop":true})), Plan::Native(Native::Alarms { stop: true }));
         assert!(matches!(p("timer", json!({"seconds":0})), Plan::Fail(_)));
         assert!(matches!(p("timer", json!({"seconds":-5})), Plan::Fail(_)));
         assert!(matches!(p("timer", json!({})), Plan::Fail(_)));
-    }
-
-    #[test]
-    fn alarm_via_shortcut_or_notification() {
-        assert_eq!(p("alarm", json!({"time":"7:05"})), Plan::Native(Native::Alarm { hour: 7, minute: 5, label: String::new() }));
-        let with = plan(&act("alarm", json!({"time":"06:30"})), &Prefs { alarm_shortcut: "JAI Alarm".into() });
-        assert_eq!(with, Plan::Url("shortcuts://x-callback-url/run-shortcut?name=JAI%20Alarm&input=text&text=06%3A30&x-success=jai://done&x-error=jai://failed".into()));
-        assert!(matches!(p("alarm", json!({"time":"25:00"})), Plan::Fail(_)));
-        assert!(matches!(p("alarm", json!({})), Plan::Fail(_)));
-    }
-
-    #[test]
-    fn times_and_waiting_seconds() {
-        assert_eq!(parse_hhmm("07:30:00"), Some((7, 30)));
-        assert_eq!(parse_hhmm("19.45"), Some((19, 45)));
-        assert_eq!(parse_hhmm("7"), Some((7, 0)));
-        assert_eq!(parse_hhmm("24:00"), None);
-        assert_eq!(parse_hhmm("ab"), None);
-        assert_eq!(secs_until(7, 0, 6 * 3600), 3600);
-        assert_eq!(secs_until(7, 0, 7 * 3600), 86_400);
-        assert_eq!(secs_until(0, 0, 23 * 3600 + 3000), 600);
     }
 
     #[test]

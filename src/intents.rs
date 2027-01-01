@@ -1351,7 +1351,7 @@ fn timer_command(s: &str) -> Option<Value> {
         None => (of(&format!("{said} {}", name("n2")?))?, name("n5")),
     };
     // "a 10 minute pasta timer", "stell einen Nudeltimer auf 10 Minuten": the timer's own name.
-    let named = named.filter(|n| !matches!(*n, "a" | "an" | "the" | "my" | "new" | "another" | "kitchen" | "egg" | "countdown" | "der" | "die" | "das" | "neuen" | "me" | "mich" | "now" | "it"));
+    let named = named.filter(|n| !matches!(*n, "a" | "an" | "the" | "my" | "new" | "another" | "kitchen" | "egg" | "countdown" | "der" | "die" | "das" | "neuen" | "me" | "mich" | "now" | "it" | "hour" | "minute" | "second"));
     let label = crate::widgets::timer_name(secs);
     let (id, label) = match named {
         Some(name) => (format!("timer_{name}"), format!("{name} timer")),

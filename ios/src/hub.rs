@@ -91,6 +91,7 @@ pub struct Hub {
     waits: AtomicBool,
     /// Where what he takes along from the PC is put, for J.A.I. inside the app.
     along: OnceLock<PathBuf>,
+    hands: Mutex<()>,
 }
 
 /// A few sentences at a time, the first by itself: it sounds the sooner.
@@ -132,6 +133,7 @@ impl Hub {
             turn: AtomicU64::new(0),
             waits: AtomicBool::new(false),
             along: OnceLock::new(),
+            hands: Mutex::default(),
         });
         let (to, from) = channel();
         *lock(&this.sound) = Some(to);
@@ -149,16 +151,40 @@ impl Hub {
         let _ = std::thread::Builder::new().name("him along".into()).stack_size(512 * 1024).spawn(move || of.takes_models());
     }
 
+    /// What he noted inside the app without the PC.
+    fn journal(&self) -> Option<PathBuf> {
+        self.along.get().map(|into| into.with_file_name("without_the_pc.jsonl"))
+    }
+
+    /// Whether the PC lacks something of that.
+    pub fn owes_the_pc(&self) -> bool {
+        self.journal().is_some_and(|journal| journal.exists() || journal.with_extension("sent").exists())
+    }
+
+    /// Keeps something beside him inside the app, for when he runs there.
+    pub fn keeps_beside(&self, name: &str, what: &str) {
+        if let Some(file) = self.along.get().map(|into| into.with_file_name(name)) {
+            if std::fs::read_to_string(&file).ok().as_deref() != Some(what) {
+                let _ = std::fs::write(file, what);
+            }
+        }
+    }
+
     /// What Sir had written down without the PC, by J.A.I. inside the app: the PC gets it as soon as it is there again.
-    fn hands_over(&self) {
-        let Some(journal) = self.along.get().map(|into| into.with_file_name("without_the_pc.jsonl")).filter(|_| !self.places.is_inside()) else { return };
+    /// (`woken`: by the phone, for a moment: to the PC itself then, and to nobody in its place.)
+    pub fn hands_over(&self, woken: bool) {
+        // (Two at once would tell it twice.)
+        let _one = lock(&self.hands);
+        let Some(journal) = self.journal().filter(|_| woken || !self.places.is_inside()) else { return };
         // (He inside may write on meanwhile: that begins a new one.)
         let sent = journal.with_extension("sent");
         if !sent.exists() && std::fs::rename(&journal, &sent).is_err() {
             return;
         }
         let Ok(all) = std::fs::read(&sent) else { return };
-        if matches!(self.places.ask("POST", "/api/phone/journal", Some(("application/octet-stream", &all)), Duration::from_secs(60)), Ok((200, _))) && !self.places.is_inside() {
+        let (to, body) = ("/api/phone/journal", Some(("application/octet-stream", all.as_slice())));
+        let went = if woken { self.places.ask_the_pc("POST", to, body, Duration::from_secs(12)) } else { self.places.ask("POST", to, body, Duration::from_secs(60)) };
+        if matches!(went, Ok((200, _))) && (woken || !self.places.is_inside()) {
             let _ = std::fs::remove_file(&sent);
         }
     }
@@ -269,9 +295,9 @@ impl Hub {
         }
     }
 
-    /// What a request says where the phone itself plays: then "pause" means the phone.
-    fn plays(&self) -> &'static str {
-        if self.phone().is_some_and(Phone::plays) { "&plays=1" } else { "" }
+    /// What a request says of the phone: it has a clock of its own (a timer set here rings here), and it plays (then "pause" means the phone).
+    fn has(&self) -> &'static str {
+        if self.phone().is_some_and(Phone::plays) { "&clock=1&plays=1" } else { "&clock=1" }
     }
 
     /// Whether the microphone is wanted open.
@@ -348,7 +374,7 @@ impl Hub {
     /// order already. Whether he did something.
     fn afar(self: &Arc<Self>, heard: &Heard) -> bool {
         let at = lock(&self.now).at.clone();
-        let path = format!("/api/voice?afar=1&views=1&at={at}{}{}", self.plays(), if heard.sound { "&sound=1" } else if heard.so_far { "&maybe=1" } else { "" });
+        let path = format!("/api/voice?afar=1&views=1&at={at}{}{}", self.has(), if heard.sound { "&sound=1" } else if heard.so_far { "&maybe=1" } else { "" });
         let Ok((200, body)) = self.places.ask("POST", &path, Some(("application/octet-stream", &bytes(&heard.pcm))), Duration::from_secs(190)) else { return false };
         let Ok(answer) = serde_json::from_slice::<Value>(&body) else { return false };
         // (Not for him: nothing of it is kept.)
@@ -434,7 +460,7 @@ impl Hub {
         // (Perhaps he has done it already, or is at it: `shows`.)
         let early = lock(&self.early).take();
         let answer = early.unwrap_or_else(|| {
-            match self.places.ask("POST", &format!("/api/voice?views=1&at={at}{}", self.plays()), Some(("application/octet-stream", &bytes(&pcm))), Duration::from_secs(190)) {
+            match self.places.ask("POST", &format!("/api/voice?views=1&at={at}{}", self.has()), Some(("application/octet-stream", &bytes(&pcm))), Duration::from_secs(190)) {
                 Ok((_, body)) => serde_json::from_slice(&body).unwrap_or_else(|_| json!({ "error": "The PC said nothing that can be read." })),
                 Err(why) => json!({ "error": why }),
             }
@@ -464,7 +490,7 @@ impl Hub {
     fn shows(self: &Arc<Self>, pcm: &[i16]) {
         let Ok(mut early) = self.early.try_lock() else { return };
         let at = lock(&self.now).at.clone();
-        let path = format!("/api/voice?views=1&maybe=1&at={at}{}", self.plays());
+        let path = format!("/api/voice?views=1&maybe=1&at={at}{}", self.has());
         let Ok((200, body)) = self.places.ask("POST", &path, Some(("application/octet-stream", &bytes(pcm))), Duration::from_secs(190)) else { return };
         let answer: Value = serde_json::from_slice(&body).unwrap_or_default();
         if answer["heard"].as_str().is_some_and(|heard| !heard.is_empty()) {
@@ -548,6 +574,12 @@ impl Hub {
 
     // ---- what the PC asks of the phone ----
 
+    /// Tells what the phone is, and how many timers run on it.
+    pub fn greets(&self) -> Result<(u16, Vec<u8>), String> {
+        let about = self.phone().map(Phone::about).unwrap_or_default();
+        self.places.ask("POST", "/api/phone/hello", Some(("application/json", about.to_string().as_bytes())), Duration::from_secs(15))
+    }
+
     fn orders(self: Arc<Self>) {
         let (mut told, mut since, mut took): (Option<Instant>, Option<i64>, Option<Instant>) = (None, None, None);
         let mut misses = 0;
@@ -557,8 +589,7 @@ impl Hub {
                 continue;
             }
             if told.is_none_or(|at| at.elapsed() > Duration::from_secs(60)) {
-                let about = self.phone().map(Phone::about).unwrap_or_default();
-                let hello = self.places.ask("POST", "/api/phone/hello", Some(("application/json", about.to_string().as_bytes())), Duration::from_secs(15));
+                let hello = self.greets();
                 // (He says where he is found from now on: at home, and in the world.)
                 if let Some(pc) = hello.ok().filter(|(status, _)| *status == 200).and_then(|(_, body)| serde_json::from_slice::<Value>(&body).ok()) {
                     if let (Some(until), Some(phone)) = (pc["until"].as_i64(), self.phone()) {
@@ -570,7 +601,7 @@ impl Hub {
                     }
                 }
                 told = Some(Instant::now());
-                self.hands_over();
+                self.hands_over(false);
                 // (At home often: it is two megabytes, and what Sir puts on a list now he may ask for on the way.)
                 let often = Duration::from_secs(if self.places.at_home() { 20 * 60 } else { 3 * 3600 });
                 if took.is_none_or(|at| at.elapsed() > often) && self.take_along() {
@@ -651,7 +682,7 @@ pub struct Home(pub Arc<Hub>);
 
 impl House for Home {
     fn adds(&self) -> &'static str {
-        if self.0.plays().is_empty() { "" } else { "X-Phone-Plays: 1\r\n" }
+        if self.0.phone().is_some_and(Phone::plays) { "X-Phone-Clock: 1\r\nX-Phone-Plays: 1\r\n" } else { "X-Phone-Clock: 1\r\n" }
     }
 
     #[cfg(feature = "demo")]

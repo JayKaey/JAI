@@ -215,7 +215,12 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
         "manage_finances_and_goals" => f.finance.tool(tools, args),
         "smart_folder_cleanup" => f.janitor.tool(tools, args).await,
         "undo_last_cleanup" => f.janitor.undo(),
-        "set_smart_morning_alarm" => f.alarm.tool(tools, args),
+        "set_smart_morning_alarm" => {
+            crate::phone_alarms::joined(&f.alarm);
+            let (before, there) = (f.alarm.stamp(), crate::smart_alarm::on_his_phone());
+            let said = f.alarm.tool(tools, args);
+            crate::phone_alarms::handed_on(tools, before, there && !crate::smart_alarm::on_his_phone(), said).await
+        }
         other => Err(format!("Unknown field-system tool '{other}'.")),
     }
 }
@@ -554,7 +559,7 @@ pub fn route_text(text: &str) -> Option<Route> {
     let waking = (WAKING.is_match(&lower) || ANOTHER_NAME.is_match(&lower)) && !sleeps_on && !has(&lower, &[" nicht "]);
     let moves = MOVES.is_match(&lower);
     // ("Push my alarm back by half an hour", "make my alarm ten minutes earlier".)
-    static SHIFTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:move|push|shift|put|bring|make|set|delay) (?:my |the |that )?(?P<day>tomorrow'?s |\w+day'?s? )?alarm (?:clock )?(?P<way>back|forward|up|later|earlier)?(?: ?by)? ?(?P<span>(?:an?|half an|\w+|\d+) (?:hours?|minutes?|mins?))(?: (?P<way2>back|forward|up|later|earlier))?(?: (?:(?P<on>tomorrow|today|(?:on )?\w+day)|(?P<once>next time)))?(?: please)?[.!?]*$").unwrap());
+    static SHIFTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:move|push|shift|put|bring|make|set|delay) (?:(?:my |the |that )?(?P<day>tomorrow'?s |\w+day'?s? )?|(?:my|the|that) (?P<name>(?:[\p{L}-]+ ){1,2}?))alarm (?:clock )?(?P<way>back|forward|up|later|earlier)?(?: ?by)? ?(?P<span>(?:an?|half an|\w+|\d+) (?:hours?|minutes?|mins?))(?: (?P<way2>back|forward|up|later|earlier))?(?: (?:(?P<on>tomorrow|today|(?:on )?\w+day)|(?P<once>next time)))?(?: please)?[.!?]*$").unwrap());
     let shifted = SHIFTS.captures(&lower).and_then(|c| Some((c.name("way").or(c.name("way2"))?.as_str().to_string(), crate::later::span_secs(&c["span"])? / 60, c)));
     if let Some((way, minutes, c)) = shifted {
         let mut args = json!({ "action": "move", "by_minutes": if matches!(way.as_str(), "forward" | "up" | "earlier") { -minutes } else { minutes } });
@@ -562,6 +567,10 @@ pub fn route_text(text: &str) -> Option<Route> {
             args["day"] = json!(day.as_str().trim().trim_end_matches("'s").trim_start_matches("on ").replace("tomorrows", "tomorrow"));
         } else if c.name("once").is_some() {
             args["once"] = json!(true);
+        }
+        // ("My school alarm".)
+        if let Some(name) = c.name("name").and_then(|_| crate::smart_alarm::name_in(&lower)) {
+            args["which"] = json!(name);
         }
         return verbatim("set_smart_morning_alarm", args);
     }
@@ -638,10 +647,10 @@ pub fn route_text(text: &str) -> Option<Route> {
             "at", "by", "um", "for", "für", "auf", "gegen", "alarm", "tomorrow", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", // to set one, and
             "the", "my", "that", "this", "only", "den", "der", "dem", "meinen", "and", "und", "except", "but", "außer", "not", // to switch it off
         ];
-        let behind: &[&str] = if moves { &["from", "to", "von", "auf"] } else if cancels { &STANDS_BEHIND } else { &STANDS_BEHIND[..16] };
+        let behind: &[&str] = if moves { &["from", "to", "von", "auf", "the", "my", "for"] } else if cancels { &STANDS_BEHIND } else { &STANDS_BEHIND[..16] };
         let mut figures = crate::listening_lock::times_in_figures(text, behind);
         // ("The alarms at seven and at eight": each of them.)
-        for _ in 0..if cancels { 4 } else { 0 } {
+        for _ in 0..if cancels { 4 } else { usize::from(moves) } {
             match figures.as_deref().and_then(|read| crate::listening_lock::times_in_figures(read, behind)) {
                 Some(more) => figures = Some(more),
                 None => break,
@@ -701,6 +710,8 @@ pub fn route_text(text: &str) -> Option<Route> {
                 // ("Move tomorrow's alarm": that day's alone.)
                 if let Some(day) = day() {
                     args["day"] = json!(day);
+                } else if let Some(name) = crate::smart_alarm::name_in(&lower) {
+                    args["which"] = json!(name);
                 }
                 return verbatim("set_smart_morning_alarm", args);
             }
@@ -1298,6 +1309,12 @@ mod tests {
         assert_eq!(args("change tomorrow's alarm from 7 to 8").1, json!({"action": "move", "wake_time": "08:00", "from": "07:00", "day": "tomorrow"}));
         assert_eq!(args("change the alarm from 7 to 8").1, json!({"action": "move", "wake_time": "08:00", "from": "07:00"}));
         assert_eq!(args("Move my alarm from half past six to seven.").1, json!({"action": "move", "wake_time": "07:00", "from": "06:30"}));
+        assert_eq!(args("Move the school alarm to 7").1, json!({"action": "move", "wake_time": "07:00", "which": "school"}));
+        assert_eq!(args("change my morning alarm to 8").1, json!({"action": "move", "wake_time": "08:00", "which": "morning"}));
+        assert_eq!(args("push my school alarm back by ten minutes").1, json!({"action": "move", "by_minutes": 10, "which": "school"}));
+        assert_eq!(args("push my alarm back by ten minutes").1, json!({"action": "move", "by_minutes": 10}));
+        assert_eq!(args("change the seven o'clock alarm to eight").1, json!({"action": "move", "wake_time": "08:00", "from": "07:00"}));
+        assert_eq!(args("move my usual alarm to half past six").1, json!({"action": "move", "wake_time": "06:30"}));
         assert_eq!(args("Wann klingelt mein Wecker?").1, json!({"action": "list"}));
         assert_eq!(args("Kannst du mich in einer Stunde wecken").1["in_minutes"], 60.0);
         assert_eq!(args("snooze the alarm").1, json!({"action": "snooze"}));

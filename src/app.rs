@@ -895,7 +895,10 @@ impl Jai {
         tokio::spawn(async move {
             loop {
                 match pim_events.recv().await {
-                    Ok(crate::pim::PimEvent::Alert(message)) => app.raise_alert(message),
+                    Ok(crate::pim::PimEvent::Alert(message)) => {
+                        crate::phone_alarms::news(app.tools(), &message);
+                        app.raise_alert(message);
+                    }
                     Ok(crate::pim::PimEvent::Pulse { path, alert }) => app.emit(HudEvent::CorePulse { path, alert }),
                     Err(broadcast::error::RecvError::Lagged(_)) => {}
                     Err(broadcast::error::RecvError::Closed) => break,

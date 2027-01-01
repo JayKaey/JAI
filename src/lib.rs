@@ -340,6 +340,7 @@ mod onnx_cut;
 mod voice_block;
 mod persona;
 mod phonemizer;
+mod phone_alarms;
 mod phone_ear;
 mod phone_link;
 mod phone_self;

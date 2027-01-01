@@ -4,6 +4,7 @@
 //! the app acts on the phone. The phone only records, plays and acts; the PC hears, thinks and
 //! speaks (`tts::TtsController::render`).
 
+use crate::crash_guard::lock;
 use crate::stark::StarkSystems;
 use crate::tools::ToolContext;
 use crate::pattern::Regex;
@@ -70,6 +71,12 @@ impl PhoneLink {
 
     /// `POST /api/phone/hello`: keeps the latest as the phone's status; the answer.
     pub fn hello(&self, body: &Value) -> Value {
+        let device: String = body["device"].as_str().unwrap_or("iPhone").chars().take(20).collect();
+        runs_there(&device, &body["timers"]);
+        // (An iPad beside the iPhone that rings knows nothing of it.)
+        if body["rings"] == true || crate::phone_alarms::rings_on(&device) {
+            crate::smart_alarm::rings_on_his_phone(body["rings"] == true);
+        }
         let mut st = self.state();
         st.hello = Some(body.clone());
         st.seen = Some(Instant::now());
@@ -283,10 +290,12 @@ pub fn build_action(raw: &Value) -> Result<(String, Value), String> {
             };
             json!({ "cmd": cmd, "query": text(&["query", "song", "artist", "title"]), "uri": text(&["uri"]), "list": text(&["list"]), "name": text(&["name"]), "shuffled": (a["shuffled"] == true).then_some(true) })
         }
+        // (What becomes of one that runs there, or how long it still does.)
+        "timer" if a["cmd"].is_string() => json!({ "cmd": a["cmd"], "name": text(&["name"]), "seconds": a["seconds"].as_f64(), "device": text(&["device"]) }),
         "timer" => {
             let num = |k: &str| a[k].as_f64().or_else(|| a[k].as_str().and_then(|s| s.trim().parse().ok()));
             let secs = num("seconds").or_else(|| num("minutes").map(|m| m * 60.0)).or_else(|| num("hours").map(|h| h * 3600.0)).filter(|s| *s >= 1.0);
-            json!({ "seconds": secs.ok_or("I need a length of time for that, Sir.")?.round() as u64, "label": text(&["label", "title"]) })
+            json!({ "seconds": secs.ok_or("I need a length of time for that, Sir.")?.round() as u64, "label": text(&["label", "title"]), "device": text(&["device"]) })
         }
         "alarm" => {
             let time = text(&["time", "at", "wake_time"]).and_then(|t| clock(&t)).ok_or("I need a time for that alarm, Sir.")?;
@@ -323,7 +332,7 @@ pub fn build_action(raw: &Value) -> Result<(String, Value), String> {
 
 /// Every kind the phone is asked for.
 pub const KINDS: &[&str] = &[
-    "call", "facetime", "sms", "whatsapp", "mail", "open_url", "open_app", "maps", "music", "timer", "alarm", "reminder", "torch", "brightness", "shortcut", "clipboard", "speak", "show", "locate", "battery", "ring", "volume",
+    "call", "facetime", "sms", "whatsapp", "mail", "open_url", "open_app", "maps", "music", "timer", "alarm", "reminder", "torch", "brightness", "shortcut", "clipboard", "speak", "show", "locate", "battery", "ring", "volume", "alarms",
 ];
 
 /// "7", "7:30", "07.30", "7 pm", "19 Uhr" as "HH:MM".
@@ -383,6 +392,11 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
     }
     match name {
         STATUS => tools.stark.phone.battery_line(),
+        _ if args["kind"] == "alarm" => {
+            let (_, alarm) = build_action(args)?;
+            let set = Box::pin(tools.execute("set_smart_morning_alarm", &json!({ "action": "set", "wake_time": alarm["time"], "label": alarm["label"] }))).await;
+            if set.success { Ok(set.output) } else { Err(set.output) }
+        }
         // ("Play my music on my phone" without the app: what plays here, through his page there.)
         _ if args["kind"] == "music" && !tools.stark.phone.connected() && matches!(args["args"]["cmd"].as_str(), Some("play" | "pause")) => {
             crate::phone_sound::run(tools, &json!({ "on": args["args"]["cmd"] == "play", "play": args["args"]["query"].as_str().unwrap_or("the music") })).await
@@ -436,49 +450,108 @@ async fn with_the_song(tools: &ToolContext, args: &Value) -> Value {
 
 // ---------------------------------------------------------- orders spoken into the app ----
 
-/// Turns asked of the app, running (a counter: turns may overlap).
+/// A timer on one of his devices: what it is called there (small letters), how long it is (s), and when it rings (ms; none: it rests).
+struct Runs {
+    device: String,
+    name: String,
+    long: u64,
+    due: Option<i64>,
+}
+
+/// The timers that run on his devices, by their own word (`hello`).
+static TIMERS_THERE: Mutex<Vec<Runs>> = Mutex::new(Vec::new());
+
+fn runs_there(device: &str, timers: &Value) {
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut all = lock(&TIMERS_THERE);
+    all.retain(|t| t.device != device);
+    all.extend(timers.as_array().into_iter().flatten().take(40).map(|t| Runs { device: device.into(), name: t["name"].as_str().unwrap_or("").to_lowercase(), long: t["long"].as_u64().unwrap_or(0), due: t["left"].as_i64().filter(|_| t["rests"] != true).map(|left| now + left) }));
+}
+
+/// Those of that name ("": all of them; "600": of ten minutes). One that has rung for a quarter of an hour is none any more.
+fn timers_called<T>(called: &str, of: impl Fn(&Runs) -> T) -> Vec<T> {
+    let over = chrono::Utc::now().timestamp_millis() - 900_000;
+    lock(&TIMERS_THERE).iter().filter(|t| t.due.is_none_or(|due| due > over) && (called.is_empty() || t.name.contains(called) || t.long.to_string() == called)).map(of).collect()
+}
+
+/// On which of his devices a timer of that name runs.
+pub fn timer_on(called: &str) -> Option<String> {
+    timers_called(called, |t| t.device.clone()).pop()
+}
+
+/// In how many seconds one of that name rings there; without a name the next one.
+pub fn rings_in(called: &str) -> Option<i64> {
+    let now = chrono::Utc::now().timestamp_millis();
+    timers_called(called, |t| t.due).into_iter().flatten().filter(|due| *due > now).min().map(|due| (due - now + 999) / 1000)
+}
+
+/// What a call says of a timer that runs: what it is called ("": nothing).
+fn of_timer(name: &str, args: &Value) -> Option<String> {
+    let id = args["id"].as_str().or(args["name"].as_str()).unwrap_or("").trim().to_lowercase();
+    match name {
+        "timer_left" => (!matches!(id.as_str(), "stopwatch" | "focus")).then(|| id.trim_start_matches("timer").trim_start_matches('_').to_string()),
+        "remove_widget" if id == "all timers" => Some(String::new()),
+        "create_or_update_widget" | "remove_widget" if args["type"].is_null() => id.strip_prefix("timer").map(|rest| rest.trim_start_matches('_').to_string()),
+        _ => None,
+    }
+}
+
+/// Turns that came from the phone, running (counters: turns may overlap).
 static APP_TURNS: AtomicUsize = AtomicUsize::new(0);
-
-/// A turn that came from the phone app lives while this does.
-pub struct AppTurn;
-
-impl AppTurn {
-    pub fn begin() -> Self {
-        APP_TURNS.fetch_add(1, Ordering::AcqRel);
-        Self
-    }
-}
-
-impl Drop for AppTurn {
-    fn drop(&mut self) {
-        APP_TURNS.fetch_sub(1, Ordering::AcqRel);
-    }
-}
-
 static MUSIC_THERE: AtomicUsize = AtomicUsize::new(0);
+static CLOCK_THERE: AtomicUsize = AtomicUsize::new(0);
+/// … and on which device that last one was said.
+static CLOCK_AT: Mutex<String> = Mutex::new(String::new());
 
-/// The phone itself plays something (its own Spotify) and this PC nothing: while this lives, "pause", "next song" and
-/// "louder", said there, mean the phone.
-pub struct MusicThere;
+/// What is so of a turn from the phone, as long as this lives.
+pub struct There(&'static AtomicUsize);
 
-impl MusicThere {
-    pub fn begin() -> Self {
-        MUSIC_THERE.fetch_add(1, Ordering::AcqRel);
-        Self
+impl There {
+    /// It came from the phone app, which plays the reply itself: its orders act on the phone where they can.
+    pub fn app() -> Self {
+        Self::begin(&APP_TURNS)
+    }
+
+    /// The phone itself plays something (its own Spotify) and this PC nothing: "pause", "next song" and "louder", said there, mean the phone.
+    pub fn music() -> Self {
+        Self::begin(&MUSIC_THERE)
+    }
+
+    /// It was said into the app on that device, which has a clock of its own: a timer set there runs and rings there.
+    pub fn clock(at: &str) -> Self {
+        *lock(&CLOCK_AT) = if crate::phone_sound::is_pad(at) { "iPad" } else { "iPhone" }.into();
+        Self::begin(&CLOCK_THERE)
+    }
+
+    fn begin(of: &'static AtomicUsize) -> Self {
+        of.fetch_add(1, Ordering::AcqRel);
+        Self(of)
     }
 }
 
-impl Drop for MusicThere {
+impl Drop for There {
     fn drop(&mut self) {
-        MUSIC_THERE.fetch_sub(1, Ordering::AcqRel);
+        self.0.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
-/// The phone's own action in place of a PC tool's call, where the turn is the phone's.
-pub fn in_place(name: &str, args: &Value) -> Option<Value> {
-    let music = MUSIC_THERE.load(Ordering::Acquire) > 0 && matches!(name, "control_music" | "media_and_volume_control" | "control_audio_mixer");
+/// The phone's own action in place of a PC tool's call, where the turn is the phone's. `timer_here`: one of that name runs on the PC, or
+/// the phone is out of reach. ("How long is left on the timer?", asked at the PC, means the phone's where there is no other.)
+pub fn in_place(name: &str, args: &Value, timer_here: impl FnOnce(&str) -> bool) -> Option<Value> {
+    let so = |of: &AtomicUsize| of.load(Ordering::Acquire) > 0;
+    let music = so(&MUSIC_THERE) && matches!(name, "control_music" | "media_and_volume_control" | "control_audio_mixer");
+    // (A new timer runs where it is said, and one that runs is meant where it runs.)
+    let timer = match of_timer(name, args) {
+        None => so(&CLOCK_THERE) && name == "create_or_update_widget",
+        Some(called) => timer_on(&called).is_some() && (so(&CLOCK_THERE) || !timer_here(&called)),
+    };
     // (Inside the phone there is nothing else, whoever calls: a timer that ends the music, too.)
-    (app_turn() || music || crate::platform::inside()).then(|| redirect(name, args)).flatten()
+    (app_turn() || music || timer || crate::platform::inside()).then(|| redirect(name, args)).flatten()
+}
+
+/// Whether the turn being answered was said on the phone.
+pub fn said_there() -> bool {
+    app_turn() || CLOCK_THERE.load(Ordering::Acquire) > 0 || crate::platform::inside()
 }
 
 /// Whether the turn being answered came from the phone app (it asks for the reply as audio):
@@ -492,18 +565,27 @@ pub fn redirect(name: &str, args: &Value) -> Option<Value> {
     let s = |k: &str| args[k].as_str().map(str::trim).filter(|v| !v.is_empty());
     let action = args["action"].as_str().unwrap_or("");
     let call = match name {
-        // (The phone's alarms know a time and no day: one for Saturday or every weekday rings here.)
-        "set_smart_morning_alarm" if matches!(action, "" | "set") && s("day").or(s("repeat")).is_none() => {
-            let time = match (s("wake_time"), args["in_minutes"].as_f64()) {
-                (Some(t), _) => clock(t)?,
-                (None, Some(m)) if m > 0.0 => (chrono::Local::now() + chrono::Duration::seconds((m * 60.0) as i64)).format("%H:%M").to_string(),
-                _ => return None,
-            };
-            json!({ "kind": "alarm", "args": { "time": time, "label": s("label") } })
-        }
         "create_or_update_widget" if args["type"] == "CountdownOrStopwatch" && args["mode"] != "stopwatch" => {
             let secs = args["duration_secs"].as_f64().filter(|d| *d >= 1.0)?;
-            json!({ "kind": "timer", "args": { "seconds": secs, "label": s("title") } })
+            // (One without a name of its own is called by its length there, too.)
+            let title = s("title").filter(|title| *title != crate::widgets::timer_name(secs as u64)).map(|title| crate::pim::capitalise(title.strip_suffix(" timer").unwrap_or(title)));
+            let device = Some(lock(&CLOCK_AT).clone()).filter(|_| CLOCK_THERE.load(Ordering::Acquire) > 0);
+            json!({ "kind": "timer", "args": { "seconds": secs, "label": title, "device": device } })
+        }
+        "create_or_update_widget" | "remove_widget" | "timer_left" if of_timer(name, args).is_some_and(|called| crate::platform::inside() || timer_on(&called).is_some()) => {
+            let called = of_timer(name, args)?;
+            let (cmd, seconds) = match name {
+                "remove_widget" if s("id") == Some("all timers") => ("cancel all", None),
+                "remove_widget" => ("cancel", None),
+                "timer_left" => ("left", None),
+                _ if args["pause"] == true => ("pause", None),
+                _ if args["reset"] == true => ("restart", None),
+                _ if args["start"] == true => ("go on", None),
+                _ if args["add_seconds"].is_number() => ("add", args["add_seconds"].as_f64()),
+                _ if args["set_seconds"].is_number() => ("set to", args["set_seconds"].as_f64()),
+                _ => return None,
+            };
+            json!({ "kind": "timer", "args": { "cmd": cmd, "name": called, "seconds": seconds, "device": timer_on(&called).filter(|_| cmd != "cancel all") } })
         }
         "reminders" if action == "set" => {
             let due = args["due_ms"].as_i64().and_then(chrono::DateTime::from_timestamp_millis).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%dT%H:%M:%S").to_string());
@@ -703,21 +785,19 @@ pub fn command(text: &str, from_app: bool) -> Option<(&'static str, Value)> {
     if !from_app && !re!(r"(?i)\b(?:on|auf|an|via|per|with|mit|through|over|durch|über|(?:alarm|timer|reminder)\s+(?:to|in))\s+(?:my|the|this|mein\w*|dem|diesem)\s+(?:i?phone|handy|smartphone)\b|\b(?:i?phone|handy|smartphone)(?:['’]?s\b|\s+(?:alarm|timer|countdown|reminder|wecker|erinnerung))|^(?:have|let|make|get|lass)\s+(?:my|mein\w*)\s+(?:i?phone|handy|smartphone)\b|\b(?:alarm|timer|countdown|wecker)\b.*\b(?:for|für)\s+(?:my|mein\w*)\s+(?:i?phone|handy|smartphone)[.!]?$").is_match(text) {
         return None;
     }
-    if has("alarm") || has("wecker") || re!(r"(?i)\bwake me\b").is_match(c) {
-        if re!(r"(?i)\b(?:cancel|delete|remove|stop|off|list|show|lösch\w*|aus)\b").is_match(c) {
-            return None;
-        }
-        let time = match secs_in(c) {
-            Some(secs) if re!(r"(?i)\bin\b").is_match(c) => (chrono::Local::now() + chrono::Duration::seconds(secs as i64)).format("%H:%M").to_string(),
-            _ => clock(c)?,
-        };
-        return tool("alarm", json!({ "time": time }));
+    // (His alarms are one list, and the phone rings with it: they are read as anywhere, `phone_alarms`. "On my phone" is none of it.)
+    if has("alarm") || has("alarms") || has("wecker") || re!(r"(?i)\b(?:wake me|weck mich)\b").is_match(c) {
+        let said = re!(r"(?i)\s+(?:for|für|to|auf)$").replace(c, "").to_string();
+        return crate::features::route_text(&said).filter(|route| marked && route.tool == "set_smart_morning_alarm").map(|route| (route.tool, route.args));
     }
+    // (A timer is read as anywhere, too; `redirect` says what of it the phone does. That reading comes by here itself, with what is said in
+    // the app: so it is asked only for a sentence that names the phone.)
     if has("timer") || has("countdown") {
-        if re!(r"(?i)\b(?:cancel|delete|remove|stop|list|show|left|remaining|how|lösch\w*|wie)\b").is_match(c) {
+        if !marked {
             return None;
         }
-        return tool("timer", json!({ "seconds": secs_in(c)? }));
+        let crate::intents::Intent::Tool { name, args } = crate::intents::parse(c)? else { return None };
+        return redirect(name, &args).map(|call| (DO, call));
     }
     if let Some((due, what)) = crate::reminders::parse_request(c, chrono::Local::now()) {
         return tool("reminder", json!({ "text": what, "due": due.format("%Y-%m-%dT%H:%M:%S").to_string() }));
@@ -807,23 +887,6 @@ fn phone_setting(c: &str) -> Option<&'static str> {
     let named_first = re!(r"(?i)^(?:(?:the|das|den|die)\s+)?$").is_match(&c[..at.start()])
         && re!(r"(?i)^\s*(?:on|off|an|aus|ein|(?:an|aus|ein)(?:schalten|machen)|(?:de)?aktivieren)$").is_match(&c[at.end()..]);
     (verb_first || named_first).then_some(*name)
-}
-
-/// "10 minutes", "1 hour 30 minutes", "half an hour", "eine halbe Stunde": in seconds.
-fn secs_in(text: &str) -> Option<u64> {
-    let t = text.to_lowercase();
-    if re!(r"\b(?:half an hour|eine halbe stunde|halbe stunde)\b").is_match(&t) {
-        return Some(1800);
-    }
-    let words = [("one", 1.0), ("an", 1.0), ("a", 1.0), ("ein", 1.0), ("eine", 1.0), ("einen", 1.0), ("two", 2.0), ("zwei", 2.0), ("three", 3.0), ("drei", 3.0), ("five", 5.0), ("fünf", 5.0), ("ten", 10.0), ("zehn", 10.0), ("fifteen", 15.0), ("twenty", 20.0), ("zwanzig", 20.0), ("thirty", 30.0), ("dreißig", 30.0)];
-    let mut total = 0.0;
-    for m in re!(r"(\d+(?:[.,]\d+)?|[a-zäöüß]+)\s*(hours?|hrs?|stunden?|std|minutes?|mins?|minuten?|seconds?|secs?|sekunden?)\b").captures_iter(&t) {
-        let n = m[1].replace(',', ".").parse::<f64>().ok().or_else(|| words.iter().find(|(w, _)| *w == &m[1]).map(|(_, n)| *n));
-        let Some(n) = n else { continue };
-        let unit = &m[2];
-        total += n * if unit.starts_with('h') || unit.starts_with("st") { 3600.0 } else if unit.starts_with('m') { 60.0 } else { 1.0 };
-    }
-    (total >= 1.0).then(|| total.round() as u64)
 }
 
 #[cfg(test)]
@@ -992,12 +1055,16 @@ mod tests {
         assert_eq!(t("FaceTime Max on my iPhone"), Some(("facetime".into(), json!({ "to": "Max" }))));
         assert_eq!(t("text Max that I'm late on my phone"), Some(("sms".into(), json!({ "to": "Max", "body": "I'm late" }))));
         assert_eq!(t("schreib Max auf meinem Handy dass ich spät bin"), Some(("sms".into(), json!({ "to": "Max", "body": "ich bin spät" }))));
-        assert_eq!(t("set an alarm for 7:30 on my phone"), Some(("alarm".into(), json!({ "time": "07:30" }))));
-        for alarm in ["set my phone alarm for 7:30", "set an alarm for 7:30 for my phone", "have my phone wake me at 7:30"] {
-            assert_eq!(t(alarm), Some(("alarm".into(), json!({ "time": "07:30" }))), "{alarm}");
+        // (His alarms are one list, whichever device rings.)
+        for alarm in ["set an alarm for 7:30 on my phone", "set my phone alarm for 7:30", "set an alarm for 7:30 for my phone", "have my phone wake me at 7:30"] {
+            let (tool, args) = command(alarm, false).expect(alarm);
+            assert_eq!((tool, args["wake_time"].as_str()), ("set_smart_morning_alarm", Some("07:30")), "{alarm}: {args}");
         }
-        assert_eq!(t("set a timer for 10 minutes on my phone"), Some(("timer".into(), json!({ "seconds": 600 }))));
-        assert_eq!(t("start a 1 hour 30 minute timer on my phone"), Some(("timer".into(), json!({ "seconds": 5400 }))));
+        let (_, args) = command("wake me at 6:45 every weekday on my phone", false).unwrap();
+        assert!(args["repeat"].as_str().is_some_and(|days| crate::reminders::days_mask(days) == Some(31)), "{args}");
+        assert_eq!(t("set a timer for 10 minutes on my phone"), Some(("timer".into(), json!({ "seconds": 600.0, "label": null, "device": null }))));
+        assert_eq!(t("start a 1 hour 30 minute timer on my phone"), Some(("timer".into(), json!({ "seconds": 5400.0, "label": null, "device": null }))));
+        assert_eq!(t("set a pizza timer for 12 minutes on my phone"), Some(("timer".into(), json!({ "seconds": 720.0, "label": "Pizza", "device": null }))));
         for reminder in ["remind me to buy milk on my phone", "have my phone remind me to buy milk"] {
             assert_eq!(t(reminder), Some(("reminder".into(), json!({ "text": "buy milk" }))), "{reminder}");
         }
@@ -1044,8 +1111,12 @@ mod tests {
         assert_eq!(t("flashlight on"), Some(("torch".into(), json!({ "on": true }))));
         assert_eq!(t("call Max"), Some(("call".into(), json!({ "to": "Max" }))));
         assert_eq!(t("set an alarm for seven thirty").map(|a| a.0), None, "words for numbers are the PC parser's");
-        assert_eq!(t("set an alarm for 7"), Some(("alarm".into(), json!({ "time": "07:00" }))));
-        assert_eq!(t("set a timer for 5 minutes"), Some(("timer".into(), json!({ "seconds": 300 }))));
+        // (In the app too an alarm is read where all of them are: its days, its music, "move it".)
+        assert_eq!(command("set an alarm for 7", true), None);
+        // (A timer is read as anywhere: its name was lost, and "add five minutes to the timer" set a second one.)
+        for s in ["set a timer for 5 minutes", "set a pizza timer for 12 minutes", "add five minutes to the timer", "cancel the timer"] {
+            assert_eq!(t(s), None, "{s}");
+        }
         assert_eq!(t("open Spotify"), Some(("open_app".into(), json!({ "app": "Spotify" }))));
         assert_eq!(t("pause"), Some(("music".into(), json!({ "cmd": "pause" }))));
         assert_eq!(t("next song"), Some(("music".into(), json!({ "cmd": "next" }))));
@@ -1108,9 +1179,34 @@ mod tests {
     #[test]
     fn a_pc_tool_called_in_an_app_turn_becomes_the_phones_action() {
         let r = |n: &str, a: Value| redirect(n, &a);
-        assert_eq!(r("set_smart_morning_alarm", json!({ "wake_time": "06:30", "label": "Run" })), Some(json!({ "kind": "alarm", "args": { "time": "06:30", "label": "Run" } })));
-        assert_eq!(r("set_smart_morning_alarm", json!({ "action": "list" })), None);
-        assert_eq!(r("create_or_update_widget", json!({ "type": "CountdownOrStopwatch", "mode": "countdown", "duration_secs": 300, "title": "Tea" })), Some(json!({ "kind": "timer", "args": { "seconds": 300.0, "label": "Tea" } })));
+        // (His alarms are one list: the phone hears of it by itself.)
+        assert_eq!(r("set_smart_morning_alarm", json!({ "wake_time": "06:30", "label": "Run" })), None);
+        // A timer that runs on the phone is the one he means there; without one they are the PC's. (Devices of other names than those which
+        // say hello in the other tests meanwhile.)
+        assert_eq!(r("timer_left", json!({ "name": "" })), None);
+        runs_there("his phone", &json!([{ "name": "Pizza", "long": 720, "left": 400_000 }, { "name": "", "long": 600, "left": 90_000 }]));
+        // (An iPad that runs none says so too: those of the iPhone stand.)
+        runs_there("his pad", &json!([]));
+        for (tool, call, cmd, name, seconds) in [
+            ("timer_left", json!({ "name": "" }), "left", "", None),
+            ("timer_left", json!({ "name": "pizza" }), "left", "pizza", None),
+            ("create_or_update_widget", json!({ "id": "timer", "pause": true }), "pause", "", None),
+            ("create_or_update_widget", json!({ "id": "timer", "start": true }), "go on", "", None),
+            ("create_or_update_widget", json!({ "id": "timer", "start": true, "reset": true }), "restart", "", None),
+            ("create_or_update_widget", json!({ "id": "timer_pizza", "add_seconds": 300 }), "add", "pizza", Some(300.0)),
+            ("create_or_update_widget", json!({ "id": "timer_600", "set_seconds": 900 }), "set to", "600", Some(900.0)),
+            ("remove_widget", json!({ "id": "timer" }), "cancel", "", None),
+            ("remove_widget", json!({ "id": "all timers" }), "cancel all", "", None),
+        ] {
+            assert_eq!(r(tool, call.clone()), Some(json!({ "kind": "timer", "args": { "cmd": cmd, "name": name, "seconds": seconds, "device": (cmd != "cancel all").then_some("his phone") } })), "{call}");
+        }
+        assert_eq!([rings_in(""), rings_in("pizza"), rings_in("tea")], [Some(90), Some(400), None]);
+        for (tool, call) in [("timer_left", json!({ "name": "tea" })), ("remove_widget", json!({ "id": "timer_tea" })), ("timer_left", json!({ "name": "stopwatch" })), ("create_or_update_widget", json!({ "id": "stopwatch", "pause": true })), ("remove_widget", json!({ "id": "note_1" })), ("create_or_update_widget", json!({ "type": "MarkdownNoteCard", "markdown": "milk" }))] {
+            assert_eq!(r(tool, call.clone()), None, "{call}");
+        }
+        runs_there("his phone", &json!([]));
+        assert_eq!(build_action(&json!({ "kind": "timer", "args": { "cmd": "add", "name": "pizza", "seconds": 300.0 } })).unwrap(), ("timer".into(), json!({ "cmd": "add", "name": "pizza", "seconds": 300.0 })));
+        assert_eq!(r("create_or_update_widget", json!({ "type": "CountdownOrStopwatch", "mode": "countdown", "duration_secs": 300, "title": "Tea" })), Some(json!({ "kind": "timer", "args": { "seconds": 300.0, "label": "Tea", "device": null } })));
         assert_eq!(r("create_or_update_widget", json!({ "type": "CountdownOrStopwatch", "mode": "stopwatch" })), None);
         assert_eq!(r("reminders", json!({ "action": "set", "text": "milk" })), Some(json!({ "kind": "reminder", "args": { "text": "milk", "due": null } })));
         assert_eq!(r("reminders", json!({ "action": "list" })), None);
@@ -1139,12 +1235,28 @@ mod tests {
         }
         // Said where the phone itself plays: its music, and nothing else of the PC's.
         let pause = ("media_and_volume_control", json!({ "action": "play_pause" }));
-        assert_eq!(in_place(pause.0, &pause.1), None);
-        let there = MusicThere::begin();
-        assert_eq!(in_place(pause.0, &pause.1), Some(json!({ "kind": "music", "args": { "cmd": "toggle" } })));
-        assert_eq!(in_place("open_application", &json!({ "app_name": "spotify" })), None);
+        let none_here = |_: &str| false;
+        assert_eq!(in_place(pause.0, &pause.1, none_here), None);
+        let there = There::music();
+        assert_eq!(in_place(pause.0, &pause.1, none_here), Some(json!({ "kind": "music", "args": { "cmd": "toggle" } })));
+        assert_eq!(in_place("open_application", &json!({ "app_name": "spotify" }), none_here), None);
         drop(there);
-        assert_eq!(in_place(pause.0, &pause.1), None);
+        assert_eq!(in_place(pause.0, &pause.1, none_here), None);
+        // Said into the app, a timer runs there, and nothing else of the turn goes there. Asked about at the PC, it is that one where no other runs.
+        let (pizza, left) = (json!({ "id": "timer_pizza", "type": "CountdownOrStopwatch", "mode": "countdown", "duration_secs": 720.0, "title": "pizza timer" }), json!({}));
+        assert_eq!(in_place("create_or_update_widget", &pizza, none_here), None);
+        let there = There::clock("iPad");
+        assert_eq!(in_place("create_or_update_widget", &pizza, none_here), Some(json!({ "kind": "timer", "args": { "seconds": 720.0, "label": "Pizza", "device": "iPad" } })));
+        assert!(said_there() && in_place(pause.0, &pause.1, none_here).is_none() && in_place("timer_left", &left, none_here).is_none());
+        drop(there);
+        runs_there("his phone", &json!([{ "name": "Tea", "long": 180, "left": 60_000 }]));
+        assert_eq!(in_place("timer_left", &left, none_here).map(|call| call["args"]["cmd"].clone()), Some(json!("left")));
+        assert!(!said_there() && in_place("timer_left", &left, |_| true).is_none() && in_place("create_or_update_widget", &pizza, none_here).is_none());
+        // (The PC's own pizza timer, asked about in the app while only tea is on the phone.)
+        let there = There::clock("phone");
+        assert!(in_place("remove_widget", &json!({ "id": "timer_pizza" }), |_| true).is_none() && in_place("remove_widget", &json!({ "id": "timer" }), |_| true).is_some());
+        drop(there);
+        runs_there("his phone", &json!([]));
         assert_eq!(r("web_search", json!({})), None);
         // What the redirect makes is accepted by the tool's own check.
         let call = r("control_music", json!({ "action": "shuffle", "playlist_name": "Gym" })).unwrap();
@@ -1157,7 +1269,7 @@ mod tests {
     fn the_fast_path_reaches_the_phone_without_the_model() {
         let _dock = crate::hud_dock::test_lock();
         let _kit = crate::kit::test_lock();
-        for (said, kind) in [("Jay, call Max on my phone", "call"), ("JAI, turn on my phone's flashlight", "torch"), ("Set an alarm for 7 on my phone", "alarm")] {
+        for (said, kind) in [("Jay, call Max on my phone", "call"), ("JAI, turn on my phone's flashlight", "torch"), ("Set a timer for five minutes on my phone", "timer")] {
             let routed = crate::phrasings::route(&crate::wake::canon(said));
             assert!(routed.as_ref().is_some_and(|(n, a)| n == DO && a["kind"] == kind), "{said}: {routed:?}");
         }
@@ -1169,8 +1281,11 @@ mod tests {
     #[test]
     fn an_app_turn_lasts_as_long_as_its_guard() {
         assert!(!app_turn());
-        let turn = AppTurn::begin();
-        assert!(app_turn());
+        // (In a turn of the app the reading of a timer comes by `command` again: "cancel the timer" went round and round. Asked once before,
+        // so that the turn is over at once: other tests read orders meanwhile.)
+        assert_eq!(command("cancel the timer", true), None);
+        let turn = There::app();
+        assert!(app_turn() && command("cancel the timer", true).is_none());
         drop(turn);
         assert!(!app_turn());
     }
@@ -1186,13 +1301,6 @@ mod tests {
 
     #[test]
     fn lengths_and_clocks_in_words_and_figures() {
-        assert_eq!(secs_in("10 minutes"), Some(600));
-        assert_eq!(secs_in("1 hour 30 minutes"), Some(5400));
-        assert_eq!(secs_in("half an hour"), Some(1800));
-        assert_eq!(secs_in("eine Stunde"), Some(3600));
-        assert_eq!(secs_in("zehn Minuten"), Some(600));
-        assert_eq!(secs_in("45 seconds"), Some(45));
-        assert_eq!(secs_in("later"), None);
         assert_eq!((clock("19 Uhr").as_deref(), clock("12 am").as_deref(), clock("7.05").as_deref(), clock("24:00")), (Some("19:00"), Some("00:00"), Some("07:05"), None));
     }
 }

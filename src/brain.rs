@@ -3144,6 +3144,10 @@ impl Brain {
         if out == tools::NOT_CARRIED_OUT {
             return Some(out.to_string());
         }
+        // (How a timer on his phone stands, the app there says.)
+        if outcome.tool == crate::phone_link::DO && outcome.args["kind"] == "timer" {
+            return Some(out.to_string());
+        }
         // "Full screen", "close it": no name was said, so the reply does not invent one.
         let unnamed = app.is_empty() || crate::focus::is_pronoun(app_raw);
         let it = if unnamed { "It".to_string() } else { app.clone() };

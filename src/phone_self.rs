@@ -57,6 +57,12 @@ pub fn note(tool: &str, args: &Value) {
     }
 }
 
+/// What became of Sir's alarms on the phone without the PC, for the PC: each as it stands now.
+pub fn note_alarms(alarms: &[Value]) {
+    let lines: String = alarms.iter().map(|alarm| format!("{}\n", json!({ "alarm": alarm }))).collect();
+    let _ = std::fs::OpenOptions::new().create(true).append(true).open(JOURNAL).and_then(|mut file| file.write_all(lines.as_bytes()));
+}
+
 /// How long something took on the phone, for its log and for the PC's, which gets it with the rest: no word of what it was about. (A phone
 /// shows nobody the log of an app, and he was slow there for a day before anybody knew why.)
 pub fn took(what: &str, began: std::time::Instant) {
@@ -80,6 +86,10 @@ pub async fn caught_up(tools: &crate::tools::ToolContext, journal: &str) -> (usi
     for time in noted().filter(|line| line["took"].is_string()).take(300) {
         tracing::info!("[INSIDE] On the phone, {}: {} in {} ms", time["at"].as_str().unwrap_or(""), time["took"].as_str().unwrap_or(""), time["ms"]);
     }
+    let alarms: Vec<Value> = noted().filter(|line| line["alarm"].is_object()).map(|line| line["alarm"].clone()).collect();
+    if !alarms.is_empty() {
+        tools.stark.features.alarm.merge(&alarms);
+    }
     for call in noted().filter(|line| line["tool"].is_string()).take(2000) {
         let Some(tool) = call["tool"].as_str().filter(|tool| WRITES.contains(tool)) else { continue };
         all += 1;
@@ -94,6 +104,9 @@ pub fn takes_over(tools: &crate::tools::ToolContext, db: &Path) -> Result<(), St
     let (along, new) = (Path::new("taken_along.bin"), db.with_extension("along"));
     unpack(&std::fs::read(along).map_err(|e| e.to_string())?, &new)?;
     let said = |e: rusqlite::Error| e.to_string();
+    // (An alarm set here a moment ago is not in what came: of each the newer state stays. Those nobody has touched since 3.134 came from
+    // there.)
+    let alarms: Vec<Value> = tools.stark.features.alarm.rows().into_iter().filter(|row| row["changed"].as_i64().unwrap_or(0) > 1_000_000).collect();
     {
         let from = rusqlite::Connection::open(&new).map_err(said)?;
         let mut to = rusqlite::Connection::open(db).map_err(said)?;
@@ -103,6 +116,7 @@ pub fn takes_over(tools: &crate::tools::ToolContext, db: &Path) -> Result<(), St
     for done in [along, &new] {
         let _ = std::fs::remove_file(done);
     }
+    tools.stark.features.alarm.merge(&alarms);
     crate::music::takes_over(db);
     tools.reminders.reload();
     tools.widgets.reload(db).map_err(said)

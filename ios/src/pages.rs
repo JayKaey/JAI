@@ -1,6 +1,7 @@
 //! What stands on the app's own pages, and what a touch on it does: plain data, made from what the PC said, which `screens.rs`
 //! draws with Apple's own lists. Nothing here knows of a phone, so all of it is tried without one.
 
+use crate::alarms::{spoken, Timer, ALARMS};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -29,6 +30,10 @@ pub enum Id {
     Join,
     Scan,
     Workout,
+    /// His alarms, and the timers of this device; one of the alarms, or a new one; and what they ring with.
+    Alarms,
+    Alarm,
+    Tones,
 }
 
 /// The parts of the Control page.
@@ -106,6 +111,22 @@ pub enum Act {
     Words,
     File,
     LogsOut,
+    /// The timers in place of the alarms, or back.
+    Clocks(bool),
+    /// That alarm is looked at ("": a new one), kept as its page shows it, or gone.
+    Alarm(String),
+    KeepsAlarm,
+    NoAlarm,
+    /// What becomes of a timer, by its name on the clock; and a new one of so many seconds (0: as the wheels stand).
+    Timer(&'static str, String),
+    Starts(u32),
+    /// They ring with that from now on (and it is heard at once); or with a file of Sir's.
+    Tone(String),
+    OwnTone,
+    /// The phone rings with it in ten seconds, as it will in the morning.
+    Tries,
+    /// The one that rings just now is stopped, or sleeps on (true).
+    Quiet(bool),
 }
 
 /// What a switch, a slider, a choice or a field sets.
@@ -118,6 +139,10 @@ pub enum Sets {
     Listens,
     /// A field of the page itself: what stands in it is used once its key is touched.
     Here(&'static str),
+    /// An alarm on the list is switched on or off; something of the one that is looked at; and whether they ring on this device.
+    Alarm(String),
+    Of(&'static str),
+    RingsHere,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -147,6 +172,15 @@ pub enum Row {
     Went { name: String, is: String, all: Vec<f64>, from: String, to: String },
     /// A widget: its name (a touch: the studio), and where it stands.
     Tile { name: String, act: Option<Act>, tv: (bool, Act), pc: (bool, Act) },
+    /// An alarm on the list: its hour, what it is and when, and whether it is on.
+    Alarm { key: String, time: String, more: String, on: bool },
+    /// The wheels for an hour of the day ("06:45"), and those for a span of time (s).
+    Hour(String),
+    Span(u32),
+    /// The days of the week it comes back on, the Monday first.
+    Days([bool; 7]),
+    /// A timer that runs.
+    Timer(Timer),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -227,6 +261,20 @@ pub struct Know {
     pub today: String,
     /// How a moment is written where the device is ("Fri 8 Jan, 11:41").
     pub day: Option<fn(i64) -> String>,
+    /// The timers are looked at, not the alarms; those that run, the wheels for a new one (s), and the file it rings with.
+    pub timing: bool,
+    pub timers: Vec<Timer>,
+    /// One of them, or an alarm, rings just now.
+    pub ringing: bool,
+    pub span: u32,
+    pub timer_sound: String,
+    /// The alarm that is looked at, as it stands on its page.
+    pub alarm: Value,
+    /// Whether the device lets him ring ("yes", "no", "ask", "never"; "": not known yet), and whether Sir wants it to.
+    pub rings: String,
+    pub here: bool,
+    /// What they can ring with: whose it is, its name, its file.
+    pub tones: Vec<(String, String, String)>,
 }
 
 const STATE: &str = "/api/state";
@@ -285,6 +333,7 @@ pub fn sources(id: &Id, know: &Know) -> Vec<(String, u64)> {
     match id {
         // (The pages below it open full: what they show is there before they are touched.)
         Id::More if pc && !know.guest() => all.extend([SETTINGS.into(), THEMES.into(), PHONES.into(), know.app_path()].into_iter().filter(|path| know.of(path).is_null()).map(|path: String| (path, 0))),
+        Id::Alarms => all.push((ALARMS.into(), 5)),
         Id::Settings if pc && !know.guest() => {
             // (While the PC puts a new version here it says how far it is.)
             all.push((know.app_path(), if know.app()["doing"].is_string() { 2 } else { 0 }));
@@ -336,9 +385,9 @@ fn plainly(name: &str) -> String {
 /// The keys of the bar, and what stands on them: without the PC nothing of it can be touched, and a guest has only himself.
 pub fn keys(know: &Know) -> Vec<(&'static str, &'static str)> {
     let (pc, sir) = (!know.alone(), !know.guest());
-    [("talk", "Talk"), ("touch", "Touch"), ("control", "Control"), ("more", "More")].into_iter().filter(|(key, _)| match *key {
+    [("talk", "Talk"), ("touch", "Touch"), ("control", "Control"), ("alarm", "Alarm"), ("more", "More")].into_iter().filter(|(key, _)| match *key {
         "touch" => sir && pc,
-        "control" => sir,
+        "control" | "alarm" => sir,
         _ => true,
     }).collect()
 }
@@ -617,6 +666,9 @@ pub fn page(id: &Id, know: &Know) -> Page {
             ("Scan", vec![group("", rows, &know.note)])
         }
         Id::Workout => ("Workout", workout(know)),
+        Id::Alarms => ("Alarm", alarms(know)),
+        Id::Alarm => (if know.alarm["new"] == true { "New alarm" } else { "Alarm" }, alarm(know)),
+        Id::Tones => ("Sound", tones(know)),
         Id::Send => {
             let rows = vec![field("Text or a link", "text", "", false)];
             let send = Row::Main { name: "Send it".into(), act: Act::Posts { path: "/api/airdrop", body: Value::Null, anew: "" } };
@@ -624,6 +676,119 @@ pub fn page(id: &Id, know: &Know) -> Page {
         }
     };
     Page { title: title.into(), groups: groups.into_iter().filter(|g| !g.rows.is_empty() || !g.note.is_empty()).collect() }
+}
+
+/// His alarms, or the timers of this device.
+fn alarms(know: &Know) -> Vec<Group> {
+    let parts = Row::Parts { all: vec![("Alarms".into(), Act::Clocks(false)), ("Timers".into(), Act::Clocks(true))], at: usize::from(know.timing) };
+    let mut groups = vec![group("", vec![parts], "")];
+    if know.ringing {
+        let on = Row::Key { icon: "zzz", colour: None, name: "Snooze".into(), more: String::new(), on: Mark::None, act: Act::Quiet(true) };
+        groups.splice(0..0, [group("", vec![Row::Main { name: "Stop".into(), act: Act::Quiet(false) }], ""), group("", vec![on], "")]);
+    }
+    match know.rings.as_str() {
+        "no" => groups.push(group("", vec![Row::Says(format!("This {} doesn't let him ring yet.", know.device)), leads("bell.badge", "Allow alarms in Settings", Act::Link("app-settings:".into()))], "")),
+        "never" => groups.push(group("", vec![Row::Says("He rings from iOS 26 on.".into())], "")),
+        _ => {}
+    }
+    if know.timing {
+        groups.extend(timers(know));
+        return groups;
+    }
+    let all = know.of(ALARMS)["alarms"].as_array();
+    let mut rows: Vec<Row> = (all.into_iter().flatten()).filter_map(|a| Some(Row::Alarm { key: a["key"].as_str()?.into(), time: a["time"].as_str()?.into(), more: about(a), on: a["on"] == true })).collect();
+    let next = all.into_iter().flatten().filter(|a| a["on"] == true).filter_map(|a| a["at"].as_i64()).filter(|at| *at > know.now).min();
+    // (To the minute: what is less is not worth a word.)
+    let left = next.map(|at| spoken((at - know.now + 59_999) as u64 / 60_000 * 60_000));
+    if rows.is_empty() {
+        rows.push(Row::Says(if all.is_some() { "No alarm is set." } else { "One moment." }.into()));
+    }
+    groups.push(group("", rows, &left.map(|left| format!("The next one in {left}.")).unwrap_or_default()));
+    groups.push(group("", vec![Row::Main { name: "New alarm".into(), act: Act::Alarm(String::new()) }], ""));
+    let here = Row::Switch { icon: "", name: format!("They ring on this {}", know.device), more: "In silent mode and every Focus too, and while the app is closed.".into(), on: know.here, sets: Sets::RingsHere };
+    groups.push(group("", vec![here], ""));
+    groups
+}
+
+/// What stands under an alarm's hour: "School · Every weekday", or why it rings at another one the next time.
+fn about(a: &Value) -> String {
+    let text = |name: &str| a[name].as_str().unwrap_or("");
+    let large = |words: &str| words.chars().next().map(|first| first.to_uppercase().to_string() + &words[first.len_utf8()..]).unwrap_or_default();
+    if !text("why").is_empty() {
+        return format!("{} at {}: {}", large(text("day")), text("next").get(11..16).unwrap_or(""), text("why"));
+    }
+    let when = if a["days"].as_array().is_some_and(|days| !days.is_empty()) { large(text("repeat")) } else if a["on"] == true { large(text("day")) } else { "Once".into() };
+    let music = a["music"].as_str().map(|music| format!("with {music}, on the PC")).unwrap_or_default();
+    [text("label"), &when, &music].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
+}
+
+/// One alarm, as Apple's own is set.
+fn alarm(know: &Know) -> Vec<Group> {
+    let a = &know.alarm;
+    let text = |name: &str| a[name].as_str().unwrap_or("").to_string();
+    let days: [bool; 7] = std::array::from_fn(|day| a["days"].as_array().is_some_and(|days| days.iter().any(|one| one.as_u64() == Some(day as u64))));
+    const NAMES: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+    let named: Vec<&str> = (0..7).filter(|day| days[*day]).map(|day| NAMES[day]).collect();
+    let when = match (named.len(), named.split_last()) {
+        (0, _) => "It rings once.".into(),
+        (7, _) => "It rings every day.".into(),
+        (5, _) if !days[5] && !days[6] => "It rings every weekday.".into(),
+        (1, _) => format!("It rings every {}.", named[0]),
+        (_, Some((last, first))) => format!("It rings every {} and {last}.", first.join(", ")),
+        _ => String::new(),
+    };
+    let snoozes = [0, 1, 2, 3, 5, 7, 9, 10, 12, 15].map(|n: u32| (n.to_string(), match n { 0 => "Off".to_string(), 1 => "1 minute".into(), n => format!("{n} minutes") }));
+    let mut of = vec![
+        Row::Field { name: "Label".into(), more: String::new(), text: text("label"), hidden: false, sets: Sets::Of("label") },
+        Row::Key { icon: "", colour: None, name: "Sound".into(), more: sound(know, &text("sound")), on: Mark::Leads, act: Act::Opens(Id::Tones) },
+        Row::Choice { name: "Snooze".into(), more: String::new(), at: a["snooze"].as_u64().unwrap_or(9).to_string(), all: snoozes.into(), sets: Sets::Of("snooze") },
+    ];
+    if (know.of(ALARMS)["school"] == true || a["adjust"] == true) && is_for_school(a) {
+        of.push(Row::Switch { icon: "", name: "Sleep in when lessons are cancelled".into(), more: "He watches your timetable and moves it.".into(), on: sleeps_in(know), sets: Sets::Of("adjust") });
+    }
+    let mut groups = vec![group("", vec![Row::Hour(text("time"))], ""), group("", vec![Row::Days(days)], &when), group("", of, ""), group("", vec![Row::Main { name: "Save".into(), act: Act::KeepsAlarm }], &know.note)];
+    if a["new"] != true {
+        groups.push(group("", vec![does("trash", "Delete this alarm", Act::NoAlarm)], ""));
+    }
+    groups
+}
+
+/// Whether the timetable may have a say in it: one for a morning, and none that rings at the weekend too.
+fn is_for_school(a: &Value) -> bool {
+    a["time"].as_str().is_some_and(|time| time < "11:00") && !a["days"].as_array().is_some_and(|days| days.iter().any(|day| day.as_u64() >= Some(5)))
+}
+
+/// Whether the alarm that is looked at waits for the timetable: as Sir set it, else one for school days does by itself.
+pub fn sleeps_in(know: &Know) -> bool {
+    let a = &know.alarm;
+    is_for_school(a) && a["adjust"].as_bool().unwrap_or_else(|| know.of(ALARMS)["school"] == true && a["days"].as_array().is_some_and(|days| !days.is_empty()))
+}
+
+/// A sound by its file, as it is called.
+fn sound(know: &Know, file: &str) -> String {
+    know.tones.iter().find(|(.., its)| its == file).map_or_else(|| if file.is_empty() { "Apple's alarm".to_string() } else { file.trim_end_matches(".caf").into() }, |(_, name, _)| name.clone())
+}
+
+fn timers(know: &Know) -> Vec<Group> {
+    let quick = [3, 5, 10, 15, 30].map(|n| key("", &format!("{n} min"), Act::Starts(n * 60)));
+    vec![
+        group("", know.timers.iter().cloned().map(Row::Timer).collect(), ""),
+        group("New timer", vec![Row::Span(know.span), Row::Keys(quick.into()), field("What for", "timer", "", false), Row::Key { icon: "", colour: None, name: "Sound".into(), more: sound(know, &know.timer_sound), on: Mark::Leads, act: Act::Opens(Id::Tones) }], ""),
+        group("", vec![Row::Main { name: "Start".into(), act: Act::Starts(0) }], ""),
+    ]
+}
+
+/// What they can ring with: his own sounds, Apple's as far as the device lets an app have them, and files of Sir's.
+fn tones(know: &Know) -> Vec<Group> {
+    let at = if know.timing { know.timer_sound.as_str() } else { know.alarm["sound"].as_str().unwrap_or("") };
+    let row = |name: &str, file: &str, own: bool| Row::Key { icon: "", colour: None, name: name.into(), more: String::new(), on: if file == at { Mark::Chosen } else if own { Mark::Closes(file.into()) } else { Mark::None }, act: Act::Tone(file.into()) };
+    let of = |whose: &str| know.tones.iter().filter(|(of, ..)| of == whose).map(|(_, name, file)| row(name, file, whose == "Yours")).collect::<Vec<_>>();
+    let mut apples = vec![row("Apple's alarm", "", false)];
+    apples.extend(of("Apple"));
+    let mut yours = of("Yours");
+    yours.push(does("plus", "Add a sound of yours", Act::OwnTone));
+    vec![group("J.A.I.", of("J.A.I."), ""), group("Apple", apples, ""), group("Yours", yours, "An audio file from your Files. The first 28 seconds of it ring."),
+        group("", vec![does("bell.and.waves.left.and.right", "Ring with it in ten seconds", Act::Tries)], "Lock the screen and switch silent mode on meanwhile: it rings all the same.")]
 }
 
 const SAMSUNG: &str = "https://account.samsung.com/accounts/TDC/signInGate?clientId=v285zxnl3h&tokenType=TOKEN";
@@ -906,6 +1071,11 @@ mod tests {
                 Row::Pad => "pad".into(),
                 Row::Figures(all) => all.iter().map(|(name, is)| format!("{name} {is}")).collect::<Vec<_>>().join(" | "),
                 Row::Tile { name, .. } | Row::Went { name, .. } => name.clone(),
+                Row::Alarm { time, more, on, .. } => format!("{time} {more}{}", if *on { "" } else { " (off)" }),
+                Row::Hour(at) => at.clone(),
+                Row::Span(secs) => format!("{secs} s"),
+                Row::Days(days) => days.map(|on| if on { "x" } else { "-" }).concat(),
+                Row::Timer(timer) => timer.name.clone(),
             })
             .collect()
     }
@@ -914,8 +1084,8 @@ mod tests {
     #[test]
     fn whoever_logs_in_is_asked_for_the_right_things() {
         let of = |state: Value| keys(&know(&[(STATE, state)])).iter().map(|(key, _)| *key).collect::<Vec<_>>();
-        assert_eq!(of(json!({ "role": "sir" })), ["talk", "touch", "control", "more"]);
-        assert_eq!(of(json!({ "role": "sir", "inside": true })), ["talk", "control", "more"]);
+        assert_eq!(of(json!({ "role": "sir" })), ["talk", "touch", "control", "alarm", "more"]);
+        assert_eq!(of(json!({ "role": "sir", "inside": true })), ["talk", "control", "alarm", "more"]);
         assert_eq!(of(json!({ "role": "guest" })), ["talk", "more"]);
         let typed = |all: &'static [(&str, &str)]| move |name: &str| all.iter().find(|(of, _)| *of == name).map(|(_, is)| is.to_string()).unwrap_or_default();
         let mut know = know(&[]);
@@ -962,6 +1132,58 @@ mod tests {
         assert!(guest.groups.last().unwrap().note.contains("Signed in as max"));
         let settings = names(&page(&Id::Settings, &know(&[(STATE, json!({ "role": "guest", "version": "3.139.0" }))])));
         assert_eq!(settings, ["J.A.I. on the PC", "This app", "Read answers aloud", "Colours", "Log out"]);
+    }
+
+    /// The list of his alarms says when each rings, and why one rings at another hour; the page of one shows all that Apple's own does.
+    #[test]
+    fn his_alarms_stand_as_apples_own() {
+        let all = json!({ "school": true, "alarms": [
+            { "key": "a", "time": "06:45", "days": [0, 1, 2, 3, 4], "repeat": "every weekday", "label": "School", "on": true, "next": "2027-01-04T08:25:00", "day": "on Monday", "at": 1_000_000, "why": "M, D cancelled; first real lesson PH at 09:45", "sound": "JAI Dawn.caf", "snooze": 9, "adjust": true },
+            { "key": "b", "time": "09:30", "days": [], "repeat": "once", "label": "", "on": true, "next": "2027-01-02T09:30:00", "day": "tomorrow", "at": 700_000, "why": "", "sound": "", "snooze": 0 },
+            { "key": "c", "time": "22:00", "days": [], "repeat": "once", "label": "Bed", "on": false, "next": null, "day": "", "at": null, "why": "" },
+            { "key": "d", "time": "07:00", "days": [5, 6], "repeat": "on weekends", "label": "", "on": true, "next": "2027-01-02T07:00:00", "day": "tomorrow", "at": 90_000, "why": "", "music": "JaysRock" }] });
+        let mut k = know(&[(ALARMS, all)]);
+        (k.now, k.here, k.tones) = (100_000, true, vec![("J.A.I.".into(), "Dawn".into(), "JAI Dawn.caf".into()), ("Yours".into(), "Rooster".into(), "own Rooster.caf".into())]);
+        let is = page(&Id::Alarms, &k);
+        let rows = names(&is);
+        for row in ["Alarms | Timers: Alarms", "06:45 On Monday at 08:25: M, D cancelled; first real lesson PH at 09:45", "09:30 Tomorrow", "22:00 Bed · Once (off)", "07:00 On weekends · with JaysRock, on the PC", "New alarm", "They ring on this phone"] {
+            assert!(rows.contains(&row.to_string()), "{row} in {rows:?}");
+        }
+        assert_eq!(is.groups[1].note, "The next one in 10 minutes.");
+        assert!(names(&page(&Id::Alarms, &know(&[]))).contains(&"One moment.".to_string()));
+        // While one rings, the way to stop it comes first.
+        k.ringing = true;
+        assert_eq!(names(&page(&Id::Alarms, &k))[..3], ["Stop", "Snooze", "Alarms | Timers: Alarms"]);
+        k.ringing = false;
+        k.rings = "no".into();
+        assert!(names(&page(&Id::Alarms, &k)).contains(&"Allow alarms in Settings".to_string()));
+        // One of them.
+        k.alarm = json!({ "key": "a", "time": "06:45", "days": [0, 1, 2, 3, 4], "label": "School", "sound": "JAI Dawn.caf", "snooze": 9, "adjust": true });
+        let one = page(&Id::Alarm, &k);
+        assert_eq!((one.title.as_str(), one.groups[1].note.as_str()), ("Alarm", "It rings every weekday."));
+        assert_eq!(names(&one), ["06:45", "xxxxx--", "Label", "Sound", "Snooze", "Sleep in when lessons are cancelled", "Save", "Delete this alarm"]);
+        assert!(one.groups[2].rows.iter().any(|row| matches!(row, Row::Key { name, more, .. } if name == "Sound" && more == "Dawn")));
+        // (One for school days waits for the timetable by itself; one for the evening, or for the weekend too, has nothing of it.)
+        let waits = |a: Value, k: &mut Know| {
+            k.alarm = a;
+            (sleeps_in(k), names(&page(&Id::Alarm, k)).contains(&"Sleep in when lessons are cancelled".to_string()))
+        };
+        assert_eq!(waits(json!({ "time": "06:45", "days": [0, 1] }), &mut k), (true, true));
+        assert_eq!(waits(json!({ "time": "06:45", "days": [0, 1], "adjust": false }), &mut k), (false, true));
+        assert_eq!(waits(json!({ "time": "06:45", "days": [] }), &mut k), (false, true));
+        assert_eq!(waits(json!({ "time": "20:00", "days": [0, 1], "adjust": true }), &mut k), (false, false));
+        assert_eq!(waits(json!({ "time": "08:00", "days": [0, 1, 2, 3, 4, 5, 6] }), &mut k), (false, false));
+        k.alarm = json!({ "new": true, "key": "x", "time": "07:00", "days": [1, 4, 5], "snooze": 0, "sound": "" });
+        let new = page(&Id::Alarm, &k);
+        assert_eq!((new.title.as_str(), new.groups[1].note.as_str(), names(&new).contains(&"Delete this alarm".to_string())), ("New alarm", "It rings every Tuesday, Friday and Saturday.", false));
+        // What it rings with: the chosen one has the tick, and only Sir's own can go.
+        let sounds = page(&Id::Tones, &k);
+        let marks: Vec<(String, Mark)> = sounds.groups.iter().flat_map(|g| &g.rows).filter_map(|row| if let Row::Key { name, on, .. } = row { Some((name.clone(), on.clone())) } else { None }).collect();
+        assert_eq!(marks, [("Dawn".to_string(), Mark::None), ("Apple's alarm".into(), Mark::Chosen), ("Rooster".into(), Mark::Closes("own Rooster.caf".into())), ("Add a sound of yours".into(), Mark::None), ("Ring with it in ten seconds".into(), Mark::None)]);
+        // The timers, and the wheels for a new one.
+        (k.timing, k.span, k.timers) = (true, 300, vec![Timer { id: "t".into(), name: "Tea".into(), long: 180, ends: 200_000, rests: None }]);
+        let timing = names(&page(&Id::Alarms, &k));
+        assert!(["Alarms | Timers: Timers", "Tea", "300 s", "3 min | 5 min | 10 min | 15 min | 30 min", "What for", "Start"].iter().all(|row| timing.contains(&row.to_string())), "{timing:?}");
     }
 
     /// The settings page says what is newer, and while the PC is at it, how far it is, asked again and again.

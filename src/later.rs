@@ -2415,7 +2415,8 @@ pub fn run(args: &Value) -> Result<String, String> {
 pub async fn run_tool(ctx: &crate::tools::ToolContext, args: &Value) -> Result<String, String> {
     match args["action"].as_str() {
         Some("for") if args["once"]["watch"] == "timer" => {
-            let left = ctx.widgets.rings_in(args["once"]["target"].as_str().unwrap_or("")).ok_or("I see no such timer running, Sir.")?;
+            let called = args["once"]["target"].as_str().unwrap_or("");
+            let left = ctx.widgets.rings_in(called).or_else(|| crate::phone_link::rings_in(called)).ok_or("I see no such timer running, Sir.")?;
             hold(ctx, &json!({"action": "for", "order": args["order"], "for_s": left + 1})).await
         }
         Some("for") => hold(ctx, args).await,
@@ -2424,7 +2425,8 @@ pub async fn run_tool(ctx: &crate::tools::ToolContext, args: &Value) -> Result<S
         Some("ask") => crate::missing::run(args),
         // ("When the timer is done": the time it rings is known.)
         Some("set") if args["once"]["watch"] == "timer" => {
-            let left = ctx.widgets.rings_in(args["once"]["target"].as_str().unwrap_or("")).ok_or("I see no such timer running, Sir.")?;
+            let called = args["once"]["target"].as_str().unwrap_or("");
+            let left = ctx.widgets.rings_in(called).or_else(|| crate::phone_link::rings_in(called)).ok_or("I see no such timer running, Sir.")?;
             run(&json!({"action": "set", "order": args["order"], "in_s": left + 1 + args["in_s"].as_i64().unwrap_or(0)}))
         }
         Some("set") if args["once"].is_object() => wait_for(args, Local::now()).await,

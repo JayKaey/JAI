@@ -2,7 +2,7 @@
 //! iPhone's own frameworks. Every function ends in `done(ok, detail)` once the answer is known (a
 //! link opened, a permission refused, a reminder saved), so the PC is told the truth.
 
-use crate::actions::{secs_until, Due, Native};
+use crate::actions::{Due, Native};
 use block2::RcBlock;
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyObject, Bool};
@@ -146,6 +146,15 @@ fn volume(to: Option<f32>, by: f32, back: bool) -> (bool, String) {
 
 /// A local notification in `seconds`; one with the same `id` replaces it (empty: a new one).
 pub fn notify(title: &str, body: &str, seconds: f64, id: &str, done: Done) {
+    notes(title, body, seconds, id, false, done);
+}
+
+/// What he has to tell stands there once, whichever way it came (`quiet`: without a sound).
+pub fn tells(text: &str, quiet: bool) {
+    notes("J.A.I.", text, 1.0, text, quiet, Box::new(|_, _| {}));
+}
+
+fn notes(title: &str, body: &str, seconds: f64, id: &str, quiet: bool, done: Done) {
     let center = UNUserNotificationCenter::currentNotificationCenter();
     let (title, body, id) = (title.to_string(), body.to_string(), id.to_string());
     let c2 = center.clone();
@@ -158,7 +167,9 @@ pub fn notify(title: &str, body: &str, seconds: f64, id: &str, done: Done) {
         let content = UNMutableNotificationContent::new();
         content.setTitle(&NSString::from_str(&title));
         content.setBody(&NSString::from_str(&body));
-        content.setSound(Some(&UNNotificationSound::defaultSound()));
+        if !quiet {
+            content.setSound(Some(&UNNotificationSound::defaultSound()));
+        }
         let trigger = UNTimeIntervalNotificationTrigger::triggerWithTimeInterval_repeats(seconds.max(1.0), false);
         let id = if id.is_empty() { format!("jai-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)) } else { id.clone() };
         let id = NSString::from_str(&id);
@@ -172,16 +183,6 @@ pub fn notify(title: &str, body: &str, seconds: f64, id: &str, done: Done) {
         c2.addNotificationRequest_withCompletionHandler(&req, Some(&added));
     });
     center.requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound | UNAuthorizationOptions::Badge, &ask);
-}
-
-/// Seconds since midnight, local.
-fn now_secs() -> u32 {
-    unsafe {
-        let t = libc::time(std::ptr::null_mut());
-        let mut tm: libc::tm = std::mem::zeroed();
-        libc::localtime_r(&t, &mut tm);
-        (tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec) as u32
-    }
 }
 
 fn reminder(text: String, due: Option<Due>, done: Done) {
@@ -244,15 +245,14 @@ pub fn run(plan: Native, done: Done) {
             done(ok, d)
         }
         Native::Music { cmd, query, uri, list, mixed } => crate::player::does(cmd, query, uri, list, mixed, done),
-        Native::Timer { seconds, label } => {
-            let body = if label.is_empty() { "Your timer is up.".to_string() } else { label };
-            notify("J.A.I. timer", &body, seconds as f64, "", done)
-        }
-        Native::Alarm { hour, minute, label } => {
-            let wait = secs_until(hour, minute, now_secs());
-            let body = if label.is_empty() { format!("{hour:02}:{minute:02}") } else { label };
-            notify("J.A.I. alarm", &body, wait as f64, "", Box::new(move |ok, d| done(ok, if ok { format!("Alarm notification for {hour:02}:{minute:02} (not a ringing alarm; make the Shortcut for that).") } else { d })))
-        }
+        Native::Timer { cmd, name, seconds } => crate::alarms::timer(cmd, name, seconds, None, done),
+        Native::Alarms { stop } => _ = std::thread::spawn(move || {
+            if stop {
+                crate::alarms::silence();
+            }
+            let rings = crate::alarms::looks(false);
+            done(rings, if rings { "It rings there.".into() } else { crate::alarms::NOT_ALLOWED.into() })
+        }),
         Native::Reminder { text, due } => reminder(text, due, done),
         Native::Speak(_) | Native::Show(_) | Native::Locate | Native::Ring => done(false, "Handled by the app.".into()),
     }

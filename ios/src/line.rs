@@ -670,6 +670,18 @@ impl Places {
         }
     }
 
+    /// Where he is found in the world, and what shows him who asks: for what the phone itself carries on while the app sleeps.
+    pub fn world(&self) -> Option<(String, String)> {
+        let world = lock(&self.now).places.iter().find(|place| place.print.is_empty()).map(|place| place.address.trim_end_matches('/').to_string())?;
+        (!self.key().is_empty()).then(|| (world, self.pass().trim_start_matches("Cookie: ").to_string()))
+    }
+
+    /// Asks the PC alone, and nobody in its place: the phone has woken the app for a moment only.
+    pub fn ask_the_pc(&self, method: &str, path: &str, body: Option<(&str, &[u8])>, within: Duration) -> Result<(u16, Vec<u8>), String> {
+        let line = self.dial(Duration::from_secs(8))?;
+        self.whole(Line { pass: self.pass(), ..line }, method, path, body, within)
+    }
+
     /// Asks for something that may be long in coming, and lets the phone rest meanwhile.
     pub fn waits(&self, path: &str, within: Duration) -> Result<(u16, Vec<u8>), String> {
         let line = self.any_line()?;

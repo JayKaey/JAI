@@ -705,7 +705,7 @@ fn lists(widgets: Vec<crate::widgets::DynamicWidgetSpec>) -> Vec<Value> {
 /// his own voice) and whose orders act on the phone: the PC says nothing aloud then.
 async fn chat(app: &Jai, text: &str, audio: bool) -> Value {
     // (Inside his app every order is one for the phone: there is nothing else.)
-    let turn = (audio || crate::platform::inside()).then(crate::phone_link::AppTurn::begin);
+    let turn = (audio || crate::platform::inside()).then(crate::phone_link::There::app);
     crate::phone_self::as_of();
     let mut reply = chat_turn(app, text).await;
     drop(turn);
@@ -741,19 +741,21 @@ async fn chat_there(app: &Jai, text: &str, req: &Request) -> Value {
     use crate::gui::far::{self, Seat};
     // (The app says that the phone itself plays: where this PC does not, the music is the phone's.)
     let plays_there = (req.header("X-Phone-Plays").is_some() || req.param("plays").is_some()) && !crate::music::now_playing().await.is_some_and(|now| now.playing);
-    let _music = plays_there.then(crate::phone_link::MusicThere::begin);
+    let _music = plays_there.then(crate::phone_link::There::music);
     static AT_THE_PC: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:on|at|to|onto) (?:my|the|this) (?:(?:first|second|third|other|left|right|main|upper|lower|top|middle|upright) )?(?:pc|computer|monitor|screen|desktop|laptop)\b|\b(?:monitor|screen) \d\b|\boff (?:my|the|this) (?:phone|iphone|mobile|ipad|tablet)\b|\b(?:am|auf dem|auf meinem|auf den|auf meinen|aufn|an den) (?:\w+en )?(?:pc|computer|rechner|monitor|bildschirm)\b"));
     static HERE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)[ ,]*\b(?:(?:on|to|onto) (?:my|the|this) (?:phone|iphone|handy|smartphone|ipad(?: pro| mini| air)?|tablet)|(?:aufs|ans|(?:auf|an) (?:mein|meinem|dem|das|diesem|dieses)) (?:handy|telefon|iphone|smartphone|ipad(?: pro| mini| air)?|tablet))\b"));
     static SHOWS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:show|open|display|bring|put|pull up|let me see|zeige?|öffne)(?: (?:me|up|mir))? (?:(?:the|my|your|die|den|das|meine?|deine?) )?(?P<what>.+)$"));
     let audio = wants_audio(req);
-    if !(req.json()["views"] == true || req.param("views").is_some()) || AT_THE_PC.is_match(&text.to_lowercase()) {
+    let (at, at_the_pc) = (req.json()["at"].as_str().map(str::to_string).or_else(|| req.param("at").map(str::to_string)).unwrap_or_default(), AT_THE_PC.is_match(&text.to_lowercase()));
+    // (The app has a clock of its own: a timer set there is the phone's, unless he says "on the PC".)
+    let _clock = (!at_the_pc && (req.header("X-Phone-Clock").is_some() || req.param("clock").is_some())).then(|| crate::phone_link::There::clock(&at));
+    if !(req.json()["views"] == true || req.param("views").is_some()) || at_the_pc {
         let since = std::time::Instant::now();
         let reply = chat(app, text, audio).await;
         far::ordered(since);
         return reply;
     }
     // (He may name the other one of his pages: "on my iPad", said to the phone. What opens comes up there, if it is open.)
-    let at = req.json()["at"].as_str().map(str::to_string).or_else(|| req.param("at").map(str::to_string)).unwrap_or_default();
     let mine = |on: &str| at != "computer" && crate::phone_sound::is_pad(on) == crate::phone_sound::is_pad(&at);
     let other = HERE.find(text).map(|m| crate::phone_sound::meant(m.as_str())).filter(|on| !mine(on) && crate::phone_sound::page_open(on));
     // (What the phone's own orders read keeps its "on my phone".)
@@ -1441,6 +1443,12 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
             }
             respond_json(&mut stream, "200 OK", &json!({ "ok": known })).await;
         }
+        // His alarms, for the app on his phone: the page that shows them, and what the phone is to ring with (`phone_alarms`).
+        ("GET" | "POST", "/api/alarms") => {
+            let what = if req.method == "POST" { req.json() } else { Value::Null };
+            respond_json(&mut stream, "200 OK", &crate::phone_alarms::answers(&tools, &what)).await;
+        }
+        ("GET", "/api/alarms/wait") => crate::phone_alarms::waits(&mut stream, &tools, req.param("stamp").unwrap_or(""), || matches!(caller(&req, &token, &db), Some(Caller::Sir))).await,
         ("GET", "/api/tunnel-health") => {
             respond_json(&mut stream, "200 OK", &json!({"service":"jai-satellite"})).await;
         }

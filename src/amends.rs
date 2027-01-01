@@ -93,6 +93,11 @@ pub fn note(tool: &str, args: &Value, output: &str, said: &str) {
         "set_smart_morning_alarm" if matches!(action, "set" | "add" | "create" | "move" | "change") => rings(output).map(|at| Set::Alarm(at, args["repeat"].as_str().is_some_and(|again| !matches!(again, "" | "once" | "none")))),
         "reminders" => NUMBER.captures(output).and_then(|c| c[1].parse().ok()).map(Set::Reminder),
         "create_or_update_widget" if args["mode"] == "countdown" || args["add_seconds"].is_number() || args["set_seconds"].is_number() => output.split('\'').nth(1).map(|id| Set::Timer(id.to_string())),
+        // (One on his phone goes by the same name there; without one it is the last.)
+        crate::phone_link::DO if args["kind"] == "timer" && args["args"]["cmd"].as_str().is_none_or(|cmd| matches!(cmd, "add" | "set to")) => {
+            let called = args["args"]["label"].as_str().or(args["args"]["name"].as_str()).filter(|name| name.parse::<u64>().is_err()).unwrap_or("");
+            Some(Set::Timer(format!("timer_{}", called.to_lowercase())))
+        }
         crate::later::TOOL if output.starts_with("Planned for") => Some(Set::Order),
         _ => None,
     };
@@ -250,7 +255,8 @@ fn amended(set: &Set, unit: Option<i64>, text: &str, widgets: &[DynamicWidgetSpe
         Set::Timer(id) => {
             let runs = || widgets.iter().filter(|w| matches!(w.kind, WidgetKind::CountdownOrStopwatch { mode: TimerMode::Countdown, .. }));
             let named: Vec<_> = runs().filter(|w| w.title.to_lowercase().contains(id.as_str())).collect();
-            let id = &runs().find(|w| w.id == *id).or(if let [one] = named[..] { Some(one) } else { None })?.id;
+            let here = runs().find(|w| w.id == *id).or(if let [one] = named[..] { Some(one) } else { None }).map(|w| w.id.clone());
+            let id = &here.or_else(|| crate::phone_link::timer_on(id.trim_start_matches("timer_")).map(|_| id.clone()))?;
             match &change {
                 Change::Off => tool("remove_widget", json!({ "id": id })),
                 Change::By(secs) => tool("create_or_update_widget", json!({ "id": id, "add_seconds": secs })),

@@ -644,7 +644,11 @@ impl ToolContext {
             return recorded;
         }
         // Spoken into the phone app, an order the PC would carry out acts on the phone instead.
-        let (name, args) = match crate::phone_link::in_place(name, &args) {
+        let timer_here = |called: &str| {
+            let is = |w: &crate::widgets::DynamicWidgetSpec| called.is_empty() || w.id == format!("timer_{called}") || w.title.to_lowercase().contains(called);
+            !self.stark.phone.connected() || self.widgets.widgets().iter().any(|w| is(w) && crate::widgets::timer_state(&w.kind, crate::widgets::now_ms()).is_some_and(|(_, left)| left.is_some()))
+        };
+        let (name, args) = match crate::phone_link::in_place(name, &args, timer_here) {
             Some(call) => (crate::phone_link::DO, call),
             None => (name, args),
         };
