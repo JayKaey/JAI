@@ -931,17 +931,17 @@ async fn playing(waits: bool) -> Option<(String, String, u32)> {
 // ------------------------------------------------------------------------- what his page fetches ----
 
 /// The film that stands there, to the page that asks for number `n`: until it is over, something else takes its place
-/// or the page is closed. `from`: where a video goes on (s), after the line broke.
-pub async fn film(mut page: tokio::net::TcpStream, n: &str, from: f32) {
+/// or the page is closed. `from`: where a video goes on (s), after the line broke. `plain`: music as the sound itself.
+pub async fn film(mut page: tokio::net::TcpStream, n: &str, from: f32, plain: bool) {
     let found = {
         let show = lock();
         if [show.turn, show.first].iter().any(|turn| turn.to_string() == n) { show.film.clone().map(|film| (film, show.first)) } else { None }
     };
-    let Some(((film, stop), turn)) = found else {
+    let Some(((film, stop), turn)) = found.filter(|((film, _), _)| !plain || matches!(film, Film::Live(recorder::Target::Sound))) else {
         let _ = page.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
         return;
     };
-    if page.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").await.is_err() {
+    if !plain && page.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").await.is_err() {
         return;
     }
     let Ok(to) = page.into_std().and_then(|page| page.set_nonblocking(false).map(|()| page)) else { return };
@@ -951,6 +951,11 @@ pub async fn film(mut page: tokio::net::TcpStream, n: &str, from: f32) {
             let _ = to.set_write_timeout(Some(Duration::from_secs(30)));
         }
         match film {
+            #[cfg(any(windows, target_os = "linux"))]
+            _ if plain => {
+                crate::gui::party_tv::plain(&to, &stop);
+                Ok(None)
+            }
             Film::Live(target) => recorder::live(target, recorder::LIVE, &to, &stop),
             #[cfg(any(windows, target_os = "linux"))]
             Film::Lyrics => crate::gui::party_tv::film(&to, &stop),

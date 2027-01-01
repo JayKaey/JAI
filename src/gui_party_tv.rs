@@ -1,5 +1,5 @@
 //! The party lyrics on Sir's TV, and any view of his (`far`): drawn for it alone, as large as it is and sixty times a
-//! second, with the song's sound, as the film his page plays there two seconds behind (`tv_show`). Their window on this PC
+//! second, with the song's sound, as the film his page plays there most of a second behind (`tv_show`). Their window on this PC
 //! has no part in it. The sound tells the time, and each picture is drawn for its own moment, however late a game lets it
 //! be drawn: so they move evenly there.
 
@@ -31,7 +31,7 @@ const RATE: f64 = 60.0;
 const PACKED: [i32; 2] = [SIZE[0], SIZE[1] * 3 / 2];
 
 const NVIDIAS: &str = "-c:v h264_nvenc -preset p5 -tune hq -rc vbr -cq 20 -b:v 0 -maxrate 24M -bufsize 24M -spatial-aq 1 -bf 0";
-const PROCESSORS: &str = "-c:v libx264 -preset veryfast -crf 20 -maxrate 24M -bufsize 24M -bf 0";
+const PROCESSORS: &str = "-c:v libx264 -preset veryfast -tune zerolatency -crf 20 -maxrate 24M -bufsize 24M -bf 0";
 /// What makes a film of them: the graphics card's own encoder before the processor.
 #[cfg(windows)]
 const ENCODERS: [&str; 4] = [NVIDIAS, "-c:v h264_amf -quality quality -rc cqp -qp_i 19 -qp_p 21", "-c:v h264_qsv -global_quality 20 -bf 0", PROCESSORS];
@@ -75,7 +75,7 @@ fn heard() -> Result<Sound, String> {
     use std::io::Read;
     let (mut ear, mut sound) = crate::pipewire_graph::Ear::open().ok_or("PipeWire's recorder did not start")?;
     let next = move || {
-        let mut piece = vec![0; 3840];
+        let mut piece = vec![0; 8192];
         let n = sound.read(&mut piece).ok().filter(|n| *n > 0)?;
         piece.truncate(n);
         Some(piece)
@@ -244,7 +244,7 @@ fn filmed<'a>(make: impl FnOnce(Arc<glow::Context>) -> Result<Box<dyn Drawing + 
         let (used, empty) = channel();
         threads.spawn(|| write(pipe, drawn, used));
         threads.spawn(move || {
-            listen(next, second, door, clock, over);
+            listen(next, second, 0.25, || door.accept().ok().map(|(line, _)| line).filter(|line| line.set_nonblocking(false).is_ok()), clock, over);
             over.store(true, Ordering::Release);
         });
         let drawing = std::thread::Builder::new().stack_size(far::DEEP).spawn_scoped(threads, move || {
@@ -306,8 +306,39 @@ fn write(mut pipe: ChildStdin, pictures: Receiver<(Vec<u8>, u64)>, used: Sender<
     }
 }
 
-/// Hands the sound on, and sets the film's clock by it.
-fn listen(mut next: impl FnMut() -> Option<Vec<u8>>, second: usize, door: TcpListener, clock: &Mutex<Option<Clock>>, over: &AtomicBool) {
+/// What the PC plays, sample by sample as it plays it, to the page at the other end of `to`: until `stop`, or until nobody
+/// takes it any more. (It is heard there ten times sooner than a film, which has to be stored before it runs.)
+pub(crate) fn plain(mut to: &TcpStream, stop: &AtomicBool) {
+    let Ok(Sound { form, second, next, mut follow }) = heard() else {
+        // (Then the page asks for the film, and that says what is wrong.)
+        let _ = to.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        return;
+    };
+    // (Every second word of what ffmpeg is told: "s16le 48000 2".)
+    let form: Vec<&str> = form.split(' ').skip(1).step_by(2).collect();
+    let head = format!("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nX-Sound: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", form.join(" "));
+    if to.set_nodelay(true).and_then(|()| to.write_all(head.as_bytes())).is_err() {
+        return;
+    }
+    let over = &AtomicBool::new(false);
+    std::thread::scope(|threads| {
+        threads.spawn(move || {
+            // (Linux' recorder hands silence over by itself.)
+            listen(next, second, if cfg!(windows) { 0.08 } else { f64::INFINITY }, || to.try_clone().ok(), &Mutex::new(None), over);
+            over.store(true, Ordering::Release);
+        });
+        while !stop.load(Ordering::Acquire) && !over.load(Ordering::Acquire) {
+            follow();
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        over.store(true, Ordering::Release);
+        drop(follow);
+    });
+}
+
+/// Hands the sound on down the line that is `opened`, and sets the film's clock by it. Where nothing comes for longer than
+/// `patience` (s), that is silence.
+fn listen(mut next: impl FnMut() -> Option<Vec<u8>>, second: usize, patience: f64, opened: impl Fn() -> Option<TcpStream>, clock: &Mutex<Option<Clock>>, over: &AtomicBool) {
     let (mut line, mut waiting, mut sound) = (None::<TcpStream>, Vec::new(), 0);
     while !over.load(Ordering::Acquire) {
         let Some(piece) = next() else { return };
@@ -317,8 +348,8 @@ fn listen(mut next: impl FnMut() -> Option<Vec<u8>>, second: usize, door: TcpLis
             let clock = clock.get_or_insert(Clock { began: now, off: 0.0 });
             let missing = clock.at(now) - seconds(sound + piece.len());
             // (Windows hands over nothing while nothing plays. A sample is four bytes, or both sides' two.)
-            if missing > 0.25 {
-                let silence = ((missing - 0.1) * second as f64) as usize / 4 * 4;
+            if missing > patience {
+                let silence = ((missing - patience * 0.4) * second as f64) as usize / 4 * 4;
                 waiting.resize(waiting.len() + silence, 0);
                 sound += silence;
             } else {
@@ -328,7 +359,7 @@ fn listen(mut next: impl FnMut() -> Option<Vec<u8>>, second: usize, door: TcpLis
         sound += piece.len();
         waiting.extend(piece);
         if line.is_none() {
-            line = door.accept().ok().map(|(line, _)| line).filter(|line| line.set_nonblocking(false).is_ok());
+            line = opened();
         }
         if let Some(line) = &mut line {
             if line.write_all(&waiting).is_err() {
@@ -382,7 +413,7 @@ fn draw<'a>(make: impl FnOnce(Arc<glow::Context>) -> Result<Box<dyn Drawing + 'a
 }
 
 /// While Sir's fingers steer what is drawn: until when single pictures are wanted besides the film, which one there is and
-/// it itself. (The film is seconds behind on the TV; these come at once, over it.)
+/// it itself. (The film is about a second behind on the TV; these come at once, over it.)
 type Quick = (Option<Instant>, u64, Arc<Vec<u8>>);
 static QUICK: std::sync::LazyLock<(Mutex<Quick>, Condvar)> = std::sync::LazyLock::new(Default::default);
 const QUICK_SIZE: [i32; 2] = [1280, 720];
@@ -562,6 +593,37 @@ mod tests {
         for part in ["-video_size 1920x1080 -framerate 60 -i pipe:0", "-ac 2 -i tcp://127.0.0.1:4711 -map 0:v -map 1:a", "libx264", "-g 120", "frag_keyframe"] {
             assert!(line.contains(part), "{part}: {line}");
         }
+    }
+
+    /// Windows hands over nothing while nothing plays: the line gets as much silence as time goes by. (Linux' recorder
+    /// hands it over itself, and one that is late is not filled up.)
+    #[test]
+    fn where_nothing_comes_the_line_gets_silence_in_time() {
+        let sent = |patience: f64| {
+            let door = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = door.local_addr().unwrap().port();
+            let hears = std::thread::spawn(move || {
+                let mut all = Vec::new();
+                std::io::Read::read_to_end(&mut TcpStream::connect(("127.0.0.1", port)).unwrap(), &mut all).unwrap();
+                all
+            });
+            let (to, over) = (door.accept().unwrap().0, AtomicBool::new(false));
+            let mut pieces = 0;
+            let next = || {
+                std::thread::sleep(Duration::from_millis(20));
+                pieces += 1;
+                over.store(pieces == 50, Ordering::Release);
+                Some(if pieces < 10 { vec![1; 3840] } else { Vec::new() })
+            };
+            listen(next, 192_000, patience, || to.try_clone().ok(), &Mutex::new(None), &over);
+            drop(to);
+            hears.join().unwrap()
+        };
+        let (filled, began) = (sent(0.08), 9 * 3840);
+        let (music, silence) = filled.split_at(began);
+        assert!(music.iter().all(|b| *b == 1) && silence.iter().all(|b| *b == 0));
+        assert!((filled.len() as f64 / 192_000.0 - 1.0).abs() < 0.35, "{} bytes in a second", filled.len());
+        assert_eq!(sent(f64::INFINITY).len(), began);
     }
 
     /// Films a made-up song for some seconds into `JAI_TV_FILM`, with a tick at every second and none of this PC's sound.

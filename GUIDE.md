@@ -2078,7 +2078,7 @@ Four screens, by a tap below or a swipe:
   the volume. A view of his (the Earth, a picture, a 3D model, his mind) has a key of its own on the side of
   the screen it stands on: one finger drags, two zoom, twist and tilt, two taps go closer, and "To the TV" or
   "To the PC" moves it over. "Earth" opens the Earth there. While you steer, the TV shows
-  single pictures that come at once instead of the film, which is two or three seconds behind.
+  single pictures that come at once instead of the film, which is about a second behind.
 - **Control:** what plays, with its cover, its place in the song and the keys for it; the keys for
   your TV; his windows (below); lock, sleep, wake and your protocols; your widgets.
 - **More:** files to and from the phone, your lists, a note, the scanner, colours for the
@@ -3479,7 +3479,7 @@ countdown. (Not after more than five minutes.) Two things a Samsung TV asks for 
 
 **What stands on the PC, on the TV** (`tv_show.rs`). "Show my screen on the TV" (or "my second monitor",
 "this window", "Discord"): a live film of it with the PC's sound, as large as the TV takes (1920 × 1080)
-and a second or two behind. "Show the news on the TV", "move the Earth to my TV": a view of his own he draws for
+and a little under a second behind. "Show the news on the TV", "move the Earth to my TV": a view of his own he draws for
 the TV itself, over its whole screen, in large type and without the keys nobody can press there; nothing of it
 stands on the PC meanwhile. "Move it to my PC" brings it back. A list that is longer than the screen goes down by
 itself, slowly, rests at its end and comes up again. What he only says, such as the weather, stands
@@ -3506,7 +3506,7 @@ which it fetches what your programs play, as from a radio station (`/tv/sound…
 time alone). Songs change by themselves; you choose and pause them as always, and the TV follows a few
 seconds later. No two makes take the same form of sound: he offers MP3, WAV, raw sound and a film without
 pictures one after another, those the TV names first, and remembers which one played. Where his page stands
-on the TV, the music sounds from there, and nothing else changes: he stands in the middle and your widgets at
+on the TV, the music sounds from there, a fifth of a second behind this PC, and nothing else changes: he stands in the middle and your widgets at
 the sides. "Show the cover on the TV" puts the song there in large, its title beneath it, and the music widget
 steps aside meanwhile; "hide the cover on the TV" brings him and the widget back, and the music plays on. If he comes to
 the TV later, it moves there with him. "Take the music off the TV" ends it, and so does leaving it with the
@@ -3566,8 +3566,10 @@ name, as at the PC. The page sends what it hears to your PC over your home netwo
 away at once unless somebody calls him, and nothing of it is written down.
 
 **What it shows and plays:** his core is your PC's own, 60 pictures a second, in your theme. A film of
-your screen or a window begins within a second or two and runs about two seconds behind the PC, so that
-no hiccup of the network stops it. Its sound he takes from the programs themselves, at their full
+your screen or a window begins within a second or two and runs a little under a second behind the PC. Where
+the network or a busy PC holds it up for longer than that, it stops once, goes on with the newest and keeps a
+little more in store from then on. Your music alone is no film: the sound itself goes there, a fifth of a
+second behind the PC, so a song you skip changes there at once. Its sound he takes from the programs themselves, at their full
 loudness, however quiet the mixer has them for your headset; his own voice is never in it, and your
 headset goes on as it is.
 

@@ -17,7 +17,7 @@ pub const TOOL: &str = "screen_recorder";
 const NEEDS: u64 = 3 << 30;
 const ENDS_AT: u64 = 3 << 29;
 /// A film without an end, in pieces that play as they come (`live`).
-pub(crate) const LIVE: &str = "-movflags +frag_keyframe+empty_moov+default_base_moof -frag_duration 200000 -flush_packets 1 -f mp4 pipe:1";
+pub(crate) const LIVE: &str = "-movflags +frag_keyframe+empty_moov+default_base_moof -frag_duration 100000 -flush_packets 1 -f mp4 pipe:1";
 /// The largest picture the browser of a TV takes.
 pub(crate) const TV: [i32; 2] = [1920, 1080];
 /// Picture after picture, each in the place of the one before (`quick`), and how a browser is told of them.

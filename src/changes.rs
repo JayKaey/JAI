@@ -95,6 +95,8 @@ pub const RELEASES: &[Release] = &[
         date: "2027-01-01",
         name: "He listens to every word",
         entries: &[
+            better("Your music on the TV without the wait", "Skip or pause and the TV follows at once: a fifth of a second behind your PC, not over two."),
+            better("The party lyrics on the TV keep up", "They, and your screen there, run less than a second behind your PC. It was more than two."),
             better("A message, and an order behind it", "“Tell Max I'm late and pause the music” sends the first half and carries out the second."),
             better("A message, then the PC", "“Tell Max I'm coming and turn off the PC”: he asks about the message first, then about the PC."),
             better("One message to two people", "“Tell Max and Tom I'm running late” goes to both, and he asks before each one."),
@@ -2447,7 +2449,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "tv_lyrics",
         title: "The party lyrics on your TV",
-        what: "He draws them for the TV itself: 1920 by 1080, sixty pictures a second, each for its own moment, with the song's sound beside them. Before, the TV got a film of their window here and with it the shape of your monitor, an upright strip on an upright one. No window has to stand on the PC for it, and a game on this PC does not make them stutter there: the TV is two seconds behind, and what comes late is caught up unseen. Styles, colours and the words' timing follow what you tell him, as on the PC.",
+        what: "He draws them for the TV itself: 1920 by 1080, sixty pictures a second, each for its own moment, with the song's sound beside them. Before, the TV got a film of their window here and with it the shape of your monitor, an upright strip on an upright one. No window has to stand on the PC for it, and a game on this PC does not make them stutter there: the TV is most of a second behind, and what comes late is caught up unseen. Styles, colours and the words' timing follow what you tell him, as on the PC.",
         say: &["Jay, move the party lyrics to my TV.", "Jay, party lyrics on the TV.", "Jay, bring the party lyrics back to my PC.", "Jay, take the party lyrics off the TV."],
         know: "“Move” takes them from the PC, “show” leaves their window there as well. Your graphics card encodes the film; without one that can, the processor does, which takes two or three of its cores.",
     },

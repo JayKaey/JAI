@@ -132,10 +132,19 @@ impl Ear {
             return;
         }
         self.looks -= 1;
-        let Some(graph) = graph() else { return };
         let (me, ear) = (std::process::id(), self.recorder.id());
+        // (Its own ports come some hundredths of a second after the recorder began.)
+        let ports = |graph: &[Value]| -> Vec<u64> { graph.iter().filter(|p| p["type"] == "PipeWire:Interface:Port").filter(|p| graph.iter().any(|n| n["id"] == p["info"]["props"]["node.id"] && is_of(graph, n, &|pid| pid == ear))).filter_map(|p| p["id"].as_u64()).collect() };
+        let seen = (0..10).find_map(|_| {
+            let graph = graph()?;
+            let into = ports(&graph);
+            if into.is_empty() {
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            }
+            (!into.is_empty()).then_some((graph, into))
+        });
+        let Some((graph, into)) = seen else { return };
         let wanted = programs(&graph, me, ear, of.map(|root| move |pid| under(pid, root)));
-        let into: Vec<u64> = graph.iter().filter(|p| p["type"] == "PipeWire:Interface:Port").filter(|p| graph.iter().any(|n| n["id"] == p["info"]["props"]["node.id"] && is_of(&graph, n, &|pid| pid == ear))).filter_map(|p| p["id"].as_u64()).collect();
         for l in graph.iter().filter(|l| l["type"] == "PipeWire:Interface:Link") {
             if let (Some(from), Some(to)) = (l["info"]["output-port-id"].as_u64(), l["info"]["input-port-id"].as_u64()) {
                 if into.contains(&to) && !wanted.contains(&(from, to)) {

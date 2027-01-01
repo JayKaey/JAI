@@ -336,7 +336,8 @@ async fn handle_tv(mut stream: tokio::net::TcpStream, app: Jai, peer: SocketAddr
             respond_json(&mut stream, "200 OK", &json!({ "ok": true })).await;
         }
         ("GET", "/tv/events") => tv_events(stream, app, req.param("wide").and_then(|wide| wide.parse().ok()).unwrap_or(1920.0)).await,
-        ("GET", "/tv/film") => crate::tv_show::film(stream, req.param("n").unwrap_or(""), req.param("from").and_then(|from| from.parse().ok()).unwrap_or(0.0)).await,
+        ("GET", "/tv/film") => crate::tv_show::film(stream, req.param("n").unwrap_or(""), req.param("from").and_then(|from| from.parse().ok()).unwrap_or(0.0), false).await,
+        ("GET", "/tv/plain") => crate::tv_show::film(stream, req.param("n").unwrap_or(""), 0.0, true).await,
         ("GET", "/tv/quick") => crate::tv_show::quick(stream, req.param("n").unwrap_or("")).await,
         ("GET", "/tv/picture") => match crate::tv_show::picture(req.param("n").and_then(|n| n.parse().ok()).unwrap_or(0)).await {
             Some(jpeg) => respond(&mut stream, "200 OK", "image/jpeg", &jpeg).await,
@@ -1782,7 +1783,7 @@ mod tests {
             let mut stream: &[u8] = raw;
             assert!(read_request(&mut stream, nobody).await.is_ok(), "{}", String::from_utf8_lossy(raw));
         }
-        for raw in [&b"GET /api/state HTTP/1.1\r\n\r\n"[..], b"GET /tv/film?n=1 HTTP/1.1\r\n\r\n", b"GET /tv/events HTTP/1.1\r\n\r\n", b"POST /api/chat HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}", b"POST /api/login HTTP/1.1\r\nContent-Length: 5000\r\n\r\n", b"GET /satellite HTTP/1.1\r\nContent-Length: 9\r\n\r\n123456789"] {
+        for raw in [&b"GET /api/state HTTP/1.1\r\n\r\n"[..], b"GET /tv/film?n=1 HTTP/1.1\r\n\r\n", b"GET /tv/plain?n=1 HTTP/1.1\r\n\r\n", b"GET /tv/events HTTP/1.1\r\n\r\n", b"POST /api/chat HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}", b"POST /api/login HTTP/1.1\r\nContent-Length: 5000\r\n\r\n", b"GET /satellite HTTP/1.1\r\nContent-Length: 9\r\n\r\n123456789"] {
             let mut stream: &[u8] = raw;
             assert_eq!(read_request(&mut stream, nobody).await.err().as_deref(), Some("pairing key required"), "{}", String::from_utf8_lossy(raw));
         }
