@@ -349,8 +349,9 @@ pub async fn send(to: &str, text: &str) -> Result<String, String> {
     Ok(sent.message_id.to_string())
 }
 
-/// Sends a picture from this PC (JPEG, PNG or WebP) to a number or an address; the message's id.
-pub async fn send_picture(to: &str, path: &Path) -> Result<String, String> {
+/// Sends a picture (JPEG, PNG or WebP) or a `film` (MP4) from this PC to a number or an address; the message's id.
+pub async fn send_file(to: &str, path: &Path, film: bool) -> Result<String, String> {
+    use whatsapp_rust::{media, wacore::download::MediaType};
     let client = client()?;
     let bytes = tokio::fs::read(path).await.map_err(|e| format!("{} could not be read ({e})", path.display()))?;
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
@@ -359,8 +360,8 @@ pub async fn send_picture(to: &str, path: &Path) -> Result<String, String> {
         "webp" => "image/webp",
         _ => "image/jpeg",
     };
-    let upload = client.upload(bytes, whatsapp_rust::wacore::download::MediaType::Image, Default::default()).await.map_err(|e| e.to_string())?;
-    let message = whatsapp_rust::media::image_message(upload, whatsapp_rust::media::ImageOptions::default().with_mimetype(mimetype));
+    let upload = client.upload(bytes, if film { MediaType::Video } else { MediaType::Image }, Default::default()).await.map_err(|e| e.to_string())?;
+    let message = if film { media::video_message(upload, media::VideoOptions::default()) } else { media::image_message(upload, media::ImageOptions::default().with_mimetype(mimetype)) };
     let sent = client.send_message(address(to)?, message).await.map_err(|e| e.to_string())?;
     Ok(sent.message_id.to_string())
 }

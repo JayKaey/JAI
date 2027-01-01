@@ -421,6 +421,8 @@ impl Replay {
             return Err(format!("The clip came out empty ({}). Nothing usable was saved.", notes.join("; ")));
         };
         let size_mb = file_size(&video) as f64 / 1_048_576.0;
+        // ("… and open it".)
+        tools.focus.note_file(&video);
         info!("[REPLAY] Saved {} frames ({covered:.1} s at {fps:.1} fps, {size_mb:.1} MB) to {}", frames.len(), video.display());
         tools.stark.pulse(&["brain", "replay", "vision"], false);
         if args["gif"] == true {

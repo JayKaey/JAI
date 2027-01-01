@@ -3124,7 +3124,7 @@ link. "Log out of WhatsApp" ends the link and removes its key (`jai_whatsapp.db`
   you're not listening". Then he says it whatever mode he is in.
 - Photos and documents people send you are kept on this PC as they arrive: "show me the picture
   mom sent" opens the newest in a window, "read me the document Max sent" reads it out, "what does
-  the document Max sent say about the price?" answers from it, and "send mom the last screenshot"
+  the document Max sent say about the price?" answers from it, and "send mom the last screenshot", "send Max my last clip" or "clip that and send it to Max" (made small enough first)
   sends your newest screenshot (on your yes, like every message).
 - When a message names a day and a time ("dinner at mom's Saturday at 7"), he offers to put it in
   your calendar with the place and who wrote it; when you promise something ("I'll send it

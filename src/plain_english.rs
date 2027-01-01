@@ -1180,6 +1180,9 @@ fn in_other_words(s: &str) -> Option<String> {
             (r"^how late is it (?:now |right now )?in (.+?)(?: right now| now)?$".into(), "what time is it in $1"),
             (r"^(?:turn|set|put|crank) (?:up |down )?(?:the )?heat(?:ing|er)?(?: up| down)? to (\S+)(?: degrees?| celsius)*$|^(?:drehe?|mache?) (?:mal )?(?:die )?heizung (?:hoch |runter )?auf (\S+)(?: grad)?$".into(), "set the thermostat to $1$2 degrees"),
             (r"^google (?:it|this)$".into(), "look it up"),
+            // (He posts nothing in Discord himself: the clip lies ready to be pasted there.)
+            (r"^(clip (?:that|this|it)) and (?:send|post|share|put) (?:it|that) (?:to|on|in|into) (?:the |my |our )?discord(?: chat| server| channel)?$".into(), "$1 for discord"),
+            (r"^(?:send|post|share|upload) (?:my|the) (?:last |latest |newest )?clip (?:to|on|in|into) (?:the |my |our )?discord(?: chat| server| channel)?$".into(), "make the clip small enough for discord"),
             // (The mouse and the notifications, as one complains of them: `pc_settings`.)
             (r"^(?:my|the) (?:mouse|cursor|pointer) is (?:way |much |far )?(?:too|so|very|really) (?:slow|sluggish)$|^(?:meine|die) maus ist (?:viel )?(?:zu|so|sehr) langsam$".into(), "make my mouse faster"),
             (r"^(?:my|the) (?:mouse|cursor|pointer) is (?:way |much |far )?(?:too|so|very|really) (?:fast|quick|sensitive)$|^(?:meine|die) maus ist (?:viel )?(?:(?:zu|so|sehr) (?:schnell|empfindlich)|zu)$".into(), "make my mouse slower"),

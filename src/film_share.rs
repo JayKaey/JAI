@@ -214,6 +214,15 @@ pub(crate) async fn ready(ctx: &ToolContext, film: &Path, args: &Value, limit: O
     }
 }
 
+/// `film` as a file of at most `mb` megabytes, for a chat he sends it to himself.
+pub(crate) async fn fit(film: &Path, mb: f64) -> Result<PathBuf, String> {
+    match fitted(film, &json!({}), Some(mb * MB)).await {
+        Ok((out, _)) => Ok(out),
+        Err(Err(why)) => Err(why),
+        Err(Ok(long)) => Err(format!("It is {} long, Sir: too long for {mb:.0} megabytes.", crate::reminders::spoken_duration(long as i64))),
+    }
+}
+
 /// `out` on the clipboard, and what he says of it (`long`: how long a part is).
 async fn handed(ctx: &ToolContext, out: &Path, long: Option<f64>) -> String {
     let copied = crate::clipboard::write_file(out).await.is_ok();

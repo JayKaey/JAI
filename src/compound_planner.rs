@@ -761,6 +761,17 @@ pub fn before_the_question(text: &str, ctx: &ReflexContext) -> Option<(Vec<Call>
     if !(2..=MAX_CLAUSES).contains(&parts.len()) || crate::later::clause(&text).is_some_and(|found| found.leads) {
         return None;
     }
+    // ("Clip that and send it to Max", "take a screenshot and send it to mom": what was made a moment before.)
+    let sends = (1..parts.len()).find_map(|at| match resolve(&parts[at - 1].0, ctx)? {
+        Resolved::Call(tool, args) if tool == "screenshot" || makes_a_clip(tool, &args) => Some((at, crate::whatsapp_media::sends_it(&parts[at].0, tool != "screenshot")?)),
+        _ => None,
+    });
+    if let Some((at, file)) = sends {
+        let (clause, _) = parts.remove(at);
+        let plan = resolved(parts, ctx).filter(|plan| plan.privacy.is_none())?;
+        let stage = plan.calls.last().map_or(0, |last| last.stage + 1);
+        return Some((plan.calls, Call { clause, tool: crate::whatsapp_media::TOOL, args: file, stage }));
+    }
     let asks = |clause: &str| match resolve(clause, ctx)? {
         Resolved::Call(tool, args) if needs_confirmation(tool) => Some((tool, args)),
         _ => None,
@@ -848,9 +859,14 @@ fn carried(verb: &str, clause: &str, found: &Resolved) -> bool {
     }
 }
 
+/// Whether this call saves the last moments as a film.
+fn makes_a_clip(tool: &str, args: &Value) -> bool {
+    tool == "save_instant_replay" && args["action"].is_null() && args["gif"] != true
+}
+
 /// Whether this call leaves a file that "it" means in the next order.
 fn makes_a_file(call: Option<&Call>) -> bool {
-    call.is_some_and(|call| call.tool == "screenshot" || call.tool == "file_helper" && matches!(call.args["action"].as_str(), Some("rename" | "zip" | "unzip" | "shrink" | "pdf")))
+    call.is_some_and(|call| call.tool == "screenshot" || makes_a_clip(call.tool, &call.args) || call.tool == "file_helper" && matches!(call.args["action"].as_str(), Some("rename" | "zip" | "unzip" | "shrink" | "pdf")))
 }
 
 /// Whether this call ends of itself after its time.
@@ -906,6 +922,10 @@ fn resolved(parts: Vec<(String, bool)>, ctx: &ReflexContext) -> Option<Plan> {
         }
         let found = match (opened.then(|| intents::panel_command(&clause, up)).flatten(), video) {
             _ if made && intents::opens_it(&clause) => Resolved::Call("file_helper", json!({"action": "open_named"})),
+            // ("Clip that and copy it": the film, and not his last answer.)
+            _ if made && plan.calls.last().is_some_and(|call| makes_a_clip(call.tool, &call.args)) && matches!(intents::normalize_phrase(&clause).as_str(), "copy it" | "copy that" | "copy the clip" | "kopier es" | "kopiere es" | "kopier ihn") => {
+                Resolved::Call("save_instant_replay", json!({"action": "share", "of": "clip", "seconds": null, "limit_mb": null}))
+            }
             (Some(args), _) => Resolved::Call("open_jai_view", args),
             (_, Some(args)) => Resolved::Call(crate::youtube::TOOL, args),
             // "Then stop it" after "let the music run for 15 minutes" says how that ends.
@@ -1037,6 +1057,8 @@ mod tests {
             ("Rename the last screenshot to map and open it", [("file_helper", json!({"action": "rename", "name": "map", "shot": "last"})), ("file_helper", json!({"action": "open_named"}))]),
             ("Take a screenshot and open it", [("screenshot", json!({})), ("file_helper", json!({"action": "open_named"}))]),
             ("Take a screenshot and copy it", [("screenshot", json!({})), ("clipboard", json!({"action": "copy_screenshot"}))]),
+            ("Clip that and open it", [("save_instant_replay", json!({"seconds": null})), ("file_helper", json!({"action": "open_named"}))]),
+            ("Clip that and copy it", [("save_instant_replay", json!({"seconds": null})), ("save_instant_replay", json!({"action": "share", "of": "clip", "seconds": null, "limit_mb": null}))]),
         ] {
             let plan = plan(said, &ReflexContext::default()).unwrap_or_else(|| panic!("{said}"));
             assert_eq!(plan.calls.iter().map(|call| (call.tool, call.args.clone())).collect::<Vec<_>>(), calls, "{said}");
@@ -1044,6 +1066,15 @@ mod tests {
         }
         let (before, last) = before_the_question("Take a screenshot and send it to my phone", &ReflexContext::default()).expect("what is sent asks first");
         assert_eq!((before[0].tool, last.tool, &last.args["content"]), ("screenshot", "beam_to_device", &json!("it")));
+        for (said, made, action) in [
+            ("Clip that and send it to Max", "save_instant_replay", "send_clip"),
+            ("Save the last 30 seconds and send it to Max", "save_instant_replay", "send_clip"),
+            ("Take a screenshot and send it to Max", "screenshot", "send_screenshot"),
+            ("Clip that, send it to Max and open Discord", "save_instant_replay", "send_clip"),
+        ] {
+            let (before, last) = before_the_question(said, &ReflexContext::default()).unwrap_or_else(|| panic!("{said}"));
+            assert_eq!((before[0].tool, last.tool, last.args), (made, crate::whatsapp_media::TOOL, json!({"action": action, "to": "max"})), "{said}");
+        }
     }
 
     #[test]

@@ -4,8 +4,8 @@
 //!   the others kept beside it;
 //! - "read me the document Max sent": its text on a card and read out; "what does the document
 //!   Max sent say about the party?" is a question to that document (`docs::asked`);
-//! - "send mom the last screenshot": his newest screenshot, asked first like any message (the
-//!   card's text is `PICTURE` and the file's path; `WhatsApp::send_now` sends the picture).
+//! - "send mom the last screenshot", "send Max my last clip": his newest screenshot or clip, asked first like any message (the
+//!   card's text is `PICTURE` or `FILM` and the file's path; `WhatsApp::send_now` sends the file).
 
 use crate::kit::say;
 use crate::tools::ToolContext;
@@ -18,6 +18,16 @@ pub const TOOL: &str = "whatsapp_media";
 const KIND: &str = "whatsapp_media";
 /// A message that is a picture from this PC: this, then the file's path.
 pub const PICTURE: &str = "Picture: ";
+/// And one that is a film.
+pub const FILM: &str = "Video: ";
+/// How many megabytes WhatsApp takes as a film.
+const MOST_MB: f64 = 16.0;
+
+/// The file a message stands for, and whether it is a film.
+pub fn attached(text: &str) -> Option<(&Path, bool)> {
+    let file = |kind: &str| text.strip_prefix(kind).map(Path::new);
+    file(PICTURE).map(|path| (path, false)).or_else(|| file(FILM).map(|path| (path, true)))
+}
 
 /// Something sent to Sir, fetched by the link: kept in the list. (`from`: his name for the
 /// sender; `chat`: the chat's address.)
@@ -74,10 +84,31 @@ static SEND: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^send\s+(?P<who>.+?)\s+(?:the|my)\s+(?:last|latest|newest)\s+screenshot(?:\s+on\s+{WA})?$|^send\s+(?:the|my)\s+(?:last|latest|newest)\s+screenshot\s+to\s+(?P<who2>.+?)(?:\s+on\s+{WA})?$|^schick\s+(?P<wer>.+?)\s+(?:den|meinen)\s+letzten\s+screenshot$")
 });
 
+/// Whether a file goes to somebody: none of his own devices, and no place that is no person's.
+fn somebody(to: &str) -> bool {
+    // (And "send Max a message about the clip" sends words.)
+    const NOBODY: &str = " phone handy pc laptop tablet ipad iphone computer tv fernseher discord telegram chat server clipboard trash me mir everyone everybody all alle message text note mail link about über nachricht a an eine ";
+    to.split_whitespace().count() <= 3 && !to.split_whitespace().any(|word| NOBODY.contains(&format!(" {word} ")))
+}
+
+/// "Send it to Max" behind what has just made a clip (`film`) or a screenshot: the order for that file.
+pub fn sends_it(clause: &str, film: bool) -> Option<Value> {
+    static IT: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?:then|also|please|dann|bitte)\s+)*(?:(?:send|forward|share)\s+(?:it|that|this|the\s+(?:clip|screenshot|picture|video))\s+(?:to|with)\s+(?P<who>.+?)|(?:send|forward)\s+(?P<who2>.+?)\s+(?:it|that|the\s+(?:clip|screenshot|picture|video))",
+            r"|schicke?\s+(?:es|das|ihn|den\s+clip|das\s+bild)\s+(?:an\s+)?(?P<wer>.+?)|schicke?\s+(?P<wer2>.+?)\s+(?:es|das|den\s+clip|das\s+bild))(?:\s+(?:on|auf|über)\s+{WA})?$"
+        ))
+    });
+    let s = crate::intents::normalize_phrase(clause);
+    let c = IT.captures(&s)?;
+    let to = ["who", "who2", "wer", "wer2"].iter().find_map(|g| c.name(g))?.as_str().trim();
+    somebody(to).then(|| json!({"action": if film { "send_clip" } else { "send_screenshot" }, "to": to}))
+}
+
 /// A WhatsApp picture or document order: the tool's arguments.
 pub fn command(s: &str) -> Option<Value> {
     let s = s.trim().trim_end_matches(['?', '.', '!']).trim();
-    let who = |c: &regex::Captures| ["who", "who2", "wer"].iter().find_map(|g| c.name(g)).map(|m| m.as_str().trim().to_string());
+    let who = |c: &regex::Captures| ["who", "who2", "wer", "wer2"].iter().find_map(|g| c.name(g)).map(|m| m.as_str().trim().to_string());
     if SHOW_ALL.is_match(s) {
         return Some(json!({"action": "show"}));
     }
@@ -89,10 +120,23 @@ pub fn command(s: &str) -> Option<Value> {
     if let Some(c) = READ.captures(s) {
         return Some(json!({"action": "read", "from": who(&c)?}));
     }
-    let c = SEND.captures(s)?;
-    let to = who(&c)?;
+    static CLIP: LazyLock<Regex> = LazyLock::new(|| {
+        const LAST: &str = r"(?:(?:last|latest|newest|letzten|neuesten)\s+)?(?:clip|replay)";
+        re(&format!(
+            r"^(?:send|forward)\s+(?P<who>.+?)\s+(?:the|my)\s+{LAST}(?:\s+on\s+{{WA}})?$|^(?:send|forward|share)\s+(?:the|my)\s+{LAST}\s+(?:to|with)\s+(?P<who2>.+?)(?:\s+on\s+{{WA}})?$|^schicke?\s+(?P<wer>.+?)\s+(?:den|meinen)\s+{LAST}(?:\s+(?:auf|über)\s+{{WA}})?$|^schicke?\s+(?:den|meinen)\s+{LAST}\s+an\s+(?P<wer2>.+?)(?:\s+(?:auf|über)\s+{{WA}})?$"
+        ))
+    });
+    let (c, action) = CLIP.captures(s).map(|c| (c, "send_clip")).or_else(|| SEND.captures(s).map(|c| (c, "send_screenshot")))?;
     // ("Send the last screenshot to my phone" is the phone's.)
-    (!to.split_whitespace().any(|w| matches!(w, "phone" | "handy" | "pc" | "laptop" | "tablet" | "computer"))).then(|| json!({"action": "send_screenshot", "to": to}))
+    who(&c).filter(|to| somebody(to)).map(|to| json!({"action": action, "to": to}))
+}
+
+/// Puts a file up as a message that waits for Sir's yes, and says what it is (never its path).
+async fn ask(tools: &ToolContext, to: &str, kind: &str, file: &Path, named: &str) -> Result<String, String> {
+    const PUT_UP: &str = "Prepared a WhatsApp message to ";
+    let told = crate::whatsapp_client::run_tool(tools, "send_whatsapp_message", &json!({"recipient_name_or_phone": to, "message_text": format!("{kind}{}", file.display())})).await?;
+    let Some(who) = told.split(PUT_UP).nth(1).and_then(|rest| rest.split([':', '(']).next()).map(|who| who.trim().to_string()) else { return Ok(told) };
+    Ok(say(told, format!("Ready to send to {who}: {named}. Shall I send it, Sir?")))
 }
 
 pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
@@ -135,7 +179,13 @@ pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
         "send_screenshot" => {
             let to = args["to"].as_str().ok_or("To whom, Sir?")?;
             let shot = tokio::task::spawn_blocking(crate::image_viewer::latest_screenshot).await.map_err(|e| e.to_string())?.ok_or("I found no screenshot on this PC, Sir.")?;
-            crate::whatsapp_client::run_tool(tools, "send_whatsapp_message", &json!({"recipient_name_or_phone": to, "message_text": format!("{PICTURE}{}", shot.display())})).await
+            ask(tools, to, PICTURE, &shot, "your last screenshot").await
+        }
+        "send_clip" => {
+            let to = args["to"].as_str().ok_or("To whom, Sir?")?;
+            let clip = tokio::task::spawn_blocking(crate::instant_replay::last_clip).await.map_err(|e| e.to_string())?.ok_or("There is no clip yet, Sir.")?;
+            let film = crate::film_share::fit(&clip, MOST_MB).await?;
+            ask(tools, to, FILM, &film, "your last clip").await
         }
         other => Err(format!("WhatsApp media can't '{other}'.")),
     }
@@ -159,6 +209,17 @@ mod tests {
         assert_eq!(command("lies mir das dokument von max vor"), Some(json!({"action": "read", "from": "max"})));
         assert_eq!(command("send mom the last screenshot"), Some(json!({"action": "send_screenshot", "to": "mom"})));
         assert_eq!(command("send the latest screenshot to max on whatsapp"), Some(json!({"action": "send_screenshot", "to": "max"})));
+        for said in ["send max my last clip", "send my last clip to max", "send the clip to max on whatsapp", "schick max meinen letzten clip", "schick den clip an max"] {
+            assert_eq!(command(said), Some(json!({"action": "send_clip", "to": "max"})), "{said}");
+        }
+        for other in ["send the clip to my phone", "send my last clip to discord", "send the last clip to the tv", "send max a message about the clip"] {
+            assert_eq!(command(other), None, "{other}");
+        }
+        assert_eq!(sends_it("send it to Max", true), Some(json!({"action": "send_clip", "to": "max"})));
+        assert_eq!(sends_it("schick es an Mama", false), Some(json!({"action": "send_screenshot", "to": "mama"})));
+        assert!(["send it to my phone", "send it to Discord", "send it to everyone", "send Max a message"].iter().all(|other| sends_it(other, true).is_none()));
+        assert_eq!(attached("Video: /a/clip.mp4"), Some((Path::new("/a/clip.mp4"), true)));
+        assert_eq!((attached("Picture: /a/b.png").map(|(_, film)| film), attached("Videos are fun")), (Some(false), None));
         for not in ["send the last screenshot to my phone", "show me the picture", "show my pictures", "send mom a picture of a cat", "read me the news"] {
             assert_eq!(command(not), None, "{not}");
         }

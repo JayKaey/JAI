@@ -620,16 +620,16 @@ impl WhatsApp {
     pub async fn send_now(&self, settings: &WhatsAppSettings, token: Option<String>, recipient: &str, to: &str, text: &str) -> Result<String, String> {
         let digits: String = if to.contains('@') { String::new() } else { to.chars().filter(char::is_ascii_digit).collect() };
         let mut kept_as = ("jai", uuid::Uuid::new_v4().to_string());
-        let picture = text.strip_prefix(crate::whatsapp_media::PICTURE).map(Path::new);
-        if picture.is_some() && !crate::whatsapp_link::linked() {
-            return Err("Pictures go out only while I'm linked to your WhatsApp, Sir. Shall I log into WhatsApp?".into());
+        let file = crate::whatsapp_media::attached(text);
+        if file.is_some() && !crate::whatsapp_link::linked() {
+            return Err("Pictures and clips go out only while I'm linked to your WhatsApp, Sir. Shall I log into WhatsApp?".into());
         }
         let result = if crate::whatsapp_link::linked() {
             if to.is_empty() {
                 return Err(format!("I have neither a number nor a chat for {recipient}, Sir."));
             }
-            let id = match picture {
-                Some(path) => crate::whatsapp_link::send_picture(to, path).await,
+            let id = match file {
+                Some((path, film)) => crate::whatsapp_link::send_file(to, path, film).await,
                 None => crate::whatsapp_link::send(to, text).await,
             }
             .map_err(|e| format!("WhatsApp did not take the message ({e})"))?;

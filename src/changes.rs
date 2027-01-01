@@ -95,6 +95,9 @@ pub const RELEASES: &[Release] = &[
         date: "2027-01-01",
         name: "He listens to every word",
         entries: &[
+            added("A clip for a friend", "“Clip that and send it to Max”: he makes it small enough for WhatsApp and asks before it goes."),
+            better("“Clip that and copy it”", "The film itself lies in the clipboard, ready for a chat; “… and open it” plays it."),
+            better("“Take a screenshot and send it to Max”", "The picture that was just taken, by WhatsApp, after your yes."),
             added("The mouse by word", "“Make my mouse faster”, “turn off mouse acceleration”, “make the pointer bigger”."),
             added("Where your notifications stand", "“Move the notifications to the top right”, “keep notifications on screen for 10 seconds”."),
             added("The hot corner and Num Lock", "On KDE: “turn off the hot corner”, “turn num lock on at startup”. “Undo that” takes each back."),
