@@ -95,6 +95,7 @@ pub const RELEASES: &[Release] = &[
         date: "2027-01-01",
         name: "He listens to every word",
         entries: &[
+            fixed("“I can hear you again”", "He took that for an order about your monitors. Now he just takes note of it."),
             better_see("Your headset on the table", "While he watches, he sees that you don't wear it, and speaks from your monitors as well.", "headset"),
             better_see("“I can't hear you”", "Your headset may lie somewhere: you hear him from your monitors at once.", "headset"),
             new("His app is a real app now", "Every page of it is Apple's own, in his colours: nothing of a web page is left in it.", "iphone_app"),

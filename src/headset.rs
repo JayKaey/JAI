@@ -277,7 +277,7 @@ pub fn definition() -> Value {
     "description":"Where Sir hears him while his wireless headset is switched off: from all monitors and speakers, from one monitor by its name, or not at all ('speak over my monitors when my headset is off'). On Windows one speaker at a time. Right now: Sir can't hear him, has taken his headset off or has it on again.",
     "parameters":{"type":"object","properties":{
         "speaker":{"type":"string","description":"'all', 'off', or the name of the monitor or speaker"},
-        "hears":{"type":"boolean","description":"false: Sir can't hear him"},
+        "hears":{"type":"boolean","description":"false: Sir can't hear him. true: he hears him again"},
         "worn":{"type":"boolean","description":"false: Sir has taken his headset off, speak over his monitors now. true: he has it on again"}
     }}}})
 }
@@ -286,13 +286,20 @@ pub fn definition() -> Value {
 fn of_now(s: &str) -> Option<Value> {
     const IT: &str = r"(?:headsets?|headphones?|kopfhörer)";
     const MY: &str = r"(?:my|the|mein|das|meine|meinen|die|den)";
-    const LEAD: &str = r"(?:(?:hallo|hello|hey|hi|so|ok|okay|but|aber|sorry|now|jetzt|um|uh|äh|ähm|bro|dude|digga|alter) )*";
+    const LEAD: &str = r"(?:(?:hallo|hello|hey|hi|so|ok|okay|yes|yeah|ja|but|aber|sorry|now|jetzt|um|uh|äh|ähm|bro|dude|digga|alter) )*";
     const NOW: &str = r"(?: (?:at all|any ?more|right now|now|again|yet|instead|too|as well|only|alone|please|(?:from|over|up|down) here|from now on|real quick|for a (?:sec|second|moment|minute|bit|while)|sir|wieder|jetzt|bitte|kurz|mal|hier))*";
     const GRAD: &str = r"(?: (?:gerade|grad|jetzt|eben|immer noch|überhaupt|gar|leider|wieder|schon|kurz|mal))*";
     const REALLY: &str = r"(?:(?:still|really|even|literally|actually|honestly) )?";
+    const GUT: &str = r"(?: (?:jetzt|wieder|gut|besser|klar|super|perfekt|laut und deutlich))*";
     static UNHEARD: LazyLock<Regex> = LazyLock::new(|| {
         re(&format!(
             r"^{LEAD}(?:(?:why )?(?:i |we )?{REALLY}(?:cant|cannot|can not|dont|do not) (?:i |we )?{REALLY}hear (?:you|your (?:voice|answers?)|a word(?: (?:from you|of it|you say|youre saying))?|anything (?:from you|you say|youre saying)|what youre saying|what you(?: are)? say(?:ing)?)|i hear nothing (?:from|of) you|(?:ich |warum )?höre? (?:ich )?dich{GRAD} (?:nicht|null)(?: mehr)?|(?:ich |warum )?kann (?:ich )?dich{GRAD} nicht(?: mehr)? hören|(?:ich )?höre? (?:gar )?(?:nichts|nix) (?:mehr )?von dir){NOW}$"
+        ))
+    });
+    // ("I can hear you now": nothing is to be done. It went to the language model, which took it for an order.)
+    static HEARD_AGAIN: LazyLock<Regex> = LazyLock::new(|| {
+        re(&format!(
+            r"^{LEAD}(?:(?:i|we) (?:can )?(?:now )?hear you(?: (?:just )?(?:now|again|fine|well|better|good|clearly|perfectly|loud and clear))*|(?:ich )?(?:höre?(?: ich)? dich{GUT}|kann(?: ich)? dich{GUT} hören)){NOW}$"
         ))
     });
     static OFF: LazyLock<Regex> = LazyLock::new(|| {
@@ -311,8 +318,8 @@ fn of_now(s: &str) -> Option<Value> {
         ))
     });
     static ITSELF: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^(?:(?:{MY}|your) )?{IT}$")));
-    if UNHEARD.is_match(s) {
-        return Some(json!({ "hears": false }));
+    if UNHEARD.is_match(s) || HEARD_AGAIN.is_match(s) {
+        return Some(json!({ "hears": HEARD_AGAIN.is_match(s) }));
     }
     let worn = if OFF.is_match(s) {
         false
@@ -442,13 +449,15 @@ async fn wears(ctx: &crate::tools::ToolContext, worn: bool) -> Result<String, St
 }
 
 pub async fn run(ctx: &crate::tools::ToolContext, args: &Value) -> Result<String, String> {
-    if args["hears"] == false {
-        return unheard(ctx).await;
+    match args["hears"].as_bool() {
+        Some(false) => return unheard(ctx).await,
+        Some(true) => return Ok(say("Very good, Sir.", "Very good, Sir.")),
+        None => {}
     }
     if let Some(worn) = args["worn"].as_bool() {
         return wears(ctx, worn).await;
     }
-    let asked = args["speaker"].as_str().unwrap_or(ALL).trim();
+    let asked = args["speaker"].as_str().ok_or("From which speaker, Sir?")?.trim();
     let speaker = if [ALL, NOWHERE].contains(&asked) {
         asked.to_string()
     } else {
@@ -573,8 +582,9 @@ mod tests {
             "play music when my headset is off",
             "switch off the lights when my headset is off",
             "speak german when my headset is off",
-            "i can hear you",
+            "i can hear you talking to somebody",
             "can you hear me",
+            "ich kann dich nicht mehr leiden",
             "i cant hear the music",
             "i cant hear you over the music",
             "i can barely hear you",
@@ -603,6 +613,9 @@ mod tests {
     fn what_sir_says_of_right_now_is_read() {
         for said in ["i cant hear you", "i cant hear you right now", "why cant i hear you", "i still cant hear you", "i dont hear you any more", "i cant hear what youre saying", "i cant hear a word you say", "i hear nothing from you", "ich höre dich nicht", "ich hör dich nicht mehr", "ich kann dich gerade nicht hören", "warum höre ich dich nicht", "warum kann ich dich nicht hören", "ich höre nichts von dir"] {
             assert_eq!(command(said), Some(json!({ "hears": false })), "{said}");
+        }
+        for said in ["i can hear you", "yes i can hear you now", "now i can hear you again", "i hear you loud and clear", "ich höre dich", "jetzt höre ich dich wieder", "ja ich kann dich gut hören"] {
+            assert_eq!(command(said), Some(json!({ "hears": true })), "{said}");
         }
         for (said, worn) in [
             ("i took my headset off", false),
