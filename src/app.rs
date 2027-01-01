@@ -1965,7 +1965,8 @@ impl Jai {
     /// What was heard in such a clip, or what is heard in it without the music or others' talk that lies over it: where the
     /// words lead nowhere.
     async fn or_clearer(&self, text: String, pcm: Vec<f32>) -> String {
-        if crate::ear::leads_somewhere(&text, &crate::ear::is_read) {
+        // (Inside the phone there is nothing that could clear it.)
+        if crate::platform::inside() || crate::ear::leads_somewhere(&text, &crate::ear::is_read) {
             return text;
         }
         let (db, clip) = (self.inner.config.read(|c| c.memory_db_path.clone()), pcm.clone());

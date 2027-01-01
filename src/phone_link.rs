@@ -21,6 +21,12 @@ const API: u32 = 1;
 const CONNECTED_FOR: Duration = Duration::from_secs(180);
 /// How long a tool waits for the phone's ack.
 const ACK_WAIT: Duration = Duration::from_secs(6);
+/// … and for its music, where it listens whether anything really sounds.
+const MUSIC_WAIT: Duration = Duration::from_secs(14);
+/// What he puts before a reason of the phone's.
+const REFUSED: &str = "Your phone couldn't do that, Sir: ";
+/// The app's last word where a thing played without internet: it lies on the phone itself.
+pub const WITHOUT_INTERNET: &str = "(without internet)";
 /// The longest an events poll is held. (The app asks anew each time, which costs its battery; a tunnel lets go after 100 s.)
 pub const MAX_WAIT: u64 = 90;
 const NOT_CONNECTED: &str = "Your phone isn't connected, Sir.";
@@ -270,9 +276,12 @@ pub fn build_action(raw: &Value) -> Result<(String, Value), String> {
                 "next" | "skip" | "next_track" => "next",
                 "previous" | "back" | "prev" | "previous_track" => "previous",
                 "like" => "like",
+                "shuffle" => "shuffle",
+                "reshuffle" => "reshuffle",
+                "in_order" => "in_order",
                 other => return Err(format!("\"{other}\" is not something I can ask your phone's music to do, Sir.")),
             };
-            json!({ "cmd": cmd, "query": text(&["query", "song", "artist", "title"]), "uri": text(&["uri"]) })
+            json!({ "cmd": cmd, "query": text(&["query", "song", "artist", "title"]), "uri": text(&["uri"]), "list": text(&["list"]), "name": text(&["name"]), "shuffled": (a["shuffled"] == true).then_some(true) })
         }
         "timer" => {
             let num = |k: &str| a[k].as_f64().or_else(|| a[k].as_str().and_then(|s| s.trim().parse().ok()));
@@ -296,6 +305,8 @@ pub fn build_action(raw: &Value) -> Result<(String, Value), String> {
             let level = a["level"].as_f64().or_else(|| a["level"].as_str().and_then(|s| s.trim().parse().ok())).ok_or("I need a brightness level for that, Sir.")?;
             json!({ "level": (if level > 1.0 { level / 100.0 } else { level }).clamp(0.0, 1.0) })
         }
+        // (`back`: as loud as it was before it was muted.)
+        "volume" if a["back"] == true => json!({ "back": true }),
         "volume" => match (a["level"].as_f64(), a["by"].as_f64()) {
             (Some(level), _) => json!({ "level": level.clamp(0.0, 100.0) }),
             (None, Some(by)) => json!({ "by": by.clamp(-100.0, 100.0) }),
@@ -355,7 +366,7 @@ async fn answer_of(link: &PhoneLink, id: u64, wait: Duration) -> Result<String, 
                 (true, true) => Ok("Done, Sir.".into()),
                 (true, false) => Ok(detail),
                 (false, true) => Err("Your phone couldn't do that, Sir.".into()),
-                (false, false) => Err(format!("Your phone couldn't do that, Sir: {detail}")),
+                (false, false) => Err(format!("{REFUSED}{detail}")),
             };
         }
         if Instant::now() >= deadline {
@@ -376,15 +387,45 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
         _ if args["kind"] == "music" && !tools.stark.phone.connected() && matches!(args["args"]["cmd"].as_str(), Some("play" | "pause")) => {
             crate::phone_sound::run(tools, &json!({ "on": args["args"]["cmd"] == "play", "play": args["args"]["query"].as_str().unwrap_or("the music") })).await
         }
-        _ => send(&tools.stark, &with_the_song(args).await, ACK_WAIT).await,
+        _ if args["kind"] == "music" => {
+            let (what, began) = (with_the_song(tools, args).await, Instant::now());
+            let done = send(&tools.stark, &what, MUSIC_WAIT).await;
+            // (Its kind alone, and no name.)
+            let kind = what["args"]["uri"].as_str().and_then(|uri| uri.split(':').nth(1)).unwrap_or("");
+            let went = match &done {
+                Ok(said) if said.ends_with(WITHOUT_INTERNET) => "done without internet",
+                Ok(_) => "done",
+                Err(_) => "not done",
+            };
+            crate::phone_self::took(&["music:", what["args"]["cmd"].as_str().unwrap_or(""), kind, went].into_iter().filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" "), began);
+            // (The app says itself what came of it: a whole sentence.)
+            let done = done.map_err(|why| why.trim_start_matches(REFUSED).to_string())?;
+            if what["args"]["uri"].is_string() {
+                tools.music.plays_there(&what["args"], done.ends_with(WITHOUT_INTERNET));
+            }
+            Ok(done.trim_end_matches(WITHOUT_INTERNET).trim().to_string())
+        }
+        _ => send(&tools.stark, args, ACK_WAIT).await,
     }
 }
 
-/// An order for the phone's music that names a song, with the song itself where this PC finds it: Spotify on the phone goes
-/// to one it is given, and of a search it only shows what it found.
-async fn with_the_song(args: &Value) -> Value {
+/// An order for the phone's music that names something, with the very thing: out of Sir's own library, which needs no line, else a song as
+/// it is found in the world. (Spotify on the phone goes to what it is given, and of a search it only shows what it found.)
+async fn with_the_song(tools: &ToolContext, args: &Value) -> Value {
     let mut args = args.clone();
-    if let Some(query) = args["args"]["query"].as_str().filter(|_| args["kind"] == "music").map(str::to_string) {
+    if args["args"]["cmd"] != "play" {
+        return args;
+    }
+    let (music, named) = (tools.music.clone(), args["args"].clone());
+    if let Some(there) = tokio::task::spawn_blocking(move || music.there(&named)).await.ok().flatten() {
+        (args["args"]["name"], args["args"]["uri"], args["args"]["list"]) = (json!(there.name), json!(there.uri), json!(there.list));
+        return args;
+    }
+    // (A mood or a genre no playlist of his is called after is no song either: Spotify shows what it has of it.)
+    if args["args"]["style"].is_string() {
+        return args;
+    }
+    if let Some(query) = args["args"]["query"].as_str().map(str::to_string) {
         let found = crate::music::offered(&query, 1).await;
         if let Some(song) = found.first().and_then(|song| crate::music::spotify_uri(&song.link)) {
             args["args"]["uri"] = json!(song);
@@ -435,8 +476,9 @@ impl Drop for MusicThere {
 
 /// The phone's own action in place of a PC tool's call, where the turn is the phone's.
 pub fn in_place(name: &str, args: &Value) -> Option<Value> {
-    let music = MUSIC_THERE.load(Ordering::Acquire) > 0 && matches!(name, "control_music" | "media_and_volume_control");
-    (app_turn() || music).then(|| redirect(name, args)).flatten()
+    let music = MUSIC_THERE.load(Ordering::Acquire) > 0 && matches!(name, "control_music" | "media_and_volume_control" | "control_audio_mixer");
+    // (Inside the phone there is nothing else, whoever calls: a timer that ends the music, too.)
+    (app_turn() || music || crate::platform::inside()).then(|| redirect(name, args)).flatten()
 }
 
 /// Whether the turn being answered came from the phone app (it asks for the reply as audio):
@@ -478,16 +520,42 @@ pub fn redirect(name: &str, args: &Value) -> Option<Value> {
             }
         }
         "control_music" => {
-            let query = [s("song_name"), s("artist_name"), s("album_name"), s("playlist_name")].into_iter().flatten().collect::<Vec<_>>().join(" ");
+            let named = [("song", s("song_name")), ("artist", s("artist_name")), ("album", s("album_name")), ("playlist", s("playlist_name"))];
+            let query = named.iter().filter_map(|(_, name)| *name).collect::<Vec<_>>().join(" ");
             let cmd = match action {
-                "play" | "play_from_playlist" | "resume" => "play",
+                "shuffle" if query.is_empty() => "shuffle",
+                "play" | "play_from_playlist" | "resume" | "shuffle" | "pick_music" => "play",
                 "pause" | "stop_all" => "pause",
+                "toggle" => "toggle",
                 "next_track" => "next",
                 "previous_track" => "previous",
                 "like" => "like",
+                "set_shuffle" => match args["state"].as_str() {
+                    Some("off") => "in_order",
+                    Some("again") => "reshuffle",
+                    _ => "shuffle",
+                },
                 _ => return None,
             };
-            json!({ "kind": "music", "args": { "cmd": cmd, "query": (cmd == "play" && !query.is_empty()).then_some(query) } })
+            let style = s("style").or(s("mood")).or(s("genre")).filter(|_| cmd == "play" && query.is_empty());
+            let query = style.map_or(query, |style| format!("{style} music"));
+            let mut call = json!({ "cmd": cmd, "query": (cmd == "play" && !query.is_empty()).then_some(query) });
+            if let Some(style) = style {
+                call["style"] = json!(style);
+            }
+            if cmd == "play" {
+                for (what, name) in named {
+                    if let Some(name) = name {
+                        call[what] = json!(name);
+                    }
+                }
+                for (what, is) in [("shuffled", action == "shuffle"), ("pick", action == "pick_music" && call["query"].is_null())] {
+                    if is {
+                        call[what] = json!(true);
+                    }
+                }
+            }
+            json!({ "kind": "music", "args": call })
         }
         "media_and_volume_control" => {
             let cmd = match action {
@@ -502,6 +570,19 @@ pub fn redirect(name: &str, args: &Value) -> Option<Value> {
                 _ => return None,
             };
             json!({ "kind": "music", "args": { "cmd": cmd } })
+        }
+        // (A phone has one loudness: that of its music is the same one. Nothing of a single program of the PC's is meant.)
+        "control_audio_mixer" if s("app").is_none_or(crate::audio_mixer::is_music) && args["apps"].is_null() => {
+            let number = |key: &str| args[key].as_f64().or_else(|| args[key].as_str()?.trim().trim_end_matches('%').parse().ok());
+            let args = match action {
+                "set_master" | "set_volume" | "set_app" if args["level"].as_str().is_some_and(|level| level.starts_with(['+', '-'])) => json!({ "by": number("level")? }),
+                "set_master" | "set_volume" | "set_app" => json!({ "level": number("level")? }),
+                "change_master" | "change_app" if args["times"].is_null() => json!({ "by": number("delta").unwrap_or(10.0) }),
+                "mute_master" | "mute_app" => json!({ "level": 0.0 }),
+                "unmute_master" | "unmute_app" => json!({ "back": true }),
+                _ => return None,
+            };
+            json!({ "kind": "volume", "args": args })
         }
         _ => return None,
     };
@@ -1035,7 +1116,13 @@ mod tests {
         assert_eq!(r("reminders", json!({ "action": "list" })), None);
         assert_eq!(r("open_application", json!({ "app_name": "spotify" })), Some(json!({ "kind": "open_app", "args": { "app": "spotify" } })));
         assert_eq!(r("open_application", json!({ "app_name": "/home/max/file.txt" })), None);
-        assert_eq!(r("control_music", json!({ "action": "play", "song_name": "Back in Black", "artist_name": "AC/DC" })), Some(json!({ "kind": "music", "args": { "cmd": "play", "query": "Back in Black AC/DC" } })));
+        assert_eq!(r("control_music", json!({ "action": "play", "song_name": "Back in Black", "artist_name": "AC/DC" })), Some(json!({ "kind": "music", "args": { "cmd": "play", "query": "Back in Black AC/DC", "song": "Back in Black", "artist": "AC/DC" } })));
+        assert_eq!(r("control_music", json!({ "action": "shuffle", "playlist_name": "Gym" })), Some(json!({ "kind": "music", "args": { "cmd": "play", "query": "Gym", "playlist": "Gym", "shuffled": true } })));
+        assert_eq!(r("control_music", json!({ "action": "set_shuffle", "state": "again" })), Some(json!({ "kind": "music", "args": { "cmd": "reshuffle", "query": null } })));
+        assert_eq!(r("control_music", json!({ "action": "set_shuffle", "state": "on" })), Some(json!({ "kind": "music", "args": { "cmd": "shuffle", "query": null } })));
+        assert_eq!(r("control_music", json!({ "action": "pick_music", "style": "calm" })), Some(json!({ "kind": "music", "args": { "cmd": "play", "query": "calm music", "style": "calm" } })));
+        assert_eq!(r("control_music", json!({ "action": "set_shuffle", "state": "off" })), Some(json!({ "kind": "music", "args": { "cmd": "in_order", "query": null } })));
+        assert_eq!(r("control_music", json!({ "action": "pick_music" })), Some(json!({ "kind": "music", "args": { "cmd": "play", "query": null, "pick": true } })));
         assert_eq!(r("control_music", json!({ "action": "like" })), Some(json!({ "kind": "music", "args": { "cmd": "like", "query": null } })));
         assert_eq!(r("control_music", json!({ "action": "stop_all" })), Some(json!({ "kind": "music", "args": { "cmd": "pause", "query": null } })));
         assert_eq!(r("media_and_volume_control", json!({ "action": "next_track" })), Some(json!({ "kind": "music", "args": { "cmd": "next" } })));
@@ -1043,6 +1130,13 @@ mod tests {
         assert_eq!(r("media_and_volume_control", json!({ "action": "set_volume", "level": 30 })), Some(json!({ "kind": "volume", "args": { "level": 30.0 } })));
         assert_eq!(r("media_and_volume_control", json!({ "action": "volume_down" })), Some(json!({ "kind": "volume", "args": { "by": -10.0 } })));
         assert_eq!(build_action(&json!({ "kind": "volume", "args": { "by": -10.0 } })).unwrap(), ("volume".into(), json!({ "by": -10.0 })));
+        // ("Louder", "volume 40", "mute": the mixer's calls, which a phone answers with its one loudness.)
+        for (call, args) in [(json!({ "action": "change_master", "delta": 10 }), json!({ "by": 10.0 })), (json!({ "action": "set_master", "level": 40 }), json!({ "level": 40.0 })), (json!({ "action": "set_master", "level": "-15" }), json!({ "by": -15.0 })), (json!({ "action": "mute_master" }), json!({ "level": 0.0 })), (json!({ "action": "unmute_master" }), json!({ "back": true })), (json!({ "action": "change_app", "app": "spotify", "delta": -10 }), json!({ "by": -10.0 })), (json!({ "action": "change_app", "app": "music", "delta": -10 }), json!({ "by": -10.0 }))] {
+            assert_eq!(r("control_audio_mixer", call.clone()), Some(json!({ "kind": "volume", "args": args })), "{call}");
+        }
+        for other in [json!({ "action": "set_app", "app": "discord", "level": 30 }), json!({ "action": "list" }), json!({ "action": "set_apps", "apps": [{ "app": "sonora", "level": 30 }] })] {
+            assert_eq!(r("control_audio_mixer", other.clone()), None, "{other}");
+        }
         // Said where the phone itself plays: its music, and nothing else of the PC's.
         let pause = ("media_and_volume_control", json!({ "action": "play_pause" }));
         assert_eq!(in_place(pause.0, &pause.1), None);
@@ -1053,6 +1147,8 @@ mod tests {
         assert_eq!(in_place(pause.0, &pause.1), None);
         assert_eq!(r("web_search", json!({})), None);
         // What the redirect makes is accepted by the tool's own check.
+        let call = r("control_music", json!({ "action": "shuffle", "playlist_name": "Gym" })).unwrap();
+        assert_eq!(build_action(&call).unwrap(), ("music".into(), json!({ "cmd": "play", "query": "Gym", "shuffled": true })));
         let call = r("control_music", json!({ "action": "next_track" })).unwrap();
         assert_eq!(build_action(&call).unwrap(), ("music".into(), json!({ "cmd": "next" })));
     }

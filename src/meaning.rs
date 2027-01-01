@@ -311,7 +311,11 @@ static MODELS: OnceLock<PathBuf> = OnceLock::new();
 
 /// Where the points are kept from one start to the next: beside his models.
 pub fn set_models_dir(dir: &Path) {
-    let _ = MODELS.set(dir.join("jai_meaning.cache"));
+    let _ = MODELS.set(dir.to_path_buf());
+}
+
+pub fn models_dir() -> Option<&'static Path> {
+    MODELS.get().map(PathBuf::as_path)
 }
 
 /// Gathers what he knows, in the background, at the lowest priority. Until it is done every
@@ -321,7 +325,7 @@ pub fn warm_up() {
         crate::platform::lower_thread_priority();
         let started = Instant::now();
         let mut found = Known::gather(ORDERS, crate::examples::seeds());
-        match found.place(MODELS.get().map(PathBuf::as_path)) {
+        match found.place(models_dir().map(|dir| dir.join("jai_meaning.cache")).as_deref()) {
             Ok(new) => {
                 tracing::info!("[MEANING] {} orders known in {} sentences, {new} of them new ({} ms)", found.orders.len(), found.said.len(), started.elapsed().as_millis());
                 *KNOWN.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(found));

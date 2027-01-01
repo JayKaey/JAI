@@ -22,7 +22,7 @@ use objc2_ui_kit::{
     UIFontWeightMedium, UIImage, UIImageSymbolConfiguration, UIImageSymbolWeight, UIScreen, UITabBar, UITabBarDelegate, UITabBarItem,
     UIView, UIViewAnimationOptions, UIViewAutoresizing, UIViewController, UIVisualEffectView, UIWindow,
 };
-use objc2_user_notifications::{UNNotification, UNNotificationPresentationOptions, UNUserNotificationCenter, UNUserNotificationCenterDelegate};
+use objc2_user_notifications::{UNNotification, UNNotificationPresentationOptions, UNNotificationResponse, UNUserNotificationCenter, UNUserNotificationCenterDelegate};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::ptr::NonNull;
@@ -40,7 +40,7 @@ pub fn after(ms: u64, f: impl FnOnce() + Send + 'static) {
 }
 
 /// Asks the main thread something and waits (never on the main thread itself).
-fn ask_main<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+pub(crate) fn ask_main<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     let (tx, rx) = std::sync::mpsc::channel();
     on_main(move || {
         let _ = tx.send(f());
@@ -51,7 +51,7 @@ fn ask_main<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option
 // ---- what outlasts the app ----
 
 /// The key of whoever logged in lies in the phone's keychain, the rest among the app's settings.
-struct Drawer;
+pub(crate) struct Drawer;
 
 mod keychain {
     use super::{AnyObject, NSData, NSDictionary, NSString};
@@ -164,8 +164,18 @@ pub fn mtm() -> MainThreadMarker {
     MainThreadMarker::new().expect("on the main thread")
 }
 
-fn in_front() -> bool {
+pub(crate) fn in_front() -> bool {
     UIApplication::sharedApplication(mtm()).applicationState() == UIApplicationState::Active
+}
+
+/// The PC is there, and its sound is played here, or paused.
+pub(crate) fn hears_the_pc() -> bool {
+    PARTS.get().is_some_and(|parts| parts.sound.is_radio() && !parts.places.is_inside())
+}
+
+/// What else plays on the phone falls silent: this app has the sound alone for a moment.
+pub(crate) fn takes_the_sound() -> bool {
+    PARTS.get().is_some_and(|parts| parts.sound.silences())
 }
 
 /// What the PC wrote into the app when it put it here: where it is, and which of Sir's phones this is ("id").
@@ -470,6 +480,7 @@ fn build(delegate: &Delegate) {
             crate::touching::example();
         }),
         "control" => after(3000, || screens::goes("control")),
+        "music" => after(3000, || screens::control(crate::pages::Part::Music)),
         "windows" => after(3000, || screens::control(crate::pages::Part::Windows)),
         "window" => {
             after(3000, || screens::control(crate::pages::Part::Windows));
@@ -559,8 +570,11 @@ fn watch_the_way() {
         fn nw_path_monitor_set_update_handler(monitor: *mut AnyObject, handler: &DynBlock<dyn Fn(*mut AnyObject)>);
         fn nw_path_monitor_set_queue(monitor: *mut AnyObject, queue: &DispatchQueue);
         fn nw_path_monitor_start(monitor: *mut AnyObject);
+        fn nw_path_get_status(path: *mut AnyObject) -> i32;
     }
-    let block = RcBlock::new(|_: *mut AnyObject| {
+    let block = RcBlock::new(|path: *mut AnyObject| {
+        // SAFETY: the path the phone gives with its word. (1: it leads somewhere.)
+        crate::player::way_is(unsafe { nw_path_get_status(path) } == 1);
         if let Some(parts) = PARTS.get() {
             parts.places.moved();
         }
@@ -595,6 +609,23 @@ struct Me {
     sound: Arc<Sound>,
 }
 
+/// What an app may do here that Apple tells nobody of, for the PC's log: how many of its own tones open, folder by folder, and whether the
+/// phone wakes the app at times. (His alarm is to ring with those tones, and to move while the app is closed.)
+fn may() -> String {
+    static TONES: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let tones = TONES.get_or_init(|| {
+        let of = |folder: &str| match std::fs::read_dir(folder) {
+            Ok(all) => {
+                let all: Vec<_> = all.flatten().map(|file| std::fs::File::open(file.path()).is_ok()).collect();
+                format!("{folder}: {} of {} tones open", all.iter().filter(|opens| **opens).count(), all.len())
+            }
+            Err(why) => format!("{folder}: {why}; by its name {}", std::fs::File::open(format!("{folder}/Radar.m4r")).map_or_else(|why| why.to_string(), |_| "it opens".into())),
+        };
+        ["/Library/Ringtones", "/System/Library/PrivateFrameworks/ToneLibrary.framework/AlarmWakeUpRingtones", "/System/Library/Audio/UISounds/New"].map(of).join(", ")
+    });
+    format!("{tones}; woken at times: {}", UIApplication::sharedApplication(mtm()).backgroundRefreshStatus().0)
+}
+
 impl Phone for Me {
     fn microphone(&self, on: bool) -> Result<(), String> {
         self.sound.microphone(on)
@@ -620,7 +651,7 @@ impl Phone for Me {
             json!({
                 "device": of.model().to_string(), "model": machine(), "os": of.systemVersion().to_string(), "app": env!("CARGO_PKG_VERSION"),
                 "kinds": actions::KINDS, "battery": if level < 0.0 { Value::Null } else { json!(level) }, "charging": charging,
-                "expires": ends(), "id": brought()["id"], "ended": Drawer.read("ended"),
+                "expires": ends(), "id": brought()["id"], "ended": Drawer.read("ended"), "may": may(),
             })
         })
         .unwrap_or_default()
@@ -813,6 +844,13 @@ define_class!(
         #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
         fn will_present(&self, _c: &UNUserNotificationCenter, _n: &UNNotification, done: &DynBlock<dyn Fn(UNNotificationPresentationOptions)>) {
             done.call((UNNotificationPresentationOptions::Banner | UNNotificationPresentationOptions::Sound | UNNotificationPresentationOptions::List,));
+        }
+
+        /// One of his was touched: what it holds of Sir's music is played, now that the app is in front.
+        #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
+        fn touched(&self, _c: &UNUserNotificationCenter, touched: &UNNotificationResponse, done: &DynBlock<dyn Fn()>) {
+            crate::player::touched(&touched.notification().request().identifier().to_string());
+            done.call(());
         }
     }
 

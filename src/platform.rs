@@ -158,6 +158,11 @@ pub fn lower_thread_priority() {
             libc::syscall(libc::SYS_ioprio_set, 1 as libc::c_long, tid, (3 << 13) as libc::c_long);
         }
     }
+    #[cfg(target_os = "ios")]
+    // SAFETY: the calling thread's own class. (Such work goes to the small cores.)
+    unsafe {
+        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0);
+    }
 }
 
 /// Whether a thread that was lowered can be put back again (`normal_thread_priority`). A stock
@@ -325,12 +330,14 @@ pub fn may_fetch() -> bool {
 }
 
 /// Whether he may compute hard for many seconds now: iOS ends an app that does so behind another one (48 seconds of the
-/// processor within a minute). What a start reads in waits for that; a sentence and its answer are far less.
+/// processor within a minute). What a start reads in waits for that; a sentence and its answer are far less. And on the phone's few
+/// cores it waits for Sir too: first come his ears and his voice, and while he is spoken to, that alone (`phone_self::at_rest`).
 pub fn may_work_hard() -> bool {
     #[cfg(target_os = "ios")]
-    return crate::ios_inside::is_front();
-    #[cfg(not(target_os = "ios"))]
-    true
+    if !crate::ios_inside::is_front() {
+        return false;
+    }
+    !inside() || crate::phone_self::at_rest()
 }
 
 /// … and waits until he may.

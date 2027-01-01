@@ -1698,6 +1698,7 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
         tokio::spawn(async move {
             if engine.settled().await {
                 startup_sequence::up(0);
+                warm.recall().await;
                 platform::until_he_may_work_hard().await;
                 warm.prime().await;
             }
@@ -1707,10 +1708,11 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     }
     // Regex compilation for the fast path / speech filters, off the critical path.
     tokio::task::spawn_blocking(|| {
+        // (Any order needs these patterns.)
+        intents::warm_up();
         while !platform::may_work_hard() {
             std::thread::sleep(Duration::from_secs(1));
         }
-        intents::warm_up();
         examples::warm_up();
         meaning::warm_up();
         let _ = tts::normalize_for_speech("Warm-up: 5 GB at 40°C, e.g. J.A.I.");

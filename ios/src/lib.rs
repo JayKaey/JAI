@@ -12,6 +12,8 @@ pub mod net;
 pub mod pages;
 pub mod pair;
 pub mod mp3;
+pub mod player;
+pub mod points;
 pub mod radio;
 pub mod sign;
 pub mod talk;

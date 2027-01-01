@@ -11,10 +11,11 @@ use chrono::{DateTime, Duration, Local};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 /// Tables the phone has no use for, or no right to.
-const STAYS: [&str; 10] = ["sonora_tracks", "vault_secrets", "sir_phones", "account_keys", "account_log", "remote_nodes", "voice_clips", "research_sources", "research_facts", "whatsapp_messages"];
+const STAYS: [&str; 9] = ["vault_secrets", "sir_phones", "account_keys", "account_log", "remote_nodes", "voice_clips", "research_sources", "research_facts", "whatsapp_messages"];
 /// Settings that belong to this PC and not to him.
 const MINE: [&str; 11] = ["satellite", "hud_window", "hud_maximized", "preferred_mic", "preferred_speaker", "headset_off_speaker", "headset_off_loudness_pct", "discord_call_output", "discord_listen_source", "memory_db_path", "llm_runtime_dir"];
 
@@ -56,10 +57,30 @@ pub fn note(tool: &str, args: &Value) {
     }
 }
 
+/// How long something took on the phone, for its log and for the PC's, which gets it with the rest: no word of what it was about. (A phone
+/// shows nobody the log of an app, and he was slow there for a day before anybody knew why.)
+pub fn took(what: &str, began: std::time::Instant) {
+    static NOTED: AtomicUsize = AtomicUsize::new(0);
+    if !crate::platform::inside() {
+        return;
+    }
+    let ms = began.elapsed().as_millis() as u64;
+    tracing::info!("[INSIDE] {what} in {ms} ms");
+    // (Enough of them to see how he fares, and never so many that they crowd anything out.)
+    if NOTED.fetch_add(1, Ordering::AcqRel) < 60 {
+        let line = json!({ "took": what, "ms": ms, "at": Local::now().to_rfc3339() });
+        let _ = std::fs::OpenOptions::new().create(true).append(true).open(JOURNAL).and_then(|mut file| writeln!(file, "{line}"));
+    }
+}
+
 /// What the phone noted without this PC, made here too: how much of it went well.
 pub async fn caught_up(tools: &crate::tools::ToolContext, journal: &str) -> (usize, usize) {
     let (mut fine, mut all) = (0, 0);
-    for call in journal.lines().take(2000).filter_map(|line| serde_json::from_str::<Value>(line).ok()) {
+    let noted = || journal.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
+    for time in noted().filter(|line| line["took"].is_string()).take(300) {
+        tracing::info!("[INSIDE] On the phone, {}: {} in {} ms", time["at"].as_str().unwrap_or(""), time["took"].as_str().unwrap_or(""), time["ms"]);
+    }
+    for call in noted().filter(|line| line["tool"].is_string()).take(2000) {
         let Some(tool) = call["tool"].as_str().filter(|tool| WRITES.contains(tool)) else { continue };
         all += 1;
         fine += usize::from(tools.execute(tool, &call["args"]).await.success);
@@ -82,8 +103,83 @@ pub fn takes_over(tools: &crate::tools::ToolContext, db: &Path) -> Result<(), St
     for done in [along, &new] {
         let _ = std::fs::remove_file(done);
     }
+    crate::music::takes_over(db);
     tools.reminders.reload();
     tools.widgets.reload(db).map_err(said)
+}
+
+// ---- what of Sir's music lies on the phone itself ----
+
+/// The playlists that have played there without internet, by their links, one a line and the newest first. (Beside his memory and not in
+/// it: that comes anew from the PC.)
+const PLAYLISTS_HERE: &str = "playlists_here.txt";
+
+pub fn playlists_here() -> Vec<String> {
+    std::fs::read_to_string(PLAYLISTS_HERE).unwrap_or_default().lines().map(String::from).collect()
+}
+
+/// This one has just played without internet.
+pub fn lies_here(list: &str) {
+    let all: Vec<String> = std::iter::once(list.to_string()).chain(playlists_here().into_iter().filter(|one| one != list)).take(200).collect();
+    let _ = std::fs::write(PLAYLISTS_HERE, all.join("\n"));
+}
+
+// ---- what comes first on the phone ----
+
+/// How many sentences of Sir's he hears, answers or speaks just now, and when the last of them was through (`ears::now_ms`).
+static ASKED: (AtomicUsize, AtomicU64) = (AtomicUsize::new(0), AtomicU64::new(0));
+/// So long he stays ready for the next one before he goes on reading himself in (ms).
+const STAYS_READY: u64 = 6_000;
+
+/// The app asks him for something: until it has it, nothing else of his takes the phone's few cores. (All at once, each was up to sixty
+/// times slower: Whisper, which hears a sentence in half a second alone, took a minute, 2027-01-01.)
+/// (`0`: whether he stays ready after it. What he overheard and wasn't for him asks for nothing more.)
+pub struct Wanted(pub bool);
+
+impl Wanted {
+    pub fn begin() -> Self {
+        ASKED.0.fetch_add(1, Ordering::AcqRel);
+        Self(true)
+    }
+}
+
+impl Drop for Wanted {
+    fn drop(&mut self) {
+        if self.0 {
+            ASKED.1.store(crate::ears::now_ms(), Ordering::Release);
+        }
+        ASKED.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Whether his ears and his voice are there. (After a minute the rest waits for them no longer: one of them may be missing.)
+pub fn hears_and_speaks() -> bool {
+    crate::startup_sequence::is_up(1) && crate::startup_sequence::is_up(2) || crate::ears::now_ms() > 60_000
+}
+
+/// Whether they are, and nobody has wanted anything of him for a moment.
+pub fn at_rest() -> bool {
+    hears_and_speaks() && ASKED.0.load(Ordering::Acquire) == 0 && crate::ears::now_ms().saturating_sub(ASKED.1.load(Ordering::Acquire)) >= STAYS_READY
+}
+
+/// Does something long that the engine has to read. Inside the phone it waits until he is at rest, gives way as soon as Sir wants something,
+/// and goes on after that where it was: what the engine has read stays read. (On a PC there is room for both.)
+pub async fn unless_wanted<T, F: std::future::Future<Output = T>>(does: impl Fn() -> F) -> T {
+    if !crate::platform::inside() {
+        return does().await;
+    }
+    let wanted = || async {
+        while ASKED.0.load(Ordering::Acquire) == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    };
+    loop {
+        crate::platform::until_he_may_work_hard().await;
+        tokio::select! {
+            done = does() => return done,
+            () = wanted() => {}
+        }
+    }
 }
 
 // ---- what was last read of the world: the weather, Sir's timetable ----
@@ -142,8 +238,8 @@ pub fn carries(c: &crate::config::JaiConfig) -> Vec<(String, u64)> {
     for folder in ["speaker", "private_voice/fp16"] {
         all.extend(inside(models.join(folder)));
     }
-    // (With what the sentences he knows mean, so that the phone need not work it out for minutes.)
-    all.extend(["private_voice/profile.json", "jai_meaning.cache"].map(|file| models.join(file)));
+    // (With what the sentences he knows mean and which call each of them is, so that the phone need not work it out for minutes.)
+    all.extend(["private_voice/profile.json", "jai_meaning.cache", crate::examples::KEPT].map(|file| models.join(file)));
     all.push(Path::new(&c.llm_models_dir).join(crate::runtime::model_file(&c.primary_model)));
     let plain = |path: &Path| path.components().all(|part| matches!(part, std::path::Component::Normal(_)));
     all.into_iter().filter(|path| plain(path)).filter_map(|path| Some((path.to_string_lossy().replace('\\', "/"), std::fs::metadata(&path).ok().filter(std::fs::Metadata::is_file)?.len()))).collect()
@@ -174,6 +270,9 @@ pub fn pack(db: &str, mut settings: Value) -> Result<Vec<u8>, String> {
             let _ = copied.execute(&format!("DELETE FROM {table}"), []);
         }
         let _ = copied.execute("DELETE FROM kit_store WHERE kind IN ('lyrics', 'lyrics_late', 'whatsapp_media', 'iphone_app')", []);
+        // (Of his music what Spotify on the phone can play, and where his playlists are there.)
+        let _ = copied.execute("DELETE FROM sonora_tracks WHERE path NOT LIKE 'spotify:track:%'", []);
+        let _ = copied.execute("INSERT OR REPLACE INTO kit_store (kind, key, value, at) VALUES ('library', 'spotify', ?1, datetime('now'))", [crate::music::along().to_string()]);
         copied.execute_batch("PRAGMA journal_mode = DELETE; VACUUM;").map_err(said)?;
         drop(copied);
         std::fs::read(&copy).map_err(|e| e.to_string())
@@ -207,6 +306,23 @@ pub fn unpack(package: &[u8], db: &Path) -> Result<Value, String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// While he is asked something, and a moment after it, nothing else of his is to work on the phone; what he only overheard keeps
+    /// nobody waiting.
+    #[test]
+    fn whoever_asks_him_comes_first() {
+        let since = || ASKED.1.load(Ordering::Acquire);
+        let was = since();
+        drop(Wanted(false));
+        assert_eq!(since(), was, "overheard");
+        ASKED.0.fetch_add(1, Ordering::AcqRel); // (the one above was not begun)
+        let (one, two) = (Wanted::begin(), Wanted::begin());
+        assert!(ASKED.0.load(Ordering::Acquire) >= 2);
+        drop(one);
+        assert!(ASKED.0.load(Ordering::Acquire) >= 1 && !at_rest());
+        drop(two);
+        assert!(since() >= was && !at_rest());
+    }
 
     /// Every name on the lists is a tool's, or nobody is ever told that the PC is missing.
     #[test]
@@ -252,7 +368,7 @@ mod tests {
         let (here, there) = (folder.join("here.db"), folder.join("there.db"));
         let _ = std::fs::remove_file(&here);
         let db = rusqlite::Connection::open(&here).unwrap();
-        db.execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE reminders (text TEXT); INSERT INTO reminders VALUES ('the dentist'); CREATE TABLE vault_secrets (service TEXT, sealed BLOB); INSERT INTO vault_secrets VALUES ('mail', x'010203'); CREATE TABLE kit_store (kind TEXT, key TEXT, value TEXT, at TEXT); INSERT INTO kit_store VALUES ('note', 'a', '1', ''), ('lyrics', 'b', '2', '');").unwrap();
+        db.execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE reminders (text TEXT); INSERT INTO reminders VALUES ('the dentist'); CREATE TABLE vault_secrets (service TEXT, sealed BLOB); INSERT INTO vault_secrets VALUES ('mail', x'010203'); CREATE TABLE kit_store (kind TEXT, key TEXT, value TEXT, at TEXT); INSERT INTO kit_store VALUES ('note', 'a', '1', ''), ('lyrics', 'b', '2', ''); CREATE TABLE sonora_tracks (path TEXT, playlist TEXT); INSERT INTO sonora_tracks VALUES ('spotify:track:ExampleTrackId00000000', 'Gym'), ('/home/max/Music/a.mp3', '');").unwrap();
         let settings = json!({ "interface": { "hud_palette": "mono", "address": "Sir" }, "satellite": { "token": "t0k3n" }, "streamdeck_token": "x", "whatsapp": { "bridge_session": "y", "groups": true }, "preferred_mic": "Yeti" });
         let package = pack(here.to_str().unwrap(), settings).unwrap();
         std::fs::write(format!("{}-wal", there.display()), b"old").unwrap();
@@ -260,7 +376,9 @@ mod tests {
         assert_eq!(settings, json!({ "interface": { "hud_palette": "mono", "address": "Sir" }, "whatsapp": { "groups": true } }));
         let got = rusqlite::Connection::open(&there).unwrap();
         let one = |sql: &str| got.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
-        assert_eq!((one("SELECT count(*) FROM reminders"), one("SELECT count(*) FROM vault_secrets"), one("SELECT count(*) FROM kit_store")), (1, 0, 1));
+        assert_eq!((one("SELECT count(*) FROM reminders"), one("SELECT count(*) FROM vault_secrets"), one("SELECT count(*) FROM kit_store WHERE kind != 'library'")), (1, 0, 1));
+        // Of his music what Spotify on the phone can play, and his playlists there; no file of this PC's.
+        assert_eq!((one("SELECT count(*) FROM sonora_tracks"), one("SELECT count(*) FROM sonora_tracks WHERE path LIKE 'spotify:%'"), one("SELECT count(*) FROM kit_store WHERE kind = 'library' AND key = 'spotify'")), (1, 1, 1));
         assert_eq!(db.query_row("SELECT count(*) FROM vault_secrets", [], |r| r.get::<_, i64>(0)).unwrap(), 1, "here nothing is gone");
         assert!(unpack(b"", &there).is_err() && unpack(&package[..40], &there).is_err());
         let _ = std::fs::remove_dir_all(folder);

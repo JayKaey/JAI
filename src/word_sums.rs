@@ -12,7 +12,7 @@ use std::time::Duration;
 
 /// How the sums are written, by example: every kind of story there is a plain way for, and what
 /// is no sum at all.
-const EXAMPLES: &str = "Write the sum that answers the question, with the numbers of the question and + - * / ( ), then its result and unit. If it needs knowledge that the question does not tell, write none.
+pub(crate) const EXAMPLES: &str = "Write the sum that answers the question, with the numbers of the question and + - * / ( ), then its result and unit. If it needs knowledge that the question does not tell, write none.
 
 Q: I had 20 euros and bought 2 drinks for 2.50 each. What's left?
 20 - 2 * 2.50 = 15 euros
@@ -206,7 +206,8 @@ impl Asked {
         // seconds; should nobody read them, this request does. The conversation would be there
         // sooner, and wrong.)
         let started = std::time::Instant::now();
-        while !READ.load(Ordering::Acquire) && started.elapsed() < Duration::from_secs(12) {
+        // (Inside the phone that waits for him, and not he for it: this request reads what is missing.)
+        while !crate::platform::inside() && !READ.load(Ordering::Acquire) && started.elapsed() < Duration::from_secs(12) {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
         let mut body = request(&self.question);

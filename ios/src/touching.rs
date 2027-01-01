@@ -2,19 +2,18 @@
 //! mean: the pointer, one of his views, or the TV's remote. Below it a line to write there.
 
 use crate::app::{after, mtm, on_main, PARTS};
+use crate::points::Grid;
 use crate::screens::{BODY, face, Look, pane, text, toast, wears};
 use crate::wire::{Heard, Wire};
-use block2::RcBlock;
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
-use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadOnly};
+use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadOnly};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSArray, NSSet, NSRunLoop, NSRunLoopCommonModes};
-use objc2_quartz_core::CADisplayLink;
+use objc2_quartz_core::{CADisplayLink, CATransaction};
 use objc2_ui_kit::*;
 use serde_json::{json, Value};
 use std::cell::{OnceCell, RefCell};
-use std::ptr::NonNull;
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -139,6 +138,7 @@ fn all(said: &Value) -> (Vec<On>, usize) {
 
 pub struct Parts {
     pad: Retained<Pad>,
+    grid: Grid,
     says: Retained<UILabel>,
     sides: Retained<UISegmentedControl>,
     /// What the fingers can be on, on this side: one key each, in a row that scrolls.
@@ -148,7 +148,6 @@ pub struct Parts {
     rub: Retained<UIButton>,
     enter: Retained<UIButton>,
     foot: Retained<UIView>,
-    tips: RefCell<Vec<Retained<UIView>>>,
     drawn: RefCell<Option<(Vec<On>, usize)>>,
     beat: OnceCell<Retained<CADisplayLink>>,
 }
@@ -195,22 +194,6 @@ define_class!(
         }
     }
 );
-
-/// The pad's surface: a fine grid of dots, on a black that is plainly lighter than the page.
-fn surface(look: &Look) -> Retained<UIColor> {
-    const STEP: f64 = 26.0;
-    let (under, dot) = (UIColor::colorWithWhite_alpha(1.0, 0.085), look.ink.colorWithAlphaComponent(0.34));
-    let draws = RcBlock::new(move |_: NonNull<UIGraphicsImageRendererContext>| {
-        let square = |from: f64, large: f64| CGRect::new(CGPoint::new(from, from), CGSize::new(large, large));
-        under.setFill();
-        UIBezierPath::bezierPathWithRect(square(0.0, STEP)).fill();
-        dot.setFill();
-        UIBezierPath::bezierPathWithOvalInRect(square(STEP / 2.0 - 1.0, 2.0)).fill();
-    });
-    // SAFETY: it draws at once, on this thread.
-    let one = unsafe { UIGraphicsImageRenderer::initWithSize(UIGraphicsImageRenderer::alloc(), CGSize::new(STEP, STEP)).imageWithActions(RcBlock::as_ptr(&draws)) };
-    UIColor::colorWithPatternImage(&one)
-}
 
 fn lifted(touches: &NSSet<UITouch>) {
     // (Where they were last counts: a quick flick ends between two pictures.)
@@ -391,6 +374,7 @@ impl TouchScreen {
         let names: Vec<Retained<AnyObject>> = ["PC", "TV"].iter().map(|name| Retained::into_super(Retained::into_super(text(name)))).collect();
         let parts = Parts {
             pad,
+            grid: Grid::new(),
             says: UILabel::new(mtm()),
             // SAFETY: names are what it takes.
             sides: unsafe { UISegmentedControl::initWithItems(UISegmentedControl::alloc(mtm()), Some(&NSArray::from_retained_slice(&names))) },
@@ -400,7 +384,6 @@ impl TouchScreen {
             rub: small("delete.left", "Backspace", 0),
             enter: small("return", "Enter", 1),
             foot: UIView::new(mtm()),
-            tips: RefCell::default(),
             drawn: RefCell::new(None),
             beat: OnceCell::new(),
         };
@@ -413,8 +396,12 @@ impl TouchScreen {
         let (Some(view), parts) = (self.view(), self.ivars()) else { return };
         view.setBackgroundColor(Some(&UIColor::blackColor()));
         parts.pad.setMultipleTouchEnabled(true);
+        // (Plainly lighter than the page; its points are drawn on it.)
+        parts.pad.setBackgroundColor(Some(&UIColor::colorWithWhite_alpha(1.0, 0.085)));
+        parts.pad.setClipsToBounds(true);
         parts.pad.layer().setCornerRadius(30.0);
         parts.pad.layer().setBorderWidth(1.5);
+        parts.pad.layer().addSublayer(&parts.grid.layer);
         parts.says.setNumberOfLines(0);
         parts.says.setTextAlignment(NSTextAlignment::Center);
         parts.views.setShowsHorizontalScrollIndicator(false);
@@ -477,7 +464,7 @@ impl TouchScreen {
             let _: () = msg_send![&parts.field, setTextColor: &*look.ink];
             parts.field.setTintColor(Some(&look.accent));
         }
-        parts.pad.setBackgroundColor(Some(&surface(&look)));
+        parts.grid.dresses(&look.hex[2]);
         self.rings();
         wears(&parts.sides, &look);
         for key in [&parts.rub, &parts.enter] {
@@ -575,40 +562,25 @@ impl TouchScreen {
         let end = if writes { bottom - line - 12.0 } else { bottom };
         put(&parts.pad, left, top + 54.0, right - left, end - top - 54.0);
         let size = parts.pad.frame().size;
+        let sharp = view.window().map_or(3.0, |window| window.screen().scale());
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        parts.grid.layer.setFrame(CGRect::new(CGPoint::new(0.0, 0.0), size));
+        parts.grid.layer.setContentsScale(sharp);
+        CATransaction::commit();
+        parts.grid.stands((size.width, size.height), sharp);
         put(&parts.says, 28.0, size.height / 2.0 - 60.0, size.width - 56.0, 120.0);
     }
 
-    /// A ring of light under each finger.
+    /// The points know the fingers that are really there, and the pane's edge lights up under them.
     fn rings(&self) {
         let (parts, look) = (self.ivars(), Look::now());
-        // (Under those that are really there.)
-        let at: Vec<CGPoint> = now(|n| n.down.iter().filter(|(of, ..)| *of > 2).map(|(_, _, at)| *at).collect());
-        let mut tips = parts.tips.borrow_mut();
-        while tips.len() > at.len() {
-            if let Some(tip) = tips.pop() {
-                tip.removeFromSuperview();
-            }
-        }
-        while tips.len() < at.len() {
-            let tip = UIView::initWithFrame(UIView::alloc(mtm()), CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(84.0, 84.0)));
-            tip.setUserInteractionEnabled(false);
-            tip.layer().setCornerRadius(42.0);
-            tip.layer().setBorderWidth(2.0);
-            // SAFETY: a plain colour.
-            let edge = unsafe { look.accent.CGColor() };
-            tip.layer().setBorderColor(Some(&edge));
-            tip.setBackgroundColor(Some(&look.accent.colorWithAlphaComponent(0.14)));
-            parts.pad.addSubview(&tip);
-            tips.push(tip);
-        }
-        for (tip, at) in tips.iter().zip(at) {
-            tip.setCenter(at);
-        }
-        parts.says.setHidden(!tips.is_empty());
-        // (Its edge lights up under the fingers.)
-        let edge = if tips.is_empty() { look.ink.colorWithAlphaComponent(0.42) } else { look.accent.clone() };
+        let at: Vec<(u32, [f32; 2])> = now(|n| n.down.iter().filter(|(of, ..)| *of > 2).map(|(_, name, at)| (*name, [at.x as f32, at.y as f32])).collect());
+        parts.says.setHidden(!at.is_empty());
+        let edge = look.ink.colorWithAlphaComponent(if at.is_empty() { 0.42 } else { 0.85 });
         // SAFETY: a plain colour.
         parts.pad.layer().setBorderColor(Some(unsafe { &edge.CGColor() }));
+        parts.grid.fingers(at);
     }
 }
 
@@ -617,4 +589,18 @@ impl TouchScreen {
 pub fn example() {
     now(|n| (n.open, n.said) = (true, json!({ "views": [{ "id": "1", "name": "Earth", "tv": false, "turns": true }], "on": "pc", "tv": true })));
     shows();
+    wanders(0);
+}
+
+/// … with two fingers on it: one that rests and one that goes round.
+#[cfg(feature = "demo")]
+fn wanders(n: u32) {
+    screen(|s| {
+        let (parts, t) = (s.ivars(), n as f32 * 0.016);
+        let size = parts.pad.frame().size;
+        let (x, y) = (size.width as f32, size.height as f32);
+        parts.says.setHidden(true);
+        parts.grid.fingers(vec![(1, [x * 0.68, y * 0.74]), (2, [x * (0.42 + 0.2 * (t * 1.7).cos()), y * (0.32 + 0.12 * (t * 1.7).sin())])]);
+    });
+    after(16, move || wanders(n + 1));
 }

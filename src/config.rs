@@ -1188,10 +1188,27 @@ impl JaiConfig {
     }
 }
 
+/// How many quick cores an iPhone's chip has.
+#[cfg(target_os = "ios")]
+fn quick_cores() -> Option<usize> {
+    let (mut is, mut long) = (0i32, std::mem::size_of::<i32>());
+    // SAFETY: Apple's own name for it, read into an integer of the size that is given with it.
+    let read = unsafe { libc::sysctlbyname(c"hw.perflevel0.physicalcpu".as_ptr(), (&raw mut is).cast(), &mut long, std::ptr::null_mut(), 0) };
+    usize::try_from(is).ok().filter(|cores| read == 0 && *cores > 0)
+}
+
 /// Real cores available to J.A.I. A quota or affinity mask can allow fewer than the
 /// machine has, in which case extra Whisper workers would wait for each other.
 pub fn physical_cores() -> usize {
-    static CORES: std::sync::LazyLock<Option<usize>> = std::sync::LazyLock::new(|| sysinfo::System::new().physical_core_count());
+    static CORES: std::sync::LazyLock<Option<usize>> = std::sync::LazyLock::new(|| {
+        // (A phone has two quick cores and some small ones: a model that works on all of them waits for the slowest at every step,
+        // and the app's own pictures wait for it.)
+        #[cfg(target_os = "ios")]
+        if let Some(quick) = quick_cores() {
+            return Some(quick + 2);
+        }
+        sysinfo::System::new().physical_core_count()
+    });
     let available = std::thread::available_parallelism().map_or(4, |n| n.get());
     CORES.unwrap_or(available).clamp(1, available)
 }
@@ -1251,6 +1268,9 @@ pub fn built_in_net(net: &[u8]) -> Result<ort::session::Session, String> {
 /// core count (8) and all logical cores (16, SMT contention ~3× slower). Without SMT (e.g. a
 /// Raspberry Pi 5) every core is used.
 pub fn inference_threads() -> usize {
+    if cfg!(target_os = "ios") {
+        return physical_cores();
+    }
     let logical = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4);

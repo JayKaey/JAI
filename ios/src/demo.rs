@@ -15,6 +15,8 @@ pub fn answer(path: &str) -> Option<Answer> {
         return None;
     }
     Some(Answer::json(&match path {
+        // (Without the PC: what plays on the device itself, and Sir's playlists.)
+        "/api/state" if part() == "music" => json!({ "role": "sir", "inside": true, "name": "Max Mustermann", "state": "idle", "playlists": (["Rock Classics", "Gym", "Focus", "Road Trip"].map(|name| json!({ "name": name, "uri": "spotify:playlist:ExamplePlaylistId00000" }))) }),
         "/api/state" if part() == "lost" => return Some(Answer { status: 503, form: "application/json", body: b"{}".to_vec() }),
         "/api/state" if part() != "gate" => json!({
             "role": "sir", "version": env!("CARGO_PKG_VERSION"), "name": "Max Mustermann", "touch": ["Earth"], "sounds": 0, "state": "idle", "detail": "", "outbox": [], "whatsapp_unread": 2,

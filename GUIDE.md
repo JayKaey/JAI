@@ -2189,7 +2189,9 @@ objc2). Talk, Touch, Control and More with all that lies below it are Apple's ow
 fields, large titles, glass keys, a swipe from the edge to go back, text as large as you have it on the phone. They wear J.A.I.'s
 colours and faces, and he himself is drawn by the phone's graphics chip, by the very code of the PC. They are there at once, in your
 theme, before the PC has said a word. His windows (the Earth, chess, the calendar and all the others) open there too: the PC draws each
-for the very screen it stands on, your fingers turn, drag and tap in it, and keys at its top send it to the PC or the TV. Under More the
+for the very screen it stands on, your fingers turn, drag and tap in it, and keys at its top send it to the PC or the TV. On the Touch page
+the points of the trackpad rise to a half sphere under each finger and follow it; two that come near each other flow into one
+(`ios/src/points.rs`, drawn by the graphics chip, and only while something moves). Under More the
 camera reads codes and pages of text, and your workout is logged and drawn. Nothing of a web page is left in the app.
 It goes on listening behind other apps and with the screen off, and works without a PC too.
 
@@ -2228,8 +2230,16 @@ It goes on listening behind other apps and with the screen off, and works withou
 - **Short orders are quick:** he looks at what you have said as soon as you pause (0.4 s), and carries it out if it is a whole
   order. Anything else waits until you are done (0.9 s hands-free, 1.3 s at the talk key).
 - **Music:** the page's keys and your words steer what plays on the PC. Where the PC plays nothing and the phone does, "pause",
-  "next song" and "louder" go to the phone: to its Spotify, or whatever else plays there. "Play …" opens the song itself there where the PC finds it
-  (through Sonora); else Spotify opens with the search done. Where it does not start by itself, one tap does it.
+  "next song" and "louder" go to the phone: to its Spotify, or whatever else plays there. "Play …" opens the song itself there: out of your own
+  library, else where the PC finds it (through Sonora); else Spotify opens with the search done. Where it does not start by itself, one tap does it.
+- **The phone's music without the PC,** and without any internet: "pause", "go on", "next song", "reshuffle", "play my gym playlist",
+  "shuffle my gym playlist", "play Back in Black". Control, Music has the same as keys, and your playlists on Spotify to touch. J.A.I. presses
+  the keys of whatever plays, as headphones do, and hands Spotify the playlist or the song (`ios/src/player.rs`); the names and links of your
+  playlists and songs the phone took along from the PC. A song plays in a playlist of yours it stands in, since Spotify keeps playlists and
+  albums on a phone and no song alone. Spotify tells no app what it has downloaded: so he starts it, listens whether anything sounds, and says
+  so where nothing does. A playlist that has played without internet once comes first from then on. To start one Spotify has to come to the
+  front, so J.A.I. must be there before it; pause, go on, next and shuffle work behind other apps too. Spotify sleeps after a while
+  without music: then it has to be opened for a moment. What plays there no app learns from iOS, not even its name.
 - **The PC's sound here:** "Listen on this iPhone" (Control, Music) plays on the phone what the PC plays, also behind other apps and
   with the screen off. The app decodes it itself (`ios/src/mp3.rs`): it begins at once, half a second behind the PC, and a line that
   stutters gets a little more in store each time it ran dry (`ios/src/radio.rs`). The song and its cover stand on the lock screen with
@@ -2238,7 +2248,9 @@ It goes on listening behind other apps and with the screen off, and works withou
   begins by itself only within a quarter of an hour, and never over another app's music. Where the line breaks it is fetched anew, five
   times. Once it is switched off, what played on the phone before may go on, and the app lets the phone rest.
 - **Without your PC** (it is off, you are on the train, in airplane mode) he runs on the phone itself: all of him is in the app,
-  with his ears (Whisper), his voice (Kokoro) and his language model on the phone's processor. At the top of the page stands
+  with his ears (Whisper), his voice (Kokoro) and his language model on the phone's processor. His ears and his voice come up first, in a
+  few seconds; what else a start reads in waits until they are there and you want nothing of him (`phone_self::at_rest`). He speaks there in
+  his own voice as far as the phone's processor carries it, never in Apple's. At the top of the page stands
   "Without the PC". He has taken along what he knows of you (his memory and your settings, without passwords and keys), and what
   he hears, speaks and thinks with: two gigabytes, fetched once over the Wi-Fi at home; the app says under Settings how much
   of it is there. Then he answers as at home: the time, sums, facts, your lists, notes, calendar, timers, alarms, reminders, the

@@ -712,7 +712,9 @@ fn asks(path: String) {
         move |mut said| {
             // (Where the song was not asked for it stays as it was known last: the Control page opens with it.)
             if let Some(said) = said.as_mut().filter(|said| is_state && !music && said.is_object()) {
-                said["music"] = stage(|s| s.know.said.get(STATE).map(|was| was["music"].clone())).flatten().unwrap_or_default();
+                for what in ["music", "playlists"] {
+                    said[what] = stage(|s| s.know.said.get(STATE).map(|was| was[what].clone())).flatten().unwrap_or_default();
+                }
             }
             if is_state {
                 let gate = stage(|s| s.shown) == Some(Some(GATE));
@@ -1547,6 +1549,12 @@ impl Screen {
         }
         match act {
             Act::Orders(what) => orders(what),
+            Act::Music { cmd, name, uri } => crate::player::does(cmd.into(), name, uri, String::new(), false, Box::new(|_, says| {
+                on_main(move || {
+                    toast(says.trim_end_matches(crate::player::WITHOUT_INTERNET).trim());
+                    anew(STATE);
+                });
+            })),
             Act::OrdersWith { before, field, behind } => {
                 let wish = self.ivars().typed.borrow().get(field).cloned().unwrap_or_default();
                 if !wish.trim().is_empty() {

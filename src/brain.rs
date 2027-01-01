@@ -106,6 +106,9 @@ fn estimate_tokens(chars: usize) -> usize {
     chars / 4 + 1
 }
 
+/// Inside the phone: what the engine has still to read of each slot's beginning (`Brain::recall`).
+static UNREAD: std::sync::Mutex<Vec<(u32, String)>> = std::sync::Mutex::new(Vec::new());
+
 /// The model is loading (a prime runs): the status pill says so.
 static LOADING: AtomicBool = AtomicBool::new(false);
 
@@ -981,7 +984,7 @@ impl Brain {
                 self.read_prompts(leader.url(), &cfg, &system).await;
             }
             // (Last, and nothing waits for it: how a sum is written down.)
-            crate::word_sums::learn(&self.inner.llm).await;
+            crate::phone_self::unless_wanted(|| crate::word_sums::learn(&self.inner.llm)).await;
         }
     }
 
@@ -996,6 +999,24 @@ impl Brain {
         self.read_prompts(engine.url(), &cfg, &Self::system_prompt(&cfg)).await && crate::word_sums::learn(engine).await
     }
 
+    /// Inside the phone, as soon as the engine is there: it takes up what it had read before the app ended. What is missing it reads when
+    /// there is time for it (`read_prompts`).
+    pub async fn recall(&self) {
+        if !crate::platform::inside() {
+            return;
+        }
+        let began = Instant::now();
+        let all = [(crate::runtime::SLOT_ROUTE, crate::examples::ROUTER.to_string()), (crate::runtime::SLOT_TALK, Self::system_prompt(&self.inner.config.snapshot())), (crate::runtime::SLOT_SIDE, crate::word_sums::EXAMPLES.to_string())];
+        let mut unread = Vec::new();
+        for (slot, system) in all {
+            if !self.inner.llm.recalls(slot, &system).await {
+                unread.push((slot, system));
+            }
+        }
+        info!("[LLM] {} of 3 prompts known from before ({} ms)", 3 - unread.len(), began.elapsed().as_millis());
+        *crate::crash_guard::lock(&UNREAD) = unread;
+    }
+
     /// The engine at `url` reads both prompts.
     async fn read_prompts(&self, url: &str, cfg: &JaiConfig, system: &str) -> bool {
         // (One token each: the prompt is read and nothing is said.)
@@ -1004,8 +1025,12 @@ impl Brain {
         let mut route = Self::router_request("TOOLS\n\nEXAMPLES\n\nNOW\nSir: Good day.", &[]);
         route["max_tokens"] = json!(1);
         let mut read = true;
+        let unread = std::mem::take(&mut *crate::crash_guard::lock(&UNREAD));
+        for (slot, system) in unread {
+            let _ = crate::phone_self::unless_wanted(|| self.inner.llm.learns(slot, &system)).await.inspect_err(|why| warn!("[LLM] What it read is not kept: {why}"));
+        }
         for body in [route, talk] {
-            read &= match self.inner.client.post(format!("{url}/v1/chat/completions")).json(&body).timeout(Duration::from_secs(120)).send().await {
+            read &= match crate::phone_self::unless_wanted(|| self.inner.client.post(format!("{url}/v1/chat/completions")).json(&body).timeout(Duration::from_secs(120)).send()).await {
                 Ok(resp) if resp.status().is_success() => true,
                 Ok(resp) => {
                     warn!("[LLM] The warm-up returned HTTP {}", resp.status());

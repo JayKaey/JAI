@@ -502,6 +502,7 @@ pub async fn warm_up(app: &Jai) {
     let started = Instant::now();
     let mark = app.history_mark().await;
     for route in ROUTES {
+        crate::platform::until_he_may_work_hard().await;
         let _ = app.dry_run(route.say, false).await;
     }
     app.history_rollback(mark).await;

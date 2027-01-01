@@ -46,6 +46,8 @@ pub const SLOT_TALK: u32 = 1;
 /// … and everything else (a summary, a translation, a JSON extraction).
 pub const SLOT_SIDE: u32 = 2;
 const SLOTS: u32 = 3;
+/// Inside the phone: what the engine has read of each slot's beginning, a file for each (some 70 MB).
+const READ_BEFORE: &str = "read_before";
 /// How long the engine may take to load the model (a cold disk reads 1.3 GB slowly).
 const LOAD_WINDOW: Duration = Duration::from_secs(120);
 /// How long the leading engine may take to its first words; then his own answers.
@@ -101,7 +103,14 @@ impl Profile {
     pub fn voice(cfg: &JaiConfig) -> Self {
         // (An iPhone ends an app that takes too much: there the engine reads the weights where they lie, and keeps less of what
         // it has read. Measured: 390 MB of its own instead of 1130, as fast as before.)
-        let keeps: &[&str] = if crate::platform::inside() { &["--cache-ram", "0", "--no-repack", "--ctx-checkpoints", "2"] } else { &["--cache-ram", "256"] };
+        // (There it also reads in small steps, so that it is out of the way at once when Sir speaks, and no thread of it runs idle.)
+        let (keeps, reads): (&[&str], [&str; 4]) = if crate::platform::inside() {
+            (&["--cache-ram", "0", "--no-repack", "--ctx-checkpoints", "2", "--poll", "0"], ["-b", "128", "-ub", "128"])
+        } else {
+            (&["--cache-ram", "256"], ["-b", "512", "-ub", "256"])
+        };
+        // (What it has read is kept from one start to the next: a phone ends the app again and again.)
+        let kept = crate::platform::inside().then(|| absolute(Path::new(READ_BEFORE))).filter(|dir| std::fs::create_dir_all(dir).is_ok()).map(|dir| ["--slot-save-path".to_string(), format!("{}/", dir.display())]);
         Self {
             engine_dir: PathBuf::from(&cfg.llm_runtime_dir),
             models_dir: PathBuf::from(&cfg.llm_models_dir),
@@ -110,7 +119,7 @@ impl Profile {
             slots: SLOTS,
             threads: cfg.num_thread,
             port: cfg.llm_port,
-            args: [&["--no-webui", "--reasoning", "off"], keeps, &["-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "-b", "512", "-ub", "256"]].concat().into_iter().map(String::from).collect(),
+            args: [&["--no-webui", "--reasoning", "off"], keeps, &["-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"], &reads].concat().into_iter().map(String::from).chain(kept.into_iter().flatten()).collect(),
             log: "jai-llm.log",
             load_window: LOAD_WINDOW,
             idle: false,
@@ -257,6 +266,42 @@ impl LlmRuntime {
         send(&self.url).await
     }
 
+    /// A request about a slot and what it has read, and the engine's answer.
+    async fn about_slots(&self, path: &str, body: Value) -> Result<Value, String> {
+        let answer = self.client.post(format!("{}{path}", self.url)).json(&body).timeout(Duration::from_secs(120)).send().await.map_err(|e| e.to_string())?;
+        if answer.status().is_success() { answer.json().await.map_err(|e| e.to_string()) } else { Err(format!("HTTP {}", answer.status())) }
+    }
+
+    /// The file that keeps what the engine has read of `system`, with which the requests to this slot begin.
+    fn read_before(&self, slot: u32, system: &str) -> String {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        std::hash::Hash::hash(&(system, self.model(), env!("CARGO_PKG_VERSION")), &mut hasher);
+        format!("{slot}-{:016x}.slot", std::hash::Hasher::finish(&hasher))
+    }
+
+    /// The engine takes up what it had read of it before the app ended, in a moment. (Measured on four cores: 23 ms instead of 8 s for a
+    /// thousand tokens.) Whether there was any.
+    pub async fn recalls(&self, slot: u32, system: &str) -> bool {
+        let file = self.read_before(slot, system);
+        Path::new(READ_BEFORE).join(&file).is_file() && self.about_slots(&format!("/slots/{slot}?action=restore"), json!({ "filename": file })).await.is_ok_and(|did| did["n_restored"].as_u64() > Some(0))
+    }
+
+    /// … or reads it now, and keeps that for the next time.
+    pub async fn learns(&self, slot: u32, system: &str) -> Result<(), String> {
+        let file = self.read_before(slot, system);
+        // (The system's block alone: whatever Sir says after it, nothing has to be taken back.)
+        let whole = self.about_slots("/apply-template", json!({ "messages": [{ "role": "system", "content": system }, { "role": "user", "content": "Good day." }] })).await?;
+        let whole = whole["prompt"].as_str().unwrap_or("");
+        let block = whole.rfind("<|im_start|>user").map(|at| &whole[..at]).filter(|block| !block.is_empty()).ok_or("the model's template has no such block")?;
+        self.about_slots("/completion", json!({ "prompt": block, "n_predict": 0, "cache_prompt": true, "id_slot": slot })).await?;
+        self.about_slots(&format!("/slots/{slot}?action=save"), json!({ "filename": file })).await?;
+        // (What was read for other words, or by another version, is of no use any more.)
+        for old in std::fs::read_dir(READ_BEFORE).into_iter().flatten().flatten().filter(|old| old.file_name().to_str().is_some_and(|other| other.starts_with(&format!("{slot}-")) && other != file)) {
+            let _ = std::fs::remove_file(old.path());
+        }
+        Ok(())
+    }
+
     /// Whether it works on a request.
     pub async fn is_writing(&self) -> bool {
         let slots = self.client.get(format!("{}/slots", self.url)).timeout(Duration::from_secs(1)).send().await;
@@ -360,6 +405,12 @@ impl LlmRuntime {
         if self.stopping.load(Ordering::Acquire) {
             return Err("stopped".into());
         }
+        // (Inside the phone his ears and his voice come first: they are what an order needs.)
+        let began = Instant::now();
+        while crate::platform::inside() && !crate::phone_self::hears_and_speaks() {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        crate::phone_self::took("his ears and his voice are there", began);
         self.set_status(Phase::Starting, "starting the built-in engine…");
         self.spawn_engine(engine, &model)?;
         self.wait_healthy(self.profile.load_window).await
@@ -662,8 +713,9 @@ fn command_line(profile: &Profile, port: u16, model: &Path) -> Vec<std::ffi::OsS
     let logical = std::thread::available_parallelism().map_or(0, |n| n.get());
     if split_threads(profile, model, crate::config::physical_cores(), logical) {
         line.extend(["-t", "7", "--poll", "0", "-tb", "8"].map(Into::into));
-    } else if profile.threads > 0 {
-        line.extend(["-t".into(), profile.threads.to_string().into()]);
+    } else if profile.threads > 0 || cfg!(target_os = "ios") {
+        let threads = if profile.threads > 0 { profile.threads as usize } else { crate::config::physical_cores() };
+        line.extend(["-t".into(), threads.to_string().into()]);
     }
     line
 }

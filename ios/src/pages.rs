@@ -80,6 +80,8 @@ pub enum Act {
     OrdersWith { before: &'static str, field: &'static str, behind: &'static str },
     /// The PC itself: "lock", "sleep", "wake", or a protocol by its name.
     Pc(&'static str, String),
+    /// What plays on this device itself, without asking him: a key of its player ("pause"), or something of Sir's by its name and link.
+    Music { cmd: &'static str, name: String, uri: String },
     /// A window of his, here.
     Window(String, String),
     /// Over the line that stands to the PC (`/api/touch`): a key of the TV's remote, and the like.
@@ -500,8 +502,8 @@ pub fn page(id: &Id, know: &Know) -> Page {
                 (have, all) => format!("Without the PC: {} % of him is here. The rest comes over the Wi-Fi at home.", 100 * have / all),
             };
             // (What the PC says of the app stands under its key, where there is one.)
-            let under = !renews.is_empty();
-            let mut groups = vec![group("Versions", versions, if under { "" } else { &note }), group("", renews, &note), group(&format!("This {}", know.device), here, if sir { &along } else { "" })];
+            let (above, below) = if renews.is_empty() { (note.as_str(), "") } else { ("", note.as_str()) };
+            let mut groups = vec![group("Versions", versions, above), group("", renews, below), group(&format!("This {}", know.device), here, if sir { &along } else { "" })];
             if sir && pc {
                 let mut of: Vec<&str> = Vec::new();
                 for row in know.of(SETTINGS)["rows"].as_array().into_iter().flatten() {
@@ -642,8 +644,30 @@ fn control(know: &Know) -> Vec<Group> {
     groups
 }
 
+/// Without the PC: what plays on this device, and what of Sir's playlists may.
+fn music_here(know: &Know) -> Vec<Group> {
+    let does_it = |cmd: &'static str, name: &str, uri: &str| Act::Music { cmd, name: name.into(), uri: uri.into() };
+    let press = |icon, name: &str, cmd: &'static str| key(icon, name, does_it(cmd, "", ""));
+    let order = |icon, name: &str, what: &str| key(icon, name, Act::Orders(what.into()));
+    // (No song and no cover: the device tells no app what another one plays.)
+    let says = Row::Key { icon: "music.note", colour: None, name: format!("{} on this {}", if know.own { "Music plays" } else { "Nothing plays" }, know.device), more: String::new(), on: Mark::None, act: WORD };
+    let middle = if know.own { press("pause.fill", "Pause", "pause") } else { press("play.fill", "Play", "play") };
+    let ways = vec![press("backward.end.fill", "Previous song", "previous"), Key { large: true, ..middle }, press("forward.end.fill", "Next song", "next")];
+    let loud = vec![order("minus", "Quieter", "Volume down"), key("", "Volume", WORD), order("plus", "Louder", "Volume up")];
+    let rows = vec![does("shuffle", "Shuffle anew", does_it("reshuffle", "", "")), orders("moon", "Stop in 30 minutes", "Sleep timer 30 minutes")];
+    let lists: Vec<Row> = (know.state()["playlists"].as_array().into_iter().flatten()).filter_map(|list| Some((list["name"].as_str()?, list["uri"].as_str()?))).map(|(name, uri)| does("music.note.list", name, does_it("play", name, uri))).collect();
+    let mut all = vec![group("", vec![says, Row::Keys(ways), Row::Keys(loud)], ""), group("", rows, "")];
+    if !lists.is_empty() {
+        all.push(group("Your playlists on Spotify", lists, "Without internet only what is downloaded in Spotify plays."));
+    }
+    all
+}
+
 fn music(know: &Know) -> Vec<Group> {
-    let (m, pc) = (&know.state()["music"], !know.alone());
+    if know.alone() {
+        return music_here(know);
+    }
+    let m = &know.state()["music"];
     let text = |v: &Value| v.as_str().unwrap_or("").to_string();
     let plays = m["playing"] == true;
     let song = match () {
@@ -656,12 +680,11 @@ fn music(know: &Know) -> Vec<Group> {
     let middle = if goes { order("pause.fill", "Pause", "Pause the music") } else { order("play.fill", "Play", "Resume the music") };
     let ways = vec![order("backward.end.fill", "Previous song", "Previous song"), Key { large: true, ..middle }, order("forward.end.fill", "Next song", "Next song")];
     let loud = vec![order("minus", "Quieter", "Volume down"), key("", "Volume", WORD), order("plus", "Louder", "Volume up")];
-    let mut rows = Vec::new();
-    if pc {
-        rows.push(Row::Switch { icon: "headphones", name: format!("Listen on this {}", know.device), more: String::new(), on: know.listens, sets: Sets::Listens });
-        rows.push(orders("tv", "Play it on the TV", "Play the music through my TV"));
-    }
-    rows.push(orders("moon", "Stop in 30 minutes", "Sleep timer 30 minutes"));
+    let rows = vec![
+        Row::Switch { icon: "headphones", name: format!("Listen on this {}", know.device), more: String::new(), on: know.listens, sets: Sets::Listens },
+        orders("tv", "Play it on the TV", "Play the music through my TV"),
+        orders("moon", "Stop in 30 minutes", "Sleep timer 30 minutes"),
+    ];
     vec![group("", vec![song], ""), group("", vec![Row::Keys(ways), Row::Keys(loud)], ""), group("", rows, "")]
 }
 
@@ -951,6 +974,8 @@ mod tests {
         assert!(of(&k).groups[0].rows.contains(&Row::Fact { name: "Signed until".into(), is: "day 900".into() }));
         k.said.insert("/api/phone/app?at=phone".into(), json!({ "app": "3.140.0", "newest": "3.140.0", "doing": "Signing the app" }));
         assert!(of(&k).groups[0].note.starts_with("Signing the app.") && !names(&of(&k)).iter().any(|n| n.contains("now")));
+        // (Once: the key it stood under is gone, and its words with it.)
+        assert_eq!(of(&k).groups.iter().filter(|g| g.note.starts_with("Signing the app.")).count(), 1);
         assert!(sources(&Id::Settings, &k).contains(&("/api/phone/app?at=phone".into(), 2)));
         // (What the pages below More show is asked for there already, as long as it is not known.)
         let ahead = |k: &Know| sources(&Id::More, k).into_iter().map(|(path, _)| path).collect::<Vec<_>>();
@@ -1053,6 +1078,12 @@ mod tests {
         // Without the PC: music and his windows, as the phone has them itself.
         let mut alone = know(&[(STATE, json!({ "role": "sir", "inside": true, "views": [{ "id": "chess", "title": "Chess" }] }))]);
         (alone.part, alone.own) = (Part::Tv, true);
-        assert_eq!(of(&alone)[..2], ["Music | Windows: Music", "Music on this phone"]);
+        assert_eq!(of(&alone)[..2], ["Music | Windows: Music", "Music plays on this phone"]);
+        // … its keys and his playlists go to the player itself, so they need neither the PC nor him.
+        alone.said.get_mut(STATE).unwrap()["playlists"] = json!([{ "name": "Gym", "uri": "spotify:playlist:ExamplePlaylistId00000" }]);
+        alone.part = Part::Music;
+        let groups = page(&Id::Control, &alone).groups;
+        assert!(groups.iter().flat_map(|g| &g.rows).any(|row| matches!(row, Row::Key { name, act: Act::Music { cmd: "play", uri, .. }, .. } if name == "Gym" && uri.ends_with("ExamplePlaylistId00000"))));
+        assert!(groups.iter().flat_map(|g| &g.rows).any(|row| matches!(row, Row::Keys(keys) if keys.iter().any(|key| matches!(key.act, Act::Music { cmd: "pause", .. })))));
     }
 }

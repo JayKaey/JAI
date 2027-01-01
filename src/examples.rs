@@ -234,6 +234,29 @@ fn filled(order: &str) -> Option<String> {
     (!said.contains('{')).then_some(said)
 }
 
+/// Which call each of his sentences is, as it was worked out here, beside his models: the phone takes it along. (There it took a minute
+/// and more, and whoever asked him something meanwhile waited for it.)
+/// (Its name says of which version it is: the phone takes another file along, and not one of the same length for the old one.)
+pub const KEPT: &str = concat!("jai_examples-", env!("CARGO_PKG_VERSION"), ".json");
+
+fn kept_in() -> Option<std::path::PathBuf> {
+    crate::meaning::models_dir().map(|dir| dir.join(KEPT))
+}
+
+/// Of this version's sentences, or none.
+fn kept(sentences: &[(String, &'static str)]) -> Option<Vec<Option<(String, Value)>>> {
+    let kept: Value = serde_json::from_slice(&std::fs::read(kept_in()?).ok()?).ok()?;
+    let calls = kept["calls"].as_array().filter(|calls| kept["of"] == json!(of_these(sentences)) && calls.len() == sentences.len())?;
+    Some(calls.iter().map(|call| Some((call[0].as_str()?.to_string(), call[1].clone()))).collect())
+}
+
+/// What these sentences are, and the version that reads them.
+fn of_these(sentences: &[(String, &'static str)]) -> String {
+    let mut hasher = DefaultHasher::new();
+    (env!("CARGO_PKG_VERSION"), sentences).hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
 fn build() -> Index {
     // (Sentence, other words for the same thing.)
     let mut sentences: Vec<(String, &'static str)> = Vec::new();
@@ -244,10 +267,21 @@ fn build() -> Index {
     // (What his changes page tells Sir to say for each feature, without his name before it.)
     sentences.extend(crate::changes::EXPLANATIONS.iter().flat_map(|e| e.say).map(|say| (say.trim_start_matches("Jay, ").to_string(), "")));
     let mut seen = HashSet::new();
-    let seeds: Vec<(Known, &'static str)> = sentences
-        .into_iter()
-        .filter(|(say, _)| seen.insert(key(say)))
-        .filter_map(|(say, others)| call_of(&say).map(|(tool, args)| (Known { wording: say.trim_end_matches('.').to_string(), tool, args, learnt: false }, others)))
+    sentences.retain(|(say, _)| seen.insert(key(say)));
+    let calls = kept(&sentences).filter(|_| crate::platform::inside()).unwrap_or_else(|| {
+        let calls: Vec<Option<(String, Value)>> = sentences.iter().map(|(say, _)| call_of(say)).collect();
+        if !cfg!(test) && !crate::platform::in_test_session() && !crate::platform::inside() {
+            if let Some(path) = kept_in() {
+                let _ = std::fs::write(&path, json!({ "of": of_these(&sentences), "calls": calls }).to_string());
+                // (Those of the versions before it are of no use to anybody.)
+                let old = path.parent().and_then(|dir| std::fs::read_dir(dir).ok()).into_iter().flatten().flatten().map(|file| file.path());
+                old.filter(|file| *file != path && file.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("jai_examples-") && name.ends_with(".json"))).for_each(|file| _ = std::fs::remove_file(file));
+            }
+        }
+        calls
+    });
+    let seeds: Vec<(Known, &'static str)> = (sentences.into_iter().zip(calls))
+        .filter_map(|((say, others), call)| call.map(|(tool, args)| (Known { wording: say.trim_end_matches('.').to_string(), tool, args, learnt: false }, others)))
         .collect();
     // (An order learnt while the fast path did not know its words, which it now reads another
     // way, is forgotten: "activate party lyrics mode" was learnt as the HUD's lyrics on 3.23.1,

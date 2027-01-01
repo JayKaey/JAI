@@ -41,16 +41,17 @@ pub fn parse_events(body: &str) -> Result<Events, String> {
 
 #[derive(Debug, PartialEq)]
 pub enum Native {
-    /// (`uri`: the song itself, where the PC found it.)
-    Music { cmd: String, query: String, uri: String },
+    /// (`query`: what was asked for; `uri`: the thing itself, where he found it; `list`: the playlist a song is to play in, and the rest
+    /// of it after that: `mixed`, or as it stands there.)
+    Music { cmd: String, query: String, uri: String, list: String, mixed: bool },
     Timer { seconds: u32, label: String },
     /// A notification at the next HH:MM (no Shortcut made).
     Alarm { hour: u32, minute: u32, label: String },
     Reminder { text: String, due: Option<Due> },
     Torch { on: bool, level: f32 },
     Brightness(f32),
-    /// To this (0 to 1), or by so much.
-    Volume { to: Option<f32>, by: f32 },
+    /// To this (0 to 1), or by so much; or back to what it was before it was muted.
+    Volume { to: Option<f32>, by: f32, back: bool },
     Clipboard(String),
     Speak(String),
     Show(String),
@@ -203,13 +204,15 @@ pub fn plan(act: &Action, prefs: &Prefs) -> Plan {
         }
         "music" => {
             let cmd = text(a, "cmd").to_lowercase();
-            if ["play", "pause", "toggle", "next", "previous", "like"].contains(&cmd.as_str()) {
-                Plan::Native(Native::Music { cmd, query: text(a, "query"), uri: text(a, "uri") })
+            if ["play", "pause", "toggle", "next", "previous", "like", "shuffle", "reshuffle", "in_order"].contains(&cmd.as_str()) {
+                // (By its name, where he found it.)
+                let query = Some(text(a, "name")).filter(|name| !name.is_empty()).unwrap_or_else(|| text(a, "query"));
+                Plan::Native(Native::Music { cmd, query, uri: text(a, "uri"), list: text(a, "list"), mixed: flag(a, "shuffled") == Some(true) })
             } else {
                 Plan::Fail(format!("Unknown music command {cmd}."))
             }
         }
-        "volume" => Plan::Native(Native::Volume { to: number(a, "level").map(|l| (l / 100.0).clamp(0.0, 1.0) as f32), by: number(a, "by").map_or(0.0, |by| (by / 100.0) as f32) }),
+        "volume" => Plan::Native(Native::Volume { to: number(a, "level").map(|l| (l / 100.0).clamp(0.0, 1.0) as f32), by: number(a, "by").map_or(0.0, |by| (by / 100.0) as f32), back: flag(a, "back") == Some(true) }),
         "timer" => match number(a, "seconds") {
             Some(s) if s >= 1.0 && s <= 86_400.0 * 7.0 => Plan::Native(Native::Timer { seconds: s as u32, label: text(a, "label") }),
             _ => Plan::Fail("A timer needs between 1 second and 7 days.".into()),

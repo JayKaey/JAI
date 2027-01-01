@@ -130,6 +130,11 @@ pub fn up(k: usize) {
     }
 }
 
+/// Whether part `k` is up.
+pub fn is_up(k: usize) -> bool {
+    UP.get(k).is_some_and(|part| part.load(Ordering::Relaxed))
+}
+
 /// Blocks a background thread until the brain is loaded, `max` at most: the indexers' walks wait
 /// for the model's cold load, which reads gigabytes from the same disk.
 pub fn wait_for_brain(max: Duration) {

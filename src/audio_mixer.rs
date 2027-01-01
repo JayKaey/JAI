@@ -169,6 +169,12 @@ pub fn is_alias(name: &str) -> bool {
     ALIASES.iter().any(|(alias, _)| *alias == n)
 }
 
+/// Whether he means the music by it ("the music", "the song", Spotify itself).
+pub fn is_music(name: &str) -> bool {
+    let n = clean(name);
+    ALIASES.iter().any(|(alias, of)| *alias == n && of.contains(&"spotify"))
+}
+
 /// A name the mixer understands: a known alias or an installed application. (Looking a name
 /// up among the installed applications costs about a millisecond; what was asked in the last
 /// ten minutes is remembered, so a sentence is never parsed slower the second time.)

@@ -1184,9 +1184,11 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
             // (A phone that listens all the time: what isn't for him is thrown away.)
             let afar = req.param("afar").is_some();
             let ear = req.param("at").unwrap_or("phone");
+            let (mut first, began) = (crate::phone_self::Wanted::begin(), std::time::Instant::now());
             // (`maybe`: he has paused, and may go on. A whole order is carried out now, anything else waits for the sentence's end.)
             if req.param("maybe").is_some() {
                 let Some(heard) = app.hear_so_far(pcm, afar).await else {
+                    first.0 = !afar;
                     respond_json(&mut stream, "200 OK", &json!({ "heard": "", "more": true })).await;
                     return;
                 };
@@ -1196,11 +1198,14 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
                 respond_json(&mut stream, "200 OK", &reply).await;
                 return;
             }
+            let long = pcm.len() as f32 / 16_000.0;
             let heard = if afar { app.hear_from_afar(pcm, req.param("sound").is_some(), ear).await } else { app.hear_clip(pcm, true).await };
             if afar && !heard.as_ref().is_ok_and(|heard| !heard.trim().is_empty()) {
+                first.0 = false;
                 respond_json(&mut stream, "200 OK", &json!({ "heard": "" })).await;
                 return;
             }
+            crate::phone_self::took(&format!("{long:.1} s heard"), began);
             tools.stark.pulse(&["hivemind", "brain"], false);
             match heard {
                 Ok(heard) if !heard.trim().is_empty() => {
@@ -1256,6 +1261,7 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
                 return;
             }
             info!("[SATELLITE] Chat from {peer}: {text}");
+            let _first = crate::phone_self::Wanted::begin();
             tools.stark.pulse(&["hivemind", "brain"], false);
             let reply = chat_there(&app, &text, &req).await;
             respond_json(&mut stream, "200 OK", &reply).await;
@@ -1264,8 +1270,13 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
         // (a long poll), its answers to them, and speech rendered by his own voice.
         ("POST", "/api/phone/hello") => {
             let about = req.json();
-            if let Some(why) = about["ended"].as_str() {
+            if let Some(why) = about["ended"].as_str().filter(|why| !why.is_empty()) {
                 warn!("[IPHONE] The app stopped by itself, or nearly: {}", why.chars().filter(|c| !c.is_control()).take(400).collect::<String>());
+            }
+            static MAY: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+            let may: String = about["may"].as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(600).collect();
+            if !may.is_empty() && std::mem::replace(&mut *crate::crash_guard::lock(&MAY), may.clone()) != may {
+                info!("[IPHONE] The app there: {may}");
             }
             let mut answer = tools.stark.phone.hello(&about);
             // (His PC may be somewhere else tomorrow: another address at home, another one in the world.)
@@ -1346,9 +1357,11 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
         }
         ("POST", "/api/tts") => {
             let text: String = req.json()["text"].as_str().unwrap_or("").trim().chars().take(2000).collect();
+            let (_first, began) = (crate::phone_self::Wanted::begin(), std::time::Instant::now());
             if text.is_empty() {
                 respond_json(&mut stream, "400 Bad Request", &json!({ "error": "text required" })).await;
             } else if let Some(wav) = app.render_wav(text).await {
+                crate::phone_self::took(&format!("{:.1} s said", wav.len() as f32 / 48_000.0), began);
                 respond(&mut stream, "200 OK", "audio/wav", &wav).await;
             } else {
                 respond_json(&mut stream, "503 Service Unavailable", &json!({ "error": "His voice is not ready." })).await;
@@ -1372,6 +1385,13 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
                 let since = m.position_at.filter(|_| m.playing).map_or(0.0, |at| at.elapsed().as_secs_f32());
                 json!({ "app": m.app, "title": m.title, "artist": m.artist, "playing": m.playing, "position": m.position.map(|at| at + since), "length": m.length })
             });
+            // (Inside the phone: his playlists on Spotify, for its page with the music.)
+            let playlists = if crate::platform::inside() && req.param("music").is_some() {
+                let music = tools.music.clone();
+                tokio::task::spawn_blocking(move || music.lists_there()).await.unwrap_or_default().into_iter().map(|(name, uri)| json!({ "name": name, "uri": uri })).collect()
+            } else {
+                Vec::new()
+            };
             let hud = app.hud_state();
             let fix = tools.stark.location.phone_fix();
             let outbox: Vec<Value> = tools.stark.satellite_since(since).into_iter().map(|(id, text)| json!({ "id": id, "text": text })).collect();
@@ -1404,6 +1424,7 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
                     "core": core_now(&app),
                     "tv": { "known": crate::tv::known().is_some(), "there": crate::tv::on_stage(), "shows": crate::tv_show::kind() },
                     "music": music,
+                    "playlists": playlists,
                 }),
             )
             .await;

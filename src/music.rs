@@ -776,6 +776,11 @@ fn itself(title: &str, artist: &str) -> (String, String) {
     (compact(&crate::music_lyrics::clean_title(title)), compact(artist.split([',', ';', '&']).next().unwrap_or_default()))
 }
 
+/// Whether `t` is a version of `this` (`itself`). (Its artist first: his thousands of titles take a phone a moment to clean.)
+fn is_it(t: &IndexedTrack, this: &(String, String)) -> bool {
+    compact(t.artist.split([',', ';', '&']).next().unwrap_or_default()) == this.1 && compact(&crate::music_lyrics::clean_title(&t.title)) == this.0
+}
+
 /// Each song once, by its title.
 fn once_each(tracks: impl Iterator<Item = IndexedTrack>) -> Vec<IndexedTrack> {
     let mut seen = std::collections::HashSet::new();
@@ -933,15 +938,20 @@ fn own_songs(tracks: &[IndexedTrack], text: &str) -> Vec<Offered> {
     found.into_iter().map(|(_, t)| song(t)).collect()
 }
 
-/// The likeliest first, each song once: the one that is called just so, then those that begin so (Sir's own before
-/// others), then the rest as Sonora ranks them; and a remix or a live take nobody typed for behind them all.
-fn likeliest(text: &str, own: Vec<Offered>, found: Vec<Offered>, most: usize) -> Vec<Offered> {
+/// Which other take of a song a title names: "live", "remix". (A remaster is the song itself.)
+fn take_of(title: &str) -> Option<String> {
     static VERSION: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
         crate::pattern::re(r"(?i)(?: - |[(\[]).*?\b(remix|live|acoustic|instrumental|karaoke|sped up|slowed|nightcore|demo|cover|hardstyle|techno|edit|mix|tribute|reprise)\b")
     });
+    VERSION.captures(title).map(|c| c[1].to_lowercase())
+}
+
+/// The likeliest first, each song once: the one that is called just so, then those that begin so (Sir's own before
+/// others), then the rest as Sonora ranks them; and a remix or a live take nobody typed for behind them all.
+fn likeliest(text: &str, own: Vec<Offered>, found: Vec<Offered>, most: usize) -> Vec<Offered> {
     let typed = letters_of(text).concat();
     let place = |song: &Offered, his: bool| {
-        let version = VERSION.captures(&song.title).map(|c| c[1].to_lowercase()).or_else(|| ["karaoke", "tribute"].into_iter().find(|w| song.artist.to_lowercase().contains(w)).map(String::from));
+        let version = take_of(&song.title).or_else(|| ["karaoke", "tribute"].into_iter().find(|w| song.artist.to_lowercase().contains(w)).map(String::from));
         let unasked = version.is_some_and(|version| !typed.contains(&letters_of(&version).concat()));
         let (title, artist) = (letters_of(&crate::music_lyrics::clean_title(&song.title)).concat(), letters_of(crate::lyric_source::lead(&song.artist)).concat());
         // (The last: "Thunderstruck live", where that was typed.)
@@ -1141,6 +1151,10 @@ fn spawn_track_indexer(db_path: PathBuf) {
                     }
                 }
             }
+            // (Inside the phone there are no files of his to look for: what the PC knows came along.)
+            if crate::platform::inside() {
+                return;
+            }
             crate::platform::lower_thread_priority();
             std::thread::sleep(Duration::from_secs(20));
             crate::startup_sequence::wait_for_brain(Duration::from_secs(150));
@@ -1180,6 +1194,35 @@ fn spawn_track_indexer(db_path: PathBuf) {
     });
 }
 
+/// What of his library goes along to his phone besides the songs (`phone_self::pack`): the playlists, albums and artists of Spotify's.
+pub(crate) fn along() -> Value {
+    let read = last_read();
+    let lists = read.items.iter().filter(|i| i.uri.starts_with("spotify:") && matches!(i.kind, ItemKind::Playlist | ItemKind::Album | ItemKind::Artist));
+    Value::Array(lists.map(|i| json!([i.kind.label(), i.name, i.uri, i.artist])).collect())
+}
+
+/// … as it came there.
+fn came_along(kept: &Value) -> Vec<LibraryItem> {
+    let item = |row: &Value| {
+        let of = |n: usize| row[n].as_str().map(str::to_string);
+        let kind = match row[0].as_str()? {
+            "playlist" => ItemKind::Playlist,
+            "album" => ItemKind::Album,
+            _ => ItemKind::Artist,
+        };
+        Some(LibraryItem { kind, name: of(1)?, uri: of(2)?, artist: of(3)?, source: "his PC" })
+    };
+    kept.as_array().into_iter().flatten().filter_map(item).collect()
+}
+
+/// His library came anew to the phone.
+pub(crate) fn takes_over(db: &Path) {
+    if let Some(tracks) = Connection::open(db).ok().map(|conn| load_tracks(&conn)).filter(|tracks| !tracks.is_empty()) {
+        *TRACKS.write().unwrap_or_else(|e| e.into_inner()) = tracks;
+    }
+    last_read().stamp = None;
+}
+
 /// Indexed songs as library items (local files only: Spotify songs are already in the library).
 fn index_items() -> Vec<LibraryItem> {
     TRACKS
@@ -1212,6 +1255,11 @@ fn renew() {
         (read.stamp, read.sources.clone())
     };
     if library_current(stamp.map(|stamp| stamp.elapsed().unwrap_or_default()), &sources) {
+        return;
+    }
+    if crate::platform::inside() {
+        let items = came_along(&crate::kit::get("library", "spotify").unwrap_or_default());
+        *last_read() = Cache { stamp: Some(SystemTime::now()), items, ..Cache::default() };
         return;
     }
     let (items, members, sources) = scan_library();
@@ -1274,6 +1322,107 @@ pub fn called(name: &str) -> Option<ItemKind> {
 /// Whether a loose name ("rock" of "my rock playlist") finds one of Sir's playlists.
 pub fn is_playlist(name: &str) -> bool {
     find_playlist(&last_read().items, name, None).is_some()
+}
+
+/// A thing of his library, as Spotify on Sir's phone is handed it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct There {
+    /// "your playlist Gym", "Back in Black by AC/DC".
+    pub name: String,
+    pub uri: String,
+    /// The playlist of his a song stands in. (Spotify keeps playlists and albums on a phone, and no song alone: in its playlist one
+    /// plays there without internet too.)
+    pub list: Option<String>,
+}
+
+/// "Random", "any": no title, but whichever song.
+fn any_song(said: &str) -> bool {
+    said.split_whitespace().any(|w| matches!(w, "random" | "any" | "zufälliges" | "irgendein" | "irgendeinen"))
+}
+
+/// The song `one` with the playlist it is to play in: of those it stands in, the first of `liked` (by their links), else the longest.
+fn in_its_list(one: &IndexedTrack, tracks: &[IndexedTrack], lists: &[LibraryItem], liked: &[String]) -> There {
+    let this = itself(&one.title, &one.artist);
+    let uri_of = |name: &str| lists.iter().find(|l| l.kind == ItemKind::Playlist && compact(&l.name) == compact(name)).map(|l| l.uri.clone()).filter(|uri| uri.starts_with("spotify:playlist:"));
+    let stands = tracks.iter().filter(|t| t.path.starts_with("spotify:track:") && is_it(t, &this)).filter_map(|t| Some((t, uri_of(&t.playlist)?)));
+    let long = |name: &str| tracks.iter().filter(|t| t.playlist == name).count();
+    // (Its live version is not it, wherever that lies.)
+    let best = stands.min_by_key(|(t, uri)| (take_of(&t.title) != take_of(&one.title), liked.iter().position(|l| l == uri).unwrap_or(usize::MAX), compact(&t.title) != compact(&one.title), std::cmp::Reverse(long(&t.playlist))));
+    let title = crate::music_lyrics::clean_title(&one.title);
+    let name = if one.artist.is_empty() { title } else { format!("{title} by {}", one.artist) };
+    match best {
+        Some((t, list)) => There { name, uri: t.path.clone(), list: Some(list) },
+        None => There { name, uri: one.path.clone(), list: None },
+    }
+}
+
+/// What Sir named of Spotify's ("song", "playlist", "artist", "album", or all of it as "query"), out of his own library: `items` its lists,
+/// albums and artists, `tracks` its songs, `liked` the playlists that have played on the phone without internet (their links, the newest
+/// first), `last` the one he heard last. `"shuffled"`: of a playlist, one of its songs, whichever. `"pick"`: whatever suits the hour.
+fn there_among(named: &Value, items: &[LibraryItem], tracks: &[IndexedTrack], liked: &[String], last: Option<&str>) -> Option<There> {
+    let of = |key: &str| named[key].as_str().map(str::trim).filter(|v| !v.is_empty());
+    let (song, mut playlist, artist, album) = (of("song"), of("playlist"), of("artist"), of("album"));
+    let picked = (named["pick"] == true).then(|| choose_playlist(items, last, chrono::Local::now())).flatten();
+    playlist = playlist.or(picked.as_deref());
+    let listed = |name: &str| find_playlist(items, name, last).map(|(list, _)| list);
+    let whole = |item: &LibraryItem| There { name: if item.kind == ItemKind::Playlist { format!("your playlist {}", item.name) } else if item.artist.is_empty() { item.name.clone() } else { format!("{} by {}", item.name, item.artist) }, uri: item.uri.clone(), list: None };
+    let any_of = |all: Vec<&IndexedTrack>| (!all.is_empty()).then(|| all[(uuid::Uuid::new_v4().as_u128() % all.len() as u128) as usize].clone());
+    let song_called = |said: &str, by: Option<&str>, list: Option<&LibraryItem>| {
+        let mine: Vec<&IndexedTrack> = tracks.iter().filter(|t| list.is_none_or(|list| compact(&t.playlist) == compact(&list.name))).collect();
+        let best = |among: &[&IndexedTrack], called: &dyn Fn(&str) -> String| {
+            let as_items: Vec<LibraryItem> = among.iter().map(|t| LibraryItem { kind: ItemKind::Track, name: called(&t.title), uri: t.path.clone(), artist: t.artist.clone(), source: "track index" }).collect();
+            best_match(&as_items, said, &[ItemKind::Track], by).map(|(found, _)| found.uri.clone())
+        };
+        // (First those of that very title: how all twenty-five thousand of them sound takes a phone a moment.)
+        let want = compact(said);
+        let called_so: Vec<&IndexedTrack> = (mine.iter().copied())
+            .filter(|t| {
+                let own = compact(&t.title);
+                own == want || own.starts_with(&want) && compact(&crate::music_lyrics::clean_title(&t.title)) == want
+            })
+            .collect();
+        // (The song itself before its live version; and "Help - Remastered 2009" is "Help", before one that only sounds like it.)
+        let itself: Vec<&IndexedTrack> = called_so.iter().copied().filter(|t| compact(&t.title) == want).collect();
+        let uri = best(&itself, &str::to_string).or_else(|| best(&called_so, &crate::music_lyrics::clean_title)).or_else(|| best(&mine, &str::to_string))?;
+        let one = mine.into_iter().find(|t| t.path == uri)?;
+        let liked: Vec<String> = list.map(|list| list.uri.clone()).into_iter().chain(liked.iter().cloned()).collect();
+        Some(in_its_list(one, tracks, items, &liked))
+    };
+    // ("A random song from my Focus playlist": any of it.)
+    let any = song.is_some_and(any_song);
+    if let Some(said) = song.filter(|_| !any || playlist.is_none()) {
+        return song_called(said, artist, playlist.and_then(listed));
+    }
+    // ("Something calm", "some jazz": a playlist of his that is called so, or none.)
+    if let Some(style) = of("style") {
+        return playlist_of_style(items, style_of(style).unwrap_or(style)).and_then(|name| items.iter().find(|i| i.name == name)).map(whole);
+    }
+    if let Some(name) = playlist {
+        if let Some(list) = listed(name) {
+            let one = (any || named["shuffled"] == true).then(|| any_of(tracks.iter().filter(|t| compact(&t.playlist) == compact(&list.name)).collect())).flatten();
+            return Some(one.map_or_else(|| whole(list), |one| There { uri: one.path, list: Some(list.uri.clone()), ..whole(list) }));
+        }
+        // (A name that is no playlist's may still be an album's, a song's or an artist's.)
+        return best_match(items, name, &[ItemKind::Album], None).map(|(album, _)| whole(album)).or_else(|| song_called(name, artist, None)).or_else(|| best_match(items, name, &[ItemKind::Artist], None).map(|(who, _)| whole(who)));
+    }
+    if let Some(name) = album {
+        return best_match(items, name, &[ItemKind::Album], artist).map(|(album, _)| whole(album));
+    }
+    if let Some(who) = artist {
+        // (One of that artist's songs out of his own playlists: an artist's page needs the internet.)
+        let own = any_of(tracks.iter().filter(|t| t.artist.split([',', ';', '&']).any(|a| compact(a) == compact(who))).collect());
+        return own.map(|one| There { name: format!("{who}: {}", one.title), ..in_its_list(&one, tracks, items, liked) }).or_else(|| best_match(items, who, &[ItemKind::Artist], None).map(|(who, _)| whole(who)));
+    }
+    let said = of("query")?;
+    if let Some(list) = items.iter().find(|i| i.kind == ItemKind::Playlist && compact(&i.name) == compact(said)).or_else(|| said.to_lowercase().contains("playlist").then(|| listed(said)).flatten()) {
+        return Some(whole(list));
+    }
+    let first = own_songs(tracks, said).into_iter().next()?;
+    let this = itself(&first.title, &first.artist);
+    // (The song itself before its live version, unless he said "live".)
+    let place = |take: Option<String>| take.map_or(1, |take| if compact(said).contains(&compact(&take)) { 0 } else { 2 });
+    let one = tracks.iter().filter(|t| is_it(t, &this)).min_by_key(|t| place(take_of(&t.title)))?;
+    Some(in_its_list(one, tracks, items, liked))
 }
 
 struct Inner {
@@ -1361,6 +1510,32 @@ impl MusicEngine {
         items
     }
 
+    /// What Sir named of Spotify's, for his phone and out of his own library alone: no line is needed for it (`there_among`).
+    pub fn there(&self, named: &Value) -> Option<There> {
+        let items: Vec<LibraryItem> = self.library().into_iter().filter(|i| i.uri.starts_with("spotify:")).collect();
+        let tracks: Vec<IndexedTrack> = indexed_tracks().into_iter().filter(|t| t.path.starts_with("spotify:track:")).collect();
+        there_among(named, &items, &tracks, &crate::phone_self::playlists_here(), self.preference("last_playlist").as_deref())
+    }
+
+    /// His playlists on Spotify, for the phone to show: his own first. (Their name and link.)
+    pub fn lists_there(&self) -> Vec<(String, String)> {
+        let items = self.library();
+        let (mut own, others): (Vec<&LibraryItem>, Vec<&LibraryItem>) = items.iter().filter(|i| i.kind == ItemKind::Playlist && i.uri.starts_with("spotify:playlist:")).partition(|i| !i.artist.eq_ignore_ascii_case("spotify"));
+        own.extend(others);
+        own.into_iter().map(|i| (i.name.clone(), i.uri.clone())).collect()
+    }
+
+    /// Spotify on the phone plays that now. (`alone`: without internet, so it lies on the phone itself.)
+    pub fn plays_there(&self, what: &Value, alone: bool) {
+        let Some(list) = [&what["list"], &what["uri"]].into_iter().filter_map(Value::as_str).find(|uri| uri.starts_with("spotify:playlist:")) else { return };
+        if let Some((name, _)) = self.lists_there().into_iter().find(|(_, uri)| uri == list) {
+            self.set_preference("last_playlist", &name);
+        }
+        if alone {
+            crate::phone_self::lies_here(list);
+        }
+    }
+
     fn saved(&self) -> Vec<LibraryItem> {
         let Some(conn) = &self.inner.conn else { return Vec::new() };
         let conn = conn.lock().unwrap_or_else(|e| e.into_inner());
@@ -1406,6 +1581,10 @@ impl MusicEngine {
     /// `control_music(action, song_name, playlist_name, artist_name, player_preference, level)`.
     pub async fn control(&self, args: &Value) -> Result<String, String> {
         let action = str_arg(args, &["action", "command"]).unwrap_or("play").to_lowercase().replace([' ', '-'], "_");
+        // (What the phone's Spotify can't be asked for, and no word of a player that is not there.)
+        if crate::platform::inside() && !matches!(action.as_str(), "list_playlists" | "playlists" | "list") {
+            return Err(if matches!(action.as_str(), "what_is_playing" | "now_playing" | "current" | "status") { "Your phone tells no app what another one plays, Sir." } else { "Spotify on your phone takes play, pause, skip and shuffle from me, Sir, and no more." }.into());
+        }
         let song = str_arg(args, &["song_name", "song", "track", "title"]);
         let playlist = str_arg(args, &["playlist_name", "playlist"]);
         let artist = str_arg(args, &["artist_name", "artist"]);
@@ -1525,6 +1704,10 @@ impl MusicEngine {
             "set_repeat" if LOOP.swap(0, std::sync::atomic::Ordering::AcqRel) != 0 && str_arg(args, &["state"]) == Some("off") => Ok("On it goes, Sir.".into()),
             "set_shuffle" | "set_repeat" | "like" | "unlike" | "seek" => {
                 let state = str_arg(args, &["state", "mode", "position"]).unwrap_or("").to_lowercase();
+                // ("Shuffle it again": off and on, and the whole list comes in a new order.)
+                if action == "set_shuffle" && state == "again" && sonora_up().await.is_some() {
+                    pipe(crate::sonora::switch("shuffle", Some("off")), crate::sonora::QUICK).await.map_err(|e| said(&e))?;
+                }
                 let order = match action.as_str() {
                     "set_shuffle" => crate::sonora::switch("shuffle", Some(on_off(&state).unwrap_or("on"))),
                     "set_repeat" => crate::sonora::switch("repeat", Some(repeat_mode(&state))),
@@ -1549,6 +1732,7 @@ impl MusicEngine {
                     return Err(NOTHING_LOADED.into());
                 }
                 let done = match action.as_str() {
+                    "set_shuffle" if state == "again" => "Shuffled anew".to_string(),
                     "set_shuffle" => format!("Shuffle is {} on Sonora", on_off(&state).unwrap_or("on")),
                     "set_repeat" => format!("Repeat is {} on Sonora", match repeat_mode(&state) { "one" => "on for this song", "all" => "on", _ => "off" }),
                     "like" => "Saved to your liked songs".to_string(),
@@ -1797,7 +1981,7 @@ impl MusicEngine {
             return Err(format!("I know the playlist '{}', but its track list isn't on this PC — download it in Sonora and I can play straight from it.", list.name));
         }
         // ("A random song from my Focus playlist": any of its songs, not its first.)
-        let found = if song.split_whitespace().any(|w| matches!(w, "random" | "any" | "zufälliges" | "irgendein" | "irgendeinen")) {
+        let found = if any_song(song) {
             let i = (uuid::Uuid::new_v4().as_u128() % members.len() as u128) as usize;
             Some((i, &members[i]))
         } else {
@@ -4020,6 +4204,57 @@ mod tests {
         for action in ["clear_queue", "edit_playlist"] {
             assert!(engine.control(&json!({"action": action})).await.unwrap_err().contains("can't"), "{action}");
         }
+    }
+
+    /// What he names is found for Spotify on his phone in his own library alone: no line is needed for it.
+    #[test]
+    fn what_sir_names_is_found_for_his_phone_without_a_line() {
+        let item = |kind, name: &str, id: &str, by: &str| LibraryItem { kind, name: name.into(), uri: format!("spotify:{}:{id}", if kind == ItemKind::Album { "album" } else if kind == ItemKind::Artist { "artist" } else { "playlist" }), artist: by.into(), source: "his PC" };
+        let items = [item(ItemKind::Playlist, "Jays Rock", "RockList", "Max"), item(ItemKind::Playlist, "Gym", "GymList", "Max"), item(ItemKind::Playlist, "Daily Mix 1", "MixList", "Spotify"), item(ItemKind::Album, "Back in Black", "BlackAlbum", "AC/DC"), item(ItemKind::Artist, "Queen", "QueenArtist", ""), item(ItemKind::Playlist, "On Stage", "StageList", "Max")];
+        let song = |title: &str, by: &str, list: &str, id: &str| IndexedTrack { title: title.into(), artist: by.into(), album: String::new(), path: format!("spotify:track:{id}"), playlist: list.into(), source: "Sonora library".into() };
+        let tracks = [song("Hells Bells - Live", "AC/DC", "Jays Rock", "T9"), song("Help - Remastered 2009", "The Beatles", "Jays Rock", "T7"), song("Hell", "Somebody Else", "Gym", "T8"), song("Thunderstruck", "AC/DC", "Jays Rock", "T1"), song("Hells Bells", "AC/DC", "Jays Rock", "T2"), song("Thunderstruck", "AC/DC", "Gym", "T1gym"), song("Eye of the Tiger", "Survivor", "Gym", "T3"), song("Hotel California - 2013 Remaster", "Eagles", "Liked Songs", "T4"), song("Bohemian Rhapsody", "Queen", "Jays Rock", "T5"), song("Hells Bells - Live", "AC/DC", "On Stage", "T9stage"), song("Thunderstruck - 2003 Remaster", "AC/DC", "On Stage", "T1stage")];
+        let of = |named: Value, liked: &[&str]| there_among(&named, &items, &tracks, &liked.iter().map(|id| format!("spotify:playlist:{id}")).collect::<Vec<_>>(), None);
+        let is = |there: Option<There>, uri: &str, list: Option<&str>| {
+            let there = there.expect(uri);
+            assert_eq!((there.uri.as_str(), there.list.as_deref()), (uri, list.map(|id| format!("spotify:playlist:{id}")).as_deref()), "{there:?}");
+        };
+        // A playlist by its name, loosely said, and misheard.
+        is(of(json!({"playlist": "jays rock"}), &[]), "spotify:playlist:RockList", None);
+        is(of(json!({"playlist": "jazz rock"}), &[]), "spotify:playlist:RockList", None);
+        is(of(json!({"playlist": "my gym playlist"}), &[]), "spotify:playlist:GymList", None);
+        // A song plays in a playlist of his: in the one named, in the one that has played there without internet, else in the longest.
+        is(of(json!({"song": "Thunderstruck"}), &[]), "spotify:track:T1", Some("RockList"));
+        is(of(json!({"song": "Thunderstruck", "artist": "AC/DC"}), &["GymList"]), "spotify:track:T1gym", Some("GymList"));
+        is(of(json!({"song": "Thunderstruck", "playlist": "gym"}), &["RockList"]), "spotify:track:T1gym", Some("GymList"));
+        is(of(json!({"song": "Help"}), &[]), "spotify:track:T7", Some("RockList"));
+        is(of(json!({"song": "Hells Bells", "artist": "AC/DC"}), &[]), "spotify:track:T2", Some("RockList"));
+        // What lies on the phone goes first: a remaster is the song, a live take is not.
+        is(of(json!({"song": "Thunderstruck"}), &["StageList"]), "spotify:track:T1stage", Some("StageList"));
+        is(of(json!({"song": "Hells Bells"}), &["StageList"]), "spotify:track:T2", Some("RockList"));
+        // One that stands in none has its own link alone.
+        is(of(json!({"song": "Hotel California"}), &[]), "spotify:track:T4", None);
+        // "Shuffle my gym playlist": one of its songs, and the list goes on from there.
+        let mixed = of(json!({"playlist": "Gym", "shuffled": true}), &[]).unwrap();
+        assert!(["spotify:track:T1gym", "spotify:track:T3", "spotify:track:T8"].contains(&mixed.uri.as_str()) && mixed.list.as_deref() == Some("spotify:playlist:GymList") && mixed.name.contains("Gym"), "{mixed:?}");
+        // An album, an artist by the songs he has of them, and a name alone.
+        is(of(json!({"album": "Back in Black", "artist": "AC/DC"}), &[]), "spotify:album:BlackAlbum", None);
+        is(of(json!({"artist": "Queen"}), &[]), "spotify:track:T5", Some("RockList"));
+        is(of(json!({"query": "Gym"}), &[]), "spotify:playlist:GymList", None);
+        is(of(json!({"query": "hells bells"}), &[]), "spotify:track:T2", Some("RockList"));
+        is(of(json!({"query": "hells bells live"}), &[]), "spotify:track:T9", Some("RockList"));
+        // "A random song from my gym playlist" is any of it; "something for the gym", "some jazz": a playlist called so, and else none.
+        let any = of(json!({"song": "random", "playlist": "Gym"}), &[]).unwrap();
+        assert!(["spotify:track:T1gym", "spotify:track:T3", "spotify:track:T8"].contains(&any.uri.as_str()) && any.list.is_some(), "{any:?}");
+        is(of(json!({"style": "rock", "query": "rock music"}), &[]), "spotify:playlist:RockList", None);
+        assert_eq!(of(json!({"style": "jazz", "query": "jazz music"}), &[]), None);
+        assert!(of(json!({"pick": true}), &[]).is_some_and(|there| there.uri.starts_with("spotify:playlist:")));
+        for none in [json!({}), json!({"song": "Something nobody ever heard of"}), json!({"playlist": "Xylophone Concertos"}), json!({"query": "zzz"})] {
+            assert_eq!(of(none.clone(), &[]), None, "{none}");
+        }
+        // What goes along to the phone is the same there.
+        let along: Value = json!([["playlist", "Jays Rock", "spotify:playlist:RockList", "Max"], ["album", "Back in Black", "spotify:album:BlackAlbum", "AC/DC"]]);
+        assert_eq!(came_along(&along), [items[0].clone(), items[3].clone()]);
+        assert!(came_along(&Value::Null).is_empty());
     }
 
     #[test]

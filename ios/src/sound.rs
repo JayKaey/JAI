@@ -487,6 +487,22 @@ impl Sound {
         })
     }
 
+    /// Takes the phone's sound for a moment from whatever plays, which falls silent by that.
+    pub fn silences(&self) -> bool {
+        let mic = self.mic.load(Ordering::Acquire);
+        let took = session(mic, true).is_ok();
+        std::thread::sleep(Duration::from_millis(400));
+        let _ = session(mic, self.alone());
+        // (And nobody is told later that it may go on.)
+        HAS_IT.store(false, Ordering::Release);
+        took
+    }
+
+    /// What the PC plays is wanted here (it may be paused).
+    pub fn is_radio(&self) -> bool {
+        self.radio().wanted()
+    }
+
     pub fn hush(&self) {
         self.ringing.store(false, Ordering::Release);
         self.says.store(self.now(), Ordering::Release);

@@ -13,14 +13,12 @@ use objc2_contacts::{CNContact, CNContactPhoneNumbersKey, CNContactStore, CNEnti
 use objc2_core_foundation::{CGFloat, CGPoint, CGRect, CGSize};
 use objc2_event_kit::{EKEventStore, EKReminder};
 use objc2_foundation::{NSArray, NSDateComponents, NSDictionary, NSError, NSString, NSURL};
-use objc2_media_player::{MPMediaPlayback, MPMediaItemPropertyArtist, MPMediaItemPropertyTitle, MPMediaPropertyPredicate, MPMediaPredicateComparison, MPMediaQuery, MPMusicPlaybackState, MPMusicPlayerController};
-use objc2_ui_kit::{UIApplication, UIApplicationState, UIControlEvents, UIDevice, UIDeviceBatteryState, UIImpactFeedbackGenerator, UIPasteboard, UIScreen, UISlider, UIView};
+use objc2_ui_kit::{UIApplication, UIControlEvents, UIDevice, UIDeviceBatteryState, UIImpactFeedbackGenerator, UIPasteboard, UIScreen, UISlider, UIView};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest, UNNotificationSound, UNTimeIntervalNotificationTrigger,
     UNUserNotificationCenter,
 };
 use std::cell::RefCell;
-use std::ffi::c_void;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -114,82 +112,10 @@ pub fn torch(on: bool, level: f32) -> (bool, String) {
     }
 }
 
-/// A key of whatever plays on the phone, its Spotify too: what headphones send when they are tapped. (Apple keeps that to
-/// itself: where it is gone one day, the phone's own music player is asked instead.)
-fn remote(key: u32) -> bool {
-    type Send = unsafe extern "C" fn(u32, *const c_void) -> bool;
-    // SAFETY: a library of the phone's own, and its function by the name and the arguments it has had for years.
-    unsafe {
-        let library = libc::dlopen(c"/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote".as_ptr(), libc::RTLD_LAZY);
-        let send = if library.is_null() { std::ptr::null_mut() } else { libc::dlsym(library, c"MRMediaRemoteSendCommand".as_ptr()) };
-        !send.is_null() && std::mem::transmute::<*mut c_void, Send>(send)(key, std::ptr::null())
-    }
-}
-
-fn music(cmd: &str, query: &str, uri: &str) -> (bool, String) {
-    if query.is_empty() {
-        let key = match cmd {
-            "play" => 0,
-            "pause" => 1,
-            "toggle" => 2,
-            "next" => 4,
-            "like" => 0x6a,
-            _ => 5,
-        };
-        if remote(key) {
-            // (Whether the player knows that one, the phone does not say.)
-            return (true, if cmd == "like" { "I asked the phone's player to like it." } else { "Done." }.into());
-        }
-        if cmd == "like" {
-            return (false, "The phone's player takes no such key.".into());
-        }
-    }
-    unsafe {
-        let p = MPMusicPlayerController::systemMusicPlayer();
-        if !query.is_empty() && cmd == "play" {
-            let q = NSString::from_str(query);
-            for prop in [MPMediaItemPropertyTitle, MPMediaItemPropertyArtist] {
-                let mq = MPMediaQuery::songsQuery();
-                mq.addFilterPredicate(&MPMediaPropertyPredicate::predicateWithValue_forProperty_comparisonType(Some(&q), prop, MPMediaPredicateComparison::Contains));
-                if mq.items().is_some_and(|i| i.count() > 0) {
-                    p.setQueueWithQuery(&mq);
-                    p.play();
-                    return (true, format!("Playing {query} from the library."));
-                }
-            }
-            // (Given the song itself, Spotify goes to it. Of a search it only shows what it found: one touch there starts that.)
-            let found = uri.starts_with("spotify:track:");
-            let spotify = if found { uri.to_string() } else { format!("spotify:search:{}", crate::pair::percent_encode(query)) };
-            let there = NSURL::URLWithString(&NSString::from_str(&spotify)).filter(|url| UIApplication::sharedApplication(mtm()).canOpenURL(url));
-            if there.is_some() {
-                if UIApplication::sharedApplication(mtm()).applicationState() != UIApplicationState::Active {
-                    return (false, "The phone opens Spotify only while J.A.I. is in front there.".into());
-                }
-                open_url(&spotify, Box::new(|_, _| {}));
-                return (true, if found { format!("Spotify opens {query}.") } else { format!("Spotify shows {query}: one tap starts it.") });
-            }
-            return (false, format!("Nothing called {query} in the music library."));
-        }
-        match cmd {
-            "play" => p.play(),
-            "pause" => p.pause(),
-            "toggle" => {
-                if p.playbackState() == MPMusicPlaybackState::Playing {
-                    p.pause()
-                } else {
-                    p.play()
-                }
-            }
-            "next" => p.skipToNextItem(),
-            _ => p.skipToPreviousItem(),
-        }
-        (true, format!("Music: {cmd}."))
-    }
-}
-
-/// The phone's loudness: to this, or by so much. (Only its own slider may move it, so one is made that nobody sees.)
-fn volume(to: Option<f32>, by: f32) -> (bool, String) {
+/// The phone's loudness: to this, or by so much, or back to what it was before it was muted. (Only its own slider may move it, so one is made that nobody sees.)
+fn volume(to: Option<f32>, by: f32, back: bool) -> (bool, String) {
     thread_local! {
+        static BEFORE: std::cell::Cell<f32> = const { std::cell::Cell::new(0.4) };
         static SLIDER: RefCell<Option<Retained<UIView>>> = const { RefCell::new(None) };
     }
     SLIDER.with(|kept| {
@@ -207,7 +133,10 @@ fn volume(to: Option<f32>, by: f32) -> (bool, String) {
             });
             (view.clone(), AVAudioSession::sharedInstance().outputVolume())
         };
-        let level = to.unwrap_or(now + by).clamp(0.0, 1.0);
+        let level = if back { if now > 0.01 { now } else { BEFORE.get() } } else { to.unwrap_or(now + by).clamp(0.0, 1.0) };
+        if level < 0.01 && now > 0.01 {
+            BEFORE.set(now);
+        }
         let Some(slider) = view.subviews().iter().find_map(|v| v.downcast::<UISlider>().ok()) else { return (false, "The phone keeps its loudness to itself just now.".into()) };
         slider.setValue(level);
         slider.sendActionsForControlEvents(UIControlEvents::ValueChanged);
@@ -310,14 +239,11 @@ pub fn run(plan: Native, done: Done) {
             let (_, _, t) = battery_text();
             done(true, t)
         }
-        Native::Volume { to, by } => {
-            let (ok, d) = volume(to, by);
+        Native::Volume { to, by, back } => {
+            let (ok, d) = volume(to, by, back);
             done(ok, d)
         }
-        Native::Music { cmd, query, uri } => {
-            let (ok, d) = music(&cmd, &query, &uri);
-            done(ok, d)
-        }
+        Native::Music { cmd, query, uri, list, mixed } => crate::player::does(cmd, query, uri, list, mixed, done),
         Native::Timer { seconds, label } => {
             let body = if label.is_empty() { "Your timer is up.".to_string() } else { label };
             notify("J.A.I. timer", &body, seconds as f64, "", done)

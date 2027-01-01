@@ -22,6 +22,7 @@ Speech recognition, answers, and the voice all run locally. Setup downloads the 
 - “Jay, call me when my alarm goes off” or “Jay, call Max and tell him I'm late.” [He has a telephone line of his own](GUIDE.md#telephone).
 - “Jay, talk from the TV”, “Jay, move the party lyrics to my TV” or “Jay, count down to New Year on the TV.” [He speaks from your Samsung TV](GUIDE.md#samsung-tv), shows there what you want and works it like its remote, and he can stand among its apps as one of his own.
 - “Jay, let me listen to the music on my phone.” [Phone page](GUIDE.md#phone-page): what your PC plays, wherever you are.
+- “Jay, play my gym playlist” or “Jay, reshuffle”, on the train and without internet: [his app](GUIDE.md#iphone-app) runs without the PC too, and steers your iPhone's Spotify.
 - “Jay, show me the Earth on my iPad.” His page and his windows fit any screen: a phone, an iPad held either way or split in two, a laptop.
 - “Jay, make a widget with my next lesson, the weather and a graph of my CPU”, then “make it prettier.” [Any widget you can describe](GUIDE.md#widgets-on-the-tv-and-the-desktop), on your TV and your desktop, by word or by hand in the widget studio.
 - “Jay, play my music on the TV”, “Jay, let my guests in” or “Jay, let's do a quiz.” [Your guests have a page of their own](GUIDE.md#samsung-tv) for songs, pictures and answers.

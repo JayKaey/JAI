@@ -63,8 +63,8 @@ pub struct Him {
     wanted: Arc<(Mutex<Wanted>, Condvar)>,
 }
 
-/// The place he is drawn on, for the thread that draws.
-struct Place(Retained<CAMetalLayer>);
+/// A place that is drawn on, for the thread that draws.
+pub(crate) struct Place(pub Retained<CAMetalLayer>);
 
 // SAFETY: that thread alone asks it for pictures to draw on; the main thread moves it about.
 unsafe impl Send for Place {}
@@ -131,11 +131,11 @@ struct Pen {
     pictures: HashMap<u32, Retained<Picture>>,
 }
 
-fn hex(colour: &str) -> u32 {
+pub(crate) fn hex(colour: &str) -> u32 {
     u32::from_str_radix(colour.trim_start_matches('#'), 16).unwrap_or(0)
 }
 
-fn bytes<T>(all: &[T]) -> Option<(NonNull<std::ffi::c_void>, usize)> {
+pub(crate) fn bytes<T>(all: &[T]) -> Option<(NonNull<std::ffi::c_void>, usize)> {
     Some((NonNull::new(all.as_ptr() as *mut std::ffi::c_void)?, std::mem::size_of_val(all)))
 }
 

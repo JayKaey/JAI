@@ -5765,6 +5765,14 @@ fn music_command(s: &str) -> Option<Intent> {
             return music(json!({ "action": "edit_playlist" }));
         }
     }
+    // ("Reshuffle", "shuffle it again", "misch die Playlist neu": a new order.)
+    static AGAIN: LazyLock<Regex> = LazyLock::new(|| {
+        const IT: &str = r"(?: (?:(?:the|my|this|that|these|all the|die|meine|diese|das|den) )?(?:it|them|playlist|album|queue|list|songs?|music|musik|lieder|warteschlange|sie|es))";
+        re(&format!(r"^(?:re-?shuffle|re-?mix|reshuffel){IT}?(?: (?:again|for me))?$|^(?:shuffle|mix){IT}?(?: up)? (?:again|anew|once more|new)$|^(?:give me a )?new shuffle$|^(?:misch|mische|mix|mixe){IT}? (?:noch ?mal|nochmals|noch einmal|neu)(?: durch)?$|^neu mischen$"))
+    });
+    if AGAIN.is_match(s) {
+        return music(json!({ "action": "set_shuffle", "state": "again" }));
+    }
     if let Some(c) = SHUFFLE.captures(s) {
         let said = (1..=6).find_map(|i| c.get(i)).map_or("on", |m| m.as_str());
         let state = if matches!(said, "off" | "aus" | "disable" | "deactivate" | "stop" | "dont" | "do not") { "off" } else { "on" };
@@ -8864,6 +8872,9 @@ mod tests {
         assert_eq!(m("Füge Highway to Hell zur Warteschlange hinzu"), json!({"action": "queue_add", "song_name": "highway to hell"}));
         for (said, state) in [("Turn on shuffle", "on"), ("Shuffle off", "off"), ("Stop shuffling", "off"), ("Don't shuffle", "off"), ("Shuffle mode on", "on"), ("Zufallswiedergabe an", "on"), ("Shuffle", "on")] {
             assert_eq!(m(said), json!({"action": "set_shuffle", "state": state}), "{said}");
+        }
+        for said in ["Reshuffle", "Reshuffle the playlist", "Re-shuffle my music", "Shuffle again", "Shuffle it again", "Shuffle the playlist again", "Mix it up again", "New shuffle", "Misch neu", "Misch die Playlist neu", "Mische die Lieder nochmal", "Neu mischen"] {
+            assert_eq!(m(said), json!({"action": "set_shuffle", "state": "again"}), "{said}");
         }
         for (said, state) in [("Repeat this song", "one"), ("Put this song on repeat", "one"), ("Repeat the playlist", "all"), ("Turn off repeat", "off"), ("Wiederhole das Lied", "one"), ("Wiederholung aus", "off")] {
             assert_eq!(m(said), json!({"action": "set_repeat", "state": state}), "{said}");

@@ -507,13 +507,18 @@ impl Hub {
         lock(&self.now).more = true;
         let parts = pieces(text);
         for (i, part) in parts.iter().enumerate() {
-            let got = self.places.ask("POST", "/api/tts", Some(("application/json", json!({ "text": part, "views": true, "at": "app" }).to_string().as_bytes())), Duration::from_secs(20));
+            // (He inside the app may only just be coming up: he is waited for, and nobody else speaks in his place.)
+            let inside = self.places.is_inside();
+            let got = self.places.ask("POST", "/api/tts", Some(("application/json", json!({ "text": part, "views": true, "at": "app" }).to_string().as_bytes())), Duration::from_secs(if inside { 90 } else { 20 }));
             if self.turn.load(Ordering::Acquire) != mine {
                 return;
             }
+            let none = matches!(got, Ok((503, _)));
             let Some((rate, sound)) = got.ok().filter(|(status, _)| *status == 200).and_then(|(_, body)| wav::samples(&body).ok()) else {
-                // (Without him, the phone's own voice.)
-                phone.plainly(&parts[i..].concat());
+                // (Without him, or where his voice is not on this phone yet, the phone's own.)
+                if none || !self.places.is_inside() {
+                    phone.plainly(&parts[i..].concat());
+                }
                 break;
             };
             let long = Duration::from_secs_f64(sound.len() as f64 / f64::from(rate.max(1)));
@@ -576,6 +581,7 @@ impl Hub {
             // (The first time it asks where his list stands, and gets what somebody waits for this very moment: what came while the app
             // was closed is over.)
             let path = format!("/api/phone/events?since={}&wait={}", since.unwrap_or(i64::MAX / 2), if since.is_some() { 85 } else { 0 });
+            let began = Instant::now();
             let got = self.places.waits(&path, Duration::from_secs(110)).ok().filter(|(status, _)| *status == 200);
             let Some(events) = got.and_then(|(_, body)| actions::parse_events(&String::from_utf8_lossy(&body)).ok()) else {
                 (told, since) = (None, None);
@@ -585,6 +591,10 @@ impl Hub {
                 continue;
             };
             misses = 0;
+            // (Whoever has nothing and says so at once, though he was to wait, is not asked again without a breath.)
+            if since.is_some() && events.actions.is_empty() && began.elapsed() < Duration::from_millis(300) {
+                std::thread::sleep(Duration::from_secs(1));
+            }
             since = Some(events.next);
             for order in events.actions {
                 let (id, of) = (order.id, Arc::clone(&self));
@@ -663,6 +673,8 @@ mod tests {
             match what {
                 "home" => Some(self.0.clone()),
                 "ear" => Some("yes".into()),
+                // (Somebody is logged in where there is a PC.)
+                "key" => (!self.0.is_empty()).then(|| "s3cret".into()),
                 _ => None,
             }
         }
@@ -671,6 +683,8 @@ mod tests {
 
     struct Pretended {
         spoken: Arc<AtomicUsize>,
+        /// How often the phone's own voice had to speak.
+        plain: Arc<AtomicUsize>,
         told: Mutex<Sender<String>>,
         /// So many times yet a call has the microphone.
         call: AtomicUsize,
@@ -684,7 +698,9 @@ mod tests {
             self.spoken.fetch_add(1, Ordering::AcqRel);
         }
         fn hush(&self) {}
-        fn plainly(&self, _: &str) {}
+        fn plainly(&self, _: &str) {
+            self.plain.fetch_add(1, Ordering::AcqRel);
+        }
         fn act(&self, _: Action, _: Done) {}
         fn about(&self) -> Value {
             json!({})
@@ -701,6 +717,11 @@ mod tests {
 
     /// A PC whose voice says a fifth of a second of anything, and which hears "what time is it" in every sentence.
     fn pc() -> String {
+        pc_whose_voice(200)
+    }
+
+    /// … or answers so for his voice (0: the line breaks).
+    fn pc_whose_voice(answers: u16) -> String {
         let door = TcpListener::bind("127.0.0.1:0").unwrap();
         let at = format!("http://{}", door.local_addr().unwrap());
         std::thread::spawn(move || {
@@ -719,7 +740,10 @@ mod tests {
                     }
                     std::io::Read::read_exact(&mut from, &mut vec![0; length]).unwrap();
                     let body = if head.starts_with("POST /api/tts") { wav::make(24_000, &[500; 4800]) } else { br#"{"heard":"What time is it?","reply":"Ten past two. Good night."}"#.to_vec() };
-                    let _ = line.write_all(&[format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes(), &body].concat());
+                    let status = if head.starts_with("POST /api/tts") { answers } else { 200 };
+                    if status > 0 {
+                        let _ = line.write_all(&[format!("HTTP/1.1 {status} OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes(), &body].concat());
+                    }
                 });
             }
         });
@@ -731,7 +755,7 @@ mod tests {
     fn he_listens_again_after_the_call() {
         let hub = Hub::new(Places::new(Box::new(Drawer(String::new()))), Arc::new(Drawer(String::new())));
         let (to, page) = channel();
-        hub.on(Box::new(Pretended { spoken: Arc::default(), told: Mutex::new(to), call: AtomicUsize::new(3) }));
+        hub.on(Box::new(Pretended { spoken: Arc::default(), plain: Arc::default(), told: Mutex::new(to), call: AtomicUsize::new(3) }));
         hub.again();
         assert!(lock(&hub.now).ear && page.try_iter().any(|told| told.contains(r#""hears":true"#)));
     }
@@ -745,12 +769,31 @@ mod tests {
         assert!(all.len() == 3 && pieces("Done").len() == 1 && pieces(" \n").is_empty(), "{all:?}");
     }
 
+    /// Without the PC he speaks himself: the phone's own voice only where his is not on the phone yet, and never because he was slow or
+    /// his line broke.
+    #[test]
+    fn without_the_pc_he_speaks_himself() {
+        for (answers, his, plain) in [(200, 1, 0), (503, 0, 1), (0, 0, 0)] {
+            let places = Places::new(Box::new(Drawer("http://127.0.0.1:1".into())));
+            let port = pc_whose_voice(answers).rsplit(':').next().unwrap().parse().unwrap();
+            places.has_inside(crate::line::Inside { port, key: "inner".into(), start: Box::new(|| ()) });
+            let hub = Hub::new(Arc::clone(&places), Arc::new(Drawer(String::new())));
+            let (to, _page) = channel();
+            let phone = Pretended { spoken: Arc::default(), plain: Arc::default(), told: Mutex::new(to), call: AtomicUsize::new(0) };
+            let count = (Arc::clone(&phone.spoken), Arc::clone(&phone.plain));
+            hub.on(Box::new(phone));
+            hub.say("Good evening, Sir.");
+            assert!(places.is_inside());
+            assert_eq!((count.0.load(Ordering::Acquire), count.1.load(Ordering::Acquire)), (his, plain), "{answers}");
+        }
+    }
+
     #[test]
     fn the_talk_key_gives_the_answer_before_he_has_said_it_and_he_ends() {
         let drawer = || Drawer(pc());
         let hub = Hub::new(Places::new(Box::new(drawer())), Arc::new(drawer()));
         let (to, page) = channel();
-        let phone = Pretended { spoken: Arc::default(), told: Mutex::new(to), call: AtomicUsize::new(0) };
+        let phone = Pretended { spoken: Arc::default(), plain: Arc::default(), told: Mutex::new(to), call: AtomicUsize::new(0) };
         let spoken = Arc::clone(&phone.spoken);
         hub.on(Box::new(phone));
         let of = Arc::clone(&hub);

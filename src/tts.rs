@@ -2936,7 +2936,7 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
                     if !cache.kept.contains_key(&key) {
                         // (Kept from the first time: he says these every day.)
                         cache.once.insert(key);
-                        render_clause(&mut engine, &phonemizer, &mut cache, &speech, voice, speed, mood, &|| inner.controls.turn_active.load(Ordering::Acquire));
+                        render_clause(&mut engine, &phonemizer, &mut cache, &speech, voice, speed, mood, &|| inner.controls.turn_active.load(Ordering::Acquire) || !crate::platform::may_work_hard());
                     }
                 }
                 continue;
