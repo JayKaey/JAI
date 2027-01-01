@@ -142,6 +142,7 @@ mod facts;
 mod focus;
 mod follow_up;
 mod focus_sounds;
+mod goes_on;
 mod frames;
 mod game_sounds;
 mod party_colours;
@@ -1117,6 +1118,8 @@ pub fn run() -> ExitCode {
             // The orders Sir put off before he was last closed: what is still ahead waits on,
             // what fell due meanwhile is dropped and told once.
             later::load();
+            // … and what ran for a while when a new version restarted him goes on.
+            runtime.spawn(goes_on::run(session.app.tools().clone()));
             runtime.spawn(voice_duck::start());
             highlights::start();
             ear::set_db(&db);
@@ -1760,6 +1763,8 @@ async fn shutdown_sequence(app: app::Jai, store: ConfigStore, llm: Arc<runtime::
     // (Quitting is not failing to start.)
     lifecycle::clear_start_count();
     info!("Shutting down — goodbye, Sir.");
+    discord_rpc::holds_on();
+    goes_on::end(app.tools());
     tv_show::keep();
     // The engine first: systemd ends it with him, and one that had gone while he still gave
     // Plasma its wallpapers back counted as stopped unexpectedly and was started again.

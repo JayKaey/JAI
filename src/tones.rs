@@ -85,6 +85,39 @@ fn playing() -> Option<(What, Instant)> {
     lock(&TRACK).as_ref().filter(|t| t.at < t.steps.len()).map(|t| (t.what, t.since))
 }
 
+/// For his next start (`goes_on`): the metronome, and the rounds where they are by then.
+pub fn stands() -> Option<Value> {
+    match playing()? {
+        (What::Metronome { bpm, beats }, _) => Some(json!({ "action": "metronome", "bpm": bpm, "beats": beats })),
+        (What::Intervals { rounds, work, rest }, since) => Some(json!({ "action": "intervals", "rounds": rounds, "work": work, "rest": rest, "since": crate::goes_on::clock::of(since) })),
+        (What::Morse, _) => None,
+    }
+}
+
+pub fn take_up(was: Value) {
+    if run(&was).is_ok() {
+        if let Some((track, since)) = lock(&TRACK).as_mut().zip(was["since"].as_i64()) {
+            track.since = crate::goes_on::clock::at(since);
+            track.pass(track.since.elapsed().as_secs_f32());
+        }
+    }
+}
+
+impl Track {
+    /// As it stands `gone` seconds after it began: what is over is left out, and so is the beep of the step it is in.
+    fn pass(&mut self, mut gone: f32) {
+        while let Some(step) = self.steps.get_mut(self.at) {
+            let long = step.on + step.off;
+            if gone < long {
+                *step = Step { hz: 0.0, on: 0.0, off: long - gone };
+                return;
+            }
+            gone -= long;
+            self.at += 1;
+        }
+    }
+}
+
 /// Whether a track of his beeps sounds now.
 pub fn sounding() -> bool {
     playing().is_some()
@@ -655,6 +688,22 @@ mod tests {
 
     /// The rounds: three beeps in, a high beep to work and a low one to rest, an end; where
     /// they stand is told by the clock; and rounds he cannot time are said.
+    #[test]
+    fn after_a_restart_the_rounds_are_where_they_would_be() {
+        let all: f32 = rounds_track(3, 20, 10).iter().map(|s| s.on + s.off).sum();
+        for (gone, next) in [(0.0, LEAD), (LEAD + COUNT_IN + 5.0, 15.0), (LEAD + COUNT_IN + 24.0, 6.0)] {
+            let mut track = Track { what: What::Intervals { rounds: 3, work: 20, rest: 10 }, steps: rounds_track(3, 20, 10), at: 0, done: 0, phase: 0.0, since: Instant::now() };
+            track.pass(gone);
+            let left: f32 = track.steps[track.at..].iter().map(|s| s.on + s.off).sum();
+            assert!((all - gone - left).abs() < 1e-3, "{gone}: {left} of {all}");
+            let now = track.steps[track.at];
+            assert!(now.hz == 0.0 && (now.off - next).abs() < 1e-3, "{gone}: {now:?}");
+        }
+        let mut over = Track { what: What::Morse, steps: rounds_track(1, 20, 10), at: 0, done: 0, phase: 0.0, since: Instant::now() };
+        over.pass(500.0);
+        assert_eq!(over.at, over.steps.len());
+    }
+
     #[test]
     fn the_rounds_of_a_workout_are_timed_by_beeps() {
         let steps = rounds_track(2, 20, 10);

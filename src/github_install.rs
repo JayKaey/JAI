@@ -378,6 +378,17 @@ pub fn running() -> bool {
     lock(&JOB).as_ref().is_some_and(|j| !j.is_finished())
 }
 
+/// For his next start (`goes_on`): an installation ends with him, and he says so.
+pub fn stands() -> Option<Value> {
+    running().then(|| json!(view(|v| v.title.clone()))).filter(|title| title != "")
+}
+
+pub fn take_up(was: Value) {
+    if let Some(title) = was.as_str() {
+        crate::goes_on::tell_later(format!("Since I was restarted, Sir, the installation of {title} is cut off. Shall I install {title}?"));
+    }
+}
+
 pub async fn tool(args: &Value) -> Result<String, String> {
     match args["action"].as_str().unwrap_or("") {
         "status" => Ok(say(status(), status())),

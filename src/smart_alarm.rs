@@ -21,7 +21,7 @@ const DAWN_CHECK_MIN: i64 = 90;
 /// The latest a fully free morning is slept in.
 const LATEST_WAKE: (u32, u32) = (10, 0);
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Alarm {
     pub id: i64,
     pub wake: NaiveTime,
@@ -54,6 +54,26 @@ static LAST: AtomicI64 = AtomicI64::new(0);
 static BEFORE: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// "Snooze": how long until it rings again.
 const SNOOZE_MIN: i64 = 9;
+
+/// The one that rings.
+static RINGS: Mutex<Option<Alarm>> = Mutex::new(None);
+
+/// For his next start (`goes_on`): nobody sleeps on because a new version came.
+pub fn stands() -> Option<Value> {
+    ringing().then(|| crate::goes_on::of(&RINGS)).flatten()
+}
+
+pub fn take_up(tools: &ToolContext, was: Value) {
+    if let Ok(alarm) = serde_json::from_value::<Alarm>(was) {
+        tokio::spawn(rings(tools.clone(), alarm));
+    }
+}
+
+async fn rings(tools: ToolContext, a: Alarm) {
+    *RINGS.lock().unwrap_or_else(|e| e.into_inner()) = Some(a.clone());
+    ring(tools, a).await;
+    *RINGS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
 
 /// Whether an alarm is ringing now.
 pub fn ringing() -> bool {
@@ -538,7 +558,7 @@ impl AlarmClock {
                     if now >= due {
                         if now - due < ChronoDuration::minutes(30) {
                             me.advance(&a);
-                            ring(tools.clone(), a.clone()).await;
+                            rings(tools.clone(), a.clone()).await;
                         } else {
                             info!("[ALARM] Missed the {} alarm (JAI was not running)", due.format("%d.%m. %H:%M"));
                             me.advance(&a);

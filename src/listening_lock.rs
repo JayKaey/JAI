@@ -84,6 +84,24 @@ pub fn apply(cmd: LockCommand) {
     crate::gui::refresh();
 }
 
+/// For his next start (`goes_on`): told not to listen, he does not begin again because a new version came.
+pub fn stands() -> Option<serde_json::Value> {
+    match state() {
+        ListeningLockState::Listening => None,
+        ListeningLockState::PausedUntil(until) => Some(serde_json::json!({ "until": until.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_millis() as u64 })),
+        ListeningLockState::LockedUntilWakePhrase => Some(serde_json::json!({})),
+    }
+}
+
+pub fn take_up(was: serde_json::Value) {
+    match was["until"].as_u64() {
+        // (Over by now: he says that he listens again, as he would have.)
+        Some(until) => *STATE.lock().unwrap_or_else(|e| e.into_inner()) = ListeningLockState::PausedUntil(SystemTime::UNIX_EPOCH + Duration::from_millis(until)),
+        None => apply(LockCommand::Lock),
+    }
+    crate::gui::refresh();
+}
+
 /// How long he still does not listen, for the lock's indicator: None while he listens, and for
 /// a lock without an end ("until you tell me").
 pub fn remaining() -> Option<Duration> {

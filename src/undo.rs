@@ -40,6 +40,58 @@ impl Step {
     pub fn takes_something_back(&self) -> bool {
         self.interface.is_some() || !self.windows.is_empty() || !self.widgets.is_empty() || !self.calls.is_empty()
     }
+
+    /// As it is written down for one that outlives a restart (`later`, `goes_on`), and back.
+    pub fn kept(&self) -> Value {
+        json!({ "done": self.done, "interface": self.interface, "made": self.made, "windows": self.windows, "widgets": self.widgets, "calls": self.calls })
+    }
+
+    pub fn of(kept: &Value) -> Option<Step> {
+        // (These few words live as long as he does, as those in his code do.)
+        let word = |word: &Value| word.as_str().map(|word| &*Box::leak(word.to_string().into_boxed_str()));
+        fn read<T: serde::de::DeserializeOwned>(from: &Value) -> Option<T> {
+            serde_json::from_value(from.clone()).ok()
+        }
+        Some(Step {
+            done: word(&kept["done"])?,
+            interface: read(&kept["interface"])?,
+            made: read(&kept["made"])?,
+            windows: read(&kept["windows"])?,
+            widgets: read(&kept["widgets"])?,
+            calls: kept["calls"].as_array()?.iter().map(|call| Some((word(&call[0])?, call[1].clone()))).collect::<Option<_>>()?,
+        })
+    }
+
+    /// Another order for a while, given before this one and `made` so, ends while this one lasts: this one goes back to
+    /// where things stood before both. Whether anything of it changed.
+    pub fn outlives(&mut self, other: &Step, made: &InterfaceSettings) -> bool {
+        let before = self.clone();
+        if let Some((mine, was)) = self.interface.as_mut().zip(other.interface.as_ref()) {
+            if let Some(back) = interface_back(was, made, mine) {
+                *mine = back;
+            }
+        }
+        let puts_levels = |args: &Value| args["action"] == "put_levels";
+        let his: Vec<&Value> = other.calls.iter().filter(|(_, args)| puts_levels(args)).flat_map(|(_, args)| args["levels"].as_array()).flatten().collect();
+        for mine in self.calls.iter_mut().filter(|(_, args)| puts_levels(args)).filter_map(|(_, args)| args["levels"].as_array_mut()).flatten() {
+            let Some(one) = his.iter().find(|one| one["name"] == mine["name"]) else { continue };
+            for (what, at) in [("level", 0), ("muted", 1)] {
+                let as_he_made_it = mine[what].as_f64().zip(one["made"][at].as_f64()).map_or(mine[what] == one["made"][at], |(a, b)| (a - b).abs() < 0.015);
+                if as_he_made_it && !one[what].is_null() {
+                    mine[what] = one[what].clone();
+                }
+            }
+        }
+        *self != before
+    }
+
+    /// Whether it still fits long after its time: what puts a setting back. (No music begins by itself the next
+    /// morning, no lamp goes on, and nobody hears him in a call again.)
+    pub fn may_come_late(&self) -> bool {
+        const SETTINGS: &[&str] = &["control_audio_mixer", "monitor_brightness", "pc_warnings", "control_jai_lifecycle", "set_listening_mode", "configure_interface", "subtitle_place", crate::pc_settings::TOOL];
+        let setting = |(tool, args): &(&str, Value)| SETTINGS.contains(tool) || *tool == "pc_helper" && args["action"] == "theme";
+        self.windows.is_empty() && self.widgets.is_empty() && self.calls.iter().all(setting)
+    }
 }
 
 /// Whether what a call changes is a state `way_back` can take back by itself, so that it may be
@@ -478,6 +530,18 @@ pub fn forget(over: impl Fn(&Step) -> bool) {
 /// for a few seconds after a change).
 pub fn kept_for() -> Option<Duration> {
     LAST.lock().unwrap_or_else(|e| e.into_inner()).0.as_ref().map(|(_, at)| at.elapsed()).filter(|age| *age < FRESH)
+}
+
+/// For his next start (`goes_on`): "undo that" still means the last change.
+pub fn stands() -> Option<Value> {
+    kept_for()?;
+    LAST.lock().unwrap_or_else(|e| e.into_inner()).0.as_ref().map(|(step, at)| json!({ "step": step.kept(), "at": crate::goes_on::clock::of(*at) }))
+}
+
+pub fn take_up(was: Value) {
+    if let Some((step, at)) = Step::of(&was["step"]).zip(was["at"].as_i64()) {
+        LAST.lock().unwrap_or_else(|e| e.into_inner()).0 = Some((step, crate::goes_on::clock::at(at)));
+    }
 }
 
 /// Marks the start and the end of an undo.

@@ -1,8 +1,8 @@
 //! Keeping the PC awake (Sir, 2026-12-03): "keep the PC awake for two hours", "don't let the PC
 //! sleep until 6 pm", "keep it awake" (until he says otherwise), "keep the screen on", "lass den
 //! PC zwei Stunden wach"; "let the PC sleep again" ends it. It ends by itself when its time is
-//! over, and "what is scheduled" tells until when (`told`). It is not kept across a restart:
-//! when J.A.I. closes, the PC may sleep again.
+//! over, and "what is scheduled" tells until when (`told`). When J.A.I. closes the PC may sleep
+//! again; started anew within minutes, he keeps it awake on (`goes_on`).
 //!
 //! Windows: `SetThreadExecutionState` held on a thread of its own until the end (the screen too
 //! only when he asked for the screen). KDE: the freedesktop power-management inhibit, and the
@@ -61,6 +61,18 @@ pub fn start(until: Option<DateTime<Local>>, screen: bool) -> Result<(), String>
 /// The PC may sleep again. Whether it was being kept awake.
 pub fn stop() -> bool {
     hold().take().is_some()
+}
+
+/// For his next start (`goes_on`).
+pub fn stands() -> Option<serde_json::Value> {
+    hold().as_ref().map(|h| serde_json::json!({ "until": h.until, "screen": h.screen }))
+}
+
+pub fn take_up(was: serde_json::Value) {
+    let until = serde_json::from_value::<Option<DateTime<Local>>>(was["until"].clone()).ok().filter(|until| until.is_none_or(|until| until > Local::now()));
+    if let Some(Err(e)) = until.map(|until| start(until, was["screen"] == true)) {
+        tracing::warn!("[AWAKE] It could not go on: {e}");
+    }
 }
 
 /// "The PC stays awake until 18:00", while it does (for "what is scheduled").

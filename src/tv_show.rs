@@ -50,13 +50,27 @@ fn lock() -> MutexGuard<'static, Show> {
 
 /// He quits, for an update maybe, while his page is on the TV: what stands there is kept as the orders that bring it back.
 pub fn keep() {
+    if let Some(orders) = stands_there() {
+        let _ = crate::kit::put("tv", "stood", &json!({ "at": Local::now().timestamp(), "orders": orders }));
+    }
+}
+
+/// The same while he runs (`goes_on`), for an end that leaves him no time to `keep` it.
+pub fn stands_there() -> Option<Value> {
     if !crate::tv::page_there() {
-        return;
+        return None;
     }
     let show = lock();
     let (what, film, pictures, at, asked) = (show.what.clone(), show.film.as_ref().map(|(film, _)| film.clone()), show.pictures.clone(), show.at, show.asked.clone());
     drop(show);
-    let _ = crate::kit::put("tv", "stood", &json!({ "at": Local::now().timestamp(), "orders": as_orders(&what, film, &pictures, at, &asked) }));
+    Some(json!(as_orders(&what, film, &pictures, at, &asked)))
+}
+
+pub fn take_up(orders: Value) {
+    let now = Local::now().timestamp();
+    if crate::kit::get("tv", "stood").and_then(|kept| lately(&kept, now)).is_none() {
+        let _ = crate::kit::put("tv", "stood", &json!({ "at": Local::now().timestamp(), "orders": orders }));
+    }
 }
 
 /// `asked`: how Sir called one of his own views or windows, which has no number after a new start.

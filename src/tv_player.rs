@@ -68,6 +68,17 @@ pub fn holds(key: &str) -> bool {
     !key.is_empty() && lock().as_ref().is_some_and(|radio| radio.key == key)
 }
 
+/// After a restart (`goes_on`) the TV has the music again. (Switched off meanwhile, it stays off.)
+pub fn take_up(ctx: &ToolContext) {
+    let ctx = ctx.clone();
+    tokio::spawn(async move {
+        if crate::tv::is_on().await {
+            let taken = start(&ctx).await;
+            info!("[TV] The music goes on there: {taken:?}");
+        }
+    });
+}
+
 /// What the PC plays goes to the TV's player. False: this TV's player takes none of it.
 pub async fn start(ctx: &ToolContext) -> Result<bool, String> {
     let port = ctx.config.read(|c| c.satellite.port);

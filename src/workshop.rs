@@ -1364,6 +1364,16 @@ pub fn only_looks(args: &Value) -> bool {
 }
 
 /// Carries out a workshop call.
+/// For his next start (`goes_on`): a job ends with him, and he says so.
+pub fn stands() -> Option<Value> {
+    lock(&CONTROL).running.then(|| json!(view(|v| v.task.clone())))
+}
+
+pub fn take_up(was: Value) {
+    let task = crate::crash_guard::clip(was.as_str().unwrap_or_default(), 80);
+    crate::goes_on::tell_later(format!("Since I was restarted, Sir, my job in the workshop is cut off: \u{201C}{task}\u{201D}. What I had written stays."));
+}
+
 pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     let task = args["task"].as_str().unwrap_or("").trim();
     match args["action"].as_str().unwrap_or("start") {

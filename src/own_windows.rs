@@ -405,6 +405,25 @@ pub fn hold(title: &str, on: bool) {
     }
 }
 
+/// Where his windows stood when he was restarted (`goes_on`), by title: for a minute each comes back to its place.
+#[allow(clippy::type_complexity)]
+static STOOD: Mutex<Option<(Instant, Vec<(String, [i32; 4])>)>> = Mutex::new(None);
+
+/// Where they stand, as of the last look.
+pub fn standing() -> Vec<(String, [i32; 4])> {
+    lock(&LOOKED).clone()
+}
+
+pub fn stood(places: Vec<(String, [i32; 4])>) {
+    *lock(&STOOD) = Some((Instant::now(), places));
+}
+
+pub fn stood_at(title: &str) -> Option<[i32; 4]> {
+    let stood = lock(&STOOD);
+    let (_, places) = stood.as_ref().filter(|(at, _)| at.elapsed() < Duration::from_secs(60))?;
+    places.iter().find(|(t, _)| t == title).map(|(_, place)| *place).filter(|place| on_a_monitor(*place, &crate::monitors::recent()))
+}
+
 /// Where Sir last put the window titled `title` (x, y, w, h), when that is still on a monitor.
 pub fn place_of(title: &str) -> Option<[i32; 4]> {
     let place = lock(&PLACES)

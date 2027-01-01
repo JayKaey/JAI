@@ -104,6 +104,21 @@ pub fn playing() -> Option<(Kind, Duration)> {
     bed().as_ref().filter(|b| !b.stopping && b.until > now).map(|b| (b.kind, b.until - now))
 }
 
+/// For his next start (`goes_on`).
+pub fn stands() -> Option<Value> {
+    bed().as_ref().filter(|b| !b.stopping && b.until > Instant::now()).map(|b| json!({ "kind": b.kind.id(), "level": b.level, "until": crate::goes_on::clock::of(b.until) }))
+}
+
+pub fn take_up(was: Value) {
+    let left = was["until"].as_i64().and_then(|until| crate::goes_on::clock::at(until).checked_duration_since(Instant::now()));
+    if let Some((kind, left)) = was["kind"].as_str().and_then(Kind::named).zip(left) {
+        start(kind, left);
+        if let Some((b, level)) = bed().as_mut().zip(was["level"].as_f64()) {
+            b.level = level as f32;
+        }
+    }
+}
+
 /// The bed's sound for his output: `out` (mono, at `rate`) is written over; false, and nothing
 /// written, while none plays. `voice`: his voice is playing now. Called from the output's own
 /// callback: a bed busy elsewhere this instant is skipped, never waited for.

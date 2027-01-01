@@ -146,6 +146,60 @@ pub fn phases(steps: &[Step], message: bool) -> (Vec<Phase>, bool) {
     (phases, told)
 }
 
+/// What follows the pauses of the protocols that run: a number, whose it is, when its next part is due (Unix time in ms),
+/// and its parts.
+static RESTS: Mutex<Vec<(u64, String, i64, Vec<Phase>)>> = Mutex::new(Vec::new());
+
+/// What follows a pause runs on its own, its wait counted from now (`due`: when the first is due, where that is known): a
+/// word of his meanwhile stops none of it.
+pub fn after_its_pauses(tools: &crate::tools::ToolContext, name: String, mut phases: Vec<Phase>, due: Option<i64>) {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let (tools, id) = (tools.clone(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    let in_turn = |phases: &[Phase]| crate::widgets::now_ms() + phases.first().map_or(0, |next| next.0.as_millis() as i64);
+    let keeps = move |name: &str, due: i64, phases: &[Phase]| {
+        let mut rests = crate::crash_guard::lock(&RESTS);
+        rests.retain(|(rest, ..)| *rest != id);
+        if !phases.is_empty() {
+            rests.push((id, name.to_string(), due, phases.to_vec()));
+        }
+    };
+    let mut due = due.unwrap_or_else(|| in_turn(&phases));
+    keeps(&name, due, &phases);
+    tokio::spawn(crate::live_self_tester::carry(async move {
+        while !phases.is_empty() {
+            tokio::time::sleep(Duration::from_millis((due - crate::widgets::now_ms()).max(0) as u64)).await;
+            let (_, steps, orders) = phases.remove(0);
+            // (What comes after these is known while they run, too.)
+            keeps(&name, in_turn(&phases), &phases);
+            for stage in plan(&steps) {
+                let lanes = stage.iter().map(|lane| lane.iter().map(|i| (*i, steps[*i].tool.clone(), steps[*i].args.clone())).collect()).collect();
+                for (index, outcome) in crate::hyper_cortex::run_lanes(tools.clone(), lanes).await.into_iter().filter(|(_, o)| !o.success) {
+                    warn!("[PROTOCOL] '{name}': {} failed after its pause: {}", steps[index].tool, outcome.output.lines().next().unwrap_or(""));
+                }
+            }
+            // shortcut: `run_macro` drops these while the orders before the pause still run;
+            // queue macros if a protocol mixes long model orders with short pauses.
+            if !orders.is_empty() {
+                let _ = tools.stark.events.send(crate::stark::StarkEvent::RunMacro { name: format!("{name} protocol"), steps: orders, quiet: true });
+            }
+            due = in_turn(&phases);
+            keeps(&name, due, &phases);
+        }
+    }));
+}
+
+/// For his next start (`goes_on`).
+pub fn rests_stand() -> Option<Value> {
+    let rests = crate::crash_guard::lock(&RESTS);
+    (!rests.is_empty()).then(|| json!(*rests))
+}
+
+pub fn rests_take_up(tools: &crate::tools::ToolContext, was: Value) {
+    for (_, name, due, phases) in serde_json::from_value::<Vec<(u64, String, i64, Vec<Phase>)>>(was).unwrap_or_default() {
+        after_its_pauses(tools, name, phases, Some(due));
+    }
+}
+
 impl Step {
     /// A line of the protocol window as a step: "tool_name {…}" stays that tool's call, any
     /// other line is an order in his words.
@@ -484,6 +538,23 @@ impl ProtocolStore {
     pub fn focus_remaining_ms(&self) -> Option<i64> {
         let focus = self.inner.focus.lock().unwrap_or_else(|e| e.into_inner());
         focus.as_ref().map(|f| (f.until_ms - crate::widgets::now_ms()).max(0))
+    }
+
+    /// For his next start (`goes_on`): when the focus session ends, and the toggles whose other steps are next.
+    pub fn stands(&self) -> Option<Value> {
+        let until = self.inner.focus.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|f| f.until_ms);
+        let mut turned: Vec<String> = self.inner.turned.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect();
+        turned.sort();
+        (until.is_some() || !turned.is_empty()).then(|| json!({ "until": until, "turned": turned }))
+    }
+
+    pub fn take_up(&self, was: Value, modality: &ModalityStore, widgets: &WidgetEngine) {
+        *self.inner.turned.lock().unwrap_or_else(|e| e.into_inner()) = serde_json::from_value(was["turned"].clone()).unwrap_or_default();
+        if let Some(left) = was["until"].as_i64().map(|until| until - crate::widgets::now_ms()).filter(|left| *left > 0) {
+            if let Err(e) = self.start_focus(left as f64 / 60_000.0, modality, widgets) {
+                warn!("[FOCUS] It could not go on: {e}");
+            }
+        }
     }
 
     /// Silent replies (alerts still spoken), a countdown in the HUD, restore at the end.

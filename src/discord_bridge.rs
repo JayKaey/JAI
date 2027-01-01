@@ -123,6 +123,32 @@ pub fn mode() -> CallMode {
     CallMode::from_u8(MODE.load(Ordering::Acquire))
 }
 
+/// For his next start (`goes_on`): how he sits in Sir's call, and whether he is in it as himself.
+pub fn stands() -> Option<Value> {
+    let (mode, bot) = (mode(), crate::discord_bot::call_stands());
+    (mode != CallMode::Off || bot.is_some()).then(|| json!({ "mode": mode as u8, "bot": bot }))
+}
+
+/// Only while Sir is in a call still.
+pub fn take_up(tools: &ToolContext, was: Value) {
+    if was["bot"].is_object() {
+        tokio::spawn(crate::discord_bot::call_takes_up(was["bot"].clone()));
+    }
+    let (tools, mode) = (tools.clone(), CallMode::from_u8(was["mode"].as_u64().unwrap_or(0) as u8));
+    if mode == CallMode::Off {
+        return;
+    }
+    tokio::spawn(async move {
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            if HANDLES.get().is_some() && crate::call_mode::in_call() {
+                let back = set_mode(mode, &tools).await;
+                return info!("[DISCORD] The call bridge goes on after the restart: {}, {}", mode.label(), back.is_ok());
+            }
+        }
+    });
+}
+
 /// The bottom strip's badge while the bridge is on ("CALL · LISTENING").
 pub fn status_label() -> Option<&'static str> {
     match mode() {

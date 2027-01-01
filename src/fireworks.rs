@@ -117,6 +117,18 @@ pub fn stop() -> bool {
     heard
 }
 
+/// For his next start (`goes_on`): the countdown to the new year, for as long as that is ahead.
+pub fn stands() -> Option<Value> {
+    let (at, year) = (AT.load(Ordering::Acquire), YEAR.load(Ordering::Acquire));
+    (year > 0 && at > Utc::now().timestamp_millis()).then(|| json!({ "at": at, "year": year }))
+}
+
+pub fn take_up(was: Value) {
+    if let Some((at, year)) = was["at"].as_i64().zip(was["year"].as_i64()).filter(|(at, _)| *at > Utc::now().timestamp_millis()) {
+        open(at, Some(year as i32));
+    }
+}
+
 fn open(at: i64, year: Option<i32>) {
     let turn = TURN.fetch_add(1, Ordering::AcqRel) + 1;
     YEAR.store(year.unwrap_or(0), Ordering::Release);

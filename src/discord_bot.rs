@@ -1489,6 +1489,30 @@ pub fn away_ended() {
     }
 }
 
+/// For his next start (`goes_on`): the call he is in as himself, whether he talks there, and where the chat knows of it.
+pub fn call_stands() -> Option<Value> {
+    let bot = bot()?;
+    let s = lock(&bot.state);
+    let (_, channel) = s.voice.channel.filter(|_| s.voice.handle.is_some())?;
+    Some(json!({ "channel": channel, "talk": s.voice.talk, "announced": s.voice.announced }))
+}
+
+/// He comes back into it, if Sir is still there.
+pub async fn call_takes_up(was: Value) {
+    for _ in 0..30 {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let Some(bot) = bot().filter(|_| online()) else { continue };
+        let Ok((_, channel, _)) = bot.pick_voice_channel(None) else { continue };
+        if Some(channel) != was["channel"].as_u64() {
+            return;
+        }
+        lock(&bot.state).voice.announced.extend(serde_json::from_value::<Vec<u64>>(was["announced"].clone()).unwrap_or_default());
+        let back = bot.join(None).await;
+        lock(&bot.state).voice.talk = was["talk"] == true;
+        return info!("[DISCORD] Back in the call after the restart: {}", back.is_ok());
+    }
+}
+
 /// JAI is in a call as himself.
 pub fn in_call() -> bool {
     bot().is_some_and(|b| lock(&b.state).voice.handle.is_some())

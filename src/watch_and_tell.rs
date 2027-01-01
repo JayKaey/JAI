@@ -63,7 +63,7 @@ const ALIASES: &[(&str, &str)] = &[
     ("epicgames", "epicgameslauncher"),
 ];
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 enum Kind {
     /// The partial files seen when the watch began, and the games Steam was fetching.
     Download { dir: PathBuf, waiting: HashSet<PathBuf>, since: SystemTime, games: Vec<Game> },
@@ -89,10 +89,10 @@ enum Kind {
 }
 
 /// "My graphics card is over 80 degrees": which reading, and which bound.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Level {
     /// "graphics card", "processor", "memory", "graphics memory".
-    part: &'static str,
+    part: std::borrow::Cow<'static, str>,
     /// Its temperature (°C), not its load (%).
     heat: bool,
     over: bool,
@@ -126,7 +126,7 @@ impl Level {
             _ => return None,
         };
         let bound = c["bound"].parse().ok().filter(|n| (1.0..=if heat { 110.0 } else { 100.0 }).contains(n))?;
-        about.iter().all(|word| FILL.contains(word)).then(|| Level { part, heat, over: !about.iter().any(|word| UNDER.contains(word)), bound })
+        about.iter().all(|word| FILL.contains(word)).then(|| Level { part: part.into(), heat, over: !about.iter().any(|word| UNDER.contains(word)), bound })
     }
 
     fn now(&self) -> Option<f32> {
@@ -134,7 +134,7 @@ impl Level {
             crate::telemetry::watch_cpu_temperature();
         }
         let pc = crate::telemetry::newest();
-        match (self.part, self.heat) {
+        match (&*self.part, self.heat) {
             ("processor", true) => pc.cpu_temp_c,
             ("processor", false) => Some(pc.cpu_usage_pct),
             ("graphics card", true) => pc.gpu?.temperature_c,
@@ -158,14 +158,16 @@ impl Level {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct Watch {
     id: u64,
     kind: Kind,
     /// "your download", "Blender", "github.com", "this song".
     label: String,
+    #[serde(with = "crate::goes_on::clock")]
     since: Instant,
     /// Online: when the site was last asked. Over: when its player was first not found.
+    #[serde(skip)]
     last_try: Option<Instant>,
     /// He asked to be told ("tell me when …").
     tell: bool,
@@ -192,6 +194,28 @@ enum Seen {
 
 static WATCHES: Mutex<Vec<Watch>> = Mutex::new(Vec::new());
 static NEXT: AtomicU64 = AtomicU64::new(1);
+/// Taken up after a restart, they are looked at once he knows again what runs (a game, a call, the players).
+static KNOWS_AT: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// For his next start (`goes_on`).
+pub fn stands() -> Option<Value> {
+    let watches = lock(&WATCHES);
+    (!watches.is_empty()).then(|| json!(*watches))
+}
+
+pub fn take_up(was: Value) {
+    let mut kept: Vec<Watch> = serde_json::from_value(was).unwrap_or_default();
+    // (An installation ended with him, and his installer says so.)
+    kept.retain(|w| w.kind != Kind::Installs);
+    kept.iter_mut().for_each(|w| w.id = NEXT.fetch_add(1, Ordering::Relaxed));
+    *lock(&KNOWS_AT) = Some(Instant::now() + Duration::from_secs(20));
+    lock(&WATCHES).extend(kept);
+}
+
+/// Whether he looks out for what the order `key` waits for (`later`).
+pub fn waits_for(key: &str) -> bool {
+    lock(&WATCHES).iter().any(|w| w.orders.iter().any(|order| order == key))
+}
 
 fn spoken(display: impl AsRef<str>, line: impl AsRef<str>) -> String {
     format!("{}\nSpoken: {}", display.as_ref(), line.as_ref())
@@ -445,7 +469,7 @@ pub fn live_context() -> String {
 /// One look at every watch; the lines of those that happened.
 async fn check() -> Vec<String> {
     let watches = lock(&WATCHES).clone();
-    if watches.is_empty() {
+    if watches.is_empty() || lock(&KNOWS_AT).is_some_and(|at| Instant::now() < at) {
         return Vec::new();
     }
     let programs = if watches.iter().any(|w| matches!(w.kind, Kind::Closes { .. } | Kind::Starts { .. })) { crate::platform::programs() } else { Vec::new() };
@@ -821,7 +845,7 @@ pub async fn look(watch: &str, target: &str) -> Result<Wait, Nothing> {
             match level.now() {
                 None => no(format!("I can't read your {}'s {}", level.part, if level.heat { "temperature" } else { "load" })),
                 Some(now) if level.heat && level.crossed(now) => Err(Nothing::Already(format!("Your {} is at {now:.0} degrees already", level.part))),
-                Some(_) => wait(Kind::Level(level.clone()), level.part, format!("when {}", level.words()), None),
+                Some(_) => wait(Kind::Level(level.clone()), &level.part, format!("when {}", level.words()), None),
             }
         }
         "print" => match tokio::task::spawn_blocking(printer_link::prints).await {
@@ -948,7 +972,7 @@ mod tests {
 
     #[test]
     fn a_reading_that_crosses_a_bound_is_watched() {
-        let level = |part, heat, over, bound| Some(Level { part, heat, over, bound });
+        let level = |part: &'static str, heat, over, bound| Some(Level { part: part.into(), heat, over, bound });
         for (said, want) in [
             ("my gpu is over 80 degrees", level("graphics card", true, true, 80.0)),
             ("my graphics card gets hotter than 85 degrees", level("graphics card", true, true, 85.0)),
@@ -975,6 +999,31 @@ mod tests {
         let hot = Level::of("my gpu is over 80 degrees").unwrap();
         assert!(hot.crossed(80.0) && !hot.crossed(79.4) && Level::of("the cpu drops under 50 degrees").unwrap().crossed(49.0));
         assert_eq!(hot.words(), "your graphics card is over 80 degrees");
+    }
+
+    #[test]
+    fn whatever_he_looks_out_for_outlives_a_restart() {
+        let game = Game { name: "Example Game".into(), launch: "steam://rungameid/1".into(), appid: Some("1".into()), manifest: Some("/a/appmanifest_1.acf".into()), folder: "Example Game".into() };
+        let kinds = [
+            Kind::Download { dir: "/a/Downloads".into(), waiting: [PathBuf::from("/a/Downloads/b.part")].into(), since: SystemTime::now(), games: vec![game.clone()] },
+            Kind::Steam(game),
+            Kind::Closes { process: "blender".into() },
+            Kind::Starts { process: "obs".into() },
+            Kind::Online { url: "https://example.com".into() },
+            Kind::Over { app: "sonora".into(), title: "A song".into(), more: 2 },
+            Kind::Played,
+            Kind::Call,
+            Kind::Back { gone: true },
+            Kind::Print,
+            Kind::Installs,
+            Kind::Level(Level::of("my gpu is over 80 degrees").unwrap()),
+        ];
+        for kind in kinds {
+            let watch = Watch { id: 1, kind, label: "it".into(), since: Instant::now(), last_try: Some(Instant::now()), tell: true, orders: vec!["7".into()] };
+            let back: Watch = serde_json::from_str(&json!(watch).to_string()).unwrap_or_else(|e| panic!("{watch:?}: {e}"));
+            assert_eq!((&back.kind, &back.label, back.tell, &back.orders, back.last_try), (&watch.kind, &watch.label, true, &watch.orders, None));
+            assert!(back.since.elapsed() < Duration::from_secs(2));
+        }
     }
 
     #[test]

@@ -220,6 +220,7 @@ pub fn deterministic_action(text: &str) -> Option<IntentAction> {
 pub fn close_secondary_windows(tools: &ToolContext) -> usize {
     let started = std::time::Instant::now();
     // First, while the native windows are still among the published blocks.
+    crate::goes_on::closes_the_windows();
     let blocks = crate::hud_dock::close_all_blocks();
     // The board's own report blocks are windows to Sir like any other (the pinned ones stay).
     let board = crate::hud_board::close_unpinned();

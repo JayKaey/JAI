@@ -5,17 +5,28 @@
 //! the PC. The one connection is kept open: Discord takes back what a program set over it once
 //! that program is gone.
 
+use crate::crash_guard::lock;
 use crate::vault::{Vault, TOKEN};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tracing::info;
 
-/// Sir is muted or deafened by Discord's own buttons, over this connection.
-static HOLDS: AtomicBool = AtomicBool::new(false);
+/// Sir is muted, and deafened, by Discord's own buttons, over this connection; and the ids of those he hears as he told
+/// J.A.I. to.
+static HOLDS: Mutex<(bool, bool)> = Mutex::new((false, false));
+static HEARS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// The connection that is kept open.
+static LINK: tokio::sync::Mutex<Option<Link>> = tokio::sync::Mutex::const_new(None);
+/// The connection once more, and who holds it while J.A.I. starts anew (`holds_on`).
+#[cfg(target_os = "linux")]
+static LINE: Mutex<Option<std::os::fd::OwnedFd>> = Mutex::new(None);
+static HOLDER: Mutex<Option<u32>> = Mutex::new(None);
+/// For so long (s).
+const HELD_FOR: &str = "30";
 
 const VAULT_SERVICE: &str = "discord_app";
 const SCOPES: [&str; 3] = ["rpc", "rpc.voice.read", "rpc.voice.write"];
@@ -78,7 +89,89 @@ pub fn keep(vault: &Vault, app: &App) -> Result<(), String> {
 
 /// Whether he muted or deafened Sir with Discord's own buttons.
 pub fn holds() -> bool {
-    HOLDS.load(Ordering::Acquire)
+    let (muted, deaf) = *lock(&HOLDS);
+    muted || deaf
+}
+
+/// He quits, to be up again in a moment. Discord takes back what he set once the connection is gone, and Sir, muted by his
+/// word, would be heard in the call meanwhile: so another program keeps it open until then.
+pub fn holds_on() {
+    #[cfg(target_os = "linux")]
+    if let Some(line) = lock(&LINE).take().filter(|_| (holds() || !lock(&HEARS).is_empty()) && !crate::platform::hands_off()) {
+        *lock(&HOLDER) = hand_over(line).ok().map(|holder| holder.id());
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn hand_over(line: std::os::fd::OwnedFd) -> std::io::Result<std::process::Child> {
+    use std::process::{Command, Stdio};
+    Command::new("sleep").arg(HELD_FOR).stdin(Stdio::from(line)).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+}
+
+/// That program, while it is there. (By its number only as long as it is what he started.)
+fn holder(kept: &Value) -> Option<u32> {
+    let pid = u32::try_from(kept.as_u64()?).ok()?;
+    std::fs::read_to_string(format!("/proc/{pid}/cmdline")).is_ok_and(|ran| ran == format!("sleep\0{HELD_FOR}\0")).then_some(pid)
+}
+
+/// For his next start (`goes_on`).
+pub fn stands() -> Option<Value> {
+    let ((muted, deaf), hears) = (*lock(&HOLDS), lock(&HEARS).clone());
+    (muted || deaf || !hears.is_empty()).then(|| json!({ "mute": muted, "deaf": deaf, "hears": hears, "holder": *lock(&HOLDER) }))
+}
+
+/// How he stands there by now: Sir may have pressed Discord's own buttons since. (Asked over the connection there is; one
+/// that answers no more took its mute along.)
+pub async fn look(vault: Vault) {
+    let mut held = LINK.lock().await;
+    let Some(link) = held.as_mut().filter(|_| linked(&vault)) else { return };
+    for _ in 0..3 {
+        if let Ok(now) = link.ask("GET_VOICE_SETTINGS", json!({}), QUICK).await {
+            *lock(&HOLDS) = (now["mute"] == true, now["deaf"] == true);
+            return;
+        }
+    }
+    *lock(&HOLDS) = (false, false);
+}
+
+pub fn take_up(tools: &crate::tools::ToolContext, was: Value) {
+    let vault = tools.pim.config().vault().clone();
+    if !linked(&vault) {
+        return;
+    }
+    tokio::spawn(async move {
+        for _ in 0..30 {
+            let Ok((stands, _)) = order(&vault, "GET_VOICE_SETTINGS", &json!({})).await else {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                continue;
+            };
+            // (While it is held, Discord itself knows how he stands and how he hears them.)
+            let held = holder(&was["holder"]);
+            let now = if held.is_some() { &stands } else { &was };
+            let change = json!({ "mute": now["mute"] == true, "deaf": now["deaf"] == true });
+            let ids: Vec<String> = serde_json::from_value(was["hears"].clone()).unwrap_or_default();
+            let mut heard = if held.is_some() && !ids.is_empty() { people(&vault).await.ok().flatten().unwrap_or_default() } else { Vec::new() };
+            heard.retain(|one| ids.contains(&one.id));
+            #[cfg(target_os = "linux")]
+            if let Some(pid) = held {
+                // SAFETY: a plain signal to the program he started for this.
+                unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+            }
+            // (What the old connection had set Discord takes back a moment after that is gone: pressed until it stays.)
+            let muted = change["mute"] == true || change["deaf"] == true;
+            for wait in [0, 150, 500, 1500] {
+                tokio::time::sleep(Duration::from_millis(wait)).await;
+                if muted {
+                    let _ = set(&vault, &change).await;
+                }
+                for one in &heard {
+                    let _ = hear(&vault, &one.id, &json!({ "volume": one.volume, "mute": one.silent })).await;
+                }
+            }
+            info!("[DISCORD] As before the restart: muted or deafened there {}, {} heard as he wants them", holds(), heard.len());
+            return;
+        }
+    });
 }
 
 /// Sets Sir's own mute and deafen in the running Discord (`{"mute": true}`, `{"deaf": false}`);
@@ -87,7 +180,7 @@ pub async fn set(vault: &Vault, change: &Value) -> Result<(bool, bool), String> 
     let cmd = if change.as_object().is_some_and(serde_json::Map::is_empty) { "GET_VOICE_SETTINGS" } else { "SET_VOICE_SETTINGS" };
     let (now, _) = order(vault, cmd, change).await?;
     let (muted, deaf) = (now["mute"] == true, now["deaf"] == true);
-    HOLDS.store(muted || deaf, Ordering::Release);
+    *lock(&HOLDS) = (muted, deaf);
     Ok((muted, deaf))
 }
 
@@ -126,7 +219,12 @@ pub async fn people(vault: &Vault) -> Result<Option<Vec<Person>>, String> {
 pub async fn hear(vault: &Vault, id: &str, change: &Value) -> Result<(), String> {
     let mut args = change.clone();
     args["user_id"] = id.into();
-    order(vault, "SET_USER_VOICE_SETTINGS", &args).await.map(|_| ())
+    order(vault, "SET_USER_VOICE_SETTINGS", &args).await?;
+    let mut hears = lock(&HEARS);
+    if !hears.iter().any(|known| known == id) {
+        hears.push(id.to_string());
+    }
+    Ok(())
 }
 
 /// (Text of strangers: one line each.)
@@ -159,7 +257,6 @@ fn others(call: &Value, me: &str) -> Option<(String, Vec<String>)> {
 /// One order to the running Discord, over the connection that is kept open: what it answers, and
 /// Sir's id there.
 async fn order(vault: &Vault, cmd: &str, args: &Value) -> Result<(Value, String), String> {
-    static LINK: tokio::sync::Mutex<Option<Link>> = tokio::sync::Mutex::const_new(None);
     let mut held = LINK.lock().await;
     // (Discord may have been started anew since: then he signs in again.)
     if let Some(link) = held.as_mut() {
@@ -284,6 +381,10 @@ impl Place {
             #[cfg(not(windows))]
             let wire = tokio::net::UnixStream::connect(path).await;
             if let Ok(wire) = wire {
+                #[cfg(target_os = "linux")]
+                {
+                    *lock(&LINE) = std::os::fd::AsFd::as_fd(&wire).try_clone_to_owned().ok();
+                }
                 return Ok(Box::new(wire));
             }
         }
@@ -371,10 +472,11 @@ mod tests {
         let socket = dir.path().join("discord-ipc-0");
         let heard = Arc::new(Mutex::new(Vec::<String>::new()));
         let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-        let log = heard.clone();
+        let over = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (log, ends) = (heard.clone(), over.clone());
         tokio::spawn(async move {
             while let Ok((wire, _)) = listener.accept().await {
-                let log = log.clone();
+                let (log, ends) = (log.clone(), ends.clone());
                 tokio::spawn(async move {
                     let mut client = Link { wire: Box::new(wire), asked: 0, me: String::new() };
                     let mut voice = json!({ "mute": false, "deaf": false });
@@ -401,6 +503,7 @@ mod tests {
                         let _ = client.send(op::PING, &json!({ "n": 1 })).await;
                         let _ = client.send(op::FRAME, &json!({ "cmd": cmd, "evt": evt, "data": data, "nonce": said["nonce"] })).await;
                     }
+                    ends.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                 });
             }
         });
@@ -442,6 +545,24 @@ mod tests {
         let mut worn = app("stale", "worn");
         assert!(place.enter(&mut worn).await.is_ok() && worn == app("fresh", "next"), "asked for anew");
         assert_eq!(road(), "HELLO AUTHENTICATE HELLO refresh HELLO AUTHORIZE code AUTHENTICATE");
+
+        // He is started anew: Discord notices nothing until the one that holds the line for him lets go.
+        #[cfg(target_os = "linux")]
+        {
+            let link = place.enter(&mut app("fresh", "next")).await.ok().expect("signed in");
+            let over = || over.load(std::sync::atomic::Ordering::Acquire);
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let before = over();
+            let mut held = hand_over(lock(&LINE).take().expect("the line once more")).unwrap();
+            drop(link);
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert_eq!(over(), before, "the line is still open");
+            assert_eq!((holder(&json!(held.id())), holder(&json!(std::process::id())), holder(&Value::Null)), (Some(held.id()), None, None));
+            held.kill().unwrap();
+            held.wait().unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert_eq!(over(), before + 1);
+        }
 
         let nobody = Place { sockets: vec![dir.path().join("nobody")], tokens: String::new() };
         assert_eq!(nobody.enter(&mut app("", "")).await.err().as_deref(), Some("Discord isn't running, Sir."));

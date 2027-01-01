@@ -80,16 +80,18 @@ fn past_day(said: &str, today: NaiveDate) -> Option<NaiveDate> {
 
 // ---------------------------------------------------------------------- the questions ----
 
-struct Session {
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct Session {
     at: usize,
     german: bool,
     answers: Vec<(String, String)>,
+    #[serde(with = "crate::goes_on::clock")]
     since: Instant,
     /// The evening it is about: what is left unfinished is only put away the next time he speaks.
     day: NaiveDate,
 }
 
-static SESSION: Mutex<Option<Session>> = Mutex::new(None);
+pub(crate) static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())

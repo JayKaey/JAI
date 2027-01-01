@@ -1373,6 +1373,13 @@ fn place_where_sir_works(builder: &egui::ViewportBuilder) -> Option<Rect> {
     let on = crate::wallpaper::monitor_for_windows(&monitors)?;
     let scale = points_scale();
     let points = |r: [i32; 4]| Rect::from_min_max(pos2(r[0] as f32, r[1] as f32) / scale, pos2(r[2] as f32, r[3] as f32) / scale);
+    // (One that was open when he was restarted stands where it stood: `goes_on`.)
+    if let Some([x, y, w, h]) = crate::own_windows::stood_at(&title) {
+        let at = points([x, y, x + w, y + h]);
+        info!("[HUD] '{title}' opens again at {x},{y}, where it stood");
+        places.insert(title, (at, now));
+        return Some(at);
+    }
     let work = points(on.work);
     let size = builder.inner_size.unwrap_or(vec2(800.0, 600.0)).min(work.size());
     let mut at = Rect::from_center_size(work.center(), size);

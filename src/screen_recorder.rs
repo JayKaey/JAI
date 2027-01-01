@@ -88,6 +88,8 @@ struct Recording {
     began: Arc<OnceLock<Instant>>,
     stop: Arc<AtomicBool>,
     over: mpsc::Receiver<Result<(), String>>,
+    /// The order it was begun with.
+    args: Value,
 }
 
 static NOW: Mutex<Option<Recording>> = Mutex::new(None);
@@ -354,7 +356,7 @@ async fn start(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         if let Ok(Err(e)) = over.try_recv() {
             return Err(format!("The recording broke off, Sir: {e}."));
         }
-        *on = Some(Recording { what: what.clone(), file, began, stop, over });
+        *on = Some(Recording { what: what.clone(), file, began, stop, over, args: args.clone() });
     }
     // (Kept here: only where one really began is there something to end.)
     crate::undo::keep(crate::undo::Step { done: "the recording is saved", interface: None, made: None, windows: Vec::new(), widgets: Vec::new(), calls: vec![(TOOL, json!({"action": "stop"}))] });
@@ -380,6 +382,25 @@ async fn stop(ctx: &ToolContext, discard: bool) -> Result<String, String> {
     }
     ctx.focus.note_file(&file);
     Ok(say(format!("Saved: {}", file.display()), format!("Saved, Sir: {length}.")))
+}
+
+/// For his next start (`goes_on`): he records on, into a second film.
+pub fn stands() -> Option<Value> {
+    now().as_ref().map(|on| on.args.clone())
+}
+
+pub fn take_up(ctx: &ToolContext, was: Value) {
+    let ctx = ctx.clone();
+    tokio::spawn(async move {
+        // (No order of Sir's: "undo that" does not mean it.)
+        crate::undo::set_undoing(true);
+        let begun = start(&ctx, &was).await;
+        crate::undo::set_undoing(false);
+        match begun {
+            Ok(_) => crate::hud_notify::record("I was restarted: the recording goes on in a second film.", false),
+            Err(e) => crate::goes_on::tell_later(format!("Since I was restarted, Sir, I no longer record. {e}")),
+        }
+    });
 }
 
 /// J.A.I. quits: a recording that runs is finished first.

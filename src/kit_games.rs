@@ -45,7 +45,7 @@ pub(crate) fn alert(line: String) {
 
 // --------------------------------------------------------------------------- the library ----
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Game {
     pub name: String,
     /// What starts it (a `steam://` or `com.epicgames.launcher://` link).
@@ -634,6 +634,21 @@ static PLAYED: Mutex<Option<(chrono::DateTime<chrono::Local>, chrono::DateTime<c
 /// The day the school-night nudge was last given.
 static NUDGED: Mutex<Option<chrono::NaiveDate>> = Mutex::new(None);
 
+/// For his next start (`goes_on`): the game he is in.
+pub fn stands() -> Option<Value> {
+    crate::goes_on::of(&SESSION)
+}
+
+/// (As if it had closed just now. Found again within the grace it is the same session, and its routine does not run
+/// anew; else it ended while he was off.)
+pub fn take_up(was: Value) {
+    crate::goes_on::into(&SESSION, was);
+    let game = playing();
+    // (Seen already as he started, it has not closed.)
+    let runs = crate::vram_guard::game_now().map(|(game, _)| game) == game;
+    *lock(&LEFT) = game.filter(|_| !runs).map(|game| (game, chrono::Local::now()));
+}
+
 /// The VRAM guard saw a game start or end.
 pub fn on_change(was: Option<String>, now: Option<String>) {
     let at = chrono::Local::now();
@@ -641,6 +656,10 @@ pub fn on_change(was: Option<String>, now: Option<String>) {
         *lock(&LEFT) = Some((game, at));
     }
     if let Some(game) = now {
+        // (He was started anew in the middle of it: its routine has run, and `goes_on` takes its session up in a moment.)
+        if crate::goes_on::stood("game").is_some_and(|was| was[0] == game.as_str()) {
+            return;
+        }
         let left = lock(&LEFT).take();
         match left {
             // Back within the grace: the same session goes on, its routine has run.
@@ -709,7 +728,7 @@ fn came_in(notes: &[crate::hud_notify::Note], played: std::ops::RangeInclusive<c
 
 /// A game gone 30 s is over: its session ends at the moment it closed.
 fn finish_left(now: chrono::DateTime<chrono::Local>) {
-    // shortcut: a session open when J.A.I. quits (game running, or closed under 30 s ago) is not counted; finish it on quit if he minds.
+    // shortcut: a session open when J.A.I. quits for longer than `goes_on::SHORT` is not counted; finish it on quit if he minds.
     let over = lock(&LEFT).take_if(|(_, t)| now - *t >= chrono::Duration::seconds(30));
     if let Some((game, t)) = over {
         finish(&game, t);
@@ -1548,6 +1567,32 @@ not a row
         assert!(kept, "gone 29 s: the game may yet come back");
         assert!(over, "gone 30 s: the session is over");
         assert_eq!(played, Some(10.0), "played until the game closed, not until its session ended");
+    }
+
+    #[test]
+    fn a_restart_in_the_middle_of_a_game_is_no_new_game() {
+        let _kit = crate::kit::test_lock();
+        let (game, began) = ("Example Game".to_string(), chrono::Local::now() - chrono::Duration::minutes(40));
+        crate::kit::put("game_routine", &game, &json!("open Discord")).unwrap();
+        crate::kit::put("goes_on", "now", &json!({ "there": chrono::Utc::now().timestamp_millis(), "parts": { "game": [game, began] } })).unwrap();
+        let seen = || {
+            on_change(None, Some(game.clone()));
+            (lock(&SESSION).clone().map(|(_, since)| since), due_orders())
+        };
+        // The guard sees the game before its session is taken up, or after it …
+        let before = seen();
+        crate::kit::remove("goes_on", "now");
+        take_up(json!([game, began]));
+        let after = seen();
+        // … and one that begins as he runs is a new one.
+        *lock(&SESSION) = None;
+        let new = seen();
+        crate::kit::remove("game_routine", &game);
+        *lock(&SESSION) = None;
+        *lock(&LEFT) = None;
+        assert_eq!(before, (None, Vec::new()));
+        assert_eq!(after, (Some(began), Vec::new()));
+        assert!(new.0.is_some_and(|since| since > began) && new.1 == ["open Discord"]);
     }
 
     #[test]

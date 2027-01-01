@@ -706,6 +706,34 @@ fn minutes_words(minutes: u64) -> String {
     }
 }
 
+/// `what` goes quiet at `due`.
+fn sleep_at(due: Instant, what: &str) {
+    let (id, ends) = (crate::kit::stamp().parse::<u64>().unwrap_or(0), what.to_string());
+    *lock(&SLEEPING) = Some((id, due, ends.clone()));
+    tokio::spawn(async move {
+        tokio::time::sleep_until(tokio::time::Instant::from_std(due.checked_sub(FADE).unwrap_or(due))).await;
+        if lock(&SLEEPING).as_ref().is_none_or(|(now, _, _)| *now != id) {
+            return;
+        }
+        fall_silent(&ends, move || lock(&SLEEPING).as_ref().is_some_and(|(now, _, _)| *now == id)).await;
+        let mut running = lock(&SLEEPING);
+        if running.as_ref().is_some_and(|(now, _, _)| *now == id) {
+            *running = None;
+        }
+    });
+}
+
+/// For his next start (`goes_on`): the music stops when it was to.
+pub fn sleep_stands() -> Option<Value> {
+    lock(&SLEEPING).as_ref().map(|(_, due, what)| json!({ "due": crate::goes_on::clock::of(*due), "what": what }))
+}
+
+pub fn sleep_take_up(was: Value) {
+    if let Some(due) = was["due"].as_i64() {
+        sleep_at(crate::goes_on::clock::at(due), was["what"].as_str().unwrap_or("music"));
+    }
+}
+
 /// How long the sleep timer has left, in a few words (None: none runs).
 pub fn sleep_left() -> Option<String> {
     let (_, due, what) = lock(&SLEEPING).clone()?;
@@ -721,23 +749,9 @@ pub fn sleep_timer(args: &Value) -> Result<String, String> {
         }),
         "set" => {
             let minutes = args["minutes"].as_u64().unwrap_or(30).clamp(1, 720);
-            let what = if args["what"] == "everything" { "everything" } else { "music" }.to_string();
-            let id = crate::kit::stamp().parse::<u64>().unwrap_or(0);
-            let due = Instant::now() + Duration::from_secs(minutes * 60);
-            *lock(&SLEEPING) = Some((id, due, what.clone()));
+            let what = if args["what"] == "everything" { "everything" } else { "music" };
+            sleep_at(Instant::now() + Duration::from_secs(minutes * 60), what);
             tracing::info!("[SLEEP TIMER] Set: {what} off in {minutes} min");
-            let ends = what.clone();
-            tokio::spawn(async move {
-                tokio::time::sleep_until(tokio::time::Instant::from_std(due.checked_sub(FADE).unwrap_or(due))).await;
-                if lock(&SLEEPING).as_ref().is_none_or(|(now, _, _)| *now != id) {
-                    return;
-                }
-                fall_silent(&ends, move || lock(&SLEEPING).as_ref().is_some_and(|(now, _, _)| *now == id)).await;
-                let mut running = lock(&SLEEPING);
-                if running.as_ref().is_some_and(|(now, _, _)| *now == id) {
-                    *running = None;
-                }
-            });
             let span = minutes_words(minutes);
             Ok(say(format!("Sleep timer: {what} off in {span}."), if what == "everything" { format!("Everything goes quiet in {span}, Sir.") } else { format!("The music stops in {span}, Sir.") }))
         }

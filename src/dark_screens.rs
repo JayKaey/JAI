@@ -5,7 +5,7 @@
 use crate::kit_screen::ddc;
 use crate::monitors::Monitor;
 use eframe::egui::{self, pos2, vec2, Color32, CursorIcon, ViewportBuilder, ViewportClass, ViewportId};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -54,6 +54,17 @@ pub fn darken(monitors: Vec<Monitor>) {
             let _ = crate::kit::put(KEPT, name, &json!({ "level": before }));
         }
     }
+}
+
+/// For his next start (`goes_on`): he lights them as he quits, and they go dark again.
+pub fn stands() -> Option<Value> {
+    let names: Vec<String> = dark().iter().map(|d| d.monitor.name.clone()).collect();
+    (!names.is_empty()).then(|| json!(names))
+}
+
+pub fn take_up(was: Value) {
+    let names: Vec<String> = serde_json::from_value(was).unwrap_or_default();
+    tokio::task::spawn_blocking(move || darken(crate::monitors::list().into_iter().filter(|m| names.contains(&m.name)).collect()));
 }
 
 /// These are lit again, as bright as they were.

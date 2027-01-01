@@ -473,7 +473,7 @@ fn next_now() -> Option<String> {
 }
 
 /// Tonight's night mode as Sir set it by hand: (on, the morning it lapses).
-static NIGHT_OVERRIDE: Mutex<Option<(bool, NaiveDateTime)>> = Mutex::new(None);
+pub(crate) static NIGHT_OVERRIDE: Mutex<Option<(bool, NaiveDateTime)>> = Mutex::new(None);
 /// Live subtitles: wanted, and whether translated into English.
 static SUBTITLES: AtomicBool = AtomicBool::new(false);
 static SUBTITLES_TRANSLATE: AtomicBool = AtomicBool::new(false);

@@ -630,6 +630,21 @@ struct Recalled {
 
 /// Widgets that come and go on their own (a timer, the reminders list, a focus session, a
 /// self-test's probe): no part of what Sir had open.
+/// A timer or stopwatch of Sir's that goes on over a start: one that counts (by the clock on the wall), rings by now or
+/// did within the last ten minutes, or is paused. Not for good: a stopwatch or a paused timer for half a day. (The
+/// focus session is taken up with all that belongs to it: `goes_on`.)
+fn counts_on(spec: &DynamicWidgetSpec, now: i64) -> bool {
+    const HALF_A_DAY: i64 = 12 * 3_600_000;
+    let WidgetKind::CountdownOrStopwatch { mode, duration_secs, running, alerted, .. } = &spec.kind else { return false };
+    let Some((elapsed, _)) = timer_state(&spec.kind, now).filter(|_| !alerted && spec.id != "focus_session") else { return false };
+    let touched = chrono::NaiveDateTime::parse_from_str(&spec.updated_at, "%Y-%m-%d %H:%M:%S").ok().and_then(|at| at.and_local_timezone(chrono::Local).earliest());
+    match (running, mode) {
+        (true, TimerMode::Countdown) => elapsed - ((duration_secs * 1000.0) as i64) < crate::goes_on::SHORT,
+        (true, _) => elapsed < HALF_A_DAY,
+        _ => touched.is_some_and(|at| now - at.timestamp_millis() < HALF_A_DAY),
+    }
+}
+
 fn is_list(spec: &DynamicWidgetSpec) -> bool {
     matches!(spec.kind, WidgetKind::Checklist { .. })
 }
@@ -773,7 +788,8 @@ impl WidgetEngine {
                 }
             }
         }
-        let (kept, mut put_away): (Vec<DynamicWidgetSpec>, Vec<DynamicWidgetSpec>) = saved.into_iter().partition(|w| w.keep_at_start);
+        let now = now_ms();
+        let (kept, mut put_away): (Vec<DynamicWidgetSpec>, Vec<DynamicWidgetSpec>) = saved.into_iter().partition(|w| w.keep_at_start || new_session && counts_on(w, now));
         // (A list is his for good: it leaves the panel, and he finds it all the same.)
         let lists: Vec<DynamicWidgetSpec> = put_away.iter().filter(|w| is_list(w) && w.dock != Dock::Window).map(|w| DynamicWidgetSpec { dock: Dock::Away, ..w.clone() }).collect();
         // The windows Sir asked to see again at the start.
@@ -2293,7 +2309,7 @@ mod tests {
             assert!(e.widgets().is_empty() && e.windows().is_empty());
             e.create_or_update(&json!({"type": "gauge", "title": "CPU load", "source": "cpu"})).unwrap();
             e.create_or_update(&json!({"type": "MarkdownNoteCard", "title": "Notes", "markdown": "Buy milk."})).unwrap();
-            e.create_or_update(&json!({"type": "CountdownOrStopwatch", "title": "Tea", "mode": "countdown", "duration_secs": 60})).unwrap();
+            e.create_or_update(&json!({"type": "CountdownOrStopwatch", "title": "Tea", "mode": "countdown", "duration_secs": 60, "alerted": true})).unwrap();
             e.spawn_window(&json!({"live": "pc_stats"})).unwrap();
             e.spawn_window(&json!({"id": "plan", "title": "The plan", "markdown": "Step one."})).unwrap();
             assert_eq!(e.create_or_update(&json!({"id": "cpu_load", "keep_at_start": true})).unwrap(), "Widget 'CPU load' opens again at the next start.");
@@ -2305,7 +2321,7 @@ mod tests {
             assert!(e.keep_at_start("the moon", true).is_err());
         }
         {
-            // The next session: the kept widget alone; the rest (the stale timer aside) on request.
+            // The next session: the kept widget alone; the rest (the timer that has rung aside) on request.
             let e = WidgetEngine::open(&path).unwrap();
             assert_eq!(e.widgets().iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), vec!["cpu_load"]);
             assert!(e.windows().is_empty());
@@ -2338,6 +2354,35 @@ mod tests {
             let back = e.restore_recent().unwrap();
             assert!(!back.contains("Probe") && back.contains("Notes"), "{back}");
         }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// "Set a timer for ten minutes", and a new version restarts him in the middle of it: it rang no more.
+    #[test]
+    fn a_timer_outlives_a_start() {
+        let path = std::env::temp_dir().join(format!("jai_timers_{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let minutes_ago = |n: i64| now_ms() - n * 60_000;
+        let e = WidgetEngine::open(&path).unwrap();
+        let clock = |id: &str, mode: &str, began: i64, running: bool, alerted: bool| {
+            e.create_or_update(&json!({"id": id, "title": id, "type": "CountdownOrStopwatch", "mode": mode, "duration_secs": 600.0, "started_at_ms": began, "elapsed_ms": 0, "running": running, "alerted": alerted})).unwrap();
+        };
+        clock("runs", "countdown", minutes_ago(4), true, false);
+        clock("just_over", "countdown", minutes_ago(15), true, false);
+        clock("long_over", "countdown", minutes_ago(25), true, false);
+        clock("paused", "countdown", minutes_ago(1), false, false);
+        clock("has_rung", "countdown", minutes_ago(11), false, true);
+        clock("focus_session", "countdown", minutes_ago(1), true, false);
+        clock("stopwatch", "stopwatch", minutes_ago(90), true, false);
+        clock("forgotten", "stopwatch", minutes_ago(13 * 60), true, false);
+        // (A self-test's start shows none of them, and takes none away.)
+        assert!(WidgetEngine::open_untouched(&path).unwrap().widgets().is_empty());
+        let again = WidgetEngine::open(&path).unwrap();
+        let mut there: Vec<String> = again.widgets().into_iter().map(|w| w.id).collect();
+        there.sort();
+        assert_eq!(there, ["just_over", "paused", "runs", "stopwatch"]);
+        let (_, left) = timer_state(&again.widget("runs").unwrap().kind, now_ms()).unwrap();
+        assert!(left.is_some_and(|left| (359_000..=360_000).contains(&left)), "{left:?}");
         let _ = std::fs::remove_file(&path);
     }
 

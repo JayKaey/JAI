@@ -715,7 +715,8 @@ On Windows a see-through window lets every click through, so there you draw on a
 screen, and only a kept drawing lies over the living one.
 
 JAI starts with an empty HUD. "Open that widget again next time" keeps one for the next
-start; "bring back my windows" reopens what was open last, also after a restart. A list of yours leaves the
+start; "bring back my windows" reopens what was open last, also after a restart. After a new version has
+restarted him his windows come back by themselves, where they stood, unless a game or a film fills the screen. A list of yours leaves the
 panel too, but stays yours until you remove it: he reads it, ticks things off and sends it as before, and it is back on the
 panel once you put something on it.
 
@@ -1724,8 +1725,8 @@ neither now. He answers with what he waits for and asks nothing more; the PC's e
 minute before, with the same ways out as above. "What is scheduled?" lists such an order, "cancel
 that" and "cancel everything scheduled" drop it. If there is nothing to wait for (no download, no
 game) he says so and plans nothing. If the download is cancelled, the order is called off and he
-tells you; one that is only stuck he goes on waiting for, seven days at most. A restart of his ends
-the waiting, and he says so. "When Discord closes, mute the music" stays a rule for every time, and so
+tells you; one that is only stuck he goes on waiting for, seven days at most. Started anew (a new
+version) he waits on; gone for more than ten minutes he no longer does, and says so. "When Discord closes, mute the music" stays a rule for every time, and so
 does "when I start Terraria, open Discord", though he knows no program of that name (he says that he
 does not); a game counts by its own name, whatever its program is called (Minecraft's is "java"). "The
 next time Discord closes, …" and "wait until I'm back, then play music" are for once. The moment may
@@ -2049,8 +2050,8 @@ the film is over", "do not disturb while I'm playing", "mute the music
 until the call is over", "turn the lights off until the download is done", "pause the music until the timer rings", "nicht stören, solange der Film läuft", or you ("mute me until I'm back": away from mouse and keyboard for a minute, then there again). When there
 is nothing of the kind (no film plays), he says so and changes nothing. These ends are listed in "what is scheduled?"; "cancel that"
 keeps the change, "undo that" puts it back at once. Orders with a time of their own keep it
-("mute for ten minutes", the sleep timer, timers, "keep the PC awake for two hours"). A restart drops the
-putting back and says so once.
+("mute for ten minutes", the sleep timer, timers, "keep the PC awake for two hours"). A restart changes none of it;
+what fell due while he was off is put back as he starts, unless it would set something going (music, a lamp) long after.
 
 ## Phone page
 
@@ -2297,6 +2298,19 @@ Sir's PC runs, if that is another); called off, he starts as he was. It never
 touches a JAI that runs from another folder, such as Sir's own. The files are built from `setup/`
 (a crate of its own that packs the built JAI) by the `Release` workflow, which publishes them when
 a tag `v…` is pushed; `--check` unpacks the installer and starts it with `--help` only.
+
+### What a restart does not end
+
+A new version restarts him at once, in about ten seconds, whatever he is in the middle of. What ran goes on
+with the time it has left: mutes, sleep timer and slow fades; what was to last "for an hour" or "until the film
+is over"; "tell me when …" and orders that wait for something; the focus session, rain, metronome and rounds; a
+protocol's steps after its pause; that he is not to listen, sleeps, keeps his voice off or answers your guests;
+Away Mode with its messages, the journal and the quizzes; an alarm that rings; the party lyrics on a monitor and the music on the TV;
+your mute in Discord (held for you meanwhile, so that nobody hears you) and his place in the call; the countdown
+to the new year; "undo that"; and his open windows. A screen recording goes on in a second film. An installation
+or a job of the Workshop ends with him, and he tells you. Gone for more than ten minutes (closed, or the PC was
+off) he begins anew, and only the mutes still come to their end. Not brought back: pictures, 3D models and street views
+that were open, the reading coach, and a drawing on the screen.
 
 ## Admin
 
@@ -3204,7 +3218,8 @@ J.A.I. runs, and gives you your own again when he quits.
 ## Your friends in a Discord call
 
 “Listen to my Discord call” (“Hör im Discord mit”) lets him hear the others, through what Discord
-plays: never your microphone, and only until you say “stop listening to the call” or he starts anew.
+plays: never your microphone, and only until you say “stop listening to the call” or close him (a new
+version's restart he comes back from, if you are in the call still).
 “What did they just say?” then has an answer, and the strip at the bottom shows for a moment what he
 heard.
 

@@ -84,6 +84,17 @@ pub fn place(index: usize) {
     MONITOR.store(index, Ordering::Release);
 }
 
+/// For his next start (`goes_on`): they stand on this PC, and on which monitor.
+pub fn stands() -> Option<Value> {
+    here().then(|| json!(MONITOR.load(Ordering::Acquire)))
+}
+
+pub fn take_up(was: Value) {
+    place(was.as_u64().unwrap_or(0) as usize);
+    ON.store(true, Ordering::Release);
+    crate::gui::refresh();
+}
+
 /// Ends it (his "stop", Escape, the window closed).
 pub fn stop() {
     ON.store(false, Ordering::Release);

@@ -52,7 +52,7 @@ pub struct LibraryItem {
 }
 
 /// What the active media session is playing.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct NowPlaying {
     pub app: String,
     pub title: String,
@@ -63,6 +63,7 @@ pub struct NowPlaying {
     pub position: Option<f32>,
     /// When `position` was true. (Asking every player takes a while: the lyrics ran late by
     /// it while the moment the answer came was taken for this one, Sir's PC 2026-12-15.)
+    #[serde(skip)]
     pub position_at: Option<std::time::Instant>,
     /// How long the track is (s), and how fast it plays (1 unless the player says).
     pub length: Option<f32>,

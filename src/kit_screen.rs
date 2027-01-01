@@ -428,6 +428,16 @@ pub(crate) mod ddc {
 /// What the monitors stood at before the last change (for "undo that").
 static BEFORE: Mutex<Vec<(usize, u32)>> = Mutex::new(Vec::new());
 
+/// For his next start (`goes_on`).
+pub fn stands() -> Option<Value> {
+    let before = lock(&BEFORE);
+    (!before.is_empty()).then(|| json!(*before))
+}
+
+pub fn take_up(was: Value) {
+    *lock(&BEFORE) = serde_json::from_value(was).unwrap_or_default();
+}
+
 /// Puts the monitors back where they stood before the last brightness order. Whether there
 /// was anything to put back.
 pub async fn brightness_back() -> bool {

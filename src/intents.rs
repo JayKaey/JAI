@@ -3973,6 +3973,19 @@ fn looked_up(s: &str) -> Option<Intent> {
     if TIMER_LEFT.is_match(s) {
         return Some(Intent::Tool { name: "timer_left", args: json!({}) });
     }
+    // ("How long has the stopwatch been running?", "how much longer does my focus session last?": asked of the web until 3.129.)
+    static ITS_CLOCK: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^how\s+long\s+(?:has|is)\s+(?:the|my)\s+(?P<stop>stopwatch)\s+(?:been\s+)?(?:running|on|going|at)(?:\s+for)?$|^what(?:\s+does|s\s+on|\s+is\s+on)\s+(?:the|my)\s+(?P<stop2>stopwatch)(?:\s+(?:say|show|read))?$",
+            r"|^how\s+(?:long|much\s+time|much\s+longer)\s+(?:is\s+)?(?:(?:still\s+)?(?:left|remaining)\s+)?(?:on|of|in|for|does|is|will)\s+(?:the|my|this)\s+(?P<focus>focus)\s+(?:session|mode|time)(?:\s+(?:left|remaining|still|last|take|run|go|going|running|be|on|for))*$",
+            r"|^when\s+(?:does|will|is)\s+(?:the|my|this)\s+(?P<focus2>focus)\s+(?:session|mode|time)\s+(?:be\s+)?(?:end|over|finish|finished|done|up)$",
+            r"|^wie\s+lange\s+(?:läuft|geht|dauert)\s+(?:die|meine)\s+(?P<stop3>stoppuhr)(?:\s+schon)?$|^wie\s+lange\s+(?:läuft|geht|dauert)\s+(?:die|der|das|meine|mein)\s+(?P<focus3>fokus|focus)\s*(?:sitzung|modus|zeit|session|mode)(?:\s+noch)?$"
+        ))
+    });
+    if let Some(c) = ITS_CLOCK.captures(s) {
+        let stopwatch = ["stop", "stop2", "stop3"].iter().any(|name| c.name(name).is_some());
+        return Some(Intent::Tool { name: "timer_left", args: json!({"name": if stopwatch { "stopwatch" } else { "focus" }}) });
+    }
     // ("On my pizza timer".)
     static NAMED_LEFT: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^how\s+(?:long|much\s+time)\s+(?:is\s+|do\s+i\s+have\s+)?(?:still\s+)?(?:left|remaining)\s+on\s+(?:the|my)\s+([a-z]+)\s+(?:timer|countdown)$|^how\s+long\s+until\s+(?:the|my)\s+([a-z]+)\s+timer\s+(?:goes\s+off|is\s+done|ends|finishes)$")
@@ -10534,6 +10547,22 @@ mod tests {
         }
         for text in ["Is a game running?", "Is the game running?", "Läuft ein Spiel?"] {
             assert_eq!(tool(text), Some(("games", json!({"action": "playtime", "span": "session"}))), "{text}");
+        }
+        for (text, name) in [
+            ("How long has the stopwatch been running?", "stopwatch"),
+            ("What does my stopwatch say?", "stopwatch"),
+            ("How long does the focus session last?", "focus"),
+            ("How much longer does my focus session last?", "focus"),
+            ("How long is left on my focus session?", "focus"),
+            ("When is the focus session over?", "focus"),
+            ("Wie lange läuft die Stoppuhr schon?", "stopwatch"),
+            ("Wie lange dauert meine Fokus Sitzung noch?", "focus"),
+            ("How long is left on the pasta timer?", "pasta"),
+        ] {
+            assert_eq!(tool(text), Some(("timer_left", json!({"name": name}))), "{text}");
+        }
+        for text in ["How long should a focus session last?", "What is focus mode?", "How long is the focus of a lens?"] {
+            assert_ne!(tool(text).map(|t| t.0), Some("timer_left"), "{text}");
         }
         for text in ["How long is left on the timer?", "How much time is left?", "What's the timer at?", "What is the stopwatch at?", "How long until the timer goes off?", "Is my timer done?", "Is the timer running?", "Ist der Timer an?", "Wie lange noch?", "Wie viel Zeit ist noch übrig?"] {
             assert_eq!(tool(text), Some(("timer_left", json!({}))), "{text}");

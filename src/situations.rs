@@ -402,6 +402,19 @@ pub fn same_pause(before: &music::NowPlaying, now: &[music::NowPlaying]) -> bool
 /// The video that waits for him since he walked out of the room.
 static WALKED_OUT: Mutex<Option<(Instant, music::NowPlaying)>> = Mutex::new(None);
 
+/// For his next start (`goes_on`): what waits for him to come back.
+pub fn stands() -> Option<Value> {
+    let waits = [&PAUSED, &WALKED_OUT].map(|waits| waits.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(at, _)| at.elapsed() < RECENT).map(|(at, film)| (crate::goes_on::clock::of(*at), film.clone())));
+    waits.iter().any(Option::is_some).then(|| json!(waits))
+}
+
+pub fn take_up(was: Value) {
+    let kept: [Option<(i64, music::NowPlaying)>; 2] = serde_json::from_value(was).unwrap_or_default();
+    for (waits, kept) in [&PAUSED, &WALKED_OUT].into_iter().zip(kept) {
+        *waits.lock().unwrap_or_else(|e| e.into_inner()) = kept.map(|(at, film)| (crate::goes_on::clock::at(at), film));
+    }
+}
+
 /// Something to be watched, not only heard: in a browser or a video player, and no song (a song
 /// there names its album).
 pub(crate) fn is_video(playing: &music::NowPlaying) -> bool {

@@ -484,7 +484,7 @@ pub fn turned_away(db: &str, judged: Judged, named: bool, keep: bool) -> bool {
 // ------------------------------------------------------------------------------ guests ----
 
 /// Until when he answers to anyone although the lock is on ("guest mode", "let my friend
-/// speak for half an hour"). Not kept across a restart: a guest's welcome ends with the day.
+/// speak for half an hour"). A restart does not end it before its time, nor put it off (`goes_on`).
 static GUESTS_UNTIL: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 
 pub fn welcome_guests(span: std::time::Duration) {
@@ -495,6 +495,16 @@ pub fn welcome_guests(span: std::time::Duration) {
 pub fn end_guests() {
     if lock(&GUESTS_UNTIL).take().is_some() {
         tracing::info!("[VOICE LOCK] Guests are no longer answered");
+    }
+}
+
+pub fn guests_stand() -> Option<serde_json::Value> {
+    (*lock(&GUESTS_UNTIL)).filter(|until| std::time::Instant::now() < *until).map(|until| crate::goes_on::clock::of(until).into())
+}
+
+pub fn guests_take_up(was: serde_json::Value) {
+    if let Some(left) = was.as_i64().and_then(|until| crate::goes_on::clock::at(until).checked_duration_since(std::time::Instant::now())) {
+        welcome_guests(left);
     }
 }
 

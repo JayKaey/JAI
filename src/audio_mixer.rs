@@ -244,7 +244,7 @@ impl Change {
 }
 
 /// A volume before and after a change.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Applied {
     pub name: String,
     pub before: (f32, bool),
@@ -297,7 +297,7 @@ fn bench_apply(wanted: &[String], others: bool, change: Change) -> Option<Vec<Ap
 }
 
 /// What a volume request is about.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 enum Target {
     Master,
     /// An app (or several) as Sir named it: "browser", "discord and spotify".
@@ -340,6 +340,7 @@ fn note_change(hit: &[Applied]) {
     // (A request that moved nothing, "raise it" at 100 %, leaves the last real change standing.)
     if !moved.is_empty() {
         CHANGES.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        owed().retain(|one| !moved.iter().any(|m| one["name"] == m.name.as_str()));
         *last_change() = moved;
     }
 }
@@ -1689,12 +1690,12 @@ pub async fn change_master_volume(delta: f32) -> Result<String, String> {
     master_change(None, unmute, Some(delta), |now, _| format!("Master volume now {}.", pct(now))).await
 }
 
-/// Mutes that end by themselves ("mute Discord for 10 minutes"): whom, and the timer that counts.
-/// A later mute or unmute of the same target takes the timer's job away.
-static TIMED_MUTES: std::sync::Mutex<Vec<(String, u64)>> = std::sync::Mutex::new(Vec::new());
+/// Mutes that end by themselves ("mute Discord for 10 minutes"): whom, the timer that counts, and when it ends (Unix
+/// time in ms). A later mute or unmute of the same target takes the timer's job away.
+static TIMED_MUTES: std::sync::Mutex<Vec<(String, u64, i64)>> = std::sync::Mutex::new(Vec::new());
 static MUTE_TIMERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-fn timed_mutes() -> std::sync::MutexGuard<'static, Vec<(String, u64)>> {
+fn timed_mutes() -> std::sync::MutexGuard<'static, Vec<(String, u64, i64)>> {
     TIMED_MUTES.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -1706,33 +1707,72 @@ fn target_key(target: &Target) -> String {
     }
 }
 
-/// The mute just made ends in `seconds`, without a word and without touching what "it" means.
-fn unmute_after(target: Target, seconds: u64) {
+/// The mute just made ends at `ends` (Unix time in ms), without a word and without touching what "it" means.
+fn unmute_at(target: Target, ends: i64) {
     let key = target_key(&target);
     let id = MUTE_TIMERS.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
-    timed_mutes().push((key, id));
+    let timer = (key, id, ends);
+    timed_mutes().push(timer.clone());
     let on_bench = bench().is_some();
     tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;
-        let due = {
-            let mut timers = timed_mutes();
-            let before = timers.len();
-            timers.retain(|(_, timer)| *timer != id);
-            timers.len() != before
-        };
-        // (A timer started on the pretend mixer never reaches the real one.)
-        if !due || bench().is_some() != on_bench {
-            return;
+        tokio::time::sleep(std::time::Duration::from_millis((ends - chrono::Utc::now().timestamp_millis()).max(0) as u64)).await;
+        // (A program that plays nothing at that moment has no channel, and the sound server mutes it again with its next
+        // one: it is tried until it has one, for half a day. A timer started on the pretend mixer never reaches the real one,
+        // and one that a word of his has ended is gone.)
+        for _ in 0..1440 {
+            if bench().is_some() != on_bench || !timed_mutes().iter().any(|(_, timer, _)| *timer == id) {
+                break;
+            }
+            // (All the sound comes back as "unmute" brings it: every output "mute" silenced too.)
+            let done = match &target {
+                // (It ends the timer first, as a word of his does: one that did not get through goes on.)
+                Target::Master => set_master_mute(false).await.inspect_err(|_| timed_mutes().push(timer.clone())).is_ok(),
+                Target::App(app) => apps_apply(targets(app), false, Change { mute: Some(false), ..Change::default() }).await.is_ok_and(|hit| !hit.is_empty()),
+            };
+            if done {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
         }
-        // (All the sound comes back as "unmute" brings it: every output "mute" silenced too.)
-        let done = match &target {
-            Target::Master => set_master_mute(false).await.map(|_| ()),
-            Target::App(app) => apps_apply(targets(app), false, Change { mute: Some(false), ..Change::default() }).await.map(|_| ()),
-        };
-        if let Err(error) = done {
-            warn!("[MIXER] A timed mute could not be ended: {error}");
-        }
+        timed_mutes().retain(|(_, timer, _)| *timer != id);
     });
+}
+
+/// For his next start (`goes_on`), however long he was gone: the mutes that end by themselves, and the outputs "unmute"
+/// has to bring back.
+pub fn mutes_stand() -> Option<Value> {
+    let timed: Vec<(String, i64)> = timed_mutes().iter().map(|(key, _, ends)| (key.clone(), *ends)).collect();
+    let outputs = SILENCED_OUTPUTS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    (!timed.is_empty() || !outputs.is_empty()).then(|| json!({ "timed": timed, "outputs": outputs }))
+}
+
+pub fn mutes_take_up(was: Value) {
+    *SILENCED_OUTPUTS.lock().unwrap_or_else(|e| e.into_inner()) = serde_json::from_value(was["outputs"].clone()).unwrap_or_default();
+    for (key, ends) in serde_json::from_value::<Vec<(String, i64)>>(was["timed"].clone()).unwrap_or_default() {
+        // (Over by now, it ends once the sound server has answered him.)
+        unmute_at(if key == "Master" { Target::Master } else { Target::App(key) }, ends.max(chrono::Utc::now().timestamp_millis() + 5000));
+    }
+}
+
+/// … and after a moment's absence: what "make everything loud again" and "fade it back in" go back to.
+pub fn volumes_stand() -> Option<Value> {
+    let (before, silenced) = {
+        let m = memory();
+        (m.before.clone(), m.silenced.clone())
+    };
+    let (faded, last, owed) = (faded().clone(), last_change().clone(), owed().clone());
+    (!before.is_empty() || !silenced.is_empty() || !faded.is_empty() || !last.is_empty() || !owed.is_empty()).then(|| json!({ "before": before, "silenced": silenced, "faded": faded, "last": last, "owed": owed }))
+}
+
+pub fn volumes_take_up(was: Value) {
+    {
+        let mut m = memory();
+        m.before = serde_json::from_value(was["before"].clone()).unwrap_or_default();
+        m.silenced = serde_json::from_value(was["silenced"].clone()).unwrap_or_default();
+    }
+    *faded() = serde_json::from_value(was["faded"].clone()).unwrap_or_default();
+    *last_change() = serde_json::from_value(was["last"].clone()).unwrap_or_default();
+    *owed() = serde_json::from_value(was["owed"].clone()).unwrap_or_default();
 }
 
 /// "10 minutes", "a minute", "half an hour", as a mute's length is said.
@@ -1757,6 +1797,72 @@ const LONG_FADE: u64 = 30;
 
 /// The fade that counts: any other, an undo or "loud again" ends one that is still running.
 static FADE_RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A fade as it goes: the volumes, when it began (Unix time in ms), how long it takes, in how many steps, and whether it
+/// ends in a pause (a long one into silence).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Fade {
+    plan: Vec<Applied>,
+    began: i64,
+    takes: u64,
+    steps: u32,
+    pauses: bool,
+}
+
+/// The long fade that goes, by its run and the changes it has seen: with either of them gone on, it is over.
+static FADING: std::sync::Mutex<Option<(u64, u64, Fade)>> = std::sync::Mutex::new(None);
+
+/// For his next start (`goes_on`): "fade the music out over thirty minutes" sinks on.
+pub fn fade_stands() -> Option<Value> {
+    let fading = FADING.lock().unwrap_or_else(|e| e.into_inner());
+    fading.as_ref().filter(|(run, seen, _)| FADE_RUN.load(std::sync::atomic::Ordering::Acquire) == *run && changes() == *seen).map(|(.., fade)| json!(fade))
+}
+
+pub fn fade_takes_up(was: Value) {
+    if let Ok(fade) = serde_json::from_value(was) {
+        go_on_fading(fade);
+    }
+}
+
+/// Carries a fade on from where it is by the clock.
+fn go_on_fading(fade: Fade) {
+    let run = FADE_RUN.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+    let (seen, long) = (changes(), fade.takes >= LONG_FADE);
+    *FADING.lock().unwrap_or_else(|e| e.into_inner()) = long.then(|| (run, seen, fade.clone()));
+    let Fade { plan, began, takes, steps, pauses } = fade;
+    let gone = (chrono::Utc::now().timestamp_millis() - began).max(0) as f32 / (takes.max(1) * 1000) as f32;
+    tokio::spawn(async move {
+        for along in fade_points(steps).filter(|along| *along > gone || *along >= 1.0) {
+            tokio::time::sleep(std::time::Duration::from_secs(takes) / steps).await;
+            if FADE_RUN.load(std::sync::atomic::Ordering::Acquire) != run || changes() != seen || bench().is_some() {
+                return;
+            }
+            for p in &plan {
+                let level = p.before.0 + (p.after.0 - p.before.0) * along;
+                if let Err(error) = set_in_passing(&p.name, Change { level: Some(level), step: None, mute: Some(p.after.1) }).await {
+                    warn!("[MIXER] A fade stopped: {error}");
+                    FADING.lock().unwrap_or_else(|e| e.into_inner()).take_if(|(fading, ..)| *fading == run);
+                    return;
+                }
+            }
+            if let Some(p) = plan.first().filter(|_| !long) {
+                let level = p.before.0 + (p.after.0 - p.before.0) * along;
+                crate::dynamic_popups::volume(&display_name(&p.name), (level * 100.0).round() as u8, p.after.1);
+            }
+        }
+        FADING.lock().unwrap_or_else(|e| e.into_inner()).take_if(|(fading, ..)| *fading == run);
+        for p in plan.iter().filter(|p| pauses && p.name != "Master") {
+            let player = p.name.to_lowercase();
+            let playing = crate::music::lyric_player(player.clone()).await.filter(|now| now.playing && now.app.to_lowercase().contains(&player));
+            let Some(now) = playing else { continue };
+            if crate::music::pause_one(&now).await {
+                if let Err(error) = set_in_passing(&p.name, Change { level: Some(p.before.0), step: None, mute: Some(p.before.1) }).await {
+                    warn!("[MIXER] The volume stays down after a fade: {error}");
+                }
+            }
+        }
+    });
+}
 
 /// Where each volume stood before it was faded out: what "fade it back in" goes to.
 static FADED: std::sync::Mutex<Vec<(String, f32)>> = std::sync::Mutex::new(Vec::new());
@@ -1835,45 +1941,15 @@ async fn fade(target: Target, way: &str, delta: Option<f32>, level: Option<f32>,
         (_, false, false) => format!("Fading {} out.", lowered_name(&name)),
     };
     let said = takes.map_or(said.clone(), |secs| format!("{} over {}.", said.trim_end_matches('.').trim_end_matches(" slowly"), span(secs)));
-    let long = takes.is_some_and(|secs| secs >= LONG_FADE);
-    let (time, steps) = takes.map_or((FADE_TIME, FADE_STEPS), |secs| (std::time::Duration::from_secs(secs), (secs / 2).clamp(u64::from(FADE_STEPS), 600) as u32));
-    let run = FADE_RUN.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
     if bench().is_some() {
+        FADE_RUN.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         for p in &plan {
             set_in_passing(&p.name, Change { level: Some(p.after.0), step: None, mute: Some(p.after.1) }).await?;
         }
         return Ok(said);
     }
-    let seen = changes();
-    tokio::spawn(async move {
-        for along in fade_points(steps) {
-            tokio::time::sleep(time / steps).await;
-            if FADE_RUN.load(std::sync::atomic::Ordering::Acquire) != run || changes() != seen || bench().is_some() {
-                return;
-            }
-            for p in &plan {
-                let level = p.before.0 + (p.after.0 - p.before.0) * along;
-                if let Err(error) = set_in_passing(&p.name, Change { level: Some(level), step: None, mute: Some(p.after.1) }).await {
-                    warn!("[MIXER] A fade stopped: {error}");
-                    return;
-                }
-            }
-            if let Some(p) = plan.first().filter(|_| !long) {
-                let level = p.before.0 + (p.after.0 - p.before.0) * along;
-                crate::dynamic_popups::volume(&display_name(&p.name), (level * 100.0).round() as u8, p.after.1);
-            }
-        }
-        for p in plan.iter().filter(|p| long && !rising && !named && p.name != "Master") {
-            let player = p.name.to_lowercase();
-            let playing = crate::music::lyric_player(player.clone()).await.filter(|now| now.playing && now.app.to_lowercase().contains(&player));
-            let Some(now) = playing else { continue };
-            if crate::music::pause_one(&now).await {
-                if let Err(error) = set_in_passing(&p.name, Change { level: Some(p.before.0), step: None, mute: Some(p.before.1) }).await {
-                    warn!("[MIXER] The volume stays down after a fade: {error}");
-                }
-            }
-        }
-    });
+    let (takes, steps) = takes.map_or((FADE_TIME.as_secs(), FADE_STEPS), |secs| (secs, (secs / 2).clamp(u64::from(FADE_STEPS), 600) as u32));
+    go_on_fading(Fade { plan, began: chrono::Utc::now().timestamp_millis(), takes, steps, pauses: takes >= LONG_FADE && !rising && !named });
     Ok(said)
 }
 
@@ -2003,7 +2079,7 @@ async fn fade_step(fading: &[(String, f32)], share: f32, due: Option<tokio::time
 /// mute; "unmute" unmutes at zero and brings it back up to where it was. Never a cut (Sir,
 /// 2026-12-03). The undo and "loud again" see the volumes as they were, not on their way down.
 pub async fn set_master_mute(muted: bool) -> Result<String, String> {
-    timed_mutes().retain(|(key, _)| key != "Master");
+    timed_mutes().retain(|(key, ..)| key != "Master");
     let _one = MUTING.lock().await;
     let before = master_state().await.ok();
     let fading = match bench() {
@@ -2169,10 +2245,22 @@ pub fn start_keeper(stop: tokio_util::sync::CancellationToken) {
             let kept = kept_volumes();
             if kept.is_empty() {
                 seen.clear();
+            }
+            if kept.is_empty() && owed().is_empty() {
                 continue;
             }
             // (A failed look is no app gone: it would set them all again.)
             let Ok(sessions) = list_audio_apps().await else { continue };
+            let plays = |one: &Value| sessions.iter().any(|s| one["name"].as_str().is_some_and(|name| s.name.eq_ignore_ascii_case(name)));
+            let again: Vec<Value> = {
+                let mut owed = owed();
+                let (again, waits) = owed.drain(..).partition(plays);
+                *owed = waits;
+                again
+            };
+            if !again.is_empty() {
+                let _ = put_levels(again).await;
+            }
             for (fresh, level) in newly_playing(&kept, &sessions, &seen) {
                 let names = fresh.join(", ");
                 if apps_apply(fresh, false, Change { level: Some(level), ..Change::default() }).await.is_ok() {
@@ -2209,7 +2297,7 @@ pub async fn change_app_volume(app: &str, delta: f32) -> Result<String, String> 
 
 pub async fn set_app_mute(app: &str, muted: bool) -> Result<String, String> {
     let key = clean(app);
-    timed_mutes().retain(|(timed, _)| *timed != key);
+    timed_mutes().retain(|(timed, ..)| *timed != key);
     // ("The game" is an alias here, so it is known by the error, not by the name.)
     let hit = app_change(app, Change { mute: Some(muted), ..Change::default() }).await.map_err(|e| if e.starts_with("No game") { e } else { format!("{} has no audio session right now.", spoken(app)) })?;
     Ok(format!("{} {}.", names(&hit), if muted { "muted" } else { "unmuted" }))
@@ -2326,8 +2414,45 @@ pub async fn undo_last() -> Result<String, String> {
 
 /// The volumes the last change moved, as they were before it: what an order "for half an
 /// hour" puts back when the time is over (`later`), whatever the mixer changed meanwhile.
+/// (Of each only what it changed, and how it made it: of "20 percent" and "mute" at a time each end takes back its own.)
 pub fn last_levels() -> Value {
-    Value::Array(last_change().iter().map(|moved| json!({"name": moved.name, "level": moved.before.0, "muted": moved.before.1})).collect())
+    let level = |moved: &Applied| ((moved.before.0 - moved.after.0).abs() > 0.005).then_some(moved.before.0);
+    let muted = |moved: &Applied| (moved.before.1 != moved.after.1).then_some(moved.before.1);
+    Value::Array(last_change().iter().map(|moved| json!({"name": moved.name, "level": level(moved), "muted": muted(moved), "made": moved.after})).collect())
+}
+
+/// What is to go back to its level and plays nothing by now: the sound server keeps the level for its next sound, so it is
+/// put back then (`start_keeper`).
+static OWED: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(Vec::new());
+
+fn owed() -> std::sync::MutexGuard<'static, Vec<Value>> {
+    OWED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// `levels` (`last_levels`) as they were, as far as they still are as that order made them: what Sir changed since stays.
+async fn put_levels(levels: Vec<Value>) -> Result<String, String> {
+    let sessions = list_audio_apps().await?;
+    let (mut back, mut waits) = (Vec::new(), Vec::new());
+    for one in levels {
+        let name = one["name"].as_str().unwrap_or_default();
+        let now = if name == "Master" { Some(master_state().await?) } else { sessions.iter().find(|s| s.name.eq_ignore_ascii_case(name)).map(|s| (s.level, s.muted)) };
+        let Some(now) = now else {
+            waits.push(one);
+            continue;
+        };
+        let level = one["level"].as_f64().filter(|_| one["made"][0].as_f64().is_none_or(|made| (made as f32 - now.0).abs() < 0.015));
+        let muted = one["muted"].as_bool().filter(|_| one["made"][1].as_bool().is_none_or(|made| made == now.1));
+        if level.is_some() || muted.is_some() {
+            let was = (level.map_or(now.0, |level| level as f32), muted.unwrap_or(now.1));
+            back.push(Applied { name: name.to_string(), before: was, after: was });
+        }
+    }
+    let waiting = !waits.is_empty();
+    owed().extend(waits);
+    if back.is_empty() {
+        return Err(if waiting { "it plays nothing: put back with its next sound" } else { "it was changed since, and stays as it is" }.to_string());
+    }
+    put_back(back).await
 }
 
 /// Every volume of `levels` back at its level and mute state before the change.
@@ -2839,7 +2964,7 @@ pub async fn tool(args: &Value) -> Result<String, String> {
             // "Mute Discord for 10 minutes": it ends by itself.
             Ok(match args.get("seconds").and_then(Value::as_u64).filter(|seconds| muted && *seconds > 0) {
                 Some(seconds) => {
-                    unmute_after(about.clone(), seconds);
+                    unmute_at(about.clone(), chrono::Utc::now().timestamp_millis() + seconds as i64 * 1000);
                     format!("{} for {}.", said.trim_end_matches('.'), span(seconds))
                 }
                 None => said,
@@ -2885,13 +3010,7 @@ pub async fn tool(args: &Value) -> Result<String, String> {
         // One step back ("undo that" right after a volume request).
         "undo_last" | "undo_last_change" | "put_back" => undo_last().await,
         // (The levels an order "for half an hour" moved: `last_levels`.)
-        "put_levels" => {
-            let levels = args["levels"].as_array().into_iter().flatten().filter_map(|l| {
-                let before = (l["level"].as_f64()? as f32, l["muted"].as_bool()?);
-                Some(Applied { name: l["name"].as_str()?.to_string(), before, after: before })
-            });
-            put_back(levels.collect()).await
-        }
+        "put_levels" => put_levels(args["levels"].as_array().cloned().unwrap_or_default()).await,
         // What a volume is at ("how loud is Discord?").
         "get_master" | "master_level" => {
             let (level, muted) = master_state().await?;
@@ -3210,12 +3329,46 @@ pub async fn scenarios() -> Vec<(String, Result<(), String>)> {
     out.push(("\"up a bit\" right after a change goes on from it".to_string(), if bench().is_some_and(|b| (b.master.0 - 0.55).abs() < 0.005) { Ok(()) } else { Err(format!("answered {answer:?}; the mixer is {:?}", bench())) }));
     let answer = say("Down").await;
     out.push(("\"down\" right after a change goes on from it".to_string(), if bench().is_some_and(|b| (b.master.0 - 0.45).abs() < 0.005) { Ok(()) } else { Err(format!("answered {answer:?}; the mixer is {:?}", bench())) }));
+    // Two orders for a while at a time: each end takes back its own, and what he changed since stays.
+    set_bench(Some(scenario_bench()));
+    forget();
+    let _ = say("Volume 20").await;
+    let lower = last_levels();
+    let _ = say("Mute").await;
+    let mute = last_levels();
+    let answer = tool(&json!({ "action": "put_levels", "levels": lower })).await;
+    out.push(seen("the end of \"volume 20 for a while\" leaves the mute alone", answer, "master", (80, true)));
+    let answer = tool(&json!({ "action": "put_levels", "levels": mute })).await;
+    out.push(seen("and the end of the mute leaves the volume alone", answer, "master", (80, false)));
+    let _ = say("Volume 20").await;
+    let lower = last_levels();
+    let _ = say("Volume 60").await;
+    let answer = tool(&json!({ "action": "put_levels", "levels": lower })).await;
+    out.push(seen("a volume he has set since stays", answer.or(Ok(String::new())), "master", (60, false)));
+    // (A player that is paused by then has no channel: its level goes back with its next sound.)
+    let _ = say("Set Discord to 20 percent").await;
+    let lower = last_levels();
+    let quiet = bench().map(|mut b| {
+        b.apps.retain(|s| s.name != "Discord");
+        b
+    });
+    set_bench(quiet);
+    let answer = tool(&json!({ "action": "put_levels", "levels": lower })).await;
+    out.push(("a program that plays nothing is owed its level".to_string(), if answer.is_err() && owed().len() == 1 { Ok(()) } else { Err(format!("answered {answer:?}, owed {:?}", owed())) }));
+    owed().clear();
     // A mute for a while ends by itself; one he ends himself takes the timer's job away.
     set_bench(Some(scenario_bench()));
     forget();
     let answer = say("Mute Discord for 10 minutes").await;
     out.push(seen("\"mute Discord for 10 minutes\" mutes it", answer.clone(), "Discord", (100, true)));
     out.push(("and says for how long".to_string(), if answer.as_ref().is_ok_and(|said| said.ends_with("for 10 minutes.")) { Ok(()) } else { Err(format!("answered {answer:?}")) }));
+    // (Started anew within the time: the mute still ends by itself, and there is still something to make loud again.)
+    let (mutes, volumes) = (mutes_stand(), volumes_stand());
+    forget();
+    mutes_take_up(mutes.clone().unwrap_or_default());
+    volumes_take_up(volumes.clone().unwrap_or_default());
+    let stands = mutes.is_some() && volumes.is_some() && mutes_stand() == mutes && volumes_stand() == volumes;
+    out.push(("and a restart in between changes nothing".to_string(), if stands { Ok(()) } else { Err(format!("{mutes:?} became {:?}, {volumes:?} became {:?}", mutes_stand(), volumes_stand())) }));
     let answer = say("Unmute Discord").await;
     out.push(seen("\"unmute Discord\" within the time plays it again", answer, "Discord", (100, false)));
     out.push(("and ends the timer".to_string(), if timed_mutes().is_empty() { Ok(()) } else { Err(format!("timers left: {:?}", timed_mutes())) }));

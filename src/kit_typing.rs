@@ -82,6 +82,16 @@ fn set_dictating(on: bool) {
     lock(&TYPED).clear();
 }
 
+/// For his next start (`goes_on`): he writes on, and knows what "delete that" takes back.
+pub fn stands() -> Option<Value> {
+    dictating().then(|| json!(*lock(&TYPED)))
+}
+
+pub fn take_up(was: Value) {
+    set_dictating(true);
+    *lock(&TYPED) = serde_json::from_value(was).unwrap_or_default();
+}
+
 pub fn dictation(args: &Value) -> Result<String, String> {
     match args["action"].as_str().unwrap_or("start") {
         "stop" => {

@@ -18,7 +18,7 @@ pub const TOOL: &str = "drill";
 /// Quiet this long, and the drill is over.
 const QUIET: Duration = Duration::from_secs(120);
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 enum Op {
     Plus,
     Minus,
@@ -28,7 +28,7 @@ enum Op {
     Capital,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Question {
     a: u32,
     b: u32,
@@ -95,13 +95,16 @@ impl Question {
     }
 }
 
-struct Session {
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct Session {
     questions: Vec<Question>,
     at: usize,
     right: usize,
     missed: Vec<Question>,
     german: bool,
+    #[serde(with = "crate::goes_on::clock")]
     began: Instant,
+    #[serde(with = "crate::goes_on::clock")]
     since: Instant,
 }
 
@@ -140,7 +143,7 @@ impl Session {
     }
 }
 
-static SESSION: Mutex<Option<Session>> = Mutex::new(None);
+pub(crate) static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())

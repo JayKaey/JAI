@@ -1494,17 +1494,25 @@ impl ToolContext {
 
     /// "How long is left on the timer?": the latest timer, or else the latest stopwatch, off the
     /// widgets panel.
-    /// `name`: which one ("the pizza timer"); without one of that name, the latest.
+    /// `name`: which one ("the pizza timer"); without one of that name he says so, and what runs.
     fn timer_left(&self, name: &str) -> String {
         let now = crate::widgets::now_ms();
         let widgets = self.widgets.widgets();
         let named = |w: &&crate::widgets::DynamicWidgetSpec| w.id == name || w.title.to_lowercase().contains(name);
         let clocks_of = |all: bool| -> Vec<(i64, Option<i64>)> { widgets.iter().filter(|w| all || named(w)).filter_map(|w| crate::widgets::timer_state(&w.kind, now)).collect() };
-        let clocks = Some(clocks_of(false)).filter(|c| !c.is_empty()).unwrap_or_else(|| clocks_of(true));
+        let clocks = clocks_of(name.is_empty());
         let running: Vec<String> = widgets
             .iter()
             .filter_map(|w| crate::widgets::timer_state(&w.kind, now)?.1.filter(|left| *left > 0).map(|left| format!("{} on the {}", spoken_span(left), w.title.to_lowercase())))
             .collect();
+        if !name.is_empty() && clocks_of(false).is_empty() {
+            let others = if running.is_empty() { String::new() } else { format!(" I have {}.", crate::briefing::join_and(&running)) };
+            return match name {
+                "focus" => "No focus session is running, Sir.".to_string(),
+                "stopwatch" => "No stopwatch is running, Sir.".to_string(),
+                _ => format!("There's no {name} timer, Sir.{others}"),
+            };
+        }
         if let (true, [first @ .., last]) = (name.is_empty() && running.len() > 1, running.as_slice()) {
             return format!("{} timers, Sir: {} and {last}.", running.len(), first.join(", "));
         }
@@ -2145,26 +2153,8 @@ impl ToolContext {
                     }
                     let (_, steps, orders) = phases.remove(0);
                     let later: String = phases.iter().map(|(wait, steps, orders)| format!("\nAfter {} s more: {}.", wait.as_secs(), steps.iter().map(protocols::Step::words).chain(orders.iter().cloned()).collect::<Vec<_>>().join(", "))).collect();
-                    // What follows a pause runs on its own, its wait counted from now: a word of his
-                    // meanwhile stops none of it.
                     if !phases.is_empty() {
-                        let (tools, name) = (self.clone(), p.name.clone());
-                        tokio::spawn(crate::live_self_tester::carry(async move {
-                            for (wait, steps, orders) in phases {
-                                tokio::time::sleep(wait).await;
-                                for stage in protocols::plan(&steps) {
-                                    let lanes = stage.iter().map(|lane| lane.iter().map(|i| (*i, steps[*i].tool.clone(), steps[*i].args.clone())).collect()).collect();
-                                    for (index, outcome) in crate::hyper_cortex::run_lanes(tools.clone(), lanes).await.into_iter().filter(|(_, o)| !o.success) {
-                                        warn!("[PROTOCOL] '{name}': {} failed after its pause: {}", steps[index].tool, outcome.output.lines().next().unwrap_or(""));
-                                    }
-                                }
-                                // shortcut: `run_macro` drops these while the orders before the pause still run;
-                                // queue macros if a protocol mixes long model orders with short pauses.
-                                if !orders.is_empty() {
-                                    let _ = tools.stark.events.send(crate::stark::StarkEvent::RunMacro { name: format!("{name} protocol"), steps: orders, quiet: true });
-                                }
-                            }
-                        }));
+                        protocols::after_its_pauses(self, p.name.clone(), phases, None);
                     }
                     let p = Protocol { steps, ..p };
                     // Steps on different things (each app, the music, JAI's own windows)

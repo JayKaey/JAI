@@ -29,8 +29,8 @@
 //!
 //! An order can wait for something to happen instead ("when the download is done, shut down the
 //! PC", "stop the music after this song"; `once`, `wait_for`): `watch_and_tell` looks for it and
-//! says that it has `happened`. Such an order does not outlive a restart: what it waited for is
-//! no longer watched, and he says so.
+//! says that it has `happened`. It goes on waiting when he is started anew within minutes
+//! (`goes_on`); after longer, what it waited for is no longer known, and he says so.
 
 use crate::brain::Fast;
 use crate::intents::Intent;
@@ -2060,7 +2060,7 @@ struct Planned {
     due: DateTime<Local>,
     order: String,
     /// An order carried out for a while ("make the HUD red for an hour"): the way back that is
-    /// due, and the interface as the order made it (`hold`). Held while he runs, never stored.
+    /// due, and the interface as the order made it (`hold`).
     back: Option<Box<(crate::undo::Step, crate::interface::InterfaceSettings)>>,
     /// It is for the PC itself ("shut down the PC at 23:00").
     power: Option<crate::system_power::PowerAction>,
@@ -2160,10 +2160,20 @@ fn planned() -> Vec<(DateTime<Local>, String)> {
 /// Reads what was put off before he was last closed (called once the kit knows its database;
 /// a scripted session has none and starts with nothing planned). What fell due while he was
 /// off is not carried out late: it is dropped, and he says so once, when the greeting is over.
-/// So is the end of an order that was to last a while: its way back did not outlive him.
+/// The end of an order that was to last a while is made up for: then it is as it was.
 pub fn load() {
-    let (missed, kept, unwatched) = load_at(Local::now());
-    let lines: Vec<String> = [missed_line(&missed), kept_line(&kept), unwatched_line(&unwatched)].into_iter().flatten().collect();
+    *UP_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + Duration::from_secs(15));
+    let (missed, kept) = load_at(Local::now());
+    tell_late([missed_line(&missed), kept_line(&kept)]);
+}
+
+/// An end that fell due while he was off is carried out once all it may concern is up again (the recording it ends, the
+/// mixer, his own window).
+static UP_AT: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Said once, when the greeting is over.
+fn tell_late<const N: usize>(lines: [Option<String>; N]) {
+    let lines: Vec<String> = lines.into_iter().flatten().collect();
     if !lines.is_empty() {
         let line = lines.join(" ");
         tracing::info!("[LATER] {line}");
@@ -2175,49 +2185,75 @@ pub fn load() {
     }
 }
 
-/// What is still ahead is kept; what fell due meanwhile is taken out of the store and returned
-/// (missed), and so is every end of an order that was to last a while (kept as it is) and
-/// every order that waited for something to happen (its words).
+/// Once `goes_on` has taken up what he looks out for: an order that waited for anything else is dropped and told, and
+/// what was to last until then ends now.
+pub fn watched_still() {
+    let (kept, unwatched) = unwatched(Local::now());
+    tell_late([kept_line(&kept), unwatched_line(&unwatched)]);
+}
+
+/// What nobody looks out for any more: the ends that are dropped with it (what they waited for, and the order; it stays
+/// as it is), and the orders.
+fn unwatched(now: DateTime<Local>) -> (Vec<(String, String)>, Vec<String>) {
+    let (mut kept, mut orders) = (Vec::new(), Vec::new());
+    waiting(|w| {
+        let (gone, stay): (Vec<Planned>, Vec<Planned>) = w.planned.drain(..).partition(|p| p.once.is_some() && !crate::watch_and_tell::waits_for(&p.key));
+        w.planned = stay;
+        for mut p in gone {
+            let (told, _) = p.once.take().unwrap_or_default();
+            if p.back.as_ref().is_some_and(|back| back.0.may_come_late()) {
+                p.due = now;
+                w.planned.push(p);
+                continue;
+            }
+            crate::kit::remove(KIND, &p.key);
+            match p.back {
+                Some(_) => kept.push((told, p.order)),
+                None => orders.push(format!("\u{201C}{}\u{201D} {told}", p.order)),
+            }
+        }
+        w.planned.sort_by_key(|p| p.due);
+    });
+    (kept, orders)
+}
+
+/// What is still ahead is kept, and so is what waits for something to happen (`watched_still`); what fell due meanwhile
+/// is taken out of the store and returned (missed), and so is an end that would come too late (`Step::may_come_late`).
 #[allow(clippy::type_complexity)]
-fn load_at(now: DateTime<Local>) -> (Vec<(DateTime<Local>, String)>, Vec<(String, String)>, Vec<String>) {
-    let mut unwatched: Vec<String> = Vec::new();
+fn load_at(now: DateTime<Local>) -> (Vec<(DateTime<Local>, String)>, Vec<(String, String)>) {
     let mut ahead: Vec<Planned> = Vec::new();
     let mut missed: Vec<(DateTime<Local>, String)> = Vec::new();
     let mut kept: Vec<(String, String)> = Vec::new();
     for (key, value, _) in crate::kit::list(KIND) {
-        // (What he waited for is no longer watched: told as an order he did not carry out.)
-        if let Some(told) = value["once"].as_str() {
+        let order = value["order"].as_str().unwrap_or_default().to_string();
+        let once = value["once"].as_str().map(|told| (told.to_string(), value["wait"].as_i64().unwrap_or(0)));
+        let due = if once.is_some() { Some(now + Span::days(36_500)) } else { value["due_ms"].as_i64().and_then(|ms| Local.timestamp_millis_opt(ms).single()) };
+        let Some(due) = due.filter(|_| !order.is_empty()) else {
             crate::kit::remove(KIND, &key);
-            let order = value["order"].as_str().unwrap_or_default();
-            if value["back"] == true {
-                kept.push((told.to_string(), order.to_string()));
-            } else {
-                unwatched.push(format!("\u{201C}{order}\u{201D} {told}"));
-            }
             continue;
-        }
-        let entry = value["order"].as_str().zip(value["due_ms"].as_i64().and_then(|ms| Local.timestamp_millis_opt(ms).single()));
+        };
         if value["back"] == true {
+            let back = crate::undo::Step::of(&value["step"]).zip(serde_json::from_value(value["made"].clone()).ok());
+            match back.filter(|(step, _)| now - due < Span::milliseconds(crate::goes_on::SHORT) || step.may_come_late()) {
+                Some(back) => ahead.push(Planned { key, due, order, back: Some(Box::new(back)), power: None, once }),
+                None => {
+                    crate::kit::remove(KIND, &key);
+                    kept.push((once.map_or_else(|| due.format("%H:%M").to_string(), |(told, _)| told), order));
+                }
+            }
+        } else if due > now {
+            let power = crate::system_power::power_request(&order);
+            ahead.push(Planned { key, due, order, back: None, power, once });
+        } else {
             crate::kit::remove(KIND, &key);
-            kept.extend(entry.map(|(order, due)| (due.format("%H:%M").to_string(), order.to_string())));
-            continue;
-        }
-        match entry {
-            Some((order, due)) if due > now => ahead.push(Planned { key, due, order: order.to_string(), back: None, power: crate::system_power::power_request(order), once: None }),
-            Some((order, due)) => {
-                crate::kit::remove(KIND, &key);
-                missed.push((due, order.to_string()));
-            }
-            None => {
-                crate::kit::remove(KIND, &key);
-            }
+            missed.push((due, order));
         }
     }
     ahead.sort_by_key(|p| p.due);
     missed.sort_by_key(|(due, _)| *due);
     kept.sort();
     waiting(|w| w.planned = ahead);
-    (missed, kept, unwatched)
+    (missed, kept)
 }
 
 /// What he says of the orders whose moment nobody watches for after a restart.
@@ -2264,6 +2300,9 @@ pub fn fall_due(now: DateTime<Local>) -> (Vec<(DateTime<Local>, String)>, Option
 /// The orders whose time is over ("make the HUD red for an hour"): each with its way back and
 /// the interface as it made it, to be carried out (`ToolContext::take_back`).
 pub fn backs_due(now: DateTime<Local>) -> Vec<(String, crate::undo::Step, crate::interface::InterfaceSettings)> {
+    if UP_AT.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|at| Instant::now() < at) {
+        return Vec::new();
+    }
     take_due(now, true)
         .into_iter()
         .filter_map(|p| {
@@ -2281,6 +2320,19 @@ fn take_due(now: DateTime<Local>, backs: bool) -> Vec<Planned> {
         }
         let (due, ahead): (Vec<Planned>, Vec<Planned>) = w.planned.drain(..).partition(|p| p.back.is_some() == backs && p.begins() <= now);
         w.planned = ahead;
+        // ("Volume 20 for ten minutes", then "volume 50 for an hour": that one's end goes back to before both, also where
+        // both are over by now.)
+        let mut due = due;
+        for at in 0..due.len() {
+            let (over, after) = due.split_at_mut(at + 1);
+            let over = &over[at];
+            for p in after.iter_mut().chain(w.planned.iter_mut()).filter(|p| p.key > over.key) {
+                let changed = p.back.as_mut().zip(over.back.as_ref()).is_some_and(|(mine, over)| mine.0.outlives(&over.0, &over.1));
+                if changed {
+                    let _ = store_end(p);
+                }
+            }
+        }
         due
     });
     if due.is_empty() {
@@ -2485,7 +2537,7 @@ fn keep_until(order: &str, wait: i64, found: crate::watch_and_tell::Wait, now: D
     let (key, told) = (crate::kit::stamp(), found.told.clone());
     let power = crate::system_power::power_request(&order);
     // (Kept before the watch begins: it may happen at once.)
-    crate::kit::put(KIND, &key, &json!({"order": order, "once": told}))?;
+    crate::kit::put(KIND, &key, &json!({"order": order, "once": told, "wait": wait}))?;
     let planned = Planned { key: key.clone(), due: now + Span::days(36_500), order: order.clone(), back: None, power, once: Some((told.clone(), wait)) };
     let when = planned.when(now);
     waiting(|w| {
@@ -2526,6 +2578,8 @@ pub fn happened(keys: &[String], quiet: bool, now: DateTime<Local>) {
                 gone.push(p);
             } else {
                 w.planned[at].due = now + AHEAD.max(Span::seconds(wait));
+                // (From here on it is an order for a time, after a restart too.)
+                let _ = crate::kit::put(KIND, key, &json!({"order": w.planned[at].order, "due_ms": w.planned[at].due.timestamp_millis()}));
             }
         }
         w.planned.sort_by_key(|p| p.due);
@@ -2565,15 +2619,27 @@ pub fn called_off(keys: &[String]) -> Vec<String> {
     gone.into_iter().map(|p| p.order).collect()
 }
 
+/// Writes the end of an order down, with its way back.
+fn store_end(p: &Planned) -> Result<(), String> {
+    let Some((step, made)) = p.back.as_deref() else { return Ok(()) };
+    let mut stored = json!({"order": p.order, "back": true, "step": step.kept(), "made": made});
+    match &p.once {
+        Some((told, _)) => stored["once"] = json!(told),
+        None => stored["due_ms"] = json!(p.due.timestamp_millis()),
+    }
+    crate::kit::put(KIND, &p.key, &stored)
+}
+
 /// Keeps the way back of an order carried out for `secs`, or until something has happened (`hold`).
 fn keep_back(order: &str, secs: i64, until: Option<crate::watch_and_tell::Wait>, step: crate::undo::Step, made: crate::interface::InterfaceSettings, done: &str, now: DateTime<Local>) -> Result<String, String> {
     let due = now + if until.is_some() { Span::days(36_500) } else { Span::seconds(secs) };
     let (key, told) = (crate::kit::stamp(), until.as_ref().map(|until| until.told.clone()));
     // (What a recording ends in is a film.)
     let then = if step.calls.iter().any(|(tool, _)| *tool == crate::screen_recorder::TOOL) { "" } else { ": then it is as it was" };
-    crate::kit::put(KIND, &key, &if let Some(told) = &told { json!({"order": order, "once": told, "back": true}) } else { json!({"order": order, "due_ms": due.timestamp_millis(), "back": true}) })?;
+    let planned = Planned { key: key.clone(), due, order: order.to_string(), back: Some(Box::new((step, made))), power: None, once: told.clone().map(|told| (told, 0)) };
+    store_end(&planned)?;
     waiting(|w| {
-        w.planned.push(Planned { key: key.clone(), due, order: order.to_string(), back: Some(Box::new((step, made))), power: None, once: told.clone().map(|told| (told, 0)) });
+        w.planned.push(planned);
         w.planned.sort_by_key(|p| p.due);
         w.last_set = Some((key.clone(), Instant::now()));
     });
@@ -3474,11 +3540,13 @@ mod tests {
         for (key, order, due) in [("1", "Play music", at(17, 30)), ("2", "close the board", at(18, 0)), ("3", "open the mixer", at(19, 0))] {
             crate::kit::put(KIND, key, &json!({"order": order, "due_ms": due.timestamp_millis()})).unwrap();
         }
-        // … and the end of an order that was to last an hour: its way back did not outlive him.
+        // … and the end of an order that was to last an hour, as a version kept it that did not write down its way back.
         crate::kit::put(KIND, "4", &json!({"order": "make the HUD red", "due_ms": at(18, 30).timestamp_millis(), "back": true})).unwrap();
         // … and one that waited for something nobody watches for any more.
         crate::kit::put(KIND, "5", &json!({"order": "shut down the PC", "once": "when your download is done"})).unwrap();
-        let (missed, kept, unwatched) = load_at(now);
+        let (missed, kept) = load_at(now);
+        let (ends, unwatched) = unwatched(now);
+        assert!(ends.is_empty());
         assert_eq!(unwatched_line(&unwatched).as_deref(), Some("Since I was restarted, Sir, I no longer wait to do this: \u{201C}shut down the PC\u{201D} when your download is done."));
         assert_eq!(missed, [(at(17, 30), "Play music".to_string()), (at(18, 0), "close the board".to_string())]);
         assert_eq!(kept, [("18:30".to_string(), "make the HUD red".to_string())]);
@@ -3488,7 +3556,7 @@ mod tests {
         assert_eq!(missed_line(&missed).as_deref(), Some("While I was off, Sir, 2 orders of yours fell due and were not carried out: \u{201C}Play music\u{201D} at 17:30, and \u{201C}close the board\u{201D} at 18:00."));
         assert_eq!(missed_line(&missed[..1]).as_deref(), Some("While I was off, Sir, an order of yours fell due and was not carried out: \u{201C}Play music\u{201D} at 17:30."));
         assert_eq!(kept_line(&kept).as_deref(), Some("Since I was restarted, Sir, the end of \u{201C}make the HUD red\u{201D} (18:30) is dropped: it stays as it is."));
-        assert!(load_at(now) == (Vec::new(), Vec::new(), Vec::new()) && missed_line(&[]).is_none() && kept_line(&[]).is_none() && unwatched_line(&[]).is_none(), "a second start has nothing to tell");
+        assert!(load_at(now) == (Vec::new(), Vec::new()) && missed_line(&[]).is_none() && kept_line(&[]).is_none() && unwatched_line(&[]).is_none(), "a second start has nothing to tell");
         forget_all();
     }
 
@@ -3836,6 +3904,39 @@ mod tests {
     }
 
     #[test]
+    fn of_two_orders_for_a_while_the_later_end_goes_back_to_before_both() {
+        let _dock = crate::hud_dock::test_lock();
+        let _kit = crate::kit::test_lock();
+        forget_all();
+        let now = at(17, 0);
+        let look = |palette: &str| crate::interface::InterfaceSettings { hud_palette: palette.into(), ..Default::default() };
+        let back = |was: &str, level: f32, made: f32| {
+            let levels = json!([{"name": "Master", "level": level, "muted": null, "made": [made, false]}]);
+            crate::undo::Step { done: "it is as it was", interface: Some(look(was)), made: None, windows: Vec::new(), widgets: Vec::new(), calls: vec![("control_audio_mixer", json!({"action": "put_levels", "levels": levels}))] }
+        };
+        keep_back("make it red and quiet", 600, None, back("mono", 0.8, 0.2), look("red"), "Done.", now).unwrap();
+        keep_back("make it blue and loud", 3600, None, back("red", 0.2, 0.9), look("blue"), "Done.", now).unwrap();
+        assert_eq!(backs_due(at(17, 10)).len(), 1);
+        // (In the store as well: a restart before its end changes nothing of it.)
+        assert_eq!(load_at(at(17, 20)), (Vec::new(), Vec::new()));
+        let ends = backs_due(at(18, 0));
+        assert_eq!((ends.len(), ends[0].1.interface.as_ref().unwrap().hud_palette.as_str()), (1, "mono"));
+        // … also when he was off while both of them ended.
+        keep_back("make it red and quiet", 600, None, back("mono", 0.8, 0.2), look("red"), "Done.", now).unwrap();
+        keep_back("make it blue and loud", 3600, None, back("red", 0.2, 0.9), look("blue"), "Done.", now).unwrap();
+        let late = backs_due(at(23, 0));
+        assert_eq!(late.iter().map(|(_, step, _)| step.interface.as_ref().unwrap().hud_palette.as_str()).collect::<Vec<_>>(), ["mono", "mono"]);
+        assert!(crate::kit::list(KIND).is_empty());
+        assert!((ends[0].1.calls[0].1["levels"][0]["level"].as_f64().unwrap() - 0.8).abs() < 0.001);
+        // One within the other: the shorter one's end is the longer one's beginning, as before.
+        keep_back("make it red", 3600, None, back("mono", 0.8, 0.2), look("red"), "Done.", now).unwrap();
+        keep_back("make it blue", 600, None, back("red", 0.2, 0.9), look("blue"), "Done.", now).unwrap();
+        assert_eq!(backs_due(at(17, 10))[0].1.interface.as_ref().unwrap().hud_palette, "red");
+        assert_eq!(backs_due(at(18, 0))[0].1.interface.as_ref().unwrap().hud_palette, "mono");
+        forget_all();
+    }
+
+    #[test]
     fn the_end_of_an_order_for_a_while_waits_is_listed_and_falls_due_once() {
         let _dock = crate::hud_dock::test_lock();
         let _kit = crate::kit::test_lock();
@@ -3846,7 +3947,17 @@ mod tests {
         assert!(said.starts_with("Theme: red.\nUntil 18:00: then it is as it was.") && said.ends_with("Spoken: For one hour, Sir."), "{said}");
         assert_eq!(planned(), [(at(18, 0), "the end of \u{201C}make the HUD red\u{201D}".to_string())]);
         assert!(run_at(&json!({"action": "list"}), now).unwrap().contains("18:00  \u{00B7}  the end of \u{201C}make the HUD red\u{201D}"));
-        assert_eq!(crate::kit::list(KIND)[0].1["back"], true, "the store knows it is an end: a restart drops it");
+        // A new version restarts him: the end waits on with its way back. Hours later it still puts a setting back, while
+        // no music begins by itself.
+        for hour in [17, 23] {
+            assert_eq!(load_at(at(hour, 30)), (Vec::new(), Vec::new()));
+            assert_eq!(waiting(|w| w.planned[0].back.clone()).map(|back| back.0), Some(step.clone()));
+        }
+        let plays = crate::undo::Step { done: "the music plays again", interface: None, made: None, windows: Vec::new(), widgets: Vec::new(), calls: vec![("control_music", json!({"action": "resume"}))] };
+        keep_back("pause the music", 600, None, plays.clone(), Default::default(), "Paused.", now).expect("kept");
+        assert_eq!((load_at(at(17, 15)), planned().len()), ((Vec::new(), Vec::new()), 2), "a moment late it plays again");
+        assert_eq!(load_at(at(17, 25)), (Vec::new(), vec![("17:10".to_string(), "pause the music".to_string())]));
+        assert_eq!(planned().len(), 1);
         // Its time is not an order's: it is never run as if Sir had said it.
         assert_eq!(fall_due(at(18, 1)), (vec![], None));
         let due = backs_due(at(18, 1));
@@ -3868,8 +3979,15 @@ mod tests {
             assert_eq!(backs_due(Local::now().max(now)).len(), 1);
         }
         crate::kit::put(KIND, "2", &json!({"order": "mute Discord", "once": "when your download is done", "back": true})).unwrap();
-        let (missed, kept, unwatched) = load_at(now);
-        assert!(missed.is_empty() && unwatched.is_empty());
+        let (missed, kept) = load_at(now);
+        assert!(missed.is_empty());
+        // What was to last until a download nobody watches any more ends at once; where that would start something, it stays.
+        for (back, ends) in [(&step, 1), (&plays, 0)] {
+            crate::kit::put(KIND, "3", &json!({"order": "be quiet", "once": "when your download is done", "back": true, "step": back.kept(), "made": crate::interface::InterfaceSettings::default()})).unwrap();
+            assert_eq!(load_at(now), (Vec::new(), Vec::new()));
+            assert_eq!(unwatched(now), (if ends == 1 { Vec::new() } else { vec![("when your download is done".to_string(), "be quiet".to_string())] }, Vec::new()));
+            assert_eq!(backs_due(now).len(), ends);
+        }
         assert_eq!(kept_line(&kept).as_deref(), Some("Since I was restarted, Sir, the end of \u{201C}mute Discord\u{201D} (when your download is done) is dropped: it stays as it is."));
         // "Cancel that" right after drops the end: it stays as it is.
         // A recording that has ended has no end planned any more, and nothing of it is left to undo.

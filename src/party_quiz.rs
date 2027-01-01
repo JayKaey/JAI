@@ -110,7 +110,7 @@ const QUESTIONS: &[Question] = &[
     ("How many days does a leap year have?", "Wie viele Tage hat ein Schaltjahr?", "366|364|365|367", ""),
 ];
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 enum Stage {
     Joining,
     Asking,
@@ -118,6 +118,7 @@ enum Stage {
     Over,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Player {
     /// What the phone calls itself.
     id: String,
@@ -128,12 +129,15 @@ struct Player {
     pick: Option<usize>,
 }
 
-struct Quiz {
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct Quiz {
     run: u64,
     german: bool,
     stage: Stage,
+    #[serde(with = "crate::goes_on::clock")]
     since: Instant,
     /// When the last one joined, or answered.
+    #[serde(with = "crate::goes_on::clock")]
     came: Instant,
     at: usize,
     question: usize,
@@ -144,7 +148,7 @@ struct Quiz {
     go: bool,
 }
 
-static QUIZ: Mutex<Option<Quiz>> = Mutex::new(None);
+pub(crate) static QUIZ: Mutex<Option<Quiz>> = Mutex::new(None);
 
 fn lock() -> MutexGuard<'static, Option<Quiz>> {
     QUIZ.lock().unwrap_or_else(|e| e.into_inner())
@@ -396,6 +400,14 @@ pub fn run(args: &Value) -> Result<String, String> {
 
 // -------------------------------------------------------------------------------------- the quiz ----
 
+/// After a restart (`goes_on`) it goes on with everybody's points. (As number nought: a new one counts from one.)
+pub fn take_up(was: Value) {
+    let Ok(quiz) = serde_json::from_value::<Quiz>(was) else { return };
+    *lock() = Some(Quiz { run: 0, ..quiz });
+    tell();
+    tokio::spawn(conduct(0));
+}
+
 /// Leads through it: each stage when it is due, said and shown.
 async fn conduct(run: u64) {
     let mut answered = usize::MAX;
@@ -502,6 +514,11 @@ mod tests {
         assert_eq!(quiz.line(), "Question 1. What is the capital of Australia?");
         assert_eq!(quiz.answers(), ["Melbourne", "Canberra", "Perth", "Sydney"]);
         assert!(quiz.view(at(26.0)).get("right").is_none() && quiz.view(at(31.0))["left"] == 15000);
+        // (A restart in the middle of it: it goes on with the question, the places of its answers and everybody's points.)
+        let (since, came) = (quiz.since, quiz.came);
+        let mut quiz: Quiz = serde_json::from_str(&json!(quiz).to_string()).unwrap();
+        assert!(quiz.since.max(since) - quiz.since.min(since) < Duration::from_millis(700), "its clock is right to the second");
+        (quiz.since, quiz.came) = (since, came);
         // The first answer counts, one for another question or from a stranger doesn't.
         assert!(!quiz.answer("a", 1, 1, at(27.0)) && !quiz.answer("c", 0, 1, at(27.0)) && !quiz.answer("a", 0, 4, at(27.0)));
         assert!(quiz.answer("a", 0, 1, at(31.0)) && !quiz.answer("a", 0, 0, at(32.0)));

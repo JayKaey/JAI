@@ -27,7 +27,7 @@ const EXCERPT: f32 = 12.0;
 /// Fewer songs than these make no quiz.
 const FEWEST: usize = 4;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Song {
     title: String,
     artist: String,
@@ -38,7 +38,8 @@ struct Song {
     sung: String,
 }
 
-struct Session {
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct Session {
     songs: Vec<Song>,
     at: usize,
     points: usize,
@@ -48,15 +49,30 @@ struct Session {
     band: bool,
     wrong: bool,
     missed: Vec<String>,
+    #[serde(with = "crate::goes_on::clock")]
     since: Instant,
 }
 
-static SESSION: Mutex<Option<Session>> = Mutex::new(None);
+pub(crate) static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 /// Which excerpt is the newest: an older one stops nothing any more.
 static PLAYS: AtomicU64 = AtomicU64::new(0);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// For his next start (`goes_on`), while it runs.
+pub fn stands() -> Option<Value> {
+    running().then(|| crate::goes_on::of(&SESSION)).flatten()
+}
+
+/// After a restart (`goes_on`) the quiz goes on. The song he is to guess has played on meanwhile: it is paused.
+pub fn take_up(was: Value) {
+    crate::goes_on::into(&SESSION, was);
+    let plays = lock(&SESSION).as_ref().and_then(|s| s.songs.get(s.at)).map(|song| song.title.clone());
+    if let Some(title) = plays {
+        tokio::spawn(async move { crate::music::rest_of(&title).await });
+    }
 }
 
 impl Song {

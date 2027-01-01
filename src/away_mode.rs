@@ -25,7 +25,7 @@ const KEEP: usize = 200;
 /// Keyboard or mouse this soon after Sir said he was leaving is still him at the desk.
 const GRACE: Duration = Duration::from_secs(120);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Armed {
     /// Sir said he was leaving.
     Voice,
@@ -33,7 +33,7 @@ pub enum Armed {
     Locked,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Note {
     pub at: DateTime<Local>,
     pub source: String,
@@ -42,9 +42,10 @@ pub struct Note {
     pub place: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Session {
     pub since: DateTime<Local>,
+    #[serde(with = "crate::goes_on::clock")]
     started: Instant,
     pub armed: Armed,
     pub reason: String,
@@ -55,9 +56,9 @@ pub struct Session {
     drives: u32,
 }
 
-static AWAY: Mutex<Option<Session>> = Mutex::new(None);
+pub(crate) static AWAY: Mutex<Option<Session>> = Mutex::new(None);
 /// The last finished session: "what did I miss?" after the welcome back.
-static LAST: Mutex<Option<Session>> = Mutex::new(None);
+pub(crate) static LAST: Mutex<Option<Session>> = Mutex::new(None);
 
 fn spoken(display: impl AsRef<str>, line: impl AsRef<str>) -> String {
     format!("{}\nSpoken: {}", display.as_ref(), line.as_ref())
@@ -70,6 +71,11 @@ fn short(text: &str, max: usize) -> String {
     } else {
         t
     }
+}
+
+/// For his next start (`goes_on`): what came in while he was out, for an hour after he is back.
+pub fn missed_stands() -> Option<Value> {
+    lock(&LAST).as_ref().filter(|s| s.ended.is_some_and(|ended| Local::now() - ended < chrono::Duration::hours(1))).map(|s| json!(s))
 }
 
 pub fn is_away() -> bool {

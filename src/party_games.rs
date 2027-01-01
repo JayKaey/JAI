@@ -132,14 +132,16 @@ pub const KINDS: [&str; 7] = ["turn", "truth", "dare", "never", "rather", "likel
 const EVENING: Duration = Duration::from_secs(14 * 3600);
 const WAITS: Duration = Duration::from_secs(120);
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Round {
     /// Those Sir named himself, and since when.
     named: Vec<String>,
+    #[serde(skip)]
     since: Option<Instant>,
     /// How often each was picked.
     picked: Vec<(String, u32)>,
     /// Asked "truth or dare?", and whom.
+    #[serde(skip)]
     asked: Option<(Instant, Option<String>)>,
     german: bool,
 }
@@ -152,6 +154,19 @@ fn round() -> std::sync::MutexGuard<'static, Round> {
         *round = Round::default();
     }
     round
+}
+
+/// For his next start (`goes_on`): who plays this evening, and how often each was picked.
+pub fn stands() -> Option<Value> {
+    let round = round();
+    let since = round.since.filter(|_| !round.named.is_empty())?;
+    Some(json!({ "round": *round, "since": crate::goes_on::clock::of(since) }))
+}
+
+pub fn take_up(was: Value) {
+    if let Some((kept, since)) = serde_json::from_value::<Round>(was["round"].clone()).ok().zip(was["since"].as_i64()) {
+        *round() = Round { since: Some(crate::goes_on::clock::at(since)), ..kept };
+    }
 }
 
 // ------------------------------------------------------------------------------------ the orders ----
