@@ -1,21 +1,16 @@
-//! The app's front door: a small server on the phone itself, for the app's own page and nobody else. The page is there at
-//! once, also without a line to the PC; whatever else it asks goes to J.A.I. on the PC over the line that stands ready, at
-//! home straight to him and elsewhere through his worldwide address. The key of whoever logged in never reaches the page.
+//! The app's own way to J.A.I.: a small server on the phone itself, for the app and nobody else. What is asked there goes to him on
+//! the PC over the line that stands ready, at home straight to him and elsewhere through his worldwide address; and where the PC
+//! answers nowhere, to him inside the app. The key of whoever logged in is put to it here, and taken out of what comes back.
 
-use crate::line::{self, Line, Places};
+use crate::line::{Line, Places};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
-/// The same one every time: what the page keeps in its browser is kept by address.
-const PORT: u16 = 18_743;
-const COOKIE: &str = "jai-door";
+pub const COOKIE: &str = "jai-door";
 const MOST_HEAD: usize = 32 * 1024;
-/// What is the same for everybody and stays as it is until his next version: kept here.
-const KEPT: [&str; 3] = ["/satellite/static/", "/satellite/manifest.webmanifest", "/api/themes"];
 
 pub struct Ask {
     pub method: String,
@@ -23,7 +18,6 @@ pub struct Ask {
     pub query: HashMap<String, String>,
     fields: Vec<(String, String)>,
     target: String,
-    pub body: Vec<u8>,
     length: usize,
 }
 
@@ -51,13 +45,8 @@ impl Answer {
     }
 }
 
-/// What the app itself answers (`/app/…`), and what comes with it.
+/// What the app itself has to say to what goes through.
 pub trait House: Send + Sync + 'static {
-    fn ask(&self, ask: &Ask) -> Answer;
-    /// What happens on the phone, told to the page that listens here until the line is gone.
-    fn tell(&self, page: TcpStream);
-    /// A page or a file of his that came with the app: its form and itself.
-    fn brought(&self, path: &str) -> Option<(&'static str, Vec<u8>)>;
     /// Lines of its own in the head of what goes on to the PC.
     fn adds(&self) -> &'static str {
         ""
@@ -73,9 +62,6 @@ pub struct Door {
     pass: String,
     places: Arc<Places>,
     house: Arc<dyn House>,
-    /// Where pages are kept (the system may empty it).
-    kept: PathBuf,
-    fresh: Mutex<Vec<String>>,
 }
 
 fn decoded(text: &str) -> String {
@@ -105,30 +91,27 @@ fn read_head(from: &mut impl Read) -> Option<(Ask, Vec<u8>)> {
     let fields: Vec<(String, String)> = lines.filter_map(|l| l.split_once(':')).map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).collect();
     let (path, query) = target.split_once('?').unwrap_or((&target, ""));
     let query = query.split('&').filter_map(|pair| pair.split_once('=')).map(|(k, v)| (k.to_string(), decoded(v))).collect();
-    let mut ask = Ask { method, path: path.to_string(), query, fields, target: target.clone(), body: Vec::new(), length: 0 };
+    let mut ask = Ask { method, path: path.to_string(), query, fields, target: target.clone(), length: 0 };
     ask.length = ask.field("Content-Length").map_or(Some(0), |n| n.parse().ok())?;
     (target.starts_with('/') && ask.field("Transfer-Encoding").is_none()).then(|| (ask, all.split_off(end + 4)))
 }
 
-fn respond(mut to: &TcpStream, answer: &Answer, more: &str) {
+fn respond(mut to: &TcpStream, answer: &Answer) {
     let why = match answer.status {
         200 => "OK",
-        302 => "Found",
         403 => "Forbidden",
         404 => "Not Found",
         _ => "Service Unavailable",
     };
-    let head = format!("HTTP/1.1 {} {why}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\n{more}Connection: close\r\n\r\n", answer.status, answer.form, answer.body.len());
+    let head = format!("HTTP/1.1 {} {why}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", answer.status, answer.form, answer.body.len());
     let _ = to.write_all(&[head.as_bytes(), &answer.body].concat());
 }
 
 impl Door {
     /// Opens it. `pass` is the app's alone: without it nothing is answered, whoever else on this phone asks.
-    pub fn open(pass: String, places: Arc<Places>, house: Arc<dyn House>, kept: PathBuf) -> std::io::Result<Arc<Self>> {
-        let door = TcpListener::bind(("127.0.0.1", PORT)).or_else(|_| TcpListener::bind("127.0.0.1:0"))?;
-        let port = door.local_addr()?.port();
-        let _ = std::fs::create_dir_all(&kept);
-        let this = Arc::new(Self { port, pass, places, house, kept, fresh: Mutex::default() });
+    pub fn open(pass: String, places: Arc<Places>, house: Arc<dyn House>) -> std::io::Result<Arc<Self>> {
+        let door = TcpListener::bind("127.0.0.1:0")?;
+        let this = Arc::new(Self { port: door.local_addr()?.port(), pass, places, house });
         this.answers(door)?;
         Ok(this)
     }
@@ -177,7 +160,7 @@ impl Door {
         }
     }
 
-    /// Where the page opens.
+    /// Where it is, with what opens it.
     pub fn address(&self) -> String {
         format!("http://127.0.0.1:{}/?pass={}", self.port, self.pass)
     }
@@ -185,100 +168,18 @@ impl Door {
     fn serve(&self, mut guest: TcpStream) {
         let _ = guest.set_read_timeout(Some(Duration::from_secs(30)));
         let _ = guest.set_nodelay(true);
-        let Some((mut ask, mut rest)) = read_head(&mut guest) else { return };
+        let Some((ask, rest)) = read_head(&mut guest) else { return };
         let here = format!("127.0.0.1:{}", self.port);
-        // (Another site's page, or one that gave itself this address.)
+        // (A site's page in the phone's browser, or one that gave itself this address.)
         let strange = ask.field("Host") != Some(&here) || ask.field("Origin").is_some_and(|from| from != "null" && from != format!("http://{here}"));
         let knows = ask.text("pass") == self.pass || ask.field("Cookie").is_some_and(|all| all.split(';').any(|one| one.trim().strip_prefix(COOKIE).and_then(|v| v.strip_prefix('=')) == Some(&self.pass)));
         if strange || !knows {
-            return respond(&guest, &Answer::plain(403, "This is the app's own."), "");
-        }
-        if ask.path == "/" {
-            let on = format!("Set-Cookie: {COOKIE}={}; Path=/; HttpOnly; SameSite=Strict\r\nLocation: /satellite\r\n", self.pass);
-            return respond(&guest, &Answer { status: 302, form: "text/plain", body: Vec::new() }, &on);
-        }
-        if ask.path == "/app/events" {
-            return self.house.tell(guest);
-        }
-        if ask.path.starts_with("/app/") {
-            if !takes_in(&mut guest, &mut rest, ask.length.min(40_000_000)) {
-                return;
-            }
-            ask.body = rest;
-            return respond(&guest, &self.house.ask(&ask), "");
+            return respond(&guest, &Answer::plain(403, "This is the app's own."));
         }
         if let Some(answer) = self.house.instead(&ask.path) {
-            return respond(&guest, &answer, "");
-        }
-        let keeps = ask.method == "GET" && (ask.path == "/satellite" || KEPT.iter().any(|kept| ask.path.starts_with(kept)));
-        if keeps {
-            // (His core is kept under its whole address, with the version it is of.)
-            let what = if ask.path.ends_with(".wasm") { &ask.target } else { &ask.path };
-            if let Some(answer) = self.kept(what) {
-                respond(&guest, &answer, line::RULES);
-                drop(guest);
-                // (What stands under its version never changes.)
-                if !what.contains("?v=") {
-                    self.refresh(what);
-                }
-                return;
-            }
+            return respond(&guest, &answer);
         }
         self.on_to_him(guest, &ask, rest);
-    }
-
-    fn file(&self, path: &str) -> PathBuf {
-        self.kept.join(path.trim_start_matches('/').replace('/', "~"))
-    }
-
-    /// A page as it was last seen: the one his PC gave, else the one that came with the app.
-    fn kept(&self, path: &str) -> Option<Answer> {
-        let of = self.house.brought(path);
-        let form = of.as_ref().map_or(if path == "/api/themes" { "application/json; charset=utf-8" } else { "application/octet-stream" }, |(form, _)| *form);
-        let body = std::fs::read(self.file(path)).ok().filter(|b| !b.is_empty()).or(of.map(|(_, body)| body))?;
-        if path != "/satellite" {
-            return Some(Answer { status: 200, form, body });
-        }
-        // (His page does some things otherwise here: the phone itself hears, speaks and plays.)
-        let page = String::from_utf8_lossy(&body).replacen("<script>", "<script>window.JAI_APP = 1;</script>\n<script>", 1);
-        Some(Answer { status: 200, form: "text/html; charset=utf-8", body: page.into_bytes() })
-    }
-
-    /// Asks the PC for it anew, once a minute at most, for the next time.
-    fn refresh(&self, path: &str) {
-        {
-            let mut fresh = self.fresh.lock().unwrap_or_else(|e| e.into_inner());
-            if fresh.iter().any(|one| one == path) {
-                return;
-            }
-            fresh.push(path.to_string());
-        }
-        if let Ok((200, body)) = self.places.ask("GET", path, None, Duration::from_secs(20)) {
-            let file = self.file(path);
-            // (The page of a J.A.I. from before this app knows nothing of it: the one that came with the app is the better one.)
-            let fits = path != "/satellite" || { let page = String::from_utf8_lossy(&body); page.contains("window.JAI_APP") && self.has_core(&page) };
-            if fits && !body.is_empty() && std::fs::read(&file).ok().as_deref() != Some(&body) {
-                let new = file.with_extension("new");
-                let _ = std::fs::write(&new, &body).and_then(|()| std::fs::rename(&new, &file));
-            }
-        }
-        std::thread::sleep(Duration::from_secs(60));
-        self.fresh.lock().unwrap_or_else(|e| e.into_inner()).retain(|one| one != path);
-    }
-
-    /// Whether his core is here as this page wants it, or comes now: the two fit together alone, and the PC may be gone later.
-    fn has_core(&self, page: &str) -> bool {
-        let Some(core) = page.find("/satellite/static/core.wasm?v=").map(|at| &page[at..]).and_then(|rest| rest.split('"').next()) else { return true };
-        if self.house.brought(core).is_some() || self.file(core).exists() {
-            return true;
-        }
-        matches!(self.places.ask("GET", core, None, Duration::from_secs(20)), Ok((200, body)) if std::fs::write(self.file(core), &body).is_ok())
-    }
-
-    /// What was kept is another version's.
-    pub fn forget(&self) {
-        let _ = std::fs::remove_dir_all(&self.kept);
-        let _ = std::fs::create_dir_all(&self.kept);
     }
 
     /// Hands a request on to the PC and its answer back, both ways for as long as either speaks.
@@ -288,7 +189,7 @@ impl Door {
         for last in [false, true] {
             let line: Line = match self.places.line() {
                 Ok(line) => line,
-                Err(why) => return respond(&guest, &Answer::plain(503, &why), ""),
+                Err(why) => return respond(&guest, &Answer::plain(503, &why)),
             };
             let asks = self.places.asks(&line);
             let mut head = format!("{} {} HTTP/1.1\r\nHost: {}\r\n{}\r\n", ask.method, ask.target, line.host, line.pass);
@@ -317,7 +218,7 @@ impl Door {
             };
             match line.carry(Some(&guest), [head.as_bytes(), &rest].concat(), first, hears, |_| true) {
                 Err(_) if order && !last && asks.hung() => continue,
-                Err(why) => respond(&guest, &Answer::plain(503, &why), ""),
+                Err(why) => respond(&guest, &Answer::plain(503, &why)),
                 Ok(()) => {}
             }
             break;
@@ -326,7 +227,7 @@ impl Door {
     }
 }
 
-/// Takes in what a page sends until so much is there: whether it came.
+/// Takes in what is sent until so much is there: whether it came.
 fn takes_in(guest: &mut TcpStream, rest: &mut Vec<u8>, long: usize) -> bool {
     while rest.len() < long {
         let mut piece = [0; 16 * 1024];
@@ -343,6 +244,7 @@ mod tests {
     use super::*;
     use crate::line::Keeper;
     use std::io::BufRead;
+    use std::sync::Mutex;
 
     #[derive(Default)]
     struct Drawer(Mutex<HashMap<String, String>>);
@@ -356,15 +258,7 @@ mod tests {
     }
 
     struct Empty;
-    impl House for Empty {
-        fn ask(&self, ask: &Ask) -> Answer {
-            Answer::json(&serde_json::json!({ "path": ask.path, "long": ask.body.len() }))
-        }
-        fn tell(&self, _: TcpStream) {}
-        fn brought(&self, path: &str) -> Option<(&'static str, Vec<u8>)> {
-            crate::brought::file(path)
-        }
-    }
+    impl House for Empty {}
 
     /// A PC that answers one request a line, as his does, and writes down what it was asked.
     fn pc() -> (String, Arc<Mutex<Vec<String>>>) {
@@ -415,73 +309,30 @@ mod tests {
         (String::from_utf8_lossy(&all).into_owned(), body)
     }
 
-    fn opened(drawer: &Arc<Drawer>, name: &str) -> Arc<Door> {
-        let kept = std::env::temp_dir().join(format!("jai-door-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&kept);
-        Door::open("p4ss".into(), Places::new(Box::new(Arc::clone(drawer))), Arc::new(Empty), kept).unwrap()
+    fn opened(drawer: &Arc<Drawer>) -> Arc<Door> {
+        Door::open("p4ss".into(), Places::new(Box::new(Arc::clone(drawer))), Arc::new(Empty)).unwrap()
     }
 
     const IN: &str = "Host: HERE\r\nCookie: jai-door=p4ss\r\n";
 
     #[test]
-    fn nobody_else_on_the_phone_gets_in_and_the_page_is_there_without_a_pc() {
-        let door = opened(&Arc::default(), "alone");
-        assert!(asks(&door, "GET /satellite HTTP/1.1\r\nHost: HERE\r\n\r\n", b"").0.starts_with("HTTP/1.1 403"));
-        assert!(asks(&door, "GET /satellite HTTP/1.1\r\nHost: evil.example\r\nCookie: jai-door=p4ss\r\n\r\n", b"").0.starts_with("HTTP/1.1 403"));
-        assert!(asks(&door, &format!("POST /app/say HTTP/1.1\r\n{IN}Origin: https://evil.example\r\nContent-Length: 0\r\n\r\n"), b"").0.starts_with("HTTP/1.1 403"));
-        assert!(asks(&door, "GET /?pass=wrong HTTP/1.1\r\nHost: HERE\r\n\r\n", b"").0.starts_with("HTTP/1.1 403"));
-        let (head, _) = asks(&door, "GET /?pass=p4ss HTTP/1.1\r\nHost: HERE\r\n\r\n", b"");
-        assert!(head.starts_with("HTTP/1.1 302") && head.contains("Set-Cookie: jai-door=p4ss; Path=/; HttpOnly; SameSite=Strict") && head.contains("Location: /satellite"), "{head}");
-        let (head, page) = asks(&door, &format!("GET /satellite HTTP/1.1\r\n{IN}\r\n"), b"");
-        let page = String::from_utf8(page).unwrap();
-        assert!(head.starts_with("HTTP/1.1 200") && head.contains("Content-Security-Policy"), "{head}");
-        assert!(page.contains("window.JAI_APP = 1;") && !page.contains("__JAI_THEME__") && page.len() > 100_000);
-        assert!(asks(&door, &format!("GET /satellite/static/core.wasm?v={} HTTP/1.1\r\n{IN}\r\n", env!("CARGO_PKG_VERSION")), b"").1.starts_with(b"\0asm"));
+    fn nobody_else_on_the_phone_gets_in_and_without_a_pc_it_says_so() {
+        let door = opened(&Arc::default());
+        assert!(asks(&door, "GET /api/state HTTP/1.1\r\nHost: HERE\r\n\r\n", b"").0.starts_with("HTTP/1.1 403"));
+        assert!(asks(&door, "GET /api/state HTTP/1.1\r\nHost: evil.example\r\nCookie: jai-door=p4ss\r\n\r\n", b"").0.starts_with("HTTP/1.1 403"));
+        assert!(asks(&door, &format!("POST /api/chat HTTP/1.1\r\n{IN}Origin: https://evil.example\r\nContent-Length: 0\r\n\r\n"), b"").0.starts_with("HTTP/1.1 403"));
+        assert!(asks(&door, "GET /api/sound.mp3?pass=wrong HTTP/1.1\r\nHost: HERE\r\n\r\n", b"").0.starts_with("HTTP/1.1 403"));
+        // (What plays the PC's sound has nothing but the address.)
+        assert!(asks(&door, "GET /api/sound.mp3?pass=p4ss HTTP/1.1\r\nHost: HERE\r\n\r\n", b"").0.starts_with("HTTP/1.1 503"));
         let (head, why) = asks(&door, &format!("GET /api/state HTTP/1.1\r\n{IN}\r\n"), b"");
         assert!(head.starts_with("HTTP/1.1 503") && why.starts_with(b"{\"error\":"), "{head}");
-        assert_eq!(asks(&door, &format!("POST /app/say HTTP/1.1\r\n{IN}Content-Length: 5\r\n\r\n"), b"hello").1, br#"{"long":5,"path":"/app/say"}"#);
-    }
-
-    /// The PC's page of a later version is shown the next time, with the core of that version and no other, also once the PC is gone.
-    #[test]
-    fn a_later_page_is_kept_with_its_own_core() {
-        let his = TcpListener::bind("127.0.0.1:0").unwrap();
-        let drawer = Arc::new(Drawer::default());
-        drawer.0.lock().unwrap().extend([("home".to_string(), format!("http://{}", his.local_addr().unwrap())), ("key".to_string(), "s3cret".to_string())]);
-        let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let is = Arc::clone(&gone);
-        std::thread::spawn(move || {
-            for line in his.incoming().flatten() {
-                let is = Arc::clone(&is);
-                std::thread::spawn(move || {
-                    let (mut line, mut piece) = (line, [0; 4096]);
-                    let n = line.read(&mut piece).unwrap_or(0);
-                    let asked = String::from_utf8_lossy(&piece[..n]).into_owned();
-                    let body = if asked.starts_with("GET /satellite/static/core.wasm?v=99.1 ") { "its own core" } else if asked.starts_with("GET /satellite ") { "<script>window.JAI_APP; JaiCore(\"/satellite/static/core.wasm?v=99.1\")</script>" } else { "another" };
-                    if !is.load(std::sync::atomic::Ordering::Acquire) {
-                        let _ = line.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
-                    }
-                });
-            }
-        });
-        let door = opened(&drawer, "later");
-        let get = |what: &str| asks(&door, &format!("GET {what} HTTP/1.1\r\n{IN}\r\n"), b"").1;
-        assert!(get("/satellite").len() > 100_000, "the one that came with the app, at once");
-        let until = std::time::Instant::now() + Duration::from_secs(5);
-        while get("/satellite").len() > 100_000 && std::time::Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        gone.store(true, std::sync::atomic::Ordering::Release);
-        assert!(get("/satellite").ends_with(b"core.wasm?v=99.1\")</script>"), "the PC's own, from now on");
-        assert_eq!(get("/satellite/static/core.wasm?v=99.1"), b"its own core");
-        assert!(get(concat!("/satellite/static/core.wasm?v=", env!("CARGO_PKG_VERSION"))).starts_with(b"\0asm"), "the app's page has the app's");
     }
 
     #[test]
-    fn what_the_page_asks_goes_to_the_pc_with_the_key_it_never_sees() {
+    fn what_is_asked_goes_to_the_pc_with_the_key_that_stays_here() {
         let (drawer, (at, asked)) = (Arc::new(Drawer::default()), pc());
         drawer.0.lock().unwrap().insert("home".into(), at.clone());
-        let door = opened(&drawer, "pc");
+        let door = opened(&drawer);
         let (head, body) = asks(&door, &format!("POST /api/login HTTP/1.1\r\n{IN}Origin: http://HERE\r\nContent-Length: 2\r\n\r\n"), b"{}");
         assert!(head.starts_with("HTTP/1.1 200") && !head.contains("s3cret") && body == b"{\"ok\":true}", "{head}");
         assert_eq!(drawer.0.lock().unwrap()["key"], "s3cret");
@@ -501,12 +352,11 @@ mod tests {
         let (drawer, (inner, asked), (pc_at, _)) = (Arc::new(Drawer::default()), pc(), pc());
         // (A port nobody listens at; one that was free a moment ago might be another test's by now.)
         drawer.0.lock().unwrap().extend([("home".to_string(), "http://127.0.0.1:1".to_string()), ("key".to_string(), "s3cret".to_string())]);
-        let kept = std::env::temp_dir().join(format!("jai-door-inside-{}", std::process::id()));
         let places = Places::new(Box::new(Arc::clone(&drawer)));
         let starts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counted = Arc::clone(&starts);
         places.has_inside(crate::line::Inside { port: inner.rsplit(':').next().unwrap().parse().unwrap(), key: "inner".into(), start: Box::new(move || _ = counted.fetch_add(1, std::sync::atomic::Ordering::AcqRel)) });
-        let door = Door::open("p4ss".into(), Arc::clone(&places), Arc::new(Empty), kept).unwrap();
+        let door = Door::open("p4ss".into(), Arc::clone(&places), Arc::new(Empty)).unwrap();
         for _ in 0..2 {
             let (head, body) = asks(&door, &format!("POST /api/login HTTP/1.1\r\n{IN}Content-Length: 2\r\n\r\n"), b"{}");
             assert!(head.starts_with("HTTP/1.1 200") && body == b"{\"ok\":true}", "{head}");
@@ -531,8 +381,7 @@ mod tests {
         drawer.0.lock().unwrap().extend([("home".to_string(), address), ("key".to_string(), "s3cret".to_string())]);
         let places = Places::new(Box::new(Arc::clone(&drawer)));
         places.has_inside(crate::line::Inside { port: inner.rsplit(':').next().unwrap().parse().unwrap(), key: "inner".into(), start: Box::new(|| ()) });
-        let kept = std::env::temp_dir().join(format!("jai-door-silent-{}", std::process::id()));
-        let door = Door::open("p4ss".into(), Arc::clone(&places), Arc::new(Empty), kept).unwrap();
+        let door = Door::open("p4ss".into(), Arc::clone(&places), Arc::new(Empty)).unwrap();
         // (Two lines stand ready, and another for the one the order takes; then nobody gets in any more, and the three say nothing.)
         places.awake(Duration::from_secs(40));
         let mut held: Vec<_> = (0..2).map(|_| silent.accept().unwrap()).collect();
@@ -565,8 +414,7 @@ mod tests {
         });
         let places = Places::new(Box::new(Arc::clone(&drawer)));
         places.has_inside(crate::line::Inside { port: inner.rsplit(':').next().unwrap().parse().unwrap(), key: "inner".into(), start: Box::new(|| ()) });
-        let kept = std::env::temp_dir().join(format!("jai-door-empty-{}", std::process::id()));
-        let door = Door::open("p4ss".into(), Arc::clone(&places), Arc::new(Empty), kept).unwrap();
+        let door = Door::open("p4ss".into(), Arc::clone(&places), Arc::new(Empty)).unwrap();
         for _ in 0..3 {
             let (head, body) = asks(&door, &format!("POST /api/chat HTTP/1.1\r\n{IN}Content-Length: 4\r\n\r\n"), b"time");
             assert!(head.starts_with("HTTP/1.1 200") && body.starts_with(b"4x") && places.is_inside(), "{head}");
@@ -583,7 +431,7 @@ mod tests {
     fn a_line_that_stays_open_goes_both_ways() {
         let (drawer, (at, _)) = (Arc::new(Drawer::default()), pc());
         drawer.0.lock().unwrap().insert("home".into(), at);
-        let door = opened(&drawer, "both");
+        let door = opened(&drawer);
         let mut line = TcpStream::connect(("127.0.0.1", door.port)).unwrap();
         line.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         line.write_all(format!("GET /api/view HTTP/1.1\r\n{}Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: x\r\n\r\n", IN.replace("HERE", &format!("127.0.0.1:{}", door.port))).as_bytes()).unwrap();

@@ -17,6 +17,8 @@ for size in "120 60x60@2x" "180 60x60@3x" "152 76x76@2x~ipad" "167 83.5x83.5@2x~
   sips -z "$1" "$1" os/phone/res/mipmap/jai.png --out "$app/AppIcon$2.png" >/dev/null
 done
 printf 'APPL????' > "$app/PkgInfo"
+# (His faces for the app's own pages: Info.plist names them.)
+for face in Barlow-Medium Michroma-Regular Oxanium-SemiBold; do cp "assets/fonts/$face.ttf" "$app/"; done
 if [ -n "$libraries" ]; then
   mkdir -p "$app/Frameworks"
   cp -R "$libraries"/*.framework "$app/Frameworks/"

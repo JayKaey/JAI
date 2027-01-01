@@ -1,6 +1,6 @@
 //! J.A.I. inside his app on an iPhone or iPad (`ios/`): all of him runs in the app itself, for when there is no line to the PC
-//! (Sir, 2027-01-01: "All windows and so should work offline too"). The app hears, speaks and shows his page; he serves that
-//! page on the phone's own address as he does on a PC, and draws his windows for it. An app on a phone starts no programs, so
+//! (Sir, 2027-01-01: "All windows and so should work offline too"). The app hears, speaks and shows him; he answers its
+//! pages on the phone's own address as he does on a PC, and draws his windows for them. An app on a phone starts no programs, so
 //! his language engine is a part of it.
 
 use egui_glow::glow;
@@ -89,7 +89,7 @@ pub(crate) fn start_engine(args: Vec<OsString>) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// Starts him in the app's folder `home`, with his page on the phone's own address at `port` for whoever has the key. `brought`:
+/// Starts him in the app's folder `home`, reached at the phone's own address at `port` for whoever has the key. `brought`:
 /// the app's own libraries, his engine and eSpeak NG with its data. It returns when he has shut down.
 pub fn inside(home: &Path, brought: &Path, port: u16, key: &str) -> Result<(), String> {
     std::fs::create_dir_all(home).and_then(|()| std::env::set_current_dir(home)).map_err(|e| e.to_string())?;

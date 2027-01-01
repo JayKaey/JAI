@@ -1,13 +1,13 @@
 # J.A.I. for iPhone and iPad (ios/): builds the app for a device and for the simulator, packs the device build as JAI-iOS.ipa
-# (J.A.I. on the PC signs it and puts it onto the phone), and takes pictures of his page in the simulators of an iPhone and
-# an iPad, with made-up answers in place of a PC (`--features demo`). A change to ios/, to his page or to this file on main
+# (J.A.I. on the PC signs it and puts it onto the phone), and takes pictures of its pages in the simulators of an iPhone and
+# an iPad, with made-up answers in place of a PC (`--features demo`). A change to ios/, to his core (web/) or to this file on main
 # builds and checks it; so does "Run workflow" on the Actions page. The release workflow builds the same .ipa for a tag.
 name: iOS
 
 on:
   push:
     branches: [main, v3.2-tested-features]
-    paths: ['ios/**', 'assets/satellite.html', 'assets/core.*', '.github/workflows/ios.yml']
+    paths: ['ios/**', 'web/**', '.github/workflows/ios.yml']
   workflow_dispatch:
 
 env:
@@ -73,7 +73,7 @@ jobs:
           xcrun simctl boot "$DEV"; xcrun simctl bootstatus "$DEV" -b
           xcrun simctl install "$DEV" JAI.app
           xcrun simctl privacy "$DEV" grant microphone $ID; xcrun simctl privacy "$DEV" grant location $ID
-          for PART in talk gate touch control more hands touched; do
+          for PART in talk said gate touch control more own-settings own-workout window hands touched; do
             xcrun simctl launch --terminate-running-process --stderr="$PWD/said.txt" "$DEV" $ID --demo "$PART"
             sleep 9
             xcrun simctl io "$DEV" screenshot "ios-${{ matrix.kind }}-$PART.png"

@@ -2151,9 +2151,13 @@ Funnel tries.
 ## iPhone app
 
 J.A.I. is an app of his own on your iPhone and iPad (`ios/`, its own crate, pure Rust: UIKit through
-objc2, and WebKit's view with his page). It shows the phone page, with all that stands there, and does
-what no page may: it goes on listening behind other apps and with the screen off, and its first picture
-is there without a PC.
+objc2). Talk, Touch, Control and More with all that lies below it are Apple's own pages: lists in cards, switches, sliders, menus and
+fields, large titles, glass keys, a swipe from the edge to go back, text as large as you have it on the phone. They wear J.A.I.'s
+colours and faces, and he himself is drawn by the phone's graphics chip, by the very code of the PC. They are there at once, in your
+theme, before the PC has said a word. His windows (the Earth, chess, the calendar and all the others) open there too: the PC draws each
+for the very screen it stands on, your fingers turn, drag and tap in it, and keys at its top send it to the PC or the TV. Under More the
+camera reads codes and pages of text, and your workout is logged and drawn. Nothing of a web page is left in the app.
+It goes on listening behind other apps and with the screen off, and works without a PC too.
 
 - **Onto the phone (no App Store, nothing to pay):** "pair my phone" ("Handy koppeln") opens the window,
   and its part "As an app on your iPhone or iPad" leads the way. Connect the phone with its cable, unlock
@@ -2167,7 +2171,7 @@ is there without a PC.
   unlocked then). Over the Wi-Fi it has two ways in, the one for a trusted PC and, where a newer iOS keeps that shut, the one
   for developers; both are made ready on the cable the first time. On the first the device calls every few seconds and
   hangs up on whoever does not answer: the PC does, and tries the way before it fetches or signs anything. A new version comes the same way by itself, while the app is closed and it has been
-  there for eight hours ("Renew it now" in the window fetches it at once). What is on its pages it has from this PC, so that is new without any of this. The window shows until when it holds. Was the phone away from home for a week, the app opens again once
+  there for eight hours ("Renew it now" in the window fetches it at once). The window shows until when it holds. Was the phone away from home for a week, the app opens again once
   it is renewed. The password goes to Apple alone and is not kept; what lies sealed in the vault is Apple's
   token for signing, which holds for a year. After that, or where Apple wants to know you again, "Renew it now" in the window asks for
   the sign-in once more. Where that is needed he says so on the PC, days before the app would end. Apple talks of such things only with a Mac: what a Mac would say of itself comes from a helper
@@ -2195,7 +2199,7 @@ is there without a PC.
 - **Without your PC** (it is off, you are on the train, in airplane mode) he runs on the phone itself: all of him is in the app,
   with his ears (Whisper), his voice (Kokoro) and his language model on the phone's processor. At the top of the page stands
   "Without the PC". He has taken along what he knows of you (his memory and your settings, without passwords and keys), and what
-  he hears, speaks and thinks with: two gigabytes, fetched once over the Wi-Fi at home; the page says under Settings how much
+  he hears, speaks and thinks with: two gigabytes, fetched once over the Wi-Fi at home; the app says under Settings how much
   of it is there. Then he answers as at home: the time, sums, facts, your lists, notes, calendar, timers, alarms, reminders, the
   phone's flashlight, calls, apps and music. His windows open too (the Earth, chess, 3D models, pictures, news, departures, your
   contacts, finances, widgets, the simulation lab, settings). Without any internet he says the weather and your timetable as he
@@ -2204,8 +2208,8 @@ is there without a PC.
 - **Where the PC is,** the app knows from J.A.I., who wrote it in and tells it anew each time: the address
   at home, where it takes this PC's own certificate and no other, and the worldwide one. An app that
   finds no PC gets both from the code in the same window (`jai://pair?home=…&print=…&world=…`, read by the
-  phone's camera); it asks before it takes them. No link and no code lets anybody in: you log in on the
-  page, and the app keeps that key in the phone's keychain.
+  phone's camera); it asks before it takes them. No link and no code lets anybody in: you log in in the
+  app, which keeps that key in the phone's keychain.
 - **Orders for the phone** ("on my phone", "auf meinem Handy"): "call Max on my phone", "turn on my phone's
   flashlight", "set an alarm for 7 on my phone", "how much battery does my phone have". He says so
   truthfully when the phone is not connected or refused.
@@ -2225,10 +2229,10 @@ is there without a PC.
   alarms as notifications, reminders, flashlight, brightness, clipboard, Shortcuts, location and
   battery. It cannot send or call without your tap, switch a setting without a Shortcut, or ring a real
   alarm. Torch, brightness and links need the app in front.
-- **Inside:** the page talks to a small server in the app (`ios/src/door.rs`, on the phone's own address
-  127.0.0.1, which answers the app alone). It has the page ready at once, keeps lines to the PC open
-  before anything is asked (`line.rs`), and hands everything on. `hub.rs` hears, speaks and plays;
-  `ear.rs` cuts out the sentences as the page does in a browser.
+- **Inside:** what stands on a page is plain data made from what the PC answers (`ios/src/pages.rs`), drawn with Apple's lists
+  (`screens.rs`). Whatever it asks goes over a small server in the app (`door.rs`, on the phone's own address 127.0.0.1, which
+  answers the app alone): it keeps lines to the PC open before anything is asked (`line.rs`), and hands everything on. `hub.rs`
+  hears, speaks and plays; `ear.rs` cuts out the sentences as the phone page does in a browser.
 - **The link (API 1)**, served by `satellite.rs` to whoever is logged in as Sir:
   `POST /api/phone/hello` (status, every 60 s; the PC answers with its name, where it is, and until when the
   signature holds), `GET /api/phone/events?since=&wait=` (long poll, 90 s at most; each outbox entry is an
@@ -2236,11 +2240,11 @@ is there without a PC.
   his voice). The tools are `phone_do` and `phone_status`. Nothing of it is OS-specific: Linux serves it as
   Windows does.
 - **He inside the app** (`src/ios_inside.rs`, the app's feature `inside`): the whole library as it runs on a PC, with no window, no
-  microphone of its own and his page on the phone's own address (127.0.0.1, with a key only the app has). It starts the first time the
+  microphone of its own, reached at the phone's own address (127.0.0.1, with a key only the app has). It starts the first time the
   PC answers nowhere. An app may start no programs, so his engine and eSpeak NG are libraries beside it (`ios/libraries.sh`).
   `phone_self.rs` holds what goes along, what needs the PC, and what he has to tell the PC later.
 - Built by the `iOS` workflow (`ios.yml`) on macOS; the release attaches the `.ipa` about an hour after the rest. The workflow takes
-  pictures of the page in the simulators of an iPhone and an iPad, with made-up answers (`--features demo`).
+  pictures of its pages in the simulators of an iPhone and an iPad, with made-up answers (`--features demo`).
 
 ## Accounts
 

@@ -93,8 +93,6 @@
   #tabs { position:relative; z-index:3; flex:none; display:flex; padding:0 var(--side) max(8px, calc(env(safe-area-inset-bottom) - 12px)); border-top:1px solid var(--rule); background:var(--bg); } .short #tabs { padding-bottom:0; }
   #tabs button { position:relative; flex:1 1 0; min-height:64px; flex-direction:column; gap:6px; font:400 14px/1 var(--body); color:var(--muted); } #tabs button.on { color:var(--accent); }
   #tabs button.on::before { content:""; position:absolute; top:-1px; width:40px; height:2px; background:var(--accent); }
-  /* (In his app the bar at the bottom is the phone's own, of its glass: what scrolls goes on beneath it, and ends above it.) */
-  .glass #tabs,.rail #tabs { display:none; } .glass .screen { padding-bottom:calc(var(--bar) + 20px); } .glass #s-touch { padding-bottom:calc(var(--bar) + 8px); } .glass #dock,.glass #line { margin-bottom:var(--bar); } .glass #toast { bottom:calc(var(--bar) + 10px); }
 
   /* ---- plain rows, one under the other ---- */
   .rows { margin-bottom:30px; } .rows h2 { margin-bottom:2px; font-size:15px; color:var(--muted); }
@@ -156,8 +154,8 @@
   textarea { padding:14px 2px; min-height:120px; resize:vertical; } select option { background:#0b0c0e; color:#eef3f7; } ::placeholder { color:rgba(var(--ink),.45); opacity:1; } input:not([type=checkbox]):focus,select:focus,textarea:focus { border-color:var(--accent); }
   #tvApp ol { margin:10px 0 0; padding-left:24px; line-height:1.7; } #tvApp ol b { font-weight:400; color:var(--accent); }
   #appSign { display:block; margin:18px 0 6px; padding:19px 0; border:1px solid var(--accent); color:var(--accent); text-align:center; text-decoration:none; font-size:16px; } #appShown { min-height:84px; -webkit-text-security:disc; }
-  .fact { display:flex; align-items:center; gap:18px; min-height:56px; border-bottom:1px solid var(--rule); } .fact b { margin-left:auto; font-weight:400; color:var(--muted); text-align:right; } .rows > .do { justify-content:center; margin-top:16px; border:1px solid var(--edge); } body:not(.in-app) .app-only { display:none !important; }
-  .one { display:flex; flex-wrap:wrap; align-items:center; gap:8px 18px; min-height:64px; padding:12px 0; border-top:1px solid var(--rule); } .one > span { flex:1 1 60%; min-width:0; } .one small { display:block; margin-top:2px; font-size:14px; line-height:1.3; color:var(--muted); } label.one { cursor:pointer; } #along:empty { display:none; }
+  .fact { display:flex; align-items:center; gap:18px; min-height:56px; border-bottom:1px solid var(--rule); } .fact b { margin-left:auto; font-weight:400; color:var(--muted); text-align:right; }
+  .one { display:flex; flex-wrap:wrap; align-items:center; gap:8px 18px; min-height:64px; padding:12px 0; border-top:1px solid var(--rule); } .one > span { flex:1 1 60%; min-width:0; } .one small { display:block; margin-top:2px; font-size:14px; line-height:1.3; color:var(--muted); } label.one { cursor:pointer; }
   .one .choose { width:100%; margin:0; flex-wrap:wrap; gap:0 26px; } .one input[type=range] { width:100%; min-height:34px; accent-color:var(--accent); } .one b { font-weight:400; color:var(--muted); } .one select,.one input[type=text] { min-height:46px; }
   .note { min-height:20px; margin-top:14px; font-size:16px; color:var(--muted); } .err { margin-top:14px; font-size:15px; color:var(--red); }
   .facts { display:grid; grid-template-columns:auto 1fr; } .facts > * { min-height:56px; padding:15px 0; border-bottom:1px solid var(--rule); } .facts span { color:var(--muted); } .facts b { padding-left:20px; font-weight:400; text-align:right; }
@@ -173,7 +171,7 @@
   #entry { display:none; position:relative; z-index:3; flex:1; min-height:0; padding:0 var(--side) max(26px, env(safe-area-inset-bottom)); flex-direction:column; } #gateSpot { flex:1; min-height:110px; } #gate .main { margin:26px 0 8px; } #gSwitch { width:100%; min-height:48px; color:var(--muted); } #gate > a { display:block; margin-top:8px; text-align:center; font-size:15px; color:var(--muted); }
   body.out #entry { display:flex; } body.out main,body.out #dock,body.out #line,body.out #tabs,body.out #who { display:none !important; }
   body.wait #dock,body.wait #line,body.wait #tabs,body.wait #s-talk { visibility:hidden; }
-  body.guest .sir-only,body:not(.guest) .guest-only,body.alone .pc-only { display:none !important; }   /* alone: he runs in the app itself, without the PC */
+  body.guest .sir-only,body:not(.guest) .guest-only { display:none !important; }
   /* wide> */
   /* ---- a tablet, a laptop, a phone held sideways: the tabs stand at his side, and the column is as wide as what is on it ---- */
   @media (min-width:640px), (min-width:560px) and (max-height:480px) {
@@ -269,7 +267,7 @@
   <button id="back" aria-label="Back"><svg class="i"><use href="#i-back"/></svg></button>
   <h1 id="title">J.A.I.</h1>
   <span id="who" role="status"></span>
-  <span id="glassKeys" class="pc-only"><button id="toTv" aria-label="Show it on the TV"><svg class="i"><use href="#i-tv"/></svg>TV</button><button id="toPc" aria-label="Show it on the PC"><svg class="i"><use href="#i-pc"/></svg>PC</button></span>
+  <span id="glassKeys"><button id="toTv" aria-label="Show it on the TV"><svg class="i"><use href="#i-tv"/></svg>TV</button><button id="toPc" aria-label="Show it on the PC"><svg class="i"><use href="#i-pc"/></svg>PC</button></span>
   <button id="emblem" aria-label="Talk to him"></button>
 </header>
 
@@ -301,7 +299,7 @@
 </section>
 <section id="s-view" class="screen sir-only"><canvas id="glass"></canvas><p id="glassSays" role="status"></p><a id="glassLink" target="_blank" rel="noopener" hidden>Open the page</a><input id="glassText" type="text" tabindex="-1" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" aria-label="Write in this window"></section>
 <section id="s-control" class="screen sir-only">
-  <div class="choose" id="parts"><button data-part="music" class="on">Music</button><button data-part="windows">Windows</button><button data-part="tv" class="pc-only">TV</button><button data-part="pc" class="pc-only">PC</button><button data-part="widgets" class="pc-only">Widgets</button></div>
+  <div class="choose" id="parts"><button data-part="music" class="on">Music</button><button data-part="windows">Windows</button><button data-part="tv">TV</button><button data-part="pc">PC</button><button data-part="widgets">Widgets</button></div>
   <div id="p-music" class="part on">
     <div id="cover"><svg class="i"><use href="#i-song"/></svg></div>
     <div id="song">Nothing plays</div><div id="artist"></div>
@@ -314,8 +312,8 @@
     </div>
     <div class="level"><button data-q="Volume down" aria-label="Quieter">&minus;</button>Volume<button data-q="Volume up" aria-label="Louder">+</button></div>
     <div class="rows">
-      <label class="pc-only"><svg class="i"><use href="#i-hear"/></svg><span id="hearLine">Listen on this <span class="me">phone</span></span><input id="listen" class="switch" type="checkbox"></label>
-      <button class="pc-only" data-q="Play the music through my TV"><svg class="i"><use href="#i-tv"/></svg>Play it on the TV</button>
+      <label><svg class="i"><use href="#i-hear"/></svg><span id="hearLine">Listen on this <span class="me">phone</span></span><input id="listen" class="switch" type="checkbox"></label>
+      <button data-q="Play the music through my TV"><svg class="i"><use href="#i-tv"/></svg>Play it on the TV</button>
       <button data-q="Sleep timer 30 minutes"><svg class="i"><use href="#i-moon"/></svg>Stop in 30 minutes</button>
     </div>
   </div>
@@ -387,13 +385,13 @@
     <button data-ask="How's the weather where I am?"><svg class="i"><use href="#i-weather"/></svg>Weather here</button>
     <button class="sir-only" data-ask="How is the weather for riding my motorcycle right now and later today?"><svg class="i"><use href="#i-ride"/></svg>Good weather to ride?</button>
     <button class="sir-only" data-ask="When do I need to leave for school tomorrow?"><svg class="i"><use href="#i-school"/></svg>When to leave for school</button>
-    <button class="sir-only pc-only" data-ask="Check all my messages"><svg class="i"><use href="#i-mail"/></svg>New messages<b id="unread" class="end"></b></button>
-    <button class="sir-only pc-only" data-ask="What did I miss?"><svg class="i"><use href="#i-clock"/></svg>What I missed</button>
+    <button class="sir-only" data-ask="Check all my messages"><svg class="i"><use href="#i-mail"/></svg>New messages<b id="unread" class="end"></b></button>
+    <button class="sir-only" data-ask="What did I miss?"><svg class="i"><use href="#i-clock"/></svg>What I missed</button>
     <button class="sir-only" data-fill="Note: "><svg class="i"><use href="#i-note"/></svg>Write a note</button>
     <p id="answers" class="note sir-only hidden"></p>
   </div>
-  <div class="rows sir-only"><h2 class="pc-only">Your PC</h2>
-    <button class="pc-only" data-open="send"><svg class="i"><use href="#i-drop"/></svg>Send something to it<svg class="i end"><use href="#i-go"/></svg></button>
+  <div class="rows sir-only"><h2>Your PC</h2>
+    <button data-open="send"><svg class="i"><use href="#i-drop"/></svg>Send something to it<svg class="i end"><use href="#i-go"/></svg></button>
 
     <button data-open="lists"><svg class="i"><use href="#i-list"/></svg>Lists<svg class="i end"><use href="#i-go"/></svg></button>
   </div>
@@ -408,19 +406,14 @@
 
 <section id="s-settings" class="screen">
   <div class="rows"><h2>Versions</h2>
-    <p class="fact"><span id="setWhose">J.A.I. on the PC</span><b id="setJai"></b></p>
-    <p class="fact app-only"><span>This app</span><b id="setApp"></b></p>
-    <p class="fact app-only sir-only"><span>Signed until</span><b id="setUntil"></b></p>
-    <button id="setNew" class="do sir-only hidden"></button>
-    <p id="setNote" class="note app-only sir-only" role="status"></p>
+    <p class="fact"><span>J.A.I. on the PC</span><b id="setJai"></b></p>
   </div>
   <div class="rows"><h2>This <span class="me">phone</span></h2>
     <label><svg class="i"><use href="#i-voice"/></svg>Read answers aloud<input id="speak" class="switch" type="checkbox" checked></label>
     <button data-open="look"><svg class="i"><use href="#i-look"/></svg>Colours<svg class="i end"><use href="#i-go"/></svg></button>
-    <button class="sir-only pc-only" data-open="account"><svg class="i"><use href="#i-lock"/></svg>Logged-in devices<svg class="i end"><use href="#i-go"/></svg></button>
-    <p id="along" class="note sir-only"></p>
+    <button class="sir-only" data-open="account"><svg class="i"><use href="#i-lock"/></svg>Logged-in devices<svg class="i end"><use href="#i-go"/></svg></button>
   </div>
-  <div class="rows sir-only pc-only"><h2>J.A.I.</h2><div id="setHis"></div></div>
+  <div class="rows sir-only"><h2>J.A.I.</h2><div id="setHis"></div></div>
 </section>
 
 
@@ -437,7 +430,7 @@
 <section id="s-scan" class="screen">
   <div class="rows">
     <button id="scanCode"><svg class="i"><use href="#i-scan"/></svg>A code</button>
-    <button id="scanDoc" class="pc-only"><svg class="i"><use href="#i-note"/></svg>A page of text</button><input id="docFile" type="file" accept="image/*" capture="environment" class="hidden">
+    <button id="scanDoc"><svg class="i"><use href="#i-note"/></svg>A page of text</button><input id="docFile" type="file" accept="image/*" capture="environment" class="hidden">
   </div>
   <div id="scanBox"><video id="scanVideo" playsinline muted></video><button id="scanStop" class="main">Stop</button></div>
   <div id="scanNote" class="note" role="status"></div>
@@ -480,7 +473,7 @@
 <div id="line"><input id="text" type="text" placeholder="Write to J.A.I." aria-label="Write to J.A.I." autocomplete="off" enterkeyhint="send"><button id="send" aria-label="Send"><svg class="i"><use href="#i-send"/></svg></button></div>
 <nav id="tabs">
   <button data-to="talk" class="on"><svg class="i"><use href="#i-him"/></svg>Talk</button>
-  <button data-to="touch" class="sir-only pc-only"><svg class="i"><use href="#i-touch"/></svg>Touch</button>
+  <button data-to="touch" class="sir-only"><svg class="i"><use href="#i-touch"/></svg>Touch</button>
   <button data-to="control" class="sir-only"><svg class="i"><use href="#i-control"/></svg>Control</button>
   <button data-to="more"><svg class="i"><use href="#i-dots"/></svg>More</button>
 </nav>
@@ -496,9 +489,6 @@ const MINE = /iPad|Macintosh/.test(AGENT) && navigator.maxTouchPoints > 1 ? (SMA
   // (A large tablet asks for the pages of a computer.)
   : /Linux/.test(AGENT) && navigator.maxTouchPoints > 1 && matchMedia("(pointer: coarse)").matches ? (SMALL ? "phone" : "tablet") : "computer";
 document.querySelectorAll(".me").forEach(e => { e.textContent = MINE; });
-// (In his app, `ios/`, the phone itself hears, speaks and plays, also behind other apps: the page asks it at /app/. What is
-// otherwise there stands at the end.)
-const app = window.JAI_APP ? (path, body) => fetch("/app/" + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) }).then(r => r.json()) : null;
 const kind = (at) => at === "tablet" ? "iPad" : at, forMe = (to) => !to || kind(to) === kind(MINE);
 // (Who is logged in here lies in a cookie that no script reads. Older pages kept a key and links held one: both go.)
 let inside = false;
@@ -522,11 +512,10 @@ function wear(c) {
 var him = null, colours = null, complex = false, layers = [0, 0, 0, 0], doing = "idle", detail = "", sirs = 0, loud = 0, moment = new Float32Array(1024);
 const spot = { x: 0, y: 0, r: 0 }, goal = { x: 0, y: 0, r: 0 }; let drawn = 0, touched = 0;
 let picked = ""; try { picked = localStorage.getItem("jai_phone_theme") || ""; } catch (e) {}
-// (An app keeps its page: the colours in it are as old as that. So what the PC said last, and what was picked here, is kept beside it, and
-// the PC's word on its theme counts from then on, also where it changes while the page is open.)
-let his = THEME, mine = null; try { if (app) his = JSON.parse(localStorage.getItem("jai_his_theme")) || THEME; if (picked) mine = JSON.parse(localStorage.getItem("jai_my_theme")); } catch (e) {}
+// (What was picked here is kept with its colours; the PC's theme counts from the page's first moment, and where it changes while it is open.)
+let his = THEME, mine = null; try { if (picked) mine = JSON.parse(localStorage.getItem("jai_my_theme")); } catch (e) {}
 const keeps = (as, c) => { try { localStorage.setItem(as, JSON.stringify(c)); } catch (e) {} };
-function follows(c) { if (!c || !c.accent || JSON.stringify(c) === JSON.stringify(his)) return; his = c; keeps("jai_his_theme", c); if (!picked) wear(c); }
+function follows(c) { if (!c || !c.accent || JSON.stringify(c) === JSON.stringify(his)) return; his = c; if (!picked) wear(c); }
 wear(mine || his);
 async function themes() {
   try {
@@ -601,7 +590,7 @@ $("pw").onsubmit = async (e) => {
   e.preventDefault(); $("pwNote").textContent = "8 to 20 characters. All your other devices have to log in again.";
   try { await post("/api/password", { old: $("pwOld").value, new: $("pwNew").value }); $("pw").reset(); show("account"); toast("Your password is changed."); } catch (x) { $("pwNote").textContent = x.message; }
 };
-let inApp = false, since = 0, lastSent = 0, pending = null, busy = false, song = null, hears = false, told = false;
+let since = 0, lastSent = 0, pending = null, busy = false, song = null, hears = false, told = false;
 let workout = null, restDeadline = 0, restNotified = 0;
 
 function add(text, cls) {
@@ -887,8 +876,7 @@ function onGpsError(e) {
   $("gpsErr").textContent = !window.isSecureContext ? "A browser gives the position to an https address alone." : e && e.code === 1 ? "This " + MINE + " keeps its position from the page." : "This " + MINE + " doesn't know where it is right now.";
 }
 
-if (app) { /* (asked once he is logged in: `poll`) */ }
-else if ("geolocation" in navigator) {
+if ("geolocation" in navigator) {
   navigator.geolocation.watchPosition(onFix, onGpsError, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
 } else onGpsError({ message: "This browser has no geolocation." });
 // (Keep streaming every few seconds even when standing still.)
@@ -940,7 +928,7 @@ function renew(version) {
   // (What stands on after its work: the last exercise, the field of a window that is left.)
   const typing = [...document.querySelectorAll("input[type=text], input[type=password], textarea")].some(e => !e.closest("#gate") && (e === document.activeElement || e.value && e.id !== "exercise" && e.id !== "glassText"));
   const speaks = speaking || talk || window.speechSynthesis?.speaking, sends = $("dropFile").value || $("docFile").value || on === "send" || on === "scan";
-  if (typing || busy || speaks || sends || on === "view" || scanStream || !app && (hears || $("ear").checked)) return;
+  if (typing || busy || speaks || sends || on === "view" || scanStream || hears || $("ear").checked) return;
   try { if (sessionStorage.getItem("jai_new") === version) return; sessionStorage.setItem("jai_new", version); sessionStorage.setItem("jai_at", TABS.includes(on) ? on : came); } catch (e) { return; }
   location.reload();
 }
@@ -955,19 +943,16 @@ async function poll() {
     if (!r.ok) throw new Error(j.error || "Unauthorized");
     if (!inside) {
       inside = true; document.body.classList.remove("wait"); place(); wired(); watched();
-      if (app) app("place").catch(() => {});
       try { const at = sessionStorage.getItem("jai_at"); sessionStorage.removeItem("jai_at"); if (TABS.includes(at)) show(at); } catch (e) {}
     }
-    // (In his app he goes on inside the phone where the PC answers nowhere: two lists of messages, each with its own numbers.)
-    if (!!j.inside !== inApp) { inApp = !!j.inside; since = 0; told = false; document.body.classList.toggle("alone", inApp); if (inApp) withoutPc(); }
-    else if (j.version && j.version !== "__JAI_VERSION__" && !inApp) renew(j.version);
+    if (j.version && j.version !== "__JAI_VERSION__") renew(j.version);
     awaited = j.sounds || 0; anew(); hisVersion = j.version || ""; if (on === "settings") $("setJai").textContent = hisVersion;
     const view = (j.touch || [])[0]; $("steer").classList.toggle("hidden", !view); $("steer").textContent = view === "Earth" ? "Steer the Earth" : "Steer " + view;
     const guest = j.role === "guest";
     document.body.classList.toggle("guest", guest);
     if (document.body.dataset.role !== j.role) { document.body.dataset.role = j.role; show(on); }
-    whose = guest ? String(j.name || "") : inApp ? "Without the PC" : j.tv && j.tv.there ? "On the TV" : ""; link(true);
-    if (j.core) { if (!inApp) follows(j.core.colours); layers = j.core.mind.map(l => l / 10); if (complex !== j.core.complex) { complex = j.core.complex; if (him) him.look(colours, complex); } }
+    whose = guest ? String(j.name || "") : j.tv && j.tv.there ? "On the TV" : ""; link(true);
+    if (j.core) { follows(j.core.colours); layers = j.core.mind.map(l => l / 10); if (complex !== j.core.complex) { complex = j.core.complex; if (him) him.look(colours, complex); } }
     if (!guest) $("mine").textContent = j.name ? "Logged in as " + j.name + "." : "";
     $("unread").textContent = j.whatsapp_unread ? j.whatsapp_unread + " on WhatsApp" : "";
     $("answers").textContent = j.auto_responder ? "He is answering your messages: " + j.auto_responder + "." : ""; $("answers").classList.toggle("hidden", !j.auto_responder);
@@ -997,27 +982,9 @@ async function poll() {
 setInterval(poll, 3000); poll();
 
 // ---- settings: what is there, this phone's own, and his: the rows of the settings window on the PC, each as the phone's own switch ----
-var hisVersion = "", turnOfApp = 0;
-document.body.classList.toggle("in-app", !!app);
-async function versions() {
-  clearTimeout(turnOfApp); if (on !== "settings") return;
-  $("setWhose").textContent = inApp ? "J.A.I. on this " + MINE : "J.A.I. on the PC"; $("setJai").textContent = hisVersion;
-  if (!app) return;
-  // (An app from before this page does not tell of itself: then the PC does, which put it there.)
-  const [own, pc] = await Promise.all([app("about").catch(() => null), inApp ? null : fetch("/api/phone/app?at=" + MINE).then((r) => r.ok ? r.json() : null).catch(() => null)]).then((all) => all.map((j) => j || {}));
-  const is = own.app || pc.app || "", until = Math.max(own.expires || 0, pc.until || 0), newer = !!pc.newest && !!is && pc.newest !== is;
-  $("setApp").textContent = is; $("setUntil").parentNode.classList.toggle("hidden", !until); $("setUntil").textContent = until ? new Date(until * 1000).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
-  $("setNew").classList.toggle("hidden", !pc.app || !!pc.doing); $("setNew").textContent = newer ? "Update to " + pc.newest + " now" : "Renew it now";
-  $("setNote").textContent = pc.doing ? pc.doing + ". The app closes by itself at the end: open it again then." : pc.why || (inApp ? "Your PC renews it as soon as it is there again." : pc.app ? "Your PC renews and updates it by itself, at home, while it is closed." : "");
-  if (pc.doing) turnOfApp = setTimeout(versions, 1500);
-}
-$("setNew").onclick = async () => {
-  $("setNew").classList.add("hidden"); $("setNote").textContent = "One moment";
-  await fetch("/api/phone/app", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ at: MINE }) }).catch(() => {});
-  turnOfApp = setTimeout(versions, 900);
-};
+var hisVersion = "";
 async function hisRows() {
-  if (inApp || document.body.classList.contains("guest")) return;
+  if (document.body.classList.contains("guest")) return;
   let rows; try { rows = (await (await fetch("/api/settings")).json()).rows || []; } catch (e) { return; }
   const open = [...document.querySelectorAll("#setHis details[open]")].map((d) => d.dataset.of), plain = (word) => word[0] + word.slice(1).toLowerCase();
   $("setHis").replaceChildren(...[...new Set(rows.map((r) => r.group))].map((of) => {
@@ -1116,7 +1083,7 @@ async function talkEnd(nothing) {
   } catch (e) { mine.remove(); put(waiting, "Link lost: " + e); }
   busy = false;
 }
-if (app || navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
   // (The key, or he himself: while he speaks, a touch silences him.)
   let down = 0, spoke = false;
   // (His core in the corner of a window of his is that key too.)
@@ -1284,7 +1251,7 @@ function show(name, back) {
   document.querySelectorAll(".screen").forEach(s => s.classList.toggle("on", s.id === "s-" + name));
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.to === (deeper ? came : name)));
   if (name !== "talk" && !$("text").value.trim()) document.body.classList.remove("writes");
-  $("toast").classList.remove("on"); if (name === "control") { poll(); if ($("p-tv").classList.contains("on")) hisApp(); } if (name === "account") phones(); if (name === "settings") { versions(); hisRows(); } wired(); watched(); if (wide) fit(); else place();
+  $("toast").classList.remove("on"); if (name === "control") { poll(); if ($("p-tv").classList.contains("on")) hisApp(); } if (name === "account") phones(); if (name === "settings") { $("setJai").textContent = hisVersion; hisRows(); } wired(); watched(); if (wide) fit(); else place();
   if (name !== "scan" && $("scanVideo").srcObject) stopScan();
 }
 document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => show(b.dataset.to));
@@ -1303,12 +1270,6 @@ function part(name) {
 }
 document.querySelectorAll("#parts button").forEach(b => b.onclick = () => part(b.dataset.part));
 try { if ($("p-" + localStorage.getItem("jai_part"))) part(localStorage.getItem("jai_part")); } catch (e) {}
-// (He runs in the app alone now: a page that is there for the PC has nothing to show.)
-function withoutPc() {
-  if (["touch", "send", "account"].includes(on)) show("talk");
-  if (!["p-music", "p-windows"].includes((document.querySelector(".part.on") || {}).id)) part("music");
-}
-
 // ---- his app on the TV: what is still missing for it, one thing after the other ---------
 var appAsked = 0;
 async function hisApp() {
@@ -1629,78 +1590,6 @@ $("docFile").onchange = async () => {
   $("docFile").value = "";
 };
 
-// ---- in his app (`ios/src/hub.rs`): the phone itself hears, speaks and plays, and goes on with it behind other apps --------
-if (app) {
-  // (An app is no page to zoom into: two quick touches on a key are two touches.)
-  document.querySelector("meta[name=viewport]").content += ", maximum-scale=1";
-  let wave = null, waits = null, awaitedThere = 0;
-  // (His voice sounds from the app. The page gets its wave, and draws him from that.)
-  audio = { state: "running", sampleRate: 48000, resume: async () => {}, suspend() {} };
-  ears = { getFloatTimeDomainData(to) {
-    const step = wave ? wave.rate / 48000 : 0, from = wave ? (performance.now() - wave.from) / 1000 * wave.rate : -1;
-    for (let i = 0; i < to.length; i++) { const at = from + i * step, a = at | 0; to[i] = at >= 0 && a + 1 < wave.of.length ? (wave.of[a] + (wave.of[a + 1] - wave.of[a]) * (at - a) - 128) / 128 : 0; }
-  } };
-  const quiet = () => { clearTimeout(waits); wave = voice = null; speaking = false; };
-  sounds = flows = onLockScreen = () => {};
-  session = (speaks) => { speaking = !!speaks; };
-  hush = () => { turn++; quiet(); app("hush").catch(() => {}); };
-  say = async (text) => { if ($("speak").checked && text) app("say", { text }).catch(() => {}); };
-  listen = (wanted) => { hears = wanted; held = false; $("listen").checked = wanted; app("radio", { on: wanted }).catch((e) => toast(e.message)); };
-  earOn = async () => { const j = await app("ear", { on: true }); if (j.error) throw new Error(j.error); };
-  shut = () => { app("ear", { on: false }).catch(() => {}); };
-  anew = () => { if (awaited !== awaitedThere) { awaitedThere = awaited; app("set", { awaited }).catch(() => {}); } };
-  // The talk key: the app hears until his sentence is over or the key is let go, and answers with what he said to it.
-  let mine = null, waiting = null;
-  const written = () => { if (mine) return; talk = null; sirs = 0; $("talk").classList.remove("live"); busy = true; mine = add("…", "sir"); waiting = add("…", "jai"); };
-  opens = () => { app("talk/open").catch(() => {}); };
-  talkEnd = async (nothing) => { press++; if (talk) app("talk/end", { nothing: !!nothing }).catch(() => {}); };
-  talkStart = async () => {
-    if (talk || busy) return;
-    quiet(); turn++; press++; talk = {}; $("talk").classList.add("live");
-    app("talk").catch((e) => ({ error: "Link lost: " + e })).then((j) => {
-      const nothing = j.nothing; if (!nothing) written();
-      if (!nothing) { put(mine, j.heard || "(nothing heard)"); put(waiting, j.reply || j.error || j.did || "Done."); if (on === "view") toast(j.reply || j.error || j.did || "I did not catch that."); shows(j); }
-      talk = mine = waiting = null; busy = false; sirs = 0; $("talk").classList.remove("live");
-    });
-    // (Who lets go in the same moment is heard after it began.)
-    await new Promise((on) => setTimeout(on, 120));
-  };
-  const told = (j) => {
-    if (j.ear) {
-      $("ear").checked = j.ear.on; $("free").lastChild.textContent = !j.ear.on ? "Hands-free" : j.ear.hears ? "He listens" : "He hears nothing"; $("free").classList.toggle("lost", j.ear.on && !j.ear.hears);
-      if (j.ear.why) toast(j.ear.why);
-      hears = !!j.radio; $("listen").checked = hears;
-    }
-    if (j.sirs !== undefined && talk) sirs = j.sirs;
-    if (j.talk === "over") written();
-    if (j.says) { const of = Uint8Array.from(atob(j.says.wave), (c) => c.charCodeAt(0)), comes = { of, rate: j.says.rate, from: performance.now() + j.says.in }; speaking = true; clearTimeout(waits); waits = setTimeout(() => { voice = { stop() {} }; wave = comes; }, j.says.in); }
-    else if (j.says === null) quiet();
-    if (j.heard) { add(j.heard.heard, "sir"); add(j.heard.reply || j.heard.error || j.heard.did || "Done.", "jai"); shows(j.heard); }
-    if (j.place) onFix({ coords: j.place });
-    // (How much of him is on the phone itself, for where there is no line to the PC.)
-    if (j.along && j.along[1]) { const [have, all] = j.along; $("along").textContent = have >= all ? "He answers on this " + MINE + " without the PC too." : "Without the PC: " + Math.floor(100 * have / all) + " % of him is here. The rest comes over the Wi-Fi at home."; }
-  };
-  const shown = plays; plays = async (m) => {
-    if (!m || !m.playing) { const j = await app("plays").catch(() => ({})); if (j.plays) m = { title: "Music on this " + MINE, artist: "", playing: true }; }
-    shown(m);
-  };
-  // The bar at the bottom is the phone's own, of its glass (`Glass` in ios/src/app.rs), and so is the rail at the side of a wide
-  // screen: the page says what stands on it and keeps clear of it. A touch on it calls `show` here.
-  const wide = matchMedia("(min-width:640px), (min-width:560px) and (max-height:480px)"), root = document.documentElement, is = document.body.classList; let said = "", tall = 0, side = false; try { side = localStorage.getItem("jai_rail") === "yes"; } catch (e) {}
-  const bar = () => {
-    const keys = [...document.querySelectorAll("#tabs button")].filter((b) => getComputedStyle(b).display !== "none").map((b) => [b.dataset.to, b.textContent.trim()]), writes = innerHeight - (window.visualViewport || window).height > 120;
-    const low = !wide.matches, here = on === "view" || is.contains("out") || is.contains("wait") ? null : TABS.includes(on) ? on : came, now = JSON.stringify({ keys, at: low ? here : null, side: low ? null : here, tint: colours.accent, size: [innerWidth, innerHeight] });
-    root.classList.toggle("glass", low); root.classList.toggle("rail", side && !low); root.style.setProperty("--bar", low && here && !writes ? tall + "px" : "0px");
-    // (An app from before the rail says nothing of it: there the page's own keys stay. Kept, so that they never show for a moment at a start.)
-    if (now !== said) { said = now; app("bar", JSON.parse(now)).then((j) => { const has = low || !here ? side : !!j.side; if (tall !== j.tall || side !== has) { tall = j.tall; side = has; try { localStorage.setItem("jai_rail", has ? "yes" : ""); } catch (e) {} bar(); } place(); }, () => { said = ""; }); }
-  };
-  new MutationObserver(bar).observe(document.body, { attributes: true, attributeFilter: ["class", "data-on"] }); wide.onchange = bar; (window.visualViewport || window).addEventListener("resize", bar);
-  const dressed = wear; wear = (c) => { dressed(c); bar(); }; bar();
-  new EventSource("/app/events").onmessage = (e) => told(JSON.parse(e.data));
-  const set = () => app("set", { at: MINE, aloud: $("speak").checked }).then(told, () => {});
-  $("speak").addEventListener("change", set); set();
-  if (!navigator.vibrate) navigator.vibrate = () => { app("tap").catch(() => {}); return true; };
-}
 </script>
 </body>
 </html>

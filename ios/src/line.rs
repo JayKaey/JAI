@@ -19,8 +19,6 @@ const FRESH: Duration = Duration::from_secs(50);
 const WAITS: usize = 256 * 1024;
 const COOKIE: &str = "__Host-jai";
 const NO_LINE: &str = "No connection to the PC.";
-/// What his page may do, as the PC itself says it.
-pub const RULES: &str = "X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'\r\n";
 
 fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
     what.lock().unwrap_or_else(|e| e.into_inner())
@@ -453,6 +451,12 @@ impl Places {
             }
         }
         out.into_bytes()
+    }
+
+    /// Whoever was logged in is so no longer.
+    pub fn logged_out(&self) {
+        self.keeper.keep("key", "");
+        lock(&self.now).key.clear();
     }
 
     /// The phone is somewhere else now: in another Wi-Fi, or in none.

@@ -43,6 +43,7 @@ objc2-ui-kit = "0.3"
 objc2-core-foundation = "0.3"
 objc2-core-graphics = "0.3"
 objc2-quartz-core = "0.3"
+objc2-metal = "0.3"
 objc2-avf-audio = "0.3"
 objc2-av-foundation = "0.3"
 objc2-event-kit = "0.3"
@@ -50,6 +51,8 @@ objc2-user-notifications = "0.3"
 objc2-media-player = "0.3"
 objc2-contacts = "0.3"
 objc2-core-location = "0.3"
+# His core, as the HUD draws it.
+jai-web = { path = "../web" }
 jai = { path = "..", default-features = false, optional = true }
 jai-phone-sound = { path = "sound", optional = true }
 
@@ -58,3 +61,13 @@ opt-level = "s"
 lto = true
 codegen-units = 1
 strip = true
+
+# (He is reckoned anew for every picture: as fast as it goes.)
+[profile.release.package.jai-web]
+opt-level = 3
+[profile.release.package.egui]
+opt-level = 3
+[profile.release.package.epaint]
+opt-level = 3
+[profile.release.package.emath]
+opt-level = 3

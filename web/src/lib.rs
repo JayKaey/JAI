@@ -123,8 +123,12 @@ impl Stage {
             }
         });
         let of = |id: TextureId| if let TextureId::Managed(n) = id { n as u32 } else { u32::MAX };
+        #[cfg(target_arch = "wasm32")]
         let named = self.ctx.tex_manager();
+        #[cfg(target_arch = "wasm32")]
         let bare = |id: TextureId| holo::BY_THE_CARD.load(std::sync::atomic::Ordering::Relaxed) && named.read().meta(id).is_some_and(|meta| meta.name == "holo-bloom");
+        #[cfg(not(target_arch = "wasm32"))]
+        let bare = |_: TextureId| false;
         self.pictures = out
             .textures_delta
             .set
@@ -150,7 +154,7 @@ impl Stage {
 }
 
 /// His colours, which of his cores, and a number to draw chance from.
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn look(accent: u32, deep: u32, ink: u32, void: u32, alert: u32, complex: u32, chance: u32) {
     CHANCE.set(u64::from(chance) << 8 | 1);
     with(|s| {
@@ -160,6 +164,7 @@ pub extern "C" fn look(accent: u32, deep: u32, ink: u32, void: u32, alert: u32, 
 }
 
 /// Whether the page's graphics card blurs and colours his glow.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub extern "C" fn glow(by_the_card: u32) {
     holo::BY_THE_CARD.store(by_the_card != 0, std::sync::atomic::Ordering::Relaxed);
@@ -167,7 +172,7 @@ pub extern "C" fn glow(by_the_card: u32) {
 
 /// What he is doing (0 nothing, 1 listening, 2 thinking, 3 speaking), whether he sleeps, whether nothing has happened for
 /// a while, and whether an order has just failed.
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn state(mood: u32, asleep: u32, idle: u32, failed: u32) {
     with(|s| {
         s.core.set_mood([Mood::Rest, Mood::Listening, Mood::Thinking, Mood::Speaking][mood.min(3) as usize]);
@@ -181,13 +186,13 @@ pub extern "C" fn state(mood: u32, asleep: u32, idle: u32, failed: u32) {
 }
 
 /// How hard each layer of his mind works, and how loud Sir is (0-1).
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn mind(hearing: f32, language: f32, tools: f32, memory: f32, sir: f32) {
     with(|s| (s.feed.layers, s.feed.heard) = ([hearing, language, tools, memory], sir));
 }
 
 /// Room for `n` samples of his voice.
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn sound(n: usize) -> *mut f32 {
     with(|s| {
         s.sound.resize(n, 0.0);
@@ -196,7 +201,7 @@ pub extern "C" fn sound(n: usize) -> *mut f32 {
 }
 
 /// He hears the samples written there: their loudness and pitch move him.
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn hear(rate: f32, loud: f32, speaking: u32) {
     with(|s| {
         s.feed.voice = loud;
@@ -206,7 +211,7 @@ pub extern "C" fn hear(rate: f32, loud: f32, speaking: u32) {
 
 /// One picture of him `radius` large about (`x`, `y`), in points; `voice_alone`: nothing but his voice. What is new in
 /// textures and what is to be drawn stand in `table` then; the numbers of both, the textures' in the upper half.
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub extern "C" fn frame(dt: f32, width: f32, height: f32, ppp: f32, x: f32, y: f32, radius: f32, voice_alone: u32, day_secs: f32) -> u32 {
     with(|s| {
@@ -217,12 +222,19 @@ pub extern "C" fn frame(dt: f32, width: f32, height: f32, ppp: f32, x: f32, y: f
 }
 
 /// `dt` seconds on with no picture: another worker draws this one.
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn skip(dt: f32, day_secs: f32) {
     with(|s| s.step(dt, day_secs));
 }
 
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn table() -> *const u32 {
     with(|s| s.table.as_ptr())
+}
+
+/// What `frame` has drawn, for a program it is built into (the phone's app): what is new in its textures (each with its place, its
+/// size and whether it is a whole new one), and the meshes.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn drawn<T>(shows: impl FnOnce(&[(u32, [usize; 4], u32, Vec<Color32>)], &[(u32, egui::Mesh)]) -> T) -> T {
+    with(|s| shows(&s.pictures, &s.meshes))
 }

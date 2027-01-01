@@ -1,5 +1,5 @@
-//! For the pictures GitHub's simulator takes (`--features demo`, never in the app itself): his page with made-up answers in
-//! place of a PC.
+//! For the pictures GitHub's simulator takes (`--features demo`, never in the app itself): the app with made-up answers in place of
+//! a PC.
 
 use crate::door::Answer;
 use serde_json::json;
@@ -15,6 +15,7 @@ pub fn answer(path: &str) -> Option<Answer> {
         return None;
     }
     Some(Answer::json(&match path {
+        "/api/state" if part() == "lost" => return Some(Answer { status: 503, form: "application/json", body: b"{}".to_vec() }),
         "/api/state" if part() != "gate" => json!({
             "role": "sir", "version": env!("CARGO_PKG_VERSION"), "name": "Max Mustermann", "touch": [], "sounds": 0, "state": "idle", "detail": "", "outbox": [], "whatsapp_unread": 2,
             "telemetry": { "cpu_usage_pct": 12, "ram_used_gb": 9.4, "gpu": { "utilization_pct": 3 } }, "guardian": { "processes": [], "notifications": [] },
@@ -22,23 +23,71 @@ pub fn answer(path: &str) -> Option<Answer> {
             "board": [{ "id": "weather", "title": "Weather", "text": "", "on": "pc", "goes": true }], "views": [{ "id": "earth", "title": "Earth" }, { "id": "chess", "title": "Chess" }],
             "lists": [{ "id": "l", "title": "Shopping", "items": [{ "text": "Milk", "done": false }, { "text": "Bread", "done": true }] }],
             "core": { "colours": { "accent": "#ffd400", "deep": "#ff8a00", "ink": "#eef3f7", "void": "#000000", "alert": "#ff3b30" }, "complex": false, "state": "idle", "mind": [2, 1, 0, 3] },
-            "tv": { "known": true, "there": false, "shows": null }, "music": { "app": "Spotify", "title": "A Song", "artist": "A Band", "playing": true, "position": 61.0, "length": 214.0 },
+            "tv": { "known": true, "there": false, "shows": null }, "workout": { "scheduled": [{ "date": "2027-01-02", "title": "Legs", "uid": "u" }], "records": [{ "exercise": "Squat", "estimated_1rm": 112.5 }, { "exercise": "Bench press", "estimated_1rm": 84.0 }], "progression": [{ "exercise": "Squat", "date": "2026-10-04", "estimated_1rm": 92.0 }, { "exercise": "Squat", "date": "2026-11-01", "estimated_1rm": 99.0 }, { "exercise": "Squat", "date": "2026-11-22", "estimated_1rm": 97.5 }, { "exercise": "Squat", "date": "2026-12-28", "estimated_1rm": 112.5 }, { "exercise": "Bench press", "date": "2026-12-20", "estimated_1rm": 84.0 }] },
+            "music": { "app": "Spotify", "title": "A Song", "artist": "A Band", "playing": true, "position": 61.0, "length": 214.0 },
         }),
         "/api/state" => return Some(Answer { status: 403, form: "application/json", body: b"{\"error\":\"log in\"}".to_vec() }),
         "/api/themes" => json!({ "current": "stark_gold", "themes": [{ "id": "stark_gold", "label": "STARK GOLD", "colours": { "accent": "#ffd400", "deep": "#ff8a00", "ink": "#eef3f7", "void": "#000000", "alert": "#ff3b30" } }] }),
+        "/api/phone/app" => json!({ "app": env!("CARGO_PKG_VERSION"), "until": 1_799_404_860, "newest": "3.999.0", "doing": null, "why": "" }),
+        "/api/phones" => json!({ "short": false, "phones": [{ "id": "a", "label": "iPhone", "here": true, "seen": 1_798_800_000 }, { "id": "b", "label": "iPad", "here": false, "seen": 1_798_790_000 }, { "id": "c", "label": "Chrome on Windows", "here": false, "seen": 1_798_000_000 }] }),
+        "/api/settings" => json!({ "rows": [
+            { "group": "LOOK", "name": "Theme", "explain": "The colours of everything he shows.", "kind": "pick", "value": { "at": "stark_gold", "all": [["stark_gold", "STARK GOLD"], ["mono", "MONO"]] } },
+            { "group": "LOOK", "name": "Core", "explain": "The instrument of rings, or his mind as a globe cut open.", "kind": "keys", "value": [["SIMPLE", false], ["COMPLEX", true]] },
+            { "group": "LOOK", "name": "Opacity", "explain": "How solid the black behind his light is. Lower lets your wallpaper through, Wallpaper Engine's too.", "kind": "size", "value": [0.8, 0.15, 1.0] },
+            { "group": "LOOK", "name": "How he addresses you", "explain": "Sir, your name or anything else; empty, and he leaves the title out.", "kind": "text", "value": "Sir" },
+            { "group": "LOOK", "name": "Display finish", "explain": "Scan lines, a fine grain and darker edges: the HUD reads as light on glass.", "kind": "switch", "value": true },
+            { "group": "SCREENS", "name": "Corner orb", "explain": "The orb comes out to a corner while your windows cover the core.", "kind": "switch", "value": false },
+            { "group": "VOICE", "name": "Only obey me", "explain": "He answers to your voice alone, and learns it as you speak.", "kind": "switch", "value": true },
+            { "group": "PRESENCE", "name": "Idle screen", "explain": "Unused for five minutes, the HUD dims to the clock.", "kind": "switch", "value": true },
+            { "group": "NOTICES", "name": "Call mode", "explain": "While you are in a call he says nothing unprompted.", "kind": "switch", "value": true },
+            { "group": "TOOLS", "name": "Remember my music", "explain": "The songs you listen to, kept on this PC alone.", "kind": "switch", "value": true } ] }),
         path if path.starts_with("/api/") => json!({ "ok": true }),
         _ => return None,
     }))
 }
 
-/// The page opens at that part, with some talk in it.
-pub fn page(page: String) -> String {
-    let does = match part().as_str() {
-        "gate" | "inside" | "touched" => String::new(),
-        "talk" => "add('What time is it?', 'sir'); add('It is 9:41, Sir.', 'jai');".into(),
-        window if window.starts_with("inside-") => format!("const his = setInterval(() => {{ if (inside) {{ clearInterval(his); look('{0}', '{0}'); }} }}, 300);", &window[7..]),
-        "hands" => "$('ear').click();".into(),
-        other => format!("show('{other}');"),
+/// One of the app's own pages, as its part is called: "own-settings".
+#[cfg(target_os = "ios")]
+pub fn own() -> Option<crate::pages::Id> {
+    use crate::pages::Id;
+    Some(match part().strip_prefix("own-")? {
+        "settings" => Id::Settings,
+        "look" => Id::His("LOOK".into()),
+        "colours" => Id::Colours,
+        "lists" => Id::Lists,
+        "where" => Id::Where,
+        "devices" => Id::Devices,
+        "password" => Id::Password,
+        "workout" => Id::Workout,
+        "scan" => Id::Scan,
+        _ => Id::Send,
+    })
+}
+
+/// What the PC would send for a window of his: all of it, and then a piece at the lower right.
+#[cfg(target_os = "ios")]
+#[allow(deprecated)]
+pub fn drawing(w: f64, h: f64) -> Vec<Vec<u8>> {
+    use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+    use objc2_foundation::NSString;
+    use objc2_ui_kit::*;
+    let piece = |x: f64, y: f64, size: CGSize, icon: &str, colour: &UIColor| {
+        UIGraphicsBeginImageContext(size);
+        UIColor::blackColor().setFill();
+        UIRectFill(CGRect::new(CGPoint::new(0.0, 0.0), size));
+        colour.setFill();
+        UIRectFill(CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(size.width, 9.0)));
+        let sign = UIImage::systemImageNamed(&NSString::from_str(icon)).map(|i| i.imageWithTintColor(colour));
+        // (At the upper left: the right way up, and not mirrored.)
+        sign.inspect(|i| i.drawInRect(CGRect::new(CGPoint::new(40.0, 40.0), CGSize::new(size.width / 3.0, size.width / 4.0))));
+        let picture = UIGraphicsGetImageFromCurrentImageContext();
+        UIGraphicsEndImageContext();
+        let mut all: Vec<u8> = [x, y, size.width, size.height, w, h].iter().flat_map(|n| (*n as u16).to_le_bytes()).collect();
+        all.extend(picture.and_then(|p| p.jpeg_representation(0.8)).map(|d| d.to_vec()).unwrap_or_default());
+        all
     };
-    page.replace("</body>", &format!("<script>setTimeout(() => {{ {does} }}, 2500);</script></body>"))
+    vec![
+        piece(0.0, 0.0, CGSize::new(w, h), "textformat.abc", &UIColor::systemYellowColor()),
+        piece(w / 2.0, h * 0.75, CGSize::new(w / 2.0, h / 4.0), "1.square", &UIColor::systemOrangeColor()),
+    ]
 }

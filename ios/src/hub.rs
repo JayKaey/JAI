@@ -1,21 +1,21 @@
-//! What the app does besides showing his page: it hears (the talk key, and "Hands-free" also behind other apps and with the
-//! screen off), speaks with his voice, plays the PC's sound, and carries out what the PC asks of the phone. The page is told
-//! of it (`/app/events`) and asks for it (`/app/…`). The phone's own frameworks stand behind `Phone`.
+//! What the app does besides showing him: it hears (the talk key, and "Hands-free" also behind other apps and with the screen off),
+//! speaks with his voice, plays the PC's sound, and carries out what the PC asks of the phone. Its pages are told of it
+//! (`Phone::told`). The phone's own frameworks stand behind `Phone`.
 
 use crate::actions::{self, Action};
-use crate::door::{Answer, Ask, House};
+#[cfg(feature = "demo")]
+use crate::door::Answer;
+use crate::door::House;
 use crate::ear::{Ear, Heard, Talk};
 use crate::line::{Keeper, Places};
 use crate::wav;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use serde_json::{json, Value};
-use std::collections::VecDeque;
 use std::io::Write;
-use std::net::TcpStream;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -35,20 +35,16 @@ pub trait Phone: Send + Sync + 'static {
     fn hush(&self);
     /// In the phone's own voice: where his can't be had.
     fn plainly(&self, text: &str);
-    /// What the PC plays, from this address; None: no more.
-    fn radio(&self, from: Option<String>);
     fn act(&self, order: Action, done: Done);
     /// What the PC is told of the phone.
     fn about(&self) -> Value;
     /// Until when the app's signature holds (s since 1970), since the PC renewed it.
     fn holds(&self, until: i64);
-    fn place(&self, on: bool);
     fn tap(&self);
     /// Whether the phone itself plays something: its own Spotify.
     fn plays(&self) -> bool;
-    /// The bar at the bottom or the rail at the side, as his page wants it (its keys, the one it is at, his colour): how tall the bar
-    /// stands there, and whether the rail does.
-    fn bar(&self, wanted: &Value) -> (f64, bool);
+    /// What the app's pages are told.
+    fn told(&self, _what: &Value) {}
 }
 
 /// The key he talks at is down, or his sentence goes on.
@@ -64,7 +60,7 @@ struct Now {
     ear: bool,
     /// Why he hears nothing though he is to ("A call has the microphone.").
     deaf: String,
-    /// What this phone calls itself on his page.
+    /// What this phone calls itself.
     at: String,
     aloud: bool,
     radio: bool,
@@ -84,9 +80,6 @@ pub struct Hub {
     keeper: Arc<dyn Keeper>,
     phone: OnceLock<Box<dyn Phone>>,
     now: Mutex<Now>,
-    pages: Mutex<Vec<Sender<String>>>,
-    /// What he heard while no page was there.
-    missed: Mutex<VecDeque<String>>,
     talking: Mutex<Option<Talking>>,
     /// What he answered to the talk key's sentence before it was over. (Held while he is being asked.)
     early: Mutex<Option<Value>>,
@@ -130,8 +123,6 @@ impl Hub {
             keeper,
             phone: OnceLock::new(),
             now: Mutex::new(Now { aloud, at: "phone".into(), ..Default::default() }),
-            pages: Mutex::default(),
-            missed: Mutex::default(),
             talking: Mutex::default(),
             early: Mutex::default(),
             done: Mutex::default(),
@@ -247,10 +238,10 @@ impl Hub {
         self.phone.get().map(AsRef::as_ref)
     }
 
-    /// Tells every page that listens.
     fn tell(&self, what: &Value) {
-        let line = what.to_string();
-        lock(&self.pages).retain(|page| page.send(line.clone()).is_ok());
+        if let Some(phone) = self.phone() {
+            phone.told(what);
+        }
     }
 
     fn ear_now(&self) -> Value {
@@ -361,16 +352,7 @@ impl Hub {
         if answer["heard"].as_str().unwrap_or("").is_empty() {
             return false;
         }
-        let line = json!({ "heard": answer });
-        if lock(&self.pages).is_empty() {
-            let mut missed = lock(&self.missed);
-            missed.push_back(line.to_string());
-            if missed.len() > 20 {
-                missed.pop_front();
-            }
-        } else {
-            self.tell(&line);
-        }
+        self.tell(&json!({ "heard": answer }));
         self.answers(&answer);
         true
     }
@@ -390,7 +372,7 @@ impl Hub {
         }
     }
 
-    fn ear(&self, on: bool) -> Result<(), String> {
+    pub fn ear(&self, on: bool) -> Result<(), String> {
         let phone = self.phone().ok_or("The app is still starting.")?;
         if on {
             phone.microphone(true)?;
@@ -417,16 +399,16 @@ impl Hub {
 
     // ---- the talk key ----
 
-    /// From the touch until the answer, which is what the page gets.
-    fn talk(self: &Arc<Self>, open: bool) -> Answer {
-        let Some(phone) = self.phone() else { return Answer::json(&json!({ "error": "The app is still starting." })) };
+    /// From the touch until the answer.
+    pub fn talk(self: &Arc<Self>, open: bool) -> Value {
+        let Some(phone) = self.phone() else { return json!({ "error": "The app is still starting." }) };
         self.hush();
         let (ends, ended) = channel();
         *lock(&self.early) = None;
         *lock(&self.talking) = Some(Talking { heard: Talk::new(), open, ends });
         if let Err(why) = phone.microphone(true) {
             *lock(&self.talking) = None;
-            return Answer::json(&json!({ "error": why }));
+            return json!({ "error": why });
         }
         phone.tap();
         let pcm = ended.recv_timeout(Duration::from_secs(70)).ok().flatten();
@@ -434,7 +416,7 @@ impl Hub {
         if !lock(&self.now).ear {
             let _ = phone.microphone(false);
         }
-        let Some(pcm) = pcm else { return Answer::json(&json!({ "nothing": true })) };
+        let Some(pcm) = pcm else { return json!({ "nothing": true }) };
         self.tell(&json!({ "talk": "over" }));
         let at = {
             let mut now = lock(&self.now);
@@ -451,13 +433,19 @@ impl Hub {
         });
         lock(&self.now).busy = false;
         self.answers(&answer);
-        Answer::json(&answer)
+        answer
     }
 
-    /// "Hey Siri, Jay": he listens at once, and his page shows what came of it.
+    /// The key was only tapped: he hears by himself when the sentence is over.
+    pub fn opens(&self) {
+        if let Some(talking) = lock(&self.talking).as_mut() {
+            talking.open = true;
+        }
+    }
+
+    /// "Hey Siri, Jay": he listens at once, and the conversation shows what came of it.
     pub fn talk_now(self: &Arc<Self>) {
         let answer = self.talk(true);
-        let answer: Value = serde_json::from_slice(&answer.body).unwrap_or_default();
         if answer["nothing"] != true {
             self.tell(&json!({ "heard": answer }));
         }
@@ -479,7 +467,7 @@ impl Hub {
     }
 
     /// The sentence is over, or the key was let go (`nothing`: it was no sentence).
-    fn talked(&self, nothing: bool) {
+    pub fn talked(&self, nothing: bool) {
         if let Some(talking) = lock(&self.talking).take() {
             let pcm = talking.heard.end();
             let _ = talking.ends.send((!nothing && pcm.len() >= 4800).then_some(pcm));
@@ -527,13 +515,13 @@ impl Hub {
                 now.says = Some(starts + long);
                 starts
             };
-            // (His page draws him from it: every third sample, in eight bits, and in how long it begins.)
+            // (He is drawn from it: every third sample, in eight bits, and in how long it begins.)
             let seen: Vec<u8> = sound.chunks(3).map(|s| ((s[0] >> 8) + 128) as u8).collect();
             self.tell(&json!({ "says": { "in": starts.saturating_duration_since(Instant::now()).as_millis() as u64, "rate": rate / 3, "wave": STANDARD.encode(seen) } }));
             phone.speak(sound, rate);
         }
         lock(&self.now).more = false;
-        // (His page draws him until the last of it has sounded.)
+        // (He is drawn until the last of it has sounded.)
         loop {
             let until = lock(&self.now).says;
             let Some(left) = until.filter(|_| self.turn.load(Ordering::Acquire) == mine).map(|until| until.saturating_duration_since(Instant::now())) else { return };
@@ -602,7 +590,22 @@ impl Hub {
         }
     }
 
-    /// Where the phone is, told to his page (which shows it and tells the PC).
+    /// What the phone is itself ("iPad"), whether answers are spoken, and which sounds he waits for.
+    pub fn knows(&self, at: Option<&str>, aloud: Option<bool>, awaited: Option<u64>) {
+        let mut now = lock(&self.now);
+        if let Some(at) = at {
+            now.at = at.to_string();
+        }
+        if let Some(aloud) = aloud.filter(|aloud| *aloud != now.aloud) {
+            now.aloud = aloud;
+            self.keeper.keep("aloud", if aloud { "yes" } else { "no" });
+        }
+        if let Some(awaited) = awaited {
+            now.awaited = awaited.min(2) as u8;
+        }
+    }
+
+    /// Where the phone is.
     pub fn placed(&self, place: &Value) {
         self.tell(&json!({ "place": place }));
     }
@@ -621,125 +624,12 @@ impl Hub {
     }
 }
 
-/// His house with the pages that came with the app.
-pub struct Home {
-    pub hub: Arc<Hub>,
-    /// Where the radio is heard: the door's own address and its pass.
-    pub radio: OnceLock<Box<dyn Fn() -> String + Send + Sync>>,
-}
+/// What the app has to say to what goes through its door: the phone itself may be playing something, and then "pause" means the phone.
+pub struct Home(pub Arc<Hub>);
 
 impl House for Home {
-    fn ask(&self, ask: &Ask) -> Answer {
-        let hub = &self.hub;
-        let said: Value = serde_json::from_slice(&ask.body).unwrap_or_default();
-        let fine = || Answer::json(&json!({ "ok": true }));
-        match ask.path.as_str() {
-            "/app/ear" => match hub.ear(said["on"] == true) {
-                Ok(()) => Answer::json(&hub.ear_now()),
-                Err(why) => Answer::json(&json!({ "error": why })),
-            },
-            "/app/talk" => hub.talk(said["open"] == true),
-            "/app/talk/open" => {
-                if let Some(talking) = lock(&hub.talking).as_mut() {
-                    talking.open = true;
-                }
-                fine()
-            }
-            "/app/talk/end" => {
-                hub.talked(said["nothing"] == true);
-                fine()
-            }
-            "/app/say" => {
-                hub.says(said["text"].as_str().unwrap_or(""));
-                fine()
-            }
-            "/app/hush" => {
-                hub.hush();
-                fine()
-            }
-            "/app/radio" => {
-                let on = said["on"] == true;
-                if let Some(phone) = hub.phone() {
-                    phone.radio(on.then(|| self.radio.get().map(|of| of())).flatten());
-                }
-                hub.radio_is(on);
-                fine()
-            }
-            "/app/place" => {
-                if let Some(phone) = hub.phone() {
-                    phone.place(true);
-                }
-                fine()
-            }
-            "/app/tap" => {
-                if let Some(phone) = hub.phone() {
-                    phone.tap();
-                }
-                fine()
-            }
-            // (What the phone itself plays no app is told by name.)
-            // (Its version, and until when its signature holds: for the settings page.)
-            "/app/about" => Answer::json(&hub.phone().map_or(Value::Null, |phone| phone.about())),
-            "/app/plays" => Answer::json(&json!({ "plays": !hub.plays().is_empty() })),
-            "/app/bar" => {
-                let (tall, side) = hub.phone().map(|phone| phone.bar(&said)).unwrap_or_default();
-                Answer::json(&json!({ "tall": tall, "side": side }))
-            }
-            // What the page knows: what it stands on, whether answers are spoken, and which sounds he waits for.
-            "/app/set" => {
-                let mut now = lock(&hub.now);
-                if let Some(at) = said["at"].as_str() {
-                    now.at = at.to_string();
-                }
-                if let Some(aloud) = said["aloud"].as_bool() {
-                    now.aloud = aloud;
-                    hub.keeper.keep("aloud", if aloud { "yes" } else { "no" });
-                }
-                if let Some(awaited) = said["awaited"].as_u64() {
-                    now.awaited = awaited.min(2) as u8;
-                }
-                drop(now);
-                Answer::json(&hub.ear_now())
-            }
-            _ => Answer { status: 404, form: "text/plain", body: Vec::new() },
-        }
-    }
-
-    fn tell(&self, mut page: TcpStream) {
-        let (to, from) = channel();
-        let missed: Vec<String> = lock(&self.hub.missed).drain(..).collect();
-        for line in std::iter::once(self.hub.ear_now().to_string()).chain(missed) {
-            let _ = to.send(line);
-        }
-        lock(&self.hub.pages).push(to);
-        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
-        let mut sends = |text: &str| page.write_all(text.as_bytes()).is_ok();
-        if !sends(head) {
-            return;
-        }
-        loop {
-            let goes = match from.recv_timeout(Duration::from_secs(10)) {
-                Ok(line) => sends(&format!("data: {line}\n\n")),
-                // (A page that is gone is noticed by what can't be sent to it.)
-                Err(RecvTimeoutError::Timeout) => sends(":\n\n"),
-                Err(RecvTimeoutError::Disconnected) => false,
-            };
-            if !goes {
-                return;
-            }
-        }
-    }
-
     fn adds(&self) -> &'static str {
-        if self.hub.plays().is_empty() { "" } else { "X-Phone-Plays: 1\r\n" }
-    }
-
-    fn brought(&self, path: &str) -> Option<(&'static str, Vec<u8>)> {
-        #[cfg(feature = "demo")]
-        if path == "/satellite" {
-            return crate::brought::file(path).map(|(form, page)| (form, crate::demo::page(String::from_utf8_lossy(&page).into_owned()).into_bytes()));
-        }
-        crate::brought::file(path)
+        if self.0.plays().is_empty() { "" } else { "X-Phone-Plays: 1\r\n" }
     }
 
     #[cfg(feature = "demo")]
@@ -763,9 +653,9 @@ mod tests {
         fn keep(&self, _: &str, _: &str) {}
     }
 
-    #[derive(Default)]
     struct Pretended {
         spoken: Arc<AtomicUsize>,
+        told: Mutex<Sender<String>>,
     }
     impl Phone for Pretended {
         fn microphone(&self, _: bool) -> Result<(), String> {
@@ -776,18 +666,16 @@ mod tests {
         }
         fn hush(&self) {}
         fn plainly(&self, _: &str) {}
-        fn radio(&self, _: Option<String>) {}
         fn act(&self, _: Action, _: Done) {}
         fn about(&self) -> Value {
             json!({})
         }
         fn holds(&self, _: i64) {}
-        fn place(&self, _: bool) {}
         fn plays(&self) -> bool {
             false
         }
-        fn bar(&self, _: &Value) -> (f64, bool) {
-            (0.0, false)
+        fn told(&self, what: &Value) {
+            let _ = lock(&self.told).send(what.to_string());
         }
         fn tap(&self) {}
     }
@@ -832,11 +720,10 @@ mod tests {
     fn the_talk_key_gives_the_answer_before_he_has_said_it_and_he_ends() {
         let drawer = || Drawer(pc());
         let hub = Hub::new(Places::new(Box::new(drawer())), Arc::new(drawer()));
-        let phone = Pretended::default();
+        let (to, page) = channel();
+        let phone = Pretended { spoken: Arc::default(), told: Mutex::new(to) };
         let spoken = Arc::clone(&phone.spoken);
         hub.on(Box::new(phone));
-        let (to, page) = channel();
-        lock(&hub.pages).push(to);
         let of = Arc::clone(&hub);
         let asked = std::thread::spawn(move || of.talk(false));
         while lock(&hub.talking).is_none() {
@@ -845,9 +732,9 @@ mod tests {
         hub.hears(&[0.1; 48_000], 48_000.0);
         std::thread::sleep(Duration::from_millis(150));
         hub.talked(false);
-        let answer: Value = serde_json::from_slice(&asked.join().unwrap().body).unwrap();
+        let answer = asked.join().unwrap();
         assert_eq!(answer["reply"], "Ten past two. Good night.");
-        // What the page is told: his sentence is over, two pieces of his voice, and the end of it.
+        // What the pages are told: his sentence is over, two pieces of his voice, and the end of it.
         let mut told = Vec::new();
         while !told.iter().any(|l: &String| l.contains(r#""says":null"#)) {
             told.push(page.recv_timeout(Duration::from_secs(5)).expect("he ends"));

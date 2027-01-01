@@ -1,0 +1,1017 @@
+//! What stands on the app's own pages, and what a touch on it does: plain data, made from what the PC said, which `screens.rs`
+//! draws with Apple's own lists. Nothing here knows of a phone, so all of it is tried without one.
+
+use serde_json::{json, Value};
+use std::collections::HashMap;
+
+/// A page of the app's own.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Id {
+    More,
+    Settings,
+    /// One group of his settings ("LOOK").
+    His(String),
+    Colours,
+    Lists,
+    Where,
+    Devices,
+    Password,
+    Send,
+    /// The Control key's page: one of its parts at a time.
+    Control,
+    /// What runs on the PC, and its notices.
+    Runs,
+    Notices,
+    /// A channel of the TV's gets its number.
+    Channel,
+    /// Logged out: a name and a password, or an account asked for with the key on Sir's screen.
+    Gate,
+    Join,
+    Scan,
+    Workout,
+}
+
+/// The parts of the Control page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Part {
+    #[default]
+    Music,
+    Windows,
+    Tv,
+    Pc,
+    Widgets,
+}
+
+impl Part {
+    const ALL: [(Part, &'static str); 5] = [(Part::Music, "Music"), (Part::Windows, "Windows"), (Part::Tv, "TV"), (Part::Pc, "PC"), (Part::Widgets, "Widgets")];
+}
+
+/// The parts of the TV's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Side {
+    #[default]
+    Remote,
+    Apps,
+    Show,
+}
+
+/// What a touch does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Act {
+    Opens(Id),
+    /// Logs in, asks for an account, or takes its key: by the page it stands on (`enters`).
+    Enters,
+    /// The camera reads a code, or a page of text.
+    Code,
+    Paper,
+    /// The sets that stand in the page's fields are kept (with the workout of the calendar they belong to), or the rest begins.
+    Lifts(Option<String>),
+    Rests,
+    /// Says that to him, on the Talk page.
+    Asks(&'static str),
+    /// Begins a sentence there, for Sir to go on with.
+    Fills(&'static str),
+    /// Tells the PC something; what it holds under `anew` is read again then.
+    Posts { path: &'static str, body: Value, anew: &'static str },
+    Theme(String),
+    /// An order of his, carried out where it is touched: what he says of it stands there for a moment.
+    Orders(String),
+    /// … made of what stands in a field of the page.
+    OrdersWith { before: &'static str, field: &'static str, behind: &'static str },
+    /// The PC itself: "lock", "sleep", "wake", or a protocol by its name.
+    Pc(&'static str, String),
+    /// A window of his, here.
+    Window(String, String),
+    /// Over the line that stands to the PC (`/api/touch`): a key of the TV's remote, and the like.
+    Tv(Value),
+    /// … with what stands in a field of the page.
+    TvWrites,
+    TvNames,
+    Shows(Part),
+    Turns(Side),
+    /// The TV's figures in place of its arrows, or back.
+    Figures,
+    /// What the PC plays, on this device.
+    Listens(bool),
+    /// He is to get his app onto the TV (with what Samsung's page showed, where that is wanted).
+    TvApp,
+    /// A page of somebody else's, in the phone's browser.
+    Link(&'static str),
+    /// Asked first: what of, and what the key that does it is called.
+    Sure { of: String, key: &'static str, then: Box<Act> },
+    Photo,
+    /// A photo of which the PC gets the text alone.
+    Words,
+    File,
+    LogsOut,
+}
+
+/// What a switch, a slider, a choice or a field sets.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Sets {
+    /// A row of his settings, by its name.
+    His(String),
+    Aloud,
+    /// What the PC plays, on this device.
+    Listens,
+    /// A field of the page itself: what stands in it is used once its key is touched.
+    Here(&'static str),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Row {
+    /// `icon`: one of Apple's drawings; `colour`: its own, where it shows one; `on`: it leads on (an arrow), is the chosen one (a tick).
+    Key { icon: &'static str, colour: Option<String>, name: String, more: String, on: Mark, act: Act },
+    /// The one thing a page is for: across its whole width.
+    Main { name: String, act: Act },
+    Fact { name: String, is: String },
+    Switch { icon: &'static str, name: String, more: String, on: bool, sets: Sets },
+    Size { name: String, more: String, at: f64, least: f64, most: f64, sets: Sets },
+    /// (What it is kept as, what it is called.)
+    Choice { name: String, more: String, at: String, all: Vec<(String, String)>, sets: Sets },
+    Field { name: String, more: String, text: String, hidden: bool, sets: Sets },
+    /// A line that only says something.
+    Says(String),
+    /// What plays: its cover (by its title), how far it is, and how long it is (s).
+    Song { title: String, artist: String, at: f64, long: f64, plays: bool },
+    /// Keys beside one another.
+    Keys(Vec<Key>),
+    /// One of a few parts of the page.
+    Parts { all: Vec<(String, Act)>, at: usize },
+    /// The TV's arrows about its OK.
+    Pad,
+    Figures(Vec<(String, String)>),
+    /// How something went: its name, how it is now, every step of it, and when it began and was last seen.
+    Went { name: String, is: String, all: Vec<f64>, from: String, to: String },
+    /// A widget: its name (a touch: the studio), and where it stands.
+    Tile { name: String, act: Option<Act>, tv: (bool, Act), pc: (bool, Act) },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Key {
+    /// One of Apple's drawings, or nothing: then its name stands there.
+    pub icon: &'static str,
+    pub name: String,
+    pub act: Act,
+    /// The one that matters most in its row.
+    pub large: bool,
+    /// Held, it goes on by itself.
+    pub again: bool,
+}
+
+/// A word between two keys.
+pub const WORD: Act = Act::Opens(Id::More);
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Mark {
+    None,
+    Leads,
+    Chosen,
+    /// Not done yet, or done.
+    Tick(bool),
+    /// It can be closed, by a key of its own.
+    Closes(String),
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Group {
+    pub title: String,
+    pub rows: Vec<Row>,
+    pub note: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Page {
+    pub title: String,
+    pub groups: Vec<Group>,
+}
+
+/// What the app knows: what each address of the PC answered last, and what the app knows itself.
+#[derive(Default)]
+pub struct Know {
+    pub said: HashMap<String, Value>,
+    /// "iPhone" or "iPad", and as the PC's routes call it.
+    pub device: String,
+    pub at: String,
+    /// The app's own version, and until when its signature holds (s since 1970).
+    pub version: String,
+    pub until: i64,
+    pub aloud: bool,
+    /// The theme picked on this device ("": as on the PC).
+    pub theme: String,
+    /// Where the device is, as the PC is told.
+    pub place: Value,
+    /// How much of him is on the device: this many bytes of that many.
+    pub along: (u64, u64),
+    /// Which part of the Control page is looked at, and of the TV's; its figures in place of its arrows.
+    pub part: Part,
+    pub side: Side,
+    pub figures: bool,
+    /// What the TV said of itself, over the line; whether that line stands.
+    pub tv: Value,
+    pub wired: bool,
+    /// What the PC plays sounds on this device.
+    pub listens: bool,
+    /// The phone itself plays something.
+    pub own: bool,
+    /// What a page says after something was done.
+    pub note: String,
+    /// An account was asked for: its key is awaited.
+    pub asked: bool,
+    /// The moment it is (ms since 1970), and the day where the device is ("2027-01-01").
+    pub now: i64,
+    pub today: String,
+    /// How a moment is written where the device is ("Fri 8 Jan, 11:41").
+    pub day: Option<fn(i64) -> String>,
+}
+
+const STATE: &str = "/api/state";
+const SETTINGS: &str = "/api/settings";
+const THEMES: &str = "/api/themes";
+const PHONES: &str = "/api/phones";
+const TV_APP: &str = "/api/tv/app";
+
+impl Know {
+    fn of(&self, path: &str) -> &Value {
+        self.said.get(path).unwrap_or(&Value::Null)
+    }
+    fn state(&self) -> &Value {
+        self.of(STATE)
+    }
+    fn app(&self) -> &Value {
+        self.of(&self.app_path())
+    }
+    fn app_path(&self) -> String {
+        format!("/api/phone/app?at={}", self.at)
+    }
+    /// He runs in the app itself: nothing here reaches the PC.
+    pub fn alone(&self) -> bool {
+        self.state()["inside"] == true
+    }
+    pub fn guest(&self) -> bool {
+        self.state()["role"] == "guest"
+    }
+    fn when(&self, at: i64) -> String {
+        self.day.map(|day| day(at)).unwrap_or_default()
+    }
+    /// What Sir changed here shows before the PC says it again.
+    pub fn sets(&mut self, name: &str, to: &Value) {
+        let Some(rows) = self.said.get_mut(SETTINGS).and_then(|all| all["rows"].as_array_mut()) else { return };
+        let Some(row) = rows.iter_mut().find(|row| row["name"] == name) else { return };
+        match row["kind"].as_str().unwrap_or("") {
+            "size" => row["value"][0] = to.clone(),
+            "pick" => row["value"]["at"] = to.clone(),
+            "keys" => row["value"].as_array_mut().into_iter().flatten().for_each(|key| key[1] = json!(key[0] == *to)),
+            _ => row["value"] = to.clone(),
+        }
+    }
+}
+
+/// What a page is made from, each with how often it is asked again while the page is looked at (s; 0: once).
+pub fn sources(id: &Id, know: &Know) -> Vec<(String, u64)> {
+    let pc = !know.alone();
+    let mut all = vec![(STATE.to_string(), 3)];
+    match id {
+        Id::Settings if pc && !know.guest() => {
+            // (While the PC puts a new version here it says how far it is.)
+            all.push((know.app_path(), if know.app()["doing"].is_string() { 2 } else { 0 }));
+            all.push((SETTINGS.into(), 0));
+        }
+        Id::His(_) => all.push((SETTINGS.into(), 0)),
+        Id::Colours => all.push((THEMES.into(), 0)),
+        Id::Devices => all.push((PHONES.into(), 0)),
+        // (While he is put onto the TV it says how far that is.)
+        Id::Control if pc && know.part == Part::Tv && know.side == Side::Show => all.push((TV_APP.into(), if know.of(TV_APP)["doing"].is_string() { 2 } else { 6 })),
+        _ => {}
+    }
+    all
+}
+
+fn leads(icon: &'static str, name: &str, act: Act) -> Row {
+    Row::Key { icon, colour: None, name: name.into(), more: String::new(), on: Mark::Leads, act }
+}
+
+fn key(icon: &'static str, name: &str, act: Act) -> Key {
+    Key { icon, name: name.into(), act, large: false, again: false }
+}
+
+fn orders(icon: &'static str, name: &str, what: &str) -> Row {
+    does(icon, name, Act::Orders(what.into()))
+}
+
+fn does(icon: &'static str, name: &str, act: Act) -> Row {
+    Row::Key { icon, colour: None, name: name.into(), more: String::new(), on: Mark::None, act }
+}
+
+fn leaves() -> Act {
+    Act::Sure { of: "Log out here?".into(), key: "Log out", then: Box::new(Act::LogsOut) }
+}
+
+fn group(title: &str, rows: Vec<Row>, note: &str) -> Group {
+    Group { title: title.into(), rows, note: note.into() }
+}
+
+/// "STARK GOLD" → "Stark gold"; what is no shouting stays.
+fn plainly(name: &str) -> String {
+    if name.chars().any(char::is_lowercase) {
+        return name.into();
+    }
+    let mut letters = name.chars();
+    letters.next().map(|first| first.to_string() + &letters.as_str().to_lowercase()).unwrap_or_default()
+}
+
+/// The keys of the bar, and what stands on them: without the PC nothing of it can be touched, and a guest has only himself.
+pub fn keys(know: &Know) -> Vec<(&'static str, &'static str)> {
+    let (pc, sir) = (!know.alone(), !know.guest());
+    [("talk", "Talk"), ("touch", "Touch"), ("control", "Control"), ("more", "More")].into_iter().filter(|(key, _)| match *key {
+        "touch" => sir && pc,
+        "control" => sir,
+        _ => true,
+    }).collect()
+}
+
+/// What goes to the PC for whoever logs in, asks for an account or brings its key: where to, and what (or what is wrong with it).
+pub fn enters(id: &Id, know: &Know, typed: impl Fn(&str) -> String) -> Result<(&'static str, Value), String> {
+    let (joins, name) = (*id == Id::Join, typed("name").trim().to_string());
+    let long = |what: &str, is: &str| if (3..=20).contains(&is.chars().count()) { Ok(()) } else { Err(format!("{what} has 3 to 20 characters.")) };
+    long("A name", &name)?;
+    if joins && know.asked {
+        let key: String = typed("key").chars().filter(char::is_ascii_digit).collect();
+        return Ok(("/api/signup/finish", json!({ "name": name, "key": key, "page": true })));
+    }
+    let password = typed(if joins { "new" } else { "password" });
+    long("A password", &password)?;
+    Ok(if joins { ("/api/signup", json!({ "name": name, "password": password })) } else { ("/api/login", json!({ "name": name, "password": password, "page": true })) })
+}
+
+/// The sets as they were typed, for the PC (or what is wrong with them). A comma is a point here.
+pub fn lifted(typed: impl Fn(&str) -> String, uid: Option<&str>) -> Result<Value, String> {
+    let number = |name: &str| typed(name).trim().replace(',', ".").parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0);
+    let exercise = typed("exercise").trim().to_string();
+    if exercise.is_empty() {
+        return Err("Which exercise was it?".into());
+    }
+    let (Some(sets), Some(reps), Some(weight)) = (number("sets").filter(|n| *n >= 1.0), number("reps").filter(|n| *n >= 1.0), number("weight")) else { return Err("Sets, reps and weight are numbers.".into()) };
+    Ok(json!({ "action": "log", "exercise": exercise, "sets": sets as u64, "reps": reps as u64, "weight_kg": weight, "calendar_uid": uid }))
+}
+
+impl Know {
+    /// When the rest is over (ms since 1970; None: there is none).
+    pub fn state_of_rest(&self) -> Option<i64> {
+        self.state()["workout"]["rest"]["deadline_unix_ms"].as_i64().filter(|until| *until > 0)
+    }
+}
+
+/// How long the rest goes on yet (s; None: there is none).
+pub fn rests(know: &Know) -> Option<i64> {
+    know.state_of_rest().map(|until| (until - know.now + 999).div_euclid(1000).max(0))
+}
+
+/// A field of the page itself: used once its key is touched.
+fn field(name: &str, here: &'static str, is: &str, hidden: bool) -> Row {
+    Row::Field { name: name.into(), more: String::new(), text: is.into(), hidden, sets: Sets::Here(here) }
+}
+
+fn workout(know: &Know) -> Vec<Group> {
+    let all = &know.state()["workout"];
+    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+    let each = |name: &str| all[name].as_array().into_iter().flatten();
+    let uid = each("scheduled").find(|one| one["date"] == know.today.as_str()).and_then(|one| one["uid"].as_str()).map(str::to_string);
+    let rest = match rests(know) {
+        Some(left) => vec![Row::Fact { name: "Rest".into(), is: if left > 0 { format!("{}:{:02}", left / 60, left % 60) } else { "Over".into() } }, does("stop.circle", "Stop it", Act::Posts { path: "/api/workout", body: json!({ "action": "cancel_rest" }), anew: STATE })],
+        None => vec![field("Seconds", "secs", "90", false), does("timer", "Start the rest", Act::Rests)],
+    };
+    let mut best: Vec<Row> = (each("records"))
+        .map(|record| {
+            let name = text(&record["exercise"]);
+            let steps: Vec<&Value> = each("progression").filter(|step| step["exercise"] == name.as_str()).collect();
+            let day = |step: Option<&&Value>| step.map(|step| text(&step["date"]).chars().take(10).collect()).unwrap_or_default();
+            Row::Went { is: format!("{:.1} kg", record["estimated_1rm"].as_f64().unwrap_or(0.0)), all: steps.iter().filter_map(|step| step["estimated_1rm"].as_f64()).collect(), from: day(steps.first()), to: day(steps.last()), name }
+        })
+        .collect();
+    let under = if best.is_empty() { "" } else { "The most he reckons you lift once." };
+    if best.is_empty() {
+        best.push(Row::Says("Your strength stands here from your first sets on.".into()));
+    }
+    let mut coming: Vec<Row> = each("scheduled").map(|one| Row::Fact { name: text(&one["title"]), is: text(&one["date"]) }).collect();
+    if coming.is_empty() {
+        coming.push(Row::Says("None in the calendar.".into()));
+    }
+    vec![
+        group("Your sets", vec![field("Exercise", "exercise", "", false), field("Sets", "sets", "3", false), field("Reps", "reps", "10", false), field("Weight, kg", "weight", "20", false)], ""),
+        group("", vec![Row::Main { name: "Save the sets".into(), act: Act::Lifts(uid) }], &know.note),
+        group("Rest", rest, ""),
+        group("Your best", best, under),
+        group("Coming up", coming, ""),
+    ]
+}
+
+pub fn page(id: &Id, know: &Know) -> Page {
+    let (pc, sir) = (!know.alone(), !know.guest());
+    let s = know.state();
+    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+    let (title, groups) = match id {
+        Id::More => {
+            let mut ask = vec![does("cloud.sun", "Weather here", Act::Asks("How's the weather where I am?"))];
+            if sir {
+                ask.push(does("motorcycle", "Good weather to ride?", Act::Asks("How is the weather for riding my motorcycle right now and later today?")));
+                ask.push(does("graduationcap", "When to leave for school", Act::Asks("When do I need to leave for school tomorrow?")));
+            }
+            if sir && pc {
+                let unread = s["whatsapp_unread"].as_u64().filter(|n| *n > 0).map(|n| format!("{n} on WhatsApp")).unwrap_or_default();
+                ask.push(Row::Key { icon: "envelope", colour: None, name: "New messages".into(), more: unread, on: Mark::None, act: Act::Asks("Check all my messages") });
+                ask.push(does("clock", "What I missed", Act::Asks("What did I miss?")));
+            }
+            if sir {
+                ask.push(does("square.and.pencil", "Write a note", Act::Fills("Note: ")));
+            }
+            let answers = s["auto_responder"].as_str().filter(|_| sir).map(|who| format!("He is answering your messages: {who}.")).unwrap_or_default();
+            let mut his = Vec::new();
+            if sir && pc {
+                his.push(leads("square.and.arrow.up", "Send something to it", Act::Opens(Id::Send)));
+            }
+            if sir {
+                his.push(leads("checklist", "Lists", Act::Opens(Id::Lists)));
+            }
+            let mut here = Vec::new();
+            if sir {
+                here.push(leads("viewfinder", "Scan a code or a page", Act::Opens(Id::Scan)));
+                here.push(leads("dumbbell", "Workout", Act::Opens(Id::Workout)));
+            }
+            here.push(leads("location", "Where I am", Act::Opens(Id::Where)));
+            let note = match (sir, s["paused"].as_str()) {
+                (true, _) => String::new(),
+                (false, Some(until)) => format!("Sir has paused your access until {until}."),
+                (false, None) => format!("Signed in as {}. J.A.I. answers what Sir allows you.", text(&s["name"])),
+            };
+            ("More", vec![
+                group("", vec![leads("gearshape", "Settings", Act::Opens(Id::Settings))], ""),
+                group("Ask him", ask, &answers),
+                group(if pc { "Your PC" } else { "" }, his, ""),
+                group(&format!("This {}", know.device), here, &note),
+            ])
+        }
+        Id::Settings => {
+            let app = know.app();
+            let is = if know.version.is_empty() { text(&app["app"]) } else { know.version.clone() };
+            let mut versions = vec![Row::Fact { name: if pc { "J.A.I. on the PC".into() } else { format!("J.A.I. on this {}", know.device) }, is: text(&s["version"]) }];
+            versions.push(Row::Fact { name: "This app".into(), is: is.clone() });
+            let until = know.until.max(app["until"].as_i64().unwrap_or(0));
+            if sir && until > 0 {
+                versions.push(Row::Fact { name: "Signed until".into(), is: know.when(until) });
+            }
+            let (doing, newest) = (app["doing"].as_str().filter(|doing| !doing.is_empty()), text(&app["newest"]));
+            let (mut note, mut renews) = (String::new(), Vec::new());
+            if sir {
+                note = match doing {
+                    Some(doing) => format!("{doing}. The app closes by itself at the end: open it again then."),
+                    None if !text(&app["why"]).is_empty() => text(&app["why"]),
+                    None if !pc => "Your PC renews it as soon as it is there again.".into(),
+                    None if app["app"].is_string() => "Your PC renews and updates it by itself, at home, while it is closed.".into(),
+                    None => String::new(),
+                };
+                if app["app"].is_string() && doing.is_none() {
+                    let name = if !newest.is_empty() && newest != is { format!("Update to {newest} now") } else { "Renew it now".into() };
+                    renews.push(Row::Main { name, act: Act::Posts { path: "/api/phone/app", body: json!({ "at": know.at }), anew: "/api/phone/app" } });
+                }
+            }
+            let mut here = vec![Row::Switch { icon: "speaker.wave.2", name: "Read answers aloud".into(), more: String::new(), on: know.aloud, sets: Sets::Aloud }];
+            here.push(leads("paintpalette", "Colours", Act::Opens(Id::Colours)));
+            if sir && pc {
+                here.push(leads("lock", "Logged-in devices", Act::Opens(Id::Devices)));
+            }
+            if !sir {
+                here.push(does("rectangle.portrait.and.arrow.right", "Log out", leaves()));
+            }
+            let along = match know.along {
+                (_, 0) => String::new(),
+                (have, all) if have >= all => format!("He answers on this {} without the PC too.", know.device),
+                (have, all) => format!("Without the PC: {} % of him is here. The rest comes over the Wi-Fi at home.", 100 * have / all),
+            };
+            // (What the PC says of the app stands under its key, where there is one.)
+            let under = !renews.is_empty();
+            let mut groups = vec![group("Versions", versions, if under { "" } else { &note }), group("", renews, &note), group(&format!("This {}", know.device), here, if sir { &along } else { "" })];
+            if sir && pc {
+                let mut of: Vec<&str> = Vec::new();
+                for row in know.of(SETTINGS)["rows"].as_array().into_iter().flatten() {
+                    let name = row["group"].as_str().unwrap_or("");
+                    if !of.contains(&name) {
+                        of.push(name);
+                    }
+                }
+                let icon = |of: &str| match of {
+                    "LOOK" => "sparkles",
+                    "SCREENS" => "display",
+                    "VOICE" => "waveform",
+                    "PRESENCE" => "person.wave.2",
+                    "NOTICES" => "bell",
+                    _ => "wrench.and.screwdriver",
+                };
+                groups.push(group("J.A.I.", of.iter().map(|name| leads(icon(name), &plainly(name), Act::Opens(Id::His(name.to_string())))).collect(), ""));
+            }
+            ("Settings", groups)
+        }
+        Id::His(of) => {
+            let rows = know.of(SETTINGS)["rows"].as_array().into_iter().flatten().filter(|row| row["group"] == of.as_str()).filter_map(his_row).collect();
+            return Page { title: plainly(of), groups: vec![group("", rows, "")] };
+        }
+        Id::Colours => {
+            let key = |id: &str, name: &str, colour: Option<String>| Row::Key { icon: "circle.fill", colour, name: name.into(), more: String::new(), on: if know.theme == id { Mark::Chosen } else { Mark::None }, act: Act::Theme(id.into()) };
+            let mut rows = vec![key("", "As on the PC", s["core"]["colours"]["accent"].as_str().map(str::to_string))];
+            rows.extend(know.of(THEMES)["themes"].as_array().into_iter().flatten().map(|t| key(t["id"].as_str().unwrap_or(""), &plainly(t["label"].as_str().unwrap_or("")), t["colours"]["accent"].as_str().map(str::to_string))));
+            ("Colours", vec![group("", rows, "")])
+        }
+        Id::Lists => {
+            let groups: Vec<Group> = (s["lists"].as_array().into_iter().flatten())
+                .map(|list| {
+                    let rows = list["items"].as_array().into_iter().flatten().enumerate();
+                    let rows = rows.map(|(index, item)| Row::Key { icon: "", colour: None, name: text(&item["text"]), more: String::new(), on: Mark::Tick(item["done"] == true), act: Act::Posts { path: "/api/list", body: json!({ "id": list["id"], "index": index }), anew: STATE } });
+                    group(list["title"].as_str().unwrap_or("List"), rows.collect(), "")
+                })
+                .collect();
+            ("Lists", if groups.is_empty() { vec![group("", vec![Row::Says("No lists yet.".into())], "")] } else { groups })
+        }
+        Id::Where => {
+            let p = &know.place;
+            let fact = |name: &str, is: Option<String>| Row::Fact { name: name.into(), is: is.unwrap_or_else(|| "–".into()) };
+            let rows = vec![
+                fact("Address", s["gps"]["address"].as_str().map(str::to_string)),
+                fact("Position", p["latitude"].as_f64().zip(p["longitude"].as_f64()).map(|(a, b)| format!("{a:.5}, {b:.5}"))),
+                fact("Accuracy", p["accuracy"].as_f64().map(|a| format!("±{a:.0} m"))),
+                fact("Speed", p["speed"].as_f64().filter(|v| *v >= 0.0).map(|v| format!("{:.0} km/h", v * 3.6))),
+                fact("Altitude", p["altitude"].as_f64().map(|a| format!("{a:.0} m"))),
+            ];
+            ("Where I am", vec![group("", rows, if p.is_null() { "Your position goes to your PC alone." } else { "" })])
+        }
+        Id::Devices => {
+            let all = know.of(PHONES);
+            let phones: Vec<&Value> = all["phones"].as_array().into_iter().flatten().collect();
+            let rows = phones.iter().map(|p| {
+                let here = p["here"] == true;
+                let more = if here { format!("This {}", know.device) } else { format!("Last here on {}", know.when(p["seen"].as_i64().unwrap_or(0))) };
+                let name = text(&p["label"]);
+                let icon = if name.contains("iPad") || name.contains("tablet") { "ipad" } else if name.contains("Windows") || name.contains("Linux") || name.contains("Mac") { "desktopcomputer" } else { "iphone" };
+                let out = || Act::Sure { of: format!("Log out {name}?"), key: "Log out", then: Box::new(Act::Posts { path: PHONES, body: json!({ "id": p["id"] }), anew: PHONES }) };
+                Row::Key { icon, colour: None, more, on: Mark::None, act: if here { Act::Opens(Id::Devices) } else { out() }, name }
+            });
+            let mut groups = vec![group("", rows.collect(), if phones.len() > 1 { "Touch another device to log it out." } else { "" })];
+            if phones.len() > 1 {
+                let all = Act::Posts { path: PHONES, body: json!({ "id": "others" }), anew: PHONES };
+                groups.push(group("", vec![Row::Main { name: "Log out all the others".into(), act: Act::Sure { of: "Log out every other device?".into(), key: "Log them out", then: Box::new(all) } }], ""));
+            }
+            let short = if all["short"] == true { "Your password is short. A longer one keeps strangers out better." } else { "" };
+            groups.push(group("", vec![leads("key", "Change your password", Act::Opens(Id::Password)), does("rectangle.portrait.and.arrow.right", &format!("Log out on this {}", know.device), leaves())], short));
+            ("Logged-in devices", groups)
+        }
+        Id::Password => {
+            let field = |name: &str, here| Row::Field { name: name.into(), more: String::new(), text: String::new(), hidden: true, sets: Sets::Here(here) };
+            let note = if know.note.is_empty() { "8 to 20 characters. All your other devices have to log in again." } else { &know.note };
+            let rows = vec![field("Password now", "old"), field("New password", "new")];
+            let change = Row::Main { name: "Change it".into(), act: Act::Posts { path: "/api/password", body: Value::Null, anew: PHONES } };
+            ("Password", vec![group("", rows, note), group("", vec![change], "")])
+        }
+        Id::Control => return Page { title: "Control".into(), groups: control(know).into_iter().filter(|g| !g.rows.is_empty() || !g.note.is_empty()).collect() },
+        Id::Runs => {
+            let rows: Vec<Row> = (s["guardian"]["processes"].as_array().into_iter().flatten())
+                .map(|p| Row::Fact { name: text(&p["name"]), is: format!("{:.1} %  ·  {} MB", p["cpu_percent"].as_f64().unwrap_or(0.0), p["memory_mb"].as_u64().unwrap_or(0)) })
+                .collect();
+            ("What runs on it", vec![group("", if rows.is_empty() { vec![Row::Says("Nothing stands out.".into())] } else { rows }, "")])
+        }
+        Id::Notices => {
+            let all = s["guardian"]["notifications"].as_array().into_iter().flatten().rev().take(20);
+            let rows: Vec<Row> = all.map(|n| Row::Key { icon: "", colour: None, name: text(&n["message"]), more: n["timestamp"].as_str().and_then(|t| t.get(11..16)).unwrap_or("").into(), on: Mark::None, act: WORD }).collect();
+            ("Its notices", vec![group("", if rows.is_empty() { vec![Row::Says("No notices.".into())] } else { rows }, "")])
+        }
+        Id::Channel => {
+            let field = |name: &str, here| Row::Field { name: name.into(), more: String::new(), text: String::new(), hidden: false, sets: Sets::Here(here) };
+            ("A channel", vec![group("Its name, as ZDF or RTL", vec![field("ZDF, RTL, …", "name")], ""), group("Its number on your TV", vec![field("No.", "number")], "Without a number a channel that stands there is taken away."), group("", vec![Row::Main { name: "Keep it".into(), act: Act::TvNames }], "")])
+        }
+        Id::Gate | Id::Join => {
+            let joins = *id == Id::Join;
+            let second = if joins && know.asked { field("The key on Sir's screen", "key", "", false) } else { field("Password", if joins { "new" } else { "password" }, "", true) };
+            let does = if !joins { "Log in" } else if know.asked { "Confirm" } else { "Ask Sir" };
+            let mut groups = vec![group("", vec![field("Name", "name", "", false), second], &know.note), group("", vec![Row::Main { name: does.into(), act: Act::Enters }], &format!("This {} stays logged in.", know.device))];
+            if !joins {
+                groups.push(group("", vec![leads("person.badge.plus", "No account yet", Act::Opens(Id::Join))], ""));
+            }
+            (if joins { "New account" } else { "Log in" }, groups)
+        }
+        Id::Scan => {
+            let mut rows = vec![does("qrcode.viewfinder", "A code", Act::Code)];
+            if pc {
+                rows.push(does("doc.viewfinder", "A page of text", Act::Paper));
+            }
+            ("Scan", vec![group("", rows, &know.note)])
+        }
+        Id::Workout => ("Workout", workout(know)),
+        Id::Send => {
+            let rows = vec![field("Text or a link", "text", "", false)];
+            let send = Row::Main { name: "Send it".into(), act: Act::Posts { path: "/api/airdrop", body: Value::Null, anew: "" } };
+            ("Send to the PC", vec![group("Text or a link", rows, &know.note), group("", vec![send], ""), group("", vec![does("photo", "A photo", Act::Photo), does("text.viewfinder", "The text in a photo", Act::Words), does("folder", "A file", Act::File)], "")])
+        }
+    };
+    Page { title: title.into(), groups: groups.into_iter().filter(|g| !g.rows.is_empty() || !g.note.is_empty()).collect() }
+}
+
+const SAMSUNG: &str = "https://account.samsung.com/accounts/TDC/signInGate?clientId=v285zxnl3h&tokenType=TOKEN";
+
+/// The Control page: its parts, and the one that is looked at.
+fn control(know: &Know) -> Vec<Group> {
+    let (s, pc) = (know.state(), !know.alone());
+    let parts: Vec<(Part, &str)> = Part::ALL.into_iter().filter(|(part, _)| pc || matches!(part, Part::Music | Part::Windows)).collect();
+    let at = parts.iter().position(|(part, _)| *part == know.part).unwrap_or(0);
+    let mut groups = vec![group("", vec![Row::Parts { all: parts.iter().map(|(part, name)| (name.to_string(), Act::Shows(*part))).collect(), at }], "")];
+    groups.extend(match parts[at].0 {
+        Part::Music => music(know),
+        Part::Windows => windows(s, know),
+        Part::Tv => tv(know),
+        Part::Pc => pcs(s),
+        Part::Widgets => widgets(s),
+    });
+    groups
+}
+
+fn music(know: &Know) -> Vec<Group> {
+    let (m, pc) = (&know.state()["music"], !know.alone());
+    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+    let plays = m["playing"] == true;
+    let song = match () {
+        () if plays || m["title"].is_string() && !know.own => Row::Song { title: text(&m["title"]), artist: text(&m["artist"]), at: m["position"].as_f64().unwrap_or(0.0), long: m["length"].as_f64().unwrap_or(0.0), plays },
+        () if know.own => Row::Song { title: format!("Music on this {}", know.device), artist: String::new(), at: 0.0, long: 0.0, plays: true },
+        () => Row::Song { title: "Nothing plays".into(), artist: String::new(), at: 0.0, long: 0.0, plays: false },
+    };
+    let order = |icon, name: &str, what: &str| key(icon, name, Act::Orders(what.into()));
+    let goes = plays || know.own;
+    let middle = if goes { order("pause.fill", "Pause", "Pause the music") } else { order("play.fill", "Play", "Resume the music") };
+    let ways = vec![order("backward.end.fill", "Previous song", "Previous song"), Key { large: true, ..middle }, order("forward.end.fill", "Next song", "Next song")];
+    let loud = vec![order("minus", "Quieter", "Volume down"), key("", "Volume", WORD), order("plus", "Louder", "Volume up")];
+    let mut rows = Vec::new();
+    if pc {
+        rows.push(Row::Switch { icon: "headphones", name: format!("Listen on this {}", know.device), more: String::new(), on: know.listens, sets: Sets::Listens });
+        rows.push(orders("tv", "Play it on the TV", "Play the music through my TV"));
+    }
+    rows.push(orders("moon", "Stop in 30 minutes", "Sleep timer 30 minutes"));
+    vec![group("", vec![song], ""), group("", vec![Row::Keys(ways), Row::Keys(loud)], ""), group("", rows, "")]
+}
+
+fn windows(s: &Value, know: &Know) -> Vec<Group> {
+    let of = |v: &Value, name: &str| v[name].as_str().unwrap_or("").to_string();
+    let open = s["board"].as_array().into_iter().flatten().map(|w| {
+        let on = of(w, "on");
+        let more = match on.as_str() {
+            "" | "pc" => "On the PC".into(),
+            "tv" => "On the TV".into(),
+            on if on == know.at => format!("On this {on}"),
+            on => format!("On your {on}"),
+        };
+        let (id, title) = (of(w, "id"), of(w, "title"));
+        let act = if w["goes"] == true { Act::Window(id.clone(), title.clone()) } else { WORD };
+        Row::Key { icon: "macwindow", colour: None, name: title, more, on: Mark::Closes(id), act }
+    });
+    let more = s["views"].as_array().into_iter().flatten().map(|v| leads("macwindow.badge.plus", &of(v, "title"), Act::Window(of(v, "id"), of(v, "title"))));
+    vec![group("Open now", open.collect(), ""), group("Open one here", more.collect(), "")]
+}
+
+/// "Disney Plus" → "Disney+".
+fn plus(name: &str) -> String {
+    match name {
+        "Disney Plus" | "RTL Plus" | "Paramount Plus" => name.replace(" Plus", "+"),
+        "The browser" => "Browser".into(),
+        _ => name.into(),
+    }
+}
+
+fn tv(know: &Know) -> Vec<Group> {
+    let (s, tv) = (know.state(), &know.tv);
+    let on = tv["on"] == true;
+    let says = match () {
+        () if !know.wired => "No connection to the PC",
+        () if tv.is_null() => "Asking the TV",
+        () if tv["known"] != true => "No TV is connected yet",
+        () if on => "Your TV is on",
+        () => "Your TV is off",
+    };
+    let stands = match s["tv"]["shows"].as_str().unwrap_or("") {
+        "film" => "A film stands there",
+        "music" => "The music sounds there",
+        "cover" => "The song stands there",
+        "pictures" => "Pictures stand there",
+        "sign" => "A sign stands there",
+        "count" => "The seconds run there",
+        "clock" => "The clock stands there",
+        "fireworks" => "Fireworks",
+        _ if s["tv"]["there"] == true => "He speaks from it",
+        _ => "",
+    };
+    let front = tv["apps"].as_array().into_iter().flatten().find(|a| a["front"] == true).and_then(|a| a["name"].as_str());
+    let more = if stands.is_empty() { front.map(|name| format!("{} is open", plus(name))).unwrap_or_default() } else { stands.into() };
+    let mut head = vec![Row::Key { icon: "tv", colour: None, name: says.into(), more, on: Mark::None, act: WORD }];
+    if tv["known"] == true {
+        head.push(does("power", if on { "Turn it off" } else { "Turn it on" }, Act::Tv(json!({ "power": !on }))));
+    }
+    let sides = [(Side::Remote, "Remote"), (Side::Apps, "Apps"), (Side::Show, "Show")];
+    let at = sides.iter().position(|(side, _)| *side == know.side).unwrap_or(0);
+    let mut groups = vec![group("", head, ""), group("", vec![Row::Parts { all: sides.iter().map(|(side, name)| (name.to_string(), Act::Turns(*side))).collect(), at }], "")];
+    let press = |icon, name: &str, what: &str, again| Key { again, ..key(icon, name, Act::Tv(json!({ "key": what }))) };
+    match know.side {
+        Side::Remote => {
+            let mut pad = Vec::new();
+            if know.figures {
+                for three in [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"]] {
+                    pad.push(Row::Keys(three.iter().map(|n| press("", n, n, false)).collect()));
+                }
+                pad.push(Row::Keys(vec![press("", "Live TV", "live", false), press("", "0", "0", false), press("", "OK", "ok", false)]));
+            } else {
+                groups.push(group("", vec![Row::Pad], ""));
+            }
+            pad.push(Row::Keys(vec![press("arrow.uturn.backward", "Back", "back", false), press("house", "Home", "home", false), press("speaker.slash", "Mute", "mute", false), press("rectangle.on.rectangle", "Source", "source", false), key(if know.figures { "dpad" } else { "number" }, if know.figures { "Arrows" } else { "Figures" }, Act::Figures)]));
+            let volume = tv["volume"].as_u64().map_or("Volume".to_string(), |v| format!("Volume {v}"));
+            pad.push(Row::Keys(vec![press("minus", "TV quieter", "quieter", true), key("", &volume, WORD), press("plus", "TV louder", "louder", true)]));
+            pad.push(Row::Keys(vec![press("chevron.down", "Previous channel", "last channel", true), key("", "Channel", WORD), press("chevron.up", "Next channel", "next channel", true)]));
+            groups.push(group("", pad, ""));
+            let mut channels: Vec<Row> = (tv["channels"].as_array().into_iter().flatten()).map(|c| does("number", c["name"].as_str().unwrap_or(""), Act::Tv(json!({ "channel": c["number"] })))).collect();
+            channels.push(leads("plus", "Add a channel", Act::Opens(Id::Channel)));
+            groups.push(group("Channels", channels, ""));
+            groups.push(group("Write on the TV", vec![Row::Field { name: "A name, a search, …".into(), more: String::new(), text: String::new(), hidden: false, sets: Sets::Here("tv") }], ""));
+            groups.push(group("", vec![Row::Main { name: "Send it".into(), act: Act::TvWrites }], ""));
+        }
+        Side::Apps => {
+            let apps: Vec<Row> = (tv["apps"].as_array().into_iter().flatten())
+                .map(|a| Row::Key { icon: "play.tv", colour: None, name: plus(a["name"].as_str().unwrap_or("")), more: String::new(), on: if a["front"] == true { Mark::Chosen } else { Mark::None }, act: Act::Tv(json!({ "app": a["name"] })) })
+                .collect();
+            let none = if tv["apps"].is_array() { "None of the apps he knows is on it." } else { "The TV has to be on for it." };
+            groups.push(if apps.is_empty() { group("", vec![Row::Says(none.into())], "") } else { group("", apps, "") });
+        }
+        Side::Show => {
+            let there = s["tv"]["there"] == true;
+            let (name, what) = if there { ("Back to the PC", "Come back to the PC") } else { ("Bring him to the TV", "Talk from the TV") };
+            groups.push(group("", vec![Row::Main { name: name.into(), act: Act::Orders(what.into()) }], ""));
+            let large = s["tv"]["shows"] == "cover";
+            groups.push(group("Put on the TV", vec![
+                orders("music.note", "My music", "Play the music through my TV"),
+                orders("photo", if large { "Without the cover" } else { "The song's cover" }, if large { "Hide the cover on the TV" } else { "Show the cover on the TV" }),
+                orders("text.quote", "Party lyrics", "Open the party lyrics on the TV"),
+                orders("desktopcomputer", "My screen", "Show my screen on the TV"),
+                orders("qrcode", "The guests' code", "Show the party code on the TV"),
+                orders("xmark.circle", "Clear the TV", "Take that off the TV"),
+            ], ""));
+            groups.extend(his_app(know.of(TV_APP)));
+        }
+    }
+    groups
+}
+
+/// His app on the TV: what is still missing for it, one thing after the other.
+fn his_app(j: &Value) -> Option<Group> {
+    j["tv"].as_str()?;
+    let is = |name: &str| j[name] == true;
+    let of = |name: &str| j[name].as_str().filter(|text| !text.is_empty());
+    let mode = is("on") && !is("open");
+    let says = match () {
+        () if of("doing").is_some() => format!("{} …", of("doing").unwrap_or("")),
+        () if of("ended").is_some() => of("ended").unwrap_or("").to_string(),
+        () if is("app") => format!("He is among the apps of {}: one press and he is there.", of("tv").unwrap_or("the TV")),
+        () if !is("on") => "The TV has to be on for it.".into(),
+        () if is("other") => "The TV lets in another PC than this one.".into(),
+        () if mode => format!("The TV takes him in its developer mode: Apps, App Settings at the very bottom, then 1 2 3 4 5. Developer mode: On. Host PC IP: {}. Then turn the TV off and on again.", of("me").unwrap_or("")),
+        () => "One press on the TV, and he is there.".into(),
+    };
+    let mut rows = Vec::new();
+    if is("on") && is("open") && of("doing").is_none() {
+        if !is("papers") {
+            rows.push(leads("person.badge.key", "Sign in at Samsung", Act::Link(SAMSUNG)));
+            rows.push(Row::Field { name: "What Samsung shows".into(), more: String::new(), text: String::new(), hidden: false, sets: Sets::Here("shown") });
+        }
+        rows.push(Row::Main { name: if is("app") { "Put it there anew".into() } else { "Put him on the TV".into() }, act: Act::TvApp });
+    }
+    let says = if is("on") && is("open") && !is("papers") && of("doing").is_none() { "Samsung wants to know whose TV this is, once a year. After the sign-in its page shows a few lines of text: select all of it, copy it, and paste it here.".into() } else { says };
+    Some(group("His app on the TV", rows, &says))
+}
+
+fn pcs(s: &Value) -> Vec<Group> {
+    let t = &s["telemetry"];
+    let part = |v: &Value| v.as_f64().map_or("–".to_string(), |v| format!("{v:.0} %"));
+    let figures = vec![("Processor".into(), part(&t["cpu_usage_pct"])), ("Graphics".into(), part(&t["gpu"]["utilization_pct"])), ("Memory, GB".into(), t["ram_used_gb"].as_f64().map_or("–".into(), |v| format!("{v:.1}")))];
+    let sleep = Act::Sure { of: "Send the PC to sleep?".into(), key: "Sleep", then: Box::new(Act::Pc("sleep", String::new())) };
+    let does_it = vec![does("lock", "Lock", Act::Pc("lock", String::new())), does("moon.zzz", "Sleep", sleep), does("power", "Wake", Act::Pc("wake", String::new())), orders("moon", "Night mode", "Night mode")];
+    let protocols = s["protocols"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|name| does("play", name, Act::Pc("protocol", name.into())));
+    let world = if s["tunnel"]["state"] == "active" { "You can reach him from anywhere." } else { "" };
+    vec![
+        group("", vec![Row::Figures(figures)], ""),
+        group("", does_it, ""),
+        group("Protocols", protocols.collect(), ""),
+        group("", vec![leads("list.bullet.rectangle", "What runs on it", Act::Opens(Id::Runs)), leads("bell", "Its notices", Act::Opens(Id::Notices))], world),
+    ]
+}
+
+fn widgets(s: &Value) -> Vec<Group> {
+    let tiles = s["widgets"].as_array().into_iter().flatten().map(|w| {
+        let (name, called) = (w["name"].as_str().unwrap_or(""), w["called"].as_str().unwrap_or(""));
+        let put = |there: bool, place: &str| (there, Act::Orders(if there { format!("Take the {name} widget off {place}") } else { format!("Put the {name} widget on {place}") }));
+        Row::Tile { name: called.into(), act: (w["stands"] == true).then(|| Act::Orders(format!("Edit the {name} widget"))), tv: put(w["tv"] == true, "the TV"), pc: put(w["screen"] == true, "my screen") }
+    });
+    let wish = |behind| Act::OrdersWith { before: "Make a widget that shows ", field: "wish", behind };
+    vec![
+        group("", tiles.collect(), ""),
+        group("Something else", vec![Row::Field { name: "The bitcoin price and my next lesson".into(), more: String::new(), text: String::new(), hidden: false, sets: Sets::Here("wish") }, Row::Keys(vec![key("", "On the TV", wish(" on the TV")), key("", "On the PC", wish(" on my screen"))])], ""),
+        group("", vec![orders("slider.horizontal.3", "Widget studio", "Open the widget studio")], ""),
+    ]
+}
+
+/// One row of his settings, as `gui_settings::for_page` of the PC says it.
+fn his_row(row: &Value) -> Option<Row> {
+    let of = |what: &str| row[what].as_str().unwrap_or("").to_string();
+    let (name, more, value) = (of("name"), of("explain"), &row["value"]);
+    let sets = Sets::His(name.clone());
+    Some(match row["kind"].as_str()? {
+        "switch" => Row::Switch { icon: "", name, more, on: value == true, sets },
+        "size" => Row::Size { name, more, at: value[0].as_f64()?, least: value[1].as_f64()?, most: value[2].as_f64()?, sets },
+        "keys" => {
+            let all: Vec<(String, String)> = value.as_array()?.iter().filter_map(|key| key[0].as_str().map(|label| (label.to_string(), plainly(label)))).collect();
+            let at = value.as_array()?.iter().find(|key| key[1] == true).and_then(|key| key[0].as_str()).unwrap_or("").to_string();
+            Row::Choice { name, more, at, all, sets }
+        }
+        "pick" => {
+            let at = value["at"].as_str()?.to_string();
+            let mut all: Vec<(String, String)> = value["all"].as_array()?.iter().filter_map(|one| Some((one[0].as_str()?.to_string(), plainly(one[1].as_str()?)))).collect();
+            if !all.iter().any(|(id, _)| *id == at) {
+                all.insert(0, (at.clone(), at.replace("custom:", "Your own colour ")));
+            }
+            Row::Choice { name, more, at, all, sets }
+        }
+        _ => Row::Field { name, more, text: value.as_str()?.to_string(), hidden: false, sets },
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn know(said: &[(&str, Value)]) -> Know {
+        Know { said: said.iter().map(|(path, value)| (path.to_string(), value.clone())).collect(), device: "phone".into(), at: "phone".into(), version: "3.140.0".into(), aloud: true, day: Some(|at| format!("day {at}")), ..Default::default() }
+    }
+
+    fn names(page: &Page) -> Vec<String> {
+        (page.groups.iter().flat_map(|g| &g.rows))
+            .map(|row| match row {
+                Row::Key { name, .. } | Row::Main { name, .. } | Row::Fact { name, .. } | Row::Switch { name, .. } | Row::Size { name, .. } | Row::Choice { name, .. } | Row::Field { name, .. } => name.clone(),
+                Row::Says(text) => text.clone(),
+                Row::Song { title, .. } => title.clone(),
+                Row::Keys(keys) => keys.iter().map(|k| k.name.clone()).collect::<Vec<_>>().join(" | "),
+                Row::Parts { all, at } => format!("{}: {}", all.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>().join(" | "), all[*at].0),
+                Row::Pad => "pad".into(),
+                Row::Figures(all) => all.iter().map(|(name, is)| format!("{name} {is}")).collect::<Vec<_>>().join(" | "),
+                Row::Tile { name, .. } | Row::Went { name, .. } => name.clone(),
+            })
+            .collect()
+    }
+
+    /// The bar has what each can use; and a name or a password the PC would refuse stays here.
+    #[test]
+    fn whoever_logs_in_is_asked_for_the_right_things() {
+        let of = |state: Value| keys(&know(&[(STATE, state)])).iter().map(|(key, _)| *key).collect::<Vec<_>>();
+        assert_eq!(of(json!({ "role": "sir" })), ["talk", "touch", "control", "more"]);
+        assert_eq!(of(json!({ "role": "sir", "inside": true })), ["talk", "control", "more"]);
+        assert_eq!(of(json!({ "role": "guest" })), ["talk", "more"]);
+        let typed = |all: &'static [(&str, &str)]| move |name: &str| all.iter().find(|(of, _)| *of == name).map(|(_, is)| is.to_string()).unwrap_or_default();
+        let mut know = know(&[]);
+        assert_eq!(enters(&Id::Gate, &know, typed(&[("name", " Max "), ("password", "a password")])), Ok(("/api/login", json!({ "name": "Max", "password": "a password", "page": true }))));
+        assert_eq!(enters(&Id::Gate, &know, typed(&[("name", "M"), ("password", "a password")])), Err("A name has 3 to 20 characters.".into()));
+        assert_eq!(enters(&Id::Gate, &know, typed(&[("name", "Max"), ("password", "")])), Err("A password has 3 to 20 characters.".into()));
+        assert_eq!(enters(&Id::Join, &know, typed(&[("name", "Max"), ("new", "a password")])).unwrap().0, "/api/signup");
+        know.asked = true;
+        assert_eq!(enters(&Id::Join, &know, typed(&[("name", "Max"), ("key", "123 456")])), Ok(("/api/signup/finish", json!({ "name": "Max", "key": "123456", "page": true }))));
+        assert!(page(&Id::Join, &know).groups[0].rows.iter().any(|row| matches!(row, Row::Field { sets: Sets::Here("key"), .. })));
+    }
+
+    /// The sets go as numbers, to the workout of today; the rest runs down; and every exercise shows how it went.
+    #[test]
+    fn a_workout_is_kept_and_shown() {
+        let typed = |weight: &'static str| move |name: &str| match name { "exercise" => "Squat", "sets" => "3", "reps" => "10", "weight" => weight, _ => "" }.to_string();
+        assert_eq!(lifted(typed("82,5"), Some("u1")), Ok(json!({ "action": "log", "exercise": "Squat", "sets": 3, "reps": 10, "weight_kg": 82.5, "calendar_uid": "u1" })));
+        assert!(lifted(typed("much"), None).is_err() && lifted(|_| String::new(), None).is_err());
+        let state = json!({ "workout": {
+            "scheduled": [{ "date": "2027-01-01", "title": "Legs", "uid": "u1" }], "rest": { "deadline_unix_ms": 95_000 },
+            "records": [{ "exercise": "Squat", "estimated_1rm": 110.04 }],
+            "progression": [{ "exercise": "Squat", "date": "2026-12-01T10:00:00", "estimated_1rm": 100.0 }, { "exercise": "Row", "date": "2026-12-02", "estimated_1rm": 60.0 }, { "exercise": "Squat", "date": "2026-12-30", "estimated_1rm": 110.0 }],
+        } });
+        let mut know = know(&[(STATE, state)]);
+        (know.now, know.today) = (30_500, "2027-01-01".into());
+        let all = page(&Id::Workout, &know);
+        let rows: Vec<&Row> = all.groups.iter().flat_map(|group| &group.rows).collect();
+        assert!(rows.contains(&&Row::Main { name: "Save the sets".into(), act: Act::Lifts(Some("u1".into())) }));
+        assert!(rows.contains(&&Row::Fact { name: "Rest".into(), is: "1:05".into() }), "{rows:?}");
+        assert!(rows.contains(&&Row::Went { name: "Squat".into(), is: "110.0 kg".into(), all: vec![100.0, 110.0], from: "2026-12-01".into(), to: "2026-12-30".into() }), "{rows:?}");
+        know.now = 99_000;
+        assert_eq!(rests(&know), Some(0));
+    }
+
+    /// Sir sees everything; without the PC what needs it is away; a guest sees what is theirs.
+    #[test]
+    fn each_sees_what_is_of_use_to_them() {
+        let sir = names(&page(&Id::More, &know(&[(STATE, json!({ "role": "sir", "whatsapp_unread": 2 }))])));
+        assert!(["Settings", "New messages", "Send something to it", "Lists", "Workout", "Where I am"].iter().all(|name| sir.contains(&name.to_string())), "{sir:?}");
+        let alone = names(&page(&Id::More, &know(&[(STATE, json!({ "role": "sir", "inside": true }))])));
+        assert!(!alone.contains(&"New messages".to_string()) && !alone.contains(&"Send something to it".to_string()) && alone.contains(&"Lists".to_string()), "{alone:?}");
+        let guest = page(&Id::More, &know(&[(STATE, json!({ "role": "guest", "name": "max" }))]));
+        assert_eq!(names(&guest), ["Settings", "Weather here", "Where I am"]);
+        assert!(guest.groups.last().unwrap().note.contains("Signed in as max"));
+        let settings = names(&page(&Id::Settings, &know(&[(STATE, json!({ "role": "guest", "version": "3.139.0" }))])));
+        assert_eq!(settings, ["J.A.I. on the PC", "This app", "Read answers aloud", "Colours", "Log out"]);
+    }
+
+    /// The settings page says what is newer, and while the PC is at it, how far it is, asked again and again.
+    #[test]
+    fn the_app_tells_of_its_own_update() {
+        let state = (STATE, json!({ "role": "sir", "version": "3.141.0" }));
+        let mut k = know(&[state, ("/api/phone/app?at=phone", json!({ "app": "3.140.0", "until": 900, "newest": "3.141.0", "doing": null, "why": "" }))]);
+        let of = |k: &Know| page(&Id::Settings, k);
+        assert!(names(&of(&k)).contains(&"Update to 3.141.0 now".to_string()));
+        assert!(of(&k).groups[0].rows.contains(&Row::Fact { name: "Signed until".into(), is: "day 900".into() }));
+        k.said.insert("/api/phone/app?at=phone".into(), json!({ "app": "3.140.0", "newest": "3.140.0", "doing": "Signing the app" }));
+        assert!(of(&k).groups[0].note.starts_with("Signing the app.") && !names(&of(&k)).iter().any(|n| n.contains("now")));
+        assert!(sources(&Id::Settings, &k).contains(&("/api/phone/app?at=phone".into(), 2)));
+        k.said.insert("/api/phone/app?at=phone".into(), json!({ "app": "3.140.0", "newest": "3.140.0", "doing": null, "why": "" }));
+        assert!(names(&of(&k)).contains(&"Renew it now".to_string()));
+    }
+
+    /// Every kind of row of his settings becomes one of Apple's controls, and what is changed shows at once.
+    #[test]
+    fn his_settings_are_switches_here() {
+        let rows = json!({ "rows": [
+            { "group": "LOOK", "name": "Theme", "explain": "Colours.", "kind": "pick", "value": { "at": "custom:#112233", "all": [["stark_gold", "STARK GOLD"], ["mono", "MONO"]] } },
+            { "group": "LOOK", "name": "Core", "explain": "Which.", "kind": "keys", "value": [["SIMPLE", false], ["COMPLEX", true]] },
+            { "group": "LOOK", "name": "Opacity", "explain": "How.", "kind": "size", "value": [1.0, 0.15, 1.0] },
+            { "group": "VOICE", "name": "Only obey me", "explain": "Yours.", "kind": "switch", "value": true },
+            { "group": "LOOK", "name": "Name", "explain": "His.", "kind": "text", "value": "J.A.I." } ] });
+        let mut k = know(&[(STATE, json!({ "role": "sir" })), (SETTINGS, rows)]);
+        assert!(names(&page(&Id::Settings, &k)).ends_with(&["Look".to_string(), "Voice".to_string()]));
+        let look = page(&Id::His("LOOK".into()), &k);
+        assert_eq!((look.title.as_str(), names(&look)), ("Look", vec!["Theme".to_string(), "Core".into(), "Opacity".into(), "Name".into()]));
+        assert!(matches!(&look.groups[0].rows[0], Row::Choice { at, all, .. } if at == "custom:#112233" && all[0].1 == "Your own colour #112233" && all[1].1 == "Stark gold"));
+        for (name, to) in [("Theme", json!("mono")), ("Core", json!("SIMPLE")), ("Opacity", json!(0.5)), ("Name", json!("Hall"))] {
+            k.sets(name, &to);
+        }
+        let look = page(&Id::His("LOOK".into()), &k);
+        assert!(matches!(&look.groups[0].rows[0], Row::Choice { at, all, .. } if at == "mono" && all.len() == 2));
+        assert!(matches!(&look.groups[0].rows[1], Row::Choice { at, .. } if at == "SIMPLE"));
+        assert!(matches!(&look.groups[0].rows[2], Row::Size { at, .. } if *at == 0.5));
+        assert!(matches!(&look.groups[0].rows[3], Row::Field { text, .. } if text == "Hall"));
+    }
+
+    #[test]
+    fn lists_devices_and_colours_say_what_a_touch_does() {
+        let mut k = know(&[
+            (STATE, json!({ "role": "sir", "lists": [{ "id": "l", "title": "Shopping", "items": [{ "text": "Milk", "done": false }, { "text": "Bread", "done": true }] }], "core": { "colours": { "accent": "#ffffff" } } })),
+            (PHONES, json!({ "phones": [{ "id": "a", "label": "iPhone", "here": true, "seen": 5 }, { "id": "b", "label": "iPad", "here": false, "seen": 7 }], "short": true })),
+            (THEMES, json!({ "themes": [{ "id": "mono", "label": "MONO", "colours": { "accent": "#ffffff" } }] })),
+        ]);
+        let lists = page(&Id::Lists, &k);
+        assert!(matches!(&lists.groups[0].rows[1], Row::Key { on: Mark::Tick(true), act: Act::Posts { path: "/api/list", body, .. }, .. } if *body == json!({ "id": "l", "index": 1 })));
+        let devices = page(&Id::Devices, &k);
+        assert!(matches!(&devices.groups[0].rows[1], Row::Key { more, icon: "ipad", act: Act::Sure { then, .. }, .. } if more == "Last here on day 7" && matches!(&**then, Act::Posts { body, .. } if *body == json!({ "id": "b" }))));
+        assert!(names(&devices).contains(&"Log out all the others".to_string()) && devices.groups.last().unwrap().note.contains("short"));
+        k.theme = "mono".into();
+        let colours = page(&Id::Colours, &k);
+        assert!(matches!(&colours.groups[0].rows[..], [Row::Key { on: Mark::None, .. }, Row::Key { on: Mark::Chosen, name, .. }] if name == "Mono"));
+        assert_eq!(names(&page(&Id::Lists, &know(&[]))), ["No lists yet."]);
+    }
+
+    /// Each part of the Control page, as the PC and the TV say it is.
+    #[test]
+    fn the_control_page_has_its_parts() {
+        let state = json!({ "role": "sir", "music": { "title": "A Song", "artist": "A Band", "playing": true, "position": 61.0, "length": 214.0 }, "board": [{ "id": "weather", "title": "Weather", "on": "iPad", "goes": true }],
+            "views": [{ "id": "chess", "title": "Chess" }], "tv": { "there": false, "shows": "cover" }, "telemetry": { "cpu_usage_pct": 12.4, "ram_used_gb": 9.44, "gpu": { "utilization_pct": 3 } }, "protocols": ["Good night"],
+            "widgets": [{ "name": "battery", "called": "Battery", "stands": true, "tv": true, "screen": false }], "guardian": { "processes": [{ "name": "a", "cpu_percent": 1.26, "memory_mb": 7 }], "notifications": [{ "timestamp": "2027-01-01T12:34:56Z", "message": "Full" }] } });
+        let mut k = know(&[(STATE, state)]);
+        let of = |k: &Know| names(&page(&Id::Control, k));
+        assert_eq!(of(&k)[..4], ["Music | Windows | TV | PC | Widgets: Music", "A Song", "Previous song | Pause | Next song", "Quieter | Volume | Louder"]);
+        k.part = Part::Windows;
+        let windows = page(&Id::Control, &k);
+        assert!(matches!(&windows.groups[1].rows[0], Row::Key { more, on: Mark::Closes(id), act: Act::Window(..), .. } if more == "On your iPad" && id == "weather"));
+        assert!(of(&k).contains(&"Chess".to_string()));
+        (k.part, k.wired) = (Part::Tv, true);
+        assert!(of(&k).contains(&"Asking the TV".to_string()));
+        k.tv = json!({ "known": true, "on": true, "volume": 12, "channels": [{ "name": "ZDF", "number": 2 }], "apps": [{ "name": "Disney Plus", "front": true }] });
+        assert!(["Your TV is on", "Turn it off", "pad", "TV quieter | Volume 12 | TV louder", "ZDF", "Add a channel"].iter().all(|name| of(&k).contains(&name.to_string())), "{:?}", of(&k));
+        k.figures = true;
+        assert!(of(&k).contains(&"Live TV | 0 | OK".to_string()) && !of(&k).contains(&"pad".to_string()));
+        k.side = Side::Apps;
+        assert!(of(&k).contains(&"Disney+".to_string()));
+        k.side = Side::Show;
+        assert!(of(&k).contains(&"Without the cover".to_string()) && sources(&Id::Control, &k).iter().any(|(path, _)| path == TV_APP));
+        k.said.insert(TV_APP.into(), json!({ "tv": "the TV", "on": true, "open": true, "papers": true, "app": false }));
+        assert!(of(&k).contains(&"Put him on the TV".to_string()) && !of(&k).contains(&"Sign in at Samsung".to_string()));
+        k.said.insert(TV_APP.into(), json!({ "tv": "the TV", "on": true, "open": true, "papers": false, "app": false }));
+        assert!(of(&k).contains(&"Sign in at Samsung".to_string()) && of(&k).contains(&"What Samsung shows".to_string()));
+        k.part = Part::Pc;
+        assert!(of(&k).contains(&"Processor 12 % | Graphics 3 % | Memory, GB 9.4".to_string()) && of(&k).contains(&"Good night".to_string()));
+        k.part = Part::Widgets;
+        assert!(matches!(&page(&Id::Control, &k).groups[1].rows[0], Row::Tile { tv: (true, Act::Orders(off)), pc: (false, Act::Orders(on)), .. } if off == "Take the battery widget off the TV" && on == "Put the battery widget on my screen"));
+        assert_eq!((names(&page(&Id::Runs, &k)), names(&page(&Id::Notices, &k))), (vec!["a".to_string()], vec!["Full".to_string()]));
+        // Without the PC: music and his windows, as the phone has them itself.
+        let mut alone = know(&[(STATE, json!({ "role": "sir", "inside": true, "views": [{ "id": "chess", "title": "Chess" }] }))]);
+        (alone.part, alone.own) = (Part::Tv, true);
+        assert_eq!(of(&alone)[..2], ["Music | Windows: Music", "Music on this phone"]);
+    }
+}

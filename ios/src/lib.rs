@@ -2,7 +2,6 @@
 //! `app` and what it uses are the phone's own frameworks, built for iOS only.
 
 pub mod actions;
-pub mod brought;
 #[cfg(feature = "demo")]
 mod demo;
 pub mod door;
@@ -10,9 +9,12 @@ pub mod ear;
 pub mod hub;
 pub mod line;
 pub mod net;
+pub mod pages;
 pub mod pair;
 pub mod sign;
+pub mod talk;
 pub mod wav;
+pub mod wire;
 
 // (UIKit calls such as mainScreen are deprecated for scenes but are what a one-window app needs.)
 #[cfg(target_os = "ios")]
@@ -22,5 +24,22 @@ pub mod app;
 #[allow(deprecated)]
 mod device;
 #[cfg(target_os = "ios")]
+mod him;
+#[cfg(target_os = "ios")]
+#[allow(deprecated)]
+mod scan;
+#[cfg(target_os = "ios")]
+#[allow(deprecated)]
+mod screens;
+#[cfg(target_os = "ios")]
 #[allow(deprecated)]
 mod sound;
+#[cfg(target_os = "ios")]
+#[allow(deprecated)]
+mod talking;
+#[cfg(target_os = "ios")]
+#[allow(deprecated)]
+mod touching;
+#[cfg(target_os = "ios")]
+#[allow(deprecated)]
+mod window;

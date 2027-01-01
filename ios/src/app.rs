@@ -7,20 +7,20 @@ use crate::hub::{Done, Home, Hub, Phone};
 use crate::line::{Keeper, Places};
 use crate::pair::{self, Link, Pairing};
 use crate::sound::Sound;
-use crate::{device, sign};
+use crate::{device, screens, sign};
 use block2::{DynBlock, RcBlock};
 use dispatch2::{DispatchQueue, DispatchTime};
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{class, define_class, msg_send, sel, ClassType, MainThreadMarker, MainThreadOnly, Message};
+use objc2::{define_class, msg_send, sel, ClassType, MainThreadMarker, MainThreadOnly, Message};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_location::{CLAuthorizationStatus, CLLocation, CLLocationManager, CLLocationManagerDelegate};
-use objc2_foundation::{NSArray, NSAttributedString, NSData, NSDictionary, NSError, NSObject, NSObjectProtocol, NSString, NSURL, NSURLRequest, NSUserDefaults};
+use objc2_foundation::{NSArray, NSAttributedString, NSData, NSDictionary, NSError, NSObject, NSObjectProtocol, NSString, NSURL, NSUserDefaults};
 use objc2_ui_kit::{
-    NSDirectionalEdgeInsets, NSDirectionalRectEdge, NSFontAttributeName, NSObjectUIAccessibility, UIAccessibilityTraitButton, UIAccessibilityTraitSelected, UIActivityViewController, UIAlertAction, UIAlertActionStyle, UIAlertController, UIAlertControllerStyle, UIApplication, UIApplicationDelegate,
-    UIApplicationLaunchOptionsKey, UIApplicationOpenURLOptionsKey, UIApplicationState, UIBlurEffect, UIBlurEffectStyle, UIButton, UIButtonConfiguration, UIColor, UIControlEvents, UICornerConfiguration, UIDevice, UIFont,
-    UIFontWeightMedium, UIGlassEffect, UIGlassEffectStyle, UIImage, UIImageSymbolConfiguration, UIImageSymbolWeight, UIScreen, UIScrollView, UIScrollViewContentInsetAdjustmentBehavior, UITabBar, UITabBarDelegate, UITabBarItem,
-    UIView, UIViewAnimationOptions, UIViewAutoresizing, UIViewController, UIVisualEffect, UIVisualEffectView, UIWindow,
+    NSDirectionalEdgeInsets, NSDirectionalRectEdge, NSFontAttributeName, NSObjectUIAccessibility, UIAccessibilityTraitButton, UIAccessibilityTraitSelected, UIAlertAction, UIAlertActionStyle, UIAlertController, UIAlertControllerStyle, UIApplication, UIApplicationDelegate,
+    UIApplicationLaunchOptionsKey, UIApplicationOpenURLOptionsKey, UIApplicationState, UIButton, UIButtonConfiguration, UIColor, UIControlEvents, UIDevice, UIFont,
+    UIFontWeightMedium, UIImage, UIImageSymbolConfiguration, UIImageSymbolWeight, UIScreen, UITabBar, UITabBarDelegate, UITabBarItem,
+    UIView, UIViewAnimationOptions, UIViewAutoresizing, UIViewController, UIVisualEffectView, UIWindow,
 };
 use objc2_user_notifications::{UNNotification, UNNotificationPresentationOptions, UNUserNotificationCenter, UNUserNotificationCenterDelegate};
 use serde_json::{json, Value};
@@ -29,14 +29,11 @@ use std::ptr::NonNull;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-#[link(name = "WebKit", kind = "framework")]
-extern "C" {}
-
 pub fn on_main(f: impl FnOnce() + Send + 'static) {
     DispatchQueue::main().exec_async(f);
 }
 
-fn after(ms: u64, f: impl FnOnce() + Send + 'static) {
+pub fn after(ms: u64, f: impl FnOnce() + Send + 'static) {
     if let Ok(t) = DispatchTime::try_from(Duration::from_millis(ms)) {
         let _ = DispatchQueue::main().after(t, f);
     }
@@ -120,7 +117,7 @@ impl Keeper for Drawer {
         if what == "key" {
             // (A simulator has no keychain for an app without Apple's papers.)
             #[cfg(feature = "demo")]
-            if crate::demo::part().starts_with("inside") {
+            if crate::demo::part() != "gate" {
                 return Some("demo".into());
             }
             return keychain::read(what);
@@ -140,7 +137,6 @@ impl Keeper for Drawer {
 
 struct App {
     window: Retained<UIWindow>,
-    web: Retained<UIView>,
     glass: Glass,
     delegate: Retained<Delegate>,
     manager: Option<Retained<CLLocationManager>>,
@@ -152,20 +148,25 @@ struct App {
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
 }
-struct Parts {
-    places: Arc<Places>,
-    hub: Arc<Hub>,
-    door: Arc<Door>,
+pub struct Parts {
+    pub places: Arc<Places>,
+    pub hub: Arc<Hub>,
+    pub door: Arc<Door>,
     sound: Arc<Sound>,
 }
-static PARTS: OnceLock<Parts> = OnceLock::new();
+pub static PARTS: OnceLock<Parts> = OnceLock::new();
 
 fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|a| a.try_borrow_mut().ok()?.as_mut().map(f))
 }
 
-fn mtm() -> MainThreadMarker {
+pub fn mtm() -> MainThreadMarker {
     MainThreadMarker::new().expect("on the main thread")
+}
+
+/// Another app is in front of it: nobody looks at a page.
+pub fn behind() -> bool {
+    UIApplication::sharedApplication(mtm()).applicationState() == UIApplicationState::Background
 }
 
 fn in_front() -> bool {
@@ -187,19 +188,38 @@ fn knows(places: &Places, pc: &Pairing) {
 struct Glass {
     bar: Retained<UITabBar>,
     rail: Retained<UIVisualEffectView>,
-    /// What lies behind the key of the rail the page is at.
+    /// What lies behind the key of the rail one is at.
     mark: Retained<UIView>,
     buttons: Vec<Retained<UIButton>>,
-    /// The page's names for its keys, in their order.
-    keys: Vec<String>,
-    /// What the page asked for last.
-    wanted: Value,
+    /// The names of its keys, in their order.
+    keys: Vec<&'static str>,
+    /// Whether the bar stands there now, or the rail.
+    stands: (bool, bool),
+    /// A window of his has the whole screen.
+    away: bool,
 }
 
-/// How wide the rail is, how far from the edge, and how far its keys keep from its own. (The page leaves 96 points free there.)
+/// A window of his has the whole screen: the bar and the rail step back meanwhile.
+pub fn full(is: bool) {
+    with(|a| {
+        a.glass.away = is;
+        let (bar, rail) = (a.glass.bar.clone(), a.glass.rail.clone());
+        let [low, side] = [a.glass.stands.0, a.glass.stands.1].map(|stands| if !is && stands { 1.0 } else { 0.0 });
+        UIView::animateWithDuration_animations(
+            0.25,
+            &RcBlock::new(move || {
+                bar.setAlpha(low);
+                rail.setAlpha(side);
+            }),
+            mtm(),
+        );
+    });
+}
+
+/// How wide the rail is, how far from the edge, and how far its keys keep from its own.
 const RAIL: (f64, f64, f64) = (76.0, 10.0, 6.0);
 
-/// Apple's drawing nearest to his, for a key of the page.
+/// Apple's drawing nearest to his, for a key of the bar.
 fn drawing(key: &str) -> Option<Retained<UIImage>> {
     UIImage::systemImageNamed(&NSString::from_str(match key {
         "talk" => "dot.radiowaves.left.and.right",
@@ -234,21 +254,7 @@ impl Glass {
         bar.setAutoresizingMask(UIViewAutoresizing::FlexibleWidth | UIViewAutoresizing::FlexibleTopMargin);
         bar.setAlpha(0.0);
         over.addSubview(&bar);
-        // (It gives way under a finger, as Apple's own does. Before iOS 26 there is a blurred pane instead.)
-        let of: Retained<UIVisualEffect> = if objc2::available!(ios = 26.0) {
-            let glass = UIGlassEffect::effectWithStyle(UIGlassEffectStyle::Regular, mtm());
-            glass.setInteractive(true);
-            Retained::into_super(glass)
-        } else {
-            Retained::into_super(UIBlurEffect::effectWithStyle(UIBlurEffectStyle::SystemThinMaterialDark, mtm()))
-        };
-        let rail = UIVisualEffectView::initWithEffect(UIVisualEffectView::alloc(mtm()), Some(&of));
-        if objc2::available!(ios = 26.0) {
-            rail.setCornerConfiguration(&UICornerConfiguration::capsuleConfiguration());
-        } else {
-            rail.layer().setCornerRadius(RAIL.0 / 2.0);
-            rail.setClipsToBounds(true);
-        }
+        let rail = screens::pane(RAIL.0 / 2.0);
         rail.setAlpha(0.0);
         over.addSubview(&rail);
         let mark = UIView::new(mtm());
@@ -256,14 +262,14 @@ impl Glass {
         mark.layer().setCornerRadius(RAIL.0 / 2.0 - RAIL.2);
         mark.setUserInteractionEnabled(false);
         rail.contentView().addSubview(&mark);
-        Self { bar, rail, mark, buttons: Vec::new(), keys: Vec::new(), wanted: Value::Null }
+        Self { bar, rail, mark, buttons: Vec::new(), keys: Vec::new(), stands: (false, false), away: false }
     }
 
-    /// As the page wants it (`/app/bar`): how tall the bar stands there, and whether the rail does.
-    fn set(&mut self, delegate: &Delegate, wanted: &Value) -> (f64, bool) {
-        let text = |v: &Value| v.as_str().unwrap_or("").to_string();
-        if wanted["keys"] != self.wanted["keys"] {
-            let keys: Vec<(String, String)> = wanted["keys"].as_array().into_iter().flatten().map(|key| (text(&key[0]), text(&key[1]))).collect();
+    /// These keys (their names, and what stands on them), the one one is at lit (None: nothing of it shows), in a bar at the bottom
+    /// or a rail at the side. How much of the left and of the bottom it takes.
+    fn set(&mut self, delegate: &Delegate, keys: &[(&'static str, &'static str)], at: Option<&'static str>, side: bool, tint: &UIColor) -> (f64, f64) {
+        let names: Vec<&str> = keys.iter().map(|(key, _)| *key).collect();
+        if names != self.keys {
             let items: Vec<Retained<UITabBarItem>> = keys
                 .iter()
                 .enumerate()
@@ -280,49 +286,45 @@ impl Glass {
                 self.rail.contentView().addSubview(&button);
                 self.buttons.push(button);
             }
-            self.keys = keys.into_iter().map(|(key, _)| key).collect();
+            self.keys = names;
         }
-        let at = self.keys.iter().position(|key| wanted["at"] == key.as_str());
+        let at = at.and_then(|at| self.keys.iter().position(|key| *key == at));
         if let Some(item) = at.and_then(|n| self.bar.items()?.iter().nth(n)) {
             if self.bar.selectedItem().is_none_or(|now| now.tag() != item.tag()) {
                 self.bar.setSelectedItem(Some(&item));
             }
         }
-        if wanted["tint"] != self.wanted["tint"] {
-            let part = |n: usize| wanted["tint"].as_str().and_then(|hex| u8::from_str_radix(hex.get(n..n + 2)?, 16).ok()).map_or(1.0, |v| f64::from(v) / 255.0);
-            // SAFETY: a plain colour.
-            unsafe { self.bar.setTintColor(Some(&UIColor::colorWithRed_green_blue_alpha(part(1), part(3), part(5), 1.0))) };
-        }
-        self.wanted = wanted.clone();
-        let Some(over) = self.bar.superview() else { return (0.0, false) };
+        // SAFETY: a plain colour.
+        unsafe { self.bar.setTintColor(Some(tint)) };
+        self.stands = (at.is_some() && !side, at.is_some() && side);
+        let Some(over) = self.bar.superview() else { return (0.0, 0.0) };
         let (all, free) = (over.bounds(), over.safeAreaInsets().bottom);
         let tall = self.bar.sizeThatFits(all.size).height.max(49.0 + free);
         self.bar.setFrame(CGRect::new(CGPoint::new(0.0, all.size.height - tall), CGSize::new(all.size.width, tall)));
-        let (bar, alpha) = (self.bar.clone(), if at.is_some() { 1.0 } else { 0.0 });
+        let (bar, alpha) = (self.bar.clone(), if self.stands.0 && !self.away { 1.0 } else { 0.0 });
         UIView::animateWithDuration_animations(0.2, &RcBlock::new(move || bar.setAlpha(alpha)), mtm());
-        (tall, self.stand(over, wanted))
+        self.stand(over, at.filter(|_| side), tint);
+        (if self.stands.1 { RAIL.0 + 2.0 * RAIL.1 } else { 0.0 }, if self.stands.0 { tall - free } else { 0.0 })
     }
 
     /// The rail, in the middle of the left side, clear of his orb above it.
-    fn stand(&self, over: Retained<UIView>, wanted: &Value) -> bool {
-        let at = self.keys.iter().position(|key| wanted["side"] == key.as_str());
-        let (rail, alpha, stood) = (self.rail.clone(), if at.is_some() { 1.0 } else { 0.0 }, self.rail.alpha() > 0.0);
+    fn stand(&self, over: Retained<UIView>, at: Option<usize>, tint: &UIColor) {
+        let (rail, alpha, stood) = (self.rail.clone(), if at.is_some() && !self.away { 1.0 } else { 0.0 }, self.rail.alpha() > 0.0);
         UIView::animateWithDuration_animations(0.2, &RcBlock::new(move || rail.setAlpha(alpha)), mtm());
-        let Some(at) = at else { return false };
+        let Some(at) = at else { return };
         let (all, free, (wide, off, rim)) = (over.bounds().size, over.safeAreaInsets(), RAIL);
         let each = ((all.height - free.top - free.bottom - 150.0) / self.buttons.len() as f64).clamp(50.0, 78.0);
         let tall = each * self.buttons.len() as f64 + 2.0 * rim;
         self.rail.setFrame(CGRect::new(CGPoint::new(free.left + off, ((all.height - tall) / 2.0).round()), CGSize::new(wide, tall)));
         let place = |n: usize| CGRect::new(CGPoint::new(rim, rim + each * n as f64), CGSize::new(wide - 2.0 * rim, each));
         let plain = UIColor::labelColor();
-        let tint = self.bar.tintColor().unwrap_or_else(|| plain.clone());
         for (n, button) in self.buttons.iter().enumerate() {
             button.setFrame(place(n));
             // (Said to whoever has the screen read out. A key that is "selected" Apple would paint blue.)
             // SAFETY: two of Apple's own constants.
             button.setAccessibilityTraits(unsafe { if n == at { UIAccessibilityTraitButton | UIAccessibilityTraitSelected } else { UIAccessibilityTraitButton } }, mtm());
             if let Some(face) = button.configuration() {
-                face.setBaseForegroundColor(Some(if n == at { &tint } else { &plain }));
+                face.setBaseForegroundColor(Some(if n == at { tint } else { &plain }));
                 button.setConfiguration(Some(&face));
             }
         }
@@ -333,66 +335,73 @@ impl Glass {
         } else {
             UIView::animateWithDuration_delay_usingSpringWithDamping_initialSpringVelocity_options_animations_completion(0.45, 0.0, 0.78, 0.0, UIViewAnimationOptions::AllowUserInteraction, &RcBlock::new(move || mark.setFrame(to)), None, mtm());
         }
-        true
     }
 }
 
-/// Tells the page something: a line of its own script.
-fn tell_page(script: &str) {
-    if let Some(web) = with(|a| a.web.clone()) {
-        // SAFETY: WebKit's own message; nobody waits for what comes of it.
-        let _: () = unsafe { msg_send![&web, evaluateJavaScript: &*NSString::from_str(script), completionHandler: None::<&DynBlock<dyn Fn(*mut AnyObject, *mut NSError)>>] };
+/// The bar or the rail as it is to stand now (`Glass::set`).
+pub fn bar(keys: &[(&'static str, &'static str)], at: Option<&'static str>, side: bool, tint: &UIColor) -> Option<(f64, f64)> {
+    with(|a| {
+        let delegate = a.delegate.clone();
+        a.glass.set(&delegate, keys, at, side, tint)
+    })
+}
+
+/// What the app keeps for its next start.
+pub fn kept(what: &str) -> Option<String> {
+    Drawer.read(what)
+}
+
+pub fn keeps(what: &str, is: &str) {
+    Drawer.keep(what, is);
+}
+
+/// Where the device is, from now on, for as long as the app is looked at. (It asks Sir for that the first time.)
+pub fn follows() {
+    with(|a| a.follows = true);
+    locate(None);
+}
+
+/// What the PC plays sounds on this device, or no longer.
+pub fn listens(on: bool) {
+    if let Some(parts) = PARTS.get() {
+        parts.sound.radio(on.then(|| parts.door.address().replace("/?pass=", "/api/sound.mp3?pass=")));
+        parts.hub.radio_is(on);
     }
 }
 
-fn open_page(web: &UIView, address: &str) {
-    let Some(url) = NSURL::URLWithString(&NSString::from_str(address)) else { return };
-    let ask = NSURLRequest::requestWithURL(&url);
-    // SAFETY: a WKWebView takes a request.
-    let _: Option<Retained<AnyObject>> = unsafe { msg_send![web, loadRequest: &*ask] };
-}
+define_class!(
+    // SAFETY: a plain page that says when it was laid out anew, on the main thread alone.
+    #[unsafe(super(UIViewController))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "JaiRoot"]
+    #[ivars = ()]
+    struct Root;
 
-/// WebKit's view with his page: it fills the window to its edges (the page itself keeps clear of the notch), sounds without
-/// a touch, and does not bounce.
-fn web_view(frame: CGRect, delegate: &Delegate) -> Retained<UIView> {
-    // SAFETY: WebKit's own class and its documented messages, on the main thread.
-    unsafe {
-        let setup: Retained<AnyObject> = msg_send![class!(WKWebViewConfiguration), new];
-        let _: () = msg_send![&setup, setAllowsInlineMediaPlayback: true];
-        let _: () = msg_send![&setup, setMediaTypesRequiringUserActionForPlayback: 0usize];
-        let web: Allocated<AnyObject> = msg_send![class!(WKWebView), alloc];
-        let web: Retained<AnyObject> = msg_send![web, initWithFrame: frame, configuration: &*setup];
-        let web: Retained<UIView> = Retained::cast_unchecked(web);
-        let _: () = msg_send![&web, setNavigationDelegate: delegate];
-        let _: () = msg_send![&web, setUIDelegate: delegate];
-        let _: () = msg_send![&web, setAllowsLinkPreview: false];
-        // (A swipe from the edge leads back, as everywhere on the phone: the page keeps its steps in its history.)
-        let _: () = msg_send![&web, setAllowsBackForwardNavigationGestures: true];
-        web.setOpaque(false);
-        web.setBackgroundColor(Some(&UIColor::blackColor()));
-        let scroll: Retained<UIScrollView> = msg_send![&web, scrollView];
-        scroll.setBackgroundColor(Some(&UIColor::blackColor()));
-        scroll.setBounces(false);
-        scroll.setContentInsetAdjustmentBehavior(UIScrollViewContentInsetAdjustmentBehavior::Never);
-        web.setAutoresizingMask(UIViewAutoresizing::FlexibleWidth | UIViewAutoresizing::FlexibleHeight);
-        web
+    impl Root {
+        #[unsafe(method(viewDidLayoutSubviews))]
+        fn is_laid(&self) {
+            // SAFETY: Apple's own part of it.
+            let _: () = unsafe { msg_send![super(self), viewDidLayoutSubviews] };
+            screens::laid();
+        }
     }
-}
+);
 
 fn build(delegate: &Delegate) {
     let mtm = mtm();
     let screen = UIScreen::mainScreen(mtm).bounds();
     let window = UIWindow::initWithFrame(UIWindow::alloc(mtm), screen);
-    let root = UIViewController::new(mtm);
-    let web = web_view(screen, delegate);
+    let root: Allocated<Root> = Root::alloc(mtm);
+    // SAFETY: Apple's own beginning of a page.
+    let root: Retained<Root> = unsafe { msg_send![super(root.set_ivars(())), init] };
     let Some(view) = root.view() else { return };
     view.setBackgroundColor(Some(&UIColor::blackColor()));
-    view.addSubview(&web);
     let glass = Glass::new(delegate, &view);
+    screens::build(&root, &glass.bar, ends().unwrap_or(0));
     window.setBackgroundColor(Some(&UIColor::blackColor()));
     window.setRootViewController(Some(&root));
     window.makeKeyAndVisible();
-    APP.with(|a| *a.borrow_mut() = Some(App { window, web: web.clone(), glass, delegate: delegate.retain(), manager: None, locate: None, follows: false }));
+    APP.with(|a| *a.borrow_mut() = Some(App { window, glass, delegate: delegate.retain(), manager: None, locate: None, follows: false }));
     UNUserNotificationCenter::currentNotificationCenter().setDelegate(Some(ProtocolObject::from_ref(delegate)));
 
     let places = Places::new(Box::new(Drawer));
@@ -419,23 +428,47 @@ fn build(delegate: &Delegate) {
         hub.takes_along(his_home().join("taken_along.bin"));
         sound.speaks_inside();
     }
-    let home = Arc::new(Home { hub: Arc::clone(&hub), radio: OnceLock::new() });
-    let kept = std::env::temp_dir().with_file_name("Library").join("Caches").join(format!("his page {}", env!("CARGO_PKG_VERSION")));
-    let Ok(door) = Door::open(made_up(), Arc::clone(&places), Arc::clone(&home) as Arc<_>, kept) else { return };
-    let of = Arc::clone(&door);
-    let _ = home.radio.set(Box::new(move || of.address().replace("/?pass=", "/api/sound.mp3?pass=")));
+    let Ok(door) = Door::open(made_up(), Arc::clone(&places), Arc::new(Home(Arc::clone(&hub)))) else { return };
     hub.on(Box::new(Me { sound: Arc::clone(&sound) }));
-    open_page(&web, &door.address());
+    let known = !places.key().is_empty();
     let _ = PARTS.set(Parts { places, hub, door, sound });
+    // (The app opens where he is talked to.)
+    on_main(move || screens::begins(known));
     watch_the_way();
     // (Each of these asks Sir for a right the first time: one after the other, and none before he is logged in.)
-    if PARTS.get().is_some_and(|parts| !parts.places.key().is_empty()) {
+    if known {
         warn_before_the_end();
+    }
+    // (For a picture: one of the app's own pages.)
+    #[cfg(feature = "demo")]
+    if let Some(own) = crate::demo::own() {
+        after(3000, || screens::opens(own));
+    }
+    #[cfg(feature = "demo")]
+    match crate::demo::part().as_str() {
+        "said" => after(3000, crate::talking::example),
+        "writes" => after(3000, || crate::talking::write("Add milk to my shopping list")),
+        "hands" => after(3000, || crate::talking::frees(true)),
+        "touch" => after(3000, || {
+            screens::goes("touch");
+            crate::touching::example();
+        }),
+        "control" => after(3000, || screens::goes("control")),
+        "windows" => after(3000, || screens::control(crate::pages::Part::Windows)),
+        "window" => {
+            after(3000, || screens::control(crate::pages::Part::Windows));
+            after(4000, || screens::window("earth", "Earth"));
+        }
+        "tv" => after(3000, || screens::control(crate::pages::Part::Tv)),
+        "pc" => after(3000, || screens::control(crate::pages::Part::Pc)),
+        "widgets" => after(3000, || screens::control(crate::pages::Part::Widgets)),
+        "more" => after(3000, || screens::goes("more")),
+        _ => {}
     }
     // (For a picture: a touch on the third key of the bar.)
     #[cfg(feature = "demo")]
     if crate::demo::part() == "touched" {
-        after(6000, || {
+        after(3000, || {
             let touched = with(|a| Some((a.delegate.clone(), a.glass.bar.clone(), a.glass.bar.items()?.iter().nth(2)?, a.glass.rail.alpha() > 0.0, a.glass.buttons.get(2)?.clone()))).flatten();
             if let Some((delegate, bar, item, side, button)) = touched {
                 if side {
@@ -532,7 +565,7 @@ fn ends() -> Option<i64> {
 
 /// An Apple ID that pays nothing signs the app for seven days, and his PC renews that by itself at home. Where it could not
 /// for so long, the phone says so a day before.
-fn warn_before_the_end() {
+pub fn warn_before_the_end() {
     let (Some(at), Ok(now)) = (ends(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)) else { return };
     let wait = at - 86_400 - now.as_secs() as i64;
     if wait > 60 {
@@ -560,9 +593,6 @@ impl Phone for Me {
         let text = text.to_string();
         on_main(move || device::speak(&text));
     }
-    fn radio(&self, from: Option<String>) {
-        self.sound.radio(from);
-    }
     fn act(&self, order: Action, done: Done) {
         on_main(move || run(order, done));
     }
@@ -588,28 +618,15 @@ impl Phone for Me {
             warn_before_the_end();
         }
     }
-    fn place(&self, on: bool) {
-        on_main(move || {
-            with(|a| a.follows = on);
-            locate(None);
-        });
-    }
     fn tap(&self) {
         on_main(device::tap);
     }
     fn plays(&self) -> bool {
         crate::sound::others_play()
     }
-    fn bar(&self, wanted: &Value) -> (f64, bool) {
-        let wanted = wanted.clone();
-        ask_main(move || {
-            with(|a| {
-                let delegate = a.delegate.clone();
-                a.glass.set(&delegate, &wanted)
-            })
-        })
-        .flatten()
-        .unwrap_or_default()
+    fn told(&self, what: &Value) {
+        let what = what.clone();
+        on_main(move || screens::told(&what));
     }
 }
 
@@ -712,7 +729,7 @@ fn located(at: &CLLocation) {
     }
 }
 
-// ---- what UIKit and WebKit call ----
+// ---- what UIKit calls ----
 
 define_class!(
     #[unsafe(super(NSObject))]
@@ -738,6 +755,8 @@ define_class!(
             #[cfg(feature = "inside")]
             jai::in_front(true);
             parts.places.awake(Duration::from_secs(60));
+            crate::window::awake(true);
+            screens::awake();
             std::thread::spawn(move || {
                 // (The system may have taken the door away while the app slept.)
                 if !parts.door.stands() {
@@ -759,6 +778,7 @@ define_class!(
 
         #[unsafe(method(applicationDidEnterBackground:))]
         fn did_leave(&self, _app: &UIApplication) {
+            crate::window::awake(false);
             #[cfg(feature = "inside")]
             jai::in_front(false);
             with(|a| {
@@ -787,8 +807,8 @@ define_class!(
         /// A key of the rail was touched.
         #[unsafe(method(railKey:))]
         fn rail_key(&self, button: &UIButton) {
-            if let Some(key) = with(|a| a.glass.keys.get(button.tag() as usize).cloned()).flatten() {
-                tell_page(&format!("show({})", json!(key)));
+            if let Some(key) = with(|a| a.glass.keys.get(button.tag() as usize).copied()).flatten() {
+                screens::goes(key);
             }
         }
     }
@@ -796,8 +816,8 @@ define_class!(
     unsafe impl UITabBarDelegate for Delegate {
         #[unsafe(method(tabBar:didSelectItem:))]
         fn goes_to(&self, _bar: &UITabBar, item: &UITabBarItem) {
-            if let Some(key) = with(|a| a.glass.keys.get(item.tag() as usize).cloned()).flatten() {
-                tell_page(&format!("show({})", json!(key)));
+            if let Some(key) = with(|a| a.glass.keys.get(item.tag() as usize).copied()).flatten() {
+                screens::goes(key);
             }
         }
     }
@@ -828,89 +848,10 @@ define_class!(
         }
     }
 
-    // (WebKit's delegates, by their messages: what `WKNavigationDelegate` and `WKUIDelegate` are made of.)
-    impl Delegate {
-        /// His page stays in the app; every other address opens where the phone opens it, and a file of his is handed over.
-        #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
-        fn may_go(&self, _web: &AnyObject, action: &AnyObject, decide: &DynBlock<dyn Fn(isize)>) {
-            // SAFETY: a WKNavigationAction has a request, and says whether the page wants a file.
-            let (url, file) = unsafe {
-                let ask: Retained<NSURLRequest> = msg_send![action, request];
-                let file: bool = msg_send![action, shouldPerformDownload];
-                (ask.URL().and_then(|u| u.absoluteString()).map(|s| s.to_string()).unwrap_or_default(), file)
-            };
-            let home = PARTS.get().is_none_or(|parts| url.starts_with(&format!("http://127.0.0.1:{}/", parts.door.port)));
-            if file || url.contains("/api/airdrop/file") {
-                decide.call((0,));
-                return hand_over(&url);
-            }
-            decide.call((isize::from(home || url.starts_with("about:") || url.starts_with("blob:")),));
-            if !home {
-                device::open_url(&url, Box::new(|_, _| {}));
-            }
-        }
-
-        /// A link that wants a window of its own.
-        #[unsafe(method(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
-        fn new_window(&self, _web: &AnyObject, _with: &AnyObject, action: &AnyObject, _how: &AnyObject) -> *mut AnyObject {
-            // SAFETY: as above.
-            let ask: Retained<NSURLRequest> = unsafe { msg_send![action, request] };
-            if let Some(url) = ask.URL().and_then(|u| u.absoluteString()) {
-                device::open_url(&url.to_string(), Box::new(|_, _| {}));
-            }
-            std::ptr::null_mut()
-        }
-
-        /// His own page may use the camera; the phone itself has asked Sir before.
-        #[unsafe(method(webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:))]
-        fn may_see(&self, _web: &AnyObject, _of: &AnyObject, _frame: &AnyObject, _kind: isize, decide: &DynBlock<dyn Fn(isize)>) {
-            decide.call((1,));
-        }
-
-        /// The phone ended the page to have its memory: it comes up again.
-        #[unsafe(method(webViewWebContentProcessDidTerminate:))]
-        fn ended(&self, _web: &AnyObject) {
-            if let Some(parts) = PARTS.get() {
-                with(|a| open_page(&a.web, &parts.door.address()));
-            }
-        }
-    }
 );
 
-/// A file of his from the PC, onto the phone: into its files, a message, wherever Sir wants it.
-fn hand_over(url: &str) {
-    let Some(parts) = PARTS.get() else { return };
-    let Some(path) = url.split_once("://").and_then(|(_, rest)| rest.find('/').map(|at| rest[at..].to_string())) else { return };
-    std::thread::spawn(move || {
-        let (mut name, mut all) = (String::from("file"), Vec::new());
-        let got = parts.places.stream("GET", &path, None, Duration::from_secs(30), |piece| { all.extend_from_slice(piece); true }, |head| {
-            if let Some(called) = head.lines().find_map(|l| l.split_once("filename=\"")).and_then(|(_, rest)| rest.split('"').next()) {
-                name = called.replace(['/', '\\'], "_");
-            }
-        });
-        let at = std::env::temp_dir().join(&name);
-        if !matches!(got, Ok(200)) || std::fs::write(&at, &all).is_err() {
-            return on_main(|| notice("The file did not come through."));
-        }
-        let at = at.to_string_lossy().into_owned();
-        on_main(move || {
-            let file = NSURL::fileURLWithPath(&NSString::from_str(&at));
-            let all: Retained<NSArray<AnyObject>> = NSArray::from_slice(&[file.as_ref()]);
-            // SAFETY: a file that lies there, and the sheet that hands it on.
-            unsafe {
-                let sheet = UIActivityViewController::initWithActivityItems_applicationActivities(UIActivityViewController::alloc(mtm()), &all, None);
-                // (On an iPad it grows out of a place of the page.)
-                if let (Some(from), Some(web)) = (sheet.popoverPresentationController(), with(|a| a.web.clone())) {
-                    from.setSourceView(Some(&web));
-                    from.setSourceRect(web.bounds());
-                }
-                present(&sheet);
-            }
-        });
-    });
-}
-
-fn present(sheet: &UIViewController) {
+/// A sheet of Apple's over everything that stands there.
+pub fn present(sheet: &UIViewController) {
     let Some(mut top) = with(|a| a.window.rootViewController()).flatten() else { return };
     while let Some(over) = top.presentedViewController() {
         top = over;
@@ -955,8 +896,8 @@ fn ask_about(pc: Pairing) {
     let yes = RcBlock::new(move |_: NonNull<UIAlertAction>| {
         if let Some(parts) = PARTS.get() {
             knows(&parts.places, &pc);
-            parts.door.forget();
-            with(|a| open_page(&a.web, &parts.door.address()));
+            parts.places.logged_out();
+            screens::logged_out("");
         }
     });
     sheet.addAction(&UIAlertAction::actionWithTitle_style_handler(Some(&NSString::from_str("Yes")), UIAlertActionStyle::Default, Some(&yes), mtm()));

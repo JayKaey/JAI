@@ -10,7 +10,8 @@ publish = false
 [workspace]
 
 [lib]
-crate-type = ["cdylib"]
+# (A module for a browser, and a part of the phone's app.)
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 # (The version J.A.I. himself is built with.)
