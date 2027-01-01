@@ -11,6 +11,15 @@ fn device(id: &str, state: &str, attributes: Value) -> Device {
 }
 
 #[test]
+fn what_is_only_asked_or_left_out_is_no_lamp_of_his() {
+    for said in ["what about the lights", "turn off everything except the lights", "turn off everything but the music"] {
+        assert!(command(said).is_none(), "{said}");
+    }
+    let (tool, _) = crate::phrasings::route("Turn off everything except the PC").expect("asked");
+    assert_eq!(tool, crate::missing::TOOL);
+}
+
+#[test]
 fn smart_home_orders_reach_the_right_tool_in_both_languages() {
     for (words, expected) in [
         ("Open smart home", json!({"action":"setup"})),

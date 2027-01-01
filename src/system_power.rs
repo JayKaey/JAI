@@ -210,10 +210,22 @@ fn is_plain_yes(text: &str) -> bool {
     CONFIRM_WORDS.contains(&s.as_str()) || s.trim_start_matches("yes ").starts_with("confirm")
 }
 
+/// What may stand in front of the words that call it off, and behind them.
+const HEM: &str = r"(?:(?:please|no|actually|just|jai|bitte|nein|(?:can|could|would|will) (?:you|we)|let'?s|kannst du|können wir) )*";
+const END: &str = r"(?: (?:please|too|as well|also|again|bitte|auch|now|today|tonight|jetzt|heute))*";
+
+/// "Cancel the PC shutdown", "no shutdown", "kein Neustart", "brich das Herunterfahren ab": the plan called off by its name.
+fn plan_named() -> String {
+    format!(
+        r"(?:cancel|stop|abort|call off|forget|forget about|drop) (?:the |my |that |your )?(?:scheduled |planned )?(?:pc |computer )?(?:shut ?down|restart|reboot)(?: (?:of |for )?{PC})?|no (?:pc |computer )?(?:shut ?down|restart|reboot)|kein(?:en)? (?:pc |computer )?(?:shut ?down|neustart|herunterfahren|ausschalten)|(?:brich|breche|stopp|stoppe) (?:das |den )?(?:herunterfahren|ausschalten|neustart)(?: ab)?|(?:herunterfahren|ausschalten|neustart) abbrechen"
+    )
+}
+
 /// "Cancel the shutdown", "don't shut down the PC", "leave the PC on", "lass den PC an".
 static CALLS_OFF: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r"^(?:(?:please|no|actually|jai|bitte|nein) )*(?:(?:cancel|stop|abort|call off|forget|forget about|drop) (?:the |my |that |your )?(?:scheduled |planned )?(?:pc |computer )?(?:shut ?down|restart|reboot)(?: (?:of |for )?{PC})?|(?:don't|dont|do not) (?:(?:shut|turn|switch|power) (?:it|{PC}) (?:down|off)|(?:(?:shut ?down|power off|restart|reboot)(?: (?:it|{PC}))?|(?:turn off|switch off) (?:it|{PC}))(?: (?:after all|any ?more|at all|yet|now|tonight|at (?:midnight|noon|\S+(?: o'?clock)?)))?|(?:put|send) (?:it|{PC}) to sleep)|leave {PC} (?:on|running)|lass {PC} (?:an|laufen)|(?:fahr|fahre|schalt|schalte|mach|mache|starte) {PC} (?:doch )?nicht\b.*|fahre? (?:doch )?nicht (?:herunter|runter)|(?:brich|breche|stopp|stoppe) (?:das |den )?(?:herunterfahren|ausschalten|neustart)(?: ab)?|(?:herunterfahren|ausschalten|neustart) abbrechen)$"
+        r"^{HEM}(?:{}|(?:don't|dont|do not|not) (?:(?:shut|turn|switch|power) (?:it|{PC}) (?:down|off)|(?:(?:shut ?down|power off|restart|reboot)(?: (?:it|{PC}))?|(?:turn off|switch off) (?:it|{PC}))(?: (?:after all|any ?more|at all|yet|now|tonight|at (?:midnight|noon|\S+(?: o'?clock)?)))?|(?:put|send) (?:it|{PC}) to sleep)|leave {PC} (?:on|running)|lass {PC} (?:an|laufen)|(?:fahr|fahre|schalt|schalte|mach|mache|starte) {PC} (?:doch )?nicht\b.*|fahre? (?:doch )?nicht (?:herunter|runter)){END}$",
+        plan_named()
     ))
     .expect("valid regex")
 });
@@ -222,12 +234,26 @@ static CALLS_OFF: LazyLock<Regex> = LazyLock::new(|| {
 fn calls_off(text: &str) -> bool {
     const STOP: &[&str] = &["stop", "stop it", "stop that", "stopp", "halt", "wait", "warte"];
     let s = bare(text);
-    NO.contains(&s.as_str()) || STOP.contains(&s.as_str()) || CALLS_OFF.is_match(&s) || crate::stop_activity::told_to_wait(&s)
+    NO.contains(&s.as_str()) || STOP.contains(&s.as_str()) || calls_off_plan(text) || crate::stop_activity::told_to_wait(&s)
 }
 
 /// "Cancel the shutdown", said while nothing is asked: what is planned is called off (`later`).
 pub fn calls_off_plan(text: &str) -> bool {
-    CALLS_OFF.is_match(&bare(text))
+    CALLS_OFF.is_match(&without_the_no(text))
+}
+
+/// ("No, shut down!": that "no" is for what was before, and he does ask for it.)
+fn without_the_no(text: &str) -> String {
+    let text = text.trim_start();
+    bare(["No, ", "no, ", "No. ", "Nein, ", "nein, ", "Nein. "].iter().find_map(|no| text.strip_prefix(no)).unwrap_or(text))
+}
+
+/// "Cancel the shutdown", "no restart, please", while none is waiting: what he says then.
+pub(crate) fn nothing_planned(text: &str) -> Option<String> {
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!("^{HEM}(?:{}){END}$", plan_named())).expect("valid regex"));
+    let s = without_the_no(text);
+    let what = if ["restart", "reboot", "neustart"].iter().any(|word| s.contains(word)) { "restart" } else { "shutdown" };
+    NAMED.is_match(&s).then(|| format!("No {what} is waiting, Sir. The PC stays on."))
 }
 
 const NO: &[&str] = &[
@@ -383,7 +409,9 @@ pub(crate) fn power_meant(text: &str) -> Option<PowerAction> {
     let s = OF_IT.replace_all(&s, "that");
     // "Should I lock my PC?", "is it safe to restart the computer?": a question, never the deed
     // (2026-11-07: sleep and lock run without a double-check).
-    if s.is_empty() || NEGATED.is_match(&s) || EXPLANATION.is_match(&s) || CALLS_OFF.is_match(&s) || only_spoken_of(text) || crate::intents::only_asks(text) || crate::intents::tells_a_habit(text) {
+    // ("Not the PC, shut down the TV.")
+    static SPARED: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"^(?:(?:no|nein),? )?(?:not|nicht) (?:(?:the|my|this|that|den|meinen|diesen) )?{PC}\b")).expect("valid regex"));
+    if s.is_empty() || SPARED.is_match(&s) || NEGATED.is_match(&s) || EXPLANATION.is_match(&s) || CALLS_OFF.is_match(&s) || only_spoken_of(text) || crate::intents::only_asks(text) || crate::intents::tells_a_habit(text) {
         return None;
     }
     let action = if RESTART_PC.is_match(&s) {
@@ -560,10 +588,15 @@ mod imp {
 mod tests {
     #[test]
     fn a_planned_shutdown_is_called_off_in_other_words() {
-        for said in ["Don't shut down after all", "Don't shut down at midnight", "Don't shut down anymore", "Don't shut down the PC tonight", "Don't restart", "Don't turn off the PC after all"] {
+        for said in ["Don't shut down after all", "Don't shut down at midnight", "Don't shut down anymore", "Don't shut down the PC tonight", "Don't restart", "Don't turn off the PC after all", "No shutdown, please", "Can we cancel the PC shutdown", "Cancel the shutdown too", "Kein Neustart bitte", "Can you not shut down the PC"] {
             assert!(calls_off_plan(said), "{said}");
         }
-        for said in ["Don't turn off", "Don't turn off the lights", "Shut down at midnight", "Don't shut down Discord"] {
+        assert_eq!(nothing_planned("No restart, please").as_deref(), Some("No restart is waiting, Sir. The PC stays on."));
+        assert_eq!(request(&crate::typos::normalize_user_input_typos("Put the PC to sleep in an hour too")).map(|(action, later)| (action, later.is_some())), Some((PowerAction::Sleep, true)));
+        for (said, answer) in [("No shutdown, please", "No shutdown is waiting, Sir. The PC stays on."), ("Cancel the PC shutdown too", "No shutdown is waiting, Sir. The PC stays on."), ("Can you not shut down the PC", "Very good, Sir. I'll leave it as it is."), ("Don't lock my screen", "Very good, Sir. I'll leave it as it is.")] {
+            assert_eq!(crate::intents::parse(&crate::typos::normalize_user_input_typos(said)), Some(crate::intents::Intent::Answer(answer.to_string())), "{said}");
+        }
+        for said in ["Don't turn off", "Don't turn off the lights", "Shut down at midnight", "Don't shut down Discord", "No, shut down", "No, shut down the PC", "No, restart"] {
             assert!(!calls_off_plan(said), "{said}");
         }
     }
@@ -625,6 +658,7 @@ mod tests {
             assert!(request(t).is_some_and(|(_, ahead)| ahead.is_some()), "{t}");
         }
         assert_eq!(power_request("Could you restart the computer?"), Some(PowerAction::Restart));
+        assert_eq!((power_request("Not the PC, shut down the TV"), power_request("Not the TV, shut down the PC")), (None, Some(PowerAction::Shutdown)));
         // Sir's own words (2026-11-07): his system, a shutdown mode, and "shut on" as heard.
         for t in ["Please shutdown my system.", "shut down my system", "Can you put my PC into shutdown mode?", "can you shut on my PC please?", "restart the whole system"] {
             assert!(power_request(t).is_some(), "{t}");

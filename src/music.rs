@@ -1497,7 +1497,9 @@ impl MusicEngine {
                     session_control(way(), &player).await?;
                     tokio::time::sleep(Duration::from_millis(350)).await;
                 }
-                session_control(way(), &player).await
+                let gone = session_control(way(), &player).await;
+                *crate::crash_guard::lock(&SKIPPED) = Some(std::time::Instant::now());
+                gone
             }
             // Sonora's queue and switches, through its remote control (started when it isn't).
             "queue_show" | "show_queue" | "queue" | "what_is_next" | "up_next" => {
@@ -1531,6 +1533,11 @@ impl MusicEngine {
                     _ => crate::sonora::seek(seek_of(args.get("position").unwrap_or(&Value::Null)).ok_or("seek needs 'position': seconds (90 or \"1:30\"), a step (\"+30\", \"-10\") or a share (\"50%\").")?),
                 };
                 sonora_up().await.ok_or(NO_SONORA)?;
+                // ("Next song, and like it": the old one is still named for a moment.)
+                let since = crate::crash_guard::lock(&SKIPPED).map(|at| at.elapsed());
+                if let Some(left) = since.and_then(|since| Duration::from_millis(1200).checked_sub(since)).filter(|_| action.ends_with("like")) {
+                    tokio::time::sleep(left).await;
+                }
                 pipe(order, crate::sonora::QUICK).await.map_err(|e| said(&e))?;
                 if action == "set_repeat" {
                     ONE_REPEATS.store(repeat_mode(&state) == "one", std::sync::atomic::Ordering::Release);
@@ -3131,6 +3138,9 @@ async fn go_on(player: &str) -> Result<String, String> {
     }
     Ok(told)
 }
+
+/// When he last went to another song.
+static SKIPPED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 
 async fn session_control(op: SessionOp, player: &str) -> Result<String, String> {
     // Sonora's own remote control: at once, whatever its media session says.

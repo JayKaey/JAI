@@ -3733,7 +3733,7 @@ fn microphone_asked(text: &str) -> Option<String> {
 /// want is left to the rest: "don't close the mixer, close the board instead".)
 fn held_back(text: &str) -> bool {
     static ENGLISH: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^(?:(?:no|nope|wait|please|jai)\s+)*(?:don\s?t|do\s+not|never)\s+(?:ever\s+|you\s+dare\s+)?(?:close|quit|exit|kill|end|open|start|launch|run|mute|unmute|stop|pause|turn|change|delete|remove|shut|restart|reboot|send|play|skip|switch|move|hide|lower|raise|set|put|make|cancel|reset|scan|clean|empty|install|uninstall|update|minimi[sz]e|maximi[sz]e|translate|search|google|connect|disconnect|touch|message|text|dim|print|download|eject|rename)\b")
+        re(r"^(?:(?:no|nope|wait|please|jai)\s+)*(?:don\s?t|do\s+not|never)\s+(?:ever\s+|you\s+dare\s+)?(?:lock\s+(?:my\s+|the\s+)?(?:screen|pc|computer)$|(?:close|quit|exit|kill|end|open|start|launch|run|mute|unmute|stop|pause|turn|change|delete|remove|shut|restart|reboot|send|play|skip|switch|move|hide|lower|raise|set|put|make|cancel|reset|scan|clean|empty|install|uninstall|update|minimi[sz]e|maximi[sz]e|translate|search|google|connect|disconnect|touch|message|text|dim|print|download|eject|rename)\b)")
     });
     static GERMAN: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^(?:(?:nein|bitte|jai)\s+)*nicht\s+(?:schließen|schliessen|zumachen|aufmachen|öffnen|oeffnen|ausmachen|ausschalten|einschalten|anmachen|stumm\s*schalten|löschen|loeschen|entfernen|stoppen|ändern|aendern|herunterfahren|neu\s+starten|leiser|lauter)(?:\s+machen)?$|^(?:(?:nein|bitte|jai)\s+)*(?:schließ|schließe|schliess|schliesse|mach|mache|öffne|oeffne|stell|stelle|dreh|drehe|lösch|lösche|loesch|loesche|entferne|entfern|schalte|schalt|beende|beend|stopp|stoppe)\s+(?:.{1,30}\s+)?nicht(?:\s+(?:zu|auf|aus|an|ab|weg|stumm|leiser|lauter|runter|hoch|leise|laut))?$")
@@ -5261,7 +5261,7 @@ static RESTART_SONG: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:restart|replay)\s+(?:this|the)\s+(?:song|track)$|^(?:start|play)\s+(?:this|that|the)\s+(?:song|track|one)\s+(?:over|again|once more|from the (?:start|beginning))$|^play\s+(?:it|this|that)\s+(?:again|once more|from the (?:start|beginning))$|^(?:spiel|starte)\s+(?:das|dieses)\s+lied\s+(?:nochmal\s+)?von vorne$|^(?:spiel|spiele|mach)\s+(?:das|dieses|den|diesen)(?:\s+(?:lied|song))?\s+(?:nochmal|noch mal|noch einmal)$")
 });
 static LIKE_SONG: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:like|save|heart|favou?rite)\s+(?:this|the|that)\s+(?:song|track)$|^(?:add|save)\s+(?:this|the|that)\s+(?:song|track)\s+to\s+(?:my\s+)?(?:liked songs|favou?rites|library)$|^(?:like|speicher|speichere)\s+(?:das|dieses)\s+lied$|^(?:dieses|das)\s+lied\s+gefällt mir$")
+    re(r"^(?:like|heart|favou?rite)\s+(?:it|(?:this|that)\s+one)$|^(?:like|save|heart|favou?rite)\s+(?:this|the|that)\s+(?:song|track)$|^(?:add|save)\s+(?:this|the|that)\s+(?:song|track)\s+to\s+(?:my\s+)?(?:liked songs|favou?rites|library)$|^(?:like|speicher|speichere)\s+(?:das|dieses)\s+lied$|^(?:dieses|das)\s+lied\s+gefällt mir$")
 });
 static UNLIKE_SONG: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:unlike|unsave|unheart)\s+(?:this|the|that)\s+(?:song|track)$|^remove\s+(?:this|the|that)\s+(?:song|track)\s+from\s+(?:my\s+)?(?:liked songs|favou?rites|library)$")
@@ -6249,6 +6249,9 @@ pub fn parse_as_said(text: &str) -> Option<Intent> {
     if let Some(line) = microphone_asked(text) {
         return Some(Intent::Answer(line));
     }
+    if let Some(line) = crate::system_power::nothing_planned(text) {
+        return Some(Intent::Answer(line));
+    }
     if held_back(text) {
         return Some(Intent::Answer("Very good, Sir. I'll leave it as it is.".to_string()));
     }
@@ -6434,7 +6437,9 @@ pub fn parse_as_said(text: &str) -> Option<Intent> {
         return tool("media_and_volume_control", media("unmute"));
     }
     // Music: the player's own media session (pause really pauses), playlists and songs.
-    if let Some(intent) = music_command(if MUSIC_PLEASE.is_match(text) { "play music" } else { &s }) {
+    // ("Would you like it?" asks him.)
+    let asks_him = LIKE_SONG.is_match(&s) && text.to_lowercase().contains("would you like");
+    if let Some(intent) = music_command(if MUSIC_PLEASE.is_match(text) { "play music" } else { &s }).filter(|_| !asks_him) {
         return Some(intent);
     }
     if PLAY_PAUSE.is_match(&s) {

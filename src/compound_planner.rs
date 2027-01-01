@@ -134,6 +134,25 @@ fn reminds_when(last: &str) -> bool {
         && ![" to ", " that ", " about ", " an ", " daran"].iter().any(|what| last.contains(what))
 }
 
+/// "In an hour remind me to eat": a reminder with its time in front.
+fn reminds_then(last: &str) -> bool {
+    static AT: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::pattern::re(r"(?i)^(?:(?:jai|hey|ok|okay|please|bitte),? )*(?:in|at|um|on|am|tomorrow|tonight|morgen|heute)\b.{0,40}?\b(?:remind me (?:to|that|about)|erinnere? mich(?: bitte)?(?: daran| dass| an))\b")
+    });
+    AT.is_match(last)
+}
+
+/// Whether what follows a reminder (`last`) is one more order: another reminder, anything with a time of its own or for now,
+/// a question, and the music where the reminder is for another day.
+fn of_its_own(last: &str, clause: &str) -> bool {
+    use crate::pattern::{re, Regex};
+    static FOR_NOW: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| re(r"(?i)^(?:what|how|who|was|wie|wer|(?:right )?now|jetzt|sofort|can you|could you|kannst du|good ?night|gute nacht)\b|\b(?:now|right away|jetzt|sofort)(?: please| bitte)?$"));
+    static A_DAY: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| re(r"(?i)\b(?:tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day|morgen|(?:mon|diens|donners|frei|sams|sonn)tag|mittwoch)\b.*\b(?:remind|erinner)"));
+    static MUSIC: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| re(r"(?i)^(?:pause|stop|resume|skip|mute|unmute|pausiere?|stoppe?|turn (?:off|down|up)|mach) (?:(?:the|this|my|die|das) )?(?:music|song|track|video|musik|lied)\b|^turn (?:the |my )?music (?:off|down|up)$"));
+    let clause = clause.to_lowercase();
+    ["remind ", "erinner", "set ", "wake ", "stell", "weck"].iter().any(|word| clause.starts_with(word)) || FOR_NOW.is_match(&clause) || A_DAY.is_match(last) && MUSIC.is_match(&clause) || crate::later::clause(&clause).is_some()
+}
+
 /// The clauses of a sentence and whether each begins a later stage ("…, then …"). One clause:
 /// an ordinary command.
 pub fn clauses(text: &str) -> Vec<(String, bool)> {
@@ -143,8 +162,10 @@ pub fn clauses(text: &str) -> Vec<(String, bool)> {
     if !THEN.iter().chain(AND).any(|s| lower.contains(s)) || crate::deal_sniper::order(text).is_some_and(|(tool, _)| tool == crate::deal_sniper::TOOL) {
         return vec![(text.trim().to_string(), false)];
     }
-    let pieces = cut(vec![(text.to_string(), false)], THEN, true);
-    let pieces = cut(pieces, AND, false);
+    // ("Tell Max and Tom I'm late and pause the music": the first "and" parts no orders.)
+    let (names, rest) = text.split_at(crate::whatsapp_client::names_end(text));
+    let mut pieces = cut(cut(vec![(rest.to_string(), false)], THEN, true), AND, false);
+    pieces[0].0.insert_str(0, names);
     let mut out: Vec<(String, bool)> = Vec::new();
     // A stage marker on a clause that turns out to be a courtesy moves to the next real clause.
     let mut carried = false;
@@ -155,6 +176,16 @@ pub fn clauses(text: &str) -> Vec<(String, bool)> {
             continue;
         }
         if let Some((last, _)) = out.last_mut().filter(|(last, _)| tells_when(last, &clause) || reminds_when(last) && text.contains(&format!("{last}, {clause}")) || crate::telephone::goes_on(last, &clause) || crate::kit_school::same_homework(last, &clause) || crate::deal_sniper::goes_on(last, &clause)) {
+            *last = format!("{last}, {clause}");
+            continue;
+        }
+        // ("In an hour remind me to eat and turn off the TV": both are said of that hour.)
+        if let Some((last, _)) = out.last_mut().filter(|(last, _)| !staged && reminds_then(last) && !of_its_own(last, &clause)) {
+            *last = format!("{last}{}{clause}", if lower.contains(" und ") { " und " } else { " and " });
+            continue;
+        }
+        // ("Good night, don't turn anything off.")
+        if let Some((last, _)) = out.last_mut().filter(|(last, _)| crate::situations::goes_on(last, &clause)) {
             *last = format!("{last}, {clause}");
             continue;
         }
@@ -187,8 +218,10 @@ pub(crate) fn needs_confirmation(tool: &str) -> bool {
 /// What one clause asks for. A plain question only reads, whichever parser took it for an order:
 /// what looks it up answers, or nothing does here.
 fn resolve(clause: &str, ctx: &ReflexContext) -> Option<Resolved> {
-    // ("Don't leave the call and shut down the PC": the call stays.)
-    if crate::typos::held_off(clause) {
+    // ("Don't leave the call and shut down the PC": the call stays. "Leave the lights on and turn off the TV": so do they.)
+    static LEFT_ON: std::sync::LazyLock<crate::pattern::Regex> =
+        std::sync::LazyLock::new(|| crate::pattern::re(r"(?i)^(?:(?:let['’]?s|please|just|bitte) )*(?:(?:leave|keep) (?:(?:all|the|my) )*(?:\w+ )?(?:lights?|lamps?) on|lass (?:bitte )?(?:das|die) (?:lichte?r?|lampen?) an)$"));
+    if crate::typos::held_off(clause) || LEFT_ON.is_match(clause) {
         return told("Don't change anything");
     }
     match resolve_any(clause, ctx)? {
@@ -355,11 +388,16 @@ pub(crate) fn one_each(text: &str) -> Option<Vec<String>> {
         let of = if c["verb"].starts_with(['l', 'e']) { "für" } else { "for" };
         (c["verb"].to_string(), tail.map_or(String::new(), |tail| tail.name("day").map_or_else(|| tail["tail"].to_string(), |day| format!(" {of} {}", day.as_str()))))
     } else {
-        // ("Mach das Licht aus und die Musik an": each has its own.)
-        let (c, last) = (SPLIT.captures(&first).filter(|c| !END.is_match(&c["thing"]))?, things.last()?.clone());
-        let e = END.captures(&last)?;
+        // ("Mach das Licht aus und die Musik an": each has its own. "Turn the lights off and the TV": the one of the first.)
+        let (c, last) = (SPLIT.captures(&first)?, things.last()?.clone());
+        let named = ["the ", "my ", "das ", "die ", "den ", "meinen ", "meine "].iter().any(|the| last.starts_with(the));
+        let (e, at) = match (END.captures(&c["thing"]), END.captures(&last)) {
+            (Some(e), None) if named => (e, 0),
+            (None, Some(e)) => (e, things.len() - 1),
+            _ => return None,
+        };
         things[0] = c["thing"].to_string();
-        *things.last_mut()? = e["thing"].to_string();
+        things[at] = e["thing"].to_string();
         (c["verb"].to_string(), format!(" {}", &e["end"]))
     };
     let thing = |said: &String| {
@@ -474,7 +512,7 @@ fn as_played(text: &str) -> Option<Vec<String>> {
         crate::pattern::re(concat!(
             r"^(?P<play>(?:play|put on|spiele?) (?P<what>.+?)),? (?:(?:and|und) )?(?:",
             r"(?P<repeat>on (?:repeat|loop)(?: (?:all (?:night|evening|day)|the whole (?:night|evening|time)|forever))?|in a loop|and (?:then )?(?:repeat|loop) (?:it|this|that)|and (?:then )?put (?:it|this|that) on (?:repeat|loop)|in (?:der |einer )?(?:dauer|endlos)?schleife|auf wiederholung|und (?:dann )?wiederhole? (?:es|sie|ihn|das))",
-            r"|(?P<shuffle>on shuffle|shuffled|in shuffle(?: mode)?|in (?:a )?random order|(?:auf|im) shuffle|in (?:einer )?zufälliger reihenfolge|gemischt)",
+            r"|(?P<shuffle>on shuffle|shuffled|in shuffle(?: mode)?|in (?:a )?random order|(?:auf|im) shuffle|in (?:einer )?zufälliger reihenfolge|gemischt)|(?P<order>without shuffle|not shuffled|no shuffle|in (?:the right |its )?order|ohne shuffle|der reihe nach|in (?:der richtigen )?reihenfolge)",
             r"|(?P<low>quietly|(?:ganz |etwas )?leise)|(?:(?:a (?:little |tiny )?bit|a little|much|etwas|ein bisschen|ein wenig|viel) )?(?:(?P<loud>louder|lauter)|(?P<less>quieter|leiser))",
             r"|(?:at|bei|mit|auf) (?P<level>half|halber|\d{1,3}(?: ?%| percent| prozent))(?: (?:volume|lautstärke))?)$"
         ))
@@ -522,6 +560,8 @@ fn as_played(text: &str) -> Option<Vec<String>> {
         vec![play, if args["song_name"].is_string() { "repeat this song" } else { "repeat the playlist" }.to_string()]
     } else if c.name("shuffle").is_some() {
         vec!["turn on shuffle".to_string(), play]
+    } else if c.name("order").is_some() {
+        vec!["turn off shuffle".to_string(), play]
     } else if c.name("low").or(c.name("less")).is_some() {
         vec![play, "turn the music down".to_string()]
     } else if c.name("loud").is_some() {
@@ -616,9 +656,74 @@ pub fn before_the_power(text: &str, ctx: &ReflexContext) -> Option<(Vec<Call>, S
     resolved(parts, ctx).filter(|plan| plan.privacy.is_none()).map(|plan| (plan.calls, power))
 }
 
+/// The one order whose question may have more behind it (`then`).
+const MESSAGE: &str = "send_whatsapp_message";
+
+/// Whether a message says all it has to say: "I'm running late", "happy new year", "dinner is ready", no wish
+/// or plan that may go on ("I'll go and …").
+pub(crate) fn whole_message(message: &str) -> bool {
+    use crate::pattern::{re, Regex};
+    static SAYS: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        re(concat!(
+            r"^(?:that )?(?:(?:hey|hi|hello|hallo|sorry|ok|okay|yes|yeah|no|ja|nein|also),? )*(?:",
+            r"(?:i'?m|i am|we'?re|we are|he'?s|she'?s|it'?s|they'?re|you'?re|that'?s|there'?s|there (?:is|are)) .+",
+            r"|(?:i|we|he|she|they) (?:love|miss|got|made|left|arrived|finished|lost|found|forgot|bought|won|passed|failed|was|were|had|did|saw|ate|slept|liked?|hate|agree|know|think|hope|already|just|landed|reached|booked|paid|fixed|sent|called|woke|start|started)\b.*",
+            r"|(?:[\w'-]+ ){1,5}(?:is|are|was|were|isn't|aren't|wasn't|starts|started|works|worked|came|arrived|begins|ended)(?: .+)?",
+            r"|(?:are|is|was|were|did|does|do|have|has|when|where|what|who|how|why|which) .+",
+            r"|(?:a )?(?:very )?happy (?:new year|birthday|easter|holidays|anniversary)\b.*|merry christmas\b.*|good ?(?:night|morning|evening|afternoon|luck)\b.*|(?:many )?thanks\b.*|thank you\b.*|congrat\w*\b.*|see you\b.*|get well soon\b.*|sweet dreams\b.*|well done\b.*",
+            r"|ich (?:bin|habe?|hatte|war|komme|liebe|vermisse|gehe|fahre|bleibe|brauche|esse|schlafe)\b.*|wir (?:sind|haben|waren|kommen|gehen|fahren|essen)\b.*|(?:\S+ ){1,3}(?:ist|sind|war|waren|kommt)\b.*",
+            r"|(?:ein )?(?:frohes|gutes|schönes) neues\b.*|guten (?:rutsch|morgen|abend)\b.*|alles gute\b.*|frohe (?:weihnachten|ostern)\b.*|gute (?:nacht|besserung)\b.*|danke\b.*|bis (?:gleich|später|bald|morgen|dann)\b.*|viel (?:glück|spaß|erfolg)\b.*)$"
+        ))
+    });
+    static GOES_ON: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        re(r"\b(?:going to|gonna|about to|ha(?:ve|s|d) to|needs? to|wants? to|wanna|gotta|got to|able to|trying to|supposed to|allowed to|ready to|will|can|can't|cannot|could|would|should|shall|may|might|must|let's|let me|please|muss|musst|müssen|wollen|kann|können|soll|sollte|werde|werden|würde|bitte)\b|'ll\b")
+    });
+    // ("I'll be late" is told like "I'm late", and "going to bed" is a way.)
+    static A_WAY: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| re(r"\bgoing to (?:bed|sleep|school|work|church|town|training|practice|class|(?:the|my|a) \w+)\b"));
+    let message = message.to_lowercase().replace('’', "'").replace("'ll be ", "'m ");
+    let message = A_WAY.replace_all(&message, "away");
+    SAYS.is_match(&message) && !GOES_ON.is_match(&message)
+}
+
+/// Whether a message ends before what follows it, since only he can be meant by that: "tell Max I'm running late
+/// and pause the music". ("Tell mom I'm home and bring pizza", "text Max open Discord and join us": all theirs.)
+fn message_ends(message: &str, behind: &[(String, bool)], ctx: &ReflexContext) -> bool {
+    use crate::pattern::{re, Regex};
+    static HIS: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        re(concat!(
+            r"(?i)^(?:(?:also|please|bitte|jai),? )*(?:pause|mute|unmute|resume|skip|minimi[sz]e|maximi[sz]e|lower|raise|dim|lock|turn|switch|shut|set|cancel|stop|start|play|open|close|launch|quit|hide|restart|(?:remind|wake) me|take a screenshot",
+            r"|mache?|schalte?|stelle?|pausiere?|stoppe?|sperre?|schließe?|öffne|starte|spiele?|drehe?|fahre?|überspringe?|(?:erinnere?|wecke?) mich)\b"
+        ))
+    });
+    // (What nobody writes to a friend, whatever stands before it.)
+    static ONLY_HIS: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        re(concat!(
+            r"(?i)^(?:(?:also|please|bitte|jai),? )*(?:(?:pause|resume|skip|stop) (?:(?:the|my|this) )?(?:music|song|track|video|playback|playlist)|(?:mute|unmute|deafen|undeafen) (?:me|my \w+|discord|spotify|the (?:music|sound|pc))|(?:remind|wake) me",
+            r"|(?:set|start) (?:(?:a|an|the|my) )?(?:[\w-]+ ){0,3}(?:timer|alarm|stopwatch|volume)|turn (?:(?:up|down|off) (?:the |my )?(?:music|volume|sound)|(?:the |my )?(?:music|volume|sound) (?:up|down|off))",
+            r"|(?:erinnere?|wecke?) mich|(?:pausiere?|stoppe?|mache?|schalte?) (?:die )?musik)\b"
+        ))
+    });
+    static THEIRS: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| re(r"(?i)\b(?:me|us|him|her|them|your|yours|without|mir|uns|dein\w*|ohne)\b"));
+    static OF_HIS: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| re(r"(?i)\b(?:remind|wake|mute|unmute|deafen|undeafen) me\b(?: (?:to|that|about) .*)?"));
+    // ("I'll go and turn off the music": one thing he is about to do.)
+    static A_PAIR: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| re(r"(?i)(?:['’]ll|\b(?:will|can|could|should|must|let me|gonna|(?:going|want|try) to)) (?:go|come|try)$"));
+    let (whole, open) = (whole_message(message), !crate::typos::begins_an_order(message) && !A_PAIR.is_match(message));
+    behind.iter().all(|(clause, _)| {
+        let known = match resolve(clause, ctx) {
+            Some(Resolved::Call("open_application" | "close_application", args)) => args["app_name"].as_str().is_some_and(intents::known_app),
+            Some(Resolved::Call(tool, args)) => tool != crate::smart_home::TOOL || !matches!(args["action"].as_str(), Some("open" | "close")),
+            Some(Resolved::Privacy(_)) => true,
+            None => false,
+        };
+        let power = crate::system_power::request(clause).is_some();
+        (power && (whole || open) || known && (whole && HIS.is_match(clause) || open && ONLY_HIS.is_match(clause))) && !THEIRS.is_match(&OF_HIS.replace_all(clause, ""))
+    })
+}
+
 /// "Play rain sounds and write mom that I'll be home late": the orders to carry out first, and the one that
-/// asks before it acts. None when there are two of those, or an order beside it is none he knows. (What is
-/// sent ends the sentence: "tell Max to open Discord and play Minecraft" is all Max's. A list of his ends itself.)
+/// asks before it acts. None when an order beside it is none he knows. (What is sent ends the sentence, "tell Max
+/// to open Discord and play Minecraft" is all Max's, unless it is over before (`message_ends`). A list of his ends
+/// itself. What has to wait for the answer, the PC's power or a second message, goes along as `then`.)
 pub fn before_the_question(text: &str, ctx: &ReflexContext) -> Option<(Vec<Call>, Call)> {
     let text = crate::typos::normalize_user_input_typos(text.trim());
     let mut parts = clauses(&text);
@@ -630,12 +735,26 @@ pub fn before_the_question(text: &str, ctx: &ReflexContext) -> Option<(Vec<Call>
         _ => None,
     };
     let mut asking = parts.iter().enumerate().filter_map(|(at, (clause, _))| Some((at, asks(clause)?)));
-    let (at, (tool, args)) = asking.next().filter(|_| asking.next().is_none())?;
-    let last = at + 1 == parts.len();
+    let (at, (tool, mut args)) = asking.next()?;
+    let second = match asking.next() {
+        None => parts.len(),
+        Some((next, (other, _))) if tool == MESSAGE && other == tool => next,
+        Some(_) => return None,
+    };
+    let message = args["message_text"].as_str().unwrap_or("").to_string();
+    let after = parts.split_off(second);
+    let last = at + 1 == parts.len() && after.is_empty();
+    let over = tool == MESSAGE && message_ends(&message, &parts[at + 1..], ctx) && (after.is_empty() || whole_message(&message));
     let (clause, _) = parts.remove(at);
+    let power = (tool == MESSAGE && !crate::system_power::only_spoken_of(&text)).then(|| parts.iter().position(|(clause, _)| crate::system_power::request(clause).is_some())).flatten().map(|at| parts.remove(at).0);
+    // (The same message to the others goes before them.)
+    let others = args["then"].as_str().map(str::to_string);
+    if let Some(then) = others.into_iter().chain(power).chain(after.into_iter().map(|(clause, _)| clause)).reduce(|all, clause| format!("{all} and {clause}")) {
+        args["then"] = json!(then);
+    }
     let plan = resolved(parts, ctx).filter(|plan| plan.privacy.is_none())?;
     let ends = !tool.contains("send") || crate::context_graph::sends_a_list(&clause);
-    (last || ends && !plan.calls.iter().any(|call| call.tool.contains("calendar"))).then_some((plan.calls, Call { clause, tool, args, stage: 0 }))
+    (last || over || ends && !plan.calls.iter().any(|call| call.tool.contains("calendar"))).then_some((plan.calls, Call { clause, tool, args, stage: 0 }))
 }
 
 /// "Open Discord and summarise this page": the orders said before and after the one thing he has to look at and
@@ -735,6 +854,10 @@ fn resolved(parts: Vec<(String, bool)>, ctx: &ReflexContext) -> Option<Plan> {
         if begins_stage && !plan.calls.is_empty() {
             stage += 1;
         }
+        // ("… and open Discord too": the little word goes as it does from an order alone.)
+        if [" too", " as well", " also", " auch"].iter().any(|end| clause.to_lowercase().trim_end_matches(['.', '!', '?', ' ']).ends_with(end)) {
+            clause = crate::typos::normalize_user_input_typos(&clause);
+        }
         let video = plan.calls.last().filter(|c| c.tool == crate::youtube::TOOL)
             .and_then(|_| crate::youtube::control(&intents::normalize_phrase(&clause)));
         // ("Zip my school folder and open it": once that file is there.)
@@ -783,7 +906,13 @@ fn resolved(parts: Vec<(String, bool)>, ctx: &ReflexContext) -> Option<Plan> {
         static HOUR: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"(?i)^(?P<first>[^\s]+)(?: [^\s]+){0,2} (?:at|um) [^\s%]+(?: uhr| o'?clock| ?[ap]\.?m\.?)?[.!]?$"));
         let other = plan.privacy.is_some() || plan.calls.last().is_some_and(|last| last.tool != "control_audio_mixer");
         let an_hour = || HOUR.captures(&clause).is_some_and(|c| !crate::ears::COMMAND_VERBS.contains(&c["first"].to_lowercase().as_str()));
-        if other && matches!(&found, Resolved::Call("control_audio_mixer", args) if args["action"] == "set_apps" && args["apps"][0]["level"].as_u64().is_some_and(|level| level <= 24)) && an_hour() {
+        // ("Remind me to turn off the lights and the TV at eleven.")
+        let level = match &found {
+            Resolved::Call("control_audio_mixer", args) if args["action"] == "set_apps" => args["apps"][0]["level"].as_u64(),
+            Resolved::Call(crate::tv::TOOL, args) if args["action"] == "volume" => args["to"].as_u64(),
+            _ => None,
+        };
+        if other && level.is_some_and(|level| level <= 24) && an_hour() {
             return None;
         }
         if let Some(first) = clause.split_whitespace().map(str::to_lowercase).find(|word| CARRIED.contains(&word.as_str())) {
@@ -864,6 +993,42 @@ mod tests {
     }
 
     #[test]
+    fn a_message_ends_where_the_next_order_begins() {
+        let ctx = ReflexContext::default();
+        let said = |text: &str| before_the_question(text, &ctx).map(|(calls, last)| (calls.len(), last.args["message_text"].as_str().unwrap_or("").to_lowercase(), last.args["then"].as_str().map(str::to_lowercase)));
+        for (text, first, message, then) in [
+            ("Tell Max I'm running late and pause the music", 1, "i'm running late", None),
+            ("Pause the music and tell Max I'm late", 1, "i'm late", None),
+            ("Text mom happy new year and turn the music down", 1, "happy new year", None),
+            ("Sag Max ich bin gleich da und mach die Musik aus", 1, "ich bin gleich da", None),
+            // (What has to wait for the answer.)
+            ("Tell Max I'm coming and turn off the PC", 0, "i'm coming", Some("turn off the pc")),
+            ("Tell Max I'm late and tell mom I'm home", 0, "i'm late", Some("tell mom i'm home")),
+        ] {
+            assert_eq!(said(text), Some((first, message.to_string(), then.map(String::from))), "{text}");
+        }
+        // (All of it is for the other one.)
+        for text in ["Tell mom I'm home and bring pizza", "Tell Max I'll go and turn off the music", "Text Max open Discord and join us"] {
+            assert!(said(text).is_none(), "{text}");
+        }
+        assert!(whole_message("I'm going to bed") && !whole_message("I'm going to cook"));
+    }
+
+    #[test]
+    fn the_time_in_front_is_for_all_of_a_reminder() {
+        let ctx = ReflexContext::default();
+        for text in ["In an hour remind me to eat and turn off the TV", "In zehn Minuten erinnere mich daran zu lüften und mach Musik an", "Remind me to turn off the lights and the TV at 11"] {
+            assert!(plan(text, &ctx).is_none(), "{text}");
+        }
+        let (tool, args) = crate::phrasings::route("In an hour remind me to eat and turn off the TV").expect("a reminder");
+        assert_eq!((tool.as_str(), args["text"].as_str()), ("reminders", Some("eat and turn off the TV")));
+        for text in ["At 8 remind me to call mom and remind me at 9 to eat", "In an hour remind me to eat and what's the weather", "On Monday remind me to call mom and pause the music", "In an hour remind me to eat and stop the music now"] {
+            assert_eq!(plan(text, &ctx).map(|plan| plan.calls.len()), Some(2), "{text}");
+        }
+        assert_eq!(plan("Play my gym playlist without shuffle", &ctx).map(|plan| (plan.calls[0].args["state"].clone(), plan.calls.len())), Some((json!("off"), 2)));
+    }
+
+    #[test]
     fn a_part_may_be_for_another_device_or_ask_first() {
         let ctx = ReflexContext::default();
         let tools = |said: &str| plan(said, &ctx).map(|plan| plan.calls.iter().map(|call| call.tool).collect::<Vec<_>>());
@@ -888,9 +1053,17 @@ mod tests {
         for one in ["Summarise this page", "Read the text on my screen and tell me if it's right", "Open Discord and play music", "Was soll ich am Samstag in Berlin anziehen, wenn es regnet?", "What should I wear on Saturday in Berlin, if it rains?", "I get up at half past six and need 40 minutes. When do I leave?"] {
             assert_eq!(around(one), None, "{one}");
         }
-        for one in ["Tell Max to open Discord and play Minecraft", "Open Discord and play music", "Write mom that I'll be home late"] {
+        assert_eq!(tools("Let's leave the lights on and turn off the TV"), Some(vec![crate::kit_quick::TOOL, "tv"]));
+        for one in ["Tell Max to open Discord and play Minecraft", "Open Discord and play music", "Write mom that I'll be home late", "Tell Max and Tom to open Discord and play Minecraft"] {
             assert_eq!(asks(one), None, "{one}");
         }
+        // To two people: the orders behind it are no part of what they read.
+        let told = |said: &str| before_the_question(said, &ctx).map(|(calls, last)| (calls.len(), last.args["message_text"].as_str().unwrap_or("").to_string(), last.args["then"].as_str().unwrap_or("").to_string()));
+        assert_eq!(told("Tell Max and Tom I'm late and turn off the PC"), Some((0, "I'm late".into(), "Tell Tom I'm late and turn off the PC".into())));
+        assert_eq!(told("Tell Max and Tom I'm late and pause the music"), Some((1, "I'm late".into(), "Tell Tom I'm late".into())));
+        let app = before_the_question("Tell Max I'm ready and open Discord too", &ctx).map(|(calls, _)| calls[0].args["app_name"].clone());
+        assert_eq!(app, Some(json!("discord")));
+        assert_eq!(plan("Play some music and open Discord too", &ctx).map(|plan| plan.calls[1].args["app_name"].clone()), Some(json!("discord")));
     }
 
     /// `JAI_LINES=<file>`: where a part of a longer sentence is read otherwise than the same words alone.
@@ -1009,6 +1182,8 @@ mod tests {
     fn one_verb_said_for_two_things_is_an_order_for_each() {
         for (said, want) in [
             ("Turn off the music and the lights", vec!["turn off the music", "turn off the lights"]),
+            ("Turn the lights off and the TV", vec!["turn the lights off", "turn the tv off"]),
+            ("Mach das Licht aus und den Fernseher", vec!["mach das licht aus", "mach den fernseher aus"]),
             ("Turn the music and the lights off, please", vec!["turn the music off", "turn the lights off"]),
             ("Turn off the music, the lights and the heater", vec!["turn off the music", "turn off the lights", "turn off the heater"]),
             ("Turn off night light and do not disturb", vec!["turn off night light", "turn off do not disturb"]),

@@ -278,6 +278,21 @@ impl FocusTracker {
         self.read(|s| s.offer.as_ref().filter(|o| o.fresh(JUST)).map(|o| o.value.clone()))
     }
 
+    /// What was said behind the thing he asks about: its turn comes with the yes or the no ("tell Max I'm coming and
+    /// turn off the PC").
+    pub fn note_then(&self, order: &str) {
+        self.write(|s| {
+            if let Some(offer) = s.offer.as_mut() {
+                offer.value.args["then"] = order.into();
+            }
+        });
+    }
+
+    /// The order that waits behind the question still open.
+    pub fn then(&self) -> Option<String> {
+        self.read(|s| s.offer.as_ref().filter(|o| o.fresh(OFFER_TTL)).and_then(|o| o.value.args["then"].as_str().map(String::from)))
+    }
+
     pub fn clear_offer(&self) {
         self.write(|s| s.offer = None);
     }
@@ -478,6 +493,18 @@ mod tests {
         assert!(f.taken_up("Read them.") && !f.taken_up("What was that?") && !f.taken_up("Read it"), "a minute later only what can mean nothing else");
         f.note_offer(offer("open_website"));
         assert!(f.taken_up("Yes") && !f.taken_up("Read them."), "another offer takes a yes alone");
+    }
+
+    #[test]
+    fn what_was_said_behind_a_question_waits_for_its_answer() {
+        let f = FocusTracker::new();
+        f.note_then("turn off the PC");
+        assert_eq!(f.then(), None, "nothing is asked");
+        f.note_offer(PendingOffer { tool: crate::away_mode::TOOL.into(), args: serde_json::json!({}), terminate: None });
+        f.note_then("turn off the PC");
+        assert_eq!(f.then().as_deref(), Some("turn off the PC"));
+        f.clear_offer();
+        assert_eq!(f.then(), None);
     }
 
     #[test]

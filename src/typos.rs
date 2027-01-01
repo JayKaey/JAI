@@ -221,14 +221,14 @@ fn asked_politely(text: &str) -> Option<String> {
     static LEAD: LazyLock<Regex> = LazyLock::new(|| {
         crate::pattern::re(concat!(
             r"(?i)^(?:(?:hey|ok|okay),? )?(?P<name>(?:jai|jay)[,.!]? )?(?P<more>(?:(?:so|and|now|then|also|well),? |(?:(?:hey|yo|ey) )?(?:dude|bro|bruh|man|buddy|mate|alter|digga|bruder), |(?:hello|hi|hallo|good (?:evening|afternoon)|guten (?:abend|tag)), )+)?",
-            r"(?P<asks>(?:(?:can|could|would|will) you|(?:can|could) we|why don['’]?t (?:you|we)|i (?:want|need|would like|would love) you to|i['’]?d (?:like|love) you to|(?:would you )?be so kind (?:and|to|as to)|do me a favou?r(?:,| and)|go ahead and|please|just|quickly|real quick,?|okay,?|ok,?|alright,?|all right,?)",
+            r"(?P<asks>(?:(?:can|could|would|will) you|(?:can|could) we|(?P<lets>let['’]?s|let us)|why don['’]?t (?:you|we)|i (?:want|need|would like|would love) you to|i['’]?d (?:like|love) you to|(?:would you )?be so kind (?:and|to|as to)|do me a favou?r(?:,| and)|go ahead and|please|just|quickly|real quick,?|okay,?|ok,?|alright,?|all right,?)",
             r"(?:,? (?:please|just|quickly|maybe|kindly|possibly|also|now|then|go ahead and))* )?"
         ))
     });
-    static TAILS: LazyLock<[Regex; 3]> = LazyLock::new(|| {
+    static TAILS: LazyLock<[Regex; 4]> = LazyLock::new(|| {
         const ASKS: &str = "please|for me|if you can|if you could|if possible|would you|will you|could you|thanks|thank you|bitte|real quick|really quick";
         const PALS: &str = "|, (?:dude|bro|bruh|man|buddy|mate|pal|my friend|my man|boss|alter|digga|bruder|mein freund)";
-        [(ASKS, PALS), ("please|thanks|thank you|bitte", ""), (&format!("{ASKS}|right now|now|right away|quickly|immediately|already|too|as well|also|jetzt|sofort|schnell|auch"), PALS)].map(|(words, pals)| crate::pattern::re(&format!("(?i)(?:,? (?:{words}){pals})+$")))
+        [(ASKS, PALS), ("please|thanks|thank you|bitte", ""), (&format!("{ASKS}|right now|now|right away|quickly|immediately|already|too|as well|also|jetzt|sofort|schnell|auch"), PALS), (&format!("{ASKS}|too|as well|also|auch"), PALS)].map(|(words, pals)| crate::pattern::re(&format!("(?i)(?:,? (?:{words}){pals})+$")))
     });
     // (What he wants written, sent or kept may end like that itself: "tell Max to wait for me".)
     const OWN_WORDS: [&str; 9] = ["tell", "write", "send", "text", "remind", "schreib", "schreibe", "sag", "erinnere"];
@@ -240,7 +240,7 @@ fn asked_politely(text: &str) -> Option<String> {
     // (And what the model puts into words: "translate this line", "explain this song".)
     let is_order = |order: &str| {
         crate::brain::fast_as_said(order).is_some() || crate::later::route(order).is_some() || crate::ear::is_order(order) || crate::later::its_time_plain(order).is_some()
-            || crate::song_words::asked(order).is_some() || crate::translate::parse(order).is_some()
+            || crate::song_words::asked(order).is_some() || crate::translate::parse(order).is_some() || crate::system_power::calls_off_plan(order) || crate::system_power::request(order).is_some()
     };
     if let Some(order) = as_a_german_order(TAILS[1].find(said).map_or(said, |tail| &said[..tail.start()])) {
         let order = normalize_user_input_typos(&order);
@@ -252,13 +252,18 @@ fn asked_politely(text: &str) -> Option<String> {
     let verb = order.split([' ', ',']).next().unwrap_or("").to_lowercase();
     // ("Tell me a riddle real quick", "add milk to the list already": no words of his at their end.)
     let small = order.to_lowercase();
-    let tails = if small.starts_with("tell me ") || verb == "add" && small.contains(" to ") || verb == "play" && small.contains(" clip") { 2 } else if OWN_WORDS.contains(&verb.as_str()) { 1 } else if TITLES.contains(&verb.as_str()) || crate::system_power::power_request(said).is_some() { 0 } else { 2 };
+    let tails = if small.starts_with("tell me ") || verb == "add" && small.contains(" to ") || verb == "play" && small.contains(" clip") { 2 } else if OWN_WORDS.contains(&verb.as_str()) { 1 } else if crate::system_power::power_request(said).is_some() { 3 } else if TITLES.contains(&verb.as_str()) { 0 } else { 2 };
     // ("Fifteen minutes from now", "bis jetzt" are times.)
     let time = |before: &str| before.rsplit(' ').next().is_some_and(|word| ["from", "until", "till", "by", "for", "since", "up", "ab", "bis", "von"].contains(&word.to_lowercase().as_str()));
     let tail = TAILS[tails].find(order).filter(|tail| !time(&order[..tail.start()])).or_else(|| TAILS[1].find(order));
     let order = tail.map_or(order, |tail| &order[..tail.start()]);
+    // ("Let's play hangman" is a game of his, "let's continue" only talk, "let's go to bed" good night.)
+    let together = LEAD.captures(said).is_some_and(|c| c.name("lets").is_some());
+    if together && (!order.contains(' ') || verb == "go" || verb == "play" && !small.contains(" some ")) {
+        return None;
+    }
     let known = begins_an_order(order);
-    let asks = !order.contains(' ') && !ALONE.contains(&verb.as_str()) || verb == "like" && lead.is_some_and(|lead| lead.as_str().to_lowercase().contains("would you"));
+    let asks = !order.contains(' ') && !ALONE.contains(&verb.as_str()) || verb == "like" && lead.is_some_and(|lead| ["would you", "don't you", "don’t you", "dont you"].iter().any(|asks| lead.as_str().to_lowercase().contains(asks)));
     if order.len() == said.len() || order.contains(['?', '!']) || !known || asks {
         return None;
     }
@@ -304,6 +309,47 @@ fn as_a_german_order(said: &str) -> Option<String> {
 pub(crate) fn begins_an_order(words: &str) -> bool {
     let first = words.split([' ', ',']).next().unwrap_or("").to_lowercase();
     crate::ears::COMMAND_VERBS.contains(&first.as_str()) || MORE_ORDERS.split_whitespace().any(|more| more == first)
+}
+
+/// "Let Max know I'm late", "gib Max Bescheid, dass ich komme", "write a message to Max that …": a message, in the words it is read by.
+fn told_on(text: &str) -> Option<String> {
+    const ASKS: &str = r"(?i)^(?P<asks>(?:(?:please|just|can you|could you|would you|bitte|kannst du),? )*)";
+    const WHO: &str = r"(?P<who>(?:(?:my|meine[rmn]?) )?[^\s,:]+(?:(?:, | and | und )(?:(?:my|meine[rmn]?) )?[^\s,:]+)*)";
+    static LET_KNOW: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(&format!(r"{ASKS}let {WHO} know,?(?P<told> that)?,? (?P<what>.+)$")));
+    static BESCHEID: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(&format!(r"{ASKS}(?:sage?|gib|gebe?) {WHO} bescheid,?(?P<told> dass?)?,? (?P<what>.+)$")));
+    static WRITE: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(&format!(r"{ASKS}(?:write (?:a )?(?:whats ?app )?(?:message|text) (?P<to>to (?:my |(?-i:\p{{Lu}})).+)|schreibe? (?:eine )?(?:whats ?app[ -]?)?nachricht (?P<an>an (?:meine[rmn]? |(?-i:\p{{Lu}})).+))$")));
+    // ("Kannst du Max Bescheid geben, dass ich komme?")
+    static GIVE: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(&format!(r"{ASKS}{WHO} bescheid (?:sagen|geben),?(?P<told> dass?)?,? (?P<what>.+)$")));
+    // ("Let Max know at eight that dinner is ready": he hears it then.)
+    static THEN: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)^(?P<when>(?:at|in|on|um|am) \S.*?|(?:tomorrow|tonight|today|morgen|heute)(?: .+?)?),? (?:that|dass) (?P<what>.+)$"));
+    static NIGHT: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(&format!(r"{ASKS}(?P<to>(?:tell|text|message|wish|send|write) .+) goodnight(?P<more>\b.*)$")));
+    if let Some(c) = NIGHT.captures(text) {
+        return Some(format!("{}{} good night{}", &c["asks"], &c["to"], &c["more"]));
+    }
+    // ("Let Max know I'm late and let Lisa know too", "… and text Lisa too": the same for both.)
+    static ALSO: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(&format!(
+        r"{ASKS}(?P<verb>let|tell|text|message|sage?|schreibe?) (?P<one>(?:my |meine[rmn]? )?[^\s,:]+)(?P<know> know)? (?P<what>.+?),? (?P<and>and|und) (?:let (?P<a>(?:my )?[^\s,:]+) know|(?:tell|text|message|sage?|schreibe?) (?P<b>(?:my |meine[rmn]? )?[^\s,:]+))(?: (?:that |das |es )?(?:too|also|as well|the same|auch|dasselbe)| bescheid)+[.!?]?$"
+    )));
+    if let Some(c) = ALSO.captures(text).filter(|c| c["verb"].eq_ignore_ascii_case("let") == c.name("know").is_some()) {
+        let other = c.name("a").or(c.name("b"))?.as_str();
+        crate::whatsapp_client::person(other)?;
+        let both = format!("{}{} {} {} {other}{} {}", &c["asks"], &c["verb"], &c["one"], &c["and"], c.name("know").map_or("", |_| " know"), &c["what"]);
+        return Some(told_on(&both).unwrap_or(both));
+    }
+    if let Some(c) = WRITE.captures(text) {
+        return c.name("to").map(|to| format!("Send a message {}", to.as_str())).or_else(|| c.name("an").map(|an| format!("Schick eine Nachricht {}", an.as_str())));
+    }
+    let (c, write, that) = LET_KNOW.captures(text).map(|c| (c, "Text", "that")).or_else(|| BESCHEID.captures(text).or_else(|| GIVE.captures(text)).map(|c| (c, "Schreib", "dass")))?;
+    let what = if c["asks"].is_empty() { &c["what"] } else { c["what"].trim_end_matches(['?', ' ']) };
+    // ("Let Max know when I'm home" waits for something, "let people know" names nobody.)
+    const NO_WORDS: [&str; 24] = ["when", "if", "once", "whether", "as", "what", "how", "where", "why", "who", "about", "before", "after", "until", "wenn", "sobald", "falls", "ob", "wann", "wo", "wie", "was", "wegen", "über"];
+    const MANY: [&str; 8] = ["people", "folks", "guys", "friends", "others", "chat", "leute", "freunden"];
+    let first = c["who"].split(',').next()?.split(" and ").next()?.split(" und ").next()?;
+    let one = crate::whatsapp_client::person(first).filter(|name| !MANY.contains(&name.as_str())).is_some();
+    (one && !NO_WORDS.contains(&what.split([' ', ',']).next()?.to_lowercase().as_str())).then(|| match THEN.captures(what).filter(|_| c.name("told").is_none()) {
+        Some(then) => format!("{} {} {} {that} {}", &then["when"], write.to_lowercase(), &c["who"], &then["what"]),
+        None => format!("{write} {} {that} {what}", &c["who"]),
+    })
 }
 
 /// Verbs his orders begin with, beside `ears::COMMAND_VERBS`.
@@ -362,7 +408,7 @@ pub(crate) fn held_off(text: &str) -> bool {
     static ENGLISH: LazyLock<Regex> = LazyLock::new(|| {
         crate::pattern::re(concat!(
             r"(?i)^(?:(?:please|jai|jay|hey|no|nope|wait|ok(?:ay)?)[,. ]+)*(?:don['’]?t|do not|never) (?:ever |you dare )?(?:(?P<sure>(?:clean|tidy|scan|sweep|clear|cancel|delete|remove|erase|empty|uninstall|reset|disable|enable|disconnect|turn|switch|take|skip|leave)\b",
-            r"|mute (?:my|the) (?:mic|microphone)\b|(?:add|put) .+ (?:timer|queue|list)\b|lock .+ after\b|show(?: me)? my (?:screen|desktop)$|read(?: me)?(?: out)? (?:my|the)\b|(?:stop|move|make|change|shift) .*\balarms?\b)",
+            r"|mute (?:my|the) (?:mic|microphone)\b|(?:add|put) .+ (?:timer|queue|list)\b|lock .+ after\b|show(?: me)? my (?:screen|desktop)$|read(?: me)?(?: out)? (?:my|the)\b|(?:stop|move|make|change|shift) .*\balarms?\b|set .*\balarms?\b.*\b(?:later|earlier|forward|back)\b)",
             r"|(?:close|quit|open|start|launch|run|mute|unmute|stop|pause|play|move|lower|raise|set|put|make|read|minimi[sz]e|maximi[sz]e)\b)"
         ))
     });
@@ -417,7 +463,7 @@ pub(crate) fn held_off(text: &str) -> bool {
 fn but_not(text: &str) -> Option<String> {
     static BUT: LazyLock<Regex> = LazyLock::new(|| {
         crate::pattern::re(concat!(
-            r"(?i)^(?P<order>(?:(?:please|jai|jay|hey|bitte)[, ]+)*(?:close|quit|hide|cancel|delete|remove|stop|pause|mute|unmute|open|start|launch|play|show|(?:turn|switch) (?:on|off|up|down)|schlie(?:ß|ss)e?|öffne|starte?|lösche?|entferne?|stoppe?|pausiere?|spiele?|zeige?) .+?|(?:(?:please|jai|jay|hey|bitte)[, ]+)*(?:(?:turn|switch) (?:everything|it all|all of it) (?:on|off)|(?:mache?|schalte?|stelle?|drehe?) .+? (?:aus|an|ein|ab|zu|auf|leiser|lauter|heller|dunkler)))",
+            r"(?i)^(?P<order>(?:(?:please|jai|jay|hey|bitte)[, ]+)*(?:close|quit|hide|cancel|delete|remove|stop|pause|mute|unmute|open|start|launch|play|show|(?:turn|switch|power) (?:on|off|up|down)|shut (?:off|down)|schlie(?:ß|ss)e?|öffne|starte?|lösche?|entferne?|stoppe?|pausiere?|spiele?|zeige?) .+?|(?:(?:please|jai|jay|hey|bitte)[, ]+)*(?:(?:turn|switch) (?:everything|it all|all of it) (?:on|off)|(?:mache?|schalte?|stelle?|drehe?) .+? (?:aus|an|ein|ab|zu|auf|leiser|lauter|heller|dunkler)))",
             r"(?:, *(?:(?:and|but|und|aber|nur) )?(?:not|nicht) |(?P<run> (?:and|but|und|aber) (?:not|nicht) )| (?:instead of|rather than|anstatt|anstelle von|statt) |(?:, *| )but (?P<stays>keep|leave) )(?P<rest>.+?)[.!]*$"
         ))
     });
@@ -436,7 +482,7 @@ fn but_not(text: &str) -> Option<String> {
     static ON: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i),? (?:and|then|und|dann) (?:then |dann )?"));
     let (rest, then) = ON.find_iter(rest).find(|on| begins_an_order(&rest[on.end()..])).map_or((rest, String::new()), |on| (&rest[..on.start()], format!(" and {}", &rest[on.end()..])));
     // ("Cancel the timer, not the pizza one": which one goes is not said. "Play Gone but Not Forgotten" is one title.)
-    static KIND: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)^(?:(?:please|jai|jay|hey|bitte)[, ]+)*(?:(?:turn|switch) (?:on|off) |\S+ )(?:the|my|a|den|die|das|meinen|meine) (\S+)$"));
+    static KIND: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)^(?:(?:please|jai|jay|hey|bitte)[, ]+)*(?:(?:turn|switch|power|shut) (?:on|off|down) |\S+ )(?:the|my|a|den|die|das|meinen|meine) (\S+)$"));
     let same = KIND.captures(&order).is_some_and(|kind| rest.to_lowercase().split(' ').next_back().is_some_and(|last| matches!(last, "one" | "ones") || last == kind[1].to_lowercase()));
     static SOME: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)^(?:play|spiele?) (?:(?:some|any|me|a bit of|etwas|ein bisschen) )*(?:music|songs?|something|anything|musik|lieder|was|etwas)$"));
     // ("Delete the reminder, not the one about milk", "open Discord, no, not Discord, Spotify": what goes is not said either.)
@@ -479,6 +525,11 @@ fn misheard(text: &str) -> Option<String> {
     static PAIRS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
         [
             (r"(?i)\b(monitor|screen|display)\s+(?:too|to)$", "$1 two"),
+            // ("Text Max, happy new year": one message, and no "happy new year" to him.)
+            (
+                r"(?i)^((?:please\s+|bitte\s+)?(?:text|message|whatsapp|tell|schreibe?|sage?)\s+(?:(?:my|meine[rmn]?)\s+)?\p{L}+),\s+((?:happy|merry|good\s+(?:morning|night|luck|evening)|see\s+you|sorry|i['’]?(?:m|ll|ve|d)|i|we['’]?(?:re|ll|ve)|we|it['’]?s|he['’]?s|she['’]?s|dinner|lunch|frohes|guten?|alles\s+gute|viel|ich|wir|das\s+essen)\s.+)$",
+                "$1 $2",
+            ),
             (r"(?i)^((?:text|message|send|write)\s+\S.*?\S),?\s+(?:on|at)\s+the\s+stroke\s+of\s+(midnight|noon)$", "$1 at $2"),
             (r"(?i)^(rufe?)\s+(.+?)\s+(morgen(?:\s+(?:früh|abend|nachmittag|mittag|vormittag))?|heute\s+(?:abend|nachmittag|mittag|nacht)|am\s+\w+tag|später|nachher)\s+an$", "$1 $3 $2 an"),
             // "Füge einen Termin hinzu" heard as "Flüge einen …" (only before an article: "Flüge
@@ -654,7 +705,7 @@ pub fn normalize_user_input_typos(text: &str) -> String {
     if let Some(order) = but_not(text).filter(|order| order != text) {
         return normalize_user_input_typos(&order);
     }
-    if let Some(heard) = misheard(text).or_else(|| glued_to_an_app(text)) {
+    if let Some(heard) = told_on(text).or_else(|| misheard(text)).or_else(|| glued_to_an_app(text)) {
         return normalize_user_input_typos(&heard);
     }
     if let Some(order) = asked_politely(text) {
@@ -795,10 +846,11 @@ mod tests {
         for (said, meant) in [
             ("Can we cancel the timer?", "cancel the timer"), ("Could we lock the PC in ten minutes", "lock the PC in ten minutes"), ("Why don't we close Discord", "close Discord"), ("Close Discord too", "Close Discord"),
             ("Können wir die Musik ausmachen?", "Mache die Musik aus"), ("Ruf Max morgen früh an", "Ruf morgen früh Max an"), ("Lass uns die Musik ausmachen", "Mache die Musik aus"),
+            ("Lock the PC in ten minutes too", "lock the PC in ten minutes"), ("Can we cancel the PC shutdown?", "cancel the PC shutdown"), ("Let's mute Discord", "mute Discord"), ("Let's turn the music down", "turn the music down"),
         ] {
             assert_eq!(normalize_user_input_typos(said).to_lowercase(), meant.to_lowercase(), "{said}");
         }
-        for whole in ["Can we win", "Can we be friends?", "Why don't you like it", "Remind me to call Max too", "Tell Max I love him too", "Me too", "Play You Too"] {
+        for whole in ["Can we win", "Can we be friends?", "Why don't you like it", "Remind me to call Max too", "Tell Max I love him too", "Me too", "Play You Too", "Let's play hangman", "Let's continue", "Let's see", "Let's go to bed"] {
             assert_eq!(normalize_user_input_typos(whole), whole, "{whole}");
         }
         assert_eq!(asked_politely("Set my alarm for 15 minutes from now"), None);

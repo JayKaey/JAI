@@ -782,7 +782,7 @@ fn lock_meant(text: &str, now: u32) -> Option<LockCommand> {
     }
     // ("Don't stop listening", "my dad told me to stop listening to drill music": nothing he is
     // asked for.)
-    static NOT_HIS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:don t|dont|do not|never|not)(?: ever| you)? stop listening\b|\b(?:told|tell|tells|asked|said|says|should|(?:when|if) i say)\b.*\bstop listening\b").expect("whom it is said to"));
+    static NOT_HIS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:don t|dont|do not|never|not)(?: ever| you)? stop listening\b|\b(?:don t|dont|do not|never)(?: ever| you)? (?:mute|turn off|switch off|shut|disable|deactivate)\b|\b(?:told|tell|tells|asked|said|says|should|(?:when|if) i say)\b.*\bstop listening\b").expect("whom it is said to"));
     static TO_WHAT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bstop listening to (?:me|us|my|our|the|this|every|everything|anything|everyone|what|now|please)\b").expect("what he listens to"));
     if NOT_HIS.is_match(&s) || s.contains("stop listening to ") && !TO_WHAT.is_match(&s) {
         return None;
@@ -923,6 +923,14 @@ mod tests {
             assert_eq!(parse(on), Some(LockCommand::Resume), "{on}");
             assert!(is_resume_phrase(on), "{on} must get through the lock");
         }
+    }
+
+    #[test]
+    fn what_must_not_be_shut_stays_open() {
+        for said in ["Don't mute my mic until the song ends", "Never turn off my microphone", "Don't ever mute my mic"] {
+            assert!(parse(said).is_none(), "{said}");
+        }
+        assert!(parse("Don't listen").is_some());
     }
 
     #[test]

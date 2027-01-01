@@ -177,7 +177,9 @@ fn alone(text: &str) -> Option<String> {
     for (shape, joined) in [(&*BECAUSE, true), (&*AFTER, false)] {
         let Some(c) = shape.captures(said) else { continue };
         let (order, why) = (c["order"].trim_end_matches([',', ';']), &c["why"]);
-        if CONDITION.is_match(order) {
+        // ("Pause the music and tell Max I'm late": no reason, but what he is told.)
+        static TOLD: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)(?:^|\b(?:and|und|then|dann) )(?:tell|text|write|message|whatsapp|ask|let|sag\w*|schreib\w*|frag\w*) \S+(?: \S+)?$"));
+        if CONDITION.is_match(order) || TOLD.is_match(order) {
             continue;
         }
         let Some((tool, _)) = carried_out(order, joined || c.name("mark").is_some()) else { continue };

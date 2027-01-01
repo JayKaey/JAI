@@ -87,10 +87,18 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
     }
     static KEEP: LazyLock<Regex> = LazyLock::new(|| {
         re(concat!(
-            r" (?:(?:but |and )?(?:(?:leave|keep) (?:the music|it|this) (?:on|playing)|(?:dont|do not) (?:stop|pause) (?:the music|it))|",
-            r"with (?:the )?music on|to (?:this|the music|this music)|(?:aber )?lass (?:die musik|das lied) (?:an|weiterlaufen)|mit musik)$"
+            r" (?:(?:but |and )?(?:(?:leave|keep) (?:the music|it|this|everything) (?:on|playing|running)|(?:dont|do not) (?:(?:stop|pause|turn off|switch off) (?:the music|it|anything|everything)|(?:turn|switch) (?:the music|it|anything|everything) off))|",
+            r"with (?:the )?music on|to (?:this|the music|this music)|(?:aber )?(?:und )?(?:lass (?:die musik|das lied|alles) (?:an|weiterlaufen)|(?:mach|schalt)e? (?:die musik nicht|nichts) aus)|mit musik)$"
         ))
     });
+    // ("Good night, leave the lights on": the music is all he pauses then, the rest stays as it is.)
+    static STAYS: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r" (?:(?:but |and )?(?:(?:leave|keep) the (?:lights?|lamps?|tv|telly|television) on|(?:dont|do not) (?:turn|switch) (?:off the (?:lights?|lamps?|tv|telly|television)|the (?:lights?|lamps?|tv|telly|television) off))|",
+            r"(?:aber )?(?:und )?lass (?:das licht|die lichter|den fernseher) an)$"
+        ))
+    });
+    let s = STAYS.find(s).map_or(s, |m| &s[..m.start()]);
     let keep = KEEP.find(s).map(|m| &s[..m.start()]);
     let action = if BED.is_match(keep.unwrap_or(s).trim_end_matches(" now")) {
         "bedtime"
@@ -115,6 +123,12 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         args["keep_audio"] = json!(true);
     }
     Some((TOOL, args))
+}
+
+/// Whether what is to stay on goes on with the words before it: "good night, don't turn anything off".
+pub(crate) fn goes_on(last: &str, clause: &str) -> bool {
+    let known = |text: &str| command(&crate::intents::normalize_phrase(text), text).is_some();
+    known(last) && known(&format!("{last} {clause}"))
 }
 
 /// A time attached to a personal update belongs to the speaker. Leave neither a
@@ -670,11 +684,17 @@ mod tests {
         for text in [
             "I'm going to bed, don't stop the music",
             "I'm off to bed but keep it playing",
+            "Good night, don't turn anything off",
+            "I'm going to sleep, leave everything on",
             "I want to fall asleep to this",
             "Ich gehe jetzt schlafen, aber lass die Musik weiterlaufen",
         ] {
             assert_eq!(parse(text), Some(json!({"action":"bedtime","keep_audio":true})), "{text}");
         }
+        assert_eq!(parse("Good night, leave the lights on"), Some(json!({"action":"bedtime"})), "the music pauses, and nothing else is touched");
+        let ctx = crate::intent_engine::ReflexContext::default();
+        assert!(crate::compound_planner::plan("Good night, don't turn off the music", &ctx).is_none(), "one wish");
+        assert!(goes_on("Good night", "keep the music on") && !goes_on("Good night", "lock the PC") && !goes_on("Play some music", "leave the lights on"));
         assert_eq!(parse("Don't stop the music"), None);
         assert_eq!(parse("I'm not going to bed but keep it playing"), None);
     }

@@ -291,8 +291,8 @@ pub fn command(s: &str) -> Option<Value> {
     });
     if let Some(c) = ASKED.captures(s.trim_end_matches(['?', '.', '!'])) {
         let deaf = matches!(&c["how"], "deafened" | "deaf" | "taub");
-        // ("Am I muted?" alone asks after J.A.I.'s own ear.)
-        let place = c.name("x").or(c.name("y")).map(|m| m.as_str()).or(deaf.then_some("discord"))?;
+        // ("Am I muted?" alone asks after J.A.I.'s own ear, and in a call after that.)
+        let place = c.name("x").or(c.name("y")).map(|m| m.as_str()).or(deaf.then_some("discord")).or(in_call().then_some("call"))?;
         let mut args = json!({ "asked": true, "app": if place == "discord" { "discord" } else { "" }, "mute": true });
         if deaf {
             args["deaf"] = true.into();

@@ -1087,8 +1087,8 @@ Only music players are watched, never what a browser plays.
 
 “It's time to go to bed” or “ich gehe jetzt schlafen” ends Party Lyrics if it is up.
 J.A.I. usually pauses playing media. He leaves his own sleep sounds alone and can recognise
-a sleep track when there is no party. Say “I'm going to bed but leave the music on” to
-keep listening. He leaves alarms, master volume and the PC's power state alone.
+a sleep track when there is no party. Say “I'm going to bed but leave the music on” or “good
+night, don't turn anything off” to keep listening. He leaves alarms, master volume and the PC's power state alone.
 “When should I go to bed if I have to get up at six?” still asks for a calculation.
 “How much sleep would I get if I got up at seven?” gives the time available in bed.
 
@@ -1647,7 +1647,8 @@ are carried out. A thing he is told not to do stays undone: "don't close it", "s
 "don't open Discord and Spotify", "lösch den Wecker nicht" get a plain "I'll leave it as it is" (`typos::held_off`).
 Where a second clause says what he is to do instead, he does that: "don't turn off the TV, turn off the
 lights", "nicht Discord, sondern Spotify öffnen". And what is to stay as it is falls away: "close Discord,
-not Spotify", "cancel the timer but not the alarm", "close all apps but keep Discord open". "Leave it as it
+not Spotify", "not the PC, turn off the TV", "cancel the timer but not the alarm", "leave the lights on and turn off
+the TV", "close all apps but keep Discord open". "Leave it as it
 is" and "do nothing" change nothing.
 
 "Close it" means the last thing of his that came up (a window, a widget, the mixer, the Theme
@@ -3094,6 +3095,11 @@ link. "Log out of WhatsApp" ends the link and removes its key (`jai_whatsapp.db`
 - "Write mom that I'll be late", "tell Tim on WhatsApp that I'm on my way", "schreib Mama, dass
   ich später komme": he shows the message and sends it on your yes ("send WhatsApp messages
   without asking" drops the question, "ask me before sending WhatsApp messages" brings it back).
+  An order behind a whole message is his: "tell Max I'm late and pause the music" sends the first half.
+  What has to wait for your answer, a second message or the PC's power, comes after it: "tell Max I'm
+  coming and turn off the PC", "tell Max and Tom I'm running late". "Let Max know I'm late" and "gib Max
+  Bescheid, dass ich komme" are messages as well. What may still be part of the message
+  stays in it ("tell mom I'm home and bring pizza").
 - "Read mom's message" reads it out word for word; "what did Tim write?" and "what should I answer
   mom?" have him read it and give his own view and a reply you could send; "reply that I'm on my
   way" answers the last one; "react to Tim's message with a thumbs up" puts an emoji on it.
@@ -3931,6 +3937,7 @@ take the language model a few seconds.
 - **Alarms.** "Wake me at 6:30 every weekday", "set an alarm for 7 on Saturday to call Max",
   "wake me tomorrow at quarter to 8 with playlist Morning", "wake me with Highway to Hell at seven", "weck mich jeden Werktag um halb sieben".
   A time may be said in words anywhere: "half past six", "seven fifteen", "viertel vor acht", "ten to midnight",
+  "half an hour before eight", "ten minutes before 7:30",
   "shortly after midnight".
   So may a date, a feast or your school days: "on January 3rd at 9", "on New Year's Day at 10", "on
   school days at 6:30". "Make sure I'm up by six" and "don't let me sleep past seven" set one, "I need

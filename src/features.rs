@@ -618,7 +618,20 @@ pub fn route_text(text: &str) -> Option<Route> {
         static TO_THE_HOUR: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"(?i)\b(\S+) (?:minutes?|mins?|minuten?) (to|past|before|after|vor|nach) (\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|eins|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf)\b").unwrap()
         });
-        let to_the_hour = TO_THE_HOUR.replace_all(plain_text.as_deref().unwrap_or(text), |c: &regex::Captures| format!("{} {} {}", &c[1], c[2].to_lowercase().replace("before", "to").replace("after", "past"), &c[3]));
+        // ("Ten minutes before 7:30": the figure itself.)
+        static TO_A_TIME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(\S+)(?: (?:minutes?|mins?|minuten?))? (to|past|before|after|vor|nach) (\d{1,2}):(\d\d)\b").unwrap());
+        let to_a_time = TO_A_TIME.replace_all(plain_text.as_deref().unwrap_or(text), |c: &regex::Captures| {
+            let figure = |at: usize| c[at].parse::<i64>().unwrap_or(0);
+            let ahead = matches!(c[2].to_lowercase().as_str(), "to" | "before" | "vor");
+            match crate::reminders::number(&c[1].to_lowercase()).filter(|by| *by < 60.0) {
+                Some(by) => {
+                    let at = (figure(3) * 60 + figure(4) + if ahead { -(by as i64) } else { by as i64 }).rem_euclid(24 * 60);
+                    format!("{}:{:02}", at / 60, at % 60)
+                }
+                None => c[0].to_string(),
+            }
+        });
+        let to_the_hour = TO_THE_HOUR.replace_all(&to_a_time, |c: &regex::Captures| format!("{} {} {}", &c[1], c[2].to_lowercase().replace("before", "to").replace("after", "past"), &c[3]));
         let text = to_the_hour.as_ref();
         // ("Half past six", "viertel vor acht", "seven fifteen": read as the figures they are.)
         const STANDS_BEHIND: [&str; 31] = [
@@ -1253,8 +1266,8 @@ mod tests {
         assert_eq!(args("set alarms for 7 and 7:30 tomorrow").1["wake_times"], json!(["07:00", "07:30"]));
         assert_eq!(args("set alarms for 5, 6 and 7 pm").1["wake_times"], json!(["17:00", "18:00", "19:00"]));
         assert_eq!(args("set alarms for 7 am, 8 am and 9 pm").1["wake_times"], json!(["07:00", "08:00", "21:00"]));
-        for (said, at) in [("set an alarm for 10 minutes to eight", "07:50"), ("set an alarm for 5 minutes past seven", "07:05"), ("stell einen Wecker auf 10 Minuten vor acht", "07:50")] {
-            assert_eq!(args(said).1["wake_time"], at, "{said}");
+        for (said, at) in [("set an alarm for 10 minutes to eight", "07:50"), ("set an alarm for 5 minutes past seven", "07:05"), ("wake me ten minutes before eight", "07:50"), ("stell einen Wecker auf 10 Minuten vor acht", "07:50"), ("wake me half an hour before eight", "07:30"), ("wake me thirty minutes before 8:15", "07:45"), ("weck mich zehn Minuten vor acht", "07:50"), ("weck mich eine halbe Stunde vor sieben", "06:30")] {
+            assert_eq!(args(&crate::typos::normalize_user_input_typos(said)).1["wake_time"], at, "{said}");
         }
         assert_eq!(args("set alarms for 11, 12 and 1 pm").1["wake_times"], json!(["11:00", "12:00", "13:00"]));
         assert_eq!(args("set alarms for 7, 8 and 9 in the evening tomorrow").1["wake_times"], json!(["19:00", "20:00", "21:00"]));

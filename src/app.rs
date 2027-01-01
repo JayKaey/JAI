@@ -4251,7 +4251,12 @@ impl Jai {
                 }
             }
             HudCommand::MessageCard { id, send } => {
+                // (What was said behind the message: "… and turn off the PC".)
+                let then = self.tools().focus.then();
                 let result = crate::whatsapp_client::resolve_card(self.tools(), &id, send).await;
+                if let Some(order) = then {
+                    self.dispatch_turn(order, Instant::now(), 0, InputSource::TextGui);
+                }
                 Some(match result {
                     Ok(message) => HudEvent::Notice { message },
                     Err(message) => HudEvent::Error { message },

@@ -1175,7 +1175,11 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
             let text = str_arg(args, &["message_text", "text", "message"]).unwrap_or("");
             let who = tools.stark.whatsapp.who(&tools.stark.contacts, reference, &cc)?;
             let now = bool_arg(args, "send_immediately").unwrap_or(false) || !settings.ask_before_sending;
-            send_or_card(tools, &who.name, &who.to, text, now).await
+            let out = send_or_card(tools, &who.name, &who.to, text, now).await?;
+            if let Some(then) = args["then"].as_str().filter(|_| !now) {
+                tools.focus.note_then(then);
+            }
+            Ok(out)
         }
         "reply_to_last_whatsapp" => {
             let text = str_arg(args, &["reply_text", "message_text", "text"]).ok_or("What should the reply say?")?;
@@ -1289,24 +1293,69 @@ fn plainly(original: &str) -> Option<String> {
     static LAST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^((?:please |can you |could you )?)tell ((?:my )?[^\s,:]+),? (?:that )?(.+?) (?:on|via|over) whats ?app[.!]?$").expect("a message with WhatsApp last"));
     static AND_SAY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^((?:please |can you |could you )?)(?:text|message|whats ?app) ((?:my )?[^\s,:]+) and (?:tell (?:her|him|them)|let (?:her|him|them) know|say)(?: that)?,? (.+)$").expect("a message told on"));
     // ("Tell Max I'm late": what is told begins with someone.)
-    static TOLD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^((?:please |can you |could you )?)tell ((?:my )?[^\s,:]+) ((?:i|we|he|she|they)(?:['’]?(?:m|ll|ve|re|s|d))? .+)$").expect("a message told"));
+    static TOLD: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^((?:please |can you |could you |bitte |kannst du )?)(?:tell|sage?|schreibe?) ((?:(?:my|meine[rmn]?) )?[^\s,:]+),?(?: that)? ((?:i(?:['’]?(?:m|ll|ve|d))?|(?:we|he|she|they)(?:['’]?(?:ll|ve|re|s|d))?|(?:it|that|there)['’]s|you['’]re|(?:(?:the|my|our|your|his|her) )?(?:[\w'’-]+ ){1,3}(?:is|are|was|were|isn['’]t|aren['’]t)|ich|wir) .+)$").expect("a message told")
+    });
     if let Some(c) = ON_IT.captures(original).or_else(|| LAST.captures(original)) {
         return Some(format!("{}tell {} on WhatsApp that {}", &c[1], &c[2], &c[3]));
     }
-    if let Some(c) = TOLD.captures(original).filter(|c| person(&c[2]).is_some()) {
+    if let Some(c) = TOLD.captures(original).filter(|c| person(&c[2]).is_some() && !["and ", "und "].iter().any(|and| c[3].to_lowercase().starts_with(and))) {
         return Some(format!("{}tell {} that {}", &c[1], &c[2], &c[3]));
     }
     AND_SAY.captures(original).map(|c| format!("{}text {} that {}", &c[1], &c[2], &c[3]))
 }
 
+/// Whom a message to several is for, and what it says: "text", Max and Tom, " happy new year".
+fn names(original: &str) -> Option<(&str, Vec<String>, &str)> {
+    static VERB: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:(?:please|bitte|can you|could you|kannst du) )?(?:(?:send|schicke?)(?: an?| eine)? (?:whats ?app[ -]?)?(?:message|text|nachricht) (?:to|an)|(?:tell|text|message|write|whatsapp|send|sage?|schreibe?)(?: to| an)?)\b").expect("how a message begins"));
+    static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?P<by>,? (?:and|und) |, | )(?P<who>(?:(?:my|meine[rmn]?) )?[^\s,:]+)").expect("a name in a list"));
+    // ("Text Max, Lisa and Ben broke up": he hears of the two.)
+    static OF_THEM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[\s,]*(?:are|were|have|had|will|can|could|just|both|aren['’]t|don['’]t|didn['’]t|broke|got|left|won|lost|came|went|want|need|said|sind|waren|haben|hatten|kommen|wollen)\b").expect("what two did"));
+    // ("Text Max and Lisa is coming too": she is what it is about.)
+    static OF_ONE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[\s,]*(?:is|was|has|does|isn['’]t|wasn['’]t|hasn['’]t|ist|war|hat|kommt|geht)\b").expect("what one did"));
+    static ASKED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[\s,]*(?:are|were|have|had|will|can|could|is|was|has|does|aren['’]t|don['’]t|didn['’]t|isn['’]t|sind|waren|haben|hatten|kommen|wollen|ist|war|hat|kommt|geht) (?:you|we|they|i|he|she|it|there|the|my|your|our|ihr|wir|ich|es|die|der|das)\b").expect("a question"));
+    let verb = VERB.find(original)?.as_str();
+    let (mut names, mut rest, mut whole) = (Vec::new(), &original[verb.len()..], None);
+    while let Some(c) = NAME.captures(rest) {
+        let (by, who, behind) = (&c["by"], c["who"].to_string(), &rest[c[0].len()..]);
+        // (A name with its capital, a parent, or one in small letters with a whole message behind it.)
+        let one = person(&who).is_some_and(|name| {
+            names.is_empty() || kin(&name) || !who.contains(['\'', '’']) && (named(&who) || !crate::typos::begins_an_order(&name) && crate::compound_planner::whole_message(behind.trim_start_matches([':', ' ', ','])))
+        });
+        if (by == " ") != names.is_empty() || !one {
+            break;
+        }
+        names.push(who);
+        // (The last of them stands behind an "and": "text Max, Happy new year" goes to him alone.)
+        if by.len() > 2 {
+            whole = Some((names.len(), behind));
+        }
+        rest = behind;
+    }
+    let (last, behind) = whole.filter(|(last, behind)| !behind.trim().is_empty() && (ASKED.is_match(behind) || !OF_ONE.is_match(behind) && (*last < 3 || !OF_THEM.is_match(behind))))?;
+    names.truncate(last);
+    Some((verb, names, behind))
+}
+
+/// How much of a sentence names those a message is for (their "and" parts no orders); 0 for any other.
+pub(crate) fn names_end(text: &str) -> usize {
+    names(text).map_or(0, |(.., behind)| text.len() - behind.len())
+}
+
+/// "Text Max and Tom happy new year": the order for the first of them, and the same for the others.
+fn several(original: &str) -> Option<(String, String)> {
+    let (verb, names, behind) = names(original)?;
+    Some((format!("{verb} {}{behind}", names[0]), format!("{verb} {}{behind}", names[1..].join(" and "))))
+}
+
 /// Words in a person's place that are none ("tell me that …", "write a note that …").
-const NOBODY: [&str; 51] = [
+const NOBODY: [&str; 52] = [
     "me", "us", "him", "her", "them", "it", "you", "yourself", "everyone", "everybody", "all", "a", "an", "the", "this", "that", "these", "those", "his", "its", "your", "from", "to", "in", "on", "about", "for", "down", "up", "mir",
-    "uns", "ihm", "ihr", "ihnen", "he", "she", "they", "we", "i", "er", "sie", "es", "du", "wir", "ich", "anyone", "anybody", "someone", "somebody", "jemand", "who",
+    "uns", "ihm", "ihr", "ihnen", "he", "she", "they", "we", "i", "er", "sie", "es", "du", "wir", "ich", "anyone", "anybody", "someone", "somebody", "jemand", "who", "bescheid",
 ];
 
 /// What stands where a person would as one: "my mom" → "mom"; None when it is none.
-fn person(who: &str) -> Option<String> {
+pub(crate) fn person(who: &str) -> Option<String> {
     let lower = who.trim().to_lowercase();
     let who = ["my ", "mein ", "meine ", "meiner ", "meinem ", "meinen "].iter().find_map(|my| lower.strip_prefix(my)).unwrap_or(&lower).trim();
     let words: Vec<&str> = who.split_whitespace().collect();
@@ -1409,8 +1458,16 @@ pub fn order(s: &str, original: &str) -> Option<(&'static str, Value)> {
         let from = c.name("who").and_then(|who| person(who.as_str()));
         return link(json!({"action": "react", "from": from, "emoji": c.name("emoji")?.as_str()}));
     }
-    let said = plainly(original.trim());
-    let c = SEND.captures(said.as_deref().unwrap_or(original.trim()))?;
+    // ("Text Max and Tom happy new year": one after the other, each with his yes.)
+    if let Some((first, others)) = several(original.trim()) {
+        if let Some((tool, mut args)) = order(&crate::intents::normalize_phrase(&first), &first).filter(|(tool, _)| *tool == "send_whatsapp_message") {
+            args["then"] = json!(others);
+            return Some((tool, args));
+        }
+    }
+    let plain = plainly(original.trim());
+    let read = plain.as_deref().unwrap_or(original.trim());
+    let c = SEND.captures(read)?;
     let said = group(&c, &["who", "who2", "who3", "who4"])?;
     let who = person(&said)?;
     // "Write code that works" writes to no one: a plain "write" or "tell" needs a name (with its
@@ -1420,7 +1477,7 @@ pub fn order(s: &str, original: &str) -> Option<(&'static str, Value)> {
     let meant = kin(&who) || named(said.trim_start_matches("my ").trim_start_matches("My ")) || c.name("wa").is_some() || messaging;
     let said = c.name("text")?;
     let text = said.as_str().trim().trim_end_matches('.').trim();
-    let clause = original.get(..said.start()).is_some_and(|before| before.to_lowercase().trim_end().ends_with("dass")).then(|| main_clause(text));
+    let clause = read.get(..said.start()).is_some_and(|before| before.to_lowercase().trim_end().ends_with("dass")).then(|| main_clause(text));
     let text = clause.as_deref().unwrap_or(text);
     if !meant || text.is_empty() || (c.name("plain").is_some() && text.split_whitespace().count() < 2) {
         return None;
@@ -1613,6 +1670,31 @@ mod tests {
     }
 
     /// The same orders through the whole fast path, where older rules have words of theirs.
+    #[test]
+    fn a_message_to_two_is_asked_for_one_after_the_other() {
+        let to = |said: &str| crate::phrasings::route(&crate::typos::normalize_user_input_typos(said)).filter(|(tool, _)| tool == "send_whatsapp_message").map(|(_, args)| (args["recipient_name_or_phone"].as_str().unwrap_or("").to_lowercase(), args["then"].as_str().map(str::to_lowercase)));
+        assert_eq!(to("Tell Max and Tom I'm running late"), Some(("max".into(), Some("tell tom i'm running late".into()))));
+        assert_eq!(to("Text Max, happy new year"), Some(("max".into(), None)), "one person");
+        assert_eq!(to("Tell mom and dad goodnight"), Some(("mom".into(), Some("text dad good night".into()))));
+        assert_eq!(to("Let Max know I'm late and let Lisa know too"), Some(("max".into(), Some("text lisa that i'm late".into()))));
+        assert_eq!(to("Tell Max I'm late and tell Lisa too"), Some(("max".into(), Some("tell lisa i'm late".into()))));
+        assert!(!["lisa", "max and lisa"].iter().any(|who| to("Text Max and Lisa is coming too").is_some_and(|(to, then)| to == *who || then.is_some())), "she is what it is about");
+        let (tool, args) = crate::phrasings::route(&crate::typos::normalize_user_input_typos("Let Max know at eight that dinner is ready")).expect("an order for eight");
+        assert_eq!((tool.as_str(), args["order"].as_str()), (crate::later::TOOL, Some("text Max that dinner is ready")));
+        assert_eq!(to("Text Max, Lisa and Tom happy new year"), Some(("max".into(), Some("text lisa and tom happy new year".into()))));
+        assert_eq!(to("Text Max, Lisa and Tom are you coming"), Some(("max".into(), Some("text lisa and tom are you coming".into()))));
+        assert_eq!(to("Sag Max Bescheid, dass ich komme"), Some(("max".into(), None)));
+        assert_eq!(to("Let Max and Tom know that I'm late"), Some(("max".into(), Some("text tom that i'm late".into()))));
+        assert_eq!(to("Send a message to Max and Lisa that I'm late"), Some(("max".into(), Some("send a message to lisa that i'm late".into()))));
+        for nobody in ["Text Max, Lisa and Ben broke up", "Text Max, Lisa and Tom are fighting", "Sag Bescheid ich bin da", "Let me know when it's eight", "Let Max know when I'm home", "Let people know I'm live", "Tell Max and Tom are you coming", "Write a text to speech program", "Let it play and text Lisa too"] {
+            assert_eq!(to(nobody), None, "{nobody}");
+        }
+        let text = |said: &str| crate::phrasings::route(&crate::typos::normalize_user_input_typos(said)).and_then(|(_, args)| args["message_text"].as_str().map(String::from));
+        for (said, words) in [("Tell Max that dinner is ready", "Dinner is ready"), ("Tell Max dinner is ready", "Dinner is ready"), ("Tell Max that is great", "That is great"), ("Text Max, I'm late", "I'm late"), ("Schreib Mama ich bin da", "Ich bin da"), ("Let Max know I'm late", "I'm late"), ("Can you let Max know that dinner is ready?", "Dinner is ready"), ("Gib Mama Bescheid, dass ich später komme", "Ich komme später"), ("Write a message to Max that dinner is ready", "Dinner is ready"), ("Tell my mom goodnight", "Good night"), ("Kannst du Max Bescheid geben, dass ich später komme?", "Ich komme später")] {
+            assert_eq!(text(said).as_deref(), Some(words), "{said}");
+        }
+    }
+
     #[test]
     fn whatsapp_orders_reach_their_tool_on_the_fast_path() {
         for (said, tool, key, value) in [

@@ -700,7 +700,7 @@ fn target(raw: &str, explicit: bool) -> Option<String> {
     let raw = ["brightness of ", "helligkeit von ", "helligkeit vom ", "helligkeit "].into_iter().find_map(|of| raw.strip_prefix(of)).map_or(raw, article);
     // (Nor is a time one: "um neun Uhr das Licht ausschalten" is not for now.)
     if raw.is_empty()
-        || raw.split(' ').any(|w| matches!(w, "uhr" | "oclock" | "minutes" | "minuten" | "hours" | "stunden" | "and" | "und" | "or" | "oder" | "then" | "dann" | "if" | "wenn" | "not" | "nicht" | "dont" | "never" | "kein" | "keine"))
+        || raw.split(' ').any(|w| matches!(w, "uhr" | "oclock" | "minutes" | "minuten" | "hours" | "stunden" | "and" | "und" | "or" | "oder" | "then" | "dann" | "if" | "wenn" | "not" | "nicht" | "dont" | "never" | "kein" | "keine" | "except" | "but" | "außer"))
     {
         return None;
     }
@@ -768,7 +768,8 @@ pub fn command(s: &str) -> Option<Value> {
         "is" | "are" | "ist" | "sind" | "check" | "read" | "lies" | "prüfe" | "whats" | "what" | "wie" | "was" => {
             let rest = ["is ", "ist ", "the status of ", "the state of "].into_iter().fold(rest, |s, p| s.strip_prefix(p).unwrap_or(s));
             // "What is the speed of light", "what color is the light", "what is a fan", "what is light": knowledge, no lamp of his.
-            let asks_what = matches!(verb, "whats" | "what" | "was" | "wie") && (!rest.contains(' ') || ["a ", "an ", "ein ", "eine "].iter().any(|a| rest.starts_with(a)));
+            // ("What about the lights?" says nothing of what is to become of them.)
+            let asks_what = matches!(verb, "whats" | "what" | "was" | "wie") && (!rest.contains(' ') || ["a ", "an ", "ein ", "eine ", "about ", "ist mit ", "if "].iter().any(|a| rest.starts_with(a)));
             if !explicit && (asks_what || rest.split(' ').any(|w| matches!(w, "of" | "is" | "are" | "von" | "ist" | "sind"))) {
                 return None;
             }
@@ -830,10 +831,10 @@ pub fn command(s: &str) -> Option<Value> {
         }
         "deactivate" | "disable" | "deaktiviere" => return call("off", rest),
         "set" | "make" | "dim" | "dimm" | "dimme" | "stell" | "stelle" | "setz" | "setze" => {}
-        _ if !matches!(verb, "i" | "he" | "she" | "it" | "they" | "we" | "you" | "keep" | "leave" | "did" | "should" | "why" | "how" | "ich" | "wir" | "lass") => {
+        _ if !matches!(verb, "i" | "he" | "she" | "it" | "they" | "we" | "you" | "keep" | "leave" | "let" | "lets" | "did" | "should" | "why" | "how" | "ich" | "wir" | "lass") => {
 
             let (name, state) = s.rsplit_once(' ')?;
-            if name.split_whitespace().count() > 4 || name.split_whitespace().any(|w| matches!(w, "is" | "are" | "was" | "ist" | "sind" | "turn" | "switch")) {
+            if name.split_whitespace().count() > 4 || name.split_whitespace().any(|w| matches!(w, "is" | "are" | "was" | "ist" | "sind" | "turn" | "switch" | "keep" | "leave")) {
                 return None;
             }
             if matches!(state, "brighter" | "darker" | "dimmer" | "heller" | "dunkler") {

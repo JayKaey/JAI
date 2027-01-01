@@ -199,7 +199,8 @@ static EXIT_JAI: LazyLock<Vec<Regex>> = LazyLock::new(|| {
 /// never stop the command behind them; a negated command ("don't close yourself") is none.
 pub fn deterministic_action(text: &str) -> Option<IntentAction> {
     let core = command_core(text);
-    if core.is_empty() || words(&core).iter().any(|w| matches!(w.as_str(), "don't" | "dont" | "not" | "never" | "nicht" | "nie")) {
+    // ("No shutdown, please" ended him.)
+    if core.is_empty() || words(&core).iter().any(|w| matches!(w.as_str(), "don't" | "dont" | "not" | "never" | "nicht" | "nie")) || crate::system_power::calls_off_plan(text) {
         return None;
     }
     let named = strip_fillers(text, true);

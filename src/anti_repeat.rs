@@ -108,7 +108,9 @@ pub fn explicit_repeat_requested(text: &str) -> bool {
     let full = full.trim_start_matches("jai ").trim_end_matches(" jai").trim().to_string();
     let s = full.trim_end_matches(" please").trim_end_matches(" bitte").trim();
     let s = s.strip_prefix("please ").or_else(|| s.strip_prefix("bitte ")).unwrap_or(s).trim();
-    if s.is_empty() || full.split_whitespace().count() > 9 {
+    // ("Never say that again"; not "never mind, say it again".)
+    static REFUSED: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"^(?:(?:don t|dont|do not|never)(?: (?:you|ever|dare))* (?:say|repeat)|stop (?:saying|repeating))\b"));
+    if s.is_empty() || full.split_whitespace().count() > 9 || REFUSED.is_match(s) {
         return false;
     }
     const EXACT: &[&str] = &[
@@ -477,10 +479,10 @@ mod tests {
 
     #[test]
     fn explicit_repeat_requests_are_recognised() {
-        for t in ["Repeat that, please.", "JAI, say that again", "What did you just say?", "Bitte wiederholen", "nochmal", "Wie bitte?", "Was hast du gerade gesagt?"] {
+        for t in ["Repeat that, please.", "JAI, say that again", "What did you just say?", "Bitte wiederholen", "nochmal", "Wie bitte?", "Was hast du gerade gesagt?", "Stop, what did you just say?", "Never mind, say it again", "Don't shout, say that again"] {
             assert!(explicit_repeat_requested(t), "{t}");
         }
-        for t in ["Play that song again", "mach das nochmal", "open Spotify", "repeat the timer every day at 8 and remind me to stretch"] {
+        for t in ["Play that song again", "mach das nochmal", "open Spotify", "Never say that again", "Don't say it again", "repeat the timer every day at 8 and remind me to stretch"] {
             assert!(!explicit_repeat_requested(t), "{t}");
         }
     }

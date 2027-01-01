@@ -168,7 +168,7 @@ static LACKS: LazyLock<Vec<(Regex, &str, &[&str], &str)>> = LazyLock::new(|| {
             "modify_or_delete_calendar_event",
         ),
         (
-            re(r"^(?:turn|switch|shut)\s+(?:off\s+(?:everything|it\s+all|all)|(?:everything|it\s+all)\s+off)$|^(?:(?:mach|mache|schalt|schalte)\s+)?alles\s+(?:aus|ab)$"),
+            re(r"^(?:turn|switch|shut)\s+(?:off\s+(?:everything|it\s+all|all)|(?:everything|it\s+all)\s+off)(?:\s+(?:except|but|apart\s+from|besides|other\s+than)\s+(?:for\s+)?(?:the\s+|my\s+)?(?:lights?|lamps?|music|tv|pc|computer|screens?|monitors?|radio|heating)\b.*)?$|^(?:(?:mach|mache|schalt|schalte)\s+)?alles\s+(?:aus|ab)(?:\s+(?:außer|bis\s+auf)\s+(?:de[mnr]\s+|die\s+|das\s+)?(?:licht(?:er)?|lampen?|musik|fernseher|pc|rechner|computer|bildschirm\w*|radio|heizung)\b.*)?$"),
             "The music, the screens or the PC, Sir?",
             &["turn off {}", "turn off the {}"],
             "control_music|monitor_brightness|smart_home|(power)",

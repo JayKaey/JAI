@@ -1748,13 +1748,13 @@ impl Brain {
             interrupted = self.modality_command(mode, &text, &mut st).await;
         } else if let Some(intent) = fast_intent {
             model_used = "instant".to_string();
-            interrupted = self.fast_path(intent, &text, &mut st).await;
+            interrupted = self.fast_path_and_then(intent, &text, &mut st).await;
         } else if let Some((steps, last)) = compound {
             model_used = "instant".to_string();
-            let stopped = self.fast_path_compound(steps, &text, &mut st).await;
+            let stopped = !steps.is_empty() && self.fast_path_compound(steps, &text, &mut st).await;
             let last = last.filter(|_| !stopped).and_then(|(said, intent)| Some((intent.or_else(|| self.power_dialogue(&said, events, false))?, said)));
             interrupted = match last {
-                Some((intent, said)) => self.fast_path(intent, &said, &mut st).await,
+                Some((intent, said)) => self.fast_path_and_then(intent, &said, &mut st).await,
                 None => stopped,
             };
         } else {
@@ -2533,7 +2533,12 @@ impl Brain {
             // (Or to one he only put in words: "Shall I ask you a riddle, Sir?" The model asked it
             // again, 2026-12-25.)
             static OFFERS: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"(?i)(?:^|[.!?…]\s+)(?:shall\s+(?:i|we)|should\s+i|may\s+i|would\s+you\s+like|do\s+you\s+want|want\s+me\s+to)\b[^.!?]*\?$"));
-            let offered = focus.take_offer().is_some() || self.last_reply().await.is_some_and(|last| OFFERS.is_match(&last));
+            let offer = focus.take_offer();
+            // (What was said behind it is an order of its own, and it stands.)
+            if let Some(then) = offer.as_ref().and_then(|offer| offer.args["then"].as_str()) {
+                return Some(Intent::Tool { name: crate::kit_quick::TOOL, args: json!({ "action": "tell", "line": "Very well, Sir.", "then": then }) });
+            }
+            let offered = offer.is_some() || self.last_reply().await.is_some_and(|last| OFFERS.is_match(&last));
             return offered.then(|| Intent::Answer("Very well, Sir.".into()));
         }
         if !focus.taken_up(text) {
@@ -2744,6 +2749,30 @@ impl Brain {
         }
         hist.trim();
         false
+    }
+
+    /// An order, and what was said behind it once that is settled: "tell Max I'm coming and turn off the PC" asks
+    /// about the message, and the PC's turn comes with the yes or the no. (Its sleep is asked about too: nobody
+    /// sleeps over a message that went wrong.)
+    async fn fast_path_and_then(&self, intent: Intent, text: &str, st: &mut TurnState<'_>) -> bool {
+        let waits = |intent: &Intent| match intent {
+            Intent::Tool { args, .. } => args["then"].as_str().map(String::from),
+            _ => None,
+        };
+        let mut then = waits(&intent);
+        let mut stopped = self.fast_path(intent, text, st).await;
+        while let Some(order) = then.take().filter(|_| !stopped && self.inner.tools.focus.then().is_none()) {
+            let (steps, next) = match crate::compound_planner::before_the_question(&order, &crate::intent_engine::ReflexContext::live()) {
+                Some((steps, last)) => (steps, Intent::Tool { name: last.tool, args: last.args }),
+                None => match self.power_dialogue(&order, st.events, true).map(Fast::Intent).or_else(|| fast_as_said(&order)) {
+                    Some(Fast::Intent(next)) => (Vec::new(), next),
+                    _ => break,
+                },
+            };
+            then = waits(&next);
+            stopped = !steps.is_empty() && self.fast_path_compound(steps, &order, st).await || self.fast_path(next, &order, st).await;
+        }
+        stopped
     }
 
     /// Several commands in one sentence, every clause resolved on its own (`compound_planner`:
@@ -3395,7 +3424,8 @@ impl Brain {
                 let rest = out.split("Prepared a WhatsApp message to ").nth(1).unwrap_or("");
                 let who = rest.split([':', '(']).next().unwrap_or("them").trim();
                 let text = rest.split('"').nth(1).unwrap_or("");
-                Some(format!("Ready to send to {who}: \"{text}\". Shall I send it, Sir?"))
+                let more = if args["then"].is_string() { " The rest comes after that." } else { "" };
+                Some(format!("Ready to send to {who}: \"{text}\".{more} Shall I send it, Sir?"))
             }
             "send_whatsapp_message" | "reply_to_last_whatsapp" if out.contains("Sent ") => {
                 // (Whom it went to, as they are saved: "write mom …" → "Sent to Mama, Sir.")

@@ -306,6 +306,8 @@ pub fn place_command(s: &str) -> Option<Value> {
     }
     let c = PUT.captures(s)?;
     let thing = pick(&c, &["a", "b", "c", "d"])?;
+    // ("I put a pizza in the oven" is his pizza.)
+    let thing = ["a ", "an ", "some ", "ein ", "eine ", "einen ", "etwas "].iter().find_map(|a| thing.strip_prefix(a)).map_or(thing.clone(), str::to_string);
     let mut place = pick(&c, &["wa", "wb", "wc", "wd"])?;
     let prep = pick(&c, &["pa", "pb", "pc", "pd"])?;
     // A place is "the drawer", "my bag", "im Auto": "my phone is on silent", "my PC is in game
@@ -2171,6 +2173,7 @@ mod tests {
         assert_eq!(said("Meine Brille liegt auf dem Schreibtisch").as_deref(), Some("brille liegt auf dem schreibtisch"));
         assert_eq!(said("Mein Handy liegt im Auto").as_deref(), Some("handy liegt im auto"));
         assert_eq!(said("The spare batteries are in the kitchen drawer").as_deref(), Some("your spare batteries are in the kitchen drawer"));
+        assert_eq!(said("I put a pizza in the oven").as_deref(), Some("your pizza is in the oven"));
         // Not a thing put somewhere: a mode, a state, a name, a question.
         for said in ["my phone is on silent", "my pc is in game mode", "my name is in the credits", "my next lesson is in room 3", "what is in my notes", "where is the iss", "the weather is in the news"] {
             assert_eq!(heard(said), None, "{said}");
