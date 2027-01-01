@@ -402,6 +402,101 @@ pub(crate) fn goes_on(text: &str) -> bool {
     further(text).iter().any(|part| begins_an_order(part) && !SAME.contains(&part.split(' ').next().unwrap_or("").to_lowercase().as_str()))
 }
 
+/// "Open Discord and Steam, because we're playing tonight": what is to be done, without why. (Not where the reason holds the time of an
+/// alarm, or a further order stands behind it.)
+fn without_its_reason(text: &str) -> Option<String> {
+    static WHY: LazyLock<Regex> = LazyLock::new(|| {
+        crate::pattern::re(concat!(
+            r"(?i)^(?P<order>(?:(?:could|can|would) you |please |kannst du |bitte )*(?:(?P<play>play|spiele?)|open|close|start|turn|switch|set|put|mute|unmute|pause|stop|lower|raise|öffne|schlie(?:ß|ss)e?|mache?|stelle?|schalte?|pausiere?) .+?)(?P<comma>,)? ",
+            r"(?:because|since|['’]?cause|weil) (?P<why>(?:i|we|he|she|they|it|you|my|our|the|there|this|that|someone|mom|dad|ich|wir|er|sie|es|du|mein\w*|unser\w*|der|die|das|da|gleich|hier|mama|papa|\p{L}+ (?:is|ist|has|hat|wants|will)|(?:i|we|it|he|she|they)['’]\w+)\b.*)$"
+        ))
+    });
+    static RINGS: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)\b(?:alarm|wecker|timer|reminder|erinnerung)\b"));
+    static FIGURE: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|half|quarter|eine?[rnm]?|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf|fünfzehn|zwanzig|dreißig|halb\w*)\b"));
+    static ALSO: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)(?:,| and| then| und| dann) (?:(?:then|and|also|und|dann) )*(\p{L}+)"));
+    let c = WHY.captures(text)?;
+    let order = c["order"].to_string();
+    let further = ALSO.captures_iter(&c["why"]).any(|c| begins_an_order(&c[1]));
+    (!further && (c.name("play").is_none() || c.name("comma").is_some()) && (!RINGS.is_match(&order) || FIGURE.is_match(&order.replace("einen", "")))).then_some(order)
+}
+
+/// What is swallowed in speech, or written down by its sound: "mach ma lauter", "in ner Stunde", "on mute Discord", "shut the music of",
+/// "turn it up too eighty". (Each row once; the sentence comes back here until none fits.)
+fn as_he_would_write_it(text: &str) -> Option<String> {
+    const ROWS: &[(&str, &str)] = &[
+        // By its sound.
+        (r"^on mute\b", "unmute"),
+        (r"\bshut (?:town|dawn)\b", "shut down"),
+        (r"^shut ((?:the |my )?(?:pc|computer)) (?:town|dawn)\b", "shut down $1"),
+        (r"^shut of (.+)$", "turn off $1"),
+        (r"^shut ((?:the |my )?\S+(?: \S+)?) of([.!]*)$", "turn off $1$2"),
+        (r"\b(up|down|volume|brightness) too (\d+|ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\b", "$1 to $2"),
+        (r"\bput some music on there\b", "play some music on it"),
+        (r"^stop the (?:stream|clip)([.!]*)$", "stop recording$1"),
+        (r"^.*\blagging\b.*\b(?:eating|using|hogging)\b.*\b(?:memory|ram|cpu)\b.*$", "what is using my memory"),
+        (r"^close the tap([.!]*)$", "close the tab$1"),
+        // Little words that ended up in a name.
+        (r"^(?:close|exit|quit) out(?: of)? (.+)$", "close $1"),
+        (r"^(close|quit|schlie(?:ß|ss)e?) (.+?) (?:completely|entirely|komplett|ganz)([.!]*)$", "$1 $2$3"),
+        (r"^kill (.+?)['’]s (?:sound|volume)([.!]*)$", "mute $1$2"),
+        (r"^kill the (?:tv|television)(?:['’]s)? sound([.!]*)$", "mute the TV$1"),
+        (r"^kill my (?:mic|microphone|mike)([.!]*)$", "mute me$1"),
+        (r"^kill (the |my )?(alarm|tv|television|music|timer)\b", "turn off $1$2"),
+        // Swallowed.
+        (r"\b(mache?|spiele?|drehe?|gib|ruf|setz|google|such|stell|schalt|zeig|sag|kannste|mir|uns|schmei(?:ß|ss)|hol|schreib|pack|leg|öffne|erinnere?|weck|lies|nimm|guck|schau) ma\b", "$1 mal"),
+        (r"\b(in|nach|vor|seit|für|auf|mit|von) ner\b", "$1 einer"),
+        (r"\b(in|für|mir|mache?|stelle?|noch|so) ne\b", "$1 eine"),
+        (r"\bkannste\b", "kannst du"),
+        (r"\bhaste\b", "hast du"),
+        (r"\bisses\b", "ist es"),
+        (r"\bwirds\b", "wird es"),
+        (r"\bmu(?:ck|kk)e\b", "Musik"),
+        (r"^(mache?|spiele?) (?:mal )?beats\b", "$1 Musik"),
+        (r"^(erinnere? mich|weck mich|sag mir) (?:doch|mal|bitte|eben|kurz|nochmal|noch mal)\b,? ", "$1 "),
+        (r"^(google|googel|googl|such) (?:mal|kurz|schnell|eben|bitte|doch)\b ", "$1 "),
+        (r"^(setz|pack|schreib|ruf) (?:mal|eben|kurz|schnell|doch)\b ", "$1 "),
+        (r"^pack (.+) auf (die|den) ((?:einkaufs)?(?:liste|zettel))\b", "setz $1 auf $2 $3"),
+        // A mode whose name holds a "not", and things named before what is done with them.
+        (r"^(?:mache?|schalte?|stelle?) (?:den |das )?(?:bitte nicht|nicht)[ -]stören(?:[ -]modus)? (?:wieder )?(?:an|ein)([.!]*)$|^nicht[ -]stören (?:an|ein) ?(?:schalten|machen)([.!]*)$", "turn on do not disturb"),
+        (r"^(?:mache?|schalte?|stelle?) (?:den |das )?(?:bitte nicht|nicht)[ -]stören(?:[ -]modus)? (?:wieder )?aus([.!]*)$|^nicht[ -]stören aus ?(?:schalten|machen)([.!]*)$", "turn off do not disturb"),
+        (r"^(?:die )?(?:benachrichtigungen|mitteilungen) (?:aus|ab) ?(?:schalten|machen|stellen)([.!]*)$", "turn off notifications"),
+        (r"^(?:die )?(?:benachrichtigungen|mitteilungen) (?:an|ein) ?(?:schalten|machen|stellen)([.!]*)$", "turn off do not disturb"),
+        (r"^(?:den |die |das )?(ton|wlan|wi-?fi|bluetooth|vpn|fernseher|flugmodus) (?:wieder )?aus ?(?:schalten|machen|stellen)([.!]*)$", "$1 aus$2"),
+        (r"^(?:den |die |das )?(ton|wlan|wi-?fi|bluetooth|vpn|fernseher|flugmodus) (?:wieder )?(?:an|ein) ?(?:schalten|machen|stellen)([.!]*)$", "$1 an$2"),
+        (r"^(discord|spotify|steam|firefox|chrome|chromium|browser|sonora|minecraft|obs|teams|whatsapp|telegram|terminal|konsole) wieder (?:öffnen|auf ?machen)([.!]*)$", "öffne $1$2"),
+        (r"^(discord|spotify|steam|firefox|chrome|chromium|browser|sonora|minecraft|obs|teams|whatsapp|telegram|terminal|konsole) wieder (?:schlie(?:ß|ss)en|zu ?machen)([.!]*)$", "schließ $1$2"),
+        (r"^(licht|musik|ton) (?:wieder|schon|ganz|komplett) (an|aus)([.!]*)$", "$1 $2$3"),
+        // What a second of it means, and whose birthday it is.
+        (r"^((?:\S+ ){0,3}?mute me(?: in discord)?) for a (?:second|sec|moment)\b", "$1"),
+        (r"^(?:(?:remember|note|also)(?: that)? )((?:my )?\p{L}+) (?:has|have) (?:(?:his|her|their) )?birthday (?:is )?on (.+)$", "$1's birthday is on $2"),
+        (r"^note to (?:self|myself)[:,]? (.+)$", "note: $1"),
+        (r"^remind me again ((?:at|in|on|tomorrow|tonight)\b.*?) (to|that|about) (.+)$", "remind me $1 $2 $3"),
+        (r"^remind me to (.+?) until (tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day)([.!]*)$", "remind me $2 to $1$3"),
+        // Why he wants it, and the remark in front of an exact order.
+        (r"^((?:turn|put|make) (?:the |my )?\S+(?: \S+)? (?:down|up|off|quieter|louder)),? i can['’]?t hear .+$", "$1"),
+        (r"^(?:it['’]?s|it is|es ist|hier ist es) [^,]{3,60}, (?:(?:so|and|also|und) )?(?:(?:could you|can you|please|maybe|kannst du|bitte) )*((?:turn|set|put|stelle?|mache?|drehe?) .+ (?:to|auf) .+)$", "$1"),
+        // As one talks at the keyboard.
+        (r"^(?:yo|ey|ayo),? (turn|play|open|close|put|pause|stop|mute|skip|set|mach|spiel|dreh)\b", "$1"),
+        (r"^(?:throw|toss) on (?:some )?(?:music|tunes|songs|beats)([.!]*)$|^(?:throw|toss) some (?:music|tunes|songs|beats) on([.!]*)$", "play some music$1$2"),
+        (r"^shoot (\S+) a (?:text|message) (?:saying|that) (.+)$", "text $1 that $2"),
+        (r"^hit up (\S+) and tell (?:him|her|them) (.+)$", "text $1 that $2"),
+        (r"^(?:drop|throw) (?:me )?a timer(?: on)? for (\d{1,3}|five|ten|fifteen|twenty|thirty)([.!]*)$", "set a timer for $1 minutes$2"),
+        (r"^(?:turn|bump|crank) (?:it|that|this) (up|down) a notch([.!]*)$", "turn it $1 a bit$2"),
+        (r"^crank (?:it|this|that) (?:all the way )?up(?: to eleven)?([.!]*)$", "turn it way up$1"),
+        (r"\bmy (?:pc|computer) lagging\b|^the (?:pc|computer)['’]s lagging\b", "my PC is lagging"),
+    ];
+    static READ: LazyLock<(regex::RegexSet, Vec<Regex>)> = LazyLock::new(|| {
+        let all: Vec<String> = ROWS.iter().map(|(said, _)| format!("(?i){said}")).collect();
+        (crate::pattern::all_of(&all), all.iter().map(|said| crate::pattern::re(said)).collect())
+    });
+    if let Some(order) = without_its_reason(text.trim()) {
+        return Some(order);
+    }
+    let row = READ.0.matches(text.trim()).iter().next()?;
+    let plain = READ.1[row].replace(text.trim(), ROWS[row].1).into_owned();
+    (plain != text.trim()).then_some(plain)
+}
+
 /// "Am 15. um 10 Uhr": of this month, or of the next once that day is over. (The day was read as the hour.)
 fn in_which_month(text: &str) -> Option<String> {
     use chrono::Datelike;
@@ -705,9 +800,17 @@ pub fn imperative_after_name(command: &str) -> String {
 
 /// Sir's sentence with JAI's domain words spelt right (unchanged when nothing needed fixing).
 pub fn normalize_user_input_typos(text: &str) -> String {
+    // ("A timer for for minutes" is four of them, before the second "for" goes as a stutter.)
+    static FOUR: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)\b(timer|alarm|reminder) for for (minutes|hours)\b"));
+    if FOUR.is_match(text) {
+        return normalize_user_input_typos(&FOUR.replace(text, "$1 for four $2"));
+    }
     // "Open Ch-Chrome, uh, I mean Firefox" is "Open Firefox": said once, as finally meant.
     if let Some(meant) = crate::speech_repair::repaired(text) {
         return normalize_user_input_typos(&meant);
+    }
+    if let Some(plain) = as_he_would_write_it(text) {
+        return normalize_user_input_typos(&plain);
     }
     if let Some(dated) = in_which_month(text) {
         return normalize_user_input_typos(&dated);
@@ -826,6 +929,28 @@ pub fn normalize_user_input_typos(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn swallowed_and_misheard_words_are_written_out() {
+        for (said, meant) in [
+            ("on mute Discord", "unmute Discord"),
+            ("shut the music of", "turn off the music"),
+            ("turn it up too eighty", "turn it up to eighty"),
+            ("mach ma lauter", "mach mal lauter"),
+            ("erinner mich in ner Stunde an den Müll", "erinner mich in einer Stunde an den Müll"),
+            ("mach Nicht stören an", "turn on do not disturb"),
+            ("Nicht stören ausschalten", "turn off do not disturb"),
+            ("could you mute me in Discord for a second, my mum is calling me", "could you mute me in Discord, my mum is calling me"),
+            ("set me a timer for twelve minutes, because I've got a pizza in the oven", "set me a timer for twelve minutes"),
+            ("it's so loud in here, turn the volume to thirty percent", "turn the volume to thirty percent"),
+        ] {
+            assert_eq!(as_he_would_write_it(said).as_deref(), Some(meant), "{said}");
+        }
+        for own in ["Set an alarm because I have to work at 7", "Open the Since 1990 folder", "Close Discord because Max is annoying then shut down the PC", "Mute me for a minute", "Tab wieder öffnen", "Throw on a jacket", "Remind me to swing by tomorrow", "Play Because the Night", "Bitte nicht stören", "Turn off the music", "Close the tab", "Text Max I can't come because I'm sick", "Mach die Musik an"] {
+            assert_eq!(as_he_would_write_it(own), None, "{own}");
+        }
+        assert!(normalize_user_input_typos("Set a timer for for minutes").contains("four"));
+    }
 
     #[test]
     fn a_day_of_the_month_gets_its_month() {

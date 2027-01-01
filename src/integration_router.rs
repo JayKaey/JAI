@@ -902,7 +902,7 @@ fn calendar_create_sentence(text: &str, calendar_word: bool) -> Option<Route> {
         && !has_phrase(&lower, &["remind", "reminder", "timer", "alarm", "wecker", "erinner"]);
     // ("Trag morgen um 3 Zahnarzt ein": that is what a calendar is for.)
     // ("Trag am Montag Deutschtest ein": a day says it as well.)
-    static ON_A_DAY: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r" (?:(?:am|für|nächsten|diesen) (?:(?:mon|diens|donners|frei|sams|sonn)tag|mittwoch|sonnabend)|(?:für )?(?:morgen|übermorgen)|(?:am|für den) \d{1,2}\.)"));
+    static ON_A_DAY: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r" (?:(?:(?:am|für|nächsten|diesen) )?(?:(?:mon|diens|donners|frei|sams|sonn)tag|mittwoch|sonnabend)|(?:für )?(?:morgen|übermorgen)|(?:am|für den) \d{1,2}\.)"));
     let entered = c[1].to_lowercase().starts_with("trag") && lower.ends_with(" ein") && (lower.contains(" um ") || ON_A_DAY.is_match(&lower)) && !["liste", "zettel"].iter().any(|list| lower.contains(list));
     // ("Add a party on New Year's Eve at 8 pm", "put dinner with grandma on Sunday at 6": what people
     // have at a time, on a day.)

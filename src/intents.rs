@@ -6942,6 +6942,8 @@ pub(crate) fn said_aside(text: &str) -> bool {
             r"|(?P<song>.+) is (?:such |really |still |just |actually )*(?:an? |my |the )?(?:great|good|nice|bad|best|favou?rite|awesome|amazing|banger|classic)(?: \p{L}+)? (?:song|track|album|movie|film|band|show|book)",
             r"|\p{L}+ is (?:still |already )?(?:on mute|muted)",
             r"|the (?:song|track|movie|film|game|band|album) is called .+|the news (?:on|about|in|from) .+ (?:is|was|are|were) \p{L}+(?: \p{L}+)?",
+            r"|i['’]?m (?:off|leaving|away|free|out|gone|busy) (?:tomorrow|today|on \p{L}+day|next week)|i (?:should|ought to) (?:really |probably |maybe )?(?:go to (?:bed|sleep)|sleep)(?: (?:now|soon))?",
+            r"|(?:i got|ich habe?|i have) (?:an? |eine )?[1-6] (?:on|in|for) .+",
             r"|kannst du überhaupt .+\??|(?:let['’]?s |we['’]?ll )?play it by ear",
             r")[.!]*$"
         ))
@@ -7875,7 +7877,7 @@ mod tests {
 
     #[test]
     fn what_he_only_tells_of_is_no_order() {
-        for said in ["Then he said turn it up", "He told me wake me up at seven", "Und dann meinte er mach mal lauter", "I used to set an alarm for five every day", "Früher hab ich mir immer einen Wecker auf fünf gestellt", "Wir sollten irgendwann mal Musik auf der Party spielen", "Mama, kannst du das Licht in der Küche ausmachen", "Shut up, Max", "Wake Me Up Before You Go-Go is such a good song", "The song is called Purple Rain.", "Play it by ear", "Mom, can you turn off the light", "Mama, mach mal das Licht aus", "He said, wake me up at seven"] {
+        for said in ["Then he said turn it up", "He told me wake me up at seven", "Und dann meinte er mach mal lauter", "I used to set an alarm for five every day", "Früher hab ich mir immer einen Wecker auf fünf gestellt", "Wir sollten irgendwann mal Musik auf der Party spielen", "Mama, kannst du das Licht in der Küche ausmachen", "Shut up, Max", "Wake Me Up Before You Go-Go is such a good song", "The song is called Purple Rain.", "I'm off tomorrow", "I should go to bed", "I got a 3 on my English exam", "Play it by ear", "Mom, can you turn off the light", "Mama, mach mal das Licht aus", "He said, wake me up at seven"] {
             assert!(no_order(said), "{said}");
         }
         for said in ["Shut up", "Shut up, Jay", "Leave me alone", "Play Hells Bells, it is a good song", "Turn it up", "I said turn it up", "Mama anrufen", "I'll need a timer for ten minutes", "I used to like this song, play it again", "Wir sollten mal wieder Queen hören, spiel was von Queen", "He said he would come at five, remind me at four", "He said so. Next song.", "My mum says good night, lock the PC", "Ich sollte einen Timer haben", "Tell Max he said hi"] {

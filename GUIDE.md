@@ -1730,7 +1730,8 @@ next time Discord closes, …" and "wait until I'm back, then play music" are fo
 stand in front or behind: "lock the PC when I close Discord", "turn on do not disturb whenever I play",
 "lower the music when Discord starts". Where he cannot tell the moment ("pause the music when the ad
 comes") he says so and asks whether to do it now; "when you're done", "if possible" and "when you have a
-minute" are only polite. What you tell of yourself is no order: "I always pause the music when somebody
+minute" are only polite. Spoken German is written out first ("mach ma lauter", "in ner Stunde", "kannste"),
+and so is what the ear writes by its sound ("on mute", "shut the music of"). What you tell of yourself is no order: "I always pause the music when somebody
 calls", "I turn off the PC when I go to bed". "When I turn on the PC, open Discord and Steam" ("open Discord
 at startup", "wenn ich mich anmelde, …") he does each time you have logged in, a few seconds after he is up
 himself, however often he is restarted later; if he is started by hand hours later, he leaves it.

@@ -201,7 +201,7 @@ fn plain(what: impl std::fmt::Display) -> String {
     if has(&["ApplicationVerificationFailed", "0xe8008"]) {
         return "The phone did not take the signature.".into();
     }
-    all.lines().next().unwrap_or("It did not work.").trim_start_matches(['●', '○', ' ']).to_string()
+    all.lines().next().unwrap_or("It did not work.").trim_start_matches(['\u{25CF}', '\u{25CB}', ' ']).to_string()
 }
 
 type Loader = isideload::sideload::sideloader::Sideloader<fn(Vec<isideload::dev::certificates::DevelopmentCertificate>) -> MaxCertsCallbackFuture, fn(&[isideload::sideload::bundle::Bundle]) -> ExtensionsBehaviorCallbackFuture>;
@@ -678,7 +678,7 @@ mod tests {
         assert!(plain("Auth error -20101: Your Apple ID or password is incorrect").contains("doesn't know that name"));
         assert!(plain("HTTP 429 Too Many Requests").contains("pause"));
         assert!(plain("No developer teams available").contains("developer.apple.com"));
-        assert_eq!(plain("● Something else\n  at somewhere"), "Something else");
+        assert_eq!(plain("\u{25CF} Something else\n  at somewhere"), "Something else");
     }
 
     /// The way to Apple, without anybody's account: the helper on the web, Apple's own addresses, and what a Mac would say.
