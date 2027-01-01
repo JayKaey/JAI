@@ -165,7 +165,8 @@ fn own_words(text: &str) -> Option<String> {
 }
 
 pub(crate) struct Voice {
-    direct: nano::Engine,
+    /// None where its models are not (a phone, for which they are too large): then Kokoro speaks, in this voice's colour.
+    direct: Option<nano::Engine>,
     colour: colour::Converter,
     profile: Profile,
     lines: BTreeMap<String, Vec<f32>>,
@@ -220,18 +221,19 @@ impl Voice {
                 lines.insert(name, pcm);
             }
         }
-        let (colour, direct) = both(|| colour::Converter::open(dir, threads.min(9)), || nano::Engine::open(dir, threads, &profile.prompt))?;
+        let (colour, direct) = both(|| colour::Converter::open(dir, threads.min(9)), || dir.join("onnx").is_dir().then(|| nano::Engine::open(dir, threads, &profile.prompt)).transpose())?;
         Ok(Self { direct, colour, profile, lines, stamp })
     }
 
     /// The English model has its own rhythm and speaker. For whole phrases in another language,
     /// pronunciation overrides, unusual rates or inconclusive output, keep eSpeak's diction.
     pub(crate) fn speak(&mut self, text: &str, speed: f32, mood: Mood, cancelled: &dyn Fn() -> bool) -> Result<Option<Vec<f32>>> {
+        let Some(direct) = self.direct.as_mut() else { return Ok(None) };
         let pitch = 2f32.powf(mood.pitch_st / 12.);
         let factor = speed / pitch;
         let Some(line) = own_words(text).filter(|_| TEMPO_RANGE.contains(&factor)) else { return Ok(None) };
         let Some(parts) = nano::parts(&line) else { return Ok(None) };
-        let raw = self.direct.speak(&self.profile.prompt, &parts, cancelled)?;
+        let raw = direct.speak(&self.profile.prompt, &parts, cancelled)?;
         let shifted = if mood.pitch_st.abs() > 0.01 { crate::jai_voice_dsp::hermite_resample(&raw, pitch as f64) } else { raw };
         Ok(Some(tempo(shifted, factor)))
     }
@@ -342,7 +344,7 @@ mod tests {
                 before += usize::from(crate::phonemizer::language_runs(&speech).len() > 1 || !speech.is_ascii());
                 let why = match (own_words(&speech), &mut voice) {
                     (None, _) => "another voice".to_string(),
-                    (Some(line), Some(voice)) => match voice.direct.speak(&voice.profile.prompt, &nano::parts(&line).unwrap(), &|| false) {
+                    (Some(line), Some(voice)) => match voice.direct.as_mut().expect("its engine").speak(&voice.profile.prompt, &nano::parts(&line).unwrap(), &|| false) {
                         Ok(_) => continue,
                         Err(e) => e.to_string(),
                     },

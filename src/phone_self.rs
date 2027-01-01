@@ -135,10 +135,11 @@ pub fn as_of() -> Option<String> {
 pub fn carries(c: &crate::config::JaiConfig) -> Vec<(String, u64)> {
     let models = Path::new(&c.silero_vad_model_path).parent().unwrap_or(Path::new("models"));
     let inside = |folder: PathBuf| -> Vec<PathBuf> { std::fs::read_dir(folder).map(|all| all.flatten().map(|file| file.path()).collect()).unwrap_or_default() };
-    let voices = c.kokoro_voice.split(['+', ',']).map(|part| crate::models::voice_cache_path(models, Path::new(&c.kokoro_voices_archive_path), part.split(':').next().unwrap_or("").trim()));
-    let mut all: Vec<PathBuf> = [&c.whisper_model_path, &c.silero_vad_model_path, &c.kokoro_model_path].map(PathBuf::from).into_iter().chain(voices).collect();
-    // (His voice of Sir's own making has its parts in two folders.)
-    for folder in ["sound", "speaker", "private_voice/fp16"] {
+    // (All that he asks for at a start there, where nothing is on a graphics card: one file short, and he has neither ears nor voice.)
+    let there = crate::config::JaiConfig { whisper_gpu: false, ..c.clone() };
+    let mut all: Vec<PathBuf> = crate::models::required_files(&there).into_iter().map(|file| file.path).chain([PathBuf::from(&c.whisper_model_path)]).collect();
+    // (Of his voice of Sir's own making its colour: the engine that speaks it is too large for a phone.)
+    for folder in ["speaker", "private_voice/fp16"] {
         all.extend(inside(models.join(folder)));
     }
     // (With what the sentences he knows mean, so that the phone need not work it out for minutes.)
@@ -216,6 +217,21 @@ mod tests {
         let needs = |tool: &str, args: Value| needs_the_pc(tool, &args);
         assert!(WRITES.iter().all(|tool| !needs(tool, json!({}))) && needs("window_management", json!({})) && !needs("phone_do", json!({})));
         assert!(needs("open_jai_view", json!({ "view": "disk map" })) && !needs("open_jai_view", json!({ "view": "contacts" })));
+    }
+
+    #[test]
+    fn the_phone_takes_along_all_that_he_asks_for_at_a_start() {
+        let at = |name: &str| format!("target/phone-carries-{}/{name}", std::process::id());
+        let c = crate::config::JaiConfig { whisper_model_path: at("ggml-small.bin"), whisper_fallback_model_path: at("ggml-base.bin"), silero_vad_model_path: at("silero_vad.onnx"), kokoro_model_path: at("kokoro-v1.0.onnx"), kokoro_voices_archive_path: at("voices-v1.0.bin"), whisper_gpu: true, ..Default::default() };
+        let needs: Vec<String> = crate::models::required_files(&crate::config::JaiConfig { whisper_gpu: false, ..c.clone() }).into_iter().map(|file| file.path.to_string_lossy().replace('\\', "/")).collect();
+        for file in &needs {
+            std::fs::create_dir_all(Path::new(file).parent().unwrap()).unwrap();
+            std::fs::write(file, b"a model").unwrap();
+        }
+        let along: Vec<String> = carries(&c).into_iter().map(|(path, _)| path).collect();
+        let _ = std::fs::remove_dir_all(at(""));
+        assert!(needs.len() > 5 && needs.iter().all(|file| along.contains(file)), "{needs:?} of {along:?}");
+        assert!(!along.iter().any(|file| file.contains("large")), "what a graphics card hears with stays here");
     }
 
     #[test]

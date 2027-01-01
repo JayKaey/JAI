@@ -95,6 +95,7 @@ pub const RELEASES: &[Release] = &[
         date: "2027-01-01",
         name: "He listens to every word",
         entries: &[
+            fixed("His ears and voice without your PC", "The phone takes along every file he needs to hear and speak. He sounds as at home."),
             better("A restart ends nothing any more", "A new version starts him anew at once, and whatever ran goes on with the time it has left."),
             fixed("Your timers", "A timer or stopwatch goes on after a restart; it used to be gone without a word."),
             fixed("“Mute Discord for ten minutes”", "Restarted meanwhile he forgot the end of it, and it stayed muted for good."),
