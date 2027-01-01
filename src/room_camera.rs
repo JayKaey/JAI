@@ -577,6 +577,8 @@ struct Session {
     follows: AtomicBool,
     /// A question about his hands is under way: they steer nothing meanwhile.
     asked: AtomicBool,
+    /// A look at all of it is wanted at once: whose hand is that?
+    soon: AtomicBool,
     /// When the window last showed the pictures (milliseconds of this session).
     shown: AtomicU64,
     /// He can look: the models are loaded.
@@ -816,6 +818,7 @@ fn start(tools: &ToolContext, rt: &Handle, always: bool) -> Result<Arc<Session>,
         wanted: AtomicBool::new(false),
         follows: AtomicBool::new(false),
         asked: AtomicBool::new(false),
+        soon: AtomicBool::new(false),
         shown: AtomicU64::new(0),
         ready: AtomicBool::new(false),
         blind: AtomicBool::new(false),
@@ -987,7 +990,7 @@ pub fn definition() -> Value {
     json!({"type":"function","function":{"name":TOOL,
         "description":"His eyes: the webcam and a Tapo camera in the room. watch: observe Sir all the time without a window, until stop. fingers: count the fingers he holds up. holding: say what he has in his hand or holds up. look: answer a question about what the camera shows (what is he doing, wearing). people: is he alone, who is here, is he sitting or standing, is he slouching, how is his posture, is his headset on. upright: he sits up straight now, his good posture. describe: what can you see. history: when did he leave, how long was he away, who was in the room, what did he show. photo: take a photo or selfie of him with the webcam and keep it. game: play rock, paper, scissors with him. gestures: control the PC with his hands, on or off. gesture_list: see and edit all his hand gestures. hand: how well his hand is seen, why hand control or a gesture does not work. teach_gesture: a hand gesture of his own (make a fist, swipe left, draw a shape) gives an order; without gesture he shows it. calibrate: learn where his screens are, so his finger points at the right place (uncalibrate: forget it). videos: pause a video while he is out of the room, on or off. learn / unlearn: remember or forget a face. share: let Discord use the camera at the same time. Locate opens the clearest live view and highlights an object. Recall its last known location. Never request credentials.",
         "parameters":{"type":"object","required":["action"],"additionalProperties":false,"properties":{
-            "action":{"type":"string","enum":["setup","watch","preview","hide","status","describe","people","upright","fingers","holding","look","history","photo","game","gestures","gesture_list","forget_gesture","hand","teach_gesture","calibrate","uncalibrate","videos","learn","unlearn","share","aim","follow","find","locate","recall","clear_locations","forget","manual","stop"]},
+            "action":{"type":"string","enum":["setup","remove_camera","watch","preview","hide","status","describe","people","upright","fingers","holding","look","history","photo","game","gestures","gesture_list","forget_gesture","hand","teach_gesture","calibrate","uncalibrate","videos","learn","unlearn","share","aim","follow","find","locate","recall","clear_locations","forget","manual","stop"]},
             "overview":{"type":"boolean","description":"Show both views together in preview."},
             "show":{"type":"boolean","description":"watch: open the camera's window as well."},
             "on":{"type":"boolean","description":"gestures, videos, calibrate: on or off."},
@@ -995,7 +998,7 @@ pub fn definition() -> Value {
             "seconds":{"type":"integer","description":"photo: how long he has to get ready."},
             "gesture":{"type":"string","description":"teach_gesture: what his hands do, as he said it: I make a fist, I swipe left with two fingers."},
             "order":{"type":"string","description":"teach_gesture: what it does, in his words: open spotify, right click, scroll, nothing."},
-            "target":{"type":"string","description":"A direction, me, a learned name, a numbered person or a common object. history: left, away, sitting, visitors, shown or today."}
+            "target":{"type":"string","description":"A direction, me, a learned name, a numbered person or a common object. remove_camera: tapo, webcam or other. history: left, away, sitting, visitors, shown or today."}
         }}
     }})
 }
@@ -1193,6 +1196,10 @@ async fn hand(games: bool) -> String {
     let looks = session.look(session.desk(), Want { names: false, hands: Hands::All }, 4, false, Duration::from_millis(2500)).await;
     if looks.is_empty() {
         return "I get no picture from the camera, Sir.".into();
+    }
+    if looks.last().is_some_and(|last| last.scene.sir.is_none() && last.scene.look.people.len() > 1) {
+        let known = lock(&session.profiles).people.contains_key(ME);
+        return format!("I see several people, Sir, and can't tell which of them is you. {}", if known { "I need a clear look at your face." } else { "Shall I learn your face?" });
     }
     let seen: Vec<Option<(f32, bool)>> = looks
         .iter()
@@ -1533,10 +1540,48 @@ fn keep_back(done: &'static str, back: Value) {
     crate::undo::keep(crate::undo::Step { done, interface: None, made: None, windows: Vec::new(), widgets: Vec::new(), calls: vec![(TOOL, back)] });
 }
 
+/// "Remove the other camera": one of the two goes out of his setup, the Tapo with its login, so that one only after a yes.
+async fn one_less(tools: &ToolContext, which: &str, sure: bool) -> Result<String, String> {
+    let (vault, setup) = (tools.pim.config().vault(), Setup::load(tools.pim.config().vault()));
+    let tapo = match (which, setup.tapo.is_some(), setup.usb.is_some()) {
+        (_, false, false) => return Err("I have no camera, Sir.".into()),
+        ("webcam", false, true) => false,
+        (_, false, true) => return Ok("The webcam is the only camera I have, Sir.".into()),
+        ("webcam" | "other", true, false) => return Ok("The Tapo is the only camera I have, Sir.".into()),
+        (which, true, _) => which != "webcam",
+    };
+    if tapo && !sure {
+        tools.focus.note_offer(crate::focus::PendingOffer { tool: TOOL.into(), args: json!({ "action": "remove_camera", "target": "tapo", "sure": true }), terminate: None });
+        return Ok("Its login goes with it, Sir. Shall I remove the Tapo camera?".into());
+    }
+    if crate::smart_home::guarded() {
+        return Err(crate::tools::NOT_CARRIED_OUT.into());
+    }
+    set(vault, |setup| if tapo { setup.tapo = None } else { setup.usb = None })?;
+    let left = if tapo { setup.usb.is_some() } else { setup.tapo.is_some() };
+    // (He watches on through the one that is left.)
+    if watching() {
+        end();
+        if left {
+            Box::pin(run(tools, &json!({ "action": if setup.always { "watch" } else { "preview" } }))).await?;
+        }
+    }
+    Ok(match (tapo, left) {
+        (true, true) => "The Tapo is gone, Sir. I see through your webcam alone.",
+        (true, false) => "The Tapo is gone, Sir. I have no camera now.",
+        (false, true) => "The webcam is gone, Sir. I see through the Tapo alone.",
+        (false, false) => "The webcam is gone, Sir. I have no camera now.",
+    }
+    .into())
+}
+
 pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
     let action = args["action"].as_str().unwrap_or("");
     if !tools.caller.is_sir() {
         return Err("Only the owner can use Room camera.".into());
+    }
+    if action == "remove_camera" {
+        return one_less(tools, args["target"].as_str().unwrap_or("other"), args["sure"] == true).await;
     }
     if action == "setup" {
         if !crate::gui::windows_supported() {

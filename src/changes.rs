@@ -95,6 +95,10 @@ pub const RELEASES: &[Release] = &[
         date: "2027-01-01",
         name: "He listens to every word",
         entries: &[
+            fixed("Only your hands, also among friends", "He knows you by your face and follows each arm to its hand. Nobody else's hand counts."),
+            fixed("A window you let go of by hand", "It still lines up with edges and other windows, and keeps the size you gave it."),
+            added("A camera you no longer have", "“Remove the other camera from my room camera” takes it out, and its login with it."),
+            fixed("Spoken of, he stays silent", "“… better than Jay”, “… nur bei Jay”: said about him to a friend, it calls him no more."),
             fixed("Signing in for your phone's app", "Apple changed its sign-in and called your password wrong. Now it goes through again."),
             better("His app updates itself", "A new version comes over the Wi-Fi by itself while the app is closed, several times a day."),
             added("Swipe back in his app", "From the left edge, as in every app: out of a page or a window, and forth again."),
@@ -3012,7 +3016,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "hand_windows",
         title: "Windows that go where you mean",
-        what: "While your hand steers, brackets show for a moment which window your finger means. Pinch and carry it, and a frame shows where it will stand: at the side of a screen a half, near a corner a quarter, at the top the whole screen. Open your fingers in a quick movement and it flies to the next screen. A window that filled its screen fills the other one too, and one of a program whose windows usually stand somewhere goes there.",
+        what: "While your hand steers, brackets show for a moment which window your finger means. Pinch and carry it, and a frame shows where it will stand, lined up with the screen's edges and the windows beside it, in the size it has. Open your fingers in a quick movement and it flies to the next screen. A window that filled its screen fills the other one too, and one of a program whose windows usually stand somewhere goes there.",
         say: &["Jay, turn on gestures.", "Jay, what gestures do you know?", "Jay, do you see my hand?"],
         know: "Anywhere else it stays where you left it, wholly on one screen, and sides that nearly touch meet. If he guessed wrong, take it again right away: this time it stays exactly where you put it. What he learns of your places stays on this PC. The page of the gestures has a switch for all of it.",
     },

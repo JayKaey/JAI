@@ -41,6 +41,28 @@ const NOT_HIM: &[&str] = &["jaykaey", "jaykay", "jaykey", "jaykai", "jaykae", "j
 const OBJECT_BEFORE: &[&str] = &[
     "for", "with", "by", "from", "of", "about", "call", "text", "message", "tell", "ask", "email", "mail", "named", "called", "like", "is", "am", "was", "and", "or", "friend", "brother",
     "the", "my", "a", "mr", "dj", "uncle", "cousin", "meet", "meeting", "invite", "für", "mit", "von", "über", "und", "oder", "heißt", "freund", "bruder", "mein", "der", "dem", "den",
+    "without", "using", "against", "than", "via", "bei", "beim", "ohne", "gegen", "wegen", "vom", "statt", "wie", "ist", "sind", "war", "namens",
+];
+/// Such a word may as well end an order ("turn the light on Jay", "mach das Licht an Jay").
+const PARTICLES: &[&str] = &["on", "in", "at", "through", "around", "near", "an", "auf", "durch", "hinter", "neben"];
+/// Verbs he is the object of where somebody is told something ("I built Jay", "ich nutze Jay"), and who tells it.
+const DONE_TO: &[&str] = &[
+    "use", "used", "using", "love", "loves", "loved", "like", "hate", "hates", "made", "built", "build", "building", "have", "has", "had", "got", "know", "knows", "need", "needs", "want", "wants", "trust", "told", "show", "showed", "watch",
+    "installed", "improve", "improved", "programmed", "programming", "fix", "fixed", "fixing", "test", "tested", "testing", "updated", "updating", "ask", "asked", "asks", "nutze", "nutzen", "nutzt", "benutze", "benutzen", "benutzt", "habe", "hab", "haben", "hat", "hatte", "frag", "frage", "fragen", "kenne", "kennt", "kennen", "liebe", "mag", "hasse",
+    "brauche", "brauch", "will", "zeige", "baue", "bauen", "programmiere", "verbessere", "teste", "testen", "repariere", "nenne", "nennt",
+];
+/// And what he does himself where somebody is told of him: "I told you, Jay can even work the TV".
+const DOES: &[&str] = &[
+    "can", "could", "does", "did", "is", "was", "has", "had", "will", "would", "might", "should", "must", "knows", "hears", "gets", "kann", "konnte", "macht", "hört", "ist", "war", "hat", "hatte", "wird", "würde", "soll", "muss",
+    "weiß", "versteht",
+];
+/// What may stand before whoever tells something, or to whom it is told.
+const FILLERS: &[&str] = &["so", "well", "and", "but", "yeah", "actually", "honestly", "dude", "bro", "man", "und", "aber", "also", "ja", "naja", "ehrlich", "digga", "alter", "nee", "nein", "no"];
+/// Told of a day that is over, a report is no order ("Jay skipped my song yesterday").
+const OVER: &[&str] = &["yesterday", "earlier", "recently", "gestern", "vorgestern", "vorhin", "letztens", "neulich"];
+const TELLERS: &[&str] = &[
+    "i", "im", "ive", "id", "ill", "we", "were", "weve", "he", "hes", "she", "shes", "they", "theyre", "theyve", "everybody", "everyone", "people", "my", "our", "ich", "wir", "er", "sie", "man", "alle", "jeder", "mein", "meine", "unser",
+    "unsere",
 ];
 /// "Switch back to JAI", "zurück zu JAI", "close JAI", "restart JAI": the name is the order's
 /// object and stays in it.
@@ -91,6 +113,7 @@ const SPOKEN_OF: &[&str] = &[
     "for", "with", "by", "from", "of", "about", "to", "call", "text", "message", "tell", "told", "ask", "asked", "email", "mail", "named", "called", "like", "is", "am", "was", "are", "has", "had", "friend", "brother", "the", "my", "a",
     "mr", "dj", "uncle", "cousin", "meet", "met", "meeting", "invite", "invited", "saw", "see", "know", "if", "when", "whenever", "because", "why", "how", "where", "whether", "since", "while", "before", "after", "until", "unless",
     "für", "mit", "von", "über", "zu", "heißt", "freund", "bruder", "mein", "der", "dem", "den", "hat", "hatte", "ist", "war", "wenn", "falls", "weil", "ob", "als", "während", "bevor", "nachdem", "bis", "sobald",
+    "without", "using", "against", "than", "via", "bei", "beim", "ohne", "gegen", "wegen", "vom", "statt", "wie", "sind",
 ];
 /// And those that do where what follows is told, not ordered ("she said Jay stopped the music").
 const TOLD_OF: &[&str] = &["that", "said", "says", "think", "thought", "dass", "sagt", "sagte", "meint", "meinte", "glaube", "denke"];
@@ -320,6 +343,7 @@ impl WakeWordMatcher {
 
         // At the end: "What time is it, Jay?", "turn the music down Jay".
         let last = words.len() - 1;
+        let question = transcript.trim_end().ends_with('?');
         if last >= start + 1 {
             for n in [3usize, 2, 1] {
                 if n > last - start {
@@ -341,12 +365,11 @@ impl WakeWordMatcher {
                 }
                 let head = words[start..i].join(" ");
                 let head = head.trim_end_matches(is_punct).to_string();
-                let object = OBJECT_BEFORE.contains(&before) && !asks_where_it_is(&head);
-                if head.is_empty() || (!comma && (object || !for_him(&head))) {
+                if head.is_empty() || (!comma && (about_him(before, &head, question) || !for_him(&head))) {
                     continue;
                 }
                 // "What time is it, Jay?" → "What time is it?"
-                let command = if transcript.trim_end().ends_with('?') { format!("{head}?") } else { head };
+                let command = if question { format!("{head}?") } else { head };
                 return (found(i, n, score, command), false);
             }
         }
@@ -371,7 +394,13 @@ impl WakeWordMatcher {
         let vocative = (start..words.len()).find(|&i| {
             let set_off = set_off_after(i) || (i > 0 && words[i - 1].ends_with([',', '.', '!', '?', ':']));
             let before = if i > 0 { cleaned[i - 1].as_str() } else { "" };
-            matches!(self.name_at(&cleaned, i), Some((1, Form::Sure, _))) && !possessive(i) && set_off && (addresses || set_off_after(i)) && !OBJECT_BEFORE.contains(&before)
+            if !matches!(self.name_at(&cleaned, i), Some((1, Form::Sure, _))) || possessive(i) || !set_off || !(addresses || set_off_after(i)) {
+                return false;
+            }
+            let next = |k: usize| cleaned.get(i + k).map_or("", String::as_str);
+            let does = !set_off_after(i) && !question && DOES.contains(&next(1)) && !matches!(next(2), "you" | "du");
+            let about = if i == last && i > start { about_him(before, words[start..i].join(" ").trim_end_matches(is_punct), question) } else { OBJECT_BEFORE.contains(&before) };
+            !does && !about
         });
         let Some(i) = vocative else { return (none(best), false) };
         let head = words[..i].join(" ");
@@ -380,7 +409,8 @@ impl WakeWordMatcher {
         let tail = tail.trim_start_matches(is_punct);
         let command = match (head.is_empty(), tail.is_empty()) {
             (true, _) => tail.to_string(),
-            (false, true) => head.to_string(),
+            // ("Weißt du wie spät es ist Jay?")
+            (false, true) => format!("{head}{}", if question { "?" } else { "" }),
             (false, false) => format!("{head}, {tail}"),
         };
         (found(i, 1, 1.0, command.trim_end_matches(|c: char| c.is_whitespace() || c == '.' || c == '!').to_string()), false)
@@ -597,8 +627,9 @@ impl WakeWordMatcher {
             if form == Form::Sure && command.is_empty() && cleaned[..i].iter().any(|w| matches!(w.as_str(), "morning" | "morgen" | "evening" | "abend" | "tag")) {
                 command = words[..i].join(" ").trim_end_matches(is_punct).to_string();
             }
+            let told = !paused && command != rest && rest.split(' ').next().is_some_and(|did| did.ends_with("ed")) && command.split_whitespace().any(|w| OVER.contains(&clean(w).as_str()));
             let his = match form {
-                Form::Sure => command.is_empty() || paused || for_him(&command),
+                Form::Sure => command.is_empty() || paused || !told && for_him(&command),
                 _ => !command.is_empty() && his_order(&command),
             };
             if his {
@@ -630,11 +661,43 @@ fn named(words: &[&str]) -> String {
     words.join(" ").trim_matches(|c: char| !c.is_alphanumeric()).to_string()
 }
 
+/// Whether the word right in front of his name at the end of `head` makes the sentence one about him: "… a feature I'll never use
+/// with Jay", "das ist Jay", "the thing is called Jay". (He answered Sir's talk with a friend, 2027-01-01.)
+fn about_him(before: &str, head: &str, question: bool) -> bool {
+    if OBJECT_BEFORE.contains(&before) {
+        return !asks_where_it_is(head);
+    }
+    // ("Es ist so dunkel, mach das Licht an Jay": the last clause tells it.)
+    let last = head.rsplit(['.', '!', '?', '…']).next().unwrap_or(head);
+    let last = last.rsplit(',').next().filter(|clause| clause.split_whitespace().nth(1).is_some()).unwrap_or(last).trim();
+    let words: Vec<String> = last.split_whitespace().map(clean).collect();
+    let says = |said: &[&str]| words.iter().any(|w| said.contains(&w.as_str()));
+    let says_you = says(&["you", "your", "du", "dich", "dir", "dein", "deine"]);
+    let opens = words.iter().map(String::as_str).find(|w| !FILLERS.contains(w)).unwrap_or("");
+    // (Who tells it comes first. "I have what I need Jay" is told to him.)
+    let tells = || TELLERS.contains(&opens) && !says(&["what", "was", "that", "which", "dass", "wenn", "if", "when", "because", "weil", "where", "wo", "how", "wie"]);
+    // ("I rely on Jay", "das liegt an Jay": what is told. "Come on Jay", "what's going on Jay?": to him.)
+    let of = || tells() || matches!(opens, "it" | "that" | "this" | "das" | "es" | "alles" | "everything");
+    // ("Ich habe ja Jay." "Frag doch einfach mal Jay": whoever is told to ask him is somebody else.)
+    let at = words.iter().rposition(|w| !matches!(w.as_str(), "ja" | "doch" | "halt" | "auch" | "jetzt" | "schon" | "mal" | "einfach" | "now" | "already" | "just")).unwrap_or(0);
+    // ("Ich habe eine Frage Jay", "I passed my test Jay": a thing, and no verb.)
+    const ITS: &[&str] = &["a", "an", "the", "my", "our", "this", "another", "no", "one", "some", "in", "of", "ein", "eine", "einen", "mein", "meine", "meinen", "die", "der", "den", "das", "keine", "kein", "noch"];
+    let verb = words.get(at).map(String::as_str).filter(|_| at == 0 || !ITS.contains(&words[at - 1].as_str())).unwrap_or("");
+    let names = || says(&["heißt", "heißen", "hieß", "named", "called", "genannt", "nenne", "nennen", "nennt", "nannte"]);
+    !question && !says_you && (DONE_TO.contains(&verb) && tells() || matches!(verb, "frag" | "ask") || (PARTICLES.contains(&before) && of() || names()) && !his_order(last))
+}
+
 /// "Show me where my keyboard is Jay", "tell me what the time is Jay": the question ends in
 /// "is", and he is who is asked, not what it is ("My best friend is Jay").
 fn asks_where_it_is(head: &str) -> bool {
     static ASKED: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
-        crate::pattern::Regex::new(r"(?i)\b(?:(?:where|when|how)|(?:show|tell|say|check|remember|know|find|look)\b.*\b(?:what|who|which|whether|if))\s+\S.*\s(?:is|was)$").expect("an indirect question")
+        crate::pattern::Regex::new(concat!(
+            r"(?i)\b(?:(?:where|when|how)|(?:show|tell|say|check|remember|know|find|look|explain|describe|see|wonder)\b.*\b(?:what|who|which|whether|if|why))\s+\S.*\s(?:is|was)$",
+            // (In German the verb ends its clause: "… was ein Quasar ist Jay". "Wie cool ist Jay" is about him.)
+            r"|\b(?:wo|wann|was|wer|wen|wem|ob|wenn|weil|dass|warum|wieso|welche[mnrs]?|solange|bis|bevor|nachdem|sobald|falls|wie\s+\S+)\s+\S.*\s(?:ist|war|sind)$",
+            r"|\bwie\s+(?:das|es|dies)\s(?:ist|war)$"
+        ))
+        .expect("an indirect question")
     });
     ASKED.is_match(head)
 }
@@ -1328,6 +1391,93 @@ mod tests {
             assert_eq!(r.command, command, "command for {input}");
         }
         assert_eq!(m.evaluate("Jay A.I., mach das Licht aus").word, "Jay A.I");
+    }
+
+    /// Which lines of a file are for him (`JAI_CALLS=<file>`, one sentence a line): "+" and what he is asked, or "-".
+    #[test]
+    #[ignore]
+    fn which_of_these_call_him() {
+        let m = matcher();
+        for line in std::fs::read_to_string(std::env::var("JAI_CALLS").expect("JAI_CALLS names a file")).unwrap().lines() {
+            let heard = m.evaluate(line);
+            println!("{}\t{line}\t{}", if heard.matched { "+" } else { "-" }, if heard.matched { heard.command.as_str() } else { "" });
+        }
+    }
+
+    /// Said about him to somebody else, his name at the end calls nobody; said to him, it does without any pause.
+    #[test]
+    fn whoever_speaks_about_him_does_not_call_him() {
+        let m = matcher();
+        for about in [
+            "The pizza place is quicker. That would never happen with Jay.",
+            "Der Wecker ist lauter. Sowas gibt es nur bei Jay.",
+            "Das Licht im Flur geht nur bei Jay.",
+            "Was kostet der Strom eigentlich bei Jay?",
+            "The little box is called Jay.",
+            "Der Hund von nebenan heißt auch Jay.",
+            "I spent all weekend fixing Jay.",
+            "Digga, frag doch einfach mal Jay.",
+            "Wie cool ist Jay.",
+            "Honestly, I love Jay.",
+            "I told you, Jay can even work the TV.",
+            "Du musst nicht rufen, Jay hört dich auch so.",
+            "Jay skipped my song yesterday.",
+            "I talked to my brother about Jay.",
+            "Did you hear that from Jay?",
+            "Das habe ich von Jay.",
+            "Wir reden gerade über Jay.",
+            "It is so much better than Jay.",
+            "Ich will auch so eine KI wie Jay.",
+            "Ich kann nicht mehr ohne Jay.",
+            "Und das hier ist Jay.",
+            "My assistant is Jay.",
+            "I built Jay.",
+            "We have Jay.",
+            "Ich nutze Jay.",
+            "Ich habe ja Jay.",
+            "I rely on Jay.",
+            "Das liegt nur an Jay.",
+        ] {
+            let heard = m.evaluate(about);
+            assert!(!heard.matched, "{about} → {:?}", heard.command);
+        }
+        for (to, command) in [
+            ("Play some music Jay.", "Play some music"),
+            ("Mach das Licht aus Jay.", "Mach das Licht aus"),
+            ("Mach das Licht an Jay.", "Mach das Licht an"),
+            ("Turn the lights on Jay.", "Turn the lights on"),
+            ("What's the time Jay?", "What's the time?"),
+            ("Show me where my keyboard is Jay.", "Show me where my keyboard is"),
+            ("Weißt du wie spät es ist Jay?", "Weißt du wie spät es ist?"),
+            ("Was machst du gerade bei mir Jay?", "Was machst du gerade bei mir?"),
+            ("What are you working on Jay?", "What are you working on?"),
+            ("What do you need Jay?", "What do you need?"),
+            ("I love you Jay.", "I love you"),
+            ("Das ist genial Jay.", "Das ist genial"),
+            ("That was great Jay.", "That was great"),
+            ("Das habe ich von dir, Jay.", "Das habe ich von dir"),
+            ("It is louder than before, Jay.", "It is louder than before"),
+            ("Play the song called Thunderstruck Jay.", "Play the song called Thunderstruck"),
+            ("Thank you, Jay will you play some music?", "Thank you, will you play some music?"),
+            ("Jay skipped this song.", "skip this song"),
+            ("What's going on Jay?", "What's going on?"),
+            ("Ich habe eine Frage Jay.", "Ich habe eine Frage"),
+            ("I passed my test Jay.", "I passed my test"),
+            ("I have what I need Jay.", "I have what I need"),
+            ("Erklär mir was ein Quasar ist Jay.", "Erklär mir was ein Quasar ist"),
+            ("Kannst du mir erklären was ein Quasar ist Jay?", "Kannst du mir erklären was ein Quasar ist?"),
+            ("Weißt du was das ist Jay?", "Weißt du was das ist?"),
+            ("Mach die Musik leiser wenn das Video an ist Jay.", "Mach die Musik leiser wenn das Video an ist"),
+            ("I can't see, turn the light on Jay.", "I can't see, turn the light on"),
+            ("Es ist so dunkel, mach mal das Licht an Jay.", "Es ist so dunkel, mach mal das Licht an"),
+            ("Jay plays Yesterday.", "play Yesterday"),
+            ("Come on Jay.", "Come on"),
+            ("Hold on Jay.", "Hold on"),
+        ] {
+            let heard = m.evaluate(to);
+            assert!(heard.matched, "{to}");
+            assert_eq!(heard.command, command, "{to}");
+        }
     }
 
     /// Sir's handle on many platforms is JayKaey: it is his own name, not the assistant's.

@@ -333,6 +333,8 @@ pub(super) struct Remote {
     still: Still,
     /// Since when his other hand has been doing the work.
     works: Option<u64>,
+    /// The last look that was asked whose hand steers, and how many in a row said: not his.
+    judged: (u64, u8),
     finger: Finger,
     /// How long after its picture a hand is read (milliseconds).
     late: f32,
@@ -460,21 +462,23 @@ fn rests(hand: &Hand) -> bool {
 /// `before`, so many hand lengths off at most (one nearer to where his other hand was is that
 /// one, and so is one that comes up to his face at rest), else one that shows `start`, or one
 /// that says something rather than one that rests at his chin, the larger first. Then his other
-/// one. A hand nearer to someone else is theirs, unless it steers already: it may hide his own
-/// face. One as low as `floor` is at work on the desk. `held`: that one has hold already.
+/// one. A hand of someone else's is theirs, unless it steers already: it may hide his own face.
+/// (In company it steers on no farther than a hand can have gone since the last picture.) One as
+/// low as `floor` is at work on the desk. `held`: that one has hold already.
 /// `lies`: how long a hand has been lying where it is. `gone`: how long the one that steers has
 /// been out of sight. `turns`: his other one takes over if it does the work.
 #[allow(clippy::too_many_arguments)]
 fn his<'a>(look: &Look, hands: &'a [Hand], sir: Option<usize>, before: Option<(Pos2, f32, Option<Pos2>)>, held: bool, floor: f32, start: Sign, lies: &dyn Fn(&Hand) -> u64, gone: u64, turns: bool) -> [Option<&'a Hand>; 2] {
-    let whose = |hand: &Hand| {
-        let far = |i: &usize| {
-            let person = &look.people[*i];
-            let (centre, size) = person.face.map_or((person.rect.center_top(), person.rect.width() * 0.5), |face| (face.center(), face.height()));
-            centre.distance(hand.palm()) / size.max(1.)
-        };
-        (0..look.people.len()).min_by(|a, b| far(a).total_cmp(&far(b)))
+    let mine = |hand: &Hand| match look.whose(hand) {
+        Some((who, _)) => Some(who) == sir,
+        None => look.people.is_empty() && !look.company,
     };
-    let mine = |hand: &Hand| look.people.is_empty() || sir.is_some() && whose(hand) == sir;
+    let led = |hand: &Hand| mine(hand) && (!look.company || look.whose(hand).is_some_and(|(_, arm)| arm));
+    let step = match look.company {
+        false => STEP,
+        true if gone < 300 => (0.6 + gone as f32 / 45.).min(STEP),
+        true => 0.,
+    };
     let high = || hands.iter().filter(|hand| hand.palm().y < floor);
     let raised = |hand: &Hand| Seen::of(hand).starts(start) > 0.2;
     let says = |hand: &Hand| if raised(hand) { 2 } else { u8::from(hand.sign().is_some_and(|sign| !common(sign))) };
@@ -486,7 +490,7 @@ fn his<'a>(look: &Look, hands: &'a [Hand], sir: Option<usize>, before: Option<(P
                 let faces = || look.people.iter().filter_map(|person| person.face);
                 rests(hand) && faces().any(|face| face.center().distance(hand.palm()) < face.height() * 0.5)
             };
-            let near = |hand: &Hand| far(hand) < hand.long() * if chin(hand) { STEP / 2. } else if mine(hand) { reach } else { STEP };
+            let near = |hand: &Hand| far(hand) < hand.long() * if chin(hand) { STEP / 2. } else if led(hand) { reach } else { step };
             // (One that lay elsewhere while that one still steered is his other one.)
             let lay = |hand: &Hand| far(hand) > hand.scale * 5. && lies(hand) > gone + 200;
             high().filter(|hand| near(hand) && !lay(hand) && beside.is_none_or(|beside| far(hand) <= hand.palm().distance(beside))).min_by(|a, b| far(a).total_cmp(&far(b)))
@@ -516,8 +520,24 @@ fn his<'a>(look: &Look, hands: &'a [Hand], sir: Option<usize>, before: Option<(P
         Some(one) if !held && !raised(one) => high().filter(|hand| mine(hand) && raised(hand)).max_by(|a, b| -> Order { larger(a, b) }).or(main),
         _ => main,
     };
-    let other = high().filter(|hand| mine(hand) && main.is_some_and(|main| !std::ptr::eq(main, *hand))).max_by(|a, b| -> Order { larger(a, b) });
+    // (In company his other one is his as well while it goes on from where it was.)
+    let goes_on = |hand: &Hand| look.company && before.and_then(|(_, _, beside)| beside).is_some_and(|at| at.distance(hand.palm()) < hand.long() * step);
+    let other = high().filter(|hand| (mine(hand) || goes_on(hand)) && main.is_some_and(|main| !std::ptr::eq(main, *hand))).max_by(|a, b| -> Order { larger(a, b) });
     [main, other]
+}
+
+/// In how many looks in a row an arm of somebody else's has led to the hand that steers.
+fn strangers(look: &Look, hand: &Hand, sir: usize, before: u8) -> u8 {
+    match look.whose(hand) {
+        Some((who, true)) if who == sir => 0,
+        Some((_, true)) => before + 1,
+        _ => before,
+    }
+}
+
+/// Whether a hand shows the sign with which Sir's takes hold.
+pub(super) fn raised(hand: &Hand) -> bool {
+    Seen::of(hand).starts(moves().start) > 0.2
 }
 
 /// The hand that steered and was lost for more than a second may come back anywhere. One of
@@ -546,7 +566,7 @@ impl Remote {
         *lock(&STANDS) = Stands::default();
         let learnt = crate::kit::get(KEPT, FORESEES).and_then(|kept| serde_json::from_value::<Learnt>(kept).ok());
         *lock(&FORESAW) = learnt.as_ref().map(|learnt| (learnt.ways, learnt.off));
-        Self { session, tools, control: Control::default(), place: None, placed: 0, still: Still::default(), works: None, finger: Finger::new(Foresight::of(learnt)), late: 15., guessed: false, struck: Vec::new(), quick }
+        Self { session, tools, control: Control::default(), place: None, placed: 0, still: Still::default(), works: None, judged: (0, 0), finger: Finger::new(Foresight::of(learnt)), late: 15., guessed: false, struck: Vec::new(), quick }
     }
 
     /// A hand steers, or shows him something.
@@ -601,6 +621,8 @@ impl Remote {
         let (before, start) = (self.place.filter(|_| self.pending()).map(|(at, _, beside)| (at, reach, beside)), moves().start);
         // (One that carries something goes on with it.)
         let turns = turns && self.control.does().is_none_or(|does| matches!(does, Deed::Pointer));
+        // (In company what he saw a while ago does not tell whose hand has come up since.)
+        let sir = sir.filter(|_| !look.company || before.is_some() || at.saturating_sub(look.at) < 900);
         let found = his(look, hands, sir, before, self.held(), floor, start, &|hand| self.still.long(at, hand), at.saturating_sub(self.placed), turns);
         if before.is_none() && self.control.held() { back(found, start) } else { found }
     }
@@ -614,6 +636,16 @@ impl Remote {
         }
         let moves = moves();
         let [hand, other] = self.his(at, look, hands, sir);
+        if let (Some(hand), Some(sir), true) = (hand, sir, look.company && look.at != self.judged.0) {
+            self.judged = (look.at, strangers(look, hand, sir, self.judged.1));
+            // (Once it has hold, a single look is not believed.)
+            if self.judged.1 > u8::from(self.control.held()) {
+                if self.control.held() {
+                    tracing::info!("[camera] The hand that steers is somebody else's");
+                }
+                return self.let_go();
+            }
+        }
         let works = self.hands(at, look, hands, sir, true)[0].zip(hand).is_some_and(|(works, hand)| !std::ptr::eq(works, hand));
         self.works = works.then(|| self.works.unwrap_or(at));
         self.still.look(at, hands);
@@ -625,7 +657,7 @@ impl Remote {
         match hand {
             Some(hand) => (self.place, self.placed) = (Some((hand.palm(), hand.long(), other.map(Hand::palm))), at),
             // (After a second it may come back anywhere: the rings stand all round him.)
-            None if at.saturating_sub(self.placed) > 1000 => self.place = None,
+            None if at.saturating_sub(self.placed) > 1000 => (self.place, self.judged.1) = (None, 0),
             None => {}
         }
         let second = other.filter(|hand| self.still.joins(at, hand, self.control.both() || teaching(), held_up(look, sir, hand))).map(Seen::of);
@@ -736,7 +768,7 @@ impl Remote {
     pub fn let_go(&mut self) {
         let acts = self.control.let_go(self.session.now());
         self.carry(acts);
-        self.place = None;
+        (self.place, self.judged.1) = (None, 0);
     }
 
     fn carry(&mut self, acts: Vec<Act>) {
@@ -1262,6 +1294,51 @@ mod tests {
         (hand.says, hand.open) = (sign.certain(), f32::from(sign == Sign::Palm));
     }
 
+    /// With a friend beside him an arm tells whose hand it is, however near it is to another face.
+    #[test]
+    fn beside_a_friend_only_a_hand_on_sirs_arm_steers() {
+        let with = |x: f32, wrists: [Pos2; 2]| {
+            let mut body = [(Pos2::ZERO, 0.); 33];
+            (body[15], body[16]) = ((wrists[0], 0.9), (wrists[1], 0.9));
+            Person { body: Some(super::super::vision::Body(body)), ..person(x) }
+        };
+        let (low, size) = (|x: f32| pos2(x, 690.), vec2(1280., 720.));
+        let two = |sir: Pos2, friend: Pos2| Look { size, people: vec![with(400., [sir, low(350.)]), with(800., [friend, low(900.)])], company: true, at: 1, ..Look::default() };
+        let his = |look: &Look, hands: &[Hand], before, gone| super::his(look, hands, Some(0), before, true, 600., Sign::Palm, &|_| 0, gone, true).map(|hand| hand.map(|h| h.points[0].x));
+        // Sir's hand before the friend's face, and the friend's before his.
+        let (hands, crossed) = ([hand(pos2(760., 320.), 60.), hand(pos2(430., 330.), 60.)], two(pos2(770., 330.), pos2(425., 322.)));
+        assert_eq!(his(&crossed, &hands, None, 0), [Some(760.), None]);
+        assert_eq!(super::his(&crossed, &hands, None, None, true, 600., Sign::Palm, &|_| 0, 0, true).map(|hand| hand.is_some()), [false, false], "nobody is known as Sir");
+        // No arm is seen to lead there, and it is about as near to both of them: nobody's.
+        let asleep = two(low(450.), low(750.));
+        assert_eq!(his(&asleep, &[hand(pos2(590., 300.), 60.)], None, 0), [None, None]);
+        assert_eq!(his(&asleep, &[hand(pos2(440., 300.), 60.)], None, 0), [Some(440.), None], "right beside his own face");
+        // His hand goes down, and the friend's beside it does not go on with what it held. One that
+        // went as far as a hand can does, whoever is near to it.
+        let steered = Some((pos2(600., 288.), 3., None));
+        assert_eq!(his(&asleep, &[hand(pos2(700., 300.), 60.)], steered, 33), [None, None]);
+        assert_eq!(his(&asleep, &[hand(pos2(660., 300.), 60.)], steered, 33), [Some(660.), None]);
+        assert_eq!(his(&asleep, &[hand(pos2(610., 300.), 60.)], steered, 600), [None, None], "one that comes half a second later");
+        // Both of Sir's do something: the second one goes on from where it was as well.
+        let pair = [hand(pos2(600., 300.), 60.), hand(pos2(690., 300.), 50.)];
+        assert_eq!(his(&asleep, &pair, Some((pos2(600., 288.), 3., Some(pos2(680., 290.)))), 33), [Some(600.), Some(690.)]);
+        assert_eq!(his(&asleep, &pair, Some((pos2(600., 288.), 3., None)), 33), [Some(600.), None]);
+        // On two arms at once the faces tell it, or nobody.
+        assert_eq!(his(&two(pos2(430., 335.), pos2(425., 322.)), &hands, None, 0), [Some(430.), None]);
+        assert_eq!(his(&two(pos2(602., 303.), pos2(598., 303.)), &[hand(pos2(600., 300.), 60.)], None, 0), [None, None]);
+        // The friend has leant out of the picture, and a hand of theirs reaches in.
+        let lone = |wrist: Pos2| Look { people: vec![with(400., [wrist, low(350.)])], ..two(low(450.), low(750.)) };
+        assert_eq!(his(&lone(low(450.)), &[hand(pos2(640., 300.), 60.)], None, 0), [None, None]);
+        assert_eq!(his(&lone(pos2(645., 306.)), &[hand(pos2(640., 300.), 60.)], None, 0), [Some(640.), None]);
+        // Two looks in a row say that it is the friend's arm: it was the wrong hand.
+        let wrong = two(low(450.), pos2(612., 305.));
+        let steers = hand(pos2(610., 300.), 60.);
+        let once = strangers(&wrong, &steers, 0, 0);
+        assert_eq!((once, strangers(&wrong, &steers, 0, once)), (1, 2));
+        assert_eq!(strangers(&asleep, &steers, 0, 1), 1, "no arm seen says nothing");
+        assert_eq!(strangers(&two(pos2(612., 305.), low(750.)), &steers, 0, 1), 0);
+    }
+
     #[test]
     fn only_sirs_own_hands_steer() {
         let look = Look { size: vec2(1280., 720.), people: vec![person(300.), person(900.)], ..Look::default() };
@@ -1295,6 +1372,8 @@ mod tests {
         assert_eq!(his(&look, &hands, None, None), [None, None]);
         let alone = Look { size: look.size, ..Look::default() };
         assert_eq!(his(&alone, &hands, None, None), [Some(1000.), Some(420.)]);
+        // (A friend was there a moment ago: it may be theirs.)
+        assert_eq!(his(&Look { company: true, ..alone }, &hands, None, None), [None, None]);
         // His larger hand rests at his chin, or on the desk: the raised one is meant.
         shows(&mut hands[1], Sign::Fist);
         assert_eq!(his(&look, &hands, Some(0), None), [Some(200.), Some(420.)]);

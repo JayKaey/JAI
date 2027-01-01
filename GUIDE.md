@@ -2769,7 +2769,8 @@ learnt from them, no picture.
   [TP-Link's local streaming guide](https://www.tp-link.com/de/support/faq/2680/) explains
   third-party access and stream limits. Video is H.264 over RTSP on port 554, the motor uses ONVIF
   on port 2020, and both need a trusted local network. J.A.I. asks for video only. What the camera
-  records itself is set in its app.
+  records itself is set in its app. “Remove the Tapo camera from the room camera” (or “the other
+  camera”) takes it out again once you no longer have it, and its login with it, after a yes.
 
 ### What you can ask
 
@@ -2817,7 +2818,8 @@ detector knows. Small, covered or blurred things he can only guess.
 He notes in words that you left, came back, had a visitor or held something up, for 30 days, and
 per kind of thing the last place he was sure of. In Away Mode a visitor is also told to you on
 Discord. Without a face to go by, whoever sits at your desk alone is you: say “remember my face” to
-be told from visitors. A face is kept as numbers in the PC vault. Only teach people who agree.
+be told from visitors. Once he knows it he learns it by himself from more sides and in other light,
+while you are alone. A face is kept as numbers in the PC vault. Only teach people who agree.
 
 ### Your hand on the PC
 
@@ -2879,7 +2881,13 @@ Your mouse comes first: move it, and the hand lets go at once. Raise your palm a
 game is in front your hands have no say, so it keeps all of your PC; a game that only stands open
 behind your other windows changes nothing. “Turn on hand control in games” or “deactivate game mode”
 lets them steer there as well (the switch **Steer in games, too** below your gestures), “activate game
-mode” ends that. With others in the room, only your own hands count.
+mode” ends that.
+
+With others in the room, only your own hands count. He knows you by your face (“remember my face”),
+which he then reads every other second, and follows each arm to its hand, so a friend's hand in
+front of you steers nothing, and yours does in front of them. While he sees no arm that leads to a
+hand, and it is about as near to both of you, it counts for nobody. If your face was never shown to
+him, you are the one who was there first.
 
 ### He guesses with you
 
@@ -2890,15 +2898,14 @@ where it will stand once you open your fingers:
 
 - Opened in a quick movement, they throw it: it flies to the next screen on that way. (Not in the
   first moment: a hand that flies on from a click did not mean to take the window.)
-- At the side of a screen it takes that half, near a corner that quarter, at the top the whole
-  screen. An upright screen is halved into top and bottom.
+- It keeps its size wherever you let go of it. Only one larger than the screen you throw it to is
+  made to fit there.
 - A window that filled its screen fills the other one as well. Pulled loose, it has its own size
   again.
 - Where the windows of a program usually stand he remembers, on this PC only. One you bring to that
   screen goes there, if you throw it or come near the place.
-- Anywhere else it stays where you left it, wholly on one screen. Sides that nearly touch the edge or
-  another window meet it, also after you made the window larger or smaller, and one that nearly
-  fills the screen fills it.
+- Anywhere else it stays where you left it, wholly on one screen if it fits there. Sides that nearly
+  touch the edge or another window meet it.
 
 If he guessed wrong, take the window again right away: this time it stays exactly where you put it. “Guess where
 a window goes” on the page of the gestures switches this off.

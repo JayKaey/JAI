@@ -8,6 +8,29 @@ use tracks::{Besides, Tracker};
 use vision::{Body, PERSON};
 
 #[test]
+fn a_camera_he_no_longer_has_is_taken_out_by_word() {
+    for (said, which) in [
+        ("remove the other camera from my room camera", "other"),
+        ("remove the tapo camera", "tapo"),
+        ("forget the tapo", "tapo"),
+        ("delete the second camera", "other"),
+        ("take out the old camera", "other"),
+        ("i dont have the tapo any more", "tapo"),
+        ("i dont have the other camera anymore", "other"),
+        ("remove the webcam from the room camera", "webcam"),
+        ("entferne die tapo kamera", "tapo"),
+        ("nimm die andere kamera aus der raumkamera", "other"),
+        ("die andere kamera habe ich nicht mehr", "other"),
+        ("ich habe die tapo nicht mehr", "tapo"),
+    ] {
+        assert_eq!(command(said), Some(json!({ "action": "remove_camera", "target": which })), "{said}");
+    }
+    for other in ["remove the camera", "forget what you saw", "delete the photo from my camera", "i dont have a camera", "close the camera", "remove the box"] {
+        assert_ne!(command(other).map(|args| args["action"].clone()), Some(json!("remove_camera")), "{other}");
+    }
+}
+
+#[test]
 fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and_feeds() {
     for (words, action, target) in [
         ("Jay, open room camera.", "setup", ""),
@@ -706,6 +729,80 @@ fn room_camera_takes_the_only_one_here_for_sir_until_a_face_says_otherwise() {
     assert_eq!(sees(0, 0.5, &[0.1, 0.99]), None);
     assert_eq!(sees(1000, 0.48, &[0.4, 0.92]), Some(0));
     assert_eq!(sees(2000, 0.46, &[0.1, 0.99]), Some(0), "one blurred look more takes nothing back");
+}
+
+/// While Sir is alone he learns his face from sides he was never shown, and never a stranger's.
+#[test]
+fn room_camera_learns_on_from_sirs_face() {
+    let mut p = Profiles::default();
+    p.add(ME, &MINE).unwrap();
+    let face = |x: f32, like: f32| someone(x, &[like, (1. - like * like).sqrt()]);
+    let (mut t, mut last) = (Tracker::default(), 0);
+    let mut sees = |p: &Profiles, now: u64, people: Vec<Person>| {
+        // (He looks every few seconds, and reads a face now and then.)
+        while last + 4000 < now {
+            last += 4000;
+            t.update(look(vec![someone(0.46, &[])]), still(), p, last);
+        }
+        last = now;
+        t.update(look(people), still(), p, now);
+        t.view.take()
+    };
+    assert!(sees(&p, 0, vec![face(0.5, 0.5)]).is_none(), "his, but it was not plainly him before");
+    assert!(sees(&p, 30_000, vec![face(0.46, 0.9)]).is_none(), "known well enough");
+    assert!(sees(&p, 60_000, vec![face(0.46, 0.3)]).is_none(), "may be anybody's");
+    let side = sees(&p, 90_000, vec![face(0.46, 0.45)]).expect("him, turned aside");
+    assert!(p.learn_on(&side) && p.people[ME].len() == 2 && p.people[ME][1] == side);
+    // With a friend there nothing is learnt, and not right after either.
+    let other = || someone(0.46, &[0.4, -0.917]);
+    for (now, people) in [(91_000, vec![face(0.46, 0.9), face(0.9, 0.1)]), (92_000, vec![other(), face(0.9, 0.1)]), (95_000, vec![other()]), (101_000, vec![other()])] {
+        assert!(sees(&p, now, people).is_none(), "{now}");
+    }
+    assert!(sees(&p, 104_000, vec![other()]).is_some(), "the friend has gone");
+    // Full: the view most like another one goes; where each tells something of its own, all stay.
+    let around = |n: usize, by: f32| (0..n).map(|i| vec![(i as f32 * by).cos(), (i as f32 * by).sin()]).collect::<Vec<_>>();
+    let mut full = Profiles { people: [(ME.to_string(), around(16, 0.1))].into() };
+    assert!(full.learn_on(&[-1., 0.]) && full.people[ME].len() == 16);
+    let axes = |i: usize| (0..17).map(|k| f32::from(k == i)).collect::<Vec<f32>>();
+    let mut apart = Profiles { people: [(ME.to_string(), (0..16).map(axes).collect())].into() };
+    assert!(!apart.learn_on(&axes(16)) && apart.people[ME].len() == 16);
+    assert!(!Profiles::default().learn_on(&MINE), "he was never shown it");
+}
+
+/// With a friend beside him: whoever is most like him is Sir, also after one has passed the other.
+#[test]
+fn room_camera_tells_sir_from_the_friend_beside_him() {
+    let mut p = Profiles::default();
+    p.add(ME, &MINE).unwrap();
+    // (A face so like his.)
+    let face = |x: f32, like: f32| someone(x, &[like, (1. - like * like).sqrt()]);
+    // Neither is plainly him, in this light: the one much more like him is. Else nobody.
+    let first = |a: f32, b: f32| Tracker::default().update(look(vec![face(0.3, a), face(0.7, b)]), still(), &p, 0).sir;
+    assert_eq!((first(0.1, 0.4), first(0.42, 0.2), first(0.34, 0.3)), (Some(1), Some(0), None));
+    // Alone and not known yet, in a blurred look: nobody else is there.
+    let mut t = Tracker::default();
+    let seen: Vec<_> = [(0, 0.1), (400, 0.1), (1000, 0.9), (1400, 0.9)].map(|(now, like)| t.update(look(vec![face(0.5, like)]), still(), &p, now)).into_iter().map(|s| (s.sir, s.look.company)).collect();
+    assert_eq!(seen, [(None, false), (None, false), (Some(0), false), (Some(0), false)]);
+    // The friend comes to stand where Sir stood, and he beside them: their faces tell it.
+    let mut t = Tracker::default();
+    for now in [0, 400] {
+        assert_eq!(t.update(look(vec![face(0.3, 0.9), face(0.7, 0.1)]), still(), &p, now).sir, Some(0));
+    }
+    assert!(t.names(&p, 2000), "a known face is read again soon");
+    let scene = t.update(look(vec![face(0.3, 0.1), face(0.7, 0.9)]), still(), &p, 2000);
+    assert_eq!((scene.sir, scene.look.company), (Some(1), true));
+    // Sir goes out of sight behind a friend, who is taken for him until the face has told it a few times.
+    let mut t = Tracker::default();
+    for now in [0, 400] {
+        t.update(look(vec![face(0.3, 0.9), face(0.7, 0.1)]), still(), &p, now);
+    }
+    let after: Vec<_> = (1..6).map(|n| t.update(look(vec![face(0.3, 0.1)]), still(), &p, 400 + n * 1600).sir).collect();
+    assert_eq!(after, [Some(0), Some(0), Some(0), None, None]);
+    // And back he is, whoever stands where. Alone again, his hands need no arm to lead to them soon after.
+    let back = t.update(look(vec![face(0.3, 0.1), face(0.7, 0.8)]), still(), &p, 9000);
+    assert_eq!(back.sir, Some(1));
+    let alone = |t: &mut Tracker, now| t.update(look(vec![face(0.7, 0.8)]), still(), &p, now).look.company;
+    assert_eq!((alone(&mut t, 12_000), alone(&mut t, 20_000)), (true, false));
 }
 
 /// A photo on the wall shows a face and never moves: he is neither Sir nor a guest.

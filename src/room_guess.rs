@@ -112,21 +112,16 @@ const LEAPS: f32 = 22.;
 const SPAN: Duration = Duration::from_millis(66);
 /// The fingers open within this time, and the pointer stands meanwhile.
 const OPENING: Duration = Duration::from_millis(300);
-/// So near an edge of the screen (points) the pointer is at it.
-const EDGE: f32 = 18.;
 /// Sides this near to each other meet.
 const MEETS: i32 = 28;
 /// A window taken up again so soon after he put it somewhere: that was the wrong place.
 const AGAIN: Duration = Duration::from_secs(5);
 
-/// The part of a screen a window is to have.
+/// What a window let go of is to have: this very place, or all of a screen as it had before.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Part {
-    /// This very place.
     Own,
     Whole,
-    /// A half or a quarter, by KWin's name for it.
-    Of(&'static str),
 }
 
 /// Where a window comes to when the fingers let go of it.
@@ -182,54 +177,20 @@ fn lines([l, t, r, b]: [i32; 4], others: &[[i32; 4]]) -> [Vec<i32>; 2] {
 }
 
 /// A window wholly on that screen, its sides at those of the screen and of the windows beside it
-/// where they are near.
+/// where they are near. It keeps its size (Sir, 2027-01-01): one larger than the screen stands in
+/// its corner.
 fn settled(rect: [i32; 4], [left, top, right, bottom]: [i32; 4], others: &[[i32; 4]]) -> [i32; 4] {
     let [l, t, r, b] = rect;
-    let (w, h) = ((r - l).min(right - left), (b - t).min(bottom - top));
+    let (w, h) = (r - l, b - t);
     let [across, down] = lines(rect, others);
     // (Whichever of its two sides is nearer to a line goes there.)
     let side = |from: i32, long: i32, low: i32, high: i32, along: &[i32]| {
         let to = |side: i32, end: i32| meets(side, along.iter().copied().chain([end])).map(|line| line - side);
         let by = [to(from, low), to(from + long, high)].into_iter().flatten().min_by_key(|by| by.abs()).unwrap_or(0);
-        (from + by).clamp(low, high - long)
+        (from + by).clamp(low, low.max(high - long))
     };
     let (x, y) = (side(l, w, left, right, &across), side(t, h, top, bottom, &down));
     [x, y, x + w, y + h]
-}
-
-/// A window he has sized: it fills the screen if it nearly does, and each side goes to the line
-/// beside it.
-fn fitted(rect: [i32; 4], work: [i32; 4], others: &[[i32; 4]]) -> Option<Goal> {
-    let [l, t, r, b] = rect;
-    let nearly = |long: i32, room: i32| long as f32 >= 0.93 * room as f32;
-    if nearly(r - l, work[2] - work[0]) && nearly(b - t, work[3] - work[1]) {
-        return Some(Goal { rect: work, part: Part::Whole });
-    }
-    let [across, down] = lines(rect, others);
-    let to = |side: i32, along: &[i32], ends: [i32; 2]| meets(side, along.iter().copied().chain(ends)).unwrap_or(side);
-    let (x, y) = (|side| to(side, &across, [work[0], work[2]]), |side| to(side, &down, [work[1], work[3]]));
-    let fits = [x(l), y(t), x(r), y(b)];
-    (fits != rect).then_some(Goal { rect: fits, part: Part::Own })
-}
-
-/// The part of a screen that a pointer at its edge asks for. (An upright one is halved the other way.)
-fn part(screen: &Monitor, at: Vec2) -> Option<Goal> {
-    let [l, t, r, b] = screen.work;
-    let (left, right, up) = (at.x < l as f32 + EDGE, at.x >= r as f32 - EDGE, at.y < t as f32 + EDGE);
-    let (across, down, high) = ((l + r) / 2, (t + b) / 2, (at.y - t as f32) / (b - t) as f32);
-    let goal = |rect, name| Some(Goal { rect, part: Part::Of(name) });
-    match (left, right) {
-        (false, false) if up => Some(Goal { rect: screen.work, part: Part::Whole }),
-        (false, false) => None,
-        _ if r - l < b - t && high < 0.5 => goal([l, t, r, down], "Top"),
-        _ if r - l < b - t => goal([l, down, r, b], "Bottom"),
-        (true, _) if high < 0.2 => goal([l, t, across, down], "TopLeft"),
-        (true, _) if high > 0.8 => goal([l, down, across, b], "BottomLeft"),
-        (true, _) => goal([l, t, across, b], "Left"),
-        _ if high < 0.2 => goal([across, t, r, down], "TopRight"),
-        _ if high > 0.8 => goal([across, down, r, b], "BottomRight"),
-        _ => goal([across, t, r, b], "Right"),
-    }
 }
 
 /// A place as seen from a screen's corner (`by` -1), or from there on the desktop (1).
@@ -289,45 +250,44 @@ impl Held {
     fn goal(&self, now: Instant, opens: bool, screens: &[Monitor]) -> Option<Goal> {
         let rect = self.pane.rect;
         let on = |at: Vec2| screens.iter().min_by(|a, b| off(a.rect, at).total_cmp(&off(b.rect, at)));
-        if self.again || !self.stirred() {
+        // (One he has sized is as large as he made it.)
+        if self.again || self.sized || !self.stirred() {
             return None;
-        }
-        if self.sized {
-            return fitted(rect, on(middle(rect))?.work, &self.others);
         }
         let at = self.way.back()?.1 + self.ahead;
         let here = on(at)?;
         if let Some(on) = thrown(&self.way, self.hand, now).filter(|_| opens).and_then(|way| next(here, at, way, screens)) {
             return Some(self.sent(on));
         }
-        let (fills, usual) = self.known(here);
+        let (fills, usual) = self.known(here, [rect[2] - rect[0], rect[3] - rect[1]]);
         if fills {
             return Some(Goal { rect: here.work, part: Part::Whole });
-        }
-        if let Some(part) = part(here, at) {
-            return Some(part);
         }
         let near = |place: &[i32; 4]| (middle(*place) - middle(rect)).length() < 0.12 * Vec2::new(here.width() as f32, here.height() as f32).length();
         let place = usual.filter(near).unwrap_or_else(|| settled(rect, here.work, &self.others));
         (place != rect).then_some(Goal { rect: place, part: Part::Own })
     }
 
-    /// On a screen it has come to from another one: whether it fills that one too, and its usual
-    /// place there.
-    fn known(&self, on: &Monitor) -> (bool, Option<[i32; 4]>) {
+    /// On a screen it has come to from another one: whether it fills that one too, as it filled the
+    /// other, and its usual place there, `w` wide and `h` high.
+    fn known(&self, on: &Monitor, [w, h]: [i32; 2]) -> (bool, Option<[i32; 4]>) {
         let came = self.from.as_ref().is_some_and(|from| *from != on.name);
         let usual = self.usual.iter().filter(|usual| came && usual.on == on.name && usual.times > 1.5).max_by(|a, b| a.times.total_cmp(&b.times));
-        // (What filled one screen fills the next.)
-        let fills = came && self.pane.fills || usual.is_some_and(|usual| usual.at.is_none());
-        (fills, usual.and_then(|usual| usual.at).map(|at| settled(shifted(at, on.rect, 1), on.work, &[])))
+        let there = |at: [i32; 4]| {
+            let to = middle(shifted(at, on.rect, 1)).round();
+            let (x, y) = (to.x as i32 - w / 2, to.y as i32 - h / 2);
+            settled([x, y, x + w, y + h], on.work, &[])
+        };
+        (came && self.pane.fills, usual.and_then(|usual| usual.at).map(there))
     }
 
     /// Where it comes to on a screen it is sent to: its usual place there, else the middle.
     fn sent(&self, on: &Monitor) -> Goal {
         let ([left, top, right, bottom], [l, t, r, b]) = (on.work, self.pane.rect);
+        // (Only what does not fit there at all is made smaller: it would cover the screen beside it.)
         let (w, h) = ((r - l).min(right - left), (b - t).min(bottom - top));
         let (x, y) = ((left + right - w) / 2, (top + bottom - h) / 2);
-        match self.known(on) {
+        match self.known(on, [w, h]) {
             (true, _) => Goal { rect: on.work, part: Part::Whole },
             (_, usual) => Goal { rect: usual.unwrap_or([x, y, x + w, y + h]), part: Part::Own },
         }
@@ -795,24 +755,36 @@ mod tests {
         assert_eq!(carried(held(pane(1, [2000, 188, 2800, 700])), [2100., 190.], [10., 0.], 300, 0), None);
         assert_eq!(part_of(carried(whole(), [2000., 600.], [300., 100.], 700, 0)).filter(|part| *part != Part::Own), None);
         assert_eq!(carried(whole(), [2000., 600.], [10., 5.], 300, 0), None);
-        // Where the windows of its program always fill the screen, this one does too.
+        // Where the windows of its program always fill the screen, this one keeps its size all the same.
         let mut usual = held(pane(1, [2000, 600, 2800, 1100]));
         usual.usual = vec![Usual { on: "right".into(), at: None, times: 2. }];
-        assert_eq!(part_of(carried(usual, [2100., 640.], [2200., 0.], 900, 0)), WHOLE);
+        assert!(carried(usual, [2100., 640.], [2200., 0.], 900, 0).is_none_or(|goal| goal.part == Part::Own && size(goal.rect) == [800, 500]));
+    }
+
+    fn size([l, t, r, b]: [i32; 4]) -> [i32; 2] {
+        [r - l, b - t]
     }
 
     #[test]
-    fn at_an_edge_it_takes_that_part_of_the_screen() {
+    fn at_an_edge_it_lines_up_and_keeps_its_size() {
         let to = |x: f32, y: f32| {
             let from = [2100., 640.];
-            carried(held(pane(1, [2000, 600, 2800, 1100])), from, [x - from[0], y - from[1]], 900, 0)
+            carried(held(pane(1, [2000, 600, 2800, 1100])), from, [x - from[0], y - from[1]], 900, 0).map(|goal| (goal.rect, goal.part))
         };
-        assert_eq!(part_of(to(2300., 190.)), WHOLE);
-        assert_eq!(part_of(to(3636., 900.)), Some(Part::Of("Right")));
-        assert_eq!(to(1085., 240.), Some(Goal { rect: [1080, 187, 2360, 885], part: Part::Of("TopLeft") }));
-        // An upright screen is halved the other way.
-        assert_eq!(to(4., 1500.), Some(Goal { rect: [0, 960, 1080, 1920], part: Part::Of("Bottom") }));
-        assert_eq!(part_of(to(500., 700.)), Some(Part::Own));
+        let own = |rect| Some((rect, Part::Own));
+        assert_eq!(to(2300., 190.), own([2200, 187, 3000, 687]), "at the top");
+        assert_eq!(to(3636., 900.), own([2840, 860, 3640, 1360]), "at the right");
+        assert_eq!(to(1085., 240.), own([1080, 187, 1880, 687]), "in the corner");
+        assert_eq!(to(4., 1500.), own([0, 1420, 800, 1920]), "on the upright one, at its left and down at its end");
+        // Wherever he lets go of one, and wherever he throws it, it is as large as he had it.
+        for x in (0..5000).step_by(190) {
+            for y in (100..1700).step_by(170) {
+                assert!(to(x as f32, y as f32).is_none_or(|(rect, _)| size(rect) == [800, 500]), "{x} {y}");
+            }
+        }
+        // One that is larger than a screen stands in its corner; thrown there it is made to fit.
+        assert_eq!(settled([300, 400, 2300, 1400], [0, 0, 1080, 1920], &[]), [0, 400, 2000, 1400]);
+        assert_eq!(held(pane(1, [1200, 300, 3200, 1300])).sent(&three()[1]).rect, [0, 460, 1080, 1460]);
     }
 
     #[test]
@@ -823,14 +795,10 @@ mod tests {
         // Beside another window, and not beside one that is elsewhere.
         assert_eq!(settled([1995, 400, 2795, 900], work, &[[1200, 300, 2010, 800]]), [2010, 400, 2810, 900]);
         assert_eq!(settled([1995, 900, 2795, 1300], work, &[[1200, 300, 2010, 800]]), [1995, 900, 2795, 1300]);
-        // Sized: it fills the screen, or each side goes to the line it nearly reached.
-        assert_eq!(part_of(fitted([1100, 200, 3600, 1570], work, &[])), WHOLE);
-        assert_eq!(fitted([1300, 170, 2000, 900], work, &[[2020, 300, 2900, 920]]), Some(Goal { rect: [1300, 187, 2020, 920], part: Part::Own }));
-        assert_eq!(fitted([1300, 400, 2000, 900], work, &[]), None);
-        // Taken by two fingers and let go as it was, it stays.
+        // Sized by him, it is as he made it, though it nearly fills the screen.
         let sized = |was| Held { sized: true, was, ..held(pane(1, [1100, 200, 3600, 1570])) };
         assert_eq!(sized([1100, 200, 3600, 1570]).goal(Instant::now(), true, &three()), None);
-        assert_eq!(part_of(sized([1200, 300, 3000, 1500]).goal(Instant::now(), true, &three())), WHOLE);
+        assert_eq!(sized([1200, 300, 3000, 1500]).goal(Instant::now(), true, &three()), None);
     }
 
     #[test]
@@ -843,8 +811,9 @@ mod tests {
         all = learnt(all, "main", None);
         assert_eq!((all.len(), all[0].at, all[0].times > 1.5), (2, Some([400, 143, 1370, 743]), true));
         let window = |again| Held { usual: all.clone(), again, ..held(pane(1, [2000, 600, 3000, 1200])) };
-        assert_eq!(carried(window(false), [2100., 640.], [2100., -200.], 900, 0).map(|goal| goal.rect), Some([4040, 330, 5010, 930]));
-        assert_eq!(carried(window(false), [2100., 640.], [1200., 0.], 400, 60).map(|goal| goal.rect), Some([4040, 330, 5010, 930]));
+        // (Its middle there, in the size it has: 1000 by 600, as it was last seen 970 by 600.)
+        assert_eq!(carried(window(false), [2100., 640.], [2100., -200.], 900, 0).map(|goal| goal.rect), Some([4025, 330, 5025, 930]));
+        assert_eq!(carried(window(false), [2100., 640.], [1200., 0.], 400, 60).map(|goal| goal.rect), Some([4025, 330, 5025, 930]));
         // (That screen has become smaller since: it is still wholly on it.)
         let mut screens = three();
         (screens[2].rect, screens[2].work) = ([3640, 187, 4920, 907], [3640, 187, 4920, 907]);
@@ -853,7 +822,7 @@ mod tests {
         for ms in (0..=400).step_by(5) {
             thrown.goes(began + Duration::from_millis(ms), Vec2::new(2100. + 3. * ms as f32, 640.));
         }
-        assert_eq!(thrown.goal(began + Duration::from_millis(460), true, &screens).map(|goal| goal.rect), Some([3950, 307, 4920, 907]));
+        assert_eq!(thrown.goal(began + Duration::from_millis(460), true, &screens).map(|goal| goal.rect), Some([3920, 307, 4920, 907]));
         // Far from it he wants something else; and right after a wrong guess there is none.
         assert_eq!(carried(window(false), [2100., 640.], [3100., 400.], 900, 0).map(|goal| goal.rect), Some([5100, 1027, 6100, 1627]));
         assert_eq!(carried(window(true), [2100., 640.], [1200., 0.], 400, 60), None);

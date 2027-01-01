@@ -512,7 +512,7 @@ fn order(s: &str) -> Option<Value> {
             }
         }
     }
-    if said.is(&["remember my face", "learn my face", "memorize my face", "memorise my face", "save my face", "remember what i look like", "learn what i look like", "remember how i look", "merk dir mein gesicht", "merke dir mein gesicht", "lern mein gesicht", "lerne mein gesicht", "speicher mein gesicht", "merk dir wie ich aussehe"]) {
+    if said.is(&["remember my face", "learn my face", "learn your face", "memorize my face", "memorise my face", "save my face", "remember what i look like", "learn what i look like", "remember how i look", "merk dir mein gesicht", "merke dir mein gesicht", "lern mein gesicht", "lerne mein gesicht", "speicher mein gesicht", "merk dir wie ich aussehe"]) {
         return Some(json!({ "action": "learn", "target": ME }));
     }
     // "Person one is me": as his window names whom it does not know.
@@ -983,11 +983,38 @@ fn target(s: &str) -> Option<Value> {
     None
 }
 
+/// "Remove the Tapo camera", "remove the other camera from my room camera", "I don't have the Tapo any more".
+fn one_less(s: &str) -> Option<Value> {
+    static GONE: LazyLock<[Regex; 3]> = LazyLock::new(|| {
+        const IT: &str = r"(?:(?:the|my|your|that|this|die|das|den|meine|deine|diese) )?(?P<it>(?:(?:other|second|2nd|old|andere|zweite|alte) )?(?:tapo(?: camera| cam| kamera)?|webcam|usb camera|usb kamera|camera|cam|kamera))";
+        [
+            re(&format!(
+                r"^(?:remove|delete|forget|take out|get rid of|throw out|entferne?|lösche?|vergiss|nimm|wirf) {IT}(?: (?:from|in|out of|aus|von) (?:(?:the|my|your|der|deiner|meiner|den|deinen|meinen) )?(?:room camera|camera settings|camera setup|cameras|raumkamera|kameras|kameraeinstellungen))?(?: (?:raus|heraus|weg))?$"
+            )),
+            re(&format!(r"^i (?:dont|do not|no longer) (?:have|own|use) {IT}(?: any ?more| any longer| now)?$|^ich (?:habe|hab|nutze|benutze) (?:die|meine) (?P<it2>(?:andere |zweite |alte )?(?:tapo(?: kamera)?|webcam|kamera)) nicht mehr$")),
+            re(r"^(?:die|meine) (?P<it>(?:andere |zweite |alte )?(?:tapo(?: kamera)?|webcam|kamera)) (?:habe|hab|nutze|benutze) ich nicht mehr$"),
+        ]
+    });
+    let c = GONE.iter().find_map(|gone| gone.captures(s))?;
+    let it = c.name("it").or_else(|| c.name("it2"))?.as_str();
+    let which = if it.contains("tapo") {
+        "tapo"
+    } else if it.contains("webcam") || it.contains("usb") {
+        "webcam"
+    } else if it.contains(' ') {
+        "other"
+    } else {
+        // (Which one "the camera" is he cannot know.)
+        return None;
+    };
+    Some(json!({ "action": "remove_camera", "target": which }))
+}
+
 pub fn command(s: &str) -> Option<Value> {
     let s = s.strip_prefix("jay ").unwrap_or(s);
     let s = s.strip_prefix("please ").or_else(|| s.strip_prefix("bitte ")).unwrap_or(s);
     let s = s.strip_suffix(" please").or_else(|| s.strip_suffix(" bitte")).unwrap_or(s);
-    order(s).or_else(|| question(s)).or_else(|| target(s))
+    one_less(s).or_else(|| order(s)).or_else(|| question(s)).or_else(|| target(s))
 }
 
 /// Whether it tells him to stop watching in words that need no name before them. ("Look away!"

@@ -131,6 +131,48 @@ pub struct Look {
     pub hands: Vec<Hand>,
     /// Too dark (or covered) to tell anything by.
     pub dark: bool,
+    /// When he looked (milliseconds of the session).
+    pub at: u64,
+    /// Somebody besides Sir is here, or was a moment ago: a hand has to be his for sure.
+    pub company: bool,
+}
+
+impl Look {
+    /// Whose hand that is, and whether his arm says so: the one whose face is nearest, in heights of
+    /// that face. In company what speaks for each of them is added up: how near one of his arms ends
+    /// to the hand's wrist, how near his face is, and against him that both his wrists are seen
+    /// elsewhere. Where nobody is clearly ahead it is nobody's. (Two people side by side, put together
+    /// from public pictures: of 129 hands 115 went to the right one and 3 to the wrong one. Where the
+    /// hand is right beside the other's face it is 69 and 4 of 95; by the nearest face it was 64 and 31.)
+    pub(super) fn whose(&self, hand: &Hand) -> Option<(usize, bool)> {
+        let face = |person: &Person| {
+            let (centre, size) = person.face.map_or((person.rect.center_top(), person.rect.width() * 0.5), |face| (face.center(), face.height()));
+            centre.distance(hand.palm()) / size.max(1.)
+        };
+        if !self.company {
+            return self.people.iter().map(face).enumerate().min_by(|a, b| a.1.total_cmp(&b.1)).map(|(who, _)| (who, false));
+        }
+        // (1 at the hand's wrist, 0 from somewhat more than a hand on.)
+        let arm = |person: &Person| {
+            let wrists: Vec<Pos2> = person.body.iter().flat_map(|body| [15, 16].into_iter().filter_map(|n| body.point(n))).collect();
+            let far = wrists.iter().map(|at| at.distance(hand.points[0]) / hand.long()).fold(f32::INFINITY, f32::min);
+            match 1. - far / 1.2 {
+                near if near > 0. => near,
+                _ if wrists.len() == 2 => -0.25,
+                _ => 0.,
+            }
+        };
+        let speaks = |(who, person)| {
+            let arm = arm(person);
+            (who, 4. * arm - face(person).clamp(0.1, 8.).ln(), arm)
+        };
+        let mut all: Vec<(usize, f32, f32)> = self.people.iter().enumerate().map(speaks).collect();
+        all.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let (who, most, arm) = *all.first()?;
+        // (Somebody who has gone out of the picture has hands as well.)
+        let (next, other) = (all.get(1).map_or(-1.25, |one| one.1), all[1..].iter().fold(0., |most: f32, one| most.max(one.2)));
+        (most - next > 0.7).then_some((who, arm - other > 0.25))
+    }
 }
 
 #[derive(Clone)]
@@ -723,13 +765,23 @@ impl Engine {
             }
         }
         let known = std::mem::take(&mut found.bodies);
+        let (several, faces): (bool, Vec<Rect>) = (seen.len() > 1, seen.iter().filter_map(|person| person.face).collect());
         for person in seen.iter_mut().take(4) {
+            // (Of two people side by side it reads the neighbour's body every other time: his is the
+            // one with the nose in his face.)
+            let his = |body: &Body| {
+                let nose = body.0[0].0;
+                !several || person.face.map_or_else(|| !faces.iter().any(|face| face.contains(nose)), |face| face.center().distance(nose) < face.height() * 0.6)
+            };
             let guess = person.stands();
             let place = known.iter().find(|p| p.near(&guess)).copied();
             let mut read = body(&mut self.pose, image, place.unwrap_or(guess))?;
             if let (None, Some((_, better))) = (place, &read) {
                 // (The first guess is rough. The second look stands where the first one points.)
                 read = body(&mut self.pose, image, *better)?.or(read);
+            }
+            if read.as_ref().is_some_and(|(body, _)| !his(body)) {
+                read = body(&mut self.pose, image, guess)?.filter(|(body, _)| his(body));
             }
             if let Some((body, next)) = read.filter(|(_, next)| next.span.is_finite() && next.span > 40.) {
                 person.body = Some(body);
@@ -759,7 +811,7 @@ impl Engine {
                 found.looks += 1;
             }
         }
-        Ok(Look { size, people: seen, hands, dark: false })
+        Ok(Look { size, people: seen, hands, ..Look::default() })
     }
 
     /// The things in this part of the picture.

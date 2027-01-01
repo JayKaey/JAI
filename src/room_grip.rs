@@ -312,7 +312,6 @@ mod on_kde {
                     let part = match part {
                         Part::Own => "Own",
                         Part::Whole => "Whole",
-                        Part::Of(part) => part,
                     };
                     format!("{part} {}", place(*rect))
                 });
@@ -442,8 +441,7 @@ const goes = (it, goal) => {{
   // (Its own size it keeps for later, on that screen.)
   const own = box(w.frameGeometry), there = inside(to, own.x + own.width / 2, own.y + own.height / 2);
   glide(w, there ? own : moved(own, x - own.width / 2, y - own.height / 2), () => {{
-    if (part === "Whole") w.setMaximize(true, true);
-    else if (workspace.activeWindow === w) workspace["slotWindowQuickTile" + part]();
+    w.setMaximize(true, true);
   }});
 }};
 
@@ -729,12 +727,9 @@ mod tests {
         let at = [at[0] + 120., at[1] + 60.];
         carry(&mut grip, at, [at[0] + 900., at[1]], Some(own([2400, 200, 2400 + w, 200 + h])));
         assert_eq!(now().geometry, [2400, 200, w, h]);
-        // A half of it, and out of that with its own size again.
-        carry(&mut grip, [2440., 220.], [1930., 500.], Some(Goal { rect: [1920, 0, 2880, 1080], part: Part::Of("Left") }));
-        assert_eq!(now().geometry, [1920, 0, 960, 1080]);
-        carry(&mut grip, [2000., 20.], [2500., 300.], None);
-        let [_, _, is_w, is_h] = now().geometry;
-        assert_eq!([is_w, is_h], [w, h], "its own size");
+        // To its edge, in its own size.
+        carry(&mut grip, [2440., 220.], [1930., 500.], Some(own([1920, 480, 1920 + w, 480 + h])));
+        assert_eq!(now().geometry, [1920, 480, w, h]);
         // The whole screen, whole on the next one, and out of it.
         let [x, y, ..] = now().geometry;
         let at = [f64::from(x) + 60., f64::from(y) + 20.];

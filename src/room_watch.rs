@@ -44,8 +44,11 @@ struct Eye {
     all: u64,
     /// When he last looked whether the camera stands where it stood.
     stood: u64,
-    /// When the next look is due.
+    /// When the next look is due, and whether it has to be at all of it.
     due: u64,
+    wanted: bool,
+    /// What the log was told last of who is there, and when: whether others are, and whether he knows which one is Sir.
+    told: (u64, bool, bool),
     taken: Option<Instant>,
     /// The last look at the things: when, and how long it took.
     things: (u64, u64),
@@ -112,6 +115,9 @@ pub(super) fn run(session: Arc<Session>, engine: Engine, tools: ToolContext, rt:
             (eye.due, eye.ask) = (now, Some(ask));
         }
         let desk = &mut eyes[looker.session.desk()];
+        if looker.session.soon.swap(false, Ordering::AcqRel) {
+            (desk.due, desk.wanted) = (now, true);
+        }
         if desk.scene.person().is_some_and(|sir| sir.face.is_some()) && looker.asks(now) {
             desk.due = desk.due.min(desk.nodding + NODDING);
         }
@@ -197,13 +203,14 @@ impl Looker {
         let desk = side == session.desk();
         let asks = desk && eye.ask.is_none() && self.asks(now);
         // (A whole look now and then all the same: somebody may have come in.)
-        let whole_look = asks && now.saturating_sub(eye.all) >= ANYWAY;
+        let whole_look = std::mem::take(&mut eye.wanted) || asks && now.saturating_sub(eye.all) >= ANYWAY;
         if asks && !whole_look && self.nods(side, frame, eye)? {
             return Ok(());
         }
         let steers = desk && session.hands_steer();
         let follows = steers && session.follows.load(Ordering::Acquire) && eye.ask.is_none();
-        if follows && !whole_look && now.saturating_sub(eye.looked) < BETWEEN {
+        // (In company their arms count, and who is who: then all of it is looked at every time.)
+        if follows && !whole_look && !eye.scene.look.company && now.saturating_sub(eye.looked) < BETWEEN {
             let image = &*calm(image);
             if self.engine.still_there(image, &mut Arc::make_mut(&mut eye.scene.look).people)? && now.saturating_sub(eye.all) < ANYWAY {
                 eye.looked = now;
@@ -271,6 +278,30 @@ impl Looker {
             upright: desk && session.upright.swap(false, Ordering::AcqRel),
         };
         let mut scene = eye.tracker.update(look, besides, &lock(&session.profiles), now);
+        // (It is as old as it is from here on: on a slow PC the look itself takes its time.)
+        if let Some(look) = Arc::get_mut(&mut scene.look) {
+            look.at = session.now();
+        }
+        if let Some(view) = eye.tracker.view.take().filter(|_| !crate::platform::hands_off()) {
+            let mut profiles = lock(&session.profiles);
+            if profiles.learn_on(&view) {
+                let kept = profiles.clone();
+                drop(profiles);
+                match kept.save(&session.vault) {
+                    Ok(()) => tracing::info!("[camera] He has learnt one more side of Sir's face: {} views", kept.people[ME].len()),
+                    Err(e) => tracing::debug!("[camera] {e}"),
+                }
+            }
+        }
+        let (others, knows) = (scene.look.company, scene.look.company && scene.sir.is_some());
+        if (others, knows) != (eye.told.1, eye.told.2) && now.saturating_sub(eye.told.0) > 5000 {
+            eye.told = (now, others, knows);
+            tracing::info!("[camera] {}", match (others, knows) {
+                (false, _) => "Nobody but Sir is there any more",
+                (_, true) => "Others are there, and he knows which one is Sir",
+                _ => "Others are there, and he can't tell which one is Sir",
+            });
+        }
         if let Some(person) = scene.person() {
             // (He puts it on or takes it off with his hands: right after they were at his head it
             // is looked at more often.)

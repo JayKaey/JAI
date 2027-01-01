@@ -15,6 +15,14 @@ const PRINTS: &str = "recognition";
 const LOST: u64 = 3000;
 /// Who has not moved at all since he came into view this long ago is a photo or a figure.
 const STILL: u64 = 60_000;
+/// A face so like Sir's is plainly his. One less like it, but no stranger's, is his from a side or
+/// in a light that is new to him, if it was plainly his so lately (milliseconds).
+const PLAIN: f32 = 0.55;
+const AKIN: f32 = 0.36;
+const LATELY: u64 = 65_000;
+
+/// So many views of one face he keeps.
+const VIEWS: usize = 16;
 
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub(super) struct Profiles {
@@ -62,11 +70,24 @@ impl Profiles {
             return Ok(false);
         }
         let views = self.people.entry(name.to_string()).or_default();
-        if views.len() >= 8 {
+        if views.len() >= VIEWS {
             views.remove(0);
         }
         views.push(face.to_vec());
         Ok(true)
+    }
+
+    /// One more view of Sir's own face, that he has seen for himself. With no room left it takes the
+    /// place of the one most like another, and if every one tells something of its own, none.
+    pub fn learn_on(&mut self, face: &[f32]) -> bool {
+        let Some(views) = self.people.get_mut(ME) else { return false };
+        if views.len() >= VIEWS {
+            let like = |i: usize| (0..views.len()).filter(|k| *k != i).map(|k| likeness(&views[i], &views[k])).fold(-1., f32::max);
+            let Some((spare, _)) = (0..views.len()).map(|i| (i, like(i))).filter(|(_, like)| *like > PLAIN).max_by(|a, b| a.1.total_cmp(&b.1)) else { return false };
+            views.remove(spare);
+        }
+        views.push(face.to_vec());
+        true
     }
 }
 
@@ -142,6 +163,9 @@ struct Track {
     /// Whose face it showed, and when a face was last read.
     name: Option<String>,
     read: Option<u64>,
+    /// How like Sir's it was then, and when it was last plainly his.
+    like: f32,
+    plain: Option<u64>,
     /// Came in while Sir was in view already, or showed a face that is not his.
     guest: bool,
     strange: u8,
@@ -185,6 +209,10 @@ pub(super) struct Tracker {
     pictures: Vec<Rect>,
     /// When the last look was.
     looked: u64,
+    /// When somebody besides Sir was seen last.
+    others: Option<u64>,
+    /// His face from a new side, to be learnt.
+    pub view: Option<Vec<f32>>,
 }
 
 /// What the look itself does not tell.
@@ -201,10 +229,17 @@ pub(super) struct Besides {
 }
 
 impl Tracker {
-    /// Whether a face should be read in this look: a new one at once, a known one twice a minute.
+    /// Whether a face should be read in this look: a new one at once, a known one twice a minute,
+    /// and in company every other second: whoever passes before Sir must not become him.
     pub fn names(&self, profiles: &Profiles, now: u64) -> bool {
-        let old = |t: &Track| !t.picture && t.read.is_none_or(|at| now.saturating_sub(at) > if t.name.is_some() || t.strange > 2 { 30_000 } else { 900 });
+        let seldom = if self.company(now) { 1500 } else { 30_000 };
+        let old = |t: &Track| !t.picture && t.read.is_none_or(|at| now.saturating_sub(at) > if t.name.is_some() || t.strange > 2 { seldom } else { 900 });
         !profiles.people.is_empty() && (self.tracks.is_empty() || self.tracks.iter().any(old))
+    }
+
+    /// Somebody besides Sir is here, or was a moment ago.
+    fn company(&self, now: u64) -> bool {
+        self.others.is_some_and(|at| now.saturating_sub(at) < 10_000)
     }
 
     /// Whether someone may be a jacket on a chair: another look at the things tells it.
@@ -249,6 +284,7 @@ impl Tracker {
         self.tracks.retain(|t| now.saturating_sub(t.seen) <= if t.seen == before { 3 * LOST } else { LOST });
         let alone = look.people.len() == 1 && self.tracks.len() == 1;
         let mut whose: Vec<Option<u32>> = vec![None; look.people.len()];
+        let company = self.company(now);
         for (person, whose) in look.people.iter().zip(&mut whose) {
             let rect = unit(person.rect, size);
             let near = |t: &Track| overlap(t.rect, rect).max(0.5 - t.rect.center().distance(rect.center()) / t.rect.width().max(rect.width()));
@@ -256,14 +292,14 @@ impl Tracker {
             let i = same.map_or(self.tracks.len(), |(i, _)| i);
             if same.is_none() {
                 self.next += 1;
-                self.tracks.push(Track { id: self.next, rect, seen: now, hits: 0, name: None, read: None, guest: false, strange: 0, doubt: 0, home: [None; 2], since: now, alive: false, picture: false });
+                self.tracks.push(Track { id: self.next, rect, seen: now, hits: 0, name: None, read: None, like: 0., plain: None, guest: false, strange: 0, doubt: 0, home: [None; 2], since: now, alive: false, picture: false });
             }
             let track = &mut self.tracks[i];
             (track.rect, track.seen, track.hits) = (rect, now, track.hits.saturating_add(1));
             // (Suddenly elsewhere: Sir in a hurry, or a photo he hid until now.)
             let jumped = same.is_some_and(|(_, near)| near <= 0.2);
             if jumped {
-                (track.alive, track.name, track.read, track.strange) = (false, None, None, 0);
+                (track.alive, track.name, track.read, track.plain, track.strange) = (false, None, None, None, 0);
             }
             if jumped || !besides.fixed {
                 (track.home, track.since) = ([None; 2], now);
@@ -289,11 +325,22 @@ impl Tracker {
                 track.doubt = if there { 0 } else { track.doubt.saturating_add(1) };
             }
             if !person.print.is_empty() {
-                track.read = Some(now);
+                let like = profiles.similarity(ME, &person.print);
+                (track.read, track.like) = (Some(now), like.unwrap_or(0.));
+                if track.like >= PLAIN {
+                    track.plain = Some(now);
+                } else if track.like >= AKIN && track.alive && alone && !company && track.plain.is_some_and(|at| now.saturating_sub(at) < LATELY) {
+                    self.view = Some(person.print.clone());
+                }
                 if let Some(name) = profiles.identify(&person.print) {
                     (track.name, track.strange, track.guest) = (Some(name.to_string()), 0, name != ME);
-                } else if profiles.similarity(ME, &person.print).is_some_and(|s| s < 0.25) {
+                } else if like.is_some_and(|s| s < 0.25) {
                     track.strange = track.strange.saturating_add(1);
+                    // (In company his place may have become someone else's as they passed: that face
+                    // says so again and again.)
+                    if company && track.strange >= 4 {
+                        track.name.take_if(|name| name == ME);
+                    }
                     // (Twice in a row: a blurred face is like nobody's.)
                     track.guest |= track.strange >= 2 && track.name.is_none();
                 } else if !track.guest {
@@ -303,9 +350,15 @@ impl Tracker {
             *whose = Some(track.id);
         }
         let real = |t: &&Track| t.seen == now && t.doubt < 2 && !t.picture;
-        // Sir: whose face says so; else the one who was him a moment ago; else the only one here,
-        // or the only one of several who moves.
-        let him = self.tracks.iter().filter(real).filter(|t| t.name.as_deref() == Some(ME)).max_by_key(|t| t.alive).map(|t| t.id);
+        // Sir: whose face says so, the one most like him; else, of several whose faces were read, the
+        // one much more like him than all the others; else the one who was him a moment ago; else the
+        // only one here, or the only one of several who moves.
+        // (His own photo is as like him, and does not move.)
+        let like = |a: &&Track, b: &&Track| (a.like >= AKIN).cmp(&(b.like >= AKIN)).then(a.alive.cmp(&b.alive)).then(a.like.total_cmp(&b.like));
+        let named = self.tracks.iter().filter(real).filter(|t| t.name.as_deref() == Some(ME)).max_by(like).map(|t| t.id);
+        let read: Vec<&Track> = self.tracks.iter().filter(real).filter(|t| t.read.is_some_and(|at| now.saturating_sub(at) < 3000)).collect();
+        let most = |t: &&&Track| t.like >= AKIN && read.len() > 1 && read.iter().all(|other| other.id == t.id || other.like < t.like - 0.15);
+        let him = named.or_else(|| read.iter().find(most).map(|t| t.id));
         let stays = self.sir.filter(|id| self.tracks.iter().filter(real).any(|t| t.id == *id && !t.guest));
         // (Nor is it him while the first look at the face says it is someone else's.)
         let open: Vec<&Track> = self.tracks.iter().filter(real).filter(|t| !t.guest && t.strange == 0).collect();
@@ -323,6 +376,7 @@ impl Tracker {
             for track in self.tracks.iter_mut().filter(|t| t.seen == now) {
                 if Some(track.id) != sir {
                     track.guest = true;
+                    track.name.take_if(|name| name == ME);
                 } else if besides.typing {
                     // (However still he sits: a photo does not type.)
                     track.since = now;
@@ -353,6 +407,12 @@ impl Tracker {
         if now.saturating_sub(self.things_at) < 60_000 {
             scene.marks.extend(self.things.iter().cloned());
         }
+        // (Someone showed a face, and not in one look only. The only one here may be Sir, not known yet.)
+        let here: Vec<u32> = self.tracks.iter().filter(real).filter(|t| t.hits > 1 && t.home[1].is_some()).map(|t| t.id).collect();
+        if here.iter().any(|id| Some(*id) != sir) && (sir.is_some() || here.len() > 1) {
+            self.others = Some(now);
+        }
+        (look.at, look.company) = (now, self.company(now));
         scene.look = Arc::new(look);
         scene
     }

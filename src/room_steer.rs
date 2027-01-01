@@ -186,6 +186,13 @@ impl Fingers {
             let remote = &self.remote;
             self.nets.find(&image, &mut self.known, &mut hands, &places, By::Palm, |hands| remote.his(at, &look, hands, sir)[0].is_some())?;
         }
+        // (In company an arm has to lead to it. His may have come up since the last look.)
+        if look.company && !self.remote.held() && at.saturating_sub(look.at) > 250 && hands.iter().any(remote::raised) {
+            session.soon.store(true, Ordering::Release);
+            if let Some(looker) = lock(&session.looker).as_ref() {
+                looker.unpark();
+            }
+        }
         let steers = self.remote.his(at, &look, &hands, sir)[0];
         let seen = steers.is_some();
         self.remote.see(at, &look, &hands, sir, speaking);
