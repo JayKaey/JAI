@@ -176,6 +176,112 @@ fn programs(graph: &[Value], me: u32, ear: u32, meant: Option<impl Fn(u32) -> bo
     if its.is_empty() { ways(graph, &program, &to) } else { its }
 }
 
+/// A real output: its node, the name Sir knows it by (a screen's own), and whether it is a headset.
+struct Real<'a> {
+    node: u64,
+    name: &'a str,
+    description: &'a str,
+    headset: bool,
+}
+
+/// The real outputs there are: no mixer's channels, and no socket with nothing in it ("HDMI 3" is all that is known of one).
+fn real(graph: &[Value]) -> Vec<Real<'_>> {
+    let outputs = graph.iter().filter(|n| n["type"] == "PipeWire:Interface:Node" && n["info"]["props"]["media.class"] == "Audio/Sink");
+    outputs
+        .filter_map(|n| {
+            let p = &n["info"]["props"];
+            let of = |key: &str| p[key].as_str().filter(|said| !said.is_empty());
+            of("device.api").filter(|api| ["alsa", "bluez5"].contains(api))?;
+            let (description, name) = (of("node.description").unwrap_or(""), of("node.nick").or(of("node.description")).or(of("node.name"))?);
+            let empty = name.strip_prefix("HDMI").is_some_and(|number| number.trim().chars().all(|c| c.is_ascii_digit()));
+            let worn = ["headset", "headphone", "kopfhörer"];
+            let headset = of("device.form-factor").is_some_and(|form| worn.contains(&form)) || worn.iter().any(|word| description.to_lowercase().contains(word));
+            (!empty).then_some(Real { node: n["id"].as_u64()?, name, description, headset })
+        })
+        .collect()
+}
+
+/// The output everything goes to that has chosen none.
+fn default_output(graph: &[Value]) -> Option<&str> {
+    let all = graph.iter().filter(|m| m["type"] == "PipeWire:Interface:Metadata" && m["props"]["metadata.name"] == "default");
+    all.flat_map(|m| m["metadata"].as_array().into_iter().flatten()).find(|entry| entry["key"] == "default.audio.sink")?["value"]["name"].as_str()
+}
+
+/// What he can be heard from besides a headset.
+pub(crate) fn speakers() -> Vec<String> {
+    let graph = graph().unwrap_or_default();
+    real(&graph).into_iter().filter(|output| !output.headset).map(|output| output.name.to_string()).collect()
+}
+
+/// The ports to link for what the program `me` plays to be heard from `wanted` as well (`headset::ALL`, or one that is not there: from every
+/// speaker), and the names of those. Nothing where his own way (`chosen`, else the default output) leads to a speaker by itself: he would be
+/// there twice. shortcut: a copy of his voice that Sir sends to a channel of his own for Discord is linked too; tell them apart once he does.
+fn aside<'a>(graph: &'a [Value], me: u32, wanted: &str, chosen: Option<&str>) -> Option<(Vec<(u64, u64)>, Vec<&'a str>)> {
+    let outputs = real(graph);
+    let by_default = default_output(graph).and_then(|name| graph.iter().find(|n| n["info"]["props"]["node.name"] == name)?["id"].as_u64());
+    let own = chosen.and_then(|name| outputs.iter().find(|o| o.description == name)).or_else(|| outputs.iter().find(|o| Some(o.node) == by_default));
+    if own.is_some_and(|own| !own.headset) {
+        return None;
+    }
+    let there = outputs.iter().any(|o| !o.headset && o.name == wanted);
+    let speakers: Vec<&Real<'_>> = outputs.iter().filter(|o| !o.headset && (!there || o.name == wanted)).collect();
+    // (A card's "pro audio" calls its channels AUX0 and AUX1: they are told apart by their place.)
+    let ports = |node: u64, direction: &str| {
+        let mut all: Vec<(u64, u64)> = graph
+            .iter()
+            .filter(|p| p["type"] == "PipeWire:Interface:Port" && p["info"]["props"]["node.id"] == node && p["info"]["props"]["port.direction"] == direction)
+            .filter_map(|p| Some((p["info"]["props"]["port.id"].as_u64()?, p["id"].as_u64()?)))
+            .collect();
+        all.sort_unstable();
+        all.into_iter().take(2).map(|(_, id)| id).collect::<Vec<_>>()
+    };
+    let his = graph.iter().filter(|n| n["type"] == "PipeWire:Interface:Node" && n["info"]["props"]["media.class"] == "Stream/Output/Audio" && is_of(graph, n, &|pid| pid == me));
+    let mut ways = Vec::new();
+    for stream in his.filter_map(|n| n["id"].as_u64()) {
+        for speaker in &speakers {
+            ways.extend(ports(stream, "out").into_iter().zip(ports(speaker.node, "in")));
+        }
+    }
+    (!ways.is_empty()).then(|| (ways, speakers.iter().map(|s| s.name).collect()))
+}
+
+/// Links what is not linked yet and remembers it in `mine`; whether anything is linked then.
+fn hold(graph: &[Value], mine: &mut Vec<(u64, u64)>, ways: Vec<(u64, u64)>) -> bool {
+    mine.retain(|way| linked(graph, way));
+    for way in ways {
+        if !linked(graph, &way) && link(way.0, way.1, true) {
+            mine.push(way);
+        }
+    }
+    !mine.is_empty()
+}
+
+/// The links of his own to the speakers, while Sir's headset is off.
+static ASIDE: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
+
+/// Lets him be heard from `wanted` beside his own way, until `beside_no_more`, and says from where he is. Asked again it links what is new.
+pub(crate) fn beside(wanted: &str, chosen: Option<&str>) -> Option<Vec<String>> {
+    // (PipeWire said nothing just now: what is linked stays.)
+    let Some(graph) = graph() else { return (!lock(&ASIDE).is_empty()).then(Vec::new) };
+    let (ways, names) = aside(&graph, std::process::id(), wanted, chosen)?;
+    let mut mine = lock(&ASIDE);
+    mine.retain(|way| linked(&graph, way));
+    // (Another speaker was chosen meanwhile.)
+    let (stay, go): (Vec<_>, Vec<_>) = mine.drain(..).partition(|way| ways.contains(way));
+    go.into_iter().for_each(|(from, to)| {
+        link(from, to, false);
+    });
+    *mine = stay;
+    hold(&graph, &mut mine, ways).then(|| names.into_iter().map(String::from).collect())
+}
+
+/// He is heard on his own way alone.
+pub(crate) fn beside_no_more() {
+    for (from, to) in lock(&ASIDE).drain(..) {
+        link(from, to, false);
+    }
+}
+
 /// The links of his own into Discord, while the call hears him.
 static WAY: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
 
@@ -184,14 +290,7 @@ static WAY: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
 pub(crate) fn enter_discord() -> Result<(), String> {
     let graph = graph().ok_or("I need PipeWire's own tools (pw-dump and pw-link) to speak in your call, Sir.")?;
     let ways = into_discord(&graph, std::process::id());
-    let mut mine = lock(&WAY);
-    mine.retain(|way| linked(&graph, way));
-    for way in ways {
-        if !linked(&graph, &way) && link(way.0, way.1, true) {
-            mine.push(way);
-        }
-    }
-    if mine.is_empty() { Err("Discord isn't recording you right now, Sir. Are you in a voice channel?".into()) } else { Ok(()) }
+    if hold(&graph, &mut lock(&WAY), ways) { Ok(()) } else { Err("Discord isn't recording you right now, Sir. Are you in a voice channel?".into()) }
 }
 
 /// The call no longer hears him.
@@ -210,6 +309,42 @@ pub(crate) fn in_discord() -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Sir's PC as it was on 2027-01-01: three screens on one card, a fourth socket with nothing in it, a wireless headset as the default
+    /// output, and a mixer's channel, where his own stream stands.
+    #[test]
+    fn while_the_headset_is_off_he_is_heard_from_the_screens() {
+        let output = |id: u64, name: &str, nick: &str, api: Option<&str>, form: Option<&str>| json!({"id": id, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Audio/Sink", "node.name": name, "node.nick": nick, "node.description": format!("{nick} Output"), "device.api": api, "device.form-factor": form}}});
+        let port = |id: u64, node: u64, at: u64, direction: &str, channel: &str| json!({"id": id, "type": "PipeWire:Interface:Port", "info": {"props": {"node.id": node, "port.id": at, "port.direction": direction, "audio.channel": channel}}});
+        let default = |name: &str| json!({"id": 1, "type": "PipeWire:Interface:Metadata", "props": {"metadata.name": "default"}, "metadata": [{"subject": 0, "key": "default.audio.sink", "value": {"name": name}}]});
+        let mut graph = vec![
+            default("headset"),
+            json!({"id": 2, "type": "PipeWire:Interface:Client", "info": {"props": {"pipewire.sec.pid": 41}}}),
+            json!({"id": 10, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Stream/Output/Audio", "node.name": "alsa_playback.jai", "client.id": 2}}}),
+            output(20, "headset", "Muster Headset", Some("alsa"), Some("headset")),
+            output(30, "screen.1", "Muster 27", Some("alsa"), None),
+            output(40, "screen.2", "Muster 24", Some("alsa"), None),
+            output(50, "screen.3", "HDMI 3", Some("alsa"), None),
+            output(60, "mixer", "Mixer System", None, None),
+            port(11, 10, 0, "out", "FL"),
+            port(12, 10, 1, "out", "FR"),
+            // (Listed the other way round: their place counts.)
+            port(32, 30, 1, "in", "AUX1"),
+            port(31, 30, 0, "in", "AUX0"),
+            port(41, 40, 0, "in", "FL"),
+            port(42, 40, 1, "in", "FR"),
+            port(43, 40, 2, "in", "FC"),
+        ];
+        let all = crate::headset::ALL;
+        assert_eq!(aside(&graph, 41, all, None), Some((vec![(11, 31), (12, 32), (11, 41), (12, 42)], vec!["Muster 27", "Muster 24"])));
+        assert_eq!(aside(&graph, 41, "Muster 24", None), Some((vec![(11, 41), (12, 42)], vec!["Muster 24"])));
+        assert_eq!(aside(&graph, 41, "Muster 99", None), aside(&graph, 41, all, None), "a screen that is no longer there: from the others");
+        assert_eq!(aside(&graph, 99, all, None), None, "he plays nothing yet");
+        assert_eq!(aside(&graph, 41, all, Some("Mixer System Output")).map(|found| found.0.len()), Some(4), "through a mixer into the headset");
+        assert_eq!(aside(&graph, 41, all, Some("Muster 27 Output")), None, "Sir chose a screen's speakers for him: he is there already");
+        graph[0] = default("screen.2");
+        assert_eq!(aside(&graph, 41, all, None), None, "everything goes to a screen already");
+    }
 
     #[test]
     fn his_voice_goes_into_what_discord_records_and_nowhere_else() {

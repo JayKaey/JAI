@@ -1941,6 +1941,8 @@ struct HudModel {
     cfg: Option<ConfigState>,
     inputs: Vec<String>,
     outputs: Vec<String>,
+    /// What he can be heard from while the headset is off.
+    speakers: Vec<String>,
     models: Vec<String>,
     toasts: VecDeque<Toast>,
     offline: bool,
@@ -2150,9 +2152,10 @@ impl HudModel {
                 self.window_total_ms = cfg.window_secs * 1000;
                 self.cfg = Some(cfg);
             }
-            HudEvent::Devices { inputs, outputs } => {
+            HudEvent::Devices { inputs, outputs, speakers } => {
                 self.inputs = inputs;
                 self.outputs = outputs;
+                self.speakers = speakers;
             }
             HudEvent::Models { items, current } => self.models = if items.is_empty() { vec![current] } else { items },
             HudEvent::Notice { message } => self.toast(message, false),
@@ -3232,6 +3235,19 @@ impl HudApp {
                     self.command(HudCommand::SetSpeakerDevice { device });
                 }
                 row(ui, "Active", &cfg.active_speaker);
+                // (A wireless headset that is switched off: `headset`.)
+                const STAYS: &str = "Stay with the headset";
+                muted(ui, "While your headset is off");
+                let places: Vec<String> = m.speakers.iter().cloned().chain([STAYS.to_string()]).collect();
+                let now = match cfg.headset_off_speaker.as_str() {
+                    crate::headset::ALL => None,
+                    crate::headset::NOWHERE => Some(STAYS),
+                    name => Some(name),
+                };
+                if let Some(picked) = device_combo(ui, "hud_headset_off", if cfg!(windows) { "The first speaker that is none" } else { "Every monitor and speaker" }, &places, now) {
+                    let speaker = picked.map_or(crate::headset::ALL.to_string(), |place| if place == STAYS { crate::headset::NOWHERE.to_string() } else { place });
+                    self.command(HudCommand::SetHeadsetOff { speaker });
+                }
                 let mut loudness = cfg.loudness_pct as f32;
                 if slider(ui, "JAI voice loudness", format!("{loudness:.0} %"), crate::holo_ui::Slider::new(&mut loudness, 0.0..=200.0).step_by(5.0)).changed() {
                     self.command(HudCommand::SetLoudness { volume_pct: loudness as u8 });

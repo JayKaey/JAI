@@ -1502,6 +1502,20 @@ on the speaker his voice uses and never into a call:
 
 "Stop the metronome" (or "the intervals"), or plain "stop", ends any of them.
 
+**Without your headset.** A wireless headset that is switched off still is an output for the PC,
+since its receiver stays plugged in: he would speak into nothing. So he asks the headset itself
+every three seconds (`headset.rs`; Logitech's, such as the G733, over HID++, on Linux where
+Solaar's or Steam's device rules let programs talk to it). While it is off he is heard from every
+monitor and speaker with sound, and a few seconds after it is on again from the headset alone. "Is
+my headset on?" asks him. On Linux his voice is linked to the monitors beside its own way, so your
+mixer keeps it where you put it; on Windows, where a program has one output, it moves to the first
+speaker that is no headset and back. Settings, "Microphone, devices and memory", has "While your
+headset is off": every monitor and speaker, a single one, or none of it. "Speak over my monitors
+when my headset is off", "use the MM2400 when my headset is off" and "stay quiet when my headset
+is off" say the same. Should the chosen one be gone, he is heard from the others. His loudness there is one of its own: the slider, or "speak louder"
+while he speaks from there. What only Windows or Plasma plays, and your music, stays where it is.
+A headset that is on but lies on the table counts as worn.
+
 He also listens for what you mean while a sound is active. "That's too loud" after starting a
 focus sound lowers that sound. "The rain can stop" applies to rain. If he hears "the rain
 can't stop" or "the ocean can't stop" with the matching sound playing, he asks before stopping it.
@@ -2500,7 +2514,8 @@ StatusNotifierItem. Other desktops get what works without KDE (`wmctrl` and `xdo
 switch through `rfkill` (util-linux, which every Arch has), the charge of a wireless mouse,
 keyboard, headset or controller ("how much battery does my mouse have?", "does anything need
 charging?") from the kernel and, where it runs, from BlueZ (a wireless Logitech headset is asked
-itself, over HID++, where Solaar's or Steam's device rules let programs talk to it), dark or light through
+itself, over HID++, where Solaar's or Steam's device rules let programs talk to it; so he also knows
+whether it is switched on), dark or light through
 `plasma-apply-colorscheme` (Breeze), and the power plans through `powerprofilesctl`:
 power-profiles-daemon, which Plasma's battery applet uses too. It is not in the list above, as it
 cannot stand beside TLP; without it he says so.

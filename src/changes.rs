@@ -103,6 +103,7 @@ pub const RELEASES: &[Release] = &[
             better("The update key on your phone", "It knows of a new version within minutes, no longer only after half an hour."),
             better("Liquid Glass on your iPad", "The keys at the left side stand on a rail of Apple's own glass, like the bar on your iPhone."),
             better("A new sign-in at Apple", "Should Apple want one, he tells you on the PC, days before the app on your phone would end."),
+            new("You hear him without your headset", "Switch it off and he speaks from your monitors, until it is on again. Your mixer stays as it is.", "headset"),
             new("Settings on your phone", "More, Settings: his version and the app's, “Renew it now”, and every setting of his as a switch.", "iphone_app"),
             fixed("Renewing your phone's app", "Apple took the kept sign-in for an hour only. Sign in once more, and it holds for a year."),
             fixed("Only your hands, also among friends", "He knows you by your face and follows each arm to its hand. Nobody else's hand counts."),
@@ -2468,6 +2469,13 @@ pub const RELEASES: &[Release] = &[
 
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
+    Explanation {
+        id: "headset",
+        title: "You hear him without your headset",
+        what: "A wireless headset that is switched off still counts as a speaker for the PC, because its receiver stays plugged in. So he asks the headset itself. While it is off, his voice comes from your monitors' speakers; a few seconds after you switch it on again he is back on the headset alone. Your music and your mixer stay as they are. He has a loudness of his own there: move the slider, or tell him to speak louder, while he speaks from the monitors.",
+        say: &["Jay, speak over my monitors when my headset is off.", "Jay, is my headset on?", "Jay, stay quiet when my headset is off."],
+        know: "For wireless Logitech headsets such as the G733. Every monitor with sound plays him (on Windows one speaker); pick a single one under Settings, Microphone, devices and memory. Should that one be gone, the others do it. A headset that lies on the table switched on counts as worn.",
+    },
     Explanation {
         id: "on_a_monitor",
         title: "Straight to another monitor",

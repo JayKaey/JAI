@@ -198,6 +198,7 @@ windows = { version = "0.54", features = [
     "Devices_Radios",
     # What charge a Bluetooth device has told ("how much battery does my headset have").
     "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_HumanInterfaceDevice",
     "Win32_Devices_Properties",
     # WinRT: the system media session (what is playing, play/pause/skip per app).
     "Foundation",

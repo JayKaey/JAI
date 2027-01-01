@@ -25,6 +25,8 @@ pub struct ConfigState {
     pub requested_mic: Option<String>,
     pub active_mic: String,
     pub requested_speaker: Option<String>,
+    /// Where he is heard while the headset is off (`headset`).
+    pub headset_off_speaker: String,
     pub active_speaker: String,
     pub stt_ready: bool,
     pub stt_model: String,
@@ -60,7 +62,7 @@ pub enum HudEvent {
     Memories { items: Vec<MemoryEntry>, query: Option<String> },
     Skills { items: Vec<JaiSkill> },
     ConfigState(ConfigState),
-    Devices { inputs: Vec<String>, outputs: Vec<String> },
+    Devices { inputs: Vec<String>, outputs: Vec<String>, speakers: Vec<String> },
     Models { items: Vec<String>, current: String },
     Notice { message: String },
     Error { message: String },
@@ -105,6 +107,8 @@ pub enum HudCommand {
     SetLoudness { volume_pct: u8 },
     SetMicDevice { device: Option<String> },
     SetSpeakerDevice { device: Option<String> },
+    /// Where he is heard while the headset is off: "all", "off" or a speaker's name.
+    SetHeadsetOff { speaker: String },
     RefreshDevices,
     TestVoice,
     TestMic,

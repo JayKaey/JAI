@@ -295,6 +295,11 @@ pub struct JaiConfig {
     pub loudness_pct: u8,
     pub preferred_mic: Option<String>,
     pub preferred_speaker: Option<String>,
+    /// Where he is heard while Sir's wireless headset is switched off (`headset`): "all" monitors and speakers, one of them by its name, or
+    /// "off" (he stays with the headset).
+    pub headset_off_speaker: String,
+    /// His loudness there (0-200 %): a monitor's small speakers are no headset.
+    pub headset_off_loudness_pct: u8,
     /// The output JAI speaks on while he may talk in Sir's Discord call: a channel that reaches
     /// Discord's microphone (with Wave Link, one in the Chat Mix). None: found once by a silent
     /// probe (`discord_bridge`), then kept here. JAI never changes Wave Link itself.
@@ -760,6 +765,8 @@ impl Default for JaiConfig {
             loudness_pct: 100,
             preferred_mic: None,
             preferred_speaker: None,
+            headset_off_speaker: crate::headset::ALL.into(),
+            headset_off_loudness_pct: 100,
             discord_call_output: None,
             discord_listen_source: None,
             streamdeck_token: String::new(),

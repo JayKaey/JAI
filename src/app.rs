@@ -707,6 +707,7 @@ impl Jai {
             requested_mic: c.requested_mic(),
             active_mic: c.active_mic(),
             requested_speaker: self.inner.tts.requested_device(),
+            headset_off_speaker: cfg.headset_off_speaker,
             active_speaker: self.inner.tts.active_device(),
             stt_ready: self.inner.stt.is_ready(),
             stt_model: self.inner.stt.model_name(),
@@ -728,6 +729,7 @@ impl Jai {
         HudEvent::Devices {
             inputs: crate::ears::list_input_devices(),
             outputs: crate::tts::list_output_devices(),
+            speakers: crate::headset::speakers(),
         }
     }
 
@@ -4384,13 +4386,18 @@ impl Jai {
             }
             HudCommand::SetLoudness { volume_pct } => {
                 self.inner.tts.set_volume(volume_pct);
-                self.inner.config.update(|cfg| cfg.loudness_pct = volume_pct.min(200));
+                crate::headset::keep_loudness(&self.inner.config, volume_pct);
                 self.emit(HudEvent::ConfigState(self.config_state()));
                 None
             }
             HudCommand::SetMicDevice { device } => {
                 c.request_mic(device.clone());
                 self.inner.config.update(|cfg| cfg.preferred_mic = device.clone());
+                self.emit(HudEvent::ConfigState(self.config_state()));
+                None
+            }
+            HudCommand::SetHeadsetOff { speaker } => {
+                self.inner.config.update(|cfg| cfg.headset_off_speaker = speaker.clone());
                 self.emit(HudEvent::ConfigState(self.config_state()));
                 None
             }

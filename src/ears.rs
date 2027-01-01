@@ -881,6 +881,7 @@ pub struct AudioControls {
     acoustic_sensitivity: AtomicU32,
     /// How much of his own voice the microphone hears back (`EchoGauge::coupling`, f32 bits).
     echo_coupling: AtomicU32,
+    echo_forgotten: AtomicBool,
 }
 
 /// The coupling above which the microphone hears his voice back from speakers (a headset's
@@ -981,7 +982,13 @@ impl AudioControls {
             acoustic_flags: AtomicU8::new(acoustic_bits(&cfg.acoustic)),
             acoustic_sensitivity: f32_atomic(cfg.acoustic.sensitivity),
             echo_coupling: f32_atomic(EchoGauge::default().coupling),
+            echo_forgotten: AtomicBool::new(false),
         }
+    }
+
+    /// His voice comes from somewhere else now: what the microphone hears back of it is to be learnt anew, and until then speakers are assumed.
+    pub fn forget_echo(&self) {
+        self.echo_forgotten.store(true, Ordering::Release);
     }
 
     /// The microphone hears his voice back (speakers): words heard over him wait for their
@@ -1625,6 +1632,9 @@ fn vad_thread(
         // Somebody speaks whom another microphone hears much better, or it alone.
         let off = controls.deaf.load(Ordering::Acquire) || !controls.mic_enabled.load(Ordering::Acquire) || controls.ptt_active.load(Ordering::Acquire)
             || controls.speaking_or_tail() || mic_test.is_some() || crate::voice_memos::recording();
+        if controls.echo_forgotten.swap(false, Ordering::AcqRel) {
+            echo = EchoGauge::default();
+        }
         let live = controls.vad_live();
         feeds.iter_mut().filter_map(|f| f.aside.as_mut()).for_each(|aside| aside.listen(live, off));
         if let Some(i) = crate::microphones::better(&mut here.stands, feeds.iter().enumerate().filter_map(|(i, f)| Some((i, f.aside.as_ref()?.stands)))) {

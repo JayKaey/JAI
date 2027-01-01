@@ -80,6 +80,7 @@ pub const TOOLS: &[&str] = &[
     crate::light_talk::TOOL,
     crate::batteries::TOOL,
     crate::eject::TOOL,
+    crate::headset::TOOL,
     crate::qr_read::TOOL,
     crate::processor_share::TOOL,
     crate::larger_mind::TOOL,
@@ -249,6 +250,8 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         // ("How much battery does my mouse have?", "does anything need charging?")
         .or_else(|| crate::batteries::command(s).map(|a| (crate::batteries::TOOL, a)))
         .or_else(|| crate::eject::command(s).map(|a| (crate::eject::TOOL, a)))
+        // ("Speak over my monitors when my headset is off.")
+        .or_else(|| crate::headset::command(s).map(|a| (crate::headset::TOOL, a)))
         .or_else(|| crate::qr_read::command(s).map(|a| (crate::qr_read::TOOL, a)))
         .or_else(|| crate::processor_share::command(s).map(|a| (crate::processor_share::TOOL, a)))
         .or_else(|| crate::larger_mind::command(s).map(|a| (crate::larger_mind::TOOL, a)))
@@ -372,6 +375,7 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::light_talk::TOOL => crate::light_talk::run(args),
         crate::batteries::TOOL => crate::batteries::run(args).await,
         crate::eject::TOOL => crate::eject::run(ctx, args).await,
+        crate::headset::TOOL => crate::headset::run(ctx, args).await,
         crate::qr_read::TOOL => crate::qr_read::run(ctx, args).await,
         crate::processor_share::TOOL => crate::processor_share::run(ctx, args).await,
         crate::larger_mind::TOOL => crate::larger_mind::run(ctx, args).await,

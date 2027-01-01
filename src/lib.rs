@@ -28,6 +28,7 @@ mod away_mode;
 mod backups;
 mod batteries;
 mod eject;
+mod headset;
 mod processor_share;
 mod qr_read;
 mod bg_media;
@@ -1555,6 +1556,7 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     fish_zero_shot_tts::preload();
     let (tts_tx, tts_rx) = tokio::sync::mpsc::unbounded_channel();
     let tts = tts::TtsController::start(&cfg, Arc::clone(&controls), tts_tx);
+    headset::watch(store.clone(), tts.clone(), Arc::clone(&controls));
     let stt = stt::SttEngine::start(&cfg);
     let pim = pim::Pim::open(&cfg.memory_db_path, Some(Arc::clone(&llm)));
     let tools = tools::ToolContext {

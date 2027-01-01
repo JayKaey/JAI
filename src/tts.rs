@@ -1530,6 +1530,13 @@ pub fn mirror_level() -> f32 {
     f32::from_bits(MIRROR_LEVEL.load(Ordering::Relaxed))
 }
 
+static STREAMS_OPENED: AtomicU32 = AtomicU32::new(0);
+
+/// How often a stream of his voice has been opened: what was linked to the one before is gone with it.
+pub fn streams_opened() -> u32 {
+    STREAMS_OPENED.load(Ordering::Acquire)
+}
+
 /// Every output by name. (Linux: the sound server's, as Plasma's settings name them. cpal opens
 /// every ALSA device to list it, and a card's `sysdefault` one that a killed program had left half
 /// set up ended him at his start, with a division by zero in ALSA's own code.)
@@ -2016,6 +2023,7 @@ fn speaker_thread(out: Arc<Output>) {
         *out.active.lock().unwrap_or_else(|e| e.into_inner()) = name.clone();
         let opened = Instant::now();
         info!("[TTS] {} output: '{name}' ({rate} Hz, {channels} ch, {format:?})", if out.mirror { "Discord voice" } else { "Speaker" });
+        STREAMS_OPENED.fetch_add(1, Ordering::Release);
 
         let retry = out.wait_for_disconnect(&fault, |on| {
             let _ = if on { stream.play().map_err(|e| e.to_string()) } else { stream.pause().map_err(|e| e.to_string()) };
