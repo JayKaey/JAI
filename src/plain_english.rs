@@ -1399,6 +1399,7 @@ fn in_other_words(s: &str) -> Option<String> {
             (r"^(?:whats|what is) for homework(?: tomorrow| today)?$".into(), "what homework do i have"),
             (r"^(?:what|which) phase is the moon (?:in|at)(?: today| tonight| now)?$".into(), "whats the moon phase"),
             (r"^(?:whats|what is) (\d+(?:\.\d+)?) ?/ ?(\d+(?:\.\d+)?) (?:as a percentage|in percent|as percent)$".into(), "what percent is $1 of $2"),
+            (r"^(?:(?:show|tell) me the (?:way|route) to|navigate(?: me)? to|guide me to|(?:zeig|zeige|sag) mir den weg (?:nach|zu|zum|zur)|navigier(?:e)?(?: mich)? (?:nach|zu|zum|zur)) (.+)$".into(), "directions to $1"),
             // (From a sweep of three hundred sentences as one says them, 2027-01-02.)
             (r"^(?:play|start|shuffle|put on|spiele?) (?:all )?(?:my|meine) (?:liked|saved|gelikten) (?:songs|tracks|music|lieder)$".into(), "play my liked songs playlist"),
             (r"^(?:how long|how much time) (?:does it take|do i need|will it take|will i need)(?: me)?(?: to (?:get|go|drive|walk|cycle))? to (?:my |the )?school(?: today| tomorrow| now)?$|^how long (?:to get to|is (?:the|my) (?:way|drive|walk|ride) to) (?:my |the )?school$|^wie lange (?:brauche ich|dauert es|dauert der weg) (?:zur|bis zur|in die) schule$".into(), "when do i have to leave for school"),
@@ -1864,6 +1865,7 @@ mod tests {
             ("hör auf zuzuschauen", "stop watching"), ("wechsle das theme", "next theme"), ("was hat max geschrieben", "did max write to me"), ("mach den zweiten monitor aus", "turn off my second monitor"),
             ("whats the temperature of the nozzle", "how hot is the nozzle"), ("open the folder pictures", "open my pictures"), ("open my downloads folder", "open my downloads"),
             ("is school cancelled tomorrow", "do i have school tomorrow"), ("did my teacher cancel anything", "is anything cancelled"), ("what phase is the moon in", "whats the moon phase"),
+            ("show me the way to musterstadt", "directions to musterstadt"), ("navigate to musterstadt", "directions to musterstadt"), ("zeig mir den weg nach musterstadt", "directions to musterstadt"),
             ("how long does it take to get to the train station", "directions to the train station"), ("is the supermarket still open", "is the nearest supermarket open"),
         ] {
             assert_eq!(super::in_other_words(said).as_deref(), Some(meant), "{said}");

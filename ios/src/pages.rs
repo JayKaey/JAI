@@ -787,7 +787,7 @@ pub fn page(id: &Id, know: &Know) -> Page {
             ])
         }
         Id::Show => {
-            let ask = [("questionmark.circle", "What is this?"), ("text.viewfinder", "What does it say?"), ("character.book.closed", "Translate it"), ("lightbulb", "Explain it"), ("function", "Solve it")];
+            let ask = [("questionmark.circle", "What is this?"), ("text.viewfinder", "What does it say?"), ("character.book.closed", "Translate it"), ("lightbulb", "Explain it"), ("function", "Solve it"), ("rectangle.on.rectangle.angled", "Make flashcards of it")];
             ("Show him something", vec![
                 group("Point the camera at it", ask.map(|(icon, what)| does(icon, what, Act::Looks(what))).into(), "He answers on the Talk page. Ask on there: “and what colour is it?”"),
                 group("Your own question", vec![field("About it", "ask", "", false), does("camera", "Take a photo", Act::Looks("")), does("photo", "Choose a photo", Act::Words)], ""),
@@ -1525,7 +1525,7 @@ mod tests {
     fn a_photo_is_shown_to_him_with_a_question() {
         let know = know(&[]);
         let page = page(&Id::Show, &know);
-        assert_eq!(names(&page), ["What is this?", "What does it say?", "Translate it", "Explain it", "Solve it", "About it", "Take a photo", "Choose a photo"]);
+        assert_eq!(names(&page), ["What is this?", "What does it say?", "Translate it", "Explain it", "Solve it", "Make flashcards of it", "About it", "Take a photo", "Choose a photo"]);
         assert!(matches!(&page.groups[0].rows[2], Row::Key { act: Act::Looks("Translate it"), .. }));
         assert!(names(&super::page(&Id::More, &know)).contains(&"Show him something".to_string()));
     }

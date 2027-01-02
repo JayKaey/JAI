@@ -326,7 +326,7 @@ pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
 
 /// Word and meaning on each line of a vocabulary list read by OCR: "house - das Haus",
 /// "der Hund = the dog", "Mitose: Zellteilung". A line without a divider is skipped.
-fn pairs(text: &str) -> Vec<(String, String)> {
+pub(crate) fn pairs(text: &str) -> Vec<(String, String)> {
     text.lines()
         // The leftmost divider: "Mitose: Zellteilung - cell division" is Mitose.
         .filter_map(|line| [" - ", " – ", " — ", "=", ":", "\t"].iter().filter_map(|sep| line.find(sep).map(|at| (at, at + sep.len()))).min().map(|(at, past)| (&line[..at], &line[past..])))

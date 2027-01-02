@@ -95,6 +95,8 @@ pub const RELEASES: &[Release] = &[
         date: "2027-01-02",
         name: "He sings",
         entries: &[
+            new("Flashcards from a photo", "In his app: photograph a page of your book, “make flashcards of it”. A word list works too.", "card_maker"),
+            better("“Show me the way to …”", "And “navigate to …”, “zeig mir den Weg nach …”: he takes them as he takes “directions to …”."),
             new("Flashcards about anything", "“Make flashcards about photosynthesis”: sentences of Wikipedia or your copied text, with a gap.", "card_maker"),
             new("He plans your rides", "“Plan me a ride of two hours”: a round on small, bending roads, drawn, and on your phone.", "ride_planner"),
             added("“How's the air quality?”", "And “how much pollen is there today?”: what his widgets for them show, said aloud."),
@@ -4628,7 +4630,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
         id: "card_maker",
         title: "Flashcards about anything",
         what: "Name a topic and he makes flashcards about it out of Wikipedia's article, or out of a text you copied: sentences of it with a gap where the word stands that you have to know. They lie in your card box at once, in a deck of that name, and he asks whether to quiz you; cards you know come back after days, those you don't after ten minutes. Ask in German and both the article and the cards are German.",
-        say: &["Jay, make flashcards about photosynthesis.", "Jay, make me twenty flashcards on the French Revolution.", "Jay, mach mir Karteikarten über die Zelle.", "Jay, make flashcards from what I copied.", "Jay, quiz me on my flashcards."],
+        say: &["Jay, make flashcards about photosynthesis.", "Jay, make me twenty flashcards on the French Revolution.", "Jay, mach mir Karteikarten über die Zelle.", "Jay, make flashcards from what I copied.", "Jay, make flashcards of it.   (a photo you have just shown him in the app)", "Jay, quiz me on my flashcards."],
         know: "His language model only chooses the sentence and the word to leave out, so nothing on a card is made up: it is as right as the text it comes from. It takes some twenty seconds for ten. What your teacher wants to hear may be something else: copy your own notes for that.",
     },
     Explanation {

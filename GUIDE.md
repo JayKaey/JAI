@@ -4295,6 +4295,7 @@ take the language model a few seconds.
 - **Flashcards about anything.** "Make flashcards about photosynthesis", "make me twenty flashcards on the French Revolution", "mach mir
   Karteikarten über die Zelle", "make flashcards from what I copied": out of Wikipedia's article or the copied text (`src/card_maker.rs`).
   Each card is a sentence of it with a gap; the language model only chooses the sentence and the word, so nothing on a card is made up.
+  A photo in the app will do as well (Show him something, "Make flashcards of it"); a page of words and meanings becomes its pairs.
 - **Plan my day.** Today's events, WebUntis lessons, due reminders and flashcards, with the free
   gaps until 21:00 filled by proposed blocks on a PLAN // TODAY card. "Accept the plan" turns the
   blocks still ahead into reminders.

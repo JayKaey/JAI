@@ -29,7 +29,8 @@ pub fn command(s: &str) -> Option<Value> {
         "twenty" | "zwanzig" => 20,
         figures => figures.parse().unwrap_or(10),
     });
-    if topic.split(" ").any(|word| ["screenshot", "picture", "photo", "bildschirmfoto"].contains(&word)) {
+    // (What is in a picture is for who reads it, and "it" is the photo he has just been shown.)
+    if topic.split(" ").any(|word| ["screenshot", "picture", "photo", "bildschirmfoto", "foto", "bild"].contains(&word)) || ["it", "that", "them", "daraus", "davon"].contains(&topic) {
         return None;
     }
     let copied = ["this", "this text", "that text", "the clipboard", "my clipboard", "what i copied", "what i just copied", "the copied text", "the text i copied", "diesem text", "dem kopierten text", "dem kopierten", "der zwischenablage"].contains(&topic);
@@ -39,7 +40,7 @@ pub fn command(s: &str) -> Option<Value> {
 
 /// The sentences of a text that stand for themselves: no headings, none too long to learn, none about "it" or "this".
 fn sentences(text: &str) -> Vec<String> {
-    static ENDS: LazyLock<Regex> = LazyLock::new(|| re(r"(\p{Ll}{2}|[)\d%])([.!?])\s+(\p{Lu})"));
+    static ENDS: LazyLock<Regex> = LazyLock::new(|| re(r"(\p{Ll}{2}|\p{Lu}{2}|[)\d%])([.!?])\s+(\p{Lu})"));
     static LEANS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?i:it|its|this|these|that|those|they|their|he|she|his|her|such|here|there|both|however|also|thus|then|but|and|dies\w*|er|sie|es|ihre?|dabei|dadurch|dazu|daher|dort|hier|damit|diese\w*|solche|beide|jedoch|außerdem|zudem|meist)\b"));
     let whole = text.lines().map(str::trim).filter(|line| !line.starts_with("==")).collect::<Vec<_>>().join("\n");
     let apart = ENDS.replace_all(&whole, "$1$2\n$3");
@@ -106,6 +107,18 @@ fn wish(sentences: &[String], german: bool) -> String {
     format!("{ask}\n\n{}", all.join("\n"))
 }
 
+/// The lines of a printed page as running text: a word cut at a line's end is whole again.
+fn unwrapped(text: &str) -> String {
+    text.lines().map(str::trim).filter(|line| !line.is_empty()).fold(String::new(), |mut all, line| {
+        if all.ends_with('-') && line.starts_with(char::is_lowercase) {
+            all.pop();
+        } else if !all.is_empty() {
+            all.push(' ');
+        }
+        all + line
+    })
+}
+
 /// Wikipedia's article on it: its title and its text. (No page that only lists what a word can mean: "Zelle" had given cards about a spy.)
 async fn article(topic: &str, german: bool) -> Option<(String, String)> {
     let host = if german { "https://de.wikipedia.org/w/api.php" } else { "https://en.wikipedia.org/w/api.php" };
@@ -130,6 +143,20 @@ pub async fn make(ctx: &ToolContext, args: &Value) -> Result<(String, String, Ve
         let text = crate::clipboard::read().await.ok().filter(|text| text.trim().len() > 200).ok_or("There is too little text in your clipboard to make cards of, Sir.")?;
         let german = crate::phonemizer::sentence_is_german(&text);
         ("Copied text".to_string(), "what you copied".to_string(), text, german)
+    } else if args["from"] == "photo" {
+        let text = args["text"].as_str().unwrap_or("");
+        let deck = format!("Photo of {}", chrono::Local::now().format("%-d %B, %-H:%M"));
+        // (A page of words and their meanings is cards already.)
+        let pairs = crate::flashcards::pairs(text);
+        if pairs.len() > 3 && pairs.len() * 2 > text.lines().count() {
+            return Ok((deck, "your photo".into(), pairs.into_iter().take(40).collect()));
+        }
+        let text = unwrapped(text);
+        if sentences(&text).len() < 3 {
+            return Err("I can read too little in it to make cards of, Sir.".into());
+        }
+        let german = crate::phonemizer::sentence_is_german(&text);
+        (deck, "your photo".to_string(), text, german)
     } else {
         let topic = args["topic"].as_str().map(str::trim).filter(|topic| !topic.is_empty()).ok_or("About what, Sir?")?;
         let german = args["german"] == true;
@@ -194,6 +221,9 @@ mod tests {
         assert_eq!(read.iter().map(|(_, back)| back.as_str()).collect::<Vec<_>>(), ["cellulose", "chlorophyll", "Matthias Schleiden"]);
         assert_eq!((said(&read[0].0), said("What is osmosis?")), ("The wall of a plant cell is made of blank.".to_string(), "What is osmosis?".to_string()));
         assert!(wish(&all, false).contains("2. Chloroplasts hold"));
+        let page = unwrapped("Die Photo-\nsynthese findet in den Chloro-\nplasten der Pflanzenzelle statt.\n\nPflanzen brauchen dazu Licht und\nWasser aus dem Boden sowie Kohlenstoffdioxid. Der Zellkern enthält die DNA. Die Ribosomen stellen die Eiweiße der Zelle her.");
+        assert_eq!(sentences(&page), ["Die Photosynthese findet in den Chloroplasten der Pflanzenzelle statt.", "Pflanzen brauchen dazu Licht und Wasser aus dem Boden sowie Kohlenstoffdioxid.", "Die Ribosomen stellen die Eiweiße der Zelle her."]);
+        assert!(command("make flashcards of it").is_none() && command("make flashcards from the photo").is_none());
         let found = json!({ "query": { "pages": { "1": { "title": "Zelle", "index": 1, "pageprops": { "disambiguation": "" } }, "7": { "title": "Zelle (Biologie)", "index": 2 }, "3": { "title": "Gefängniszelle", "index": 3 } } } });
         assert_eq!(an_article(&found).as_deref(), Some("Zelle (Biologie)"));
     }

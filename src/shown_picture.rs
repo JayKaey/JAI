@@ -48,12 +48,14 @@ enum Words {
     Explain,
     Solve,
     Short,
+    Cards,
 }
 
 /// A question about the words in it, or (None) about what it shows.
 fn about_words(ask: &str) -> Option<Words> {
-    static KINDS: LazyLock<[(Words, Regex); 5]> = LazyLock::new(|| {
+    static KINDS: LazyLock<[(Words, Regex); 6]> = LazyLock::new(|| {
         [
+            (Words::Cards, re(r"\b(?:flash ?cards|study cards|karteikarten|lernkarten)\b")),
             (Words::Translate, re(r"\b(?:translat\w*|übersetz\w*|(?:in|into|to|auf) (?:english|german|deutsch|englisch|french|spanish|italian))\b")),
             (Words::Solve, re(r"\b(?:solve|solution|answers?|calculate|work (?:it|this|that) out|lös\w*|rechne\w*|ausrechnen|aufgaben?|exercises?|homework|equation|gleichung)\b")),
             (Words::Short, re(r"\b(?:summ?ar\w*|sum (?:it|this|that) up|in short|short version|zusammenfass\w*|fass\w* .*zusammen|worum geht)\b")),
@@ -80,6 +82,11 @@ pub fn command(original: &str) -> Option<Value> {
     }
     if COPIED.is_match(original) && ASKS.is_match(original) {
         return Some(json!({ "ask": original.trim(), "from": "clipboard" }));
+    }
+    // ("Make flashcards of it", "mach Karteikarten aus dem Foto".)
+    static CARDS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:flash ?cards|study cards|karteikarten|lernkarten)\b.*\b(?:it|that|photo|picture|page|daraus|davon|foto|bild|seite)\b"));
+    if at_hand().is_some() && original.len() < 160 && CARDS.is_match(original) {
+        return Some(json!({ "ask": original.trim() }));
     }
     (at_hand().is_some() && original.len() < 160 && ASKS.is_match(original) && OF_IT.is_match(original)).then(|| json!({ "ask": original.trim() }))
 }
@@ -120,6 +127,9 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     };
     if let Some(kind) = about_words(&ask.to_lowercase()) {
         let text = words_in(&picture).await.unwrap_or_default();
+        if kind == Words::Cards {
+            return crate::workbench::run_tool(ctx, "manage_flashcards", &json!({ "action": "make", "from": "photo", "text": text })).await;
+        }
         if text.split_whitespace().count() >= 2 {
             if kind == Words::Read {
                 let short: String = text.split_whitespace().take(60).collect::<Vec<_>>().join(" ");
