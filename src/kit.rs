@@ -513,9 +513,23 @@ static DB: Mutex<Option<String>> = Mutex::new(None);
 /// What is kept without a database: (kind, key, value, when).
 static MEMORY: Mutex<Vec<(String, String, Value, String)>> = Mutex::new(Vec::new());
 
+/// The line to the store that he reads over, and to which file. (Opened anew for each look it took more than half of the time he needs
+/// to read a sentence, several looks each: measured 2027-01-02.)
+static READER: Mutex<Option<(String, rusqlite::Connection)>> = Mutex::new(None);
+
+/// What `read` finds in the store. (Read only: looking makes no table.)
+fn reading<T>(db: &str, read: impl FnOnce(&rusqlite::Connection) -> rusqlite::Result<T>) -> Option<T> {
+    let mut held = lock(&READER);
+    if held.as_ref().is_none_or(|(of, _)| of != db) {
+        *held = Some((db.to_string(), rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?));
+    }
+    read(&held.as_ref()?.1).ok()
+}
+
 /// Where the kit keeps things. Not called in a scripted session.
 pub fn set_db(path: &str) {
     *lock(&DB) = Some(path.to_string());
+    *lock(&READER) = None;
 }
 
 fn open(db: &str) -> rusqlite::Result<rusqlite::Connection> {
@@ -553,11 +567,12 @@ pub fn put(kind: &str, key: &str, value: &Value) -> Result<(), String> {
 pub fn list(kind: &str) -> Vec<(String, Value, String)> {
     match lock(&DB).clone() {
         Some(db) => {
-            // (Read only: looking makes no table.)
-            let Ok(conn) = rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else { return Vec::new() };
-            let Ok(mut rows) = conn.prepare("SELECT key, value, at FROM kit_store WHERE kind = ?1 ORDER BY at") else { return Vec::new() };
-            let read = rows.query_map([kind], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)));
-            read.map(|rows| rows.flatten().filter_map(|(key, value, at)| Some((key, serde_json::from_str(&value).ok()?, at))).collect()).unwrap_or_default()
+            let rows = reading(&db, |conn| {
+                let mut rows = conn.prepare_cached("SELECT key, value, at FROM kit_store WHERE kind = ?1 ORDER BY at")?;
+                let read = rows.query_map([kind], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
+                Ok(read.flatten().collect::<Vec<_>>())
+            });
+            rows.into_iter().flatten().filter_map(|(key, value, at)| Some((key, serde_json::from_str(&value).ok()?, at))).collect()
         }
         None => lock(&MEMORY).iter().filter(|(k, _, _, _)| k == kind).map(|(_, key, value, at)| (key.clone(), value.clone(), at.clone())).collect(),
     }
@@ -566,8 +581,7 @@ pub fn list(kind: &str) -> Vec<(String, Value, String)> {
 pub fn get(kind: &str, key: &str) -> Option<Value> {
     match lock(&DB).clone() {
         Some(db) => {
-            let conn = rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-            let value: String = conn.query_row("SELECT value FROM kit_store WHERE kind = ?1 AND key = ?2", [kind, key], |r| r.get(0)).ok()?;
+            let value: String = reading(&db, |conn| conn.prepare_cached("SELECT value FROM kit_store WHERE kind = ?1 AND key = ?2")?.query_row([kind, key], |r| r.get(0)))?;
             serde_json::from_str(&value).ok()
         }
         None => lock(&MEMORY).iter().find(|(k, id, _, _)| k == kind && id == key).map(|(_, _, value, _)| value.clone()),
@@ -677,6 +691,25 @@ pub fn show(ctx: &eframe::egui::Context) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_line_he_reads_over_sees_what_is_written_later() {
+        let at = |name: &str| std::env::temp_dir().join(format!("jai-kit-{}-{name}.db", std::process::id())).to_string_lossy().into_owned();
+        let (one, other) = (at("one"), at("other"));
+        let value = |db: &str| reading(db, |conn| conn.prepare_cached("SELECT value FROM kit_store WHERE kind = 'k'")?.query_row([], |r| r.get::<_, String>(0)));
+        assert_eq!(value(&one), None, "no file, no table");
+        let keeps = |db: &str, value: &str| open(db).unwrap().execute("INSERT OR REPLACE INTO kit_store (kind, key, value, at) VALUES ('k', 'a', ?1, '')", [value]).unwrap();
+        keeps(&one, "1");
+        assert_eq!(value(&one).as_deref(), Some("1"));
+        keeps(&one, "2");
+        assert_eq!(value(&one).as_deref(), Some("2"));
+        keeps(&other, "3");
+        assert_eq!((value(&other).as_deref(), value(&one).as_deref()), (Some("3"), Some("2")));
+        *lock(&READER) = None;
+        for db in [one, other] {
+            let _ = std::fs::remove_file(db);
+        }
+    }
 
     #[test]
     fn the_store_keeps_replaces_lists_and_forgets() {

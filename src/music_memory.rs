@@ -185,6 +185,7 @@ pub async fn watch(config: crate::config::ConfigStore) {
         let told = false;
         #[cfg(not(target_os = "linux"))]
         tokio::time::sleep(Duration::from_secs(if nothing_banned() { 10 } else { 2 })).await;
+        tokio::spawn(crate::theme_song::look());
         let remembers = config.read(|c| c.music_memory);
         // (What a quiz asks for is no song he chose.)
         if !remembers && nothing_banned() || crate::song_quiz::secret() {

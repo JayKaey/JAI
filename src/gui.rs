@@ -2820,6 +2820,7 @@ impl HudApp {
             current.orb_on_top = true;
         }
         // The HUD's colours (board, console, core, emblem) cross-fade to the chosen theme.
+        crate::theme_song::follow(&self.rt, &current.hud_palette);
         if crate::theme_store::follow(&current.hud_palette) {
             info!("[THEME] {}", current.hud_palette);
         }
@@ -2831,7 +2832,9 @@ impl HudApp {
             ctx.send_viewport_cmd_to(ViewportId::ROOT, egui::ViewportCommand::Icon(Some(icon)));
         }
         #[cfg(target_os = "linux")]
-        crate::plasma_colours::follow(&self.rt, current.plasma_colours, &current.hud_palette);
+        if current.hud_palette != crate::theme_song::NAME {
+            crate::plasma_colours::follow(&self.rt, current.plasma_colours, &current.hud_palette);
+        }
         let fading = crate::holo_theme::fading();
         if fading {
             smooth_frame(ctx);
@@ -5871,6 +5874,9 @@ impl HudApp {
                     if theme_row(ui, look, &crate::holo_theme::label(name), iface.hud_palette == *name).clicked() {
                         picked = Some(name);
                     }
+                }
+                if theme_row(ui, &crate::theme_song::theme(), "THE SONG'S ALBUM COVER", iface.hud_palette == crate::theme_song::NAME).clicked() {
+                    picked = Some(crate::theme_song::NAME);
                 }
                 let own = crate::theme_store::custom_themes();
                 if !own.is_empty() {

@@ -96,6 +96,11 @@ pub fn custom(name: &str) -> Option<CustomTheme> {
 /// Grows with every theme that is saved: one saved anew under the name in use is shown at once.
 static SAVES: AtomicU64 = AtomicU64::new(0);
 
+/// What the name in use stands for is another one now.
+pub fn anew() {
+    SAVES.fetch_add(1, Ordering::Relaxed);
+}
+
 pub fn saves() -> u64 {
     SAVES.load(Ordering::Relaxed)
 }
@@ -138,6 +143,9 @@ pub fn save_custom(theme: CustomTheme) -> Result<(), String> {
 /// The theme a stored value names: a preset (a former name too), a saved theme
 /// ("theme:Cyberpunk") or "custom:#RRGGBB"; his yellow for anything else.
 pub fn resolve(name: &str) -> Theme {
+    if name == crate::theme_song::NAME {
+        return crate::theme_song::theme();
+    }
     if let Some(t) = holo_theme::preset(name) {
         return t;
     }

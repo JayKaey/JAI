@@ -2098,6 +2098,9 @@ impl Screen {
                     _ => UITableViewCellAccessoryType::None,
                 });
                 let is = says(icon, &tint, name, more, !matches!(icon, "iphone" | "ipad" | "desktopcomputer"));
+                if let Some((light, deep)) = own.as_deref().and_then(|own| own.split_once(' ')).and_then(|(light, deep)| Some((colour(light)?, colour(deep)?))) {
+                    is.imageProperties().setPreferredSymbolConfiguration(Some(&UIImageSymbolConfiguration::configurationWithPaletteColors(&NSArray::from_retained_slice(&[light, deep]))));
+                }
                 if *on == Mark::Tick(true) {
                     is.textProperties().setColor(&muted);
                 }

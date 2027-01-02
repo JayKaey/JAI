@@ -282,7 +282,7 @@ pub fn command(s: &str) -> Option<Value> {
     static START: LazyLock<Regex> = LazyLock::new(|| {
         re(&format!(
             concat!(
-                r"^(?:(?:lets|let us|let me|can we|can i|could we|i want to|i would like to|id like to|please|bitte|now|jetzt|start|begin|open|do|play|have|run|launch|show me|give me",
+                r"^(?:(?:lets|let us|let me|can we|can i|could we|i want to|i would like to|id like to|please|bitte|now|jetzt|start|begin|open|activate|do|play|have|run|launch|show me|give me",
                 r"|starte?|öffne|mach|beginne?|spiele?|spielen wir|lass uns|lass mich|ich will|ich möchte)\s+)*",
                 r"(?:(?:(?:a|an|some|the|another|one more|my|new|round of|eine?|einen|das|die|den|noch|neue|runde|etwas|ein bisschen)\s+)*{game}",
                 r"|(?:practi[cs]e|train) (?:my )?(?:aim|aiming|pointing|shooting)|shoot (?:at )?(?:some |a few )?targets|(?:zielen|schie(?:ß|ss)en) üben)",

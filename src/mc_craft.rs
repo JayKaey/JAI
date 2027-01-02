@@ -47,6 +47,14 @@ pub fn command(s: &str, playing: bool) -> Option<Value> {
     if let Some(sum) = crate::mc_sums::command(s, named || playing) {
         return Some(sum);
     }
+    // ("How do I craft a hopper?" asked at the desk: nobody crafts one anywhere else.)
+    static CRAFTED: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:how (?:do|can|would) (?:i|you|we) craft|how to craft|wie (?:crafte|craftet) (?:ich|man)) (.+)$"));
+    // (By its very name: a letter is no lectern.)
+    let in_it = |item: &str| {
+        let said = key(item.trim_end_matches('s'));
+        book().is_ok_and(|book| book.find(item).is_some_and(|id| book.said.iter().any(|(name, of)| of == id && name.contains(&said))))
+    };
+    let named = named || CRAFTED.captures(s).is_some_and(|c| in_it(&amount(&c[1]).1));
     if !(named || playing) {
         return None;
     }

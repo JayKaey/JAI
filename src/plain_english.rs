@@ -1388,6 +1388,11 @@ fn in_other_words(s: &str) -> Option<String> {
             (r"^(?:(?:show|list|name|open)(?: me)?(?: all)?(?: of)? (?:your |the )?|(?:what|which) )themes(?: do you have| are there| can you wear| do you know)?$|^(?:what|which) (?:other )?themes (?:have you got|can i choose(?: from)?)$".into(), "open the look settings"),
             (r"^how (?:do|can) i change (?:your|the) (?:colou?rs?|theme|look)$|^change your (?:colou?rs?|look)$".into(), "change the theme"),
             (r"^(?:get rid of|shut) this window$".into(), "close this window"),
+            // (What his log of ten days had and he did not read.)
+            (r"^(?:(?:show|give)(?: me)?|set|start|make|put up|begin) (?:a |an |the |my )?(?:timer|countdown|count down|clock) (?:until|till|to|for) (?:the )?new years?(?: eve| day)?$".into(), "start a countdown to new year"),
+            (r"^(?:fight|paint|fine|mind|sign) ((?:my|the) [\p{L} ]+?) (?:with|in|on) (?:your|the) (?:camera|webcam)$".into(), "find $1 with your camera"),
+            (r"^(?:fight|fine) (my \p{L}+(?: \p{L}+)?)$".into(), "find $1"),
+            (r"^((?:de)?activate .+) j$".into(), "$1"),
             (format!(r"^(?:i think )?(?:i need|i want|set|start|make|give me|put on|stelle?|ich brauche|mache?|starte)(?: me| mir| mal)? (?:a|the|another|einen|den) timer (?:for|für) (?:(?:the|my|die|den|das|meinen?) )?({KITCHEN})(?: for| auf| of| von)? ({LONG})$"), "set a $1 timer for $2"),
             (r"^(?:shut|power|fahre?|schalte?) (?:everything|alles)(?: down| off| runter| herunter| aus)((?: in| at| um) .+)?$".into(), "shut down the pc$1"),
 
@@ -1802,6 +1807,31 @@ pub fn plainly(s: &str, original: &str) -> Option<(String, bool)> {
 
 #[cfg(test)]
 mod tests {
+    /// Kinds of sentences that ten days of his log had and he did not read (2027-01-02).
+    #[test]
+    fn what_ten_days_had_missed() {
+        let to = |said: &str| crate::phrasings::route(said).map(|(tool, args)| format!("{tool} {args}")).unwrap_or_default();
+        for said in ["Set a timer for New Year", "show me a countdown until the new year", "start a clock to New Year's Eve"] {
+            assert!(to(said).contains("new_year"), "{said}: {}", to(said));
+        }
+        for (said, tool, part) in [
+            ("activate the aim trainer", "target_practice", "start"),
+            ("connect to my 3D printer", "printer", "status"),
+            ("paint my keys with your camera", "room_camera", "\"find\""),
+            ("fight my wallet", "room_camera", "wallet"),
+            ("next theme", "configure_interface", "next"),
+        ] {
+            assert!(to(said).contains(tool) && to(said).contains(part), "{said}: {}", to(said));
+        }
+        for said in ["turn off the phone", "restart my phone", "switch my iPhone off"] {
+            assert!(!to(said).contains("phone_do"), "{said}: {}", to(said));
+        }
+        assert!(to(&crate::typos::imperative_after_name("connects to my TV")).contains("talk"));
+        assert_eq!(crate::typos::normalize_user_input_typos("stop wathcing"), "stop watching");
+        // What only sounds like one of them stays what it is.
+        assert!(!to("set a timer for 5 minutes").contains("new_year"));
+        assert!(!to("find a new year's party").contains("countdown"));
+    }
     #[test]
     fn what_is_to_go_and_what_is_too_much() {
         for (said, meant) in [

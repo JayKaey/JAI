@@ -413,6 +413,7 @@ mod target_practice;
 mod telephone;
 mod teleport;
 mod telemetry;
+mod theme_song;
 mod theme_store;
 mod thermal_advisor;
 mod tiles;

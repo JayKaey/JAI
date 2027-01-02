@@ -468,8 +468,11 @@ can still speak. Choosing a different named voice also bypasses this profile.
 Everything he shows is light drawn on black glass: white structure, and one colour for what is
 live, selected or measured. The canvas is always black; the colour is the theme.
 
-- **Themes.** Nine ready-made ones: Stark Gold (his yellow, the default), Mono (black and
-  white), Arc Reactor, Hot Rod, Gamma, Vibranium, Neon Rose, Ember and Graphite. "Switch to the arc
+- **Themes.** Seventeen ready-made ones: Stark Gold (his yellow, the default), Mono (black and
+  white), Arc Reactor, Hot Rod, Gamma, Vibranium, Neon Rose, Ember, Dusk, Aurora, Nebula and Viper,
+  and in greys Graphite, Gunmetal, Black Gold, White Gold and War Machine. "Next theme" goes through
+  them, "what themes do you have?" shows them. "Wear the colours of the song" takes his light from
+  the cover of whatever plays, song after song. "Switch to the arc
   reactor theme", "make the interface red" (a colour that names a theme is that theme, any other colour
   becomes a light of its own), "make the interface darker" (Graphite) and "a bit lighter" after it
   (Mono). On its own, "a bit darker" or "brighter" means your screens. "Create a

@@ -452,7 +452,7 @@ mod worn {
     pub fn follow() {
         static THEME: Mutex<Option<Theme>> = Mutex::new(None);
         static ONE: Mutex<()> = Mutex::new(());
-        if cfg!(test) || crate::holo_theme::fading() {
+        if cfg!(test) || crate::holo_theme::fading() || crate::holo_theme::active_name() == crate::theme_song::NAME {
             return;
         }
         let theme = crate::holo_theme::current();

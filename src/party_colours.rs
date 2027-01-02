@@ -154,6 +154,11 @@ fn decode(bytes: &[u8], id: u64, display: bool) -> Option<Cover> {
     Some(Cover { look, art })
 }
 
+/// The two lights of a cover, for a theme: what its look sings in, and the deep one behind it.
+pub(crate) fn lights(bytes: &[u8]) -> Option<(Rgb, Rgb)> {
+    decode(bytes, 0, false).map(|cover| (cover.look.sung, cover.look.glow[2]))
+}
+
 struct Request {
     id: u64,
     app: String,

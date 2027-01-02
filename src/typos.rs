@@ -66,7 +66,7 @@ const KNOWN: &[(&str, &str)] = &[
     ("musci", "music"), ("muisc", "music"), ("msuic", "music"), ("plya", "play"), ("timre", "timer"), ("tiemr", "timer"),
     // "Stop listeting" (2026-11-07, Sir's own typing).
     ("listeting", "listening"), ("listning", "listening"), ("lisening", "listening"), ("listenning", "listening"), ("listenig", "listening"),
-    ("lisetning", "listening"), ("litening", "listening"),
+    ("lisetning", "listening"), ("litening", "listening"), ("wathcing", "watching"), ("watchign", "watching"), ("wacthing", "watching"), ("wacth", "watch"),
 ];
 
 /// Misspellings that are real words elsewhere ("Mut" is German for courage, "Staus" are traffic
@@ -798,6 +798,7 @@ pub fn imperative_after_name(command: &str) -> String {
         ("zipped", "zip"), ("zips", "zip"), ("copies", "copy"), ("locks", "lock"), ("fixed", "fix"), ("fixes", "fix"),
         ("translated", "translate"), ("translates", "translate"), ("plotted", "plot"), ("plots", "plot"), ("wakes", "wake"),
         ("öffnet", "öffne"), ("schließt", "schließe"), ("schliesst", "schliesse"), ("zeigt", "zeig"), ("startet", "starte"),
+        ("connects", "connect"), ("connected", "connect"), ("finds", "find"), ("creates", "create"),
         ("stoppt", "stopp"), ("beendet", "beende"),
     ];
     let trimmed = command.trim_start();

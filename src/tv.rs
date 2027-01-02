@@ -1356,7 +1356,7 @@ fn as_said(original: &str) -> Option<Value> {
         return Some(json!({ "action": "talk", "on": false }));
     }
     // (Only where he knows a TV of Sir's: else it is told, not asked.)
-    if known().is_some() && DOWN.is_match(text) {
+    if DOWN.is_match(text) && known().is_some() {
         return Some(json!({ "action": "talk", "on": true, "ask": true }));
     }
     if let Some(c) = SAY.captures(text) {

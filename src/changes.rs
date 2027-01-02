@@ -95,6 +95,10 @@ pub const RELEASES: &[Release] = &[
         date: "2027-01-02",
         name: "He sings",
         entries: &[
+            new("A theme from the album cover", "“Wear the colours of the song”: his light takes them from the cover, song after song.", "cover_theme"),
+            better("He reads every order faster", "Less than half the work for each sentence, and the first start after an update is quicker."),
+            better("He understands more of what you say", "“Set a timer for New Year”, “connect to my 3D printer”, “next theme”, “turn off the phone”."),
+            added("Crafting, also away from the game", "“How do I craft a hopper?” shows the recipe of your Minecraft, without naming the game."),
             new("Eight new themes", "Four in black, grey and white, two of them with yellow, and four in colours of their own.", "more_themes"),
             new("He guesses your animal", "“Guess my animal”: you think of one, he finds it by yes and no. Or he thinks and you ask.", "animal_game"),
             added("A letter to your future self", "“Write a letter to my future self: … Open it in a year”: he gives it to you that day."),
@@ -4605,6 +4609,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "Everything he shows is built anew, the way the films' designers built Stark's screens. Structure is white: frames, rules and text. Your yellow is kept for what is live, selected or measured, and red for faults alone. Lines of light have a white-hot middle and a real glow that falls off through yellow into amber. Every window is numbered, opens about the core and is tied to it by a line, and nothing appears at once: a window is a spark, then a line, then a frame, then its rows.",
         say: &["Jay, switch to the black and white theme.", "Jay, make the interface yellow.   (your yellow, any time)", "Jay, set theme to arc reactor.   (or hot rod, gamma, vibranium, ember, graphite)"],
         know: "Every mark reads something real: the core's scale ring is the clock, the white ticks round it are your voice, the line under a window says what it is and how old. The themes you saved before still load, and so does a theme named in your settings from before today.",
+    },
+    Explanation {
+        id: "cover_theme",
+        title: "A theme from the album cover",
+        what: "His light takes the two strongest colours of the cover of the song that plays: the first for what is live, the second for what lies behind it. With the next song they fade into that one's. A black and white cover makes him black and white. While nothing plays, the last song's colours stay.",
+        say: &["Jay, wear the colours of the song.", "Jay, match your theme to the music.", "Jay, use the album cover theme.", "Jay, switch to the black and white theme.   (back to one that stays)"],
+        know: "It stands beside the other themes in the settings and in the theme menu. Colours too dark to read on black are made lighter. His icon and the colours of KDE Plasma keep the theme before it, since changing those with every song would cost more than it shows. A cover is looked at once for each song.",
     },
     Explanation {
         id: "more_themes",

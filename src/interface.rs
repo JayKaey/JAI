@@ -363,7 +363,8 @@ impl InterfaceSettings {
             // now on: whatever compares the setting with a preset's name finds it.)
             Some(preset) => self.hud_palette = preset.to_string(),
             None => {
-                let own = self.hud_palette.strip_prefix("custom:#").is_some_and(|h| h.len() == 6 && u32::from_str_radix(h, 16).is_ok())
+                let own = self.hud_palette == crate::theme_song::NAME
+                    || self.hud_palette.strip_prefix("custom:#").is_some_and(|h| h.len() == 6 && u32::from_str_radix(h, 16).is_ok())
                     || self.hud_palette.strip_prefix(crate::holo_theme::CUSTOM_PREFIX).is_some_and(|n| crate::theme_store::custom(n).is_some());
                 if !own {
                     self.hud_palette = defaults.hud_palette.clone();
@@ -1143,6 +1144,10 @@ pub fn configure(current: &InterfaceSettings, args: &Value) -> Result<Configured
                 s.hud_palette = preset.to_string();
                 done.push(format!("HUD theme {preset}"));
             }
+            None if name == crate::theme_song::NAME => {
+                s.hud_palette = name.to_string();
+                done.push("the colours of the album cover".into());
+            }
             None => match crate::theme_store::custom(name.trim().trim_start_matches(crate::holo_theme::CUSTOM_PREFIX)) {
                 Some(t) => apply_custom_theme(&mut s, &t, &mut done, "loaded"),
                 None => failed.push(format!("unknown HUD theme '{name}'")),
@@ -1281,6 +1286,9 @@ pub fn spoken_ack(args: &Value, now: &InterfaceSettings) -> String {
     }
     if let Some(open) = flag("mixer_view") {
         return if open { "The mixer is open, Sir." } else { "Mixer closed, Sir." }.into();
+    }
+    if text(&["hud_palette"]) == Some(crate::theme_song::NAME) {
+        return "From now on I wear the colours of whatever you play, Sir.".into();
     }
     if let Some(preset) = text(&["hud_palette", "palette", "hud_theme"]).and_then(|n| crate::holo_theme::preset_name(if n == "next" { &now.hud_palette } else { n })) {
         return format!("{} it is, Sir.", spoken_theme(preset));
@@ -1790,7 +1798,7 @@ pub fn tool_definition() -> Value {
             "always_on_top": {"type": "boolean"},
             "fullscreen": {"type": "boolean"},
             "core_view": {"type": "boolean", "description": "The 3D sphere of your source modules ('show me your core')."},
-            "hud_palette": {"type": "string", "enum": crate::holo_theme::PRESETS.iter().map(|(name, _, _)| *name).chain(["next"]).collect::<Vec<_>>(), "description": "The whole HUD's colour theme; a plain colour is accent_color."},
+            "hud_palette": {"type": "string", "enum": crate::holo_theme::PRESETS.iter().map(|(name, _, _)| *name).chain(["next", crate::theme_song::NAME]).collect::<Vec<_>>(), "description": "The whole HUD's colour theme; a plain colour is accent_color."},
             "create_theme": {"type": "object", "description": "Design, save and apply a named theme ('a theme called Cyberpunk with neon yellow borders').", "properties": {"name": {"type": "string"}, "description": {"type": "string", "description": "Sir's colours per role and/or a mood."}, "core_primary": {"type": "string"}, "core_secondary": {"type": "string"}, "window_border": {"type": "string"}, "background_tint": {"type": "string"}}},
             "save_theme": {"type": "string", "description": "Save the current look under this name."},
             "load_theme": {"type": "string", "description": "Apply a saved theme by name."},

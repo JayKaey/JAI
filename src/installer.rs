@@ -35,9 +35,9 @@ pub(crate) fn data_home() -> Option<PathBuf> {
 /// this J.A.I. runs with, from llama.cpp's own release (the processor's build for this system);
 /// and the voice lock's model from sherpa-onnx's (its tag is spelt so there).
 #[cfg(windows)]
-const ENGINE: (&str, u64, &str) = ("https://github.com/ggml-org/llama.cpp/releases/download/b12774/llama-b12774-bin-win-cpu-x64.zip", 25_288_075, "44b70b20f3374eec3d16a002beceefef33cc3565678caeb3eea5f6cacba61836");
+pub(crate) const ENGINE: (&str, u64, &str) = ("https://github.com/ggml-org/llama.cpp/releases/download/b12774/llama-b12774-bin-win-cpu-x64.zip", 25_288_075, "44b70b20f3374eec3d16a002beceefef33cc3565678caeb3eea5f6cacba61836");
 #[cfg(not(windows))]
-const ENGINE: (&str, u64, &str) = if cfg!(target_arch = "aarch64") {
+pub(crate) const ENGINE: (&str, u64, &str) = if cfg!(target_arch = "aarch64") {
     ("https://github.com/ggml-org/llama.cpp/releases/download/b12774/llama-b12774-bin-ubuntu-arm64.tar.gz", 19_014_279, "068e15b27cfaf2733855c313baad26fbce84952cbb770500e806073c41aa4214")
 } else {
     ("https://github.com/ggml-org/llama.cpp/releases/download/b12774/llama-b12774-bin-ubuntu-x64.tar.gz", 23_454_685, "ab5837cca2317cfb7ecb5f85b550934e7355cd9df74cdde6e106581457034dbb")

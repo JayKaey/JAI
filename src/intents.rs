@@ -2120,7 +2120,7 @@ fn hud_view_sentence(text: &str) -> Option<Intent> {
     if BOARD_RESTORE.is_match(&s) && !crate::hud_board::spotlight_active() {
         return Some(Intent::Tool { name: "hud_board", args: json!({ "action": "restore" }) });
     }
-    if let Some(intent) = docking_retired(&s) {
+    if let Some(intent) = cannot_be_done(&s) {
         return Some(intent);
     }
     if let Some(intent) = shadow_or_server_command(&s) {
@@ -2281,6 +2281,15 @@ fn theme_preset_request(s: &str) -> Option<&'static str> {
     static NEXT: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:switch|change|go)(?: to)?\s+|(?:use|take|try|give me|show me|wear|nimm|zeig(?:e)?(?: mir)?)\s+|(?:wechsle|schalte|geh)\s+(?:zum|auf das)\s+)?(?:the\s+|an?\s+|das\s+|ein\s+)?(?:next|another|other|different|nächste[sn]?|andere[sn]?)\s+(?:colou?r\s+)?(?:theme|thema|farbschema)$"));
     if NEXT.is_match(s) {
         return Some("next");
+    }
+    // ("Wear the colours of the song", "match your theme to the music", "nimm die Farben vom Albumcover".)
+    static COVER: LazyLock<Regex> = LazyLock::new(|| {
+        const SONG: &str = r"(?:(?:the|this|my|every|each|whatever) )?(?:(?:current|playing) )?(?:album(?:s)?(?: ?cover(?:s)?| ?art(?:work)?)?|cover(?:s)?(?: art)?|song(?:s)?(?: ?cover)?|music|track(?:s)?)(?: (?:that(?:s| is)|i am|im) playing)?";
+        const LIGHT: &str = r"(?:(?:your|the|my|its) )?(?:(?:interface|hud|jai) )?(?:theme|colou?rs?|look|light|interface|hud|yourself)";
+        re(&format!(r"^(?:(?:match|sync|adapt|adjust|change|set|switch|fit) {LIGHT} (?:to|with) {SONG}|(?:make|let|have) {LIGHT} (?:follow|match|go with|fit|take the colou?rs of) {SONG}|(?:wear|use|take|put on) {LIGHT} (?:of|from) {SONG}|(?:(?:use|wear|switch to|take|put on|turn on|activate) )?(?:the )?(?:album ?cover|album ?art|cover|music|song) (?:theme|colou?rs)|(?:theme|colou?rs) (?:from|of) {SONG}|(?:nimm|trag|trage|verwende|nutze) die farben (?:vom|von dem|des|der) (?:album(?:s)?(?: ?cover(?:s)?)?|cover(?:s)?|lied(?:es|s)?|song(?:s)?|musik)|pass (?:dein theme|deine farben|dich) (?:an )?(?:an )?(?:die musik|das (?:lied|cover|album)|den song)(?: an)?)$"))
+    });
+    if COVER.is_match(s) {
+        return Some(crate::theme_song::NAME);
     }
     if !(s.contains("theme") || s.contains("palette") || s.contains("thema") || s.contains("farbschema")) {
         return None;
@@ -6218,7 +6227,12 @@ fn ultron_retired(s: &str) -> Option<Intent> {
 /// of his is a window of its own (2026-11-19), so there is nothing to dock or to detach, and
 /// saying so is all that happens. (Left to the model, "dock all windows" went for Sir's own
 /// programs' windows.)
-fn docking_retired(s: &str) -> Option<Intent> {
+fn cannot_be_done(s: &str) -> Option<Intent> {
+    // ("Turn off the phone" had lit its torch: no app may do that on any phone.)
+    static PHONE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:turn|switch|shut|power) (?:off|down) (?:the|my|this) (?:i?phone|handy|ipad|tablet)|(?:turn|switch|shut|power) (?:the|my|this) (?:i?phone|handy|ipad|tablet) (?:off|down)|(?:lock|restart|reboot|unlock) (?:the|my|this) (?:i?phone|handy|ipad|tablet)|schalte? (?:das|mein) (?:handy|iphone|telefon|ipad) (?:aus|ab))$"));
+    if PHONE.is_match(s) {
+        return Some(Intent::Answer("No app is allowed to do that to a phone, Sir.".to_string()));
+    }
     static DOCKING: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:re-?dock|dock|undock|detach|pop out)\s+(?:it|them|that|this|all|every|the|my|your)\b"));
     DOCKING.is_match(s).then(|| Intent::Answer("Every view of mine is a window of its own now, Sir. There is nothing to dock.".to_string()))
 }
@@ -8176,6 +8190,10 @@ mod tests {
             ("next theme", "next"),
             ("switch to the next theme", "next"),
             ("Nächstes Theme", "next"),
+            ("wear the colours of the song", "album_cover"),
+            ("Match your theme to the music", "album_cover"),
+            ("use the album cover theme", "album_cover"),
+            ("Nimm die Farben vom Albumcover", "album_cover"),
         ] {
             assert_eq!(hud(text), Some(json!({"hud_palette": theme})), "{text}");
         }

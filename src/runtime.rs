@@ -276,7 +276,10 @@ impl LlmRuntime {
     /// The file that keeps what the engine has read of `system`, with which the requests to this slot begin.
     fn read_before(&self, slot: u32, system: &str) -> String {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        std::hash::Hash::hash(&(system, self.model(), env!("CARGO_PKG_VERSION")), &mut hasher);
+        // (By the engine that read it, not by his own version: after an update the words are mostly the same. In the app the engine is
+        // built in.)
+        let by = if crate::platform::inside() { env!("CARGO_PKG_VERSION") } else { crate::installer::ENGINE.0 };
+        std::hash::Hash::hash(&(system, self.model(), by), &mut hasher);
         format!("{slot}-{:016x}.slot", std::hash::Hasher::finish(&hasher))
     }
 
@@ -296,7 +299,7 @@ impl LlmRuntime {
         let block = whole.rfind("<|im_start|>user").map(|at| &whole[..at]).filter(|block| !block.is_empty()).ok_or("the model's template has no such block")?;
         self.about_slots("/completion", json!({ "prompt": block, "n_predict": 0, "cache_prompt": true, "id_slot": slot })).await?;
         self.about_slots(&format!("/slots/{slot}?action=save"), json!({ "filename": file })).await?;
-        // (What was read for other words, or by another version, is of no use any more.)
+        // (What was read for other words, or by another engine, is of no use any more.)
         for old in std::fs::read_dir(READ_BEFORE).into_iter().flatten().flatten().filter(|old| old.file_name().to_str().is_some_and(|other| other.starts_with(&format!("{slot}-")) && other != file)) {
             let _ = std::fs::remove_file(old.path());
         }

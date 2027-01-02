@@ -259,7 +259,8 @@ pub(super) fn flags(c: &JaiConfig) -> Vec<bool> {
 /// Every theme there is: what it is kept as, and its name.
 fn themes() -> impl Iterator<Item = (String, String)> {
     let own = crate::theme_store::custom_themes().into_iter().map(|t| (t.key(), t.name));
-    crate::holo_theme::PRESETS.iter().map(|(name, label, _)| (name.to_string(), label.to_string())).chain(own)
+    let of_the_song = (crate::theme_song::NAME.to_string(), crate::holo_theme::label(crate::theme_song::NAME));
+    crate::holo_theme::PRESETS.iter().map(|(name, label, _)| (name.to_string(), label.to_string())).chain([of_the_song]).chain(own)
 }
 
 /// What the phone's page shows of them, in their order: all but what a window of the PC is needed for.
@@ -519,6 +520,7 @@ fn body(ui: &mut Ui, iface: &InterfaceSettings, flags: &[bool]) -> Option<Out> {
                         // use stands full size on a rule of its own light.
                         let own = crate::theme_store::custom_themes();
                         let all: Vec<_> = (crate::holo_theme::PRESETS.iter().map(|(name, _, look)| (name.to_string(), crate::holo_theme::label(name), *look)))
+                            .chain([(crate::theme_song::NAME.to_string(), "THE SONG'S ALBUM COVER".to_string(), crate::theme_song::theme())])
                             .chain(own.iter().skip(own.len().saturating_sub(6)).map(|t| (t.key(), t.name.clone(), t.theme())))
                             .collect();
                         // (For a finger larger.)

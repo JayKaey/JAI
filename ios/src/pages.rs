@@ -644,9 +644,11 @@ pub fn page(id: &Id, know: &Know) -> Page {
             return Page { title: plainly(of), groups: vec![group("", rows, "")] };
         }
         Id::Colours => {
-            let key = |id: &str, name: &str, colour: Option<String>| Row::Key { icon: "circle.fill", colour, name: name.into(), more: String::new(), on: if know.theme == id { Mark::Chosen } else { Mark::None }, act: Act::Theme(id.into()) };
-            let mut rows = vec![key("", "As on the PC", s["core"]["colours"]["accent"].as_str().map(str::to_string))];
-            rows.extend(know.of(THEMES)["themes"].as_array().into_iter().flatten().map(|t| key(t["id"].as_str().unwrap_or(""), &plainly(t["label"].as_str().unwrap_or("")), t["colours"]["accent"].as_str().map(str::to_string))));
+            // (Its light, and the deep one behind it: two themes may share the first.)
+            let both = |of: &Value| Some(format!("{} {}", of["accent"].as_str()?, of["deep"].as_str().or(of["accent"].as_str())?));
+            let key = |id: &str, name: &str, colour: Option<String>| Row::Key { icon: "largecircle.fill.circle", colour, name: name.into(), more: String::new(), on: if know.theme == id { Mark::Chosen } else { Mark::None }, act: Act::Theme(id.into()) };
+            let mut rows = vec![key("", "As on the PC", both(&s["core"]["colours"]))];
+            rows.extend(know.of(THEMES)["themes"].as_array().into_iter().flatten().map(|t| key(t["id"].as_str().unwrap_or(""), &plainly(t["label"].as_str().unwrap_or("")), both(&t["colours"]))));
             ("Colours", vec![group("", rows, "")])
         }
         Id::Lists => {
