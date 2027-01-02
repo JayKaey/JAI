@@ -1067,12 +1067,24 @@ impl Kokoro {
         self.speak(ipa, voice, speed, jai_voice_dsp::Mood::PLAIN, &[]).map(|(audio, ..)| audio)
     }
 
+    /// A line of his song on its notes (`sing`): 24 kHz sound, as long as the line is.
+    pub fn sing(&mut self, ipa: &str, voice: &str, line: &crate::sing::Line) -> Result<Vec<f32>, String> {
+        if !matches!(self.model, Model::Staged { .. }) {
+            return Err("a voice in one piece can only speak".into());
+        }
+        self.utter(ipa, voice, 1.0, jai_voice_dsp::Mood::PLAIN, &[], Some(line)).map(|(audio, ..)| audio)
+    }
+
     /// A clause said in its mood, leaning on the words of `lean` (each one's phonemes as said
     /// alone, in the clause's order): 24 kHz sound, where in it those words lie, for the level
     /// they get once the clause is mastered (`finish_clause_audio`), and where his last sound
     /// ends when the mood tints his manner (else 0). The mood's tempo is in `speed` already. A
     /// model in one piece says it with its own melody and leans on nothing.
     pub fn speak(&mut self, ipa: &str, voice: &str, speed: f32, mood: jai_voice_dsp::Mood, lean: &[String]) -> Result<(Vec<f32>, Vec<(usize, usize)>, usize), String> {
+        self.utter(ipa, voice, speed, mood, lean, None)
+    }
+
+    fn utter(&mut self, ipa: &str, voice: &str, speed: f32, mood: jai_voice_dsp::Mood, lean: &[String], sung: Option<&crate::sing::Line>) -> Result<(Vec<f32>, Vec<(usize, usize)>, usize), String> {
         use crate::prosody;
         let ipa = if self.legacy { crate::phonemizer::unmerge(ipa) } else { ipa.to_string() };
         let mut said: Vec<char> = ipa.chars().filter(|c| self.vocab.contains_key(c)).take(MAX_TOKENS).collect();
@@ -1125,15 +1137,25 @@ impl Kokoro {
             };
             // (The tokens as said, pads and all: what `prosody` reads beside the lengths.)
             let said: Vec<char> = std::iter::once(' ').chain(said.iter().copied()).chain([' ']).collect();
-            prosody::timing(&mut dur, &said, &stress, mood.pause);
-            let frames = prosody::frames(&dur);
+            let frames = match sung {
+                Some(line) => line.frames(&dur, &said),
+                None => {
+                    prosody::timing(&mut dur, &said, &stress, mood.pause);
+                    prosody::frames(&dur)
+                }
+            };
             let lengths = || Tensor::from_array(([1usize, n], frames.clone()));
             let (mut pitch, mut energy) = {
                 let out = melody.run(ort::inputs![D_T => Tensor::from_array(([1usize, for_melody.len() / n, n], for_melody))?, DUR_INT => lengths()?, "style" => style()?])?;
                 (read(&out[F0])?, read(&out[ENERGY])?)
             };
-            prosody::melody(&mut pitch, mood.pitch_st, mood.range);
-            prosody::lean(&mut pitch, &mut energy, &frames, &said, &stress, mood.range);
+            match sung {
+                Some(line) => line.voice(&mut pitch, &mut energy, &frames, &said),
+                None => {
+                    prosody::melody(&mut pitch, mood.pitch_st, mood.range);
+                    prosody::lean(&mut pitch, &mut energy, &frames, &said, &stress, mood.range);
+                }
+            }
             let (pitches, energies) = (pitch.len(), energy.len());
             let out = decoder.run(ort::inputs![
                 T_EN => Tensor::from_array(([1usize, for_sound.len() / n, n], for_sound))?,
@@ -2740,6 +2762,13 @@ fn phrase_stamp(renderer: &str, cfg: &JaiConfig, voice: Option<&crate::fish_zero
     format!("{:016x} {:?}", h.finish(), voice.map(|p| (&p.blend, p.flatten, p.source)))
 }
 
+/// A line of his song, 48 kHz, over the piano. He sings with his built-in voice, always: a private one may be modelled on
+/// somebody who never agreed to sing.
+pub(crate) fn sung(k: &mut Kokoro, phonemizer: &Phonemizer, line: &crate::sing::Line) -> Result<Vec<f32>, String> {
+    let raw = k.sing(&phonemizer.phonemize(&line.words), JAI_VOICE_BLEND, line)?;
+    Ok(line.over_the_piano(jai_voice_dsp::master(&raw, KOKORO_RATE, false, jai_voice_dsp::Mood::PLAIN)))
+}
+
 /// Phonemise + synthesise + post-process one clause (cache-aware).
 fn render_clause(
     engine: &mut Engine,
@@ -2751,6 +2780,12 @@ fn render_clause(
     mood: jai_voice_dsp::Mood,
     cancelled: &dyn Fn() -> bool,
 ) -> Option<Arc<Vec<f32>>> {
+    if let (Some(line), Engine::Kokoro(k)) = (crate::sing::line(speech), &mut *engine) {
+        match sung(k, phonemizer, &line) {
+            Ok(audio) => return (!cancelled()).then(|| Arc::new(audio)),
+            Err(e) => warn!("[TTS] He says it instead of singing: {e}"),
+        }
+    }
     let mut key = ClauseCache::cacheable(speech).then(|| ClauseCache::key(voice, speed, mood, speech));
     if let Some((key, hit)) = key.and_then(|k| Some((k, cache.get(k)?))) {
         cache.said(key, &hit);

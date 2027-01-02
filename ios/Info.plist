@@ -51,6 +51,14 @@
       <key>CFBundleURLSchemes</key><array><string>jai</string></array>
     </dict>
   </array>
+  <!-- What his icon offers when it is held down (app.rs, `quick`). -->
+  <key>UIApplicationShortcutItems</key>
+  <array>
+    <dict><key>UIApplicationShortcutItemType</key><string>listen</string><key>UIApplicationShortcutItemTitle</key><string>Talk to him</string><key>UIApplicationShortcutItemIconSymbolName</key><string>waveform</string></dict>
+    <dict><key>UIApplicationShortcutItemType</key><string>touch</string><key>UIApplicationShortcutItemTitle</key><string>Trackpad</string><key>UIApplicationShortcutItemIconSymbolName</key><string>hand.point.up.left</string></dict>
+    <dict><key>UIApplicationShortcutItemType</key><string>next</string><key>UIApplicationShortcutItemTitle</key><string>What to do next</string><key>UIApplicationShortcutItemIconSymbolName</key><string>checklist</string></dict>
+    <dict><key>UIApplicationShortcutItemType</key><string>alarm</string><key>UIApplicationShortcutItemTitle</key><string>Alarm and timer</string><key>UIApplicationShortcutItemIconSymbolName</key><string>alarm</string></dict>
+  </array>
   <key>LSApplicationQueriesSchemes</key>
   <array><string>whatsapp</string><string>spotify</string><string>youtube</string><string>instagram</string><string>tg</string><string>shortcuts</string></array>
   <key>NSAppTransportSecurity</key>

@@ -583,7 +583,7 @@ async fn read_request<S: AsyncRead + Unpin>(stream: &mut S, known: impl Fn(&Requ
         Some((_, value)) => value.parse::<usize>().map_err(|_| "invalid Content-Length")?,
         None => 0,
     };
-    let upload = target.starts_with("/api/airdrop") || target.starts_with("/api/scan") || target.starts_with("/api/voice") || target.starts_with("/api/phone/journal");
+    let upload = target.starts_with("/api/airdrop") || target.starts_with("/api/scan") || target.starts_with("/api/voice") || target.starts_with("/api/chat") || target.starts_with("/api/phone/journal");
     if length > if target.starts_with("/party/picture") { MAX_PARTY } else if upload { MAX_UPLOAD } else { MAX_BODY } {
         return Err("body too large".into());
     }
@@ -805,6 +805,10 @@ fn wants_audio(req: &Request) -> bool {
 }
 
 async fn chat_turn(app: &Jai, text: &str) -> Value {
+    // (While he interprets, what is said into the phone is for the other one.)
+    if crate::interpreter::running() {
+        return json!({ "reply": crate::interpreter::says(app.tools(), text, None).await });
+    }
     // (Only his name: the order comes next.)
     if text == "JAI" {
         return json!({ "reply": "Yes, Sir?" });
@@ -1262,6 +1266,14 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
                 respond_json(&mut stream, "400 Bad Request", &json!({ "error": "text required" })).await;
                 return;
             }
+            // (A photo comes with it: what he asks is about that.)
+            let text = match req.json()["image"].as_str() {
+                Some(photo) => match crate::shown_picture::shows(photo) {
+                    Ok(()) => format!("Look at my photo: {text}"),
+                    Err(why) => return respond_json(&mut stream, "400 Bad Request", &json!({ "error": why })).await,
+                },
+                None => text,
+            };
             info!("[SATELLITE] Chat from {peer}: {text}");
             let _first = crate::phone_self::Wanted::begin();
             tools.stark.pulse(&["hivemind", "brain"], false);
@@ -1311,6 +1323,15 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
                 None => respond_json(&mut stream, "200 OK", &json!({ "files": all.iter().map(|(path, size)| json!({ "path": path, "size": size })).collect::<Vec<_>>() })).await,
                 Some(file) if all.iter().any(|(path, _)| path == file) => respond_file(&mut stream, std::path::Path::new(file), req.param("from").and_then(|n| n.parse().ok()).unwrap_or(0)).await,
                 Some(_) => respond_json(&mut stream, "404 Not Found", &json!({ "error": "no such file" })).await,
+            }
+        }
+        // His day on one page, and homework ticked off there.
+        ("GET", "/api/today") => respond_json(&mut stream, "200 OK", &crate::today::page(&tools).await).await,
+        ("POST", "/api/today") => {
+            let body = req.json();
+            match crate::today::ticks(body["id"].as_str().unwrap_or(""), body["done"] == true) {
+                Ok(()) => respond_json(&mut stream, "200 OK", &json!({ "ok": true })).await,
+                Err(why) => respond_json(&mut stream, "400 Bad Request", &json!({ "error": why })).await,
             }
         }
         // The settings page: his own settings, as the rows of his window have them …

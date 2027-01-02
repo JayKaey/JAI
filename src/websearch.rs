@@ -469,6 +469,9 @@ pub async fn read_webpage(url: &str) -> Result<String, String> {
     let url = url.trim().trim_matches(|c: char| c == '"' || c == '\'' || c == '<' || c == '>');
     let url = if url.starts_with("http://") || url.starts_with("https://") { url.to_string() } else { format!("https://{url}") };
     info!("[TOOL] Reading {url}");
+    if crate::hud_board::youtube_id(&url).is_some() {
+        return crate::links::video_told(&fetch_html(&url).await?).ok_or_else(|| format!("{url} says nothing about its video."));
+    }
     let page = fetch_readable(&url).await?;
     if page.text.trim().is_empty() {
         return Err(format!("{url} has no readable text (it may need JavaScript)."));

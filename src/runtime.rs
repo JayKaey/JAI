@@ -109,8 +109,9 @@ impl Profile {
         } else {
             (&["--cache-ram", "256"], ["-b", "512", "-ub", "256"])
         };
-        // (What it has read is kept from one start to the next: a phone ends the app again and again.)
-        let kept = crate::platform::inside().then(|| absolute(Path::new(READ_BEFORE))).filter(|dir| std::fs::create_dir_all(dir).is_ok()).map(|dir| ["--slot-save-path".to_string(), format!("{}/", dir.display())]);
+        // (What it has read is kept from one start to the next: a phone ends the app again and again, and on a PC reading it took
+        // every core for four seconds at each start.)
+        let kept = Some(absolute(Path::new(READ_BEFORE))).filter(|dir| !cfg!(test) && std::fs::create_dir_all(dir).is_ok()).map(|dir| ["--slot-save-path".to_string(), format!("{}/", dir.display())]);
         Self {
             engine_dir: PathBuf::from(&cfg.llm_runtime_dir),
             models_dir: PathBuf::from(&cfg.llm_models_dir),

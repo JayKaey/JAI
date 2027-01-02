@@ -264,7 +264,9 @@ pub fn route_text(text: &str) -> Option<Route> {
     let imperative = ws.first().is_some_and(|w| ACTION_VERBS.contains(&w.as_str())) || (ws.first().is_some_and(|w| w == "jai") && ws.get(1).is_some_and(|w| ACTION_VERBS.contains(&w.as_str())));
 
     // ---- the phone: "how can I use you on my phone", "connect my phone", "mobile link" ----
-    let phone = fuzzy_has(&ws, &["phone", "handy", "iphone", "ipad", "smartphone", "mobile", "tablet", "telefon"]);
+    // ("Also ich kann die Bücher hier nutzen auf meinem Handy. So kann ich hier Rezepte lesen und so, weißt du?" told a friend.)
+    let told = ws.len() > 9 && has_phrase(&lower, &["ich kann", "i can", "du kannst", "weißt du", "you know"]) && !ws.iter().any(|w| matches!(w.as_str(), "how" | "wie" | "want" | "will" | "damit"));
+    let phone = fuzzy_has(&ws, &["phone", "handy", "iphone", "ipad", "smartphone", "mobile", "tablet", "telefon"]) && !told;
     // "… without being on the same Wi-Fi", "outside my Wi-Fi", "unterwegs", "over 4G": anywhere.
     let anywhere = has_phrase(&lower, &[
         "same wifi", "same wi-fi", "same wi fi", "same network", "outside my wifi", "outside my wi-fi", "outside of my wifi", "outside the wifi", "outside my network",
@@ -1362,6 +1364,7 @@ mod tests {
         for s in ["pair my iPhone", "pair the iphone app", "Handy koppeln", "mein Handy mit dem PC verbinden", "Pairing mode", "Pairing Code."] {
             assert_eq!(tool(s), Some("show_mobile_satellite_instructions"), "{s}");
         }
+        assert_eq!(tool("Also ich kann die Bücher hier nutzen auf meinem Handy. So kann ich hier Rezepte lesen und so, weißt du? Ja"), None, "told a friend");
         assert_eq!(tool("Bluetooth pairing mode"), None);
         assert_eq!(route_text("how can i use you from my phone").unwrap().args.get("topic"), None);
         // One address that never changes: the setup guide (Sir's own long sentence among them).

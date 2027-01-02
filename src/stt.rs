@@ -1383,6 +1383,9 @@ fn transcribe(
 ) -> Result<Transcript, String> {
     let started = Instant::now();
     let audio_ms = (pcm.len() * 1000 / SAMPLE_RATE) as u64;
+    // (While he interprets, one of those two languages.)
+    let between = crate::interpreter::tongues().map(|two| Settings { languages: two.map(str::to_string).to_vec(), ..s.clone() });
+    let s = between.as_ref().unwrap_or(s);
     let nothing = |started: Instant| Transcript { text: String::new(), unsure: String::new(), language: "-".into(), language_prob: 0.0, stt_ms: started.elapsed().as_millis() as u64, audio_ms, avg_logprob: 0.0, no_speech: 1.0, passes: 0 };
     if let Some(why) = energy_gate(&pcm, voiced_ms) {
         info!("[STT] Skipped {audio_ms} ms of audio without Whisper: {why} (breath, hiss or a click)");

@@ -203,6 +203,21 @@ fn welcome_back(s: &Session, now: DateTime<Local>) -> String {
 
 /// The newest three notices aloud, and that the rest stand on the board. (His own greeting to
 /// Sir is no news.)
+/// Who most of the notices are from, and how many: none where nobody stands out.
+fn most_from(news: &[&String]) -> Vec<(String, usize)> {
+    let mut from: Vec<(String, usize)> = Vec::new();
+    for name in news.iter().filter_map(|n| crate::hud_notify::source(n)).map(|(name, ..)| name.trim_end_matches(" writes").trim_end_matches(" wrote").to_string()) {
+        match from.iter_mut().find(|(known, _)| *known == name) {
+            Some((_, n)) => *n += 1,
+            None => from.push((name, 1)),
+        }
+    }
+    from.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    from.retain(|(name, n)| *n > 1 && !name.ends_with("Sir"));
+    from.truncate(3);
+    from
+}
+
 fn newest(notices: &[String]) -> String {
     let news: Vec<&String> = notices.iter().filter(|n| !n.starts_with("Welcome back") && !n.starts_with("As planned: ")).collect();
     let told = news.iter().take(3).map(|n| {
@@ -212,7 +227,11 @@ fn newest(notices: &[String]) -> String {
     match news.len() {
         0 => "Nothing new came in, Sir.".into(),
         1 => format!("One notice, Sir. {}", told.collect::<String>()),
-        n => format!("{n} notices, Sir. The newest: {}{}", told.collect::<Vec<_>>().join(" "), if n > 3 { " The rest is on your board." } else { "" }),
+        n => {
+            let from: Vec<String> = most_from(&news).into_iter().map(|(name, n)| format!("{n} from {name}")).collect();
+            let from = if from.is_empty() || n < 5 { String::new() } else { format!(", {}", crate::briefing::join_and(&from)) };
+            format!("{n} notices{from}, Sir. The newest: {}{}", told.collect::<Vec<_>>().join(" "), if n > 3 { " The rest is on your board." } else { "" })
+        }
     }
 }
 
@@ -531,8 +550,11 @@ pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, Strin
             }
             let Some(s) = session else {
                 return Ok(match notices.len() {
-                    0 => spoken(format!("Notifications: none {when}; Away Mode kept nothing"), "Nothing came up, Sir. All quiet."),
-                    n => spoken(format!("Notifications: {n} {when} (on the board); Away Mode kept nothing"), newest(&notices)),
+                    0 => spoken(format!("Nothing came in {when}."), "Nothing came up, Sir. All quiet."),
+                    n => spoken({
+                        let from: Vec<String> = most_from(&notices.iter().collect::<Vec<_>>()).into_iter().map(|(name, n)| format!("{name}: {n}")).collect();
+                        format!("{n} notices {when}, all on the board{}{}", if from.is_empty() { "" } else { "\n" }, from.join("\n"))
+                    }, newest(&notices)),
                 });
             };
             let (display, aloud) = digest(&s);
@@ -577,6 +599,8 @@ mod tests {
         assert_eq!(notes(&["Welcome back, Sir. One thing came in while you played. Shall I read it?", "The backup is done, Sir."]), "One notice, Sir. The backup is done, Sir.");
         assert_eq!(notes(&["a.", "b", "c!", "d"]), "4 notices, Sir. The newest: a. b. c! The rest is on your board.");
         assert_eq!(notes(&["As planned: set the volume to 40"]), "Nothing new came in, Sir.");
+        let many = notes(&["Max writes: hi", "Max writes: you there?", "Microphone: the other one", "Lena: hello", "Heads-up, Sir: a", "Heads-up, Sir: b", "Max writes: ok", "Lena: call me"]);
+        assert!(many.starts_with("8 notices, 3 from Max and 2 from Lena, Sir. The newest: Max writes: hi."), "{many}");
     }
 
     /// One test for the global state: the steps run in order.

@@ -131,6 +131,24 @@ pub async fn write_file(file: &std::path::Path) -> Result<(), String> {
     }
 }
 
+/// The picture in the clipboard, if there is one.
+pub async fn picture() -> Option<image::RgbaImage> {
+    if crate::platform::hands_off() {
+        return None;
+    }
+    #[cfg(windows)]
+    let (program, args) = ("powershell", vec!["-NoProfile", "-STA", "-Command", "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $i=[Windows.Forms.Clipboard]::GetImage(); if($i){$m=New-Object IO.MemoryStream; $i.Save($m,[Drawing.Imaging.ImageFormat]::Png); [Convert]::ToBase64String($m.ToArray())}"]);
+    #[cfg(not(windows))]
+    let (program, args) = ("wl-paste", vec!["--type", "image/png"]);
+    let mut paste = tokio::process::Command::new(program);
+    paste.args(args).stdin(std::process::Stdio::null()).kill_on_drop(true);
+    crate::shell::hide_console(&mut paste);
+    let out = tokio::time::timeout(std::time::Duration::from_secs(10), paste.output()).await.ok()?.ok().filter(|out| out.status.success())?.stdout;
+    #[cfg(windows)]
+    let out = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, String::from_utf8_lossy(&out).trim()).ok()?;
+    tokio::task::spawn_blocking(move || image::load_from_memory(&out).ok().map(|picture| picture.into_rgba8())).await.ok()?
+}
+
 /// The `clipboard` tool: read (for summarising, translating …) or write.
 pub async fn tool(args: &serde_json::Value) -> Result<String, String> {
     let action = crate::tools::str_arg(args, &["action"]).unwrap_or("read").to_lowercase();

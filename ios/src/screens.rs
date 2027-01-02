@@ -1420,7 +1420,7 @@ define_class!(
     unsafe impl UIImagePickerControllerDelegate for Screen {
         #[unsafe(method(imagePickerController:didFinishPickingMediaWithInfo:))]
         fn photo(&self, from: &UIImagePickerController, info: &NSDictionary<UIImagePickerControllerInfoKey, AnyObject>) {
-            if self.ivars().id == Id::Scan || self.ivars().words.take() {
+            if matches!(self.ivars().id, Id::Scan | Id::Show) || self.ivars().words.take() {
                 // SAFETY: under this name stands the picture itself.
                 let page = info.objectForKey(unsafe { UIImagePickerControllerOriginalImage }).and_then(|page| page.downcast::<UIImage>().ok());
                 from.dismissViewControllerAnimated_completion(true, None);
@@ -1576,6 +1576,12 @@ impl Screen {
         UIGraphicsEndImageContext();
         let Some(data) = upright.and_then(|page| page.jpeg_representation(0.88)) else { return notes("The picture can't be read.") };
         let data = format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(data.to_vec()));
+        if self.ivars().id == Id::Show {
+            let ask = self.stands_in("ask");
+            self.ivars().typed.borrow_mut().remove("ask");
+            lies_over(Some("talk"));
+            return talking::photo(if ask.trim().is_empty() { "What is this?" } else { &ask }, data);
+        }
         notes("Reading it …");
         match self.ivars().id {
             Id::Scan => posts("/api/scan", json!({ "kind": "document", "image": data }), "", Id::Scan),
@@ -1990,10 +1996,15 @@ impl Screen {
                 from.setDelegate(Some(ProtocolObject::from_ref(self)));
                 self.presentViewController_animated_completion(&from, true, None);
             }
-            Act::Photo | Act::Words | Act::Paper => {
+            Act::Photo | Act::Words | Act::Paper | Act::Looks(_) => {
+                if let Act::Looks(what) = act {
+                    if !what.is_empty() {
+                        self.ivars().typed.borrow_mut().insert("ask".into(), what.into());
+                    }
+                }
                 self.ivars().words.set(act == Act::Words);
                 let from = UIImagePickerController::new(mtm());
-                if act == Act::Paper && UIImagePickerController::isSourceTypeAvailable(UIImagePickerControllerSourceType::Camera, mtm()) {
+                if matches!(act, Act::Paper | Act::Looks(_)) && UIImagePickerController::isSourceTypeAvailable(UIImagePickerControllerSourceType::Camera, mtm()) {
                     from.setSourceType(UIImagePickerControllerSourceType::Camera);
                 }
                 // SAFETY: it knows both of these by their names.

@@ -1351,6 +1351,7 @@ impl WidgetEngine {
             return match window {
                 Some(w) if !crate::hud_dock::close_named(&w.id).is_empty() => Ok(format!("Closing the window '{}'.", w.id)),
                 Some(w) => self.close_window(&w.id),
+                None if target == "last" => Ok("Removed all 0 widgets.".into()),
                 None => Err(format!("No widget matches '{target}'.")),
             };
         };

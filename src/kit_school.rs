@@ -55,7 +55,7 @@ static NEED: LazyLock<Regex> = LazyLock::new(|| {
 static FORGET_LAST: LazyLock<Regex> =
     LazyLock::new(|| re(r"^(?:delete|remove|forget) (?:my |the )?last (?:grade|points|mark)|^(?:lösch|vergiss) (?:meine |die )?letzte (?:note|punktzahl)"));
 static PACK: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:what do i (?:need|have to pack|pack|have) (?:for )?tomorrow|what(?:'s|s| s| is) (?:on )?tomorrow at school|what do i need for school tomorrow|was (?:muss|brauche) ich (?:für )?morgen (?:einpacken|mitnehmen)|was habe ich morgen(?: in der schule)?|was brauche ich morgen)$")
+    re(r"^(?:what do i (?:need|have to pack|pack|have) (?:for )?tomorrow|what(?:'s|s| s| is) (?:on )?tomorrow at school|(?:what|(?:which|what) (?:things?|books?|stuff)) do i (?:need|have)(?: to (?:pack|bring|take))?(?: with me)?(?: (?:for|to) school)? tomorrow|what (?:should|must) i (?:pack|bring|take)(?: with me)? (?:for|to) (?:school )?tomorrow|was (?:muss|brauche) ich (?:für )?morgen (?:einpacken|mitnehmen)|was habe ich morgen(?: in der schule)?|was brauche ich morgen)$")
 });
 static PACK_TEACH: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(r"^for {SUBJECT} i (?:need|pack|bring|take) (?P<i>.+)$|^für (?P<s2>[\p{{L}}][\p{{L}} ]{{1,30}}?) (?:brauche|packe|nehme) ich (?P<i2>.+?)(?: mit| ein)?$"))
@@ -630,7 +630,7 @@ pub fn grades_command(s: &str) -> Option<Value> {
 
 /// The subject's one name (English, as the timetable's aliases give it), or None for a word
 /// that is no subject ("I got 3 points in a row").
-fn subject(said: &str) -> Option<String> {
+pub(crate) fn subject(said: &str) -> Option<String> {
     crate::pim::subject_aliases(said.trim()).into_iter().next()
 }
 
@@ -834,7 +834,7 @@ pub fn tomorrow_line(periods: &[Period], exams: &[Task], taught: &[(String, Stri
 }
 
 /// The open homework, soonest due first.
-fn open_homework<'a>(tasks: &'a [Task], done: &[String]) -> Vec<&'a Task> {
+pub(crate) fn open_homework<'a>(tasks: &'a [Task], done: &[String]) -> Vec<&'a Task> {
     let mut open: Vec<&Task> = tasks.iter().filter(|t| !t.exam && !done.contains(&t.id)).collect();
     open.sort_by_key(|t| t.date);
     open
@@ -954,7 +954,7 @@ async fn tasks(pim: &crate::pim::Pim, from: NaiveDate, to: NaiveDate) -> Result<
 }
 
 /// What there is of `tasks`, and why WebUntis's part is missing, if it is.
-async fn tasks_there(pim: &crate::pim::Pim, from: NaiveDate, to: NaiveDate) -> (Vec<Task>, Option<String>) {
+pub(crate) async fn tasks_there(pim: &crate::pim::Pim, from: NaiveDate, to: NaiveDate) -> (Vec<Task>, Option<String>) {
     let (untis, why) = match pim.school_tasks(from, to).await {
         Ok(tasks) => (tasks, None),
         Err(why) => (Vec::new(), Some(why)),
@@ -1302,6 +1302,9 @@ mod tests {
         for (said, want) in [
             ("what do i need tomorrow", json!({"action": "tomorrow"})),
             ("was muss ich morgen einpacken", json!({"action": "tomorrow"})),
+            ("what do i need to pack for school tomorrow", json!({"action": "tomorrow"})),
+            ("which books do i need for school tomorrow", json!({"action": "tomorrow"})),
+            ("what books do i need tomorrow", json!({"action": "tomorrow"})),
             ("for pe i need my sports kit", json!({"action": "teach_pack", "subject": "sports", "items": "my sports kit"})),
             ("für chemie brauche ich meinen kittel", json!({"action": "teach_pack", "subject": "chemistry", "items": "meinen kittel"})),
             ("what homework is left", json!({"action": "homework"})),

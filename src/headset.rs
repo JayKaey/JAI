@@ -318,12 +318,18 @@ fn of_now(s: &str) -> Option<Value> {
         ))
     });
     static ITSELF: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^(?:(?:{MY}|your) )?{IT}$")));
+    // (2027-01-01: "I want to hear you from my headset" was taken for "from every monitor" by the model.)
+    static HOME: LazyLock<Regex> = LazyLock::new(|| {
+        re(&format!(
+            r"^{LEAD}(?:(?:i (?:just |only )?(?:want|wanna|would like|need|like|prefer)(?: to)?|let me|can i|could i) (?:only |just )?hear (?:you|your voice)(?: (?:only|just|again))*|(?:only|just) (?:speak|talk|answer|play|be heard)(?: to me)?|(?:go|come) back|stay) (?:over|through|on|from|via|in|into|with|to) (?:only )?{MY} {IT}{NOW}$|^{LEAD}(?:ich (?:will|möchte|würde) dich(?: gerne?| nur| wieder)* (?:über|auf|aus|in) {MY} {IT}(?: wieder)? hören|(?:sprich|rede) nur(?: noch| wieder)* (?:über|auf|in) {MY} {IT}){NOW}$"
+        ))
+    });
     if UNHEARD.is_match(s) || HEARD_AGAIN.is_match(s) {
         return Some(json!({ "hears": HEARD_AGAIN.is_match(s) }));
     }
     let worn = if OFF.is_match(s) {
         false
-    } else if ON.is_match(s) {
+    } else if ON.is_match(s) || HOME.is_match(s) {
         true
     } else {
         let c = SPEAK.captures(s)?;
@@ -618,6 +624,12 @@ mod tests {
             assert_eq!(command(said), Some(json!({ "hears": true })), "{said}");
         }
         for (said, worn) in [
+            ("i want to hear you from my headset", true),
+            ("i want to hear you from my headset again", true),
+            ("only speak through my headset", true),
+            ("come back to my headset", true),
+            ("ich will dich wieder über mein headset hören", true),
+            ("sprich nur noch über mein headset", true),
             ("i took my headset off", false),
             ("ive just taken off my headphones", false),
             ("im not wearing my headset", false),

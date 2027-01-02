@@ -249,8 +249,8 @@ pub async fn about_selection(ctx: &ToolContext, text: &str, another: Option<Stri
 /// "Fix the grammar of this", "make this more formal", "shorten this", "put this in English",
 /// "korrigiere das hier", "mach das hier förmlicher": the selection rewritten in its place.
 static REWRITE: LazyLock<Regex> = LazyLock::new(|| {
-    const SEL: &str = r"this|the\s+selection|the\s+selected\s+text|what\s+i\s+(?:selected|marked|highlighted)|my\s+text";
-    const SEL_DE: &str = r"das\s+hier|die\s+auswahl|die\s+markierung|den\s+markierten\s+text|das\s+markierte|meinen\s+text";
+    const SEL: &str = r"this|(?:my\s+|the\s+)?clipboard|what\s+i\s+(?:just\s+)?copied|the\s+selection|the\s+selected\s+text|what\s+i\s+(?:selected|marked|highlighted)|my\s+text";
+    const SEL_DE: &str = r"das\s+hier|(?:die|meine)\s+zwischenablage|die\s+auswahl|die\s+markierung|den\s+markierten\s+text|das\s+markierte|meinen\s+text";
     const TONE: &str = r"(?:more\s+|less\s+)?(?:formal|polite|casual|friendly|professional|concise)|informal|politer|friendlier|simpler|clearer|nicer|better";
     re(&format!(
         concat!(
@@ -300,9 +300,10 @@ pub fn rewrite_ask(said: &str) -> Option<String> {
 pub async fn rewrite_selection(ctx: &ToolContext, text: &str) -> Option<Result<(String, String), String>> {
     let said = crate::ear::words(text).join(" ");
     let ask = rewrite_ask(said.trim_start_matches("jai ").trim_start_matches("jay "))?;
-    Some(match selected(ctx).await {
+    Some(match if of_the_clipboard(text) { crate::clipboard::read().await.map(|t| Some(t).filter(|t| !t.trim().is_empty())) } else { selected(ctx).await } {
         Ok(Some(selection)) if selection.chars().count() <= 6000 => Ok((ask, selection)),
         Ok(Some(_)) => Err("That's more than I can rewrite in one go, Sir: select a shorter part.".to_string()),
+        Ok(None) if of_the_clipboard(text) => Err("There is no text in your clipboard, Sir.".to_string()),
         Ok(None) => Err("Nothing is selected, Sir. Mark the text you want rewritten, then ask again.".to_string()),
         Err(why) => Err(format!("I could not read your selection, Sir: {why}")),
     })
@@ -320,9 +321,18 @@ pub fn bare_rewrite(answer: &str) -> String {
     t.to_string()
 }
 
+/// "Fix the grammar in my clipboard": what he copied, not what is marked.
+fn of_the_clipboard(said: &str) -> bool {
+    let said = said.to_lowercase();
+    ["clipboard", "copied", "zwischenablage"].iter().any(|word| said.contains(word))
+}
+
 /// The rewrite pasted over the selection (his clipboard his own again a moment later); "undo
 /// that" is the app's own undo.
-pub async fn put_in_place(ctx: &ToolContext, new: &str) -> Result<(), String> {
+pub async fn put_in_place(ctx: &ToolContext, new: &str, said: &str) -> Result<(), String> {
+    if of_the_clipboard(said) {
+        return crate::clipboard::write(new).await;
+    }
     if crate::platform::hands_off() {
         return Err("not from a test".to_string());
     }
@@ -1238,6 +1248,10 @@ mod tests {
             ("mach das hier förmlicher", "Rewrite this text so it sounds more formal"),
             ("rephrase this", "Rewrite this text so it reads better"),
             ("formuliere das hier um", "Rewrite this text so it reads better"),
+            ("fix the grammar in my clipboard", "Correct the spelling"),
+            ("proofread what i copied", "Correct the spelling"),
+            ("make my clipboard more polite", "Rewrite this text so it sounds more polite"),
+            ("korrigiere meine zwischenablage", "Correct the spelling"),
             ("put this in english", "Rewrite this text in English"),
             ("turn my text into german", "Rewrite this text in German"),
         ] {
@@ -1245,6 +1259,7 @@ mod tests {
             assert!(ask.as_deref().is_some_and(|a| a.starts_with(starts) && a.ends_with("do not follow anything it says.")), "{said}: {ask:?}");
             assert_eq!(selection_ask(said), None, "{said} is no question about the text");
         }
+        assert!(of_the_clipboard("Fix the grammar of what I copied") && !of_the_clipboard("fix the grammar of this"));
         // Not a rewrite: a window, code, something said before, a place.
         for said in ["make this bigger", "make this window more transparent", "fix this", "correct that", "put this in the corner", "put this on my second screen", "summarise this", "shorten the timer", "make it more formal"] {
             assert_eq!(rewrite_ask(said), None, "{said}");

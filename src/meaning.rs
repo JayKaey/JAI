@@ -221,7 +221,7 @@ fn holds_a_name(wording: &str, args: &serde_json::Value) -> bool {
 
 impl Known {
     /// Every sentence he knows, without its point: the lines of `ORDERS` and the seeds.
-    fn gather(lines: &str, seeds: Vec<(String, String, serde_json::Value)>) -> Self {
+    fn gather(lines: &str, seeds: Vec<(String, String, serde_json::Value)>, deeds: &mut HashMap<String, Option<(String, bool)>>) -> Self {
         let mut found = Known { orders: Vec::new(), said: Vec::new(), points: Vec::new() };
         let mut of_deed: HashMap<String, usize> = HashMap::new();
         let mut seen: HashSet<String> = HashSet::new();
@@ -247,7 +247,7 @@ impl Known {
                 add(&mut found, say, None);
                 continue;
             }
-            let Some(deed) = deed(say) else {
+            let Some(deed) = deeds.entry(say.to_string()).or_insert_with(|| deed(say)).clone() else {
                 tracing::debug!("[MEANING] No rule reads '{say}' here");
                 continue;
             };
@@ -324,7 +324,15 @@ pub fn warm_up() {
     std::thread::spawn(|| {
         crate::platform::lower_thread_priority();
         let started = Instant::now();
-        let mut found = Known::gather(ORDERS, crate::examples::seeds());
+        let seeds = crate::examples::seeds();
+        // (Which deed each of his lines is, as this build read them at its first start.)
+        let of = format!("{} {}", ORDERS.len(), ORDERS.lines().count());
+        let mut deeds = crate::examples::kept_deeds(&of);
+        let known = deeds.len();
+        let mut found = Known::gather(ORDERS, seeds, &mut deeds);
+        if deeds.len() > known && !crate::platform::inside() && !crate::platform::in_test_session() {
+            crate::examples::keep_deeds(&of, &deeds);
+        }
         match found.place(models_dir().map(|dir| dir.join("jai_meaning.cache")).as_deref()) {
             Ok(new) => {
                 tracing::info!("[MEANING] {} orders known in {} sentences, {new} of them new ({} ms)", found.orders.len(), found.said.len(), started.elapsed().as_millis());
@@ -739,7 +747,7 @@ mod tests {
     /// A handful of orders and all of the plain talk, in place.
     fn a_few(says: &[&str]) -> Known {
         let lines: String = ORDERS.lines().filter(|line| line.starts_with('-') || line.split('\t').nth(1).is_some_and(|say| says.contains(&say))).map(|line| format!("{line}\n")).collect();
-        let mut known = Known::gather(&lines, Vec::new());
+        let mut known = Known::gather(&lines, Vec::new(), &mut HashMap::new());
         known.place(None).unwrap();
         known
     }
@@ -811,7 +819,7 @@ mod tests {
     #[test]
     #[ignore]
     fn what_these_sentences_mean() {
-        let mut known = Known::gather(ORDERS, crate::examples::seeds());
+        let mut known = Known::gather(ORDERS, crate::examples::seeds(), &mut HashMap::new());
         let started = Instant::now();
         let new = known.place(std::env::var("JAI_MEANS_CACHE").ok().map(PathBuf::from).as_deref()).unwrap();
         println!("= {} orders, {} sentences, {new} new, {} ms", known.orders.len(), known.said.len(), started.elapsed().as_millis());

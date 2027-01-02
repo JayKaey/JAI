@@ -999,12 +999,9 @@ impl Brain {
         self.read_prompts(engine.url(), &cfg, &Self::system_prompt(&cfg)).await && crate::word_sums::learn(engine).await
     }
 
-    /// Inside the phone, as soon as the engine is there: it takes up what it had read before the app ended. What is missing it reads when
+    /// As soon as the engine is there it takes up what it had read before he ended. What is missing it reads when
     /// there is time for it (`read_prompts`).
     pub async fn recall(&self) {
-        if !crate::platform::inside() {
-            return;
-        }
         let began = Instant::now();
         let all = [(crate::runtime::SLOT_ROUTE, crate::examples::ROUTER.to_string()), (crate::runtime::SLOT_TALK, Self::system_prompt(&self.inner.config.snapshot())), (crate::runtime::SLOT_SIDE, crate::word_sums::EXAMPLES.to_string())];
         let mut unread = Vec::new();
@@ -1290,7 +1287,7 @@ impl Brain {
                 Ok((ask, selection)) => match one_shot(&self.inner.llm, &ask, &selection, 1200).await {
                     Some(answer) => {
                         let new = crate::kit_voice::bare_rewrite(&answer);
-                        match crate::kit_voice::put_in_place(&self.inner.tools, &new).await {
+                        match crate::kit_voice::put_in_place(&self.inner.tools, &new, &text).await {
                             Ok(()) => format!("{new}\nSpoken: Done, Sir."),
                             Err(why) => format!("{new}\nSpoken: Here it is, Sir: I couldn't put it in place ({why})."),
                         }
@@ -5305,8 +5302,10 @@ fn sound_intent(text: &str) -> Option<Intent> {
 /// Orders whose "mute" and "play" are neither the mixer's nor the music's: Sir's microphone in a
 /// call ("mute me in Discord") and chess ("play chess with me", "knight to f3" at the board).
 pub(crate) fn before_the_sound(text: &str) -> Option<(&'static str, Value)> {
-    crate::telephone::command(text)
-        .map(|a| (crate::telephone::TOOL, a))
+    // (An order with a link in it before all that reads words.)
+    crate::links::route(text)
+        .map(|route| (route.tool, route.args))
+        .or_else(|| crate::telephone::command(text).map(|a| (crate::telephone::TOOL, a)))
         // ("Put a clock on the TV": beside him, and no view over him.)
         .or_else(|| crate::tiles::command(text).map(|a| (crate::tiles::TOOL, a)))
         .or_else(|| crate::phone_sound::command(text).map(|a| (crate::phone_sound::TOOL, a)))
@@ -5366,7 +5365,8 @@ pub(crate) fn precision_music_intent(text: &str) -> Option<Intent> {
     if let Some(play) = wants_to_hear(text) {
         return precision_music_intent(&play);
     }
-    if !integration_router::has_music_language(text) { return None; }
+    // (A link is no song: `links`.)
+    if !integration_router::has_music_language(text) || crate::links::split(text).is_some() { return None; }
     let normalized = intents::normalize_phrase(text);
     // ("Play my playlist when I make a fist", "… when I leave the room": not now. "Play GTA 5": a game.
     // "Play the last recording", "play the last clip": a film of the screen.)
@@ -5799,7 +5799,7 @@ fn others_speak(tool: &str) -> bool {
     matches!(tool, "check_unread_emails" | "summarize_email" | "search_emails" | "check_whatsapp_messages" | "check_all_communications" | "notification_history" | "clipboard" | "clipboard_history" | "discord_call" | "read_aloud")
         || crate::discord_bot::is_tool(tool)
         || crate::away_mode::is_tool(tool)
-        || [crate::party_guests::TOOL, crate::read_later::TOOL, crate::feeds::TOOL, crate::voice_memos::TOOL, crate::whatsapp_media::TOOL].contains(&tool)
+        || [crate::party_guests::TOOL, crate::read_later::TOOL, crate::feeds::TOOL, crate::voice_memos::TOOL, crate::whatsapp_media::TOOL, crate::shown_picture::TOOL].contains(&tool)
 }
 
 /// What a plain yes to `last`, the reply of this `turn`, carries out: the question it ended with, or what it said it was

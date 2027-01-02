@@ -67,6 +67,15 @@ pub fn build(at: &str) -> Retained<UIViewController> {
 
 /// Sir wrote it, or touched a key that says it.
 pub fn chat(what: &str) {
+    asks(what, None);
+}
+
+/// … about a photo of his.
+pub fn photo(what: &str, photo: String) {
+    asks(what, Some(photo));
+}
+
+fn asks(what: &str, photo: Option<String>) {
     let what = what.trim().to_string();
     if what.is_empty() || now(|n| n.talk.waits()) {
         return;
@@ -81,7 +90,11 @@ pub fn chat(what: &str) {
     let at = now(|n| n.at.clone());
     with_the_pc(
         move |pc| {
-            let body = json!({ "text": what, "views": true, "at": at }).to_string();
+            let mut body = json!({ "text": what, "views": true, "at": at });
+            if let Some(photo) = photo {
+                body["image"] = json!(photo);
+            }
+            let body = body.to_string();
             Some(match pc.ask("POST", "/api/chat", Some(("application/json", body.as_bytes())), Duration::from_secs(190)) {
                 Ok((_, body)) => serde_json::from_slice(&body).unwrap_or_else(|_| json!({ "error": "The PC said nothing that can be read." })),
                 Err(why) => json!({ "error": why }),

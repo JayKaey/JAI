@@ -1725,7 +1725,8 @@ pub fn youtube_id(url: &str) -> Option<String> {
     } else if let Some(rest) = url.split("watch?v=").nth(1) {
         rest.split(['&', '#']).next()?
     } else {
-        let rest = url.split("youtu.be/").nth(1)?;
+        let after = |place: &str| url.split(place).nth(1);
+        let rest = after("youtu.be/").or_else(|| after("youtube.com/shorts/")).or_else(|| after("youtube.com/live/")).or_else(|| after("youtube.com/embed/")).or_else(|| after("youtube.com/"))?;
         rest.split(['?', '&', '#']).next()?
     };
     (id.len() == 11 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')).then(|| id.to_string())
@@ -3517,11 +3518,14 @@ mod tests {
 
     #[test]
     fn video_blocks_know_their_youtube_id_and_frames() {
-        for url in ["https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10", "https://youtu.be/dQw4w9WgXcQ?si=x", "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"] {
+        for url in ["https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10", "https://youtube.com/dQw4w9WgXcQ?is=x", "https://www.youtube.com/shorts/dQw4w9WgXcQ", "https://www.youtube.com/live/dQw4w9WgXcQ?feature=share", "https://youtu.be/dQw4w9WgXcQ?si=x", "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"] {
             assert_eq!(youtube_id(url).as_deref(), Some("dQw4w9WgXcQ"), "{url}");
         }
         assert_eq!(youtube_id("https://example.com/photo.jpg"), None);
         assert_eq!(youtube_id("https://youtu.be/short"), None, "ids are 11 characters");
+        for page in ["https://www.youtube.com/@BastiGHG", "https://www.youtube.com/feed/library", "https://www.youtube.com/results?search_query=x"] {
+            assert_eq!(youtube_id(page), None, "{page}");
+        }
         let frames = video_frames("dQw4w9WgXcQ");
         assert_eq!(frames.len(), 4);
         assert!(frames[0].ends_with("/hqdefault.jpg") && frames[3].ends_with("/3.jpg"));

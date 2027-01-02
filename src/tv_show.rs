@@ -881,6 +881,14 @@ async fn watch(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         there = crate::gui::far::out_there(crate::gui::far::Seat::Tv);
         words = said.map(|(_, words)| words).filter(|_| there.is_none() || args["move"] != true);
     }
+    // ("Play this on my TV https://…": `links`. What is no video of YouTube's opens in the browser there.)
+    if let Some(link) = args["link"].as_str() {
+        match crate::hud_board::youtube_id(link) {
+            Some(id) => crate::tv::send_video(ctx, &id, 0).await?,
+            None => crate::tv::send_page(ctx, link).await?,
+        }
+        return Ok(say(format!("On the TV: {link}"), "It's on the TV, Sir."));
+    }
     let (id, title, at) = if args["this"] == true {
         match playing(words.is_none() && there.is_none()).await {
             Some(found) => found,
@@ -927,7 +935,7 @@ async fn watch(ctx: &ToolContext, args: &Value) -> Result<String, String> {
 
 /// The video of YouTube's that plays here (or `waits`): its number, its title as its player says it, and how far it is
 /// (seconds).
-async fn playing(waits: bool) -> Option<(String, String, u32)> {
+pub(crate) async fn playing(waits: bool) -> Option<(String, String, u32)> {
     #[cfg(target_os = "linux")]
     {
         let all = tokio::task::spawn_blocking(crate::media::mpris::all).await.ok()?;

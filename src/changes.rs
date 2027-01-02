@@ -92,6 +92,31 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 /// Every change, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        date: "2027-01-02",
+        name: "He sings",
+        entries: &[
+            new("Your interpreter", "“Be my interpreter for Spanish”: he says what each of you says in the other's language.", "interpreter"),
+            new("What a video says", "“What is this video about?”, “what does he say about batteries?”: from what is said in it.", "video_words"),
+            new("Show him something", "In his app: point the camera at it and ask. He says what it is, reads, translates, explains.", "show_photo"),
+            added("“What's in the picture I copied?”", "The same for a picture in your clipboard, and for the questions after it."),
+            added("“What happened on this day?”", "Three moments of history aloud, the rest on a card. Or ask for the 20th of July."),
+            new("He sings", "“Sing me a song”: his built-in voice on real notes, over a piano. His songs, or your words.", "sing"),
+            added("A song about anything", "“Sing a song about my printer”, “sing a birthday song for Max”, or a lullaby."),
+            new("“What should I do next?”", "He names the one thing that presses most, and offers a hand with it. Also in his app.", "what_next"),
+            fixed("A link in an order", "“Play this on my TV” with a YouTube link plays that video. He had looked for a song so named."),
+            added("More to do with a link", "Open it, send it to your phone, save it for later, or ask what the video is about."),
+            better("“What did I miss?”", "He says who wrote how often, and then the newest."),
+            better("“I'm bored”", "He also offers a chess puzzle, a song quiz or the aim trainer now."),
+            added("“Fix the grammar in my clipboard”", "What you copied is rewritten where it is. Shorter, politer or in English works too."),
+            fixed("“I want to hear you from my headset”", "He goes back to it. He had taken that for an order to speak from every monitor."),
+            new("Your day on your phone", "More, then Today: lessons and what is cancelled, exams, homework, calendar, the weather.", "today_page"),
+            better("Hold down his icon on your phone", "Talk to him, the trackpad, what to do next, or the alarms, at once."),
+            better("He is ready sooner", "After a start his orders are there in 0.6 seconds instead of 15, his model in 0.7 instead of 13."),
+            fixed("Talk about your phone", "Telling a friend what you do with it no longer brings up the page to pair it."),
+            fixed("“Remove the widget” with none there", "He says that there is none, in plain words."),
+        ],
+    },
+    Release {
         date: "2027-01-01",
         name: "He listens to every word",
         entries: &[
@@ -2495,6 +2520,48 @@ pub const RELEASES: &[Release] = &[
 
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
+    Explanation {
+        id: "interpreter",
+        title: "Your interpreter",
+        what: "He stands between two people and says everything again in the other one's language, without his name before it. He hears which of the two languages it is. Both lines stand on a card, and it works the same when you talk to him in his app.",
+        say: &["Jay, be my interpreter for Spanish.", "Jay, interpret between German and Italian.", "Jay, stop interpreting."],
+        know: "He knows English, German, French, Spanish, Italian, Portuguese and Dutch. All of it is made on your PC, by a small language model: everyday sentences come out well, fine points may not. After ten quiet minutes he listens for his name alone again.",
+    },
+    Explanation {
+        id: "video_words",
+        title: "What a video says",
+        what: "He reads the subtitles of the YouTube video that plays, or of one whose link you give him, and tells you what it is about and what comes out of it. Ask what is said about one thing, and he looks up just that.",
+        say: &["Jay, what is this video about?", "Jay, give me the main points of this video.", "Jay, what does he say about batteries in this video?"],
+        know: "It needs subtitles, also ones YouTube made by itself, and yt-dlp on this PC. A long video is read in parts.",
+    },
+    Explanation {
+        id: "show_photo",
+        title: "Show him something",
+        what: "In his app, under More, touch Show him something and choose what you want to know: what it is, what it says, a translation, an explanation, or the solution of an exercise. The camera opens, and he answers on the Talk page, aloud. Words in the photo are read and worked with; for everything else a model of his looks at the picture. For five minutes you can go on asking about it.",
+        say: &["Jay, what's in the picture I copied?", "Jay, translate it to German.", "Jay, what does the picture say?"],
+        know: "The photo goes to your own PC alone, is kept in memory for five minutes and written down nowhere. What he sees he puts into words himself, and he can be wrong: check what matters.",
+    },
+    Explanation {
+        id: "today_page",
+        title: "Your day on your phone",
+        what: "The page Today in his app, under More, shows your day at one look: the weather, the lessons with their rooms, which of them are cancelled or changed and which one is on, your exams, the homework that is still open, your calendar and your reminders. Once the last lesson is over it shows the next school day.",
+        say: &["Jay, what do I have to do today?", "Jay, what should I do next?"],
+        know: "Touch a piece of homework when it is done, and it is done on the PC too. Lessons and exams come from WebUntis, so they need its login.",
+    },
+    Explanation {
+        id: "sing",
+        title: "He sings",
+        what: "He has a few songs of his own, a lullaby and a birthday song for whoever you name. Give him any words and he makes up a tune for them, always the same one for the same words. Ask for a song about something and he writes four lines about it first. Every syllable falls on its beat and on its note, in his built-in voice, and an electric piano plays along. Then say faster, slower, higher, lower, or to another tune.",
+        say: &["Jay, sing me a song.", "Jay, sing a birthday song for Max.", "Jay, sing a song about my 3D printer.", "Jay, sing these words: the bus is late again.", "Jay, sing it a bit faster.", "Jay, hum something."],
+        know: "Everything is made on this PC, while he sings. He sings on your phone and on the TV as well, wherever he speaks. Songs by other people he leaves to them: say “play” and the name. A stop ends it at once.",
+    },
+    Explanation {
+        id: "what_next",
+        title: "What should I do next?",
+        what: "He looks at what begins or falls due within three hours, at your exams of the next days and the homework that is still open, at messages nobody has read, at your flashcards and your to-do list. Then he names the one thing that presses most, and what follows it. Where he can help he asks, for instance whether to quiz you for the exam: a yes does it.",
+        say: &["Jay, what should I do next?", "Jay, anything important?", "Jay, what needs my attention?"],
+        know: "It is the one next thing. “What do I have to do today?” tells the whole day, and “plan my day” fills its free time.",
+    },
     Explanation {
         id: "headset",
         title: "You hear him without your headset",

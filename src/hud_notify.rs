@@ -183,7 +183,7 @@ const GROUP_LINES: usize = 3;
 /// Who a notification is from, how many it stands for, and what it says: its words before the
 /// first colon ("Discord", "WhatsApp from Max"; "Discord (3)" is three). None: a line without
 /// such a head.
-fn source(text: &str) -> Option<(&str, u32, &str)> {
+pub(crate) fn source(text: &str) -> Option<(&str, u32, &str)> {
     let (head, rest) = text.split_once(": ")?;
     if head.is_empty() || head.chars().count() > 36 || head.contains('\n') || rest.trim().is_empty() {
         return None;

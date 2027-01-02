@@ -207,7 +207,7 @@ pub fn small(said: &str) -> Option<String> {
             line(r"(?:happy\s+easter|frohe\s+ostern)", &["Happy Easter, Sir."]),
             line(r"(?:who\s+are\s+you|what(?:\s?s|\s+is)\s+your\s+name|(?:tell\s+me\s+(?:something\s+|more\s+)?about|introduce|describe)\s+(?:yourself|you)|wer\s+bist\s+du|wie\s+heißt\s+du|erzähl(?:e)?\s+(?:mir\s+)?(?:etwas\s+|was\s+)?(?:von|über)\s+dir|stell\s+dich\s+vor)", &["I'm J.A.I., Sir, your assistant on this PC."]),
             // (His yes carries the question out, `intents::offered_action`.)
-            line(r"(?:(?:i\s?m|i\s+am)\s+(?:(?:so|really|very|a\s+bit|a\s+little|just)\s+)*bored|(?:mir\s+ist|ich\s+habe)\s+(?:(?:so|echt|total)\s+)*langweil(?:ig|e))", &["Shall I ask you a riddle, Sir?", "Shall I tell you a joke, Sir?"]),
+            line(r"(?:(?:i\s?m|i\s+am)\s+(?:(?:so|really|very|a\s+bit|a\s+little|just)\s+)*bored|entertain\s+me|(?:give\s+me|find\s+me)\s+something\s+(?:fun\s+|cool\s+)?to\s+do|what\s+can\s+i\s+do\s+for\s+fun|unterhalte?\s+mich|(?:mir\s+ist|ich\s+habe)\s+(?:(?:so|echt|total)\s+)*langweil(?:ig|e))", &["Shall I start a chess puzzle, Sir?", "Shall I start a song quiz, Sir?", "Shall I ask you a riddle, Sir?", "Shall I open the aim trainer, Sir?", "Shall I tell you a joke, Sir?"]),
             line(r"(?:sleep\s+well|sweet\s+dreams|schlaf\s+(?:gut|schön)|träum\s+(?:was\s+)?schönes)", &["Good night, Sir."]),
             line(r"(?:wish\s+me\s+(?:good\s+)?luck|wünsch(?:e)?\s+mir\s+(?:viel\s+)?glück)", &["Good luck, Sir."]),
             line(r"(?:i\s?m\s+(?:fine|good|great|doing\s+(?:fine|well|great))|mir\s+geht(?:\s?s|\s+es)\s+(?:sehr\s+)?(?:gut|super|prima))", &["I'm glad to hear it, Sir."]),
@@ -234,7 +234,6 @@ pub fn small(said: &str) -> Option<String> {
             line(r"(?:do\s+you\s+(?:ever\s+)?sleep|are\s+you\s+(?:ever\s+)?tired|schläfst\s+du(?:\s+(?:auch|nie|manchmal))?|bist\s+du\s+müde)", &["Only when the PC does, Sir."]),
             line(r"(?:do\s+you\s+(?:like|love)\s+me|what\s+do\s+you\s+think\s+(?:of|about)\s+me|magst\s+du\s+mich)", &["I wouldn't work for anyone else, Sir."]),
             line(r"(?:welcome\s+(?:back|home)|willkommen\s+zurück|good\s+to\s+(?:see|have|hear)\s+you(?:\s+back)?|i\s+missed\s+you|did\s+you\s+miss\s+me)", &["It's good to have you here, Sir."]),
-            line(r"(?:(?:please\s+)?sing(?:\s+(?:me|us|mir))?(?:\s+(?:a\s+song|something|ein\s+lied|was|etwas))?|(?:can|could)\s+you\s+sing(?:\s+(?:me\s+)?(?:a\s+song|something))?|kannst\s+du\s+singen)", &["I'd rather spare you that, Sir. Shall I play some music?"]),
             line(r"(?:you(?:\s?re|\s+are)\s+welcome|no\s+problem|gern\s+geschehen|bitte\s+schön)", &["Very kind, Sir."]),
         ]
     });
@@ -615,8 +614,9 @@ mod tests {
         assert!(["Thank you, Sir.", "Most kind, Sir.", "I do my best, Sir."].contains(&said("Well done").as_str()));
         assert!(said("How old are you?").contains(crate::fleet::VERSION) && said("Are you an AI?").contains("software"));
         // (His yes carries the offer out.)
-        assert_eq!(crate::intents::offered_action(&said("Sing me a song")).map(|(tool, _)| tool), Some("control_music"));
-        assert_eq!(crate::intents::offered_action(&said("I'm so bored")).map(|(tool, _)| tool), Some(TOOL));
+        let offers: std::collections::BTreeSet<String> = ["I'm so bored", "entertain me", "Give me something to do", "mir ist langweilig", "I am bored"].iter().cycle().take(20).map(|asked| said(asked)).collect();
+        let deaf: Vec<&String> = offers.iter().filter(|offer| crate::intents::offered_action(offer).is_none()).collect();
+        assert!(offers.len() == 5 && deaf.is_empty(), "a yes does nothing after {deaf:?}");
         for other in ["Sorry?", "hello world in Rust", "how are you built", "What's up with Discord?", "that's all of them", "nothing else matters", "test my microphone", "good", "I'm fine with that", "bye bye baby lyrics"] {
             assert!(small(other).is_none(), "{other}: {}", said(other));
         }

@@ -164,7 +164,11 @@ pub async fn run(ctx: &crate::tools::ToolContext, args: &Value) -> Result<String
     match args["action"].as_str().unwrap_or("list") {
         "save" => {
             let front = ctx.focus.foreground();
-            let (url, title) = page(front.as_ref().map(|f| (f.title.as_str(), f.process.as_str())), &ctx.stark.features.bench.clips.entries(), ctx.focus.snapshot().last_opened_url_or_site.as_deref())?;
+            let (url, title) = match args["url"].as_str() {
+                // (A link he gave: `links`.)
+                Some(link) => (link.to_string(), crate::web_connector::host_of(link)),
+                None => page(front.as_ref().map(|f| (f.title.as_str(), f.process.as_str())), &ctx.stark.features.bench.clips.entries(), ctx.focus.snapshot().last_opened_url_or_site.as_deref())?,
+            };
             let new = keep(&url, &title)?;
             let n = items().len();
             Ok(say(format!("{} {title}\n{url}", if new { "Saved:" } else { "Already on the list:" }), format!("{} \"{title}\", Sir. {n} to read.", if new { "Saved" } else { "That is already on your list:" })))

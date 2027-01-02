@@ -649,6 +649,14 @@ pub async fn send_video(ctx: &ToolContext, id: &str, from: u32) -> Result<(), St
     }
 }
 
+/// A page of the web in the TV's own browser.
+pub async fn send_page(ctx: &ToolContext, link: &str) -> Result<(), String> {
+    let vault = ctx.pim.config().vault();
+    let tv = awake(vault).await?;
+    leave();
+    browse(vault, &tv, link).await
+}
+
 /// Whether the TV is on.
 pub async fn is_on() -> bool {
     matches!(reach().await, Some((_, true)))
@@ -1564,6 +1572,7 @@ pub fn definition() -> Value {
             "cover": {"type": "boolean", "description": "for music: the song's cover in large"},
             "of": {"type": "string", "description": "for show: screen, second monitor, or the program"},
             "topic": {"type": "string", "description": "for watch: the video"},
+            "link": {"type": "string", "description": "for watch: its address"},
             "text": {"type": "string", "description": "for say and sign: the words"},
             "to": {"type": "integer", "description": "the volume (0 to 100), the channel or the HDMI number"},
             "name": {"type": "string", "description": "for channel: its name, such as ZDF or RTL"},

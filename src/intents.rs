@@ -1373,6 +1373,9 @@ fn timer_command(s: &str) -> Option<Value> {
 /// Requests whose tool runs first, then the language model explains the result (screen text,
 /// clipboard contents, earlier conversation).
 pub fn upfront_tool(text: &str) -> Option<(&'static str, Value)> {
+    if let Some(link) = crate::links::asked(text) {
+        return Some(("read_webpage", json!({ "url": link })));
+    }
     let s = normalize(text);
     let inspect = |args: Value| Some(("inspect_screen_or_selection", args));
     // "Refactor the code I selected", "translate the highlighted text", "was bedeutet das markierte?"
@@ -6146,7 +6149,13 @@ pub fn reply_actions(reply: &str) -> Vec<ReplyAction> {
             continue;
         }
         let command = command.trim_end_matches(" for you").trim_end_matches(" now").trim_end_matches(" right away").trim_end_matches(", sir").trim_end_matches(" sir").to_string();
-        if let Some(Intent::Tool { name, args }) = parse(&command).or_else(|| resolve_fuzzy(&command)) {
+        let read = match parse(&command).or_else(|| resolve_fuzzy(&command)) {
+            Some(Intent::Tool { name, args }) => Some((name, args)),
+            // (What is done without a word, he may offer as well: "Shall I start a song quiz?")
+            Some(Intent::Silent(silent)) if offer == Some(true) => Some((silent.tool, silent.args)),
+            _ => None,
+        };
+        if let Some((name, args)) = read {
             // Quitting is never inferred from a reply.
             if !matches!(name, "shutdown_jai" | "control_jai_lifecycle") {
                 out.push(ReplyAction { offer: offer.unwrap_or(false), name, args });

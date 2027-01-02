@@ -243,11 +243,49 @@ fn kept_in() -> Option<std::path::PathBuf> {
     crate::meaning::models_dir().map(|dir| dir.join(KEPT))
 }
 
+/// What the file holds, where it fits: on a phone that of the same version (the PC worked it out), on a PC only what this very
+/// build wrote, since two builds of one version may read a sentence differently. (Worked out anew at every start, it took the
+/// processor 9 to 22 seconds, and he is started several times a day: measured 2027-01-02.)
+fn kept_file() -> Option<Value> {
+    let kept: Value = serde_json::from_slice(&std::fs::read(kept_in()?).ok()?).ok()?;
+    (crate::platform::inside() || kept["by"] == crate::fleet::BUILD).then_some(kept)
+}
+
+/// A call that holds a moment ("in ten minutes"): it was right on the day it was worked out.
+fn dated(args: &Value) -> bool {
+    match args {
+        Value::Number(n) => n.as_f64().is_some_and(|n| n >= 1_600_000_000.0),
+        Value::String(s) => s.as_bytes().windows(7).any(|w| w.starts_with(b"20") && w[2..4].iter().all(u8::is_ascii_digit) && w[4] == b'-' && w[5..].iter().all(u8::is_ascii_digit)) || s.split(|c: char| !c.is_ascii_digit()).any(|n| n.len() >= 12),
+        Value::Array(all) => all.iter().any(dated),
+        Value::Object(all) => all.values().any(dated),
+        _ => false,
+    }
+}
+
 /// Of this version's sentences, or none.
 fn kept(sentences: &[(String, &'static str)]) -> Option<Vec<Option<(String, Value)>>> {
-    let kept: Value = serde_json::from_slice(&std::fs::read(kept_in()?).ok()?).ok()?;
+    let kept = kept_file()?;
     let calls = kept["calls"].as_array().filter(|calls| kept["of"] == json!(of_these(sentences)) && calls.len() == sentences.len())?;
-    Some(calls.iter().map(|call| Some((call[0].as_str()?.to_string(), call[1].clone()))).collect())
+    let call = |call: &Value, say: &str| {
+        let (tool, args) = (call[0].as_str()?.to_string(), call[1].clone());
+        if dated(&args) { call_of(say) } else { Some((tool, args)) }
+    };
+    Some(calls.iter().zip(sentences).map(|(kept, (say, _))| call(kept, say)).collect())
+}
+
+/// What `meaning` made of its own lines, from the same file: `of` names the lines.
+pub fn kept_deeds(of: &str) -> HashMap<String, Option<(String, bool)>> {
+    let kept = kept_file().filter(|kept| kept["deeds_of"] == of).unwrap_or_default();
+    let deed = |deed: &Value| Some((deed[0].as_str()?.to_string(), deed[1].as_bool()?));
+    kept["deeds"].as_object().into_iter().flatten().map(|(say, kept)| (say.clone(), deed(kept))).collect()
+}
+
+/// Keeps them beside the calls, which are there by now (`seeds`).
+pub fn keep_deeds(of: &str, deeds: &HashMap<String, Option<(String, bool)>>) {
+    if let (Some(mut kept), Some(path)) = (kept_file(), kept_in()) {
+        (kept["deeds_of"], kept["deeds"]) = (json!(of), json!(deeds));
+        let _ = std::fs::write(path, kept.to_string());
+    }
 }
 
 /// What these sentences are, and the version that reads them.
@@ -268,11 +306,11 @@ fn build() -> Index {
     sentences.extend(crate::changes::EXPLANATIONS.iter().flat_map(|e| e.say).map(|say| (say.trim_start_matches("Jay, ").to_string(), "")));
     let mut seen = HashSet::new();
     sentences.retain(|(say, _)| seen.insert(key(say)));
-    let calls = kept(&sentences).filter(|_| crate::platform::inside()).unwrap_or_else(|| {
+    let calls = kept(&sentences).unwrap_or_else(|| {
         let calls: Vec<Option<(String, Value)>> = sentences.iter().map(|(say, _)| call_of(say)).collect();
         if !cfg!(test) && !crate::platform::in_test_session() && !crate::platform::inside() {
             if let Some(path) = kept_in() {
-                let _ = std::fs::write(&path, json!({ "of": of_these(&sentences), "calls": calls }).to_string());
+                let _ = std::fs::write(&path, json!({ "of": of_these(&sentences), "by": crate::fleet::BUILD, "calls": calls }).to_string());
                 // (Those of the versions before it are of no use to anybody.)
                 let old = path.parent().and_then(|dir| std::fs::read_dir(dir).ok()).into_iter().flatten().flatten().map(|file| file.path());
                 old.filter(|file| *file != path && file.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("jai_examples-") && name.ends_with(".json"))).for_each(|file| _ = std::fs::remove_file(file));
@@ -860,6 +898,17 @@ pub fn command(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_was_worked_out_once_is_right_later_too() {
+        // A moment is worked out anew, a day that was named and everything else is not.
+        for late in [json!({ "due_ms": 1798904700000i64 }), json!({ "offer": { "start_time": "2027-01-08 15:00" } }), json!({ "id": "note_1798841615678_0" }), json!({ "until": 1798873200 })] {
+            assert!(dated(&late), "{late}");
+        }
+        for plain in [json!({ "at": "16:00", "day": "tomorrow" }), json!({ "level": 2048, "year": "2024" }), json!({ "n": 100.5, "list": ["a", 7] }), json!(null)] {
+            assert!(!dated(&plain), "{plain}");
+        }
+    }
 
     fn tools_shown(said: &str) -> Vec<String> {
         brief(said, &crate::tools::definitions_with(Vec::new())).tools

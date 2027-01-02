@@ -11,14 +11,14 @@ use crate::{device, screens, sign};
 use block2::{DynBlock, RcBlock};
 use dispatch2::{DispatchQueue, DispatchTime};
 use objc2::rc::{Allocated, Retained};
-use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::runtime::{AnyObject, Bool, ProtocolObject};
 use objc2::{define_class, msg_send, sel, ClassType, MainThreadMarker, MainThreadOnly, Message};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_location::{CLAuthorizationStatus, CLLocation, CLLocationManager, CLLocationManagerDelegate};
 use objc2_foundation::{NSArray, NSAttributedString, NSData, NSDictionary, NSError, NSObject, NSObjectProtocol, NSString, NSURL, NSUserDefaults};
 use objc2_ui_kit::{
     NSDirectionalEdgeInsets, NSDirectionalRectEdge, NSFontAttributeName, NSObjectUIAccessibility, UIAccessibilityTraitButton, UIAccessibilityTraitSelected, UIAlertAction, UIAlertActionStyle, UIAlertController, UIAlertControllerStyle, UIApplication, UIApplicationDelegate,
-    UIApplicationLaunchOptionsKey, UIApplicationOpenURLOptionsKey, UIApplicationState, UIButton, UIButtonConfiguration, UIColor, UIControlEvents, UIDevice, UIFont,
+    UIApplicationLaunchOptionsKey, UIApplicationOpenURLOptionsKey, UIApplicationShortcutItem, UIApplicationState, UIButton, UIButtonConfiguration, UIColor, UIControlEvents, UIDevice, UIFont,
     UIFontWeightMedium, UIImage, UIImageSymbolConfiguration, UIImageSymbolWeight, UIScreen, UITabBar, UITabBarDelegate, UITabBarItem,
     UIView, UIViewAnimationOptions, UIViewAutoresizing, UIViewController, UIVisualEffectView, UIWindow,
 };
@@ -860,6 +860,25 @@ define_class!(
         #[unsafe(method(application:handleEventsForBackgroundURLSession:completionHandler:))]
         fn carried(&self, _app: &UIApplication, _name: &NSString, done: &DynBlock<dyn Fn()>) {
             crate::night::carried(done.copy());
+        }
+
+        /// One of the keys his icon shows while it is held down (Info.plist). The app may only just be starting: its pages first.
+        #[unsafe(method(application:performActionForShortcutItem:completionHandler:))]
+        fn quick(&self, _app: &UIApplication, item: &UIApplicationShortcutItem, done: &DynBlock<dyn Fn(Bool)>) {
+            let key = item.r#type().to_string();
+            after(400, move || match key.as_str() {
+                "listen" => {
+                    link("jai://listen");
+                }
+                "touch" => screens::goes("touch"),
+                "alarm" => screens::goes("alarm"),
+                "next" => {
+                    screens::lies_over(Some("talk"));
+                    crate::talking::chat("What should I do next?");
+                }
+                _ => {}
+            });
+            done.call((Bool::YES,));
         }
 
         #[unsafe(method(application:openURL:options:))]

@@ -1388,6 +1388,7 @@ impl Jai {
             || crate::chess::awaits()
             || crate::journal::running()
             || crate::drill::running()
+            || crate::interpreter::running()
             || crate::song_quiz::running()
     }
 
@@ -3101,6 +3102,14 @@ impl Jai {
             self.rest_state();
             return;
         }
+        // The interpreter: whoever speaks, in whatever voice, is said again in the other's language.
+        if crate::interpreter::running() {
+            crate::hud_lines::speech_over();
+            crate::hud_lines::settled(&transcript.text);
+            let line = crate::interpreter::says(self.tools(), &transcript.text, Some(&transcript.language)).await;
+            self.speak_standalone(&line, true, Trigger::Input(InputSource::Voice));
+            return;
+        }
         // The voice journal: what Sir says is his answer to the question he was asked.
         if let Some(line) = typed_voice.then(|| crate::journal::heard(&transcript.text)).flatten() {
             crate::hud_lines::speech_over();
@@ -3683,6 +3692,14 @@ impl Jai {
         let why = crate::fleet::locked(self.config()).map(String::from).or_else(|| brain.is_none().then(|| crate::admin::turned_away(self.config(), &text)).flatten());
         if let Some(why) = why {
             self.speak_standalone(&why, true, Trigger::Input(source));
+            return;
+        }
+        if brain.is_none() && crate::interpreter::running() {
+            let (app, said) = (self.clone(), text.to_string());
+            tokio::spawn(async move {
+                let line = crate::interpreter::says(app.tools(), &said, None).await;
+                app.speak_standalone(&line, true, Trigger::Input(source));
+            });
             return;
         }
         // The maths drill's or the song quiz's answer, typed (a spoken one was taken in

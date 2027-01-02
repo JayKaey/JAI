@@ -9,6 +9,10 @@ use std::collections::HashMap;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Id {
     More,
+    /// His day: school, what is due, the calendar.
+    Today,
+    /// A photo and a question about it.
+    Show,
     Settings,
     /// One group of his settings ("LOOK").
     His(String),
@@ -109,6 +113,8 @@ pub enum Act {
     Photo,
     /// A photo of which the PC gets the text alone.
     Words,
+    /// The camera, for a photo he is asked this about ("": what stands in the page's own line).
+    Looks(&'static str),
     File,
     LogsOut,
     /// The timers in place of the alarms, or back.
@@ -279,6 +285,7 @@ pub struct Know {
 
 const STATE: &str = "/api/state";
 const SETTINGS: &str = "/api/settings";
+const TODAY: &str = "/api/today";
 const THEMES: &str = "/api/themes";
 const PHONES: &str = "/api/phones";
 const TV_APP: &str = "/api/tv/app";
@@ -334,6 +341,7 @@ pub fn sources(id: &Id, know: &Know) -> Vec<(String, u64)> {
         // (The pages below it open full: what they show is there before they are touched.)
         Id::More if pc && !know.guest() => all.extend([SETTINGS.into(), THEMES.into(), PHONES.into(), know.app_path()].into_iter().filter(|path| know.of(path).is_null()).map(|path: String| (path, 0))),
         Id::Alarms => all.push((ALARMS.into(), 5)),
+        Id::Today => all.push((TODAY.into(), 60)),
         Id::Settings if pc && !know.guest() => {
             // (While the PC puts a new version here it says how far it is.)
             all.push((know.app_path(), if know.app()["doing"].is_string() { 2 } else { 0 }));
@@ -468,6 +476,51 @@ fn workout(know: &Know) -> Vec<Group> {
     ]
 }
 
+/// His day, as the PC tells it: a group for each part that holds something.
+fn today(day: &Value) -> Vec<Group> {
+    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+    let each = |of: &Value| of.as_array().cloned().unwrap_or_default();
+    if day.is_null() {
+        return vec![group("", vec![Row::Says("One moment.".into())], "")];
+    }
+    let mut groups = vec![group("", vec![Row::Fact { name: text(&day["day"]), is: text(&day["weather"]) }], "")];
+    let lessons = each(&day["school"]["lessons"]);
+    if !lessons.is_empty() {
+        let free = lessons.iter().all(|l| l["off"] == true);
+        let rows = lessons.iter().map(|l| {
+            let is = match (l["off"] == true, l["changed"] == true, text(&l["room"])) {
+                (true, ..) => "cancelled".to_string(),
+                (_, true, room) => format!("{room}{}changed", if room.is_empty() { "" } else { ", " }),
+                (.., room) => room,
+            };
+            let now = if l["now"] == true { " (now)" } else { "" };
+            Row::Fact { name: format!("{}–{}  {}{now}", text(&l["from"]), text(&l["to"]), text(&l["what"])), is }
+        });
+        groups.push(group(&format!("School {}", text(&day["school"]["day"])), rows.collect(), if free { "All of it is cancelled." } else { "" }));
+    }
+    let (exams, work): (Vec<Value>, Vec<Value>) = each(&day["due"]).into_iter().partition(|d| d["exam"] == true);
+    if !exams.is_empty() {
+        groups.push(group("Exams", exams.iter().map(|d| Row::Fact { name: text(&d["subject"]), is: text(&d["when"]) }).collect(), ""));
+    }
+    if !work.is_empty() {
+        let rows = work.iter().map(|d| Row::Key {
+            icon: "", colour: None, name: format!("{}: {}", text(&d["subject"]), text(&d["text"])), more: text(&d["when"]), on: Mark::Tick(false),
+            act: Act::Posts { path: TODAY, body: json!({ "id": d["id"], "done": true }), anew: TODAY },
+        });
+        groups.push(group("Homework", rows.collect(), "Touch what you have done."));
+    }
+    for (title, of) in [("Calendar", &day["events"]), ("Reminders", &day["reminders"])] {
+        let rows: Vec<Row> = each(of).iter().map(|e| Row::Fact { name: text(&e["what"]), is: text(&e["when"]) }).collect();
+        if !rows.is_empty() {
+            groups.push(group(title, rows, ""));
+        }
+    }
+    if groups.len() == 1 {
+        groups.push(group("", vec![Row::Says("Nothing stands for today.".into())], ""));
+    }
+    groups
+}
+
 pub fn page(id: &Id, know: &Know) -> Page {
     let (pc, sir) = (!know.alone(), !know.guest());
     let s = know.state();
@@ -485,6 +538,7 @@ pub fn page(id: &Id, know: &Know) -> Page {
                 ask.push(does("clock", "What I missed", Act::Asks("What did I miss?")));
             }
             if sir {
+                ask.push(does("checklist", "What to do next", Act::Asks("What should I do next?")));
                 ask.push(does("square.and.pencil", "Write a note", Act::Fills("Note: ")));
             }
             let answers = s["auto_responder"].as_str().filter(|_| sir).map(|who| format!("He is answering your messages: {who}.")).unwrap_or_default();
@@ -497,6 +551,9 @@ pub fn page(id: &Id, know: &Know) -> Page {
             }
             let mut here = Vec::new();
             if sir {
+                if pc {
+                    here.push(leads("camera", "Show him something", Act::Opens(Id::Show)));
+                }
                 here.push(leads("viewfinder", "Scan a code or a page", Act::Opens(Id::Scan)));
                 here.push(leads("dumbbell", "Workout", Act::Opens(Id::Workout)));
             }
@@ -507,7 +564,7 @@ pub fn page(id: &Id, know: &Know) -> Page {
                 (false, None) => format!("Signed in as {}. J.A.I. answers what Sir allows you.", text(&s["name"])),
             };
             ("More", vec![
-                group("", vec![leads("gearshape", "Settings", Act::Opens(Id::Settings))], ""),
+                group("", if sir { vec![leads("calendar", "Today", Act::Opens(Id::Today)), leads("gearshape", "Settings", Act::Opens(Id::Settings))] } else { vec![leads("gearshape", "Settings", Act::Opens(Id::Settings))] }, ""),
                 group("Ask him", ask, &answers),
                 group(if pc { "Your PC" } else { "" }, his, ""),
                 group(&format!("This {}", know.device), here, &note),
@@ -664,6 +721,14 @@ pub fn page(id: &Id, know: &Know) -> Page {
                 rows.push(does("doc.viewfinder", "A page of text", Act::Paper));
             }
             ("Scan", vec![group("", rows, &know.note)])
+        }
+        Id::Today => ("Today", today(know.of(TODAY))),
+        Id::Show => {
+            let ask = [("questionmark.circle", "What is this?"), ("text.viewfinder", "What does it say?"), ("character.book.closed", "Translate it"), ("lightbulb", "Explain it"), ("function", "Solve it")];
+            ("Show him something", vec![
+                group("Point the camera at it", ask.map(|(icon, what)| does(icon, what, Act::Looks(what))).into(), "He answers on the Talk page. Ask on there: “and what colour is it?”"),
+                group("Your own question", vec![field("About it", "ask", "", false), does("camera", "Take a photo", Act::Looks("")), does("photo", "Choose a photo", Act::Words)], ""),
+            ])
         }
         Id::Workout => ("Workout", workout(know)),
         Id::Alarms => ("Alarm", alarms(know)),
@@ -1253,6 +1318,37 @@ mod tests {
         let colours = page(&Id::Colours, &k);
         assert!(matches!(&colours.groups[0].rows[..], [Row::Key { on: Mark::None, .. }, Row::Key { on: Mark::Chosen, name, .. }] if name == "Mono"));
         assert_eq!(names(&page(&Id::Lists, &know(&[]))), ["No lists yet."]);
+    }
+
+    #[test]
+    fn a_photo_is_shown_to_him_with_a_question() {
+        let know = know(&[]);
+        let page = page(&Id::Show, &know);
+        assert_eq!(names(&page), ["What is this?", "What does it say?", "Translate it", "Explain it", "Solve it", "About it", "Take a photo", "Choose a photo"]);
+        assert!(matches!(&page.groups[0].rows[2], Row::Key { act: Act::Looks("Translate it"), .. }));
+        assert!(names(&super::page(&Id::More, &know)).contains(&"Show him something".to_string()));
+    }
+
+    #[test]
+    fn his_day_stands_on_one_page() {
+        assert_eq!(names(&page(&Id::Today, &know(&[]))), ["One moment."]);
+        let day = json!({
+            "day": "Monday, 4 January", "weather": "3 °, cloudy",
+            "school": { "day": "today", "lessons": [{ "from": "8:00", "to": "9:35", "what": "Physics", "room": "R104", "now": true }, { "from": "9:55", "to": "10:40", "what": "English", "room": "R012", "off": true }, { "from": "10:45", "to": "11:30", "what": "Maths", "room": "R210", "changed": true }] },
+            "due": [{ "id": "a", "exam": true, "subject": "Biology", "text": "", "when": "Thu 7 Jan" }, { "id": "b", "exam": false, "subject": "English", "text": "page 12", "when": "tomorrow" }],
+            "events": [{ "what": "Dentist", "when": "15:30" }], "reminders": [],
+        });
+        let shown = page(&Id::Today, &know(&[(TODAY, day)]));
+        assert_eq!(names(&shown), ["Monday, 4 January", "8:00–9:35  Physics (now)", "9:55–10:40  English", "10:45–11:30  Maths", "Biology", "English: page 12", "Dentist"]);
+        assert_eq!(shown.groups.iter().map(|g| g.title.as_str()).collect::<Vec<_>>(), ["", "School today", "Exams", "Homework", "Calendar"]);
+        let is = |row: &Row| if let Row::Fact { is, .. } = row { is.clone() } else { String::new() };
+        assert_eq!(shown.groups[1].rows.iter().map(is).collect::<Vec<_>>(), ["R104", "cancelled", "R210, changed"]);
+        assert!(matches!(&shown.groups[3].rows[0], Row::Key { on: Mark::Tick(false), act: Act::Posts { path: TODAY, body, .. }, .. } if *body == json!({ "id": "b", "done": true })));
+        let empty = page(&Id::Today, &know(&[(TODAY, json!({ "day": "Sunday, 3 January", "weather": null, "school": null, "due": [], "events": [], "reminders": [] }))]));
+        assert_eq!(names(&empty), ["Sunday, 3 January", "Nothing stands for today."]);
+        // (A guest has no day of Sir's.)
+        assert!(names(&page(&Id::More, &know(&[]))).contains(&"Today".to_string()));
+        assert!(!names(&page(&Id::More, &know(&[(STATE, json!({ "role": "guest", "name": "Max" }))]))).contains(&"Today".to_string()));
     }
 
     /// Each part of the Control page, as the PC and the TV say it is.

@@ -2302,6 +2302,13 @@ It goes on listening behind other apps and with the screen off, and works withou
   volume to 40" runs them; a Shortcut that is missing is reported, never pretended.
 - **Find my phone:** "find my phone" ("wo ist mein Handy") makes it ring, buzz and flash its torch
   for half a minute, while the app is open or he listens there.
+- **Show him something.** More > Show him something: the camera, and a question. Words in the photo are read and
+  worked with by the language model (translate, explain, solve, sum up), everything else the picture model looks
+  at. Further questions go on about the same photo for five minutes (`src/shown_picture.rs`). On the PC the same
+  goes for a picture you copied.
+- **Today.** More > Today shows the day: the weather, the lessons with rooms and what is cancelled, exams, open
+  homework (a touch ticks it off, on the PC too), the calendar and the reminders (`src/today.rs`, `/api/today`).
+- **His icon, held down,** offers: talk to him, the trackpad, what to do next, the alarms.
 - **Hey Siri, Jay:** Shortcuts app > + > Open URLs > `jai://listen`, named "Jay".
 - **What iOS allows:** a call (iOS confirms), FaceTime, a message or WhatsApp with the text filled in
   (you tap send), mail, links, known apps, Maps, music play/pause/next and library songs, alarms and timers,
@@ -4228,6 +4235,22 @@ take the language model a few seconds.
   ticks it off, and at "I finished my homework" he offers to tick off all of it. Without a day it is due by the subject's next lesson. "Undo that" takes it back.
 - **What today holds.** "What do I have to do today?" tells what still stands there: your calendar,
   school, reminders and the open items of your to-do list. With nothing there he offers to plan the day.
+- **He sings.** "Sing me a song", "Sing me to sleep", "Sing a birthday song for Max", "Sing a song about my
+  cat", "Sing these words: …", "Hum something"; then "Sing it again", "faster", "slower", "higher", "lower",
+  "to another tune". The tune is composed here: stressed syllables on the beat, the tones of the chord where it
+  counts, and the last line home on the keynote. He only sings his own songs and your words.
+- **Interpreter.** "Be my interpreter for Spanish", "Interpret between German and Italian": whatever is said, in
+  whatever voice, he says in the other language, until "Stop interpreting" or ten quiet minutes. Whisper has only
+  those two languages to choose from meanwhile (`src/interpreter.rs`).
+- **What a video says.** "What is this video about?", "What does he say about batteries in this video?", or with a
+  link: from its subtitles, which yt-dlp fetches without the film (`src/video_words.rs`).
+- **This day.** "What happened on this day?", "What happened on the 20th of July?", "Who was born on this day?":
+  three of Wikipedia's list aloud, all of it on a card.
+- **What to do next.** "What should I do next?" and "Anything important?" tell the one thing that presses
+  most: what begins or falls due soon, an exam or homework of the next days, unread messages, cards to go
+  over, the to-do list. Where he can help he asks, and a yes does it.
+- **Links in an order.** "Play this on my TV https://…", "open …", "send … to my phone", "save … for later",
+  "what is this video about …", or the link alone. A YouTube link goes to the TV's own app.
 - **Plan my day.** Today's events, WebUntis lessons, due reminders and flashcards, with the free
   gaps until 21:00 filled by proposed blocks on a PLAN // TODAY card. "Accept the plan" turns the
   blocks still ahead into reminders.
