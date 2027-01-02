@@ -95,6 +95,7 @@ pub const RELEASES: &[Release] = &[
         date: "2027-01-02",
         name: "He sings",
         entries: &[
+            new("He plans your rides", "“Plan me a ride of two hours”: a round on small, bending roads, drawn, and on your phone.", "ride_planner"),
             better("Typing mistakes", "“paly some music”, “set a timr for 5 minuts”: swapped and missing letters no longer stop him."),
             better("More German as you say it", "“Nochmal das Lied”, “wechsle das Theme”, “mach den zweiten Monitor aus” and others."),
             added("A word about northern lights", "“Tell me when there are northern lights”: in the evening, when you may see them from home."),
@@ -4620,6 +4621,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "Everything he shows is built anew, the way the films' designers built Stark's screens. Structure is white: frames, rules and text. Your yellow is kept for what is live, selected or measured, and red for faults alone. Lines of light have a white-hot middle and a real glow that falls off through yellow into amber. Every window is numbered, opens about the core and is tied to it by a line, and nothing appears at once: a window is a spark, then a line, then a frame, then its rows.",
         say: &["Jay, switch to the black and white theme.", "Jay, make the interface yellow.   (your yellow, any time)", "Jay, set theme to arc reactor.   (or hot rod, gamma, vibranium, ember, graphite)"],
         know: "Every mark reads something real: the core's scale ring is the clock, the white ticks round it are your voice, the line under a window says what it is and how old. The themes you saved before still load, and so does a theme named in your settings from before today.",
+    },
+    Explanation {
+        id: "ride_planner",
+        title: "He plans your rides",
+        what: "Say how long or how far, and he plans a round from home on small roads without motorways. He asks for several, each towards another side, and takes the one with the most bends that rides little of its way twice. You see it drawn, with the towns on it, its length, the time and how much it bends, and he says whether rain is likely meanwhile. “Another ride” begins elsewhere, and a yes to his question sends it to your phone as a link for its map.",
+        say: &["Jay, plan me a ride of two hours.", "Jay, plan a motorcycle tour of 100 km to the south.", "Jay, another ride.", "Jay, send the ride to my phone.", "Jay, save the ride.   (a GPX file for a navigator)"],
+        know: "The roads come from OpenStreetMap by a free route service, which is told where the round begins. Its times are for riding without a break. On the phone the map goes by three places of the round, so it may choose another road between them; the GPX file holds every bend.",
     },
     Explanation {
         id: "count_reps",

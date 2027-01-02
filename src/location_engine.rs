@@ -1473,7 +1473,8 @@ pub fn upfront(text: &str) -> Option<(&'static str, Value)> {
         return None;
     }
     let day = day_asked(&lower);
-    if RIDE.is_match(text) {
+    // ("Plan me a motorcycle ride of two hours" is for the planner of rides.)
+    if RIDE.is_match(text) && crate::ride_planner::command(&crate::intents::normalize_phrase(text)).is_none() {
         let mode = if ["motorcycle", "motorbike", "motorrad", "ride", "riding"].iter().any(|w| lower.contains(w)) {
             "motorcycle"
         } else if lower.contains("bike") || lower.contains("fahrrad") || lower.contains("cycle") {

@@ -856,6 +856,7 @@ impl HudApp {
                 fireworks_view::show(ctx);
                 big_words_view::show(ctx);
                 mc_craft_view::show(ctx);
+                ride_view::show(ctx);
                 maker::show(ctx, &rt);
                 widget_view::show_windows(ctx, &self.widget_host);
                 simlab_view::show_simulations(ctx, &self.widget_host);

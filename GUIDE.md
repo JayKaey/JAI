@@ -4279,6 +4279,10 @@ take the language model a few seconds.
   the BBC's open list of ten thousand (for a German dish, or one that is not in it, from a page of
   the web that marks its parts for machines), says what it needs and goes through it: "next step", "go back a step", "step 3",
   "what do I need?", "how much flour?", "stop cooking". A step with a time in it ends with "Shall I set a timer for 20 minutes?".
+- **Rides.** "Plan me a ride of two hours", "plan a motorcycle tour of 100 km to the south", "plan mir eine Motorradtour": a round from home
+  on small roads without motorways (`src/ride_planner.rs`, drawn by `src/gui_ride.rs`). Of three or four rounds the public Valhalla router
+  makes, each towards another side, he takes the one with the most bends, the right length and little ridden twice, and says whether rain is
+  likely. "Another ride", "send the ride to my phone" (a link for its map), "save the ride" (a GPX file in Documents/Rides).
 - **The sky tonight.** "Are there northern lights tonight?" gives the strongest hours of the night from NOAA's forecast against what it
   takes where you live; "Is the ISS visible tonight?" opens its passes. "Tell me when there are northern lights" has him
   look each evening and say so when they may be seen from home (off at first).

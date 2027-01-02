@@ -575,6 +575,9 @@ pub fn page(id: &Id, know: &Know) -> Page {
             let mut ask = vec![does("cloud.sun", "Weather here", Act::Asks("How's the weather where I am?"))];
             if sir {
                 ask.push(does("motorcycle", "Good weather to ride?", Act::Asks("How is the weather for riding my motorcycle right now and later today?")));
+                if pc {
+                    ask.push(does("road.lanes.curved.right", "Plan a ride of two hours", Act::Asks("Plan me a ride of two hours")));
+                }
                 ask.push(does("graduationcap", "When to leave for school", Act::Asks("When do I need to leave for school tomorrow?")));
             }
             if sir && pc {
