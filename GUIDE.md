@@ -4272,6 +4272,12 @@ take the language model a few seconds.
   link: from its subtitles, which yt-dlp fetches without the film (`src/video_words.rs`).
 - **This day.** "What happened on this day?", "What happened on the 20th of July?", "Who was born on this day?":
   three of Wikipedia's list aloud, all of it on a card.
+- **Cooking along.** "Let's cook pancakes", "cook a risotto with me", "lass uns Kartoffelsuppe kochen": he takes a recipe from
+  the BBC's open list of ten thousand (for a German dish, or one that is not in it, from a page of
+  the web that marks its parts for machines), says what it needs and goes through it: "next step", "go back a step", "step 3",
+  "what do I need?", "how much flour?", "stop cooking". A step with a time in it ends with "Shall I set a timer for 20 minutes?".
+- **The sky tonight.** "Are there northern lights tonight?" gives the strongest hours of the night from NOAA's forecast against what it
+  takes where you live; "Is the ISS visible tonight?" opens its passes.
 - **What to do next.** "What should I do next?" and "Anything important?" tell the one thing that presses
   most: what begins or falls due soon, an exam or homework of the next days, unread messages, cards to go
   over, the to-do list. Where he can help he asks, and a yes does it.

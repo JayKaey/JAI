@@ -1390,6 +1390,8 @@ fn in_other_words(s: &str) -> Option<String> {
             (r"^(?:get rid of|shut) this window$".into(), "close this window"),
             // (What his log of ten days had and he did not read.)
             (r"^(?:(?:show|give)(?: me)?|set|start|make|put up|begin) (?:a |an |the |my )?(?:timer|countdown|count down|clock) (?:until|till|to|for) (?:the )?new years?(?: eve| day)?$".into(), "start a countdown to new year"),
+            (r"^(?:can (?:i|we)|will (?:i|we)) see the (?:iss|(?:international )?space station)(?: (?:here|tonight|today|tomorrow|now))*$|^(?:is|will|does) the (?:iss|(?:international )?space station) (?:be )?(?:visible|fly(?:ing)?(?: over| by)?|pass(?:ing)?(?: over| by)?|come (?:over|by))(?: (?:us|here|tonight|today|tomorrow|now))*$".into(), "when can i see the iss"),
+            (r"^block (?:all |my |the )*distract(?:ions|ing (?:apps|sites|websites|programs|games)) for (?P<t>.+)$".into(), "start a focus session for $t"),
             (r"^(?:fight|paint|fine|mind|sign) ((?:my|the) [\p{L} ]+?) (?:with|in|on) (?:your|the) (?:camera|webcam)$".into(), "find $1 with your camera"),
             (r"^(?:fight|fine) (my \p{L}+(?: \p{L}+)?)$".into(), "find $1"),
             (r"^((?:de)?activate .+) j$".into(), "$1"),

@@ -95,6 +95,9 @@ pub const RELEASES: &[Release] = &[
         date: "2027-01-02",
         name: "He sings",
         entries: &[
+            new("He cooks along", "“Let's cook pancakes”: what it needs, then step by step at your pace, with the timers.", "cook_along"),
+            added("“Are there northern lights tonight?”", "From the space weather forecast: what is expected, and what it takes where you live."),
+            better("“Is the ISS visible tonight?”", "He shows when you can see it. And “block distractions for an hour” works too."),
             better("App updates reach a locked iPad or iPhone", "He keeps it awake meanwhile, and leaves it alone on the night before an alarm."),
             new("A theme from the album cover", "“Wear the colours of the song”: his light takes them from the cover, song after song.", "cover_theme"),
             better("He reads every order faster", "Less than half the work for each sentence, and the first start after an update is quicker."),
@@ -4610,6 +4613,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "Everything he shows is built anew, the way the films' designers built Stark's screens. Structure is white: frames, rules and text. Your yellow is kept for what is live, selected or measured, and red for faults alone. Lines of light have a white-hot middle and a real glow that falls off through yellow into amber. Every window is numbered, opens about the core and is tied to it by a line, and nothing appears at once: a window is a spark, then a line, then a frame, then its rows.",
         say: &["Jay, switch to the black and white theme.", "Jay, make the interface yellow.   (your yellow, any time)", "Jay, set theme to arc reactor.   (or hot rod, gamma, vibranium, ember, graphite)"],
         know: "Every mark reads something real: the core's scale ring is the clock, the white ticks round it are your voice, the line under a window says what it is and how old. The themes you saved before still load, and so does a theme named in your settings from before today.",
+    },
+    Explanation {
+        id: "cook_along",
+        title: "He cooks along",
+        what: "Name a dish: he finds a recipe on the web, tells you what it needs, and goes through it step by step. “Next step”, “go back a step”, “what do I need?” and “how much flour?” are about that dish for as long as you cook. Where a step takes a while he asks whether to set a timer for it, and a yes is enough. A card shows the whole recipe with the step you are at.",
+        say: &["Jay, let's cook pancakes.", "Jay, next step.", "Jay, how much flour do I need?", "Jay, go back a step.", "Jay, lass uns Kartoffelsuppe kochen.   (a German recipe)"],
+        know: "In the phone app it is under More, Cook along; with Hands-free on the Talk page your hands may be full of dough. English dishes come from the BBC's list of ten thousand recipes, others from the web. He takes only recipes whose page marks their parts, so that no step is guessed; where he finds none he says so. Two hours after the last step the dish is put away.",
     },
     Explanation {
         id: "cover_theme",

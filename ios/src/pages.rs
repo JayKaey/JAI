@@ -562,6 +562,7 @@ pub fn page(id: &Id, know: &Know) -> Page {
                 if pc {
                     here.push(leads("camera", "Show him something", Act::Opens(Id::Show)));
                     here.push(leads("character.bubble", "Interpreter", Act::Opens(Id::Interpret)));
+                    here.push(leads("fork.knife", "Cook along", Act::Fills("Let's cook ")));
                 }
                 here.push(leads("viewfinder", "Scan a code or a page", Act::Opens(Id::Scan)));
                 here.push(leads("dumbbell", "Workout", Act::Opens(Id::Workout)));
