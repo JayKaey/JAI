@@ -2209,9 +2209,12 @@ It goes on listening behind other apps and with the screen off, and works withou
   is installed anew and the app runs on. It looks every five minutes, and whenever you open the app at home (the phone is
   unlocked then). Over the Wi-Fi it has two ways in, the one for a trusted PC and, where a newer iOS keeps that shut, the one
   for developers; both are made ready on the cable the first time. On the first the device calls every few seconds and
-  hangs up on whoever does not answer: the PC does, and tries the way before it fetches or signs anything. A new version comes the same way by itself, while the app is closed and it has been
-  there for eight hours ("Renew it now" in the window fetches it at once). The window shows until when it holds. Was the phone away from home for a week, the app opens again once
-  it is renewed. The password goes to Apple alone and is not kept; what lies sealed in the vault is Apple's
+  hangs up on whoever does not answer: the PC does, and tries the way before it fetches or signs anything. A new version
+  comes the same way by itself, while the app is closed and it has been there for eight hours ("Renew it now" in the window
+  fetches it at once). By the way for a trusted PC that works on a locked device too: the PC keeps it awake meanwhile, as
+  Apple's own sync does. From ten hours before one of your alarms until an hour after it, while the app waits there for news
+  of your alarms, and while a timer runs on a phone, nothing new is put there. Open the app once after an update: only then it
+  hears again, while it is closed, of a lesson that is cancelled at night. The window shows until when it holds. Was the phone away from home for a week, the app opens again once it is renewed. The password goes to Apple alone and is not kept; what lies sealed in the vault is Apple's
   token for signing, which holds for a year. After that, or where Apple wants to know you again, "Renew it now" in the window asks for
   the sign-in once more. Where that is needed he says so on the PC, days before the app would end. Apple talks of such things only with a Mac: what a Mac would say of itself comes from a helper
   on the web (`ani.iloader.app`; `mac-ani.jkcoxson.com` where Apple turns that one away), which learns neither your name nor your password. An account that pays

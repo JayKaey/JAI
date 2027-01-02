@@ -293,6 +293,12 @@ pub fn rings_on(device: &str) -> bool {
     crate::kit::get(HELD, device).is_some_and(|held| held["rings"].as_array().is_some_and(|rings| !rings.is_empty()))
 }
 
+/// When one of his alarms rings next.
+pub fn next_ring(clock: &AlarmClock) -> Option<NaiveDateTime> {
+    let now = Local::now().naive_local();
+    clock.list().iter().filter_map(|a| next_of(a, now)).min()
+}
+
 /// Inside the phone: what the PC said of them last counts here too, before anything is asked or changed.
 pub fn joined(clock: &AlarmClock) {
     if crate::platform::inside() {
@@ -363,6 +369,11 @@ fn stamp(clock: &AlarmClock) -> String {
 /// The phone carries such a download right now (a count: he may have two).
 static WAITS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// Whether a phone waits for news of his alarms just now.
+pub fn awaited() -> bool {
+    WAITS.load(std::sync::atomic::Ordering::Acquire) > 0
+}
+
 /// An iPhone carries a download on while its app sleeps, and wakes the app once that is done. This one ends as soon as his alarms are others
 /// than the app knows (`known`), or the one that rings there is to stop: so a lesson cancelled at night moves the alarm on a phone whose app
 /// is closed, and "stop", said to the PC, reaches it. (Apple's own way to wake an app is for those who pay by the year.)
@@ -414,7 +425,7 @@ fn told() -> Vec<Value> {
 pub async fn handed_on(tools: &ToolContext, before: (i64, i64), stopped: bool, said: Result<String, String>) -> Result<String, String> {
     let clock = &tools.stark.features.alarm;
     // (Asleep, its app is woken where the phone waits for that.)
-    let wakes = WAITS.load(std::sync::atomic::Ordering::Acquire) > 0;
+    let wakes = awaited();
     let deaf = stopped && !tools.stark.phone.connected() && !wakes;
     if deaf && clock.stamp() == before {
         return Ok(crate::features::spoken("The app on the phone is asleep.", "It rings on your phone by itself, Sir, and I can't reach it just now."));

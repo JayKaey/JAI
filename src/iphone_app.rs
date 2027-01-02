@@ -13,6 +13,7 @@
 use crate::config::ConfigStore;
 use crate::vault::Vault;
 use base64::Engine;
+use chrono::{NaiveDateTime, TimeDelta};
 use idevice::afc::AfcClient;
 use idevice::amfi::AmfiClient;
 use idevice::heartbeat::HeartbeatClient;
@@ -24,7 +25,7 @@ use idevice::remote_pairing::{connect_tls_psk_tunnel_native, RemotePairingClient
 use idevice::rsd::RsdHandshake;
 use idevice::tcp::{adapter::Adapter, handle::AdapterHandle};
 use idevice::usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdConnection};
-use idevice::{IdeviceError, IdeviceService, RsdService};
+use idevice::{Idevice, IdeviceError, IdeviceService, RsdService};
 use isideload::anisette::remote_v3::{RemoteV3AnisetteProvider, DEFAULT_ANISETTE_V3_URL};
 use isideload::auth::apple_account::{AppToken, AppleAccount, TwoFactorCallbackParams, TwoFactorCallbackResponse};
 use isideload::dev::certificates::DevelopmentCertificate;
@@ -39,6 +40,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 use std::time::Duration;
 use tokio::net::TcpStream;
@@ -126,6 +128,9 @@ static WORK: Mutex<Option<Work>> = Mutex::new(None);
 static ASKED: Mutex<Option<oneshot::Sender<Reply>>> = Mutex::new(None);
 static ENDED: Mutex<String> = Mutex::new(String::new());
 
+/// One phone after the other: they share a folder, and a device ends all lines of this PC with the first of them that ends.
+static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// What goes on now; None: nothing.
 pub fn work() -> Option<Work> {
     lock(&WORK).clone()
@@ -201,6 +206,10 @@ impl SideloadingStorage for Shelf {
 const SIGN_IN: &str = "Apple wants you to sign in once more: “Renew it now” in my window for the phone, on the PC.";
 const TURNED_AWAY: &str = "Apple changed its sign-in and turns my program away for now. Your name and password are not the reason.";
 
+const BROKE: &str = "The line to the device broke off. It has to stay unlocked and in this Wi-Fi meanwhile.";
+/// A line on which nothing moved for so long is dead, though it says nothing of it: whoever falls asleep doesn't hang up.
+const QUIET: Duration = Duration::from_secs(120);
+
 /// What went wrong at Apple or on the phone, in a sentence.
 fn plain(what: impl std::fmt::Display) -> String {
     let all = what.to_string();
@@ -220,6 +229,10 @@ fn plain(what: impl std::fmt::Display) -> String {
     if has(&["-20101", "-22406", "-22421", "incorrect"]) {
         return "Apple doesn't know that name with that password.".into();
     }
+    // (The phone's own words, also for one that is only locked. They come before Apple's, who says "locked" of an account.)
+    if has(&["socket io failed", "device is locked", "device locked", "device went to sleep", "no established connection", "operation timeout"]) {
+        return BROKE.into();
+    }
     if has(&["-20209", "locked"]) {
         return "Apple has locked that Apple ID: it has to be unlocked at iforgot.apple.com first.".into();
     }
@@ -235,9 +248,6 @@ fn plain(what: impl std::fmt::Display) -> String {
     }
     if has(&["maximum number of app", "app id limit", "10 app ids"]) {
         return "That Apple ID made ten apps within a week, which is all Apple allows. It goes on in a few days.".into();
-    }
-    if has(&["socket io failed"]) {
-        return "The line to the device broke off. It has to stay unlocked and in this Wi-Fi meanwhile.".into();
     }
     if has(&["applicationverificationfailed", "0xe8008"]) {
         return "The phone did not take the signature.".into();
@@ -413,7 +423,7 @@ pub fn cable(rt: &tokio::runtime::Handle) -> Vec<(String, String, String)> {
 /// The way to a phone: over the cable, else through the Wi-Fi to where it was last.
 enum Way {
     Cable(UsbmuxdProvider),
-    Air(TcpProvider, #[allow(dead_code)] Alive),
+    Air(TcpProvider, Alive),
     Second(Box<Second>),
 }
 
@@ -426,14 +436,64 @@ impl Alive {
         let mut line = HeartbeatClient::connect(air).await?;
         let mut again = line.get_marco(8).await?;
         line.send_polo().await?;
+        let air = TcpProvider { addr: air.addr, scope_id: air.scope_id, pairing_file: air.pairing_file.clone(), label: air.label.clone() };
         Ok(Self(tokio::spawn(async move {
-            while let Ok(next) = line.get_marco(again + 10).await {
-                again = next;
-                if line.send_polo().await.is_err() {
-                    break;
+            let answers = async {
+                loop {
+                    again = line.get_marco(again + 10).await?;
+                    line.send_polo().await?;
                 }
+            };
+            let end: Result<(), IdeviceError> = tokio::select! {
+                end = answers => end,
+                () = stays_awake(&air) => Ok(()),
+            };
+            if let Err(why) = end {
+                info!("[IPHONE APP] The device hung up: {why}");
             }
         })))
+    }
+}
+
+/// Holds a device awake while the PC works on it, as Apple's own sync through the Wi-Fi does: one that is locked and left alone dozes off
+/// again some seconds after it woke, and hangs up on everybody as it does. It stays awake for as long as this line stands.
+struct Awake(#[allow(dead_code)] Idevice);
+
+impl IdeviceService for Awake {
+    fn service_name() -> std::borrow::Cow<'static, str> {
+        "com.apple.mobile.assertion_agent".into()
+    }
+
+    async fn from_stream(mut line: Idevice) -> Result<Self, IdeviceError> {
+        let asks = [("CommandKey", "CommandCreateAssertion".into()), ("AssertionTypeKey", "AMDPowerAssertionTypeWirelessSync".into()), ("AssertionNameKey", "J.A.I.".into()), ("AssertionTimeoutKey", plist::Value::from(300))];
+        let mut words = Vec::new();
+        plist::Value::from(asks.into_iter().collect::<plist::Dictionary>()).to_writer_xml(&mut words)?;
+        line.send_raw(&[&(words.len() as u32).to_be_bytes()[..], &words].concat()).await?;
+        let long = line.read_raw(4).await?.into_iter().fold(0, |long, byte| long << 8 | byte as usize);
+        line.read_raw(long.min(1 << 16)).await?;
+        Ok(Self(line))
+    }
+
+    fn get_socket(&mut self) -> Option<&mut Box<dyn idevice::ReadWrite>> {
+        None
+    }
+}
+
+/// Never ends by itself. (One that is asked for just after the device woke may end with that short waking: so a second one comes soon
+/// after the first, and then a new one each minute.)
+async fn stays_awake(air: &TcpProvider) {
+    let (mut held, mut next) = (Vec::new(), 7);
+    loop {
+        match timeout(Duration::from_secs(10), Awake::connect(air)).await {
+            Ok(Ok(line)) => held.push(line),
+            Ok(Err(e)) => info!("[IPHONE APP] The device doesn't say that it stays awake: {e}"),
+            Err(_) => info!("[IPHONE APP] The device doesn't say that it stays awake: no answer"),
+        }
+        if held.len() > 2 {
+            held.remove(0);
+        }
+        tokio::time::sleep(Duration::from_secs(next)).await;
+        next = 60;
     }
 }
 
@@ -451,20 +511,26 @@ struct Second {
 }
 
 impl Way {
-    /// Puts a signed app on the phone.
-    async fn brings(&mut self, app: &Path) -> Result<(), String> {
+    /// Puts a signed app on the phone. Else why not, and whether all of it was there by then: what goes wrong before that is the line.
+    async fn brings(&mut self, app: &Path) -> Result<(), (String, bool)> {
+        let (moved, there) = (Mutex::new(Instant::now()), AtomicBool::new(false));
         let part = |percent: u64| {
+            *lock(&moved) = Instant::now();
+            there.store(percent >= 70, Ordering::Relaxed);
             if let Some(work) = lock(&WORK).as_mut() {
                 work.part = 0.6 + percent as f32 / 260.0;
             }
             crate::gui::refresh();
         };
-        match self {
-            Way::Cable(to) => install_app(to, app, part).await,
-            Way::Air(to, _) => install_app(to, app, part).await,
-            Way::Second(to) => install_app_rsd(&mut to.inside, &mut to.services, app, part).await,
-        }
-        .map_err(plain)
+        let goes = async {
+            match self {
+                Way::Cable(to) => install_app(to, app, part).await,
+                Way::Air(to, _) => install_app(to, app, part).await,
+                Way::Second(to) => install_app_rsd(&mut to.inside, &mut to.services, app, part).await,
+            }
+            .map_err(plain)
+        };
+        while_it_moves(QUIET, &moved, goes).await.map_err(|why| (why, there.load(Ordering::Relaxed)))
     }
 
     /// Brings a new signature for the app that is there.
@@ -475,6 +541,19 @@ impl Way {
             Way::Second(to) => MisagentClient::connect_rsd(&mut to.inside, &mut to.services).await,
         };
         keeper.map_err(plain)?.install(profile).await.map_err(plain)
+    }
+}
+
+/// Goes on for as long as something moves there.
+async fn while_it_moves(quiet: Duration, moved: &Mutex<Instant>, goes: impl std::future::Future<Output = Result<(), String>>) -> Result<(), String> {
+    let dead = async {
+        while lock(moved).elapsed() < quiet {
+            tokio::time::sleep(quiet / 20).await;
+        }
+    };
+    tokio::select! {
+        end = goes => end,
+        () = dead => Err(BROKE.into()),
     }
 }
 
@@ -528,13 +607,25 @@ async fn way(vault: &Vault, phone: &Phone) -> Result<Way, String> {
     Err(String::new())
 }
 
+/// The way once more, after a line broke. (A device judges a PC as a whole: where one sign of life of it ends, all its lines are cut ten
+/// seconds later, also those that came meanwhile. So the old one goes first, and the new one waits until that is over.)
+async fn anew(to: &mut Way, vault: &Vault, phone: &Phone) -> Result<(), String> {
+    if let Way::Air(_, alive) = to {
+        alive.0.abort();
+        tokio::time::sleep(Duration::from_secs(12)).await;
+    }
+    *to = way(vault, phone).await.map_err(|_| BROKE)?;
+    Ok(())
+}
+
 /// The way to the phone at this address, where it takes the papers of a trusted PC.
 async fn takes(at: IpAddr, papers: &PairingFile) -> Result<TcpProvider, String> {
     let air = TcpProvider { addr: at, scope_id: None, pairing_file: papers.clone(), label: "J.A.I.".into() };
     let goes = async { LockdownClient::connect(&air).await?.start_session(papers).await.map(|_| ()) };
     match timeout(Duration::from_secs(8), goes).await {
         Ok(Ok(())) => Ok(air),
-        Ok(Err(e)) => Err(plain(e)),
+        // (Every phone here is asked while one is looked for: that it is another one is nothing to write down.)
+        Ok(Err(e)) => Err(e.to_string()),
         Err(_) => Err("no answer".into()),
     }
 }
@@ -733,8 +824,8 @@ async fn install(vault: &Vault, to: &mut Way, phone: &Phone, pc: &Value, asks: b
     let mut parts = true;
     let (profile, version) = loop {
         let (app, version) = the_app(&http, pc).await?;
-        // (What shows its timers on the lock screen is a program of its own in it. Where Apple or the phone takes that from nobody who
-        // pays nothing, the app goes without.)
+        // (What shows its timers on the lock screen, and the widget, is a program of its own in it. A phone that turns that away gets the
+        // app without it.)
         let second = app.join("PlugIns");
         parts &= second.is_dir();
         if !parts {
@@ -742,30 +833,23 @@ async fn install(vault: &Vault, to: &mut Way, phone: &Phone, pc: &Value, asks: b
         }
         says("Signing the app at Apple", 0.35);
         let none: Option<fn(f32) -> std::future::Ready<()>> = None;
-        let signed = match loader.sign_app(app, Some(team.clone()), none, None, Some(&phone.udid)).await.map_err(plain) {
-            Ok((signed, _)) => signed,
-            Err(why) if parts => {
-                warn!("[IPHONE APP] {}: not signed with its second part ({why})", phone.name);
-                parts = false;
-                continue;
-            }
-            Err(why) => return Err(why),
-        };
+        let (signed, _) = loader.sign_app(app, Some(team.clone()), none, None, Some(&phone.udid)).await.map_err(plain)?;
         let profile = std::fs::read(signed.join("embedded.mobileprovision")).map_err(|e| e.to_string())?;
         says("Putting the app on the phone", 0.6);
         let mut brought = to.brings(&signed).await;
-        // (The line may have broken: once more, over a new one. A phone that doesn't answer any more is no reason to leave anything out.)
-        if brought.is_err() {
-            *to = way(vault, phone).await?;
+        // (The line broke: once more, over a new one.)
+        if brought.as_ref().is_err_and(|(why, there)| !there || why == BROKE) {
+            anew(to, vault, phone).await?;
             brought = to.brings(&signed).await;
         }
         match brought {
             Ok(()) => break (profile, version),
-            Err(why) if parts => {
+            // (Only what the phone itself turns away, once it has all of it, is a reason to leave anything out.)
+            Err((why, true)) if parts && why != BROKE => {
                 warn!("[IPHONE APP] {}: not with its second part ({why})", phone.name);
                 parts = false;
             }
-            Err(why) => return Err(why),
+            Err((why, _)) => return Err(why),
         }
     };
     let _ = std::fs::remove_dir_all("phone_app/unpacked");
@@ -786,7 +870,10 @@ async fn set_up(vault: &Vault, config: &ConfigStore, udid: &str) -> Result<(), S
     let (_, name, kind) = on_cable().await.into_iter().find(|(id, ..)| id == udid).ok_or("The iPhone is no longer on the cable.")?;
     let mut phone = phones().into_iter().find(|p| p.udid == udid).unwrap_or_default();
     (phone.udid, phone.name, phone.kind) = (udid.to_string(), name, if kind.is_empty() { "iPhone".into() } else { kind });
-    let (until, profile, version) = install(vault, &mut Way::Cable(provider.clone()), &phone, &crate::satellite::for_phone(config, udid), true).await?;
+    let (until, profile, version) = {
+        let _one = ONE.lock().await;
+        install(vault, &mut Way::Cable(provider.clone()), &phone, &crate::satellite::for_phone(config, udid), true).await?
+    };
     (phone.until, phone.app) = (until, version);
     phone.keep();
     info!("[IPHONE APP] On {} ({}), signed for {} days", phone.name, phone.kind, (until - chrono::Utc::now().timestamp()) / 86_400);
@@ -893,8 +980,8 @@ async fn renew(vault: &Vault, to: &mut Way) -> Result<i64, String> {
     Ok(until)
 }
 
-/// Whether a newer app may go there now. `runs`: it is open there, and a new version would end it, and with it his ear. (Each goes
-/// on with seven days: one that is there for less than eight hours stays, however many versions come out meanwhile.)
+/// Whether a newer app may go there now. `runs`: it is open there, and a new version would end it, and with it his ear; or an alarm is
+/// near (`rests`). (Each goes on with seven days: one that is there for less than eight hours stays, however many versions come out.)
 fn takes_new(phone: &Phone, now: i64, runs: bool) -> bool {
     !runs && phone.until - now < 7 * 86_400 - 8 * 3600
 }
@@ -916,7 +1003,9 @@ async fn keep(vault: &Vault, config: &ConfigStore, phone: &Phone, whole: bool) -
             // (A version that can't be put there must not cost the app its signature.)
             Err(why) if phone.until - chrono::Utc::now().timestamp() < SOON => {
                 warn!("[IPHONE APP] {}: no new version ({why})", phone.name);
-                to = way(vault, phone).await?;
+                if why == BROKE {
+                    anew(&mut to, vault, phone).await?;
+                }
             }
             Err(why) => return Err(why),
         }
@@ -943,6 +1032,8 @@ pub async fn renew_now(vault: &Vault, config: &ConfigStore, udid: &str, asks: bo
         }
         *work = Some(Work { doing: format!("Renewing the app on {}", phone.name), part: 0.3, ..Default::default() });
     }
+    let _one = ONE.lock().await;
+    let phone = phones().into_iter().find(|p| p.udid == udid).unwrap_or(phone);
     // (Where the newest one is there already, it runs on, and only its signature is a new one.)
     let whole = newest_app(&reqwest::Client::new(), 3).await.is_ok_and(|(newest, _)| newest != phone.app);
     // (First the sign-in, where one is due: the phone would sleep again meanwhile.)
@@ -977,35 +1068,53 @@ pub fn renews(vault: Vault, config: ConfigStore, from: IpAddr, at: &str) -> bool
     true
 }
 
+/// Whether his phones are to be left alone: from the evening before an alarm until an hour after it rang. Its app sleeps then with one ear
+/// on the PC (`phone_alarms::waits`), which a new version would end. (`ring`: the one that is meant, kept for that hour.)
+fn rests(ring: &mut Option<NaiveDateTime>, next: Option<NaiveDateTime>, now: NaiveDateTime) -> bool {
+    if ring.is_none_or(|at| now < at || now > at + TimeDelta::hours(1)) {
+        *ring = next;
+    }
+    ring.is_some_and(|at| now > at - TimeDelta::hours(10))
+}
+
 /// Looks every five minutes, and when a phone says hello, whether one of them needs something, and sees to it when it is there.
 pub fn watch(tools: crate::tools::ToolContext) {
     if crate::platform::hands_off() {
         return;
     }
     tokio::spawn(async move {
-        let (mut later, mut waiting) = (std::collections::HashMap::<String, Instant>::new(), false);
+        let (mut later, mut waiting, mut ring) = (std::collections::HashMap::<String, Instant>::new(), false, None);
         loop {
             // (A phone that is asleep or locked lets nobody in: while something waits for it, it is tried each minute.)
             let _ = timeout(Duration::from_secs(if std::mem::take(&mut waiting) { 60 } else { 300 }), HERE.notified()).await;
+            let rests = rests(&mut ring, crate::phone_alarms::next_ring(&tools.stark.features.alarm), chrono::Local::now().naive_local())
+                || crate::phone_alarms::awaited()
+                || crate::phone_link::timer_on("").is_some();
             for phone in phones() {
                 let waits = later.get(&phone.udid).is_some_and(|until| *until > Instant::now());
-                let (now, runs) = (chrono::Utc::now().timestamp(), tools.stark.phone.connected());
+                let (now, runs) = (chrono::Utc::now().timestamp(), rests || tools.stark.phone.connected());
                 let newest = if !waits && takes_new(&phone, now, runs) { newest_app(&reqwest::Client::new(), 30).await.ok().map(|(newest, _)| newest) } else { None };
                 let Some(whole) = needs(&phone, now, newest.as_deref(), runs).filter(|_| !waits && work().is_none()) else { continue };
+                let Ok(_one) = ONE.try_lock() else { continue };
                 let (vault, limit) = (tools.pim.config().vault(), Duration::from_secs(1200));
                 match timeout(limit, keep(&vault, &tools.config, &phone, whole)).await.unwrap_or_else(|_| Err("it went on and on".into())) {
                     Ok(()) => lock(&ENDED).clear(),
                     // (Not there just now.)
                     Err(why) if why.is_empty() => waiting = true,
-                    // (Anything else waits an hour, and Apple's pause a day.)
+                    // (A line that broke waits a quarter of an hour, for each time Apple is asked to sign; anything else an hour, and Apple's
+                    // pause a day.)
                     Err(why) => {
                         warn!("[IPHONE APP] {}: {why}", phone.name);
-                        later.insert(phone.udid, Instant::now() + Duration::from_secs(if why.contains("pause") { 86_400 } else { 3600 }));
+                        let pause = if why.contains("pause") { 86_400 } else if why == BROKE { 900 } else { 3600 };
+                        later.insert(phone.udid, Instant::now() + Duration::from_secs(pause));
                         // (A new sign-in is what only Sir can do, and without one the app would end within days.)
                         if why == SIGN_IN && fault() != why {
                             crate::hud_notify::record(&format!("{}: {why}", phone.name), true);
                         }
-                        *lock(&ENDED) = why;
+                        // (A device that fell asleep meanwhile: that is tried again, and nothing for Sir to do.)
+                        if why != BROKE {
+                            *lock(&ENDED) = why;
+                        }
                     }
                 }
             }
@@ -1051,6 +1160,18 @@ mod tests {
     }
 
     #[test]
+    fn nothing_new_is_put_there_on_the_night_before_an_alarm() {
+        let at = |day: u32, hour: u32, minute: u32| chrono::NaiveDate::from_ymd_opt(2027, 1, day).unwrap().and_hms_opt(hour, minute, 0).unwrap();
+        let (first, second) = (Some(at(12, 6, 45)), Some(at(13, 6, 45)));
+        let mut ring = None;
+        assert!(!rests(&mut ring, first, at(11, 20, 0)) && rests(&mut ring, first, at(11, 21, 0)) && rests(&mut ring, first, at(12, 6, 44)));
+        // (It rang, and the list has moved on to the next one: he may have it snooze.)
+        assert!(rests(&mut ring, second, at(12, 7, 30)) && !rests(&mut ring, second, at(12, 7, 50)));
+        // (Called off in the evening.)
+        assert!(rests(&mut ring, second, at(12, 22, 0)) && !rests(&mut ring, None, at(12, 22, 5)));
+    }
+
+    #[test]
     fn a_profile_says_its_day_and_its_number() {
         let profile = b"\x30\x82junk<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>ExpirationDate</key><date>2027-01-08T10:20:30Z</date><key>UUID</key><string>ab-12</string></dict></plist>\x00more";
         assert_eq!(ends(profile), Some(1_799_403_630));
@@ -1065,12 +1186,47 @@ mod tests {
         assert!(plain(" \u{25CF} GrandSlam error during app token request\n \u{25CF} Auth error -22411: This action cannot be completed at this time").contains("once more"));
         assert!(plain("Developer error 1100: Your session has expired. Please log in.").contains("once more"));
         assert!(plain("HTTP 429 Too Many Requests").contains("pause"));
-        assert!(plain("\n \u{25CF} device socket io failed\n \u{2570} somewhere.rs:154").contains("broke off"));
+        assert_eq!(plain("\n \u{25CF} device socket io failed\n \u{2570} somewhere.rs:154"), BROKE);
+        assert_eq!(plain("\n \u{25CF} device is locked\n"), BROKE, "the phone, not the account at Apple");
+        assert!(plain("Auth error -20209: This Apple Account has been locked for security reasons").contains("iforgot"));
         assert!(plain("This device has reached the maximum number of installed apps using a free developer profile").contains("three apps"));
         assert!(plain("No developer teams available").contains("developer.apple.com"));
         assert_eq!(plain("\u{25CF} Something else\n  at somewhere"), "Something else");
         assert!(plain("\n \u{25CF} Failed to retrieve certificate identity\n \u{25CF} Developer error 7460: Maximum number of certificates reached").contains("no certificate left"));
         assert_eq!(plain("\n \u{25CF} Failed to sign\n \u{251C} somewhere.rs:12\n \u{25CF} No room\n"), "Failed to sign: No room");
+    }
+
+    /// A device that falls asleep does not hang up: where nothing moves any more it is over, and a slow one is left alone.
+    #[tokio::test]
+    async fn a_dead_line_is_given_up() {
+        let (quiet, moved) = (Duration::from_secs(1), Mutex::new(Instant::now()));
+        let slow = async {
+            for _ in 0..15 {
+                tokio::time::sleep(quiet / 10).await;
+                *lock(&moved) = Instant::now();
+            }
+            Ok(())
+        };
+        assert_eq!(while_it_moves(quiet, &moved, slow).await, Ok(()));
+        assert_eq!(while_it_moves(quiet, &Mutex::new(Instant::now()), std::future::pending()).await, Err(BROKE.to_string()));
+    }
+
+    /// A device is asked to stay awake in the words of Apple's own sync, and its answer is waited for.
+    #[tokio::test]
+    async fn a_device_is_asked_to_stay_awake() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (here, mut there) = tokio::io::duplex(4096);
+        let device = async {
+            let mut long = [0; 4];
+            there.read_exact(&mut long).await.unwrap();
+            let mut asked = vec![0; u32::from_be_bytes(long) as usize];
+            there.read_exact(&mut asked).await.unwrap();
+            let says = b"<?xml version=\"1.0\"?><plist version=\"1.0\"><dict/></plist>";
+            there.write_all(&[&(says.len() as u32).to_be_bytes()[..], says].concat()).await.unwrap();
+            plist::from_bytes::<plist::Dictionary>(&asked).unwrap()
+        };
+        let (asked, held) = tokio::join!(device, Awake::from_stream(Idevice::new(Box::new(here), "J.A.I.")));
+        assert!(held.is_ok() && asked["CommandKey"] == "CommandCreateAssertion".into() && asked["AssertionTypeKey"] == "AMDPowerAssertionTypeWirelessSync".into());
     }
 
     /// The phones of this network, by their own word. `JAI_REAL_PHONES=1 cargo test --release the_phones_here -- --ignored --nocapture`

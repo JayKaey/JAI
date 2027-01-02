@@ -95,6 +95,7 @@ pub const RELEASES: &[Release] = &[
         date: "2027-01-02",
         name: "He sings",
         entries: &[
+            better("App updates reach a locked iPad or iPhone", "He keeps it awake meanwhile, and leaves it alone on the night before an alarm."),
             new("A theme from the album cover", "“Wear the colours of the song”: his light takes them from the cover, song after song.", "cover_theme"),
             better("He reads every order faster", "Less than half the work for each sentence, and the first start after an update is quicker."),
             better("He understands more of what you say", "“Set a timer for New Year”, “connect to my 3D printer”, “next theme”, “turn off the phone”."),
