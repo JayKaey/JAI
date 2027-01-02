@@ -16,6 +16,8 @@ pub enum Link {
     Pair(Pairing),
     Listen,
     Done,
+    /// The page of his alarms, from what stands on the lock screen.
+    Alarm,
     /// A Shortcut's x-error, with what Shortcuts said ("not found" for one not made yet).
     Failed(String),
 }
@@ -71,6 +73,7 @@ pub fn parse(link: &str) -> Option<Link> {
     match head.to_ascii_lowercase().strip_prefix("jai://")?.trim_end_matches('/') {
         "listen" => Some(Link::Listen),
         "done" => Some(Link::Done),
+        "alarm" => Some(Link::Alarm),
         "failed" => Some(Link::Failed(query(q, "errorMessage").unwrap_or_default())),
         "pair" => {
             let of = |name| query(q, name).unwrap_or_default();
@@ -104,6 +107,7 @@ mod tests {
         assert_eq!(parse("JAI://listen"), Some(Link::Listen));
         assert_eq!(parse("jai://listen/"), Some(Link::Listen));
         assert_eq!(parse("jai://done"), Some(Link::Done));
+        assert_eq!(parse("jai://alarm"), Some(Link::Alarm));
         assert_eq!(parse("jai://failed?errorCode=1&errorMessage=not%20found"), Some(Link::Failed("not found".into())));
         assert_eq!(parse("jai://else"), None);
     }

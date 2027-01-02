@@ -73,7 +73,7 @@ jobs:
           xcrun simctl boot "$DEV"; xcrun simctl bootstatus "$DEV" -b
           xcrun simctl install "$DEV" JAI.app
           xcrun simctl privacy "$DEV" grant microphone $ID; xcrun simctl privacy "$DEV" grant location $ID
-          for PART in talk said gate touch control more own-settings own-workout window hands touched; do
+          for PART in talk said gate touch control alarm adaptive more own-settings own-workout window hands touched; do
             xcrun simctl launch --terminate-running-process --stderr="$PWD/said.txt" "$DEV" $ID --demo "$PART"
             sleep 9
             xcrun simctl io "$DEV" screenshot "ios-${{ matrix.kind }}-$PART.png"

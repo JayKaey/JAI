@@ -599,7 +599,7 @@ pub async fn read(ctx: &ToolContext, of: &str) -> Result<(Tile, Duration), Strin
             Tile { big: sum.unwrap_or_else(|| "0".into()), keys: keys.map(|face| key(face, format!("sum:{face}"))).to_vec(), ..Tile::default() }
         }
         "alarm" => {
-            let mut next: Vec<(NaiveDateTime, String)> = ctx.stark.features.alarm.list().into_iter().map(|a| (a.date.and_time(a.shifted.unwrap_or(a.wake)), a.label)).filter(|(at, _)| *at > now).collect();
+            let mut next: Vec<(NaiveDateTime, String)> = ctx.stark.features.alarm.list().into_iter().filter(|a| a.date != crate::smart_alarm_ahead::NEVER).map(|a| (a.date.and_time(a.shifted.unwrap_or(a.wake)), a.label)).filter(|(at, _)| *at > now).collect();
             next.sort();
             match next.into_iter().next() {
                 Some((at, what)) => Tile { label, big: at.format("%H:%M").to_string(), after: day_name(at.date(), today), line: what, ..Tile::default() },

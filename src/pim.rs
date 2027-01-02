@@ -189,7 +189,7 @@ impl Pim {
         let days = || from.iter_days().take_while(|day| *day <= to);
         let read = self.read_lessons(from, to).await;
         if let Ok(lessons) = &read {
-            crate::phone_self::keep("lessons", days().map(|day| (day.to_string(), json!(lessons.iter().filter(|l| l.date == day).collect::<Vec<_>>()))), 21);
+            crate::phone_self::keep("lessons", days().map(|day| (day.to_string(), json!(lessons.iter().filter(|l| l.date == day).collect::<Vec<_>>()))), 35);
             return read;
         }
         let kept: Vec<Vec<webuntis_client::Lesson>> = days().map_while(|day| serde_json::from_value(crate::phone_self::kept("lessons", 24 * 14, |key| key == day.to_string())?).ok()).collect();
@@ -229,6 +229,7 @@ impl Pim {
         let auth = Auth { password: password.as_deref(), session: session.as_deref() };
         match timed(self.untis().holidays(&cfg, auth)).await {
             Ok(all) => {
+                crate::phone_self::keep("holidays", std::iter::once(("all".into(), json!(all))), 1);
                 *webuntis_client::HOLIDAYS.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), all.clone()));
                 all
             }

@@ -4,7 +4,7 @@
 
 use crate::alarms::{self, figures, Timer, ALARMS};
 use crate::app::{after, bar, follows, kept, keeps, listens, mtm, on_main, PARTS};
-use crate::pages::{enters, keys, lifted, page, sleeps_in, sources, Act, Id, Key, Know, Mark, Page, Part, Row, Sets, WORD};
+use crate::pages::{adapts, enters, keys, lifted, page, sleeps_in, sources, Act, Id, Key, Know, Mark, Page, Part, Row, Sets, WORD};
 use crate::{device, lockscreen, scan, talking, tones, touching, window};
 use crate::wire::{Heard, Wire};
 use base64::Engine;
@@ -239,6 +239,7 @@ fn dressed() {
         talking::dresses();
         touching::dresses();
         bars();
+        alarms::recolours();
     }
 }
 
@@ -857,11 +858,12 @@ pub fn timed() {
     each(Screen::sees);
 }
 
-/// His colour, for what Apple draws: red, green, blue.
-pub fn accent() -> [f64; 3] {
-    let hex = Look::now().hex[0].clone();
-    let part = |at: usize| hex.get(at..at + 2).and_then(|two| u8::from_str_radix(two, 16).ok()).map_or(1.0, |n| f64::from(n) / 255.0);
-    [part(1), part(3), part(5)]
+/// His colour, for what Apple draws: "ffd400". (As it is kept, so that it is right also where the phone wakes the app for a moment and no
+/// page stands.)
+pub fn accent() -> String {
+    let (his, mine, theme) = colours_kept();
+    let of = if theme.is_empty() { his } else { mine };
+    of["accent"].as_str().and_then(|hex| hex.strip_prefix('#')).filter(|hex| hex.len() == 6).unwrap_or("ffd400").to_lowercase()
 }
 
 /// Something becomes of his alarms: he is told, the list shows it, and the phone rings with it. `done`: once he has it.
@@ -902,7 +904,7 @@ pub fn alarm_example(what: &str) {
     goes("alarm");
     let what = what.to_string();
     after(1500, move || {
-        each(|screen| if screen.ivars().id == Id::Alarms { screen.does(if what == "timers" { Act::Clocks(true) } else { Act::Alarm("a".into()) }) });
+        each(|screen| if screen.ivars().id == Id::Alarms { screen.does(if what == "timers" { Act::Clocks(true) } else { Act::Alarm(if what == "adaptive" { "e" } else { "a" }.into()) }) });
         if what == "tones" {
             after(900, || each(|screen| if screen.ivars().id == Id::Alarm { screen.does(Act::Opens(Id::Tones)) }));
         }
@@ -1207,7 +1209,7 @@ define_class!(
                 Some(Row::Figures(_)) => 84.0,
                 Some(Row::Went { all, .. }) => if all.len() > 1 { 138.0 } else { 54.0 },
                 Some(row @ (Row::Alarm { .. } | Row::Timer(_))) => self.tall_of(&row),
-                Some(Row::Hour(_) | Row::Span(_)) => 190.0,
+                Some(Row::Hour(_) | Row::Span(_) | Row::Before(_)) => 190.0,
                 Some(Row::Days(_)) => 62.0,
                 // SAFETY: a number of Apple's.
                 _ => unsafe { UITableViewAutomaticDimension },
@@ -1342,12 +1344,16 @@ define_class!(
     unsafe impl UIPickerViewDataSource for Screen {
         #[unsafe(method(numberOfComponentsInPickerView:))]
         fn wheels(&self, _of: &UIPickerView) -> isize {
-            3
+            if self.ivars().id == Id::Alarm { 2 } else { 3 }
         }
 
         #[unsafe(method(pickerView:numberOfRowsInComponent:))]
         fn steps(&self, _of: &UIPickerView, wheel: isize) -> isize {
-            if wheel == 0 { 24 } else { 60 }
+            match wheel {
+                0 if self.ivars().id == Id::Alarm => 13,
+                0 => 24,
+                _ => 60,
+            }
         }
     }
 
@@ -1360,6 +1366,11 @@ define_class!(
         #[unsafe(method(pickerView:didSelectRow:inComponent:))]
         fn stands_at(&self, of: &UIPickerView, _row: isize, _wheel: isize) {
             let at = |wheel| of.selectedRowInComponent(wheel).max(0) as u32;
+            if self.ivars().id == Id::Alarm {
+                // (When it would ring stands below the wheels.)
+                set(&Sets::Of("before"), json!((at(0) * 60 + at(1)).clamp(1, 720)));
+                return self.sees();
+            }
             stage(|s| s.know.span = at(0) * 3600 + at(1) * 60 + at(2));
             self.keeps();
         }
@@ -1721,6 +1732,8 @@ impl Screen {
                 match (a, b) {
                     (a, b) if a == b => {}
                     // (The same song, a little further on.)
+                    // (The wheels he turns just now.)
+                    (Row::Before(_), Row::Before(_)) => {}
                     (Row::Song { title: a, plays: was, .. }, Row::Song { title: b, plays: is, .. }) if a == b && was == is => {
                         if let Some((_, _, since)) = self.ivars().song.borrow_mut().as_mut() {
                             *since = Instant::now();
@@ -1863,6 +1876,10 @@ impl Screen {
                     s.know.note.clear();
                 });
                 nav.pushViewController_animated(&Screen::new(Id::Alarm), true);
+            }
+            Act::Adapts(on) => {
+                stage(|s| adapts(&mut s.know.alarm, on));
+                self.sees();
             }
             Act::KeepsAlarm => {
                 let mut what = stage(|s| s.know.alarm.clone()).unwrap_or_default();
@@ -2101,7 +2118,7 @@ impl Screen {
                 cell.setAccessoryView(Some(&over));
                 says(if act.is_some() { "square.grid.2x2" } else { "square.grid.2x2.fill" }, &quiet, name, "", false)
             }
-            Row::Parts { .. } | Row::Song { .. } | Row::Keys(_) | Row::Pad | Row::Figures(_) | Row::Went { .. } | Row::Alarm { .. } | Row::Hour(_) | Row::Span(_) | Row::Days(_) | Row::Timer(_) => {
+            Row::Parts { .. } | Row::Song { .. } | Row::Keys(_) | Row::Pad | Row::Figures(_) | Row::Went { .. } | Row::Alarm { .. } | Row::Hour(_) | Row::Span(_) | Row::Before(_) | Row::Days(_) | Row::Timer(_) => {
                 self.builds(cell, row, tag);
                 if !matches!(row, Row::Parts { .. } | Row::Pad | Row::Song { .. }) {
                     cell.setBackgroundConfiguration(Some(&back));
@@ -2155,7 +2172,8 @@ impl Screen {
                         let (to, of, page) = (id.clone(), sets.clone(), self.ivars().id.clone());
                         let chosen = RcBlock::new(move |_: NonNull<UIAction>| {
                             set(&of, json!(to));
-                            each(|screen| if screen.ivars().id == page { screen.keeps() });
+                            // (What counts for an alarm changes when it rings, which stands on that page too.)
+                            each(|screen| if screen.ivars().id == page { if of == Sets::Of("counts") { screen.sees() } else { screen.keeps() } });
                         });
                         // SAFETY: the block stays with the key.
                         let key = unsafe { UIAction::actionWithTitle_image_identifier_handler(&text(called), None, None, RcBlock::as_ptr(&chosen), mtm()) };
@@ -2414,12 +2432,17 @@ impl Screen {
                 unsafe { wheels.addTarget_action_forControlEvents(Some(self), sel!(hour:), UIControlEvents::ValueChanged) };
                 over.addSubview(&wheels);
             }
-            Row::Span(secs) => {
+            Row::Span(_) | Row::Before(_) => {
+                let stand = match row {
+                    Row::Before(minutes) => vec![minutes / 60, minutes % 60],
+                    Row::Span(secs) => vec![secs / 3600, secs / 60 % 60, secs % 60],
+                    _ => Vec::new(),
+                };
                 let wheels = UIPickerView::initWithFrame(UIPickerView::alloc(mtm()), CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(wide, 190.0)));
                 wheels.setAutoresizingMask(grows);
                 wheels.setDataSource(Some(ProtocolObject::from_ref(self)));
                 wheels.setDelegate(Some(ProtocolObject::from_ref(self)));
-                for (wheel, at) in [secs / 3600, secs / 60 % 60, secs % 60].into_iter().enumerate() {
+                for (wheel, at) in stand.into_iter().enumerate() {
                     wheels.selectRow_inComponent_animated(at as isize, wheel as isize, false);
                 }
                 over.addSubview(&wheels);

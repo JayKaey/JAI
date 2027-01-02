@@ -2267,9 +2267,24 @@ It goes on listening behind other apps and with the screen off, and works withou
   something (`ios/src/night.rs`: a download that the phone carries on while the app sleeps, and that the PC lets end then), from fourteen
   hours before your next alarm on. It takes a PC that is on and has its address in the world; else iOS wakes the app now and then. An app
   you swiped away is not woken at all. Has the phone not heard, the alarm rings at the hour you know.
+- **An alarm that goes by your day** (New alarm, Adaptive; `smart_alarm_ahead.rs`) has no hour of its own: you set how long before your first
+  lesson it rings, and he works the hour out for every day anew. What is cancelled doesn't count; a day without a lesson and the holidays
+  stay quiet. It can go by the first appointment of your calendar instead, or by whichever comes first, and on the days you name alone. Below
+  the wheels stand its next three rings. By word: "always wake me an hour before my first lesson", "wake me every school day 75 minutes before
+  school"; "ten minutes earlier" and, right after it, "make it 90 minutes" change how long before, "move my alarm to 7" and "no alarm tomorrow"
+  count for that day alone. Is a lesson held after all, or brought forward, and the hour for it is over, he rings at once. He reads three
+  weeks of the timetable every six hours, and the week of the next ring every twenty minutes from fourteen hours before on, every five in the
+  last three. Does the next one change, your phone tells you. Each such alarm carries those three weeks along, so the phone rings rightly with
+  the PC off; what changes meanwhile it can't know. An empty answer of the school's server counts as none, and the alarm stays as it was. Could
+  he not read the timetable for three days, he says so.
+- **Your next alarm on the lock screen.** Hold the lock screen, Customize, Lock Screen, touch the place below the clock and choose J.A.I.:
+  round with the hour, or wide with the day and what it is for; above the clock, beside the date, it is a line of text. A touch opens the page
+  of the alarms. It goes on from one to the next by itself. (App and widget share a folder, which the PC's signing makes for them:
+  `ios/clock/Live.swift`.)
 - **Timers** stand on the same page, with wheels for hours, minutes and seconds and keys for the usual ones, and go by word: "set a pizza
   timer for 12 minutes", "how long is left?", "pause the timer", "five minutes more", "cancel the timer". They ring the same way and count
-  down on the lock screen and in the Dynamic Island. Said in the app a timer runs on the phone, and needs no PC; said at the PC it runs
+  down on the lock screen and in the Dynamic Island, in the colour of the theme you picked in the app: pick another, and those that run take it
+  too, as your alarms do. Said in the app a timer runs on the phone, and needs no PC; said at the PC it runs
   there, and "how long is left on the timer?" finds the phone's too.
 - **While one rings** the keys on the lock screen and in the Dynamic Island stop it or let it sleep on, and so do "stop" and "snooze", said
   to him. Did you put it aside instead, the app opens with both keys on its page.
@@ -4227,7 +4242,8 @@ take the language model a few seconds.
   bell. "How long until the holidays?", "when do the Easter holidays end?", "when does school start
   again?" and "when is my next day off?" come from the timetable's own holidays. "Wake me up an hour
   before school" ("set an alarm for school tomorrow": he asks how long before) counts back from the
-  first lesson that takes place, and "remind me tomorrow after school to buy bread" waits until ten
+  first lesson that takes place ("always wake me an hour before my first lesson" makes an alarm of it that does so every day: see the guide's
+  "iPhone app"), and "remind me tomorrow after school to buy bread" waits until ten
   minutes after the last one ("before school": three quarters of an hour before the first).
 - **Homework by word.** "I have maths homework for Monday, page 45", "add physics homework by
   Friday", "wir haben in Mathe Seite 45 auf" keep it on this PC, beside what WebUntis and

@@ -5,6 +5,7 @@
 //! (`phone_alarms`) does not ring here.
 
 use crate::features::{spoken, str_arg};
+use crate::smart_alarm_ahead::NEVER;
 use crate::stark::StarkEvent;
 use crate::tools::ToolContext;
 use crate::webuntis_client::{Lesson, LessonStatus};
@@ -53,6 +54,14 @@ pub struct Alarm {
     /// He set it at the PC: it rings there too, where he sits at it then.
     #[serde(default)]
     pub pc: bool,
+    /// So many minutes before the first thing of a day it rings (0: at its hour), what counts ("lesson", "date", "any"), and what the days
+    /// ahead begin with (`smart_alarm_ahead`): `date` and `wake` are the next of them then.
+    #[serde(default)]
+    pub before: i64,
+    #[serde(default)]
+    pub first: String,
+    #[serde(default)]
+    pub plan: Vec<crate::smart_alarm_ahead::First>,
 }
 
 /// An alarm is ringing: "stop", "I'm up" or "snooze" end it (`hush`).
@@ -75,7 +84,7 @@ fn rang() -> Option<Alarm> {
 /// How long an alarm rings when nobody stops it.
 const RINGS_FOR: Duration = Duration::from_secs(150);
 /// What an alarm is, without its number, its name and when it was changed.
-const WHAT: &str = "wake, repeat, adjust, playlist, active, shown, date, shifted, reason, fired, label, sound, snooze, skips, quiet, pc";
+const WHAT: &str = "wake, repeat, adjust, playlist, active, shown, date, shifted, reason, fired, label, sound, snooze, skips, quiet, pc, before, first, plan";
 
 /// The alarm his last order set or moved, by its number.
 static LAST: AtomicI64 = AtomicI64::new(0);
@@ -175,9 +184,9 @@ impl Alarm {
         self.date.and_time(self.shifted.unwrap_or(self.wake))
     }
 
-    /// Whether the timetable has a say in it: one for a morning, and none that rings at the weekend too.
+    /// Whether the timetable has a say in it: one that goes by his day, or one for a morning that does not ring at the weekend too.
     fn goes_by_school(&self) -> bool {
-        self.adjust && self.wake < NaiveTime::from_hms_opt(11, 0, 0).unwrap_or_default() && (self.repeat == "once" || crate::reminders::days_mask(&self.repeat).is_some_and(|days| days & 96 == 0))
+        self.goes_by_his_day() || self.adjust && self.wake < NaiveTime::from_hms_opt(11, 0, 0).unwrap_or_default() && (self.repeat == "once" || crate::reminders::days_mask(&self.repeat).is_some_and(|days| days & 96 == 0))
     }
 
     /// Whether his word for an alarm fits this one by itself: "the morning one", "the weekend alarm", "the gym alarm".
@@ -189,6 +198,7 @@ impl Alarm {
             "evening" | "night" => (17..24).contains(&self.wake.hour()),
             "weekend" => days == Some(96),
             "weekday" | "weekdays" => days == Some(31),
+            "adaptive" => self.goes_by_his_day(),
             label => self.label.to_lowercase().contains(label),
         }
     }
@@ -294,7 +304,7 @@ impl AlarmClock {
         )
         .map_err(|e| e.to_string())?;
         // (Older tables lack some of these; the error of one that has it is the answer.)
-        for column in ["label TEXT NOT NULL DEFAULT ''", "key TEXT NOT NULL DEFAULT ''", "changed INTEGER NOT NULL DEFAULT 0", "shown INTEGER NOT NULL DEFAULT 0", "sound TEXT NOT NULL DEFAULT ''", "snooze INTEGER NOT NULL DEFAULT 9", "skips TEXT NOT NULL DEFAULT ''", "pc INTEGER NOT NULL DEFAULT 1", "quiet TEXT"] {
+        for column in ["label TEXT NOT NULL DEFAULT ''", "key TEXT NOT NULL DEFAULT ''", "changed INTEGER NOT NULL DEFAULT 0", "shown INTEGER NOT NULL DEFAULT 0", "sound TEXT NOT NULL DEFAULT ''", "snooze INTEGER NOT NULL DEFAULT 9", "skips TEXT NOT NULL DEFAULT ''", "pc INTEGER NOT NULL DEFAULT 1", "quiet TEXT", "before INTEGER NOT NULL DEFAULT 0", "first TEXT NOT NULL DEFAULT ''", "plan TEXT NOT NULL DEFAULT ''"] {
             let _ = conn.execute(&format!("ALTER TABLE smart_alarms ADD COLUMN {column}"), []);
         }
         // (Those of before 3.134 have the same name in every copy; and where their days left out stood up to then.)
@@ -338,7 +348,7 @@ impl AlarmClock {
 
     fn read(&self, which: &str) -> Vec<Alarm> {
         let db = self.db();
-        let Ok(mut st) = db.prepare(&format!("SELECT id, wake, repeat, adjust, playlist, date, shifted, reason, fired, label, key, sound, snooze, skips, active, pc, quiet FROM smart_alarms WHERE {which}")) else { return Vec::new() };
+        let Ok(mut st) = db.prepare(&format!("SELECT id, wake, repeat, adjust, playlist, date, shifted, reason, fired, label, key, sound, snooze, skips, active, pc, quiet, before, first, plan FROM smart_alarms WHERE {which}")) else { return Vec::new() };
         let time = |s: String| NaiveTime::parse_from_str(&s, "%H:%M").ok();
         let date = |s: String| NaiveDate::parse_from_str(&s, "%Y-%m-%d").ok();
         st.query_map([], |r| {
@@ -346,13 +356,14 @@ impl AlarmClock {
                 (r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, bool>(3)?, r.get::<_, Option<String>>(4)?),
                 (r.get::<_, String>(5)?, r.get::<_, Option<String>>(6)?, r.get::<_, String>(7)?, r.get::<_, Option<String>>(8)?, r.get::<_, String>(9)?),
                 (r.get::<_, String>(10)?, r.get::<_, String>(11)?, r.get::<_, i64>(12)?, r.get::<_, String>(13)?, r.get::<_, bool>(14)?, r.get::<_, bool>(15)?, r.get::<_, Option<String>>(16)?),
+                (r.get::<_, i64>(17)?, r.get::<_, String>(18)?, r.get::<_, String>(19)?),
             ))
         })
         .map(|rows| {
             rows.flatten()
-                .filter_map(|((id, wake, repeat, adjust, playlist), (d, shifted, reason, fired, label), (key, sound, snooze, skips, on, pc, quiet))| {
+                .filter_map(|((id, wake, repeat, adjust, playlist), (d, shifted, reason, fired, label), (key, sound, snooze, skips, on, pc, quiet), (before, first, plan))| {
                     let skips = skips.split_whitespace().filter_map(|day| date(day.into())).collect();
-                    Some(Alarm { id, wake: time(wake)?, repeat, adjust, playlist, date: date(d)?, shifted: shifted.and_then(time), reason, fired: fired.and_then(date), label, key, sound, snooze, skips, quiet: quiet.and_then(date), on, pc })
+                    Some(Alarm { id, wake: time(wake)?, repeat, adjust, playlist, date: date(d)?, shifted: shifted.and_then(time), reason, fired: fired.and_then(date), label, key, sound, snooze, skips, quiet: quiet.and_then(date), on, pc, before, first, plan: serde_json::from_str(&plan).unwrap_or_default() })
                 })
                 .collect()
         })
@@ -360,7 +371,7 @@ impl AlarmClock {
     }
 
     pub fn describe(&self) -> Option<String> {
-        let a = self.list().into_iter().next()?;
+        let a = self.list().into_iter().next().filter(|a| a.date != NEVER)?;
         Some(format!(
             "Smart alarm: {} {}{}",
             a.date.format("%a %d.%m."),
@@ -380,8 +391,13 @@ impl AlarmClock {
             .map_err(|e| e.to_string())?;
             db.last_insert_rowid()
         };
-        LAST.store(id, Ordering::Release);
+        self.was_set(id);
         self.read(&format!("id = {id}")).pop().ok_or_else(|| "The alarm could not be kept.".into())
+    }
+
+    /// That one is what "make it eight" means next.
+    pub(crate) fn was_set(&self, id: i64) {
+        LAST.store(id, Ordering::Release);
     }
 
     fn cancel_all(&self) -> usize {
@@ -513,7 +529,7 @@ impl AlarmClock {
     }
 
     /// "Cancel the 7 pm alarm": only the alarms set for that time.
-    fn cancel_at(&self, wake: NaiveTime) -> usize {
+    pub(crate) fn cancel_at(&self, wake: NaiveTime) -> usize {
         self.db().execute("UPDATE smart_alarms SET active = 0 WHERE active = 1 AND wake = ?1", params![wake.format("%H:%M").to_string()]).unwrap_or(0)
     }
 
@@ -560,10 +576,18 @@ impl AlarmClock {
 
     /// "Cancel my alarm for tomorrow": the ones of that day (at `at`, if he said a time). One that
     /// repeats rings again the next time.
-    fn skip(&self, date: NaiveDate, at: Option<NaiveTime>) -> Vec<Alarm> {
+    pub(crate) fn skip(&self, date: NaiveDate, at: Option<NaiveTime>) -> Vec<Alarm> {
         let skipped = self.on(date, at);
+        // (One that goes by his day and has nothing to ring before on that one may have by then: it keeps quiet all the same.)
+        if at.is_none() {
+            let day = date.weekday().num_days_from_monday();
+            let quiet = |a: &Alarm| a.goes_by_his_day() && crate::reminders::days_mask(&a.repeat).unwrap_or(127) >> day & 1 == 1 && !a.skips.contains(&date) && !skipped.iter().any(|one| one.id == a.id);
+            for a in self.list().into_iter().filter(quiet) {
+                let _ = self.db().execute("UPDATE smart_alarms SET skips = trim(skips || ' ' || ?1) WHERE id = ?2", params![date.to_string(), a.id]);
+            }
+        }
         for a in &skipped {
-            if a.date == date {
+            if a.date == date && !a.goes_by_his_day() {
                 self.advance(a);
                 // (His own doing, and no mere bookkeeping.)
                 let _ = self.db().execute("UPDATE smart_alarms SET id = id WHERE id = ?1", [a.id]);
@@ -586,13 +610,21 @@ impl AlarmClock {
     fn on(&self, date: NaiveDate, at: Option<NaiveTime>) -> Vec<Alarm> {
         let day = date.weekday().num_days_from_monday();
         let mine = |a: &Alarm| at.is_none_or(|at| a.wake == at) && (a.date == date || a.repeat != "once" && a.date < date && crate::reminders::days_mask(&a.repeat).unwrap_or(127) >> day & 1 == 1);
-        self.list().into_iter().filter(mine).collect()
+        // (One that goes by his day rings at another hour on each: that day's.)
+        let on_that_day = |a: Alarm| {
+            let rings = a.ahead().map(|(rings, _)| rings).find(|rings| rings.date() == date);
+            match rings {
+                Some(rings) => Some(Alarm { wake: rings.time(), ..a }).filter(|a| at.is_none_or(|at| a.wake == at)),
+                None => Some(a).filter(|a| !a.goes_by_his_day() && mine(a)),
+            }
+        };
+        self.list().into_iter().filter_map(on_that_day).collect()
     }
 
     /// "Move my alarm to 8": the next one (the one at `from`, if he said it), to its next day.
     /// "Move tomorrow's alarm to 8": the first of that day, that day alone. "Make it Friday" right
     /// after: `last`, the one he has just set, on another day.
-    fn change(&self, from: Option<NaiveTime>, on: Option<NaiveDate>, to: NaiveTime, last: Option<Alarm>, to_day: Option<NaiveDate>) -> Option<Alarm> {
+    pub(crate) fn change(&self, from: Option<NaiveTime>, on: Option<NaiveDate>, to: NaiveTime, last: Option<Alarm>, to_day: Option<NaiveDate>) -> Option<Alarm> {
         if let Some(date) = on {
             let a = self.on(date, from).into_iter().min_by_key(|a| a.wake)?;
             self.skip(date, Some(a.wake));
@@ -626,6 +658,9 @@ impl AlarmClock {
     /// After ringing (or a missed alarm): the next occurrence, or off for a one-off. (This and what the timetable moves is bookkeeping,
     /// `changed + 1`: it never counts more than what he changed himself on the other copy of the list, however early that was.)
     pub(crate) fn advance(&self, a: &Alarm) {
+        if a.goes_by_his_day() {
+            return self.goes_on_ahead(a);
+        }
         let db = self.db();
         if a.repeat == "once" {
             let _ = db.execute("UPDATE smart_alarms SET active = 0, fired = ?1, changed = changed + 1 WHERE id = ?2", params![a.date.format("%Y-%m-%d").to_string(), a.id]);
@@ -657,11 +692,22 @@ impl AlarmClock {
         if crate::platform::inside() {
             return;
         }
+        let (clock, asks) = (self.clone(), tools.clone());
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(60));
+            loop {
+                tick.tick().await;
+                crate::smart_alarm_ahead::reads(&clock, &asks).await;
+            }
+        });
         let me = self.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_secs(20));
-            loop {
+            for round in 0u64.. {
                 tick.tick().await;
+                if round % 3 == 0 {
+                    crate::smart_alarm_ahead::goes(&me, &tools);
+                }
                 let now = Local::now().naive_local();
                 for a in me.list() {
                     // (He wants none on this day.)
@@ -672,7 +718,7 @@ impl AlarmClock {
                     }
                     // Are the first lessons cancelled? (What is made known in the evening or at night counts, and what is taken back.)
                     let due = a.effective();
-                    if a.goes_by_school() && now < due && crate::phone_alarms::looks_again((a.id, a.date.and_time(a.wake)), due - now) {
+                    if !a.goes_by_his_day() && a.goes_by_school() && now < due && crate::phone_alarms::looks_again((a.id, a.date.and_time(a.wake)), due - now) {
                         // No school at all that day (holidays, every lesson cancelled): a repeating
                         // school alarm keeps quiet. (One set for that very day still rings.)
                         let free = if a.repeat == "once" { None } else { tools.pim.no_school(a.date).await };
@@ -739,6 +785,9 @@ impl AlarmClock {
     pub fn tool(&self, tools: &ToolContext, args: &Value) -> Result<String, String> {
         let before = self.stamp().0;
         let said = self.does(tools, args);
+        if self.stamp().0 != before {
+            self.by_his_day(tools.pim.calendar(), before);
+        }
         if self.order.lock().unwrap_or_else(|e| e.into_inner()).0 >= before {
             self.order_ends();
         }
@@ -752,7 +801,8 @@ impl AlarmClock {
     }
 
     fn does(&self, tools: &ToolContext, args: &Value) -> Result<String, String> {
-        let action = str_arg(args, &["action"]).unwrap_or(if str_arg(args, &["wake_time", "time"]).is_some() || args.get("in_minutes").is_some() { "set" } else { "list" }).to_lowercase();
+        let sets = str_arg(args, &["wake_time", "time"]).is_some() || ["in_minutes", "minutes_before_first_lesson"].iter().any(|name| args[*name].is_number());
+        let action = str_arg(args, &["action"]).unwrap_or(if sets { "set" } else { "list" }).to_lowercase();
         // ("Make it eight", "cancel it" right after one was set: that one, whatever else rings at its hour.)
         let last = crate::tools::bool_arg(args, "last").unwrap_or(false).then(|| self.last()).flatten();
         if !matches!(action.as_str(), "list" | "stop" | "snooze" | "bring_back") && args["of_many"] != true {
@@ -775,9 +825,18 @@ impl AlarmClock {
                         _ => {}
                     }
                 }
+                let meant = last.clone().or_else(|| self.list().into_iter().find(|a| from.is_none_or(|from| a.wake == from)));
+                let on = str_arg(args, &["day", "date"]).and_then(|day| self.day_of(day, Local::now().naive_local()));
+                // (One that goes by his day has no hour of its own: "ten minutes earlier" and "make it 90 minutes" are how long before, and
+                // any hour is that day's.)
+                let his_day = |a: &&Alarm| a.goes_by_his_day() && args["once"] != true && on.is_none();
+                if let Some(a) = meant.as_ref().filter(his_day) {
+                    if let Some(before) = args["by_minutes"].as_i64().map(|later| a.before - later).or(args["span_minutes"].as_i64()) {
+                        return self.spans(a, before, tools.pim.calendar()).ok_or_else(|| "I couldn't change it, Sir.".into());
+                    }
+                }
                 // (`once`: "let me sleep ten more minutes" is no new time for every day.)
-                let next = || last.clone().or_else(|| self.list().into_iter().next()).filter(|a| args["once"] == true && a.repeat != "once").map(|a| a.date);
-                let on = str_arg(args, &["day", "date"]).and_then(|day| self.day_of(day, Local::now().naive_local())).or_else(next);
+                let on = on.or_else(|| meant.filter(|a| (args["once"] == true || a.goes_by_his_day()) && a.repeat != "once").map(|a| a.date));
                 let mut to_day = str_arg(args, &["to_day"]).and_then(|day| crate::pim::day_meant(day, Local::now().naive_local()));
                 let to = match (str_arg(args, &["wake_time", "time"]).and_then(parse_time), args["by_minutes"].as_i64()) {
                     (Some(to), _) => to,
@@ -797,7 +856,11 @@ impl AlarmClock {
                 }
                 let Some(a) = self.change(from, on, to, last, to_day) else { return Ok(spoken("There is no such alarm.", "There is no such alarm set, Sir.")) };
                 let day = day_word(a.date, today);
-                let again = if on.is_some() && a.repeat != "once" { format!(" After that at {} as before.", a.wake.format("%H:%M")) } else { String::new() };
+                let again = match on {
+                    Some(_) if a.goes_by_his_day() => " After that as before.".to_string(),
+                    Some(_) if a.repeat != "once" => format!(" After that at {} as before.", a.wake.format("%H:%M")),
+                    _ => String::new(),
+                };
                 Ok(spoken(
                     format!("Alarm moved from {} to {} ({}).{again}", a.wake.format("%H:%M"), to.format("%H:%M"), a.date.format("%d.%m.")),
                     format!("The alarm rings at {} {day}, Sir.{again}", to.format("%H:%M")),
@@ -813,6 +876,7 @@ impl AlarmClock {
                 self.add(wake, "", "once", false, playlist.as_deref(), &label)?;
                 Ok(spoken(format!("Snoozed until {}.", wake.format("%H:%M")), format!("{minutes} more minute{}, Sir.", if minutes == 1 { "" } else { "s" })))
             }
+            "set" | "add" | "create" if args["minutes_before_first_lesson"].as_f64().is_some_and(|minutes| minutes >= 1.0) => self.rings_before(tools, args),
             // ("Set alarms for 7, 8 and 9": the first alone was set.)
             "set" | "add" | "create" if args["wake_times"].as_array().is_some_and(|times| times.len() > 1) => {
                 let times: Vec<&str> = args["wake_times"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
@@ -880,7 +944,10 @@ impl AlarmClock {
                 ))
             }
             _ => {
-                let all = self.list();
+                let mut all = self.list();
+                // (One that goes by his day is where it rings next, also inside the phone, where nobody moves it on.)
+                all.iter_mut().filter(|a| a.goes_by_his_day()).for_each(|a| *a = crate::smart_alarm_ahead::placed(a.clone(), Local::now().naive_local()));
+                all.sort_by_key(Alarm::effective);
                 if all.is_empty() {
                     return Ok(spoken("No alarms are set.", "No alarm is set, Sir."));
                 }
@@ -888,10 +955,17 @@ impl AlarmClock {
                     .iter()
                     .map(|a| {
                         let label = if a.label.is_empty() { String::new() } else { format!(" \"{}\"", a.label) };
+                        if a.goes_by_his_day() {
+                            let next = if a.date == NEVER { "no day known yet".to_string() } else { a.effective().format("%a %d.%m. %H:%M").to_string() };
+                            return format!("{next}{label} ({}, {}) {}", a.repeat, a.rule(), a.reason);
+                        }
                         format!("{} {}{label} ({}{}){}", a.date.format("%a %d.%m."), a.shifted.unwrap_or(a.wake).format("%H:%M"), a.repeat, a.playlist.as_ref().map(|p| format!(", {p}")).unwrap_or_default(), if a.reason.is_empty() { String::new() } else { format!(" — {}", a.reason) })
                     })
                     .collect();
                 let first = &all[0];
+                if first.date == NEVER {
+                    return Ok(spoken(lines.join("\n"), format!("It rings {}, Sir, and I know of none in the next three weeks.", first.rule())));
+                }
                 let rings = first.shifted.unwrap_or(first.wake);
                 Ok(spoken(lines.join("\n"), format!("Your next alarm is {} at {}, Sir{}.", first.date.format("%A"), rings.format("%H:%M"), ahead(first.date.and_time(rings), Local::now().naive_local()))))
             }
@@ -1105,12 +1179,14 @@ async fn wake_up(tools: ToolContext, a: Alarm) {
 pub fn tool_definition() -> Value {
     json!({"type": "function", "function": {
         "name": "set_smart_morning_alarm",
-        "description": "Alarms: ring at wake_time (\"06:30\") or in_minutes from now, with a label for what it is for. A morning wake-up watches WebUntis (adjust_for_cancelled_classes, default true) and moves later when the first lessons are cancelled; playlist_name fades in (e.g. JaysRock), then the morning briefing is read. Without music the alarm tone rings until Sir says stop. day (\"tomorrow\", \"saturday\") for one time, repeat for weekdays/daily/every saturday. action list, cancel (wake_time: only that one; while ringing: stops it), snooze.",
+        "description": "Alarms: ring at wake_time (\"06:30\") or in_minutes from now, with a label for what it is for. A morning wake-up watches WebUntis (adjust_for_cancelled_classes, default true) and moves later when the first lessons are cancelled; playlist_name fades in (e.g. JaysRock), then the morning briefing is read. Without music the alarm tone rings until Sir says stop. day (\"tomorrow\", \"saturday\") for one time, repeat for weekdays/daily/every saturday. minutes_before_first_lesson: always, every day anew, so long before the first lesson (counts: lessons, appointments, any). action list, cancel (wake_time: only that one; while ringing: stops it), snooze.",
         "parameters": {"type": "object", "properties": {
             "wake_time": {"type": "string"},
             "in_minutes": {"type": "number"},
             "label": {"type": "string"},
             "adjust_for_cancelled_classes": {"type": "boolean"},
+            "minutes_before_first_lesson": {"type": "number"},
+            "counts": {"type": "string", "enum": ["lessons", "appointments", "any"]},
             "playlist_name": {"type": "string"},
             "day": {"type": "string"},
             "repeat": {"type": "string"},

@@ -5,10 +5,13 @@ import ActivityKit
 import AlarmKit
 import Foundation
 import SwiftUI
+import WidgetKit
 
 private struct Asked: Decodable {
-    /// "may" (is it allowed?), "ask" (Sir is asked), "set" (`off` go, `on` come), "pause", "resume", "stop", "snooze" (`id`).
+    /// "may" (is it allowed?), "ask" (Sir is asked), "set" (`off` go, `on` come), "pause", "resume", "stop", "snooze" (`id`), "shows" (`next`
+    /// stands on the lock screen from now on).
     let what: String
+    var next: String?
     var id: UUID?
     var off: [UUID]?
     var on: [Ring]?
@@ -23,6 +26,8 @@ private struct Ring: Decodable {
     var minute: Int?
     var days: [Int]?
     var secs: Double?
+    /// Of a timer: how long it is in all (s).
+    var long: Double?
     /// The file of its sound ("": Apple's own), and how long it sleeps on by its second key (s; 0: none).
     let sound: String
     let snooze: Double
@@ -63,6 +68,10 @@ private func answer(_ text: String) async -> String {
         case "set":
             for id in asked.off ?? [] { do { try all.cancel(id: id) } catch { why.append("\(error)") } }
             for ring in asked.on ?? [] { do { _ = try await all.schedule(id: ring.id, configuration: made(ring)) } catch { why.append("\(error)") } }
+        case "shows":
+            guard let shelf = Shelf.file else { why.append("no folder for both"); break }
+            try Data((asked.next ?? "[]").utf8).write(to: shelf, options: .atomic)
+            WidgetCenter.shared.reloadAllTimelines()
         default: break
         }
     } catch { why.append("\(error)") }
@@ -86,7 +95,7 @@ private func made(_ ring: Ring) -> AlarmManager.AlarmConfiguration<Jai> {
     let counts = ring.secs == nil && second == nil ? nil : AlarmPresentation.Countdown(title: title, pauseButton: ring.secs == nil ? nil : .init(text: "Pause", textColor: .white, systemImageName: "pause.fill"))
     let rests = ring.secs == nil ? nil : AlarmPresentation.Paused(title: title, resumeButton: .init(text: "Go on", textColor: .white, systemImageName: "play.fill"))
     let colour = ring.colour.count == 3 ? Color(red: ring.colour[0], green: ring.colour[1], blue: ring.colour[2]) : .yellow
-    let attributes = AlarmAttributes(presentation: .init(alert: alert, countdown: counts, paused: rests), metadata: Jai(timer: ring.secs != nil), tintColor: colour)
+    let attributes = AlarmAttributes(presentation: .init(alert: alert, countdown: counts, paused: rests), metadata: Jai(timer: ring.secs != nil, long: ring.long), tintColor: colour)
     var when: Alarm.Schedule?
     if let hour = ring.hour, let minute = ring.minute {
         let days = (ring.days ?? []).compactMap { (1...7).contains($0) ? week[$0 - 1] : nil }

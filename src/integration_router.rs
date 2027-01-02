@@ -234,7 +234,8 @@ pub fn route_text(text: &str) -> Option<Route> {
     let ws = words(text);
     // (A sign-in, "connect my calendar", is the parser's: it asks nothing of the calendar; "every day
     // at 7:30 open my calendar" is a rule.)
-    if ws.is_empty() || crate::intents::signs_in(text) || crate::kit_notes::comes_again(text) {
+    // (So is "wake me an hour before my first appointment", an alarm.)
+    if ws.is_empty() || crate::intents::signs_in(text) || crate::kit_notes::comes_again(text) || crate::kit_school::wakes(text) {
         return None;
     }
     // ---- one address that never changes: "what do I have to do to set it up so that I can

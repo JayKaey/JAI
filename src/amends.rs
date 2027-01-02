@@ -91,6 +91,7 @@ pub fn note(tool: &str, args: &Value, output: &str, said: &str) {
     }
     let set = match tool {
         "set_smart_morning_alarm" if matches!(action, "set" | "add" | "create" | "move" | "change") => rings(output).map(|at| Set::Alarm(at, args["repeat"].as_str().is_some_and(|again| !matches!(again, "" | "once" | "none")))),
+        "school_day" if args["always"] == true => rings(output).map(|at| Set::Alarm(at, true)),
         "reminders" => NUMBER.captures(output).and_then(|c| c[1].parse().ok()).map(Set::Reminder),
         "create_or_update_widget" if args["mode"] == "countdown" || args["add_seconds"].is_number() || args["set_seconds"].is_number() => output.split('\'').nth(1).map(|id| Set::Timer(id.to_string())),
         // (One on his phone goes by the same name there; without one it is the last.)
@@ -243,6 +244,12 @@ fn amended(set: &Set, unit: Option<i64>, text: &str, widgets: &[DynamicWidgetSpe
             let named = matches!(&change, Change::To(words, _) if moment(words, now).is_some_and(|words| crate::pim::has_date(&words, now.date())));
             if named || !again && rings.date() != at.date() {
                 args["to_day"] = json!(rings.date().to_string());
+            }
+            // (One that rings so long before his first lesson has that span changed by it, and no hour: `smart_alarm_ahead`.)
+            match &change {
+                Change::By(secs) => args["by_minutes"] = json!(secs / 60),
+                Change::To(words, false) => args["span_minutes"] = json!(span(words, unit).map(|secs| secs / 60)),
+                _ => {}
             }
             tool("set_smart_morning_alarm", args)
         }
@@ -483,6 +490,9 @@ mod tests {
             let (name, args) = got.unwrap_or_else(|| panic!("{said}"));
             assert_eq!((name, &args["action"], &args["wake_time"], args.get("to_day")), ("set_smart_morning_alarm", &json!("move"), &json!(wake), None), "{said}");
         }
+        // (Of one that rings so long before his first lesson that is how long: the alarm itself knows.)
+        let long = |said: &str| of(&seven, None, said, &[], &[]).map(|(_, args)| (args["by_minutes"].clone(), args["span_minutes"].clone()));
+        assert_eq!([long("ten minutes earlier"), long("make it 90 minutes"), long("make it eight")], [Some((json!(-10), Value::Null)), Some((Value::Null, json!(90))), Some((Value::Null, Value::Null))]);
         let (_, args) = of(&seven, None, "make it Friday", &[], &[]).unwrap();
         let friday = crate::pim::parse_day("friday", Local::now().date_naive()).unwrap();
         // (On a Friday whose half past seven is over, the next one.)
@@ -642,6 +652,7 @@ mod tests {
         assert_eq!(set("set_smart_morning_alarm", json!({ "action": "set", "wake_time": "07:30" }), "Alarm: tomorrow (26.12.) at 07:30", "wake me up at half past seven"), Some((Set::Alarm(at(7, 30), false), None)));
         assert_eq!(set("set_smart_morning_alarm", json!({ "action": "set", "wake_time": "07:30", "repeat": "daily" }), "Alarm: tomorrow (26.12.) at 07:30, daily", "wake me every day at half past seven"), Some((Set::Alarm(at(7, 30), true), None)));
         assert_eq!(set("set_smart_morning_alarm", json!({ "action": "move", "wake_time": "08:00" }), "Alarm moved from 07:30 to 08:00 (26.12.).", "make it eight"), Some((Set::Alarm(at(8, 0), false), None)));
+        assert_eq!(set("school_day", json!({ "action": "wake", "always": true, "before": 60 }), "Alarm: tomorrow (26.12.) at 07:30, every weekday, 1 hour before your first lesson (Maths at 08:30)", "always wake me an hour before my first lesson"), Some((Set::Alarm(at(7, 30), true), None)));
         let asked = |set: Set| Set::Asked(Box::new(set));
         assert_eq!(set("set_smart_morning_alarm", json!({ "action": "list" }), "Sat 26.12. 07:30 (once)\nSun 27.12. 09:00 (daily)\nSpoken: Your next alarm is Saturday at 07:30, Sir.", "when is my alarm"), Some((asked(Set::Alarm(at(7, 30), false)), None)));
         assert_eq!(set("set_smart_morning_alarm", json!({ "action": "list" }), "Sat 26.12. 07:30 \"call Max\" (daily)", "when is my alarm"), Some((asked(Set::Alarm(at(7, 30), true)), None)));

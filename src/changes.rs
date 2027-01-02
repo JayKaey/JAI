@@ -95,6 +95,9 @@ pub const RELEASES: &[Release] = &[
         date: "2027-01-02",
         name: "He sings",
         entries: &[
+            new("An alarm that goes by your day", "As long before your first lesson as you like, every day anew. Free days stay quiet.", "adaptive_alarm"),
+            better_see("Your next alarm on the lock screen", "A widget like Apple's own: below the clock, or beside the date above it.", "phone_alarm"),
+            fixed("The Dynamic Island wears your colour", "Alarms and timers take the colour you pick in the app, also those you had set before."),
             new("Your interpreter", "“Be my interpreter for Spanish”: he says what each of you says in the other's language.", "interpreter"),
             new("What a video says", "“What is this video about?”, “what does he say about batteries?”: from what is said in it.", "video_words"),
             new("Show him something", "In his app: point the camera at it and ask. He says what it is, reads, translates, explains.", "show_photo"),
@@ -3891,9 +3894,16 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "phone_alarm",
         title: "Your alarm clock, in his app",
-        what: "The key Alarm in his app is an alarm clock: the hour, the days it comes back on, a label, a sound, snooze. It rings as Apple's own does, in silent mode, in Do Not Disturb, on the lock screen and with the app closed. By word it is the same list, at the PC and in the app. Are your first lessons cancelled, he moves the alarm and tells you on the phone; he looks at your timetable from the evening before on. The timers stand beside it and count down on the lock screen.",
+        what: "The key Alarm in his app is an alarm clock: the hour, the days it comes back on, a label, a sound, snooze. It rings as Apple's own does, in silent mode, in Do Not Disturb, on the lock screen and with the app closed. By word it is the same list, at the PC and in the app. Are your first lessons cancelled, he moves the alarm and tells you on the phone; he looks at your timetable from the evening before on. The timers stand beside it and count down on the lock screen, and a widget there shows when it rings next.",
         say: &["Jay, wake me at 6:45 every weekday.", "Jay, move my alarm to 7.", "Jay, no alarm tomorrow.", "Jay, set a pizza timer for 12 minutes.", "Jay, how long is left on the timer?"],
-        know: "It needs iOS 26 or newer, and your leave to ring, which the first alarm asks for. It rings with six sounds of his own, Apple's alarm, Apple's other tones where the phone lets an app read them, or an audio file of yours. Closed, the app is woken by your PC as soon as an alarm changes, as long as the PC is on and has its address in the world; else by iOS now and then. An app you swiped away is not woken at all: then the alarm rings at the hour you know. An alarm with music rings on the PC, where the music is.",
+        know: "It needs iOS 26 or newer, and your leave to ring, which the first alarm asks for. It rings with six sounds of his own, Apple's alarm, Apple's other tones where the phone lets an app read them, or an audio file of yours. Closed, the app is woken by your PC as soon as an alarm changes, as long as the PC is on and has its address in the world; else by iOS now and then. An app you swiped away is not woken at all: then the alarm rings at the hour you know. An alarm with music rings on the PC, where the music is. The widget: hold the lock screen, Customize, Lock Screen, a touch below the clock, J.A.I.",
+    },
+    Explanation {
+        id: "adaptive_alarm",
+        title: "An alarm that goes by your day",
+        what: "It has no hour of its own: it rings as long before your first lesson as you say, and works that out for every day anew. Lessons that are cancelled don't count, a day without any and the holidays stay quiet, and when the school changes something he moves it and tells you on your phone. It can go by your first appointment too, or by whichever comes first. In his app it is New alarm, Adaptive, where the next three rings stand below the wheels.",
+        say: &["Jay, always wake me an hour before my first lesson.", "Jay, wake me every school day 75 minutes before school.", "Jay, always wake me an hour before my first appointment.", "Jay, weck mich immer eine Stunde vor der ersten Stunde."],
+        know: "It needs your timetable (WebUntis) in the connections; appointments come from your calendar. Your phone holds the rings of the next three weeks, so it is right while the PC is off, only changes don't reach it then. \"Move my alarm to 7\" and \"no alarm tomorrow\" count for that one day. Could he not read your timetable for three days, he says so.",
     },
     Explanation {
         id: "phone_music",

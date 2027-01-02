@@ -15,7 +15,7 @@ use objc2::runtime::{AnyObject, Bool, ProtocolObject};
 use objc2::{define_class, msg_send, sel, ClassType, MainThreadMarker, MainThreadOnly, Message};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_location::{CLAuthorizationStatus, CLLocation, CLLocationManager, CLLocationManagerDelegate};
-use objc2_foundation::{NSArray, NSAttributedString, NSData, NSDictionary, NSError, NSObject, NSObjectProtocol, NSString, NSURL, NSUserDefaults};
+use objc2_foundation::{NSArray, NSAttributedString, NSBundle, NSData, NSDictionary, NSError, NSFileManager, NSObject, NSObjectProtocol, NSString, NSURL, NSUserDefaults};
 use objc2_ui_kit::{
     NSDirectionalEdgeInsets, NSDirectionalRectEdge, NSFontAttributeName, NSObjectUIAccessibility, UIAccessibilityTraitButton, UIAccessibilityTraitSelected, UIAlertAction, UIAlertActionStyle, UIAlertController, UIAlertControllerStyle, UIApplication, UIApplicationDelegate,
     UIApplicationLaunchOptionsKey, UIApplicationOpenURLOptionsKey, UIApplicationShortcutItem, UIApplicationState, UIButton, UIButtonConfiguration, UIColor, UIControlEvents, UIDevice, UIFont,
@@ -502,6 +502,7 @@ fn build(delegate: &Delegate) {
         }
         "one-alarm" => after(3000, || screens::alarm_example("one")),
         "tones" => after(3000, || screens::alarm_example("tones")),
+        "adaptive" => after(3000, || screens::alarm_example("adaptive")),
         _ => {}
     }
     // (For a picture: a touch on the third key of the bar.)
@@ -622,7 +623,8 @@ struct Me {
 }
 
 /// What an app may do here that Apple tells nobody of, for the PC's log: how many of its own tones open, folder by folder, and whether the
-/// phone wakes the app at times. (His alarm is to ring with those tones, and to move while the app is closed.)
+/// phone wakes the app at times; and whether the app and its widget have a folder in common. (His alarm is to ring with those tones, to move
+/// while the app is closed, and to stand on the lock screen.)
 fn may() -> String {
     static TONES: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let tones = TONES.get_or_init(|| {
@@ -635,7 +637,9 @@ fn may() -> String {
         };
         ["/Library/Ringtones", "/System/Library/PrivateFrameworks/ToneLibrary.framework/AlarmWakeUpRingtones", "/System/Library/Audio/UISounds/New"].map(of).join(", ")
     });
-    format!("{tones}; woken at times: {}", UIApplication::sharedApplication(mtm()).backgroundRefreshStatus().0)
+    let shared = |id: objc2::rc::Retained<NSString>| NSFileManager::defaultManager().containerURLForSecurityApplicationGroupIdentifier(&NSString::from_str(&format!("group.{id}")));
+    let folder = NSBundle::mainBundle().bundleIdentifier().and_then(shared).is_some();
+    format!("{tones}; woken at times: {}; a folder for the widget: {}", UIApplication::sharedApplication(mtm()).backgroundRefreshStatus().0, if folder { "yes" } else { "no" })
 }
 
 impl Phone for Me {
@@ -976,6 +980,12 @@ fn link(text: &str) -> bool {
             }
         }
         Some(Link::Done) => {}
+        // (His next alarm was touched, on the lock screen. Logged out the gate stays where it is.)
+        Some(Link::Alarm) => {
+            if PARTS.get().is_some_and(|parts| !parts.places.key().is_empty()) {
+                after(300, || screens::goes("alarm"));
+            }
+        }
         Some(Link::Failed(why)) => notice(&format!("The Shortcut did not run{}.", if why.is_empty() { String::new() } else { format!(" ({why})") })),
         None => return false,
     }

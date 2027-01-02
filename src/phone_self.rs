@@ -229,6 +229,12 @@ fn last(kind: &str, hours: i64, picks: impl Fn(&str) -> bool) -> Option<(DateTim
     (Local::now() - at < Duration::hours(hours)).then(|| (at, kept["value"].clone()))
 }
 
+/// All of that kind as it was read last, each with when that was: here too, for whoever goes by it (`smart_alarm_ahead`).
+pub fn all_kept(kind: &str) -> Vec<(String, DateTime<Local>, Value)> {
+    let all = crate::kit::get("last_read", kind).and_then(|kept| kept.as_object().cloned()).unwrap_or_default();
+    all.into_iter().filter_map(|(key, kept)| Some((key, DateTime::parse_from_rfc3339(kept["at"].as_str()?).ok()?.with_timezone(&Local), kept["value"].clone()))).collect()
+}
+
 /// "That is as of yesterday, 18:04.": said behind an answer out of what was kept.
 pub fn as_of() -> Option<String> {
     let at = READ_AT.lock().unwrap_or_else(|e| e.into_inner()).take()?;

@@ -121,6 +121,8 @@ pub enum Act {
     Clocks(bool),
     /// That alarm is looked at ("": a new one), kept as its page shows it, or gone.
     Alarm(String),
+    /// It rings so long before the first thing of a day, or at an hour of its own again.
+    Adapts(bool),
     KeepsAlarm,
     NoAlarm,
     /// What becomes of a timer, by its name on the clock; and a new one of so many seconds (0: as the wheels stand).
@@ -180,9 +182,10 @@ pub enum Row {
     Tile { name: String, act: Option<Act>, tv: (bool, Act), pc: (bool, Act) },
     /// An alarm on the list: its hour, what it is and when, and whether it is on.
     Alarm { key: String, time: String, more: String, on: bool },
-    /// The wheels for an hour of the day ("06:45"), and those for a span of time (s).
+    /// The wheels for an hour of the day ("06:45"), those for a span of time (s), and those for how long before something (min).
     Hour(String),
     Span(u32),
+    Before(u32),
     /// The days of the week it comes back on, the Monday first.
     Days([bool; 7]),
     /// A timer that runs.
@@ -340,7 +343,8 @@ pub fn sources(id: &Id, know: &Know) -> Vec<(String, u64)> {
     match id {
         // (The pages below it open full: what they show is there before they are touched.)
         Id::More if pc && !know.guest() => all.extend([SETTINGS.into(), THEMES.into(), PHONES.into(), know.app_path()].into_iter().filter(|path| know.of(path).is_null()).map(|path: String| (path, 0))),
-        Id::Alarms => all.push((ALARMS.into(), 5)),
+        // (The page of one, too: what the next days begin with may only just be read.)
+        Id::Alarms | Id::Alarm => all.push((ALARMS.into(), 5)),
         Id::Today => all.push((TODAY.into(), 60)),
         Id::Settings if pc && !know.guest() => {
             // (While the PC puts a new version here it says how far it is.)
@@ -761,7 +765,9 @@ fn alarms(know: &Know) -> Vec<Group> {
         return groups;
     }
     let all = know.of(ALARMS)["alarms"].as_array();
-    let mut rows: Vec<Row> = (all.into_iter().flatten()).filter_map(|a| Some(Row::Alarm { key: a["key"].as_str()?.into(), time: a["time"].as_str()?.into(), more: about(a), on: a["on"] == true })).collect();
+    // (One that goes by his day has an hour only where something is known that it rings before.)
+    let hour = |a: &Value| Some(if before(a) > 0 && a["next"].is_null() { "--:--".into() } else { a["time"].as_str()?.to_string() });
+    let mut rows: Vec<Row> = (all.into_iter().flatten()).filter_map(|a| Some(Row::Alarm { key: a["key"].as_str()?.into(), time: hour(a)?, more: about(a), on: a["on"] == true })).collect();
     let next = all.into_iter().flatten().filter(|a| a["on"] == true).filter_map(|a| a["at"].as_i64()).filter(|at| *at > know.now).min();
     // (To the minute: what is less is not worth a word.)
     let left = next.map(|at| spoken((at - know.now + 59_999) as u64 / 60_000 * 60_000));
@@ -778,7 +784,11 @@ fn alarms(know: &Know) -> Vec<Group> {
 /// What stands under an alarm's hour: "School · Every weekday", or why it rings at another one the next time.
 fn about(a: &Value) -> String {
     let text = |name: &str| a[name].as_str().unwrap_or("");
-    let large = |words: &str| words.chars().next().map(|first| first.to_uppercase().to_string() + &words[first.len_utf8()..]).unwrap_or_default();
+    if before(a) > 0 {
+        let what = a["first"]["what"].as_str().map_or_else(|| counts(a).1.to_string(), |what| format!("{what}\u{a0}at\u{a0}{}", a["first"]["at"].as_str().unwrap_or("")));
+        let (day, rule) = (if a["on"] == true { large(text("day")) } else { String::new() }, format!("{} before {what}", span(before(a))));
+        return [text("label"), &day, &rule].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
+    }
     if !text("why").is_empty() {
         return format!("{} at {}: {}", large(text("day")), text("next").get(11..16).unwrap_or(""), text("why"));
     }
@@ -787,14 +797,78 @@ fn about(a: &Value) -> String {
     [text("label"), &when, &music].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
 }
 
-/// One alarm, as Apple's own is set.
+fn large(words: &str) -> String {
+    words.chars().next().map(|first| first.to_uppercase().to_string() + &words[first.len_utf8()..]).unwrap_or_default()
+}
+
+/// So many minutes before the first thing of a day it rings (0: at an hour of its own).
+fn before(a: &Value) -> u32 {
+    a["before"].as_u64().unwrap_or(0) as u32
+}
+
+/// "1 h 15 min".
+fn span(minutes: u32) -> String {
+    let (h, m) = (minutes / 60, minutes % 60);
+    [(h, "h"), (m, "min")].iter().filter(|(n, _)| *n > 0).map(|(n, of)| format!("{n} {of}")).collect::<Vec<_>>().join(" ")
+}
+
+/// What an alarm can ring before: as it is kept, as it is called, and one of it.
+const COUNTS: [(&str, &str, &str); 3] = [("lesson", "your first lesson", "a lesson"), ("date", "your first appointment", "an appointment"), ("any", "your first lesson or appointment", "a lesson or an appointment")];
+
+fn counts(a: &Value) -> (&'static str, &'static str, &'static str) {
+    COUNTS.into_iter().find(|(kind, ..)| a["counts"] == *kind).unwrap_or(COUNTS[0])
+}
+
+/// The days of school.
+const WEEK: [u8; 5] = [0, 1, 2, 3, 4];
+
+/// The alarm that is looked at rings so long before the first thing of a day from now on, or at an hour again. (What he had set of the
+/// other way stands there when he goes back to it.)
+pub fn adapts(a: &mut Value, on: bool) {
+    if on == (before(a) > 0) {
+        return;
+    }
+    if on {
+        a["before"] = json!(a["was_before"].as_u64().unwrap_or(60));
+        if a["days"].as_array().is_none_or(Vec::is_empty) {
+            (a["days"], a["was_once"]) = (json!(WEEK), json!(true));
+        }
+    } else {
+        (a["was_before"], a["before"]) = (a["before"].take(), json!(0));
+        // (The days that were put there for him go again: one that was to ring once does.)
+        if a["was_once"].take() == true && a["days"] == json!(WEEK) {
+            a["days"] = json!([]);
+        }
+    }
+}
+
+/// When it rings on the next days as it stands now, by what the PC says they begin with.
+fn ahead(know: &Know) -> Vec<Row> {
+    let (a, days) = (&know.alarm, know.alarm["days"].as_array().filter(|days| !days.is_empty()));
+    let all = know.of(ALARMS)["ahead"][counts(a).0].as_array();
+    let row = |first: &Value| {
+        let at = first["at"].as_str()?.get(11..16)?;
+        let (h, m) = at.split_once(':')?;
+        let (starts, lead) = (h.parse::<u32>().ok()? * 60 + m.parse::<u32>().ok()?, before(a));
+        // (Before something just after midnight it rings the evening before.)
+        let (rings, eve) = ((starts + 24 * 60 - lead) % (24 * 60), if lead > starts { ", the evening before" } else { "" });
+        Some(Row::Fact { name: large(first["day"].as_str()?.trim_start_matches("on ")), is: format!("{:02}:{:02}{eve} · {} at {at}", rings / 60, rings % 60, first["what"].as_str()?) })
+    };
+    let rows: Vec<Row> = all.into_iter().flatten().filter(|first| days.is_none_or(|days| days.contains(&first["weekday"]))).filter_map(row).take(3).collect();
+    if rows.is_empty() { vec![Row::Says(format!("He knows of no {} in the next three weeks.", counts(a).2.split_once(' ').map_or("", |(_, what)| what)))] } else { rows }
+}
+
+/// One alarm, as Apple's own is set; or one that goes by his day.
 fn alarm(know: &Know) -> Vec<Group> {
     let a = &know.alarm;
+    let adaptive = before(a) > 0;
     let text = |name: &str| a[name].as_str().unwrap_or("").to_string();
     let days: [bool; 7] = std::array::from_fn(|day| a["days"].as_array().is_some_and(|days| days.iter().any(|one| one.as_u64() == Some(day as u64))));
     const NAMES: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
     let named: Vec<&str> = (0..7).filter(|day| days[*day]).map(|day| NAMES[day]).collect();
     let when = match (named.len(), named.split_last()) {
+        (0 | 7, _) if adaptive => format!("It rings on every day that has {}.", counts(a).2),
+        _ if adaptive => format!("It rings on each of these days that has {}.", counts(a).2),
         (0, _) => "It rings once.".into(),
         (7, _) => "It rings every day.".into(),
         (5, _) if !days[5] && !days[6] => "It rings every weekday.".into(),
@@ -808,10 +882,18 @@ fn alarm(know: &Know) -> Vec<Group> {
         Row::Key { icon: "", colour: None, name: "Sound".into(), more: sound(know, &text("sound")), on: Mark::Leads, act: Act::Opens(Id::Tones) },
         Row::Choice { name: "Snooze".into(), more: String::new(), at: a["snooze"].as_u64().unwrap_or(9).to_string(), all: snoozes.into(), sets: Sets::Of("snooze") },
     ];
-    if (know.of(ALARMS)["school"] == true || a["adjust"] == true) && is_for_school(a) {
+    if adaptive {
+        of.push(Row::Choice { name: "Rings before".into(), more: String::new(), at: counts(a).0.into(), all: COUNTS.map(|(kind, name, _)| (kind.into(), large(name.trim_start_matches("your ")))).into(), sets: Sets::Of("counts") });
+    } else if (know.of(ALARMS)["school"] == true || a["adjust"] == true) && is_for_school(a) {
         of.push(Row::Switch { icon: "", name: "Sleep in when lessons are cancelled".into(), more: "He watches your timetable and moves it.".into(), on: sleeps_in(know), sets: Sets::Of("adjust") });
     }
-    let mut groups = vec![group("", vec![Row::Hour(text("time"))], ""), group("", vec![Row::Days(days)], &when), group("", of, ""), group("", vec![Row::Main { name: "Save".into(), act: Act::KeepsAlarm }], &know.note)];
+    let mut groups = vec![group("", vec![Row::Days(days)], &when), group("", of, ""), group("", vec![Row::Main { name: "Save".into(), act: Act::KeepsAlarm }], &know.note)];
+    let wheels = if adaptive { vec![group(&format!("How long before {}", counts(a).1), vec![Row::Before(before(a))], ""), group("It rings", ahead(know), "")] } else { vec![group("", vec![Row::Hour(text("time"))], "")] };
+    groups.splice(0..0, wheels);
+    // (A PC of before this version knows only hours.)
+    if adaptive || know.of(ALARMS)["ahead"].is_object() {
+        groups.insert(0, group("", vec![Row::Parts { all: vec![("Fixed time".into(), Act::Adapts(false)), ("Adaptive".into(), Act::Adapts(true))], at: usize::from(adaptive) }], ""));
+    }
     if a["new"] != true {
         groups.push(group("", vec![does("trash", "Delete this alarm", Act::NoAlarm)], ""));
     }
@@ -1139,6 +1221,7 @@ mod tests {
                 Row::Alarm { time, more, on, .. } => format!("{time} {more}{}", if *on { "" } else { " (off)" }),
                 Row::Hour(at) => at.clone(),
                 Row::Span(secs) => format!("{secs} s"),
+                Row::Before(minutes) => format!("{minutes} min"),
                 Row::Days(days) => days.map(|on| if on { "x" } else { "-" }).concat(),
                 Row::Timer(timer) => timer.name.clone(),
             })
@@ -1241,6 +1324,39 @@ mod tests {
         k.alarm = json!({ "new": true, "key": "x", "time": "07:00", "days": [1, 4, 5], "snooze": 0, "sound": "" });
         let new = page(&Id::Alarm, &k);
         assert_eq!((new.title.as_str(), new.groups[1].note.as_str(), names(&new).contains(&"Delete this alarm".to_string())), ("New alarm", "It rings every Tuesday, Friday and Saturday.", false));
+        // One that goes by his day: how long before, when that is on the next days, on which of them, and what counts.
+        let first = |at: &str, day: &str, weekday: u8, what: &str| json!({ "at": at, "day": day, "weekday": weekday, "what": what });
+        k.said.get_mut(ALARMS).unwrap()["ahead"] = json!({ "lesson": [first("2027-01-04T07:50:00", "on Monday", 0, "Maths"), first("2027-01-05T09:45:00", "on Tuesday", 1, "Physics"), first("2027-01-06T07:50:00", "on Wednesday", 2, "German"), first("2027-01-07T00:30:00", "on Thursday", 3, "Party")], "date": [], "any": [] });
+        k.alarm = json!({ "new": true, "key": "x", "time": "07:00", "days": [], "snooze": 0, "sound": "" });
+        assert_eq!(names(&page(&Id::Alarm, &k))[..2], ["Fixed time | Adaptive: Fixed time", "07:00"]);
+        // (Looked at only, and back: it still rings once.)
+        adapts(&mut k.alarm, true);
+        adapts(&mut k.alarm, false);
+        assert_eq!((k.alarm["before"].clone(), k.alarm["days"].clone()), (json!(0), json!([])));
+        assert!(sources(&Id::Alarm, &k).contains(&(ALARMS.into(), 5)));
+        adapts(&mut k.alarm, true);
+        k.alarm["before"] = json!(75);
+        let one = page(&Id::Alarm, &k);
+        assert_eq!(names(&one), ["Fixed time | Adaptive: Adaptive", "75 min", "Monday", "Tuesday", "Wednesday", "xxxxx--", "Label", "Sound", "Snooze", "Rings before", "Save"]);
+        assert_eq!((one.groups[1].title.as_str(), one.groups[3].note.as_str()), ("How long before your first lesson", "It rings on each of these days that has a lesson."));
+        assert_eq!(one.groups[2].rows[1], Row::Fact { name: "Tuesday".into(), is: "08:30 · Physics at 09:45".into() });
+        k.alarm["days"] = json!([3]);
+        assert_eq!(page(&Id::Alarm, &k).groups[2].rows, [Row::Fact { name: "Thursday".into(), is: "23:15, the evening before · Party at 00:30".into() }]);
+        k.alarm["counts"] = json!("date");
+        assert_eq!(page(&Id::Alarm, &k).groups[2].rows, [Row::Says("He knows of no appointment in the next three weeks.".into())]);
+        // (At an hour again, and back: the span stands there still.)
+        adapts(&mut k.alarm, false);
+        assert!(names(&page(&Id::Alarm, &k)).contains(&"07:00".to_string()));
+        adapts(&mut k.alarm, true);
+        assert_eq!((k.alarm["before"].clone(), k.alarm["days"].clone()), (json!(75), json!([3])));
+        // … and on the list, with an hour where one is known.
+        let listed = |more: Value| {
+            let mut a = json!({ "key": "e", "time": "06:35", "days": [0, 1, 2, 3, 4], "repeat": "every weekday", "label": "", "on": true, "before": 75, "counts": "lesson", "next": "2027-01-04T06:35:00", "day": "on Monday", "first": { "what": "Maths", "at": "07:50" } });
+            more.as_object().unwrap().iter().for_each(|(name, is)| a[name] = is.clone());
+            names(&page(&Id::Alarms, &know(&[(ALARMS, json!({ "alarms": [a] }))])))[1].clone()
+        };
+        assert_eq!(listed(json!({})).replace('\u{a0}', " "), "06:35 On Monday · 1 h 15 min before Maths at 07:50");
+        assert_eq!(listed(json!({ "next": null, "day": null, "first": null, "before": 60, "label": "School" })), "--:-- School · 1 h before your first lesson");
         // What it rings with: the chosen one has the tick, and only Sir's own can go.
         let sounds = page(&Id::Tones, &k);
         let marks: Vec<(String, Mark)> = sounds.groups.iter().flat_map(|g| &g.rows).filter_map(|row| if let Row::Key { name, on, .. } = row { Some((name.clone(), on.clone())) } else { None }).collect();

@@ -56,13 +56,19 @@ pub fn answer(path: &str) -> Option<Answer> {
     }))
 }
 
-/// A list of alarms of the made-up Sir's. ("rings": the last of them in half a minute, for the phone to ring with.)
+/// A list of alarms of the made-up Sir's. ("rings": the last of them in a moment, for the phone to ring with.)
 fn alarms() -> serde_json::Value {
     let alarm = |key: &str, time: &str, days: &[u8], repeat: &str, label: &str, on: bool, day: &str, why: &str| json!({ "key": key, "time": time, "days": days, "repeat": repeat, "label": label, "on": on, "adjust": key == "a", "sound": "", "snooze": 9, "music": null, "next": format!("2027-01-04T{}:00", if why.is_empty() { time } else { "08:25" }), "day": day, "at": if part() == "night" { crate::alarms::now() as i64 + 3_600_000 } else { 1_799_047_500_000 }, "why": why });
     let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64 + 30;
+    // (One that goes by his day, and what the next days begin with.)
+    let mut by_day = alarm("e", "06:35", &[0, 1, 2, 3, 4], "every weekday", "", true, "on Monday", "");
+    (by_day["before"], by_day["counts"], by_day["first"]) = (json!(75), json!("lesson"), json!({ "what": "Maths", "at": "07:50" }));
+    let begins = |day: u8, hour: &str, name: &str, what: &str| json!({ "at": format!("2027-01-0{}T{hour}:00", day + 4), "day": name, "weekday": day, "what": what });
+    let days = [begins(0, "07:50", "on Monday", "Maths"), begins(1, "09:45", "on Tuesday", "Physics"), begins(2, "07:50", "on Wednesday", "German"), begins(3, "08:40", "on Thursday", "English")];
     json!({
+        "ahead": { "lesson": days, "date": [], "any": days }, "coming": [{ "at": "2037-01-05T06:35:00", "name": "", "what": "Maths at 07:50" }, { "at": "2037-01-06T08:30:00", "name": "", "what": "Physics at 09:45" }],
         "inside": false, "school": true, "rows": [], "news": null, "error": null, "stamp": "1.1",
-        "alarms": [alarm("a", "06:45", &[0, 1, 2, 3, 4], "every weekday", "School", true, "on Monday", "Maths and German cancelled; first real lesson Physics at 09:45"), alarm("b", "09:30", &[5, 6], "on weekends", "", true, "tomorrow", ""), alarm("c", "18:15", &[], "once", "Gym", false, "", "")],
+        "alarms": [by_day, alarm("a", "06:45", &[0, 1, 2, 3, 4], "every weekday", "School", true, "on Monday", "Maths and German cancelled; first real lesson Physics at 09:45"), alarm("b", "09:30", &[5, 6], "on weekends", "", true, "tomorrow", ""), alarm("c", "18:15", &[], "once", "Gym", false, "", "")],
         "rings": if part() == "rings" { json!([{ "id": "11111111-1111-4111-8111-111111111111", "title": "Good morning, Sir", "at": crate::alarms::written_hour(at as f64), "sound": "Daybreak.caf", "snooze": 1 }, { "id": "22222222-2222-4222-8222-222222222222", "title": "School", "time": "06:45", "days": [0, 1, 2, 3, 4], "sound": "", "snooze": 9 }]) } else { json!([]) },
     })
 }

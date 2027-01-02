@@ -510,6 +510,10 @@ pub fn route_text(text: &str) -> Option<Route> {
     }
 
     // ---- Alarms ----
+    // ("Wake me 20 minutes before my first lesson": the timetable's, and no alarm at eight in the evening.)
+    if crate::kit_school::wakes(text) {
+        return None;
+    }
     // (While one rings: "snooze", "I'm up", "turn it off".)
     let ringing = crate::smart_alarm::ringing();
     let snooze = has(&lower, &["snooze", "schlummer"]) && (ringing || has(&lower, &["alarm", "wecker"]));

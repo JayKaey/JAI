@@ -26,7 +26,7 @@ impl Timer {
 
     /// As the clock takes it: ringing in `left` ms.
     fn for_the_clock(&self, left: u64) -> Value {
-        json!({ "id": self.id, "title": if self.name.is_empty() { "Timer" } else { &self.name }, "secs": left as f64 / 1000.0, "snooze": 0.0 })
+        json!({ "id": self.id, "title": if self.name.is_empty() { "Timer" } else { &self.name }, "secs": left as f64 / 1000.0, "long": self.long as f64, "snooze": 0.0 })
     }
 }
 
@@ -130,12 +130,26 @@ pub fn for_the_clock(ring: &Value, moment: impl Fn(&str) -> Option<f64>) -> Opti
     Some(of)
 }
 
-/// What the clock has to let go and to take so that it rings with `wanted` alone. What rings just now or sleeps on is left alone, and the
-/// timers are none of it.
+/// The name of a ring carries the colour it was set in ("ffd400"): in another colour of his it is another ring, and is set anew.
+pub fn worn(id: &str, colour: &str) -> String {
+    id.get(..30).map_or_else(|| id.to_string(), |first| format!("{first}{colour}"))
+}
+
+/// That colour as Apple takes it: red, green, blue.
+pub fn parts(colour: &str) -> [f64; 3] {
+    [0, 2, 4].map(|at| colour.get(at..at + 2).and_then(|two| u8::from_str_radix(two, 16).ok()).map_or(1.0, |n| f64::from(n) / 255.0))
+}
+
+/// What the clock has to let go and to take so that it rings with `wanted` alone. What rings just now or sleeps on is left alone, also in
+/// another colour (it is set anew once it is done), and the timers are none of it.
 pub fn differs(wanted: &[Value], there: &Value, timers: &[Timer]) -> (Vec<String>, Vec<Value>) {
     let stands: Vec<(&str, &str)> = there["alarms"].as_array().into_iter().flatten().filter_map(|of| Some((of["id"].as_str()?, of["state"].as_str()?))).collect();
     let off = stands.iter().filter(|(id, state)| *state == "scheduled" && !wanted.iter().any(|ring| ring["id"] == *id) && !timers.iter().any(|t| t.id == *id)).map(|(id, _)| id.to_string()).collect();
-    (off, wanted.iter().filter(|ring| !stands.iter().any(|(id, _)| ring["id"] == *id)).cloned().collect())
+    let same = |ring: &Value, id: &str, state: &str| ring["id"] == id || state != "scheduled" && ring["id"].as_str().and_then(|ring| ring.get(..30)).is_some_and(|ring| id.starts_with(ring));
+    let mut on: Vec<Value> = wanted.iter().filter(|ring| !stands.iter().any(|(id, state)| same(ring, id, state))).cloned().collect();
+    // (Those that come back by the week first, then the nearest: a phone may take only so many.)
+    on.sort_by(|one, other| one["at"].as_f64().unwrap_or(0.0).total_cmp(&other["at"].as_f64().unwrap_or(0.0)));
+    (off, on)
 }
 
 #[cfg(target_os = "ios")]
@@ -146,6 +160,7 @@ mod phone {
     use super::*;
     use crate::app::{ask_main, in_front, kept, keeps, on_main, PARTS};
     use crate::device::Done;
+    use crate::screens::accent;
     use std::ffi::{c_char, c_void, CStr, CString};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{channel, Sender};
@@ -374,8 +389,8 @@ mod phone {
         on_main(move || crate::screens::rings(&may));
     }
 
-    /// Each ring wears the colour of his theme, and has a sound that is there.
-    fn coloured(mut ring: Value) -> Value {
+    /// Each ring wears that colour, and has a sound that is there.
+    fn coloured(mut ring: Value, colour: &str) -> Value {
         if ring["sound"].as_str().is_none_or(|sound| crate::tones::ready(sound).is_err()) {
             ring["sound"] = json!("");
         }
@@ -388,14 +403,60 @@ mod phone {
                 ring["at"] = json!(now() as f64 / 1000.0 + secs);
             }
         }
-        ring["colour"] = json!(ask_main(crate::screens::accent).unwrap_or([1.0, 0.83, 0.0]));
+        ring["colour"] = json!(parts(colour));
         ring
+    }
+
+    /// The app wears other colours: so does everything that rings here or counts down, also what was set before.
+    pub fn recolours() {
+        std::thread::spawn(|| {
+            {
+                let (_one, colour, mut all) = (one(), accent(), timers());
+                let there = clock(&json!({ "what": "may" })).unwrap_or_default();
+                let counts = |id: &str| there["alarms"].as_array().into_iter().flatten().any(|one| one["id"] == id && one["state"] != "alerting");
+                let fine = |said: Option<Value>| said.is_some_and(|said| said["why"] == "");
+                for timer in all.iter_mut().filter(|timer| !timer.id.ends_with(&colour) && counts(&timer.id)) {
+                    let (new, left) = (Timer { id: worn(&timer.id, &colour), ..timer.clone() }, timer.left(now()));
+                    let mut ring = new.for_the_clock(left);
+                    ring["sound"] = json!(kept("timer_sound").unwrap_or_default());
+                    // (The new one first: where the clock doesn't take it, the old one counts on.)
+                    if fine(clock(&json!({ "what": "set", "on": [coloured(ring, &colour)] }))) {
+                        if new.rests.is_some() {
+                            clock(&json!({ "what": "pause", "id": new.id }));
+                        }
+                        clock(&json!({ "what": "set", "off": [timer.id] }));
+                        *timer = new;
+                    }
+                }
+                keeps("timers", &written(&all));
+            }
+            on_main(crate::screens::timed);
+            looks(false);
+        });
+    }
+
+    /// What stands on his lock screen, beside the clock or below it: the next alarms this phone rings with, one after the other (`Live.swift`).
+    fn leaves(answer: &Value, rings: bool) {
+        static LEFT: Mutex<String> = Mutex::new(String::new());
+        // (A PC of before this version doesn't say: then nothing is claimed.)
+        let Some(coming) = answer["coming"].as_array() else { return };
+        let next = json!(coming.iter().filter(|_| rings).filter_map(|of| Some(json!({ "at": moment(of["at"].as_str()?)?, "name": of["name"], "what": of["what"] }))).collect::<Vec<_>>()).to_string();
+        let mut left = LEFT.lock().unwrap_or_else(|e| e.into_inner());
+        if *left != next && clock(&json!({ "what": "shows", "next": next })).is_some_and(|said| said["why"] == "") {
+            *left = next;
+        }
     }
 
     /// His list as it was just answered: the phone rings with it from now on, and with nothing else. Whether it does.
     pub fn holds(answer: &Value) -> bool {
         let Some(rings) = answer["rings"].as_array() else { return false };
-        let (_one, Some(parts)) = (one(), PARTS.get()) else { return false };
+        let (_one, colour, Some(parts)) = (one(), accent(), PARTS.get()) else { return false };
+        let in_colour = |ring: &Value| {
+            let mut ring = ring.clone();
+            ring["id"] = json!(worn(ring["id"].as_str().unwrap_or(""), &colour));
+            ring
+        };
+        let rings: Vec<Value> = rings.iter().map(in_colour).collect();
         if answer["inside"] != true {
             parts.hub.keeps_beside("alarms_of_the_pc.json", &answer["rows"].to_string());
             let next = answer["alarms"].as_array().into_iter().flatten().filter(|a| a["on"] == true).filter_map(|a| a["at"].as_i64()).min().unwrap_or(i64::MAX);
@@ -416,7 +477,7 @@ mod phone {
             }
             let (off, on) = differs(&wanted, &said, &timers());
             if !(off.is_empty() && on.is_empty()) {
-                said = clock(&json!({ "what": "set", "off": off, "on": on.into_iter().map(coloured).collect::<Vec<_>>() })).unwrap_or(said);
+                said = clock(&json!({ "what": "set", "off": off, "on": on.into_iter().map(|ring| coloured(ring, &colour)).collect::<Vec<_>>() })).unwrap_or(said);
             }
             let stands = said["alarms"].as_array().into_iter().flatten().filter_map(|of| of["id"].as_str());
             let now: serde_json::Map<String, Value> = stands.filter_map(|id| Some((id.to_string(), rings.iter().find(|ring| ring["id"] == id).map(|ring| ring["alarm"].clone()).or(names[id].is_string().then(|| names[id].clone()))?))).collect();
@@ -424,6 +485,7 @@ mod phone {
         }
         shows(&may);
         news(&answer["news"]);
+        leaves(answer, may == "yes" && rings_here());
         // (He is told what rings here by itself, whenever that is something else than before, and every few hours that it still does: what
         // rings here does not ring on the PC.)
         let (_, missing) = differs(&wanted, &said, &[]);
@@ -509,7 +571,8 @@ mod phone {
                         return done(true, "The timer is off.".into());
                     }
                 }
-                let (asked, said) = orders(&mut all, &cmd, &name, seconds, now(), uuid());
+                let colour = accent();
+                let (asked, said) = orders(&mut all, &cmd, &name, seconds, now(), worn(&uuid(), &colour));
                 match (asked, said) {
                     (None, said) => (said.is_ok(), said.unwrap_or_else(|why| why)),
                     (Some(mut asked), said) => match allowed(true) {
@@ -521,7 +584,7 @@ mod phone {
                         Some(may) if may["may"] == "yes" => {
                             for ring in asked["on"].as_array_mut().into_iter().flatten() {
                                 ring["sound"] = json!(sound.clone().or_else(|| kept("timer_sound")).unwrap_or_default());
-                                *ring = coloured(ring.take());
+                                *ring = coloured(ring.take(), &colour);
                             }
                             match clock(&asked).and_then(|said| said["why"].as_str().map(|why| why.is_empty())) {
                                 Some(true) => {
@@ -637,7 +700,7 @@ mod tests {
         let (mut all, mut id) = (Vec::new(), ids());
         let mut does = |cmd: &str, name: &str, seconds: f64, now: u64| orders(&mut all, cmd, name, seconds, now, id());
         let (asked, said) = does("set", "Pizza", 720.0, 0);
-        assert_eq!((asked.unwrap()["on"][0].clone(), said), (json!({ "id": "t1", "title": "Pizza", "secs": 720.0, "snooze": 0.0 }), Ok("12 minutes on the clock.".into())));
+        assert_eq!((asked.unwrap()["on"][0].clone(), said), (json!({ "id": "t1", "title": "Pizza", "secs": 720.0, "long": 720.0, "snooze": 0.0 }), Ok("12 minutes on the clock.".into())));
         assert_eq!(does("left", "", 0.0, 60_500).1, Ok("10 minutes and 60 seconds left.".replace("10 minutes and 60 seconds", "11 minutes"))); // (half a second is a whole one)
         assert_eq!(does("pause", "pizza", 0.0, 120_000).0, Some(json!({ "what": "pause", "id": "t1" })));
         assert_eq!(does("left", "", 0.0, 900_000).1, Ok("10 minutes left, and it rests.".into()));
@@ -668,6 +731,21 @@ mod tests {
         assert_eq!([spoken(0), spoken(1_000), spoken(3_661_000), spoken(214_260_000)], ["no time", "1 second", "1 hour, 1 minute and 1 second", "2 days and 11 hours"]);
     }
 
+    /// In another colour of his the same ring is another one, and in the same it stays as it is.
+    #[test]
+    fn a_ring_is_known_by_its_colour_too() {
+        let id = "0f1e2d3c-4b5a-4968-8776-655443322110";
+        let yellow = worn(id, "ffd400");
+        assert_eq!((yellow.as_str(), worn(&yellow, "ffd400") == yellow, worn(&yellow, "ffffff").ends_with("ffffff")), ("0f1e2d3c-4b5a-4968-8776-655443ffd400", true, true));
+        assert_eq!((parts("ff0080"), parts("")), ([1.0, 0.0, 128.0 / 255.0], [1.0; 3]));
+        assert_eq!(worn("t1", "ffd400"), "t1");
+        // (What waits is set anew in the other colour; what sleeps on just now only once it is done, or it would ring twice the next day.)
+        let (white, there) = (json!({ "id": worn(id, "ffffff") }), |state: &str| json!({ "alarms": [{ "id": yellow, "state": state }] }));
+        let all = std::slice::from_ref(&white);
+        assert_eq!(differs(all, &there("scheduled"), &[]), (vec![yellow.clone()], vec![white.clone()]));
+        assert_eq!(differs(all, &there("countdown"), &[]), (vec![], vec![]));
+    }
+
     /// The clock gets what it lacks and lets go what nobody wants any more; what stands as it is, what rings or sleeps on, and the timers
     /// stay untouched.
     #[test]
@@ -683,6 +761,8 @@ mod tests {
         let there = json!({ "alarms": [{ "id": "w", "state": "scheduled" }, { "id": "old", "state": "scheduled" }, { "id": "now", "state": "alerting" }, { "id": "sleeps", "state": "countdown" }, { "id": "t", "state": "scheduled" }] });
         let timers = [Timer { id: "t".into(), name: String::new(), long: 1, ends: 1, rests: None }];
         assert_eq!(differs(&[week.clone(), once.clone()], &there, &timers), (vec!["old".to_string()], vec![once]));
-        assert_eq!(differs(&[week], &json!({ "alarms": [{ "id": "w", "state": "countdown" }] }), &[]), (vec![], vec![]));
+        assert_eq!(differs(std::slice::from_ref(&week), &json!({ "alarms": [{ "id": "w", "state": "countdown" }] }), &[]), (vec![], vec![]));
+        let at = |id: &str, at: f64| json!({ "id": id, "at": at });
+        assert_eq!(differs(&[at("b", 9.0), at("a", 5.0), week.clone()], &json!({}), &[]).1, [week, at("a", 5.0), at("b", 9.0)]);
     }
 }

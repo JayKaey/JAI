@@ -208,7 +208,7 @@ fn parse_date(v: &Value) -> Option<NaiveDate> {
 }
 
 /// A holiday of the school: its long name and its first and last day.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Holiday {
     pub name: String,
     pub from: NaiveDate,
@@ -251,9 +251,15 @@ pub fn holiday_on(holidays: &[Holiday], day: NaiveDate) -> Option<&Holiday> {
 /// The holidays last read (`Pim::holidays` keeps them), for those who cannot wait for WebUntis.
 pub static HOLIDAYS: std::sync::Mutex<Option<(std::time::Instant, Vec<Holiday>)>> = std::sync::Mutex::new(None);
 
-/// The holiday `day` falls in, from the last read only (no call to WebUntis).
+/// The holidays from the last read only (no call to WebUntis), also from one before this start.
+pub fn known_holidays() -> Vec<Holiday> {
+    let read = HOLIDAYS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, all)| all.clone());
+    read.or_else(|| serde_json::from_value(crate::phone_self::all_kept("holidays").pop()?.2).ok()).unwrap_or_default()
+}
+
+/// The holiday `day` falls in, from the last read only.
 pub fn known_holiday(day: NaiveDate) -> Option<Holiday> {
-    HOLIDAYS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|(_, all)| holiday_on(all, day).cloned())
+    holiday_on(&known_holidays(), day).cloned()
 }
 
 /// "The Christmas holidays: no school until Monday 11 January." — the day after a holiday's last

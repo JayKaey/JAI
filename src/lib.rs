@@ -397,6 +397,7 @@ mod sites;
 mod spatial_scenes;
 mod skills;
 mod smart_alarm;
+mod smart_alarm_ahead;
 mod smart_home;
 mod stark;
 mod stop_activity;

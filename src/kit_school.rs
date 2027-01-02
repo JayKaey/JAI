@@ -123,8 +123,24 @@ static NTH: LazyLock<Regex> = LazyLock::new(|| {
 
 /// "Wake me up an hour before school", "set an alarm for school tomorrow" (it rang in an hour's time).
 static WAKE: LazyLock<Regex> = LazyLock::new(|| {
-    re(&r"^(?:wake me(?: up)?|get me up|set (?:me )?an alarm|wecke? mich|stelle?(?: mir)? (?:einen|den) wecker)(?: DAY1)?(?: (?P<long>.+?) (?:before|vor)| (?:in time |rechtzeitig )?(?:for|für|zur)) (?:my |the |der |die |meiner )?(?:school(?: starts| begins)?|first (?:lesson|class|period)|schule|ersten stunde|schulbeginn)(?: DAY2)?$".replace("DAY1", &day_named("d1")).replace("DAY2", &day_named("d2")))
+    const SAID: &str = concat!(
+        r"^(?:wake me(?: up)?|get me up|(?:set|make|create|add|give|i want|i need|id like|i would like)(?: me)? (?:an|the|my) alarm|wecke? mich|(?:stelle?|mache?|erstelle?)(?: mir)? (?:einen|den|meinen) wecker)(?: DAY1)?",
+        r"(?: (?P<long>.+?) (?:before|vor)| (?:in time |rechtzeitig )?(?:for|für|zur)) (?:my |the |der |die |dem |meiner |meinem )?",
+        r"(?:school|schule|schulbeginn|(?:first|ersten) (?P<first>lesson|class|period|stunde|appointment|meeting|event|termin)(?: (?:or|oder) (?:my |the )?(?:first )?(?P<or>lesson|class|appointment|meeting|event|stunde|termin))?)(?: starts| begins| beginnt| anfängt| of the day)*(?: DAY2)?$"
+    );
+    re(&SAID.replace("DAY1", &day_named("d1")).replace("DAY2", &day_named("d2")))
 });
+/// "Always", "every school day", "an adaptive alarm that rings …": no alarm for one morning, but one that goes by his day from now on
+/// (`smart_alarm_ahead`).
+static ALWAYS: LazyLock<Regex> = LazyLock::new(|| {
+    re(concat!(
+        r" ?\b(?:always|immer|from now on|ab jetzt|daily|täglich|(?:on |an )?(?P<those>school ?days|schultagen|weekdays|weekends|werktagen)|",
+        r"(?:every|each|jeden) (?:single )?(?P<days>(?:school ?day|schultag|time|morning|morgen|tag|weekend|\w*day)(?:(?:,? and|,? und|,)? (?:\w+day|\w+tag))*))\b",
+        r"|\b(?P<kind>adaptive|dynamic|flexible|automatic|adaptiven?|dynamischen?) |\b(?P<noun>alarm|wecker) (?:that|which|der)\b"
+    ))
+});
+/// How such an alarm goes off: left out, the rest is an order like one for a single morning.
+static GOES_OFF: LazyLock<Regex> = LazyLock::new(|| re(r" (?:rings|goes off|sounds|wakes me(?: up)?|klingelt|mich weckt)\b| or so\b"));
 /// "Remind me tomorrow after school to buy bread" (it was nine in the morning).
 static ROUND: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     [
@@ -522,6 +538,13 @@ fn changed_line(lessons: &[Lesson], wanted: Option<&str>, day: NaiveDate, today:
     Some(crate::briefing::school_lines(&held, &on, false).0)
 }
 
+/// Whether that is a wake-up before the first lesson or appointment, whatever hour or entry its words sound like.
+pub fn wakes(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|word| lower.contains(word));
+    has(&[" before ", " vor "]) && has(&["wake me", "alarm", "weck"]) && school_command(&crate::intents::normalize_phrase(text)).is_some_and(|args| args["action"] == "wake")
+}
+
 /// An order about school days (packing, homework, the study plan): the tool's arguments.
 pub fn school_command(s: &str) -> Option<Value> {
     let s = s.trim().trim_end_matches(['?', '.', '!']).trim();
@@ -529,8 +552,22 @@ pub fn school_command(s: &str) -> Option<Value> {
     if PACK.is_match(s) {
         return Some(json!({"action": "tomorrow"}));
     }
-    if let Some(c) = WAKE.captures(s) {
+    let always = ALWAYS.is_match(s);
+    let one = if always { GOES_OFF.replace_all(&ALWAYS.replace_all(s, "$noun"), "").trim().to_string() } else { s.to_string() };
+    if let Some(c) = WAKE.captures(&one) {
         let day = c.name("d1").or(c.name("d2")).map(|day| day.as_str());
+        // ("Set an alarm that rings two hours before school tomorrow": that morning's alone. "Always … on Monday": every Monday's.)
+        let always = always && (day.is_none() || ALWAYS.captures_iter(s).any(|c| c.name("noun").or(c.name("kind")).is_none()));
+        let named = |name: &str| c.name(name).map(|what| matches!(what.as_str(), "appointment" | "meeting" | "event" | "termin"));
+        let counts = match (named("first"), named("or")) {
+            (Some(true), Some(false)) | (Some(false), Some(true)) => "any",
+            (Some(true), _) => "appointments",
+            _ => "lessons",
+        };
+        // (For a single morning he goes by the timetable alone.)
+        if !always && counts != "lessons" {
+            return None;
+        }
         let before = match c.name("long") {
             Some(long) => {
                 let words: Vec<&str> = long.as_str().split(' ').collect();
@@ -539,6 +576,10 @@ pub fn school_command(s: &str) -> Option<Value> {
             }
             None => None,
         };
+        if always {
+            let days = ALWAYS.captures_iter(s).find_map(|c| crate::reminders::days_mask(c.name("days").or(c.name("those"))?.as_str())).or(day.and_then(crate::reminders::days_mask)).map(crate::reminders::repeat_label);
+            return Some(json!({"action": "wake", "always": true, "before": before, "counts": counts, "days": days}));
+        }
         return Some(json!({"action": "wake", "before": before, "day": day}));
     }
     if let Some(c) = PACK_TEACH.captures(s) {
@@ -1046,10 +1087,27 @@ pub async fn school(ctx: &crate::tools::ToolContext, args: &Value) -> Result<Str
             Ok(say("It is open again.", "That homework is open again, Sir."))
         }
         "wake" if args["before"].is_null() => {
-            let day = args["day"].as_str().map(|day| format!(" {day}")).unwrap_or_default();
+            let day = args["day"].as_str().or(args["days"].as_str()).map(|day| format!(" {}", day.replace(", ", " and "))).unwrap_or_default();
+            let (what, its) = match args["counts"].as_str() {
+                Some("appointments") => ("my first appointment", "appointment"),
+                Some("any") => ("my first lesson or appointment", "lesson or appointment"),
+                _ => ("school", "lesson"),
+            };
             // (Without a timetable there is no first lesson to ask about.)
-            ctx.pim.lessons(today, today + Days::days(14)).await?;
-            crate::missing::run(&json!({ "question": "How long before your first lesson, Sir?", "orders": [format!("wake me {{}} before school{day}")], "tool": "school_day" }))
+            if its == "lesson" {
+                ctx.pim.lessons(today, today + Days::days(14)).await?;
+            }
+            let always = if args["always"] == true { "always " } else { "" };
+            crate::missing::run(&json!({ "question": format!("How long before your first {its}, Sir?"), "orders": [format!("{always}wake me {{}} before {what}{day}")], "tool": "school_day" }))
+        }
+        "wake" if args["always"] == true => {
+            // (As new as it can be had: he says right away when it rings next.)
+            if args["counts"] != "appointments" {
+                let _ = ctx.pim.lessons(today, today + Days::days(14)).await;
+            }
+            let call = json!({ "action": "set", "minutes_before_first_lesson": args["before"], "counts": args["counts"], "repeat": args["days"] });
+            let done = Box::pin(ctx.execute("set_smart_morning_alarm", &call)).await;
+            if done.success { Ok(done.output) } else { Err(done.output) }
         }
         "wake" | "remind" => {
             let now = chrono::Local::now().naive_local();
@@ -1384,6 +1442,21 @@ mod tests {
             ("Wake me up an hour before school", json!({"action": "wake", "before": 60, "day": null})),
             ("Wake me tomorrow 90 minutes before my first lesson", json!({"action": "wake", "before": 90, "day": "tomorrow"})),
             ("Set an alarm for school tomorrow", json!({"action": "wake", "before": null, "day": "tomorrow"})),
+            ("Always wake me an hour before my first lesson", json!({"action": "wake", "always": true, "before": 60, "counts": "lessons", "days": null})),
+            ("Wake me up every school day 75 minutes before school", json!({"action": "wake", "always": true, "before": 75, "counts": "lessons", "days": null})),
+            ("Wake me an hour and 15 minutes before school every Monday and Thursday", json!({"action": "wake", "always": true, "before": 75, "counts": "lessons", "days": "every Monday and Thursday"})),
+            ("Create an adaptive alarm that always rings 90 minutes before my first lesson or so starts", json!({"action": "wake", "always": true, "before": 90, "counts": "lessons", "days": null})),
+            ("Make me an alarm that rings an hour before my first appointment", json!({"action": "wake", "always": true, "before": 60, "counts": "appointments", "days": null})),
+            ("Wake me every day an hour before my first lesson or appointment", json!({"action": "wake", "always": true, "before": 60, "counts": "any", "days": "every day"})),
+            ("Weck mich immer eine Stunde vor der ersten Stunde", json!({"action": "wake", "always": true, "before": 60, "counts": "lessons", "days": null})),
+            ("Weck mich jeden Schultag 75 Minuten vor der Schule", json!({"action": "wake", "always": true, "before": 75, "counts": "lessons", "days": null})),
+            ("Always wake me in time for school", json!({"action": "wake", "always": true, "before": null, "counts": "lessons", "days": null})),
+            ("Always wake me an hour before my first appointment every Monday, Wednesday and Saturday", json!({"action": "wake", "always": true, "before": 60, "counts": "appointments", "days": "every Monday, Wednesday, Saturday"})),
+            ("Always wake me an hour before my first appointment on weekends", json!({"action": "wake", "always": true, "before": 60, "counts": "appointments", "days": "on weekends"})),
+            ("Set an alarm that rings two hours before school tomorrow", json!({"action": "wake", "before": 120, "day": "tomorrow"})),
+            ("Always wake me an hour before school on Monday", json!({"action": "wake", "always": true, "before": 60, "counts": "lessons", "days": "every Monday"})),
+            ("Stell mir einen Wecker eine Stunde vor der Schule", json!({"action": "wake", "before": 60, "day": null})),
+            ("Weck mich morgen eine Stunde vor der ersten Stunde", json!({"action": "wake", "before": 60, "day": "morgen"})),
             ("Weck mich eine Stunde vor der Schule", json!({"action": "wake", "before": 60, "day": null})),
             ("How long is it until school starts again?", json!({"action": "holidays", "ask": "end", "which": null})),
             ("How long until the holidays end?", json!({"action": "holidays", "ask": "end", "which": null})),
