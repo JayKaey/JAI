@@ -41,6 +41,8 @@ pub struct LiveLayerSettings {
     pub rain_heads_up_spoken: bool,
     /// A word five minutes before a bright ISS pass over Sir.
     pub iss_heads_up: bool,
+    /// A word in the evening when northern lights may be seen where he lives.
+    pub aurora_heads_up: bool,
     /// The German weather service's official warnings for his position (moderate and worse),
     /// each told once.
     pub weather_warnings: bool,
@@ -48,7 +50,7 @@ pub struct LiveLayerSettings {
 
 impl Default for LiveLayerSettings {
     fn default() -> Self {
-        Self { rain_heads_up: true, rain_heads_up_spoken: false, iss_heads_up: false, weather_warnings: true }
+        Self { rain_heads_up: true, rain_heads_up_spoken: false, iss_heads_up: false, aurora_heads_up: false, weather_warnings: true }
     }
 }
 
@@ -898,6 +900,7 @@ pub fn start(app: crate::app::Jai, stop: CancellationToken) {
         let mut warnings_checked: Option<Instant> = None;
         let (mut rates_tried, mut rates_fetched): (Option<Instant>, Option<NaiveDate>) = (None, None);
         let mut wishlist_checked: Option<Instant> = None;
+        let (mut aurora_checked, mut aurora_said): (Option<Instant>, Option<NaiveDate>) = (None, None);
         loop {
             tokio::select! {
                 _ = stop.cancelled() => return,
@@ -955,6 +958,15 @@ pub fn start(app: crate::app::Jai, stop: CancellationToken) {
             if wishlist_checked.is_none_or(|t| t.elapsed() >= Duration::from_secs(6 * 3600)) {
                 wishlist_checked = Some(Instant::now());
                 crate::kit_games::check_wishlist().await;
+            }
+            // Northern lights: from five in the evening on once an hour, and told once a night.
+            let clock = chrono::Local::now();
+            if settings.aurora_heads_up && chrono::Timelike::hour(&clock) >= 17 && aurora_said != Some(clock.date_naive()) && aurora_checked.is_none_or(|t| t.elapsed() >= Duration::from_secs(3600)) {
+                aurora_checked = Some(Instant::now());
+                if let Some(line) = crate::northern_lights::tonight().await {
+                    aurora_said = Some(clock.date_naive());
+                    crate::announcements::say(line);
+                }
             }
             // The ISS: the next twelve hours' passes every half hour; a word five minutes
             // before a bright one (high in a dark sky).

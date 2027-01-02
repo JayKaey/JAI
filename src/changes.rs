@@ -95,6 +95,10 @@ pub const RELEASES: &[Release] = &[
         date: "2027-01-02",
         name: "He sings",
         entries: &[
+            better("Typing mistakes", "“paly some music”, “set a timr for 5 minuts”: swapped and missing letters no longer stop him."),
+            better("More German as you say it", "“Nochmal das Lied”, “wechsle das Theme”, “mach den zweiten Monitor aus” and others."),
+            added("A word about northern lights", "“Tell me when there are northern lights”: in the evening, when you may see them from home."),
+            better("A cooking page in the app", "More, Cook along: the step in front of you, a large key for the next, and the timer it needs."),
             new("He counts your reps", "“Count my squats”: the camera watches, he counts aloud and tells you when you beat your best.", "count_reps"),
             better("He takes things as you say them", "“Play my liked songs”, “is my PC okay?”, “how long to school?”, “mach Regen an”, and more."),
             fixed("“Zeig mir den Drucker”", "It is your own now, no picture of some printer. And “mach Regen an” makes it rain."),

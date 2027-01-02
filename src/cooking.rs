@@ -65,6 +65,14 @@ fn on_the_stove() -> Option<Value> {
     crate::kit::get(TOOL, "now").filter(|now| chrono::Utc::now().timestamp() - now["since"].as_i64().unwrap_or(0) < HOURS * 3600)
 }
 
+/// The dish on the stove for the phone's page, with the time the step he is at asks for (`dish` null: nothing is being cooked).
+pub fn page() -> Value {
+    let Some(mut now) = on_the_stove() else { return json!({ "dish": null }) };
+    let step = (now["at"].as_u64().unwrap_or(0) as usize).checked_sub(1).and_then(|k| now["steps"][k].as_str());
+    now["timer"] = json!(step.and_then(time_in));
+    now
+}
+
 /// Words as a page for machines holds them: without tags and doubled spaces.
 fn plain(text: &str) -> String {
     let once = scraper::Html::parse_fragment(text).root_element().text().collect::<Vec<_>>().join(" ");
@@ -177,7 +185,9 @@ async fn listed() -> Option<String> {
     if let Some(names) = fresh.then(|| std::fs::read_to_string(&kept).ok()).flatten() {
         return Some(names);
     }
-    let list = crate::websearch::HTTP.get(format!("{BBC}sitemap.xml")).send().await.ok()?.error_for_status().ok()?.text().await.ok()?;
+    // (Three megabytes: on a slow line longer than a page may take. Where it does not come, the old list is better than none.)
+    let asked = crate::websearch::HTTP.get(format!("{BBC}sitemap.xml")).timeout(std::time::Duration::from_secs(40)).send().await.and_then(|r| r.error_for_status());
+    let Some(list) = (match asked { Ok(answer) => answer.text().await.ok(), Err(_) => None }) else { return std::fs::read_to_string(&kept).ok() };
     let mut names: Vec<&str> = list.split("/food/recipes/").skip(1).filter_map(|rest| rest.split('<').next()).filter(|name| name.len() < 60 && !name.contains('/')).collect();
     names.sort_unstable();
     names.dedup();
@@ -227,6 +237,8 @@ async fn on_page(url: String) -> Option<(String, String, Vec<String>, Vec<String
 /// The best recipe for it that the web's pages hold whole: in the language he asked in, and by weight rather than in cups.
 async fn found(dish: &str, german: bool) -> Result<Value, String> {
     let this = |(name, from, needs, steps): (String, String, Vec<String>, Vec<String>)| json!({ "dish": if name.is_empty() { dish } else { &name }, "from": from, "needs": needs, "steps": steps, "at": 0, "since": chrono::Utc::now().timestamp() });
+    // (Whether anybody answered at all: else it is the line, and not the dish.)
+    let mut reached = false;
     if let Some(names) = if german { None } else { listed().await } {
         for name in ranked(&names, dish).into_iter().take(3) {
             if let Some(recipe) = on_page(format!("{BBC}recipes/{name}")).await {
@@ -238,6 +250,7 @@ async fn found(dish: &str, german: bool) -> Result<Value, String> {
     let mut seen: Vec<String> = Vec::new();
     for query in queries {
         let Ok(result) = crate::websearch::search(&query).await else { continue };
+        reached = true;
         let pages: Vec<String> = crate::websearch::sources_of(&result).into_iter().map(|(_, url)| url).filter(|url| url.starts_with("https://") && !seen.contains(url)).take(8).collect();
         seen.extend(pages.iter().cloned());
         let all = futures_util::future::join_all(pages.into_iter().map(on_page)).await;
@@ -246,7 +259,7 @@ async fn found(dish: &str, german: bool) -> Result<Value, String> {
             return Ok(this(all.swap_remove(all.iter().position(|(_, _, needs, _)| by_weight(needs)).unwrap_or(0))));
         }
     }
-    Err(format!("I find no recipe for {dish} that I can read step by step, Sir."))
+    Err(if reached { format!("I find no recipe for {dish} that I can read step by step, Sir.") } else { "I can't get through to the recipes just now, Sir.".into() })
 }
 
 fn by_weight(needs: &[String]) -> bool {

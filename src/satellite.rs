@@ -1340,6 +1340,15 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
                 Err(why) => respond_json(&mut stream, "400 Bad Request", &json!({ "error": why })).await,
             }
         }
+        // What is being cooked, and on to the next step of it.
+        ("GET", "/api/cooking") => respond_json(&mut stream, "200 OK", &crate::cooking::page()).await,
+        ("POST", "/api/cooking") => {
+            let action = req.json()["action"].as_str().filter(|action| ["next", "back", "stop"].contains(action)).map(str::to_string);
+            if let Some(action) = action {
+                let _ = crate::cooking::run(&json!({ "action": action })).await;
+            }
+            respond_json(&mut stream, "200 OK", &crate::cooking::page()).await;
+        }
         // The settings page: his own settings, as the rows of his window have them …
         ("GET", "/api/settings") => respond_json(&mut stream, "200 OK", &json!({ "rows": crate::gui::settings_panel::for_page(&tools.config.snapshot()) })).await,
         ("POST", "/api/settings") => {

@@ -1408,6 +1408,18 @@ fn in_other_words(s: &str) -> Option<String> {
             (r"^(?:is|when does|when is|until when is|how long is) the (supermarket|pharmacy|bakery|post office|library|drugstore|gym|cinema)(?: still)? (?:open|close|closed|closing)(?: until| today| now)*$".into(), "is the nearest $1 open"),
             (r"^(?:put|add|show|place|pin) (?:the |a )?(.+ (?:price|rate)) (?:on|to) (?:my |the )?(?:desktop|screen|wallpaper)$".into(), "make a widget with the $1"),
             (r"^(?:who (?:wrote|messaged)(?: to)? me|do i have (?:any |new )?messages|read (?:me )?my messages|did (?:anyone|somebody) (?:write|message)(?: to)? me) (?:on|in) discord$".into(), "any messages on discord"),
+            (r"^(?:spiele? )?noch ?mal (?:das|dieses) lied$|^(?:spiele? )?(?:das|dieses) lied (?:bitte )?(?:noch ?mal|noch einmal|von vorne?)$".into(), "play that again"),
+            (r"^(?:mach|setz|pack|tu)e? (?:das|dieses) lied (?:zu|in|auf) (?:meinen? |die )?(?:favoriten|lieblingslieder(?:n)?)$|^(?:das|dieses) lied gefällt mir$".into(), "add this song to my favourites"),
+            (r"^mache? (?:mir )?(?:ein )?(?:foto|bild) (?:vom|von dem|von meinem) bildschirm$".into(), "take a screenshot"),
+            (r"^(?:hör|höre) auf (?:mir )?(?:zuzuschauen|zu schauen|zuzusehen|mich zu beobachten)$|^schau(?: mir)? nicht mehr zu$".into(), "stop watching"),
+            (r"^(?:wechsle|wechsel|ändere?) (?:das|dein) (?:theme|design|farbschema)$".into(), "next theme"),
+            (r"^was hat (\p{L}+) geschrieben$".into(), "did $1 write to me"),
+            (r"^(?:mach|mache|schalte?) (?:den|meinen) ersten (?:monitor|bildschirm) aus$".into(), "turn off my first monitor"),
+            (r"^(?:mach|mache|schalte?) (?:den|meinen) ersten (?:monitor|bildschirm) an$".into(), "turn on my first monitor"),
+            (r"^(?:mach|mache|schalte?) (?:den|meinen) zweiten (?:monitor|bildschirm) aus$".into(), "turn off my second monitor"),
+            (r"^(?:mach|mache|schalte?) (?:den|meinen) zweiten (?:monitor|bildschirm) an$".into(), "turn on my second monitor"),
+            (r"^(?:mach|mache|schalte?) (?:den|meinen) dritten (?:monitor|bildschirm) aus$".into(), "turn off my third monitor"),
+            (r"^(?:mach|mache|schalte?) (?:den|meinen) dritten (?:monitor|bildschirm) an$".into(), "turn on my third monitor"),
             (r"^(?:fight|paint|fine|mind|sign) ((?:my|the) [\p{L} ]+?) (?:with|in|on) (?:your|the) (?:camera|webcam)$".into(), "find $1 with your camera"),
             (r"^(?:fight|fine) (my \p{L}+(?: \p{L}+)?)$".into(), "find $1"),
             (r"^((?:de)?activate .+) j$".into(), "$1"),
@@ -1841,10 +1853,13 @@ mod tests {
         // (What the model puts into words is no call yet: how it is said there.)
         for (said, meant) in [
             ("how long does it take to school", "when do i have to leave for school"), ("wie lange brauche ich zur schule", "when do i have to leave for school"),
+            ("das lied nochmal", "play that again"), ("nochmal das lied", "play that again"), ("mach das lied zu meinen favoriten", "add this song to my favourites"), ("mach ein foto vom bildschirm", "take a screenshot"),
+            ("hör auf zuzuschauen", "stop watching"), ("wechsle das theme", "next theme"), ("was hat max geschrieben", "did max write to me"), ("mach den zweiten monitor aus", "turn off my second monitor"),
             ("how long does it take to get to the train station", "directions to the train station"), ("is the supermarket still open", "is the nearest supermarket open"),
         ] {
             assert_eq!(super::in_other_words(said).as_deref(), Some(meant), "{said}");
         }
+        assert_eq!(super::in_other_words("das lied"), None);
     }
 
     /// Kinds of sentences that ten days of his log had and he did not read (2027-01-02).

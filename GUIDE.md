@@ -4280,7 +4280,8 @@ take the language model a few seconds.
   the web that marks its parts for machines), says what it needs and goes through it: "next step", "go back a step", "step 3",
   "what do I need?", "how much flour?", "stop cooking". A step with a time in it ends with "Shall I set a timer for 20 minutes?".
 - **The sky tonight.** "Are there northern lights tonight?" gives the strongest hours of the night from NOAA's forecast against what it
-  takes where you live; "Is the ISS visible tonight?" opens its passes.
+  takes where you live; "Is the ISS visible tonight?" opens its passes. "Tell me when there are northern lights" has him
+  look each evening and say so when they may be seen from home (off at first).
 - **What to do next.** "What should I do next?" and "Anything important?" tell the one thing that presses
   most: what begins or falls due soon, an exam or homework of the next days, unread messages, cards to go
   over, the to-do list. Where he can help he asks, and a yes does it.

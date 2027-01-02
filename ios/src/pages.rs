@@ -15,6 +15,8 @@ pub enum Id {
     Show,
     /// Between which two languages he interprets.
     Interpret,
+    /// The dish that is being cooked, step by step.
+    Cook,
     Settings,
     /// One group of his settings ("LOOK").
     His(String),
@@ -169,6 +171,8 @@ pub enum Row {
     /// (What it is kept as, what it is called.)
     Choice { name: String, more: String, at: String, all: Vec<(String, String)>, sets: Sets },
     Field { name: String, more: String, text: String, hidden: bool, sets: Sets },
+    /// A line to be read from where one stands, a large one from across the kitchen.
+    Reads { line: String, large: bool },
     /// A line that only says something.
     Says(String),
     /// What plays: its cover (by its title), how far it is, and how long it is (s).
@@ -293,6 +297,7 @@ pub struct Know {
 const STATE: &str = "/api/state";
 const SETTINGS: &str = "/api/settings";
 const TODAY: &str = "/api/today";
+const COOKING: &str = "/api/cooking";
 const THEMES: &str = "/api/themes";
 const PHONES: &str = "/api/phones";
 const TV_APP: &str = "/api/tv/app";
@@ -350,6 +355,8 @@ pub fn sources(id: &Id, know: &Know) -> Vec<(String, u64)> {
         // (The page of one, too: what the next days begin with may only just be read.)
         Id::Alarms | Id::Alarm => all.push((ALARMS.into(), 5)),
         Id::Today => all.push((TODAY.into(), 60)),
+        // (He may be told "next step" aloud as well.)
+        Id::Cook => all.push((COOKING.into(), 3)),
         Id::Settings if pc && !know.guest() => {
             // (While the PC puts a new version here it says how far it is.)
             all.push((know.app_path(), if know.app()["doing"].is_string() { 2 } else { 0 }));
@@ -530,6 +537,35 @@ fn today(day: &Value) -> Vec<Group> {
     groups
 }
 
+/// The dish that is being cooked: the step he is at, the keys to go on, and what it needs; or which it shall be.
+fn cook(know: &Know) -> Vec<Group> {
+    let now = know.of(COOKING);
+    let list = |name: &str| now[name].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>();
+    let Some(dish) = now["dish"].as_str() else {
+        let under = if know.note.is_empty() { "He finds a recipe, says what it needs and goes through it with you, as fast as you do." } else { &know.note };
+        return vec![group("What shall it be?", vec![field("Dish", "dish", "", false), does("fork.knife", "Find a recipe", Act::OrdersWith { before: "Let's cook ", field: "dish", behind: "" })], under)];
+    };
+    let (steps, at) = (list("steps"), now["at"].as_u64().unwrap_or(0) as usize);
+    let goes = |action: &str| Act::Posts { path: COOKING, body: json!({ "action": action }), anew: COOKING };
+    let on = if at == 0 { "First step" } else if at >= steps.len() { "Done" } else { "Next step" };
+    let step = at.checked_sub(1).and_then(|k| steps.get(k)).cloned().unwrap_or_else(|| format!("{} steps. Have ready what stands below.", steps.len()));
+    let mut here = vec![Row::Reads { line: step, large: true }];
+    if let Some(time) = now["timer"].as_str() {
+        here.push(does("timer", &format!("Set a timer for {time}"), Act::Orders(format!("Set a timer for {time}"))));
+    }
+    let title = if at == 0 { dish.to_string() } else { format!("{dish}: step {at} of {}", steps.len()) };
+    let mut groups = vec![
+        group(&title, here, ""),
+        group("", vec![Row::Main { name: on.into(), act: goes("next") }], ""),
+        group("What it needs", list("needs").into_iter().map(|line| Row::Reads { line, large: false }).collect(), &format!("From {}.", now["from"].as_str().unwrap_or("the web"))),
+        group("", vec![does("stop.circle", "Put the recipe away", goes("stop"))], ""),
+    ];
+    if at > 1 {
+        groups.insert(2, group("", vec![does("arrow.backward", "Back a step", goes("back"))], ""));
+    }
+    groups
+}
+
 pub fn page(id: &Id, know: &Know) -> Page {
     let (pc, sir) = (!know.alone(), !know.guest());
     let s = know.state();
@@ -563,7 +599,7 @@ pub fn page(id: &Id, know: &Know) -> Page {
                 if pc {
                     here.push(leads("camera", "Show him something", Act::Opens(Id::Show)));
                     here.push(leads("character.bubble", "Interpreter", Act::Opens(Id::Interpret)));
-                    here.push(leads("fork.knife", "Cook along", Act::Fills("Let's cook ")));
+                    here.push(leads("fork.knife", "Cook along", Act::Opens(Id::Cook)));
                 }
                 here.push(leads("viewfinder", "Scan a code or a page", Act::Opens(Id::Scan)));
                 here.push(leads("dumbbell", "Workout", Act::Opens(Id::Workout)));
@@ -736,6 +772,7 @@ pub fn page(id: &Id, know: &Know) -> Page {
             ("Scan", vec![group("", rows, &know.note)])
         }
         Id::Today => ("Today", today(know.of(TODAY))),
+        Id::Cook => ("Cook along", cook(know)),
         Id::Interpret => {
             let of = |mine: &'static str, theirs: &[&'static str]| theirs.iter().map(|one| does("character.bubble", one, Act::Interprets(mine, one))).collect();
             ("Interpreter", vec![
@@ -1229,6 +1266,7 @@ mod tests {
             .map(|row| match row {
                 Row::Key { name, .. } | Row::Main { name, .. } | Row::Fact { name, .. } | Row::Switch { name, .. } | Row::Size { name, .. } | Row::Choice { name, .. } | Row::Field { name, .. } => name.clone(),
                 Row::Says(text) => text.clone(),
+                Row::Reads { line, .. } => line.clone(),
                 Row::Song { title, .. } => title.clone(),
                 Row::Keys(keys) => keys.iter().map(|k| k.name.clone()).collect::<Vec<_>>().join(" | "),
                 Row::Parts { all, at } => format!("{}: {}", all.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>().join(" | "), all[*at].0),
@@ -1451,6 +1489,23 @@ mod tests {
         let colours = page(&Id::Colours, &k);
         assert!(matches!(&colours.groups[0].rows[..], [Row::Key { on: Mark::None, .. }, Row::Key { on: Mark::Chosen, name, .. }] if name == "Mono"));
         assert_eq!(names(&page(&Id::Lists, &know(&[]))), ["No lists yet."]);
+    }
+
+    #[test]
+    fn a_dish_is_gone_through() {
+        let shown = |now: Value| page(&Id::Cook, &know(&[(COOKING, now)])).groups;
+        let none = shown(json!({ "dish": null }));
+        assert!(matches!(&none[0].rows[1], Row::Key { act: Act::OrdersWith { before: "Let's cook ", field: "dish", .. }, .. }));
+        let dish = |at: u64, timer: Value| json!({ "dish": "Soup", "from": "example.com", "needs": ["200 g carrots", "1 onion"], "steps": ["Cut them.", "Cook for 20 minutes."], "at": at, "timer": timer });
+        let key = |groups: &[Group]| groups[1].rows.iter().find_map(|row| match row { Row::Main { name, act: Act::Posts { path: COOKING, body, .. } } => Some((name.clone(), body["action"].as_str().unwrap().to_string())), _ => None }).unwrap();
+        let first = shown(dish(0, Value::Null));
+        assert_eq!((first[0].title.as_str(), key(&first), first[2].rows.len()), ("Soup", ("First step".into(), "next".into()), 2));
+        assert_eq!(first.len(), 4, "nothing to go back to");
+        let last = shown(dish(2, json!("20 minutes")));
+        assert_eq!((last[0].title.as_str(), key(&last).0.as_str()), ("Soup: step 2 of 2", "Done"));
+        assert!(matches!(&last[0].rows[0], Row::Reads { line, large: true } if line == "Cook for 20 minutes."));
+        assert!(matches!(&last[2].rows[0], Row::Key { name, .. } if name == "Back a step"));
+        assert!(last[0].rows.iter().any(|row| matches!(row, Row::Key { act: Act::Orders(order), .. } if order == "Set a timer for 20 minutes")));
     }
 
     #[test]

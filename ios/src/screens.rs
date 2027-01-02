@@ -2142,6 +2142,13 @@ impl Screen {
                 }
                 return;
             }
+            Row::Reads { line, large } => {
+                let is = says("", &accent, line, "", false);
+                if *large {
+                    is.textProperties().setFont(&face(BODY, 24.0));
+                }
+                is
+            }
             Row::Says(line) => {
                 let is = says("", &accent, line, "", false);
                 is.textProperties().setColor(&muted);

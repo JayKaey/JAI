@@ -357,7 +357,7 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::interpreter::TOOL => crate::interpreter::run(args),
         crate::this_day::TOOL => crate::this_day::run(args).await,
         crate::cooking::TOOL => crate::cooking::run(args).await,
-        crate::northern_lights::TOOL => crate::northern_lights::run().await,
+        crate::northern_lights::TOOL => crate::northern_lights::run(ctx, args).await,
         crate::shown_picture::TOOL => crate::shown_picture::run(ctx, args).await,
         crate::song_quiz::TOOL => crate::song_quiz::run(args).await,
         crate::target_practice::TOOL => crate::target_practice::run(args),

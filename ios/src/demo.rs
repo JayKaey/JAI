@@ -43,6 +43,8 @@ pub fn answer(path: &str) -> Option<Answer> {
             { "group": "PRESENCE", "name": "Idle screen", "explain": "Unused for five minutes, the HUD dims to the clock.", "kind": "switch", "value": true },
             { "group": "NOTICES", "name": "Call mode", "explain": "While you are in a call he says nothing unprompted.", "kind": "switch", "value": true },
             { "group": "TOOLS", "name": "Remember my music", "explain": "The songs you listen to, kept on this PC alone.", "kind": "switch", "value": true } ] }),
+        "/api/cooking" => json!({ "dish": "Pancakes", "from": "example.com", "at": 2, "timer": "20 minutes", "needs": ["100 g flour", "2 eggs", "300 ml milk"],
+            "steps": ["Whisk the flour, the eggs and the milk.", "Let the batter rest for 20 minutes.", "Fry them one after the other."] }),
         "/api/today" => json!({ "day": "Monday, 4 January", "weather": "3 \u{b0}, cloudy",
             "school": { "day": "today", "lessons": [
                 { "from": "8:00", "to": "9:35", "what": "Physics", "room": "R104", "off": false, "changed": false, "now": true },
@@ -85,6 +87,7 @@ pub fn own() -> Option<crate::pages::Id> {
         "today" => Id::Today,
         "show" => Id::Show,
         "interpret" => Id::Interpret,
+        "cook" => Id::Cook,
         "where" => Id::Where,
         "devices" => Id::Devices,
         "password" => Id::Password,

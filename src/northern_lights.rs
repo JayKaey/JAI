@@ -16,6 +16,15 @@ pub fn command(s: &str) -> Option<Value> {
             r"(?: here| from here)?(?: tonight| today| tomorrow| now| this week)?|(?:gibt es|sieht man|kann (?:ich|man)|sehe ich)(?: heute| heute nacht| morgen)?(?: die)? (?:polar|nord)lichter?(?: heute| heute nacht| morgen| hier)*(?: sehen)?)$"
         ))
     });
+    static TELLS: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?P<off>stop telling me|dont tell me|do not tell me|no more (?:alerts|notes|words))|(?:tell|warn|notify|alert) me|let me know|sag mir(?: bescheid)?) (?:again )?(?:when|if|about|for|wenn)(?: there are| theres| i can see| we can see| es| ich)?(?: any| some| the| die)?",
+            r" (?:(?:northern|polar) lights|aurora|(?:polar|nord)lichter)(?: tonight| here| any more| anymore| are (?:visible|there|out)| gibt| sehen kann| zu sehen sind)*$"
+        ))
+    });
+    if let Some(c) = TELLS.captures(s) {
+        return Some(json!({ "alert": c.name("off").is_none() }));
+    }
     ASKED.is_match(s).then(|| json!({}))
 }
 
@@ -65,14 +74,36 @@ fn told(nights: &[(DateTime<Local>, f64)], (camera, eye): (f64, f64)) -> String 
     say(format!("{}\nFor a camera here Kp {camera:.1}, for the eye {eye:.1}. Forecast: NOAA.", shown.join("\n")), aloud)
 }
 
-pub async fn run() -> Result<String, String> {
+/// The nights ahead, and what it takes at home.
+async fn ahead() -> Result<(Vec<(DateTime<Local>, f64)>, (f64, f64)), String> {
     let (lat, lon) = crate::location_engine::home_coords().ok_or("I don't know where you live, Sir.")?;
     if crate::platform::hands_off() {
-        return Ok(say("A test asks nobody.", "A test asks nobody, Sir."));
+        return Err("A test asks nobody, Sir.".into());
     }
     let asked = crate::websearch::HTTP.get("https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json").send().await;
     let list: Value = asked.and_then(|r| r.error_for_status()).map_err(|_| "I can't reach the space weather forecast, Sir.")?.json().await.map_err(|_| "I can't read the space weather forecast, Sir.")?;
-    Ok(told(&nights(&list, Local::now()), needed(lat.abs(), lon)))
+    Ok((nights(&list, Local::now()), needed(lat.abs(), lon)))
+}
+
+pub async fn run(ctx: &crate::tools::ToolContext, args: &Value) -> Result<String, String> {
+    if let Some(on) = args["alert"].as_bool() {
+        ctx.config.update(|c| c.live_layers.aurora_heads_up = on);
+        return Ok(if on { "I'll tell you in the evening when they may be seen from here, Sir." } else { "No more word of northern lights, Sir." }.into());
+    }
+    let (nights, needed) = ahead().await?;
+    Ok(told(&nights, needed))
+}
+
+/// His word of the evening, where they may be seen tonight.
+pub async fn tonight() -> Option<String> {
+    let (nights, needed) = ahead().await.ok()?;
+    worth_a_word(&nights, needed)
+}
+
+fn worth_a_word(nights: &[(DateTime<Local>, f64)], (camera, eye): (f64, f64)) -> Option<String> {
+    let (at, kp) = nights.first().filter(|(at, kp)| *kp >= camera && at.date_naive() <= Local::now().date_naive() + Duration::days(1))?;
+    let by = if *kp >= eye { "" } else { ", rather for a camera than for the eye" };
+    Some(format!("There may be northern lights tonight, Sir, low in the north from about {}{by}, if the sky is clear.", at.format("%-H:%M")))
 }
 
 #[cfg(test)]
@@ -87,6 +118,18 @@ mod tests {
         for other in ["switch to the northern lights theme", "what are northern lights", "show me a picture of northern lights", "turn on the lights tonight"] {
             assert_eq!(command(other), None, "{other}");
         }
+    }
+
+    #[test]
+    fn a_word_in_the_evening_is_switched_on_and_off() {
+        for (said, on) in [("tell me when there are northern lights", true), ("let me know if i can see the northern lights", true), ("sag mir bescheid wenn es polarlichter gibt", true), ("stop telling me about northern lights", false)] {
+            assert_eq!(command(said), Some(json!({ "alert": on })), "{said}");
+        }
+        assert_eq!(command("tell me about northern lights in norway"), None);
+        let tonight = [(Local::now(), 5.67)];
+        assert!(worth_a_word(&tonight, (7.0, 8.7)).is_none() && worth_a_word(&[], (1.0, 2.0)).is_none());
+        assert!(worth_a_word(&tonight, (5.0, 6.7)).unwrap().contains("rather for a camera"));
+        assert!(!worth_a_word(&tonight, (3.0, 4.7)).unwrap().contains("camera"));
     }
 
     #[test]

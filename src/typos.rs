@@ -126,6 +126,43 @@ fn fuzzy_fix(word: &str) -> Option<&'static str> {
     best.map(|(t, _)| t)
 }
 
+/// Words of his orders in which a slip of the finger is put right: two neighbours that changed places ("paly", "sogn"), a letter left
+/// out of a longer one ("timr", "screnshot") or struck twice ("timmer").
+const SLIPS: &[&str] = &[
+    "play", "start", "stop", "open", "close", "take", "turn", "show", "search", "create", "remind", "alarm", "timer", "minutes", "hours", "screenshot", "lights", "light", "song",
+    "music", "volume", "time", "what", "weather", "lyrics", "window", "shopping", "lesson", "note", "print", "pause", "party", "browser", "message", "messages", "restart", "louder",
+    "quieter", "brighter", "delete", "remove", "mute", "unmute", "download", "downloads", "picture", "youtube", "google", "minecraft", "camera", "printer", "headset", "desktop",
+    "switch", "please", "calendar", "reminder", "notes", "songs",
+];
+
+/// Words that are right as they stand, though one of those is only a slip away.
+const NO_SLIP: &[&str] = &[
+    "snog", "horus", "stat", "star", "clos", "cloe", "tier", "minute", "hour", "crate", "lyric", "widow", "part", "pint", "pinter", "bowser", "toke", "plea", "stopp", "noten", "notes",
+    "starts", "stops", "plays", "opens", "times", "tome", "pate", "stil", "wether", "pleas", "sear", "timers", "noes", "ligh", "musik", "browse", "muse", "mutes", "pauses", "takes", "shows", "whats",
+];
+
+fn slip(word: &str) -> Option<&'static str> {
+    if !word.is_ascii() || word.len() < 4 || SLIPS.contains(&word) || NO_SLIP.contains(&word) {
+        return None;
+    }
+    let typed = word.as_bytes();
+    let mut found = SLIPS.iter().filter(|target| {
+        let meant = target.as_bytes();
+        // Where they first differ, and whether the rest is the same again.
+        let at = typed.iter().zip(meant).take_while(|(a, b)| a == b).count();
+        if typed.len() == meant.len() {
+            at + 1 < typed.len() && typed[at] == meant[at + 1] && typed[at + 1] == meant[at] && typed[at + 2..] == meant[at + 2..]
+        } else if typed.len() + 1 == meant.len() {
+            at > 0 && meant.len() >= 5 && typed[at..] == meant[at + 1..]
+        } else {
+            typed.len() == meant.len() + 1 && at > 0 && typed[at] == typed[at - 1] && typed[at + 1..] == meant[at..]
+        }
+    });
+    // (Two that are as near: nobody knows which.)
+    let one = found.next()?;
+    found.next().is_none().then_some(*one)
+}
+
 /// `replacement` in the case shape of `original` ("Tommorw" → "Tomorrow", "CALENDER" → "CALENDAR").
 fn same_case(original: &str, replacement: &str) -> String {
     if original.chars().all(|c| !c.is_alphabetic() || c.is_uppercase()) && original.chars().filter(|c| c.is_alphabetic()).count() > 1 {
@@ -153,7 +190,8 @@ fn fix_token(token: &str, whole_utterance: bool) -> Option<String> {
         .find(|(typo, _)| *typo == lower)
         .map(|(_, word)| *word)
         .or_else(|| whole_utterance.then(|| SHORT_ONLY.iter().find(|(typo, _)| *typo == lower).map(|(_, word)| *word)).flatten())
-        .or_else(|| fuzzy_fix(&lower))?;
+        .or_else(|| fuzzy_fix(&lower))
+        .or_else(|| slip(&lower))?;
     Some(format!("{lead}{}{trail}", same_case(core, fixed)))
 }
 
@@ -1118,6 +1156,20 @@ mod tests {
         }
         for as_said in ["Just kidding", "Okay, thanks", "Kannst du tanzen?", "Kannst du mich hören?", "Kannst du rechnen?", "Play Better Now", "Shut down the PC now", "Kannst du Auto fahren?"] {
             assert_eq!(normalize_user_input_typos(as_said), as_said);
+        }
+    }
+
+    #[test]
+    fn a_slip_of_the_finger_is_put_right() {
+        for (typed, meant) in [
+            ("paly some music", "play some music"), ("set a timr for 5 minuts", "set a timer for 5 minutes"), ("take a screnshot", "take a screenshot"), ("set an alrm for 7", "set an alarm for 7"),
+            ("turn on the ligths", "turn on the lights"), ("what tiem is it", "what time is it"), ("next sogn", "next song"), ("serach for cheap headphones", "search for cheap headphones"),
+            ("remnid me at 6 to eat", "remind me at 6 to eat"), ("sotp", "stop"), ("Strat the timmer", "Start the timer"),
+        ] {
+            assert_eq!(normalize_user_input_typos(typed), meant, "{typed}");
+        }
+        for right in ["the widow in the crate", "star of the part", "ein Pint und eine Minute", "browse the web", "Statt der Noten", "a tier list", "the lyric of the hour"] {
+            assert_eq!(normalize_user_input_typos(right), right);
         }
     }
 
