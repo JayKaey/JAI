@@ -129,7 +129,7 @@ async fn check_webuntis(tools: &ToolContext) -> ServiceReport {
             let preview = lessons.iter().take(3).map(|l| format!("{} {}", l.date.format("%a %d.%m."), l.line())).collect();
             ServiceReport::new(name, "ok", status, format!("{} lessons in the next 7 days (via {source})", lessons.len()), preview, started)
         }
-        Err(e) => ServiceReport::new(name, "error", status, e, Vec::new(), started),
+        Err(e) => ServiceReport::new(name, if e == crate::webuntis_client::TOO_FAR { "ok" } else { "error" }, status, e, Vec::new(), started),
     }
 }
 

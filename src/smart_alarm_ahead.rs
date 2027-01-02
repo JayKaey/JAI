@@ -12,7 +12,7 @@ use crate::tools::ToolContext;
 use crate::webuntis_client::{Lesson, LessonStatus};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
@@ -22,6 +22,12 @@ use tracing::info;
 const AHEAD: usize = 21;
 /// Where such an alarm stands while nothing is known that it could ring before.
 pub const NEVER: NaiveDate = NaiveDate::from_ymd_opt(9999, 12, 31).unwrap();
+
+/// So early on a day of school whose lessons nobody knows he may have to get up.
+const DAWN: NaiveTime = NaiveTime::from_hms_opt(6, 0, 0).unwrap();
+/// … and what he is told at this hour of the evening before.
+const EVENING: NaiveTime = NaiveTime::from_hms_opt(19, 0, 0).unwrap();
+const UNKNOWN: &str = "I can't see yet when your lessons begin tomorrow. As it stands, no alarm rings for them.";
 
 /// So often in a row the timetable could not be read.
 static FAILED: AtomicU32 = AtomicU32::new(0);
@@ -117,6 +123,20 @@ impl Alarm {
             self.goes_by_his_day() && days >> day.weekday().num_days_from_monday() & 1 == 1 && !self.skips.contains(&at.date()) && self.fired.is_none_or(|rang| day > rang)
         };
         self.plan.iter().map(move |first| (rings(first), first)).filter(counts)
+    }
+
+    /// The days of school ahead on which one that goes by his lessons stays silent, whatever is held: nothing is known of them, or its plan
+    /// has not heard of it yet. (Many a school shows its timetable only a week or two ahead. `known`: that timetable.)
+    fn blind(&self, known: &Timetable, now: NaiveDateTime) -> Vec<NaiveDate> {
+        let days = if self.goes_by_his_day() && self.first != "date" { days_mask(&self.repeat).unwrap_or(127) & 31 } else { 0 };
+        let open = |day: &NaiveDate| {
+            days >> day.weekday().num_days_from_monday() & 1 == 1
+                && day.and_time(DAWN) > now
+                && !matches!(known.get(day), Some(None))
+                && !self.skips.contains(day)
+                && !self.plan.iter().any(|first| first.at.date() == *day && (first.lesson || known.contains_key(day)))
+        };
+        now.date().iter_days().take(AHEAD).filter(open).collect()
     }
 
     /// "1 hour and 15 minutes before your first lesson".
@@ -308,6 +328,50 @@ impl AlarmClock {
     }
 }
 
+/// Those days for all his alarms (`Alarm::blind`); none where there is no timetable to go by.
+fn blind(clock: &AlarmClock, tools: &ToolContext, now: NaiveDateTime) -> BTreeSet<NaiveDate> {
+    let school = crate::platform::inside() || tools.pim.config().missing(crate::pim_config::WEBUNTIS).is_none();
+    if !school || crate::phone_self::all_kept("lessons").is_empty() {
+        return BTreeSet::new();
+    }
+    let known = timetable(now.date());
+    clock.list().iter().flat_map(|a| a.blind(&known, now)).collect()
+}
+
+/// … for the phone: what it says by itself on the evening before each, should no news of it come. (The PC may be off by then.)
+pub fn blind_for_the_phone(clock: &AlarmClock, tools: &ToolContext) -> Value {
+    let told = |day: &NaiveDate| (*day - Duration::days(1)).and_time(EVENING).format("%Y-%m-%dT%H:%M:%S").to_string();
+    json!({ "told": blind(clock, tools, Local::now().naive_local()).iter().map(told).collect::<Vec<_>>(), "says": UNKNOWN })
+}
+
+/// The first moment one of his alarms may ring at, whatever is known now: a lesson that was cancelled may be held after all, and a day nobody
+/// knows yet may begin early. Before it a phone listens for news, as it does before a ring.
+pub fn may_ring(clock: &AlarmClock, tools: &ToolContext) -> Option<NaiveDateTime> {
+    let now = Local::now().naive_local();
+    earliest(&clock.list(), blind(clock, tools, now).first().copied(), &begins(), now)
+}
+
+fn earliest(alarms: &[Alarm], unknown: Option<NaiveDate>, lessons: &[NaiveDateTime], now: NaiveDateTime) -> Option<NaiveDateTime> {
+    let of = |a: &Alarm| if a.goes_by_his_day() { Some(looked_at(a, lessons, now)) } else { a.quiet.map(|day| day.and_time(a.wake)) };
+    alarms.iter().filter_map(of).chain(unknown.map(|day| day.and_time(DAWN))).filter(|at| *at > now && at.date() != NEVER).min()
+}
+
+/// Up to which day his timetable is known, where a weekday comes then that nobody knows yet. (Holidays are known long before.)
+fn known_till(lessons: &Timetable, today: NaiveDate) -> Option<String> {
+    let unknown = today.iter_days().take(AHEAD).find(|day| day.weekday().num_days_from_monday() < 5 && !lessons.contains_key(day))?;
+    lessons.range(..unknown).next_back().map(|(till, _)| till.format("%A %-d %B").to_string())
+}
+
+/// What he says where nothing is known that such an alarm rings before.
+pub(crate) fn none_ahead(kind: &str) -> String {
+    let today = Local::now().date_naive();
+    let what = named(kind).trim_start_matches("your first ");
+    match known_till(&timetable(today), today).filter(|_| kind != "date") {
+        Some(till) => format!("It has no {what} to ring before until {till}, and I can't see your timetable after that yet."),
+        None => format!("I know of no {what} in the next three weeks."),
+    }
+}
+
 /// What he says of one he has just set.
 fn said(a: &Alarm) -> String {
     let a = placed(a.clone(), Local::now().naive_local());
@@ -315,7 +379,8 @@ fn said(a: &Alarm) -> String {
     // ("Every Monday": what is not every day of school is worth a word.)
     let on = if matches!(days_mask(&a.repeat), Some(31 | 127)) { String::new() } else { format!("{} ", a.repeat) };
     if a.date == NEVER {
-        return spoken(format!("Alarm: {rule}, {}. Nothing of that is known in the next {AHEAD} days.", a.repeat), format!("It rings {on}{rule} from now on, Sir. I know of none in the next three weeks."));
+        let none = none_ahead(&a.first);
+        return spoken(format!("Alarm: {rule}, {}. {none}", a.repeat), format!("It rings {on}{rule} from now on, Sir. {none}"));
     }
     let day = day_word(rings.date(), today);
     spoken(
@@ -332,13 +397,13 @@ pub fn days_ahead(calendar: &CalendarStore) -> Value {
         let all = plan(kind, &lessons, &dates, &[], today);
         all.iter().map(|first| json!({ "at": first.at.format("%Y-%m-%dT%H:%M:%S").to_string(), "day": day_word(first.at.date(), today), "weekday": first.at.weekday().num_days_from_monday(), "what": first.what })).collect()
     };
-    json!({ "lesson": of("lesson"), "date": of("date"), "any": of("any") })
+    json!({ "lesson": of("lesson"), "date": of("date"), "any": of("any"), "till": known_till(&lessons, today) })
 }
 
 /// The week of the timetable with that day in it is read anew: whole, for the sake of `by_timetable`.
-async fn reads_week(tools: &ToolContext, of: NaiveDate) -> bool {
+async fn reads_week(tools: &ToolContext, of: NaiveDate) -> Result<(), String> {
     let monday = of - Duration::days(i64::from(of.weekday().num_days_from_monday()));
-    tools.pim.lessons(monday, monday + Duration::days(6)).await.is_ok()
+    tools.pim.lessons(monday, monday + Duration::days(6)).await.map(|_| ())
 }
 
 /// All the days ahead are read anew, where that was not done for some hours: for those alarms, and for the page where one is set. Whether it
@@ -356,7 +421,8 @@ pub async fn reads_ahead(tools: &ToolContext) -> bool {
         let _ = tools.pim.holidays().await;
         // (Week by week: a server that gives no more at once still answers in time.)
         for weeks in 0..=AHEAD as i64 / 7 {
-            fine &= reads_week(tools, today + Duration::days(7 * weeks)).await;
+            // (Days the school doesn't show yet are no failure.)
+            fine &= !reads_week(tools, today + Duration::days(7 * weeks)).await.is_err_and(|why| why != crate::webuntis_client::TOO_FAR);
         }
     }
     FAILED.store(if fine { 0 } else { FAILED.load(Ordering::Acquire) + 1 }, Ordering::Release);
@@ -373,14 +439,15 @@ pub async fn reads(clock: &AlarmClock, tools: &ToolContext) {
     let all: Vec<Alarm> = clock.list().into_iter().filter(Alarm::goes_by_his_day).collect();
     let now = Local::now().naive_local();
     if !all.is_empty() && !reads_ahead(tools).await {
-        let lessons: Vec<NaiveDateTime> = read().iter().flat_map(|(.., lessons)| lessons).map(|lesson| lesson.date.and_time(lesson.start)).collect();
+        let (known, lessons) = (timetable(now.date()), begins());
         for a in &all {
-            let next = looked_at(a, &lessons, now);
+            // (A day of which nothing is known yet is looked at as well.)
+            let next = a.blind(&known, now).first().map_or(NEVER, |day| *day).and_time(DAWN).min(looked_at(a, &lessons, now));
             if !crate::phone_alarms::looks_again((a.id, next), next - now) {
                 continue;
             }
             if a.first != "date" {
-                reads_week(tools, next.date()).await;
+                let _ = reads_week(tools, next.date()).await;
             }
             if a.first != "lesson" {
                 let _ = tools.pim.schedule(next.date(), next.date()).await;
@@ -389,10 +456,17 @@ pub async fn reads(clock: &AlarmClock, tools: &ToolContext) {
     }
 }
 
+/// When every lesson begins that was read last, also of those that are cancelled.
+fn begins() -> Vec<NaiveDateTime> {
+    read().iter().flat_map(|(.., lessons)| lessons).map(|lesson| lesson.date.and_time(lesson.start)).collect()
+}
+
 /// The next moment it may ring at, for which the timetable is looked at again and again: a lesson that was cancelled may be held after all, so
-/// every one of them counts here (`lessons`: when they begin).
+/// every one of them counts here (`lessons`: when they begin), but for those of a day it rang on.
 fn looked_at(a: &Alarm, lessons: &[NaiveDateTime], now: NaiveDateTime) -> NaiveDateTime {
-    let could = lessons.iter().filter(|_| a.first != "date").map(|at| *at - Duration::minutes(a.before)).filter(|at| *at > now);
+    let days = if a.first == "date" { 0 } else { days_mask(&a.repeat).unwrap_or(127) };
+    let counts = |at: &&NaiveDateTime| days >> at.weekday().num_days_from_monday() & 1 == 1 && a.fired.is_none_or(|rang| at.date() > rang);
+    let could = lessons.iter().filter(counts).map(|at| *at - Duration::minutes(a.before)).filter(|at| *at > now);
     could.chain([a.effective()]).min().unwrap_or(now)
 }
 
@@ -424,6 +498,13 @@ pub fn goes(clock: &AlarmClock, tools: &ToolContext) {
         if std::mem::replace(&mut *WARNED.lock().unwrap_or_else(|e| e.into_inner()), today) != today {
             crate::phone_alarms::news(tools, &format!("I couldn't read your timetable for {days} days. Your alarm goes by what I knew then."));
         }
+    }
+    // (Tomorrow is a day of school of which nothing is known, and that by a fresh look: his phone tells him by itself.)
+    let looked = newest.is_some_and(|at| Local::now() - at < Duration::hours(7)) || FAILED.load(Ordering::Acquire) >= 3;
+    let tomorrow = now.date() + Duration::days(1);
+    if now.time() >= EVENING && looked && blind(clock, tools, now).contains(&tomorrow) && crate::kit::get("alarm_news", "unknown") != Some(json!(tomorrow)) {
+        let _ = crate::kit::put("alarm_news", "unknown", &json!(tomorrow));
+        let _ = tools.stark.events.send(StarkEvent::Notice(UNKNOWN.into()));
     }
 }
 
@@ -643,6 +724,52 @@ mod tests {
         assert_eq!(on_the_way(&was, &own, now), Some(vec![first(0, 7, 50, "Maths"), entry(1, 7, 0, "Run"), entry(2, 9, 0, "Shop"), entry(4, 8, 0, "Dentist")]));
         assert_eq!(on_the_way(&Alarm { first: "lesson".into(), ..was.clone() }, &own, now), Some(vec![first(0, 7, 50, "Maths"), first(1, 7, 50, "Maths")]));
         assert_eq!(on_the_way(&was, &own, day(9).and_time(at(20, 0))), None);
+    }
+
+    /// The next morning nobody knows yet: a day of school the school doesn't show, and no holiday, no weekend, no day he left out, none the
+    /// alarm doesn't ring on, and none its plan has a lesson for.
+    #[test]
+    fn a_morning_nobody_knows_is_found() {
+        let now = day(-2).and_time(at(15, 0));
+        // (Holidays until Saturday, and then nothing: as on 2 January 2027.)
+        let holidays: Timetable = (-2..=5).map(|n| (day(n), None)).collect();
+        let a = alarm(60, vec![]);
+        let blind = |a: &Alarm, now: NaiveDateTime| a.blind(&holidays, now).into_iter().take(2).map(|on| (on - day(0)).num_days()).collect::<Vec<_>>();
+        assert_eq!((blind(&a, now), a.blind(&holidays, now).len()), (vec![7, 8], 10), "two weeks of school");
+        let further: Timetable = holidays.iter().map(|(on, _)| (*on, None)).chain([(day(10), None)]).collect();
+        assert_eq!([&holidays, &further].map(|known| known_till(known, day(-2))), [Some("Saturday 9 January".to_string()), Some("Saturday 9 January".to_string())], "a holiday further on is no end");
+        assert_eq!(blind(&Alarm { repeat: "daily".into(), ..a.clone() }, now), [7, 8], "no Sunday");
+        assert_eq!(blind(&Alarm { skips: vec![day(7)], ..a.clone() }, now), [8, 9]);
+        assert_eq!(blind(&Alarm { plan: vec![first(7, 7, 50, "Maths"), entry(8, 9, 0, "Dentist")], ..a.clone() }, now), [8, 9], "an appointment is no lesson");
+        assert!([Alarm { first: "date".into(), ..a.clone() }, Alarm { before: 0, ..a.clone() }].iter().all(|a| blind(a, now).is_empty()));
+        assert_eq!((blind(&a, day(7).and_time(at(5, 59))), blind(&a, day(7).and_time(at(6, 0)))), (vec![7, 8], vec![8, 9]), "that morning is over");
+        // All of it known: none as soon as the alarm has heard of it, and nothing is said of an end.
+        let all: Timetable = (-2..=18).map(|n| (day(n), (n % 7 < 5 && n != 9).then(|| first(n, 7, 50, "Maths")))).collect();
+        let told = Alarm { plan: plan("lesson", &all, &[], &[], day(-2)), ..a.clone() };
+        assert_eq!((told.blind(&all, now), a.blind(&all, now).first(), a.blind(&all, now).contains(&day(9))), (vec![], Some(&day(0)), false));
+        // (Before the first lesson he has an appointment, and the alarm goes by that.)
+        let dates = [entry(1, 7, 0, "Dentist"), entry(9, 7, 0, "Dentist")];
+        let any = Alarm { first: "any".into(), plan: plan("any", &all, &dates, &[], day(-2)), ..a.clone() };
+        assert_eq!((any.blind(&all, now), any.plan.iter().filter(|first| !first.lesson).count()), (vec![], 2));
+        assert_eq!((known_till(&all, day(-2)), known_till(&Timetable::new(), day(0))), (None, None));
+    }
+
+    /// A phone listens before a ring that may come after all: a lesson that is cancelled, a school alarm that keeps quiet, a morning nobody
+    /// knows yet. And for nothing else.
+    #[test]
+    fn what_may_ring_after_all_is_listened_for() {
+        let now = day(0).and_time(at(20, 0));
+        let is = |a: Alarm, unknown: Option<NaiveDate>, lessons: &[NaiveDateTime]| earliest(&[a], unknown, lessons, now);
+        // (Tuesday's lessons are all cancelled, and the plan stands at Wednesday.)
+        let (cancelled, held) = (day(1).and_time(at(7, 50)), day(2).and_time(at(9, 45)));
+        let a = placed(alarm(60, vec![first(2, 9, 45, "Physics")]), now);
+        assert_eq!(is(a.clone(), None, &[cancelled, held]), Some(day(1).and_time(at(6, 50))));
+        assert_eq!(is(Alarm { repeat: "every Wednesday".into(), ..a.clone() }, None, &[cancelled, held]), Some(day(2).and_time(at(8, 45))), "not on a day it doesn't ring on");
+        assert_eq!(is(Alarm { fired: Some(day(1)), ..a.clone() }, None, &[cancelled, held]), Some(day(2).and_time(at(8, 45))), "nor twice on one day");
+        let none = Alarm { date: NEVER, ..alarm(60, vec![]) };
+        assert_eq!([is(none.clone(), None, &[]), is(none, Some(day(7)), &[])], [None, Some(day(7).and_time(at(6, 0)))]);
+        let fixed = Alarm { before: 0, wake: at(6, 45), date: day(1), ..alarm(0, vec![]) };
+        assert_eq!([is(Alarm { quiet: Some(day(1)), ..fixed.clone() }, None, &[cancelled]), is(fixed, None, &[cancelled])], [Some(day(1).and_time(at(6, 45))), None]);
     }
 
     /// Said as one says it, the whole sentence finds its way; one for a single morning stays one.

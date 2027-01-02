@@ -964,7 +964,7 @@ impl AlarmClock {
                     .collect();
                 let first = &all[0];
                 if first.date == NEVER {
-                    return Ok(spoken(lines.join("\n"), format!("It rings {}, Sir, and I know of none in the next three weeks.", first.rule())));
+                    return Ok(spoken(lines.join("\n"), format!("It rings {}, Sir. {}", first.rule(), crate::smart_alarm_ahead::none_ahead(&first.first))));
                 }
                 let rings = first.shifted.unwrap_or(first.wake);
                 Ok(spoken(lines.join("\n"), format!("Your next alarm is {} at {}, Sir{}.", first.date.format("%A"), rings.format("%H:%M"), ahead(first.date.and_time(rings), Local::now().naive_local()))))

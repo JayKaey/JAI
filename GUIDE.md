@@ -2280,9 +2280,12 @@ It goes on listening behind other apps and with the screen off, and works withou
   school"; "ten minutes earlier" and, right after it, "make it 90 minutes" change how long before, "move my alarm to 7" and "no alarm tomorrow"
   count for that day alone. Is a lesson held after all, or brought forward, and the hour for it is over, he rings at once. He reads three
   weeks of the timetable every six hours, and the week of the next ring every twenty minutes from fourteen hours before on, every five in the
-  last three. Does the next one change, your phone tells you. Each such alarm carries those three weeks along, so the phone rings rightly with
-  the PC off; what changes meanwhile it can't know. An empty answer of the school's server counts as none, and the alarm stays as it was. Could
-  he not read the timetable for three days, he says so.
+  last three. Does the next one change, your phone tells you. Each such alarm carries what is known of them along, so the phone rings rightly
+  with the PC off; what changes meanwhile it can't know. An empty answer of the school's server counts as none, and the alarm stays as it was.
+  Could he not read the timetable for three days, he says so. Many a school shows its timetable only a week or two ahead: he reads as far as
+  it does, and plans what comes after that as soon as the school shows it. Where there is nothing to ring before yet, as in the holidays, the
+  page says up to which day he can see. Before the first morning nobody knows yet the phone listens for news as it does before a ring; and is
+  nothing known at seven the evening before, the phone says so by itself, also with the PC off.
 - **Your next alarm on the lock screen.** Hold the lock screen, Customize, Lock Screen, touch the place below the clock and choose J.A.I.:
   round with the hour, or wide with the day and what it is for; above the clock, beside the date, it is a line of text. A touch opens the page
   of the alarms. It goes on from one to the next by itself. (App and widget share a folder, which the PC's signing makes for them:

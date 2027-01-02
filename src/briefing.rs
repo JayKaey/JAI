@@ -551,6 +551,11 @@ pub async fn executive(tools: &ToolContext, time_of_day: Option<&str>) -> String
             md.push(format!("### School ({headed})"));
             md.extend(details.into_iter().map(|d| format!("- {d}")));
         }
+        // (No trouble: the school brings that day out later.)
+        Some(Err(e)) if e == crate::webuntis_client::TOO_FAR => {
+            md.extend(["### School".to_string(), format!("- {e}")]);
+            spoken.push(e);
+        }
         Some(Err(e)) => {
             warn!("[BRIEF] WebUntis: {e}");
             let card = crate::proactive_butler::integration_trouble("WebUntis", &e, None);

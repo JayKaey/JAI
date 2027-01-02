@@ -918,7 +918,12 @@ fn ahead(know: &Know) -> Vec<Row> {
         Some(Row::Fact { name: large(first["day"].as_str()?.trim_start_matches("on ")), is: format!("{:02}:{:02}{eve} · {} at {at}", rings / 60, rings % 60, first["what"].as_str()?) })
     };
     let rows: Vec<Row> = all.into_iter().flatten().filter(|first| days.is_none_or(|days| days.contains(&first["weekday"]))).filter_map(row).take(3).collect();
-    if rows.is_empty() { vec![Row::Says(format!("He knows of no {} in the next three weeks.", counts(a).2.split_once(' ').map_or("", |(_, what)| what)))] } else { rows }
+    let (none, till) = (counts(a).2.split_once(' ').map_or("", |(_, what)| what), know.of(ALARMS)["ahead"]["till"].as_str().filter(|_| counts(a).0 != "date"));
+    match till {
+        _ if !rows.is_empty() => rows,
+        Some(till) => vec![Row::Says(format!("It has no {none} to ring before until {till}. He can't see your timetable after that yet, and looks again every few hours."))],
+        None => vec![Row::Says(format!("He knows of no {none} in the next three weeks."))],
+    }
 }
 
 /// One alarm, as Apple's own is set; or one that goes by his day.
@@ -1408,6 +1413,13 @@ mod tests {
         assert_eq!(page(&Id::Alarm, &k).groups[2].rows, [Row::Fact { name: "Thursday".into(), is: "23:15, the evening before · Party at 00:30".into() }]);
         k.alarm["counts"] = json!("date");
         assert_eq!(page(&Id::Alarm, &k).groups[2].rows, [Row::Says("He knows of no appointment in the next three weeks.".into())]);
+        // (A school that shows its timetable only so far: that is said, but not of his calendar, nor where a lesson is known.)
+        k.said.get_mut(ALARMS).unwrap()["ahead"]["till"] = json!("Saturday 9 January");
+        assert_eq!(page(&Id::Alarm, &k).groups[2].rows, [Row::Says("He knows of no appointment in the next three weeks.".into())]);
+        (k.alarm["counts"], k.alarm["days"]) = (json!("lesson"), json!([4]));
+        assert_eq!(page(&Id::Alarm, &k).groups[2].rows, [Row::Says("It has no lesson to ring before until Saturday 9 January. He can't see your timetable after that yet, and looks again every few hours.".into())]);
+        k.alarm["days"] = json!([3]);
+        assert!(matches!(page(&Id::Alarm, &k).groups[2].rows[..], [Row::Fact { .. }]));
         // (At an hour again, and back: the span stands there still.)
         adapts(&mut k.alarm, false);
         assert!(names(&page(&Id::Alarm, &k)).contains(&"07:00".to_string()));

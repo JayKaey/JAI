@@ -1087,7 +1087,9 @@ pub fn watch(tools: crate::tools::ToolContext) {
         loop {
             // (A phone that is asleep or locked lets nobody in: while something waits for it, it is tried each minute.)
             let _ = timeout(Duration::from_secs(if std::mem::take(&mut waiting) { 60 } else { 300 }), HERE.notified()).await;
-            let rests = rests(&mut ring, crate::phone_alarms::next_ring(&tools.stark.features.alarm), chrono::Local::now().naive_local())
+            let clock = &tools.stark.features.alarm;
+            let next = crate::phone_alarms::next_ring(clock).into_iter().chain(crate::smart_alarm_ahead::may_ring(clock, &tools)).min();
+            let rests = rests(&mut ring, next, chrono::Local::now().naive_local())
                 || crate::phone_alarms::awaited()
                 || crate::phone_link::timer_on("").is_some();
             for phone in phones() {

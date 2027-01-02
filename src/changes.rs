@@ -127,6 +127,8 @@ pub const RELEASES: &[Release] = &[
             added("The interpreter in his app", "More, then Interpreter: lay the phone between you, and it says everything in both languages."),
             better("Show him something, faster", "His picture model loads while you take the photo: the first answer in 5 seconds, not 20."),
             fixed("“Start a countdown to my birthday”", "He knows that day now, or says that he doesn't. He had looked for an app so named."),
+            fixed("The adaptive alarm after the holidays", "Your school shows few days ahead: he waits for the rest, and tells you at 7 pm if it's missing."),
+            fixed("“Do I have school on Monday?”", "He said no where the school doesn't show that day yet. Now he says that it doesn't."),
             new("An alarm that goes by your day", "As long before your first lesson as you like, every day anew. Free days stay quiet.", "adaptive_alarm"),
             better_see("Your next alarm on the lock screen", "A widget like Apple's own: below the clock, or beside the date above it.", "phone_alarm"),
             fixed("The Dynamic Island wears your colour", "Alarms and timers take the colour you pick in the app, also those you had set before."),
@@ -3956,7 +3958,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
         title: "An alarm that goes by your day",
         what: "It has no hour of its own: it rings as long before your first lesson as you say, and works that out for every day anew. Lessons that are cancelled don't count, a day without any and the holidays stay quiet, and when the school changes something he moves it and tells you on your phone. It can go by your first appointment too, or by whichever comes first. In his app it is New alarm, Adaptive, where the next three rings stand below the wheels.",
         say: &["Jay, always wake me an hour before my first lesson.", "Jay, wake me every school day 75 minutes before school.", "Jay, always wake me an hour before my first appointment.", "Jay, weck mich immer eine Stunde vor der ersten Stunde."],
-        know: "It needs your timetable (WebUntis) in the connections; appointments come from your calendar. Your phone holds the rings of the next three weeks, so it is right while the PC is off, only changes don't reach it then. \"Move my alarm to 7\" and \"no alarm tomorrow\" count for that one day. Could he not read your timetable for three days, he says so.",
+        know: "It needs your timetable (WebUntis) in the connections; appointments come from your calendar. Your phone holds the rings of the next three weeks, so it is right while the PC is off, only changes don't reach it then. \"Move my alarm to 7\" and \"no alarm tomorrow\" count for that one day. Some schools show their timetable only a week or two ahead: then he plans as far as he sees, and on the evening before a day he can't see yet your phone says so. Could he not read your timetable for three days, he says so too.",
     },
     Explanation {
         id: "phone_music",

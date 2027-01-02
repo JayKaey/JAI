@@ -186,17 +186,31 @@ impl Pim {
     /// Lessons in a range (for the briefing, the study sync and the watcher). Each day is kept as it was read: inside the phone,
     /// where no password is, and without a line he answers from that.
     pub async fn lessons(&self, from: NaiveDate, to: NaiveDate) -> Result<Vec<webuntis_client::Lesson>, String> {
-        let days = || from.iter_days().take_while(|day| *day <= to);
-        let read = self.read_lessons(from, to).await;
-        if let Ok(lessons) = &read {
-            crate::phone_self::keep("lessons", days().map(|day| (day.to_string(), json!(lessons.iter().filter(|l| l.date == day).collect::<Vec<_>>()))), 35);
-            return read;
+        let days = |to: NaiveDate| from.iter_days().take_while(move |day| *day <= to);
+        let why = match self.read_lessons(from, to).await {
+            Ok((lessons, till)) => {
+                // (A day the school doesn't show yet is not one without lessons.)
+                crate::phone_self::keep("lessons", days(till).map(|day| (day.to_string(), json!(lessons.iter().filter(|l| l.date == day).collect::<Vec<_>>()))), 35);
+                return Ok(lessons);
+            }
+            Err(why) => why,
+        };
+        let kept: Vec<Vec<webuntis_client::Lesson>> = days(to).map_while(|day| serde_json::from_value(crate::phone_self::kept("lessons", 24 * 14, |key| key == day.to_string())?).ok()).collect();
+        if !kept.is_empty() {
+            return Ok(kept.concat());
         }
-        let kept: Vec<Vec<webuntis_client::Lesson>> = days().map_while(|day| serde_json::from_value(crate::phone_self::kept("lessons", 24 * 14, |key| key == day.to_string())?).ok()).collect();
-        if kept.is_empty() { read } else { Ok(kept.concat()) }
+        // (A school shows its holidays long before, and no timetable is missing there.)
+        let holidays = if why == webuntis_client::TOO_FAR { self.holidays().await } else { Vec::new() };
+        let free = |day: NaiveDate| matches!(day.weekday(), Weekday::Sat | Weekday::Sun) || webuntis_client::holiday_on(&holidays, day).is_some();
+        match why == webuntis_client::TOO_FAR && days(to).all(free) {
+            true => Ok(Vec::new()),
+            false if crate::platform::inside() => Err("I don't have your timetable for that here on the phone, Sir.".into()),
+            false => Err(why),
+        }
     }
 
-    async fn read_lessons(&self, from: NaiveDate, to: NaiveDate) -> Result<Vec<webuntis_client::Lesson>, String> {
+    /// … and the last of those days the school shows.
+    async fn read_lessons(&self, from: NaiveDate, to: NaiveDate) -> Result<(Vec<webuntis_client::Lesson>, NaiveDate), String> {
         if let Some(why) = self.config().missing(WEBUNTIS) {
             return Err(why);
         }
@@ -204,7 +218,10 @@ impl Pim {
         let (password, session) = self.untis_auth();
         let auth = Auth { password: password.as_deref(), session: session.as_deref() };
         let out = timed(self.untis().lessons(&cfg, auth, from, to)).await;
-        self.record(WEBUNTIS, &out.as_ref().map(|l| format!("{} lessons read", l.len())));
+        // (WebUntis works all the same where it doesn't show those days yet.)
+        if !out.as_ref().is_err_and(|why| why == webuntis_client::TOO_FAR) {
+            self.record(WEBUNTIS, &out.as_ref().map(|(l, _)| format!("{} lessons read", l.len())));
+        }
         out
     }
 

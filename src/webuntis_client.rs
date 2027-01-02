@@ -306,6 +306,33 @@ fn parse_time(v: &Value) -> Option<NaiveTime> {
     NaiveTime::from_hms_opt((n / 100) as u32, (n % 100) as u32, 0)
 }
 
+/// Many a school shows its timetable a week or two ahead, and a range with a single day beyond that is refused whole.
+pub const TOO_FAR: &str = "Your school doesn't show its timetable for that yet, Sir.";
+
+/// So a range is read as far as the school shows it: what is there, and the last day it shows. (Does the line break meanwhile, so far as it
+/// was read.)
+async fn as_far_as_shown<R: std::future::Future<Output = Result<Vec<Lesson>, String>>>(from: NaiveDate, to: NaiveDate, read: impl Fn(NaiveDate, NaiveDate) -> R) -> Result<(Vec<Lesson>, NaiveDate), String> {
+    match read(from, to).await {
+        Ok(all) => return Ok((all, to)),
+        Err(why) if why != TOO_FAR => return Err(why),
+        Err(_) => {}
+    }
+    let (mut all, mut shown, mut beyond) = (Vec::new(), from - ChronoDuration::days(1), to);
+    while (beyond - shown).num_days() > 1 {
+        let half = shown + (beyond - shown) / 2;
+        match read(shown + ChronoDuration::days(1), half).await {
+            Ok(more) => {
+                all.extend(more);
+                shown = half;
+            }
+            Err(why) if why == TOO_FAR => beyond = half,
+            Err(why) if shown < from => return Err(why),
+            Err(_) => break,
+        }
+    }
+    if shown < from { Err(TOO_FAR.into()) } else { Ok((all, shown)) }
+}
+
 /// Human messages for WebUntis' JSON-RPC error codes.
 fn rpc_error(e: &Value) -> String {
     let code = e["code"].as_i64().unwrap_or(0);
@@ -314,6 +341,7 @@ fn rpc_error(e: &Value) -> String {
         -8504 => "WebUntis rejected the username or password".into(),
         -8520 => "the WebUntis session expired".into(),
         -8509 => "this WebUntis account has no right to read that timetable (set your class or student id)".into(),
+        -7004 => TOO_FAR.into(),
         -8998 => "WebUntis blocked the login for a while after too many attempts".into(),
         _ => format!("WebUntis error {code}: {message}"),
     }
@@ -470,38 +498,51 @@ impl WebUntis {
         Ok(element)
     }
 
-    /// Lessons in [from, to], sorted, double periods merged: JSON-RPC first (names resolved
-    /// when missing), the web client's weekly timetable when JSON-RPC is blocked or empty.
-    pub async fn lessons(&self, cfg: &WebUntisSettings, auth: Auth<'_>, from: NaiveDate, to: NaiveDate) -> Result<Vec<Lesson>, String> {
+    /// Lessons in [from, to], sorted, double periods merged, and the last of those days the school shows: JSON-RPC first (names
+    /// resolved when missing), the web client's weekly timetable when JSON-RPC is blocked or empty.
+    pub async fn lessons(&self, cfg: &WebUntisSettings, auth: Auth<'_>, from: NaiveDate, to: NaiveDate) -> Result<(Vec<Lesson>, NaiveDate), String> {
         if auth.is_empty() {
             return Err(SIGN_IN_FIRST.into());
         }
         let rpc = match self.element(cfg, auth).await {
-            Ok(element) => self.rpc_lessons(cfg, auth, element, from, to).await,
+            Ok(element) => as_far_as_shown(from, to, |from, to| self.rpc_lessons(cfg, auth, element, from, to)).await,
             Err(e) => Err(e),
         };
         let note = |source: &str| *self.last_source.lock().unwrap_or_else(|e| e.into_inner()) = source.to_string();
+        // (The weekly timetable has no word for a week it doesn't show: what comes after the week of its last lesson is not known.)
+        let seen = |weekly: &[Lesson]| weekly.last().map_or(from - ChronoDuration::days(1), |l| to.min(l.date + ChronoDuration::days(6 - i64::from(l.date.weekday().num_days_from_monday()))));
         match rpc {
-            Ok(lessons) if !lessons.is_empty() && lessons.iter().all(|l| !l.subject.trim().is_empty() || !l.subject_long.trim().is_empty()) => {
+            Ok((lessons, till)) if !lessons.is_empty() && lessons.iter().all(|l| !l.subject.trim().is_empty() || !l.subject_long.trim().is_empty()) => {
                 note("JSON-RPC getTimetable");
-                Ok(lessons)
+                Ok((lessons, till))
             }
-            Ok(lessons) => match self.weekly_lessons(cfg, auth, from, to).await {
+            Ok((lessons, till)) => match self.weekly_lessons(cfg, auth, from, to).await {
                 Ok(weekly) if !weekly.is_empty() => {
                     note("weekly web API (JSON-RPC returned no or nameless lessons)");
-                    Ok(weekly)
+                    let last = seen(&weekly);
+                    Ok((weekly, till.max(last)))
                 }
                 Ok(_) | Err(_) => {
                     note("JSON-RPC getTimetable");
-                    Ok(lessons)
+                    Ok((lessons, till))
                 }
+            },
+            // (Of days that are not shown, those count that the weekly timetable has lessons on: it may know the next school year already.)
+            Err(e) if e == TOO_FAR => match self.weekly_lessons(cfg, auth, from, to).await {
+                Ok(weekly) if !weekly.is_empty() => {
+                    note("weekly web API (JSON-RPC refused)");
+                    let last = seen(&weekly);
+                    Ok((weekly, last))
+                }
+                Ok(_) | Err(_) => Err(e),
             },
             Err(e) => {
                 warn!("[UNTIS] JSON-RPC timetable failed ({e}); trying the weekly web API");
                 match self.weekly_lessons(cfg, auth, from, to).await {
                     Ok(weekly) => {
                         note("weekly web API (JSON-RPC refused)");
-                        Ok(weekly)
+                        let last = seen(&weekly);
+                        Ok((weekly, last))
                     }
                     Err(e2) => Err(format!("{e} (weekly web API: {e2})")),
                 }
@@ -631,8 +672,12 @@ impl WebUntis {
     pub async fn test(&self, cfg: &WebUntisSettings, auth: Auth<'_>) -> Result<String, String> {
         *self.session.lock().await = None;
         let today = Local::now().date_naive();
-        let lessons = self.lessons(cfg, auth, today, today + ChronoDuration::days(6)).await?;
-        Ok(format!("Connected to {} ({}): {} lessons in the next 7 days.", host_of(&cfg.server), cfg.school.trim(), lessons.len()))
+        let lessons = match self.lessons(cfg, auth, today, today + ChronoDuration::days(6)).await {
+            // (The sign-in worked. So it is between two school years.)
+            Err(why) if why == TOO_FAR => 0,
+            read => read?.0.len(),
+        };
+        Ok(format!("Connected to {} ({}): {lessons} lessons in the next 7 days.", host_of(&cfg.server), cfg.school.trim()))
     }
 }
 
@@ -963,6 +1008,33 @@ mod tests {
         let grid = json!([{"day": 2, "timeUnits": [{"name": "0", "startTime": 715, "endTime": 800}, {"name": "1", "startTime": 800, "endTime": 845}]}, {"day": 3, "timeUnits": [{"name": "early", "startTime": 800, "endTime": 845}]}]);
         assert_eq!(parse_periods(&grid), [(2, 0, t(7, 15), t(8, 0)), (2, 1, t(8, 0), t(8, 45)), (3, 1, t(8, 0), t(8, 45))]);
         assert!(parse_periods(&json!({"error": "no right"})).is_empty());
+    }
+
+    /// A server that shows no day after the `last`, and refuses a range with one of those in it whole, as WebUntis does.
+    #[tokio::test]
+    async fn a_range_is_read_as_far_as_the_school_shows_it() {
+        let day = |n: i64| NaiveDate::from_ymd_opt(2027, 1, 11).unwrap() + ChronoDuration::days(n);
+        let lesson = |on: NaiveDate| parse_lesson(&json!({"date": untis_date(on), "startTime": 750, "endTime": 835, "su": [{"name": "M"}]})).unwrap();
+        for (days, last) in (1..=21).flat_map(|days| (-3..days + 2).map(move |last| (days, last))) {
+            let asked = std::cell::Cell::new(0);
+            let read = |from: NaiveDate, to: NaiveDate| {
+                asked.set(asked.get() + 1);
+                assert!(from <= to, "no empty range is asked for");
+                std::future::ready(if to > day(last) { Err(TOO_FAR.to_string()) } else { Ok(from.iter_days().take_while(|on| *on <= to).map(lesson).collect()) })
+            };
+            let shown = as_far_as_shown(day(0), day(days - 1), read).await;
+            let right = last.min(days - 1);
+            let wanted = if right < 0 { Err(TOO_FAR.to_string()) } else { Ok(((0..=right).map(day).collect::<Vec<_>>(), day(right))) };
+            assert_eq!(shown.map(|(all, till)| (all.iter().map(|l| l.date).collect(), till)), wanted, "{days} days, shown up to {last}");
+            assert!(asked.get() <= 6, "{} questions for {days} days", asked.get());
+        }
+        // (The line breaks in the middle: what was read by then counts, and nothing more.)
+        let breaks = |from: NaiveDate, to: NaiveDate| std::future::ready(if to >= day(6) { Err(TOO_FAR.to_string()) } else if to > day(2) { Err("no line".into()) } else { Ok(from.iter_days().take_while(|on| *on <= to).map(lesson).collect()) });
+        assert_eq!(as_far_as_shown(day(0), day(6), breaks).await.map(|(all, till)| (all.len(), till)), Ok((3, day(2))));
+        assert_eq!(as_far_as_shown(day(1), day(6), breaks).await.map(|(_, till)| till), Err("no line".to_string()), "nothing was read by then");
+        // (What is refused for any other reason is not asked for again.)
+        assert_eq!(as_far_as_shown(day(0), day(6), |_, _| std::future::ready(Err("no line".into()))).await.map(|(_, till)| till), Err("no line".to_string()));
+        assert_eq!(rpc_error(&json!({"code": -7004, "message": "no allowed date"})), TOO_FAR);
     }
 
     #[test]

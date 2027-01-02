@@ -313,7 +313,7 @@ mod phone {
         }
     }
 
-    /// Whether the phone lets him ring. Sir is asked the first time there is something to ring with, while the app is in front.
+    /// Whether the phone lets him ring. Sir is asked with the first alarm, while the app is in front.
     fn allowed(ask: bool) -> Option<Value> {
         let said = clock(&json!({ "what": "may" }))?;
         if ask && said["may"] == "ask" && ask_main(in_front) == Some(true) { clock(&json!({ "what": "ask" })) } else { Some(said) }
@@ -447,6 +447,19 @@ mod phone {
         }
     }
 
+    /// Days of school are ahead of which nobody knows yet when they begin, and no alarm rings then: he says so here on the evening before each,
+    /// whatever has become of the PC until then. Once it is known he doesn't.
+    fn warns(blind: &Value) {
+        static SET: Mutex<Option<String>> = Mutex::new(None);
+        let (new, mut set) = (blind.to_string(), SET.lock().unwrap_or_else(|e| e.into_inner()));
+        if set.as_ref() != Some(&new) {
+            let says = blind["says"].as_str().unwrap_or("");
+            let all = blind["told"].as_array().into_iter().flatten().filter_map(|at| Some((moment(at.as_str()?)?, says.to_string()))).filter(|(at, _)| *at > now() as f64 / 1000.0).collect();
+            on_main(move || crate::device::says_later(all));
+            *set = Some(new);
+        }
+    }
+
     /// His list as it was just answered: the phone rings with it from now on, and with nothing else. Whether it does.
     pub fn holds(answer: &Value) -> bool {
         let Some(rings) = answer["rings"].as_array() else { return false };
@@ -459,11 +472,15 @@ mod phone {
         let rings: Vec<Value> = rings.iter().map(in_colour).collect();
         if answer["inside"] != true {
             parts.hub.keeps_beside("alarms_of_the_pc.json", &answer["rows"].to_string());
-            let next = answer["alarms"].as_array().into_iter().flatten().filter(|a| a["on"] == true).filter_map(|a| a["at"].as_i64()).min().unwrap_or(i64::MAX);
+            // (Also before one that may ring after all: a lesson that was cancelled is held, or a morning becomes known.)
+            let may = answer["listens"].as_str().and_then(moment).map(|at| (at * 1000.0) as i64);
+            let next = answer["alarms"].as_array().into_iter().flatten().filter(|a| a["on"] == true).filter_map(|a| a["at"].as_i64()).chain(may).min().unwrap_or(i64::MAX);
             keeps("alarms_known", &format!("{} {next}", answer["stamp"].as_str().unwrap_or("")));
         }
         let wanted: Vec<Value> = if rings_here() { rings.iter().filter_map(|ring| for_the_clock(ring, moment)).collect() } else { Vec::new() };
-        let Some(mut said) = allowed(!wanted.is_empty()) else {
+        // (Also with one that has nothing to ring before yet: what it rings before becomes known while the app sleeps, and nobody can ask then.)
+        let set = answer["alarms"].as_array().into_iter().flatten().any(|a| a["on"] == true);
+        let Some(mut said) = allowed(rings_here() && set) else {
             shows("never");
             return false;
         };
@@ -485,6 +502,7 @@ mod phone {
         }
         shows(&may);
         news(&answer["news"]);
+        warns(if may == "yes" && rings_here() { &answer["blind"] } else { &Value::Null });
         leaves(answer, may == "yes" && rings_here());
         // (He is told what rings here by itself, whenever that is something else than before, and every few hours that it still does: what
         // rings here does not ring on the PC.)

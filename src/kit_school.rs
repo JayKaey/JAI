@@ -1093,9 +1093,9 @@ pub async fn school(ctx: &crate::tools::ToolContext, args: &Value) -> Result<Str
                 Some("any") => ("my first lesson or appointment", "lesson or appointment"),
                 _ => ("school", "lesson"),
             };
-            // (Without a timetable there is no first lesson to ask about.)
+            // (Without a timetable there is no first lesson to ask about. One the school doesn't show yet will come.)
             if its == "lesson" {
-                ctx.pim.lessons(today, today + Days::days(14)).await?;
+                ctx.pim.lessons(today, today + Days::days(14)).await.map(|_| ()).or_else(|why| if why == crate::webuntis_client::TOO_FAR { Ok(()) } else { Err(why) })?;
             }
             let always = if args["always"] == true { "always " } else { "" };
             crate::missing::run(&json!({ "question": format!("How long before your first {its}, Sir?"), "orders": [format!("{always}wake me {{}} before {what}{day}")], "tool": "school_day" }))
@@ -1124,6 +1124,10 @@ pub async fn school(ctx: &crate::tools::ToolContext, args: &Value) -> Result<Str
                     return crate::missing::run(&json!({ "question": "At what time, Sir?", "orders": [format!("remind me{day} at {{}} to {text}"), format!("remind me{day} {{}} to {text}")], "tool": "reminders" }));
                 }
                 lessons?;
+                if asked.is_none() {
+                    let why = crate::smart_alarm_ahead::none_ahead("lesson");
+                    return Ok(say(&format!("No alarm set. {why}"), &format!("I set no alarm, Sir. {why}")));
+                }
                 return Ok(say("No alarm set: no school then.", "There is no school then, Sir, so I set no alarm."));
             };
             let (tool, call) = if wake {

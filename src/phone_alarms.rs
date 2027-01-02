@@ -350,6 +350,8 @@ pub fn answers(tools: &ToolContext, what: &Value) -> Value {
     answer["inside"] = json!(crate::platform::inside());
     answer["school"] = json!(tools.pim.config().missing(crate::pim_config::WEBUNTIS).is_none());
     answer["ahead"] = crate::smart_alarm_ahead::days_ahead(tools.pim.calendar());
+    answer["blind"] = crate::smart_alarm_ahead::blind_for_the_phone(clock, tools);
+    answer["listens"] = json!(crate::smart_alarm_ahead::may_ring(clock, tools).map(|at| at.format("%Y-%m-%dT%H:%M:%S").to_string()));
     // (What stands there is some hours old at most: in the holidays nobody else looks as far as to the first day of school.)
     if !crate::platform::inside() && !crate::platform::hands_off() {
         let tools = tools.clone();

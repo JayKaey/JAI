@@ -19,6 +19,7 @@ use objc2_user_notifications::{
     UNUserNotificationCenter,
 };
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -154,35 +155,62 @@ pub fn tells(text: &str, quiet: bool) {
     notes("J.A.I.", text, 1.0, text, quiet, Box::new(|_, _| {}));
 }
 
+/// How many of `says_later` wait at most.
+const LATER: usize = 7;
+
+/// What he says by himself, each at its moment (s since 1970), whether the app runs then or not: these, and none of those from before. (Sir is
+/// asked for the leave to once for all of them, and may take his time: by then it may be others.)
+pub fn says_later(all: Vec<(f64, String)>) {
+    static LATEST: AtomicUsize = AtomicUsize::new(0);
+    let (this, named) = (LATEST.fetch_add(1, Ordering::AcqRel) + 1, |n: usize| format!("later{n}"));
+    let before: Vec<_> = (0..LATER).map(|n| NSString::from_str(&named(n))).collect();
+    UNUserNotificationCenter::currentNotificationCenter().removePendingNotificationRequestsWithIdentifiers(&NSArray::from_retained_slice(&before));
+    if all.is_empty() {
+        return;
+    }
+    may_tell(move |granted| {
+        let now = crate::alarms::now() as f64 / 1000.0;
+        for (n, (at, text)) in all.iter().take(LATER).enumerate().filter(|(_, (at, _))| granted && *at > now && LATEST.load(Ordering::Acquire) == this) {
+            adds("J.A.I.", text, at - now, &named(n), false, Box::new(|_, _| {}));
+        }
+    });
+}
+
 fn notes(title: &str, body: &str, seconds: f64, id: &str, quiet: bool, done: Done) {
-    let center = UNUserNotificationCenter::currentNotificationCenter();
     let (title, body, id) = (title.to_string(), body.to_string(), id.to_string());
-    let c2 = center.clone();
     let cell = std::sync::Mutex::new(Some(done));
-    let ask = RcBlock::new(move |granted: Bool, _e: *mut NSError| {
+    may_tell(move |granted| {
         let Some(done) = cell.lock().ok().and_then(|mut c| c.take()) else { return };
-        if !granted.as_bool() {
+        if !granted {
             return done(false, "Notifications are off: allow them in Settings > J.A.I.".into());
         }
-        let content = UNMutableNotificationContent::new();
-        content.setTitle(&NSString::from_str(&title));
-        content.setBody(&NSString::from_str(&body));
-        if !quiet {
-            content.setSound(Some(&UNNotificationSound::defaultSound()));
-        }
-        let trigger = UNTimeIntervalNotificationTrigger::triggerWithTimeInterval_repeats(seconds.max(1.0), false);
-        let id = if id.is_empty() { format!("jai-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)) } else { id.clone() };
-        let id = NSString::from_str(&id);
-        let req = UNNotificationRequest::requestWithIdentifier_content_trigger(&id, &content, Some(&trigger));
-        let cell = std::sync::Mutex::new(Some(done));
-        let added = RcBlock::new(move |e: *mut NSError| {
-            if let Some(d) = cell.lock().ok().and_then(|mut c| c.take()) {
-                if e.is_null() { d(true, "Set.".into()) } else { d(false, "iOS refused the notification.".into()) }
-            }
-        });
-        c2.addNotificationRequest_withCompletionHandler(&req, Some(&added));
+        adds(&title, &body, seconds, &id, quiet, done);
     });
-    center.requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound | UNAuthorizationOptions::Badge, &ask);
+}
+
+/// Whether notifications of his are allowed: Sir is asked the first time.
+fn may_tell(then: impl Fn(bool) + 'static) {
+    let ask = RcBlock::new(move |granted: Bool, _e: *mut NSError| then(granted.as_bool()));
+    UNUserNotificationCenter::currentNotificationCenter().requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound | UNAuthorizationOptions::Badge, &ask);
+}
+
+fn adds(title: &str, body: &str, seconds: f64, id: &str, quiet: bool, done: Done) {
+    let content = UNMutableNotificationContent::new();
+    content.setTitle(&NSString::from_str(title));
+    content.setBody(&NSString::from_str(body));
+    if !quiet {
+        content.setSound(Some(&UNNotificationSound::defaultSound()));
+    }
+    let trigger = UNTimeIntervalNotificationTrigger::triggerWithTimeInterval_repeats(seconds.max(1.0), false);
+    let id = if id.is_empty() { format!("jai-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)) } else { id.to_string() };
+    let req = UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str(&id), &content, Some(&trigger));
+    let cell = std::sync::Mutex::new(Some(done));
+    let added = RcBlock::new(move |e: *mut NSError| {
+        if let Some(d) = cell.lock().ok().and_then(|mut c| c.take()) {
+            if e.is_null() { d(true, "Set.".into()) } else { d(false, "iOS refused the notification.".into()) }
+        }
+    });
+    UNUserNotificationCenter::currentNotificationCenter().addNotificationRequest_withCompletionHandler(&req, Some(&added));
 }
 
 fn reminder(text: String, due: Option<Due>, done: Done) {
