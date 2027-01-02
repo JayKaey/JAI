@@ -762,7 +762,8 @@ fn sleep_command(original: &str) -> Option<Value> {
     let time = |c: &regex::Captures| c.name("t").or_else(|| c.name("t2")).map(|m| m.as_str().to_string());
     let wake = || night_clock(&time(&WAKES.captures(&said)?)?, false);
     if !length && ASKS.captures(&said)?.name("bed").is_some() {
-        return Some(json!({ "action": "sleep", "wake": wake()? }));
+        static ALONE: LazyLock<Regex> = LazyLock::new(|| re(r"(?:bed|asleep|sleep|in|bett|schlafen|einschlafen)(?:\s+(?:tonight|today|heute(?:\s+abend)?|gehen))*\W*$"));
+        return Some(json!({ "action": "sleep", "wake": wake().or_else(|| ALONE.is_match(&said).then(|| "alarm".to_string()))? }));
     }
     let bed = if let Some(found) = BEDS.captures(&said) {
         let after = said[found.get(0)?.end()..].trim_start();
@@ -832,7 +833,7 @@ fn sleep(args: &Value, now: NaiveTime) -> Result<String, String> {
         let bed = |cycles: i64| clock(wake - night(cycles));
         return reply(format!("To get up at {}, Sir: lights out at {} for six cycles of sleep, {} for five or {} for four. {FALL}", clock(wake), bed(6), bed(5), bed(4)));
     }
-    let bed = at("bed").ok_or("Which time, Sir: when you go to bed, or when you have to get up?")?;
+    let bed = at("bed").ok_or(if args.get("wake").is_some_and(Value::is_null) { "No alarm is set for you, Sir. When do you have to get up?" } else { "Which time, Sir: when you go to bed, or when you have to get up?" })?;
     let up = |cycles: i64| clock(bed + night(cycles));
     let lead = if args["bed"] == "now" { "If you go to bed now".to_string() } else { format!("In bed at {}", clock(bed)) };
     reply(format!("{lead}, Sir: set the alarm for {} for five cycles of sleep, {} for four or {} for six. {FALL}", up(5), up(4), up(6)))
@@ -864,6 +865,17 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
         .or_else(|| split_command(original))
         .or_else(|| sun_command(s))
         .or_else(|| sleep_command(original))
+}
+
+/// "When should I go to bed?" and nothing more: the next of his alarms says when he gets up.
+pub fn with_his_alarm(ctx: &crate::tools::ToolContext, args: &Value) -> Value {
+    let mut args = args.clone();
+    if args["wake"] == "alarm" {
+        let now = Local::now().naive_local();
+        let next = ctx.stark.features.alarm.list().into_iter().filter(|alarm| alarm.on && alarm.label.is_empty()).map(|alarm| alarm.date.and_time(alarm.shifted.unwrap_or(alarm.wake)));
+        args["wake"] = json!(next.filter(|at| *at > now && *at - now < Duration::hours(30)).min().map(|at| at.format("%H:%M").to_string()));
+    }
+    args
 }
 
 pub async fn run(args: &Value) -> Result<String, String> {
@@ -1261,6 +1273,8 @@ mod tests {
     fn sleep_is_counted_in_cycles() {
         for (said, wanted) in [
             ("When should I go to bed if I have to get up at 6:30?", json!({"action": "sleep", "wake": "06:30"})),
+            ("When should I go to bed?", json!({"action": "sleep", "wake": "alarm"})),
+            ("Jay, when do I have to go to bed tonight?", json!({"action": "sleep", "wake": "alarm"})),
             ("What time should I go to sleep to wake up at 7 am?", json!({"action": "sleep", "wake": "07:00"})),
             ("I have to be up by 5.45. When should I sleep?", json!({"action": "sleep", "wake": "05:45"})),
             ("JAI, if I go to bed now, when should I get up?", json!({"action": "sleep", "bed": "now"})),
@@ -1278,7 +1292,6 @@ mod tests {
             assert_eq!(sleep_command(said), Some(wanted), "{said}");
         }
         for other in [
-            "When should I go to bed?",
             "When should I get up?",
             "I go to bed at 11",
             "When should I get up if I go to bed at half past ten?",

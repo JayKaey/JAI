@@ -1553,6 +1553,11 @@ fn assistant_command(s: &str, original: &str) -> Option<Intent> {
     if NETWORK.is_match(s) {
         return tool("network_status", json!({}));
     }
+    // ("Close the program that uses the most memory": which one it is he says first, and asks.)
+    static HEAVIEST: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:close|quit|kill|end|stop) (?:the )?(?:(?:program|app|application|thing) (?:that|which) (?:uses|takes|needs|eats|is using|is taking|is eating) (?:up )?(?:the )?most (?:of )?(?:my |the )?(?:memory|ram|cpu|processor)|(?:heaviest|hungriest) (?:program|app|application))$|^(?:schließe?|beende) das programm,? das (?:den|die|das) meisten? (?:speicher|ram|cpu|leistung) (?:braucht|frisst|verbraucht)$"));
+    if HEAVIEST.is_match(s) {
+        return tool("top_processes", json!({ "close": if s.contains("cpu") || s.contains("processor") || s.contains("leistung") { "cpu" } else { "memory" } }));
+    }
     if PROCESSES.is_match(s) {
         return tool("top_processes", json!({}));
     }

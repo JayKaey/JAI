@@ -579,6 +579,9 @@ pub fn page(id: &Id, know: &Know) -> Page {
                     ask.push(does("road.lanes.curved.right", "Plan a ride of two hours", Act::Asks("Plan me a ride of two hours")));
                 }
                 ask.push(does("graduationcap", "When to leave for school", Act::Asks("When do I need to leave for school tomorrow?")));
+                ask.push(does("parkingsign.circle", "Remember where I parked", Act::Asks("Remember where I parked")));
+                ask.push(does("figure.walk", "Where did I park?", Act::Asks("Where did I park?")));
+                ask.push(does("eurosign.circle", "Who owes me money?", Act::Asks("Who owes me money?")));
             }
             if sir && pc {
                 let unread = s["whatsapp_unread"].as_u64().filter(|n| *n > 0).map(|n| format!("{n} on WhatsApp")).unwrap_or_default();

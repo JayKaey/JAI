@@ -95,6 +95,10 @@ pub const RELEASES: &[Release] = &[
         date: "2027-01-02",
         name: "He sings",
         entries: &[
+            new("He remembers where you parked", "“Remember where I parked” into the app, later “where did I park?”: how far and which way.", "parked"),
+            new("Who owes whom", "“Max owes me 20 euros”, “I paid Max back”, “who owes me money?”: one balance for each person.", "money_owed"),
+            better("“When should I go to bed?”", "He counts back from your next alarm now."),
+            better("The heaviest program", "“Close the program that uses the most memory”: he names it and asks before he closes it."),
             new("Guess the place", "“Let's play guess the place”: a famous spot from above. He says how far off you are.", "place_game"),
             better("More as you say it", "“Turn the brightness all the way up”, “maximum brightness”, “start my morning routine”."),
             new("Flashcards from a photo", "In his app: photograph a page of your book, “make flashcards of it”. A word list works too.", "card_maker"),
@@ -3477,6 +3481,20 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "Select the board and port, then press Connect. The serial monitor shows the last eight lines at 115200 baud. Choose a measurement to see its recent values, minimum and maximum.",
         say: &["Jay, open the ESP32 serial monitor.", "Jay, show my ESP32 sensor readings.", "Jay, close the ESP32 serial monitor."],
         know: "Connecting can restart the board. Disconnect motor power first. The monitor sends no data and keeps readings only in the open window. Preparing an upload closes the monitor.",
+    },
+    Explanation {
+        id: "parked",
+        title: "He remembers where you parked",
+        what: "Said into the app on your phone, he keeps the spot you stand at. Asked later he says how far away it is and in which direction, and your phone's own map leads you there on foot. Add what helps you: “I parked on level 3”.",
+        say: &["Jay, remember where I parked.", "Jay, I parked my bike behind the station.", "Jay, where did I park?", "Jay, take me to my bike.", "Jay, forget where I parked."],
+        know: "He needs the app open and allowed to know where you are. The car, the bike, the motorcycle and the scooter each have a spot of their own. The spots stay on your PC and your phone; only to name the street he asks the same map service as for “where am I?”.",
+    },
+    Explanation {
+        id: "money_owed",
+        title: "Who owes whom",
+        what: "One balance for each person: what you lend is added, what comes back is taken off, and at nothing the name is gone.",
+        say: &["Jay, Max owes me 20 euros for pizza.", "Jay, I owe Max 5 euros.", "Jay, Max paid me back 10 euros.", "Jay, who owes me money?", "Jay, how much do I owe Max?"],
+        know: "“Max paid me back” without a sum clears all of it. Things you lend have a list of their own.",
     },
     Explanation {
         id: "item_loans",

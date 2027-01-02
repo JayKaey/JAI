@@ -109,6 +109,8 @@ pub const TOOLS: &[&str] = &[
     crate::docs::TOOL,
     crate::kit_quick::TOOL,
     crate::loans::TOOL,
+    crate::parked::TOOL,
+    crate::debts::TOOL,
     crate::how_i_work::TOOL,
     crate::big_words::TOOL,
     crate::foods::TOOL,
@@ -175,6 +177,8 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::esp32::command(s, original).map(|a| (crate::esp32::TOOL, a)))
         .or_else(|| crate::smart_home::command(s).map(|a| (crate::smart_home::TOOL, a)))
         .or_else(|| crate::kit_notes::kept_where(s).map(|a| ("put_away", a)))
+        .or_else(|| crate::parked::command(s).map(|a| (crate::parked::TOOL, a)))
+        .or_else(|| crate::debts::command(original).map(|a| (crate::debts::TOOL, a)))
         .or_else(|| crate::room_camera::command(s).map(|a| (crate::room_camera::TOOL, a)))
         .or_else(|| crate::loans::command(s).map(|a| (crate::loans::TOOL, a)))
         .or_else(|| crate::how_i_work::command(s).map(|a| (crate::how_i_work::TOOL, a)))
@@ -384,8 +388,10 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::tiles::TOOL => crate::tiles::run(ctx, args).await,
         crate::phone_sound::TOOL => crate::phone_sound::run(ctx, args).await,
         crate::phone_windows::TOOL => crate::phone_windows::run(ctx, args).await,
-        crate::kit_quick::TOOL => crate::kit_quick::run(args).await,
+        crate::kit_quick::TOOL => crate::kit_quick::run(&crate::kit_quick::with_his_alarm(ctx, args)).await,
         crate::loans::TOOL => crate::loans::run(args),
+        crate::parked::TOOL => crate::parked::run(ctx, args).await,
+        crate::debts::TOOL => crate::debts::run(args),
         crate::how_i_work::TOOL => crate::how_i_work::run(ctx, args),
         crate::big_words::TOOL => crate::big_words::run(args),
         crate::foods::TOOL => crate::foods::run(ctx, args).await,
@@ -459,6 +465,8 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == crate::room_camera::TOOL && (matches!(action, "describe" | "recall" | "fingers" | "holding" | "look" | "people" | "history" | "gesture_list" | "hand" | "reps") || action == "game" && args["score"] == true))
             || (name == crate::party_lyrics::TOOL && action == "export_status")
             || (name == crate::loans::TOOL && action == "history")
+            || (name == crate::parked::TOOL && action == "where")
+            || (name == crate::debts::TOOL && matches!(action, "list" | "one"))
             || (name == crate::call_mode::TOOL && args["who"] == true)
             || (name == crate::target_practice::TOOL && action == "best")
             || matches!(name, crate::how_i_work::TOOL | crate::foods::TOOL | crate::unit_price::TOOL | crate::docs::TOOL | crate::frames::TOOL | crate::missing::TOOL | crate::light_talk::TOOL | crate::batteries::TOOL | crate::qr_read::TOOL)
@@ -497,7 +505,8 @@ pub fn stays_inside(name: &str, args: &Value) -> bool {
     // (An order put off is a line in his own store; what it does when it falls due goes
     // through this same door, call by call.)
     only_looks(name, args)
-        || name == crate::loans::TOOL
+        || matches!(name, crate::loans::TOOL | crate::debts::TOOL)
+        || (name == crate::parked::TOOL && action != "way")
         || (name == crate::printing::TOOL && matches!(action, "set_spool" | "used"))
         || (name == crate::esp32::TOOL && matches!(action, "select" | "port" | "add" | "omit" | "pin" | "disconnect"))
         || (name == "games" && matches!(action, "after" | "routine" | "forget_routine" | "bedtime" | "play_limit" | "watch_download"))

@@ -461,7 +461,8 @@ pub fn route_text(text: &str) -> Option<Route> {
     }
 
     // ---- Finance Tracker ----
-    let amount = AMOUNT.captures(&lower).and_then(|c| c.get(1).or_else(|| c.get(2)).and_then(|m| euros(m.as_str())));
+    // ("Max paid me back 10 euros" is between the two of them: `debts`.)
+    let amount = AMOUNT.captures(&lower).and_then(|c| c.get(1).or_else(|| c.get(2)).and_then(|m| euros(m.as_str()))).filter(|_| crate::debts::command(text).is_none());
     if let Some(amount) = amount {
         // (Not the price itself: "bought a headset for 40 euros".)
         let category = after(text, &lower, &[" for ", " on "]).filter(|s| !AMOUNT.is_match(s)).map(|s| s.split_whitespace().take(3).collect::<Vec<_>>().join(" "));

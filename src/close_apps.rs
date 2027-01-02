@@ -26,7 +26,7 @@ const KEEP_RUNNING: &[&str] = &[
 ];
 
 /// Whether `process` is never his to close.
-fn kept_running(process: &str) -> bool {
+pub(crate) fn kept_running(process: &str) -> bool {
     // (Linux cuts a process's own name at 15 letters: "xdg-desktop-por".)
     crate::apps::PROTECTED.contains(&process) || KEEP_RUNNING.iter().any(|k| process.contains(k) || (process.len() == 15 && k.starts_with(process)))
 }

@@ -169,6 +169,14 @@ pub fn processes_report(list: &[ProcessUsage], limit: usize) -> String {
     )
 }
 
+/// "Close the program that uses the most memory": its name, and what he says before he asks. (Never his own, nor what the desktop stands on.)
+pub fn heaviest(list: &[ProcessUsage], cpu: bool) -> Option<(String, String)> {
+    let his = |name: &str| name.starts_with("jai") || name.starts_with("llama-server") || crate::close_apps::kept_running(name);
+    let most = list.iter().filter(|p| !his(&p.name.to_lowercase())).max_by(|a, b| if cpu { a.cpu_pct.total_cmp(&b.cpu_pct) } else { a.memory_mb.total_cmp(&b.memory_mb) })?;
+    let takes = if cpu { format!("{:.0} percent of the processor", most.cpu_pct) } else { format!("{:.1} GB", most.memory_mb / 1024.0) };
+    Some((most.name.clone(), format!("{} takes the most, Sir: {takes}. Shall I close it?", crate::kit_notes::capitalised(&most.name))))
+}
+
 /// "How much memory is Firefox using?": what that one program takes, as `apps::uses` read it.
 pub fn spoken_use(name: &str, used: Option<(f32, u64)>) -> String {
     let Some((cpu, memory)) = used else { return format!("{name} isn't running, Sir.") };
@@ -336,6 +344,15 @@ pub fn offline_copy(output: &str, at: &str, now: chrono::NaiveDateTime) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_heaviest_is_never_his_own() {
+        let of = |name: &str, cpu_pct: f32, memory_mb: f64| ProcessUsage { name: name.into(), cpu_pct, memory_mb, count: 1 };
+        let list = [of("llama-server", 40.0, 9000.0), of("plasmashell", 2.0, 7000.0), of("firefox", 3.0, 3277.0), of("blender", 30.0, 900.0), of("jai", 5.0, 6000.0)];
+        assert_eq!(heaviest(&list, false).unwrap(), ("firefox".into(), "Firefox takes the most, Sir: 3.2 GB. Shall I close it?".into()));
+        assert_eq!(heaviest(&list, true).unwrap().0, "blender");
+        assert!(heaviest(&list[..2], false).is_none());
+    }
 
     #[test]
     fn the_internet_is_gone_after_two_misses_and_told_once_each_way() {

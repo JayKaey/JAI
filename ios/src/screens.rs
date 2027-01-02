@@ -764,6 +764,10 @@ fn asks(path: String) {
 
 /// The app is looked at again, or no longer: the lines of its pages stand only while it is, and then everything is asked at once.
 pub fn awake(is: bool) {
+    if !is {
+        // (Where he was before is not where he is when he opens it again: "remember where I parked".)
+        stage(|s| s.know.place = Value::Null);
+    }
     let touch = stage(|s| {
         s.behind = !is;
         s.asked.clear();

@@ -777,6 +777,11 @@ fn locate(done: Option<Done>) {
 }
 
 fn located(at: &CLLocation) {
+    // (What the device still knew from before comes first: it may be from home.)
+    // SAFETY: a plain reading, as below.
+    if unsafe { at.timestamp() }.timeIntervalSinceNow() < -15.0 {
+        return;
+    }
     // SAFETY: plain readings of a location that was handed to us.
     let (c, accuracy, altitude, speed, heading) = unsafe { (at.coordinate(), at.horizontalAccuracy(), at.altitude(), at.speed(), at.course()) };
     let opt = |v: f64| if v < 0.0 || v.is_nan() { Value::Null } else { json!(v) };

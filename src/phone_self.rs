@@ -32,7 +32,7 @@ const WORKS_THE_PC: &[&str] = &[
 const SHOWS_THE_PC: &[&str] = &["disk_map", "network_radar", "clips", "audio_mixer", "system_stats", "mobile_qr"];
 /// Calls that write something of Sir's down: made on the phone without the PC, they are made on the PC later. (What the phone
 /// itself keeps, its timers, alarms and reminders, is none of them.)
-const WRITES: &[&str] = &["create_or_update_widget", "remove_widget", "notebook", "remember_fact", "delete_memory", "create_calendar_event", "modify_or_delete_calendar_event", "manage_contacts", "manage_workout", "manage_finances_and_goals", "manage_flashcards"];
+const WRITES: &[&str] = &["parked", "money_owed", "create_or_update_widget", "remove_widget", "notebook", "remember_fact", "delete_memory", "create_calendar_event", "modify_or_delete_calendar_event", "manage_contacts", "manage_workout", "manage_finances_and_goals", "manage_flashcards"];
 pub const NO_PC: &str = "That needs your PC, and it doesn't answer just now, Sir.";
 /// The calls made without the PC, one a line.
 const JOURNAL: &str = "without_the_pc.jsonl";
@@ -50,7 +50,9 @@ pub fn shows_the_pc(view: &str) -> bool {
 /// Writes a call down that the PC is to make too.
 pub fn note(tool: &str, args: &Value) {
     // (Looked at only: nothing for the PC.)
-    let reads = matches!(args["action"].as_str(), Some("list" | "show" | "read" | "search" | "find" | "due" | "summary" | "status"));
+    let reads = matches!(args["action"].as_str(), Some("list" | "show" | "read" | "search" | "find" | "due" | "summary" | "status" | "one" | "where" | "way"))
+        // (Where he parked is told with the spot itself: `parked`.)
+        || tool == crate::parked::TOOL && args["action"] == "keep" && args["at"].is_null();
     if WRITES.contains(&tool) && !reads {
         let line = json!({ "tool": tool, "args": args, "at": Local::now().to_rfc3339() });
         let _ = std::fs::OpenOptions::new().create(true).append(true).open(JOURNAL).and_then(|mut file| writeln!(file, "{line}"));

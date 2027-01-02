@@ -4261,6 +4261,10 @@ take the language model a few seconds.
   cat", "Sing these words: …", "Hum something"; then "Sing it again", "faster", "slower", "higher", "lower",
   "to another tune". The tune is composed here: stressed syllables on the beat, the tones of the chord where it
   counts, and the last line home on the keynote. He only sings his own songs and your words.
+- **Where he parked.** "Remember where I parked", "I parked my bike on level 3" into the app (`src/parked.rs`): the phone's position of the last
+  two and a half minutes and his own words. "Where did I park?" says how far and which way, a yes opens the phone's map.
+- **Who owes whom.** "Max owes me 20 euros", "I paid Max back", "Who owes me money?" (`src/debts.rs`): one balance for each person.
+- **Bedtime.** "When should I go to bed?" alone counts back from the next alarm within thirty hours.
 - **Guess the place.** "Let's play guess the place": five of forty-two famous places from above (`src/place_game.rs`, drawn by
   `src/gui_place.rs`), without a name. A town, a land or the thing itself is a guess while one waits; the points fall with the distance.
   "Give me a hint" (200 points each), "I don't know".
