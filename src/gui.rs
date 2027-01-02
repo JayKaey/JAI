@@ -100,6 +100,8 @@ mod look_back_view;
 mod big_words_view;
 #[path = "gui_how_i_work.rs"]
 mod how_i_work_view;
+#[path = "gui_place.rs"]
+mod place_view;
 #[path = "gui_ride.rs"]
 mod ride_view;
 #[path = "gui_mc_craft.rs"]
@@ -7120,6 +7122,7 @@ impl HudApp {
         look_back_view::show(ctx);
         mc_craft_view::show(ctx);
         ride_view::show(ctx);
+        place_view::show(ctx);
         how_i_work_view::show(ctx);
         big_words_view::show(ctx);
         workshop_view::show(ctx);

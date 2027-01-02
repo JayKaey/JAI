@@ -95,6 +95,8 @@ pub const RELEASES: &[Release] = &[
         date: "2027-01-02",
         name: "He sings",
         entries: &[
+            new("Guess the place", "“Let's play guess the place”: a famous spot from above. He says how far off you are.", "place_game"),
+            better("More as you say it", "“Turn the brightness all the way up”, “maximum brightness”, “start my morning routine”."),
             new("Flashcards from a photo", "In his app: photograph a page of your book, “make flashcards of it”. A word list works too.", "card_maker"),
             better("“Show me the way to …”", "And “navigate to …”, “zeig mir den Weg nach …”: he takes them as he takes “directions to …”."),
             new("Flashcards about anything", "“Make flashcards about photosynthesis”: sentences of Wikipedia or your copied text, with a gap.", "card_maker"),
@@ -4625,6 +4627,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "Everything he shows is built anew, the way the films' designers built Stark's screens. Structure is white: frames, rules and text. Your yellow is kept for what is live, selected or measured, and red for faults alone. Lines of light have a white-hot middle and a real glow that falls off through yellow into amber. Every window is numbered, opens about the core and is tied to it by a line, and nothing appears at once: a window is a spark, then a line, then a frame, then its rows.",
         say: &["Jay, switch to the black and white theme.", "Jay, make the interface yellow.   (your yellow, any time)", "Jay, set theme to arc reactor.   (or hot rod, gamma, vibranium, ember, graphite)"],
         know: "Every mark reads something real: the core's scale ring is the clock, the white ticks round it are your voice, the line under a window says what it is and how old. The themes you saved before still load, and so does a theme named in your settings from before today.",
+    },
+    Explanation {
+        id: "place_game",
+        title: "Guess the place",
+        what: "Five famous places of the Earth from above, without their names. Say a town, a land or the thing itself: the nearer you are, the more points, up to a thousand for each. He helps with the part of the world, then the land, then a letter, and each hint costs two hundred. At the end he tells you your points, and when they are your best so far.",
+        say: &["Jay, let's play guess the place.", "Jay, is it in Italy?", "Jay, give me a hint.", "Jay, I don't know."],
+        know: "While a place waits for its name, a town or a land you say is taken for your guess; every other order works as always. The pictures are Esri's aerial ones, as on the Earth view. In his app the game opens on the phone when you ask for it there.",
     },
     Explanation {
         id: "card_maker",

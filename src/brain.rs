@@ -5309,6 +5309,8 @@ pub(crate) fn before_the_sound(text: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::future_self::command(text).map(|a| ("reminders", a)))
         // ("Next step", "how much flour?" while he cooks along: of that dish.)
         .or_else(|| crate::cooking::under_way(text).map(|a| (crate::cooking::TOOL, a)))
+        // ("Paris", "is it in Japan?" while a place waits for its name.)
+        .or_else(|| crate::place_game::under_way(text).map(|a| (crate::place_game::TOOL, a)))
         .or_else(|| crate::telephone::command(text).map(|a| (crate::telephone::TOOL, a)))
         // ("Put a clock on the TV": beside him, and no view over him.)
         .or_else(|| crate::tiles::command(text).map(|a| (crate::tiles::TOOL, a)))

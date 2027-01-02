@@ -4261,6 +4261,9 @@ take the language model a few seconds.
   cat", "Sing these words: …", "Hum something"; then "Sing it again", "faster", "slower", "higher", "lower",
   "to another tune". The tune is composed here: stressed syllables on the beat, the tones of the chord where it
   counts, and the last line home on the keynote. He only sings his own songs and your words.
+- **Guess the place.** "Let's play guess the place": five of forty-two famous places from above (`src/place_game.rs`, drawn by
+  `src/gui_place.rs`), without a name. A town, a land or the thing itself is a guess while one waits; the points fall with the distance.
+  "Give me a hint" (200 points each), "I don't know".
 - **Animal game.** "Guess my animal" (he asks, you say yes or no), "Think of an animal" or "Twenty questions" (you
   ask, he answers), "I give up" (`src/animal_game.rs`, one table, no language model).
 - **A letter to your future self.** "Write a letter to my future self: … Open it in a year" (or on a date; a year where

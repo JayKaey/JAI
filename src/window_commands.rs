@@ -842,6 +842,7 @@ pub fn spoken_name(id: &str) -> String {
         "model3d" => "the 3D model".into(),
         "mc_craft" => "the crafting recipe".into(),
         "ride" => "the ride".into(),
+        "place_game" => "the place to guess".into(),
         "how_i_work" => "the flow diagram".into(),
         "widget_studio" => "the widget studio".into(),
         "big_words" => "the sign".into(),

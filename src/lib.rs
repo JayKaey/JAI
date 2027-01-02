@@ -281,6 +281,7 @@ mod kit_files;
 mod pdf_kit;
 mod kit_games;
 mod mc_craft;
+mod place_game;
 mod ride_planner;
 mod mc_items;
 mod mc_mods;

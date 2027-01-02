@@ -1399,6 +1399,9 @@ fn in_other_words(s: &str) -> Option<String> {
             (r"^(?:whats|what is) for homework(?: tomorrow| today)?$".into(), "what homework do i have"),
             (r"^(?:what|which) phase is the moon (?:in|at)(?: today| tonight| now)?$".into(), "whats the moon phase"),
             (r"^(?:whats|what is) (\d+(?:\.\d+)?) ?/ ?(\d+(?:\.\d+)?) (?:as a percentage|in percent|as percent)$".into(), "what percent is $1 of $2"),
+            (r"^(?:turn|set|put|crank) (?:the |my )?(?:screen )?brightness (?:all the way up|to (?:the )?max(?:imum)?|to full)$|^(?:full|max(?:imum)?) brightness$|^(?:make|turn) (?:the |my )?screens? as bright as (?:possible|it goes)$|^volle helligkeit$".into(), "set the brightness to 100 percent"),
+            (r"^(?:turn|set|put) (?:the |my )?(?:screen )?brightness (?:all the way down|to (?:the )?min(?:imum)?)$|^min(?:imum|imal)? brightness$|^make (?:the |my )?screens? as dark as (?:possible|it goes)$".into(), "set the brightness to 5 percent"),
+            (r"^(?:start|run|begin|do) (?:my |the )?morning routine$|^starte? (?:meine )?morgenroutine$".into(), "good morning"),
             (r"^(?:(?:show|tell) me the (?:way|route) to|navigate(?: me)? to|guide me to|(?:zeig|zeige|sag) mir den weg (?:nach|zu|zum|zur)|navigier(?:e)?(?: mich)? (?:nach|zu|zum|zur)) (.+)$".into(), "directions to $1"),
             // (From a sweep of three hundred sentences as one says them, 2027-01-02.)
             (r"^(?:play|start|shuffle|put on|spiele?) (?:all )?(?:my|meine) (?:liked|saved|gelikten) (?:songs|tracks|music|lieder)$".into(), "play my liked songs playlist"),
@@ -1866,6 +1869,7 @@ mod tests {
             ("whats the temperature of the nozzle", "how hot is the nozzle"), ("open the folder pictures", "open my pictures"), ("open my downloads folder", "open my downloads"),
             ("is school cancelled tomorrow", "do i have school tomorrow"), ("did my teacher cancel anything", "is anything cancelled"), ("what phase is the moon in", "whats the moon phase"),
             ("show me the way to musterstadt", "directions to musterstadt"), ("navigate to musterstadt", "directions to musterstadt"), ("zeig mir den weg nach musterstadt", "directions to musterstadt"),
+            ("turn the brightness all the way up", "set the brightness to 100 percent"), ("maximum brightness", "set the brightness to 100 percent"), ("start my morning routine", "good morning"),
             ("how long does it take to get to the train station", "directions to the train station"), ("is the supermarket still open", "is the nearest supermarket open"),
         ] {
             assert_eq!(super::in_other_words(said).as_deref(), Some(meant), "{said}");
