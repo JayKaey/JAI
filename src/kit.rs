@@ -82,6 +82,7 @@ pub const TOOLS: &[&str] = &[
     crate::cooking::TOOL,
     crate::northern_lights::TOOL,
     crate::ride_planner::TOOL,
+    crate::air::TOOL,
     crate::shown_picture::TOOL,
     crate::song_quiz::TOOL,
     crate::states::TOOL,
@@ -189,6 +190,7 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::cooking::command(s).map(|a| (crate::cooking::TOOL, a)))
         .or_else(|| crate::northern_lights::command(s).map(|a| (crate::northern_lights::TOOL, a)))
         .or_else(|| crate::ride_planner::command(s).map(|a| (crate::ride_planner::TOOL, a)))
+        .or_else(|| crate::air::command(s).map(|a| (crate::air::TOOL, a)))
         .or_else(|| crate::shown_picture::command(original).map(|a| (crate::shown_picture::TOOL, a)))
         .or_else(|| crate::song_quiz::command(s).map(|a| (crate::song_quiz::TOOL, a)))
         .or_else(|| crate::target_practice::command(s).map(|a| (crate::target_practice::TOOL, a)))
@@ -361,6 +363,7 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::cooking::TOOL => crate::cooking::run(args).await,
         crate::northern_lights::TOOL => crate::northern_lights::run(ctx, args).await,
         crate::ride_planner::TOOL => crate::ride_planner::run(ctx, args).await,
+        crate::air::TOOL => crate::air::run(ctx, args).await,
         crate::shown_picture::TOOL => crate::shown_picture::run(ctx, args).await,
         crate::song_quiz::TOOL => crate::song_quiz::run(args).await,
         crate::target_practice::TOOL => crate::target_practice::run(args),
@@ -420,7 +423,7 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
     let action = args["action"].as_str().unwrap_or("");
     is_tool(name)
         && (matches!(action, "show" | "list" | "lists" | "status" | "check" | "report")
-            || matches!(name, "evening_recap" | "internet_doctor" | "show_changes" | "hearing_log" | "next_lesson" | "spell_word" | crate::word_lookup::TOOL | crate::cooking::TOOL | crate::northern_lights::TOOL | crate::this_day::TOOL | crate::video_words::TOOL | crate::shown_picture::TOOL | crate::prices::TOOL | "equation" | "what_to_wear" | crate::news::TOOL)
+            || matches!(name, "evening_recap" | "internet_doctor" | "show_changes" | "hearing_log" | "next_lesson" | "spell_word" | crate::word_lookup::TOOL | crate::air::TOOL | crate::cooking::TOOL | crate::northern_lights::TOOL | crate::this_day::TOOL | crate::video_words::TOOL | crate::shown_picture::TOOL | crate::prices::TOOL | "equation" | "what_to_wear" | crate::news::TOOL)
             || (matches!(name, "put_away" | "birthdays") && matches!(action, "where" | "when" | "coming"))
             || (name == "games" && matches!(action, "playtime" | "last_played" | "craft" | "news" | "free" | "vram" | "download" | "routines" | "unplayed" | "wishlist" | "linux"))
             || (name == "games" && action == "mods" && crate::mc_mods::only_looks(args))

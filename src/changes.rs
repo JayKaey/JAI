@@ -95,7 +95,9 @@ pub const RELEASES: &[Release] = &[
         date: "2027-01-02",
         name: "He sings",
         entries: &[
+            new("Flashcards about anything", "“Make flashcards about photosynthesis”: sentences of Wikipedia or your copied text, with a gap.", "card_maker"),
             new("He plans your rides", "“Plan me a ride of two hours”: a round on small, bending roads, drawn, and on your phone.", "ride_planner"),
+            added("“How's the air quality?”", "And “how much pollen is there today?”: what his widgets for them show, said aloud."),
             better("Typing mistakes", "“paly some music”, “set a timr for 5 minuts”: swapped and missing letters no longer stop him."),
             better("More German as you say it", "“Nochmal das Lied”, “wechsle das Theme”, “mach den zweiten Monitor aus” and others."),
             added("A word about northern lights", "“Tell me when there are northern lights”: in the evening, when you may see them from home."),
@@ -4621,6 +4623,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "Everything he shows is built anew, the way the films' designers built Stark's screens. Structure is white: frames, rules and text. Your yellow is kept for what is live, selected or measured, and red for faults alone. Lines of light have a white-hot middle and a real glow that falls off through yellow into amber. Every window is numbered, opens about the core and is tied to it by a line, and nothing appears at once: a window is a spark, then a line, then a frame, then its rows.",
         say: &["Jay, switch to the black and white theme.", "Jay, make the interface yellow.   (your yellow, any time)", "Jay, set theme to arc reactor.   (or hot rod, gamma, vibranium, ember, graphite)"],
         know: "Every mark reads something real: the core's scale ring is the clock, the white ticks round it are your voice, the line under a window says what it is and how old. The themes you saved before still load, and so does a theme named in your settings from before today.",
+    },
+    Explanation {
+        id: "card_maker",
+        title: "Flashcards about anything",
+        what: "Name a topic and he makes flashcards about it out of Wikipedia's article, or out of a text you copied: sentences of it with a gap where the word stands that you have to know. They lie in your card box at once, in a deck of that name, and he asks whether to quiz you; cards you know come back after days, those you don't after ten minutes. Ask in German and both the article and the cards are German.",
+        say: &["Jay, make flashcards about photosynthesis.", "Jay, make me twenty flashcards on the French Revolution.", "Jay, mach mir Karteikarten über die Zelle.", "Jay, make flashcards from what I copied.", "Jay, quiz me on my flashcards."],
+        know: "His language model only chooses the sentence and the word to leave out, so nothing on a card is made up: it is as right as the text it comes from. It takes some twenty seconds for ten. What your teacher wants to hear may be something else: copy your own notes for that.",
     },
     Explanation {
         id: "ride_planner",

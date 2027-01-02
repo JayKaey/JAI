@@ -1392,6 +1392,13 @@ fn in_other_words(s: &str) -> Option<String> {
             (r"^(?:(?:show|give)(?: me)?|set|start|make|put up|begin) (?:a |an |the |my )?(?:timer|countdown|count down|clock) (?:until|till|to|for) (?:the )?new years?(?: eve| day)?$".into(), "start a countdown to new year"),
             (r"^(?:can (?:i|we)|will (?:i|we)) see the (?:iss|(?:international )?space station)(?: (?:here|tonight|today|tomorrow|now))*$|^(?:is|will|does) the (?:iss|(?:international )?space station) (?:be )?(?:visible|fly(?:ing)?(?: over| by)?|pass(?:ing)?(?: over| by)?|come (?:over|by))(?: (?:us|here|tonight|today|tomorrow|now))*$".into(), "when can i see the iss"),
             (r"^block (?:all |my |the )*distract(?:ions|ing (?:apps|sites|websites|programs|games)) for (?P<t>.+)$".into(), "start a focus session for $t"),
+            (r"^(?:whats|what is) the temperature (?:of|on|at) the (nozzle|hot ?end|print ?bed|bed|build plate)(?: now| right now)?$".into(), "how hot is the $1"),
+            (r"^open (?:the |my )?folder (pictures|documents|downloads|music|videos)$|^open (?:the |my )?(?P<b>pictures|documents|downloads|music|videos) folder$".into(), "open my $1$b"),
+            (r"^(?:is|will) school (?:be )?(?:cancell?ed|off|closed)(?P<d> tomorrow| today)?$".into(), "do i have school$d"),
+            (r"^(?:did|has|have) (?:my |the |any )?teachers? cancel(?:l?ed)? (?:anything|any lessons?|something|a lesson)(?P<d> tomorrow| today)?$".into(), "is anything cancelled$d"),
+            (r"^(?:whats|what is) for homework(?: tomorrow| today)?$".into(), "what homework do i have"),
+            (r"^(?:what|which) phase is the moon (?:in|at)(?: today| tonight| now)?$".into(), "whats the moon phase"),
+            (r"^(?:whats|what is) (\d+(?:\.\d+)?) ?/ ?(\d+(?:\.\d+)?) (?:as a percentage|in percent|as percent)$".into(), "what percent is $1 of $2"),
             // (From a sweep of three hundred sentences as one says them, 2027-01-02.)
             (r"^(?:play|start|shuffle|put on|spiele?) (?:all )?(?:my|meine) (?:liked|saved|gelikten) (?:songs|tracks|music|lieder)$".into(), "play my liked songs playlist"),
             (r"^(?:how long|how much time) (?:does it take|do i need|will it take|will i need)(?: me)?(?: to (?:get|go|drive|walk|cycle))? to (?:my |the )?school(?: today| tomorrow| now)?$|^how long (?:to get to|is (?:the|my) (?:way|drive|walk|ride) to) (?:my |the )?school$|^wie lange (?:brauche ich|dauert es|dauert der weg) (?:zur|bis zur|in die) schule$".into(), "when do i have to leave for school"),
@@ -1855,6 +1862,8 @@ mod tests {
             ("how long does it take to school", "when do i have to leave for school"), ("wie lange brauche ich zur schule", "when do i have to leave for school"),
             ("das lied nochmal", "play that again"), ("nochmal das lied", "play that again"), ("mach das lied zu meinen favoriten", "add this song to my favourites"), ("mach ein foto vom bildschirm", "take a screenshot"),
             ("hör auf zuzuschauen", "stop watching"), ("wechsle das theme", "next theme"), ("was hat max geschrieben", "did max write to me"), ("mach den zweiten monitor aus", "turn off my second monitor"),
+            ("whats the temperature of the nozzle", "how hot is the nozzle"), ("open the folder pictures", "open my pictures"), ("open my downloads folder", "open my downloads"),
+            ("is school cancelled tomorrow", "do i have school tomorrow"), ("did my teacher cancel anything", "is anything cancelled"), ("what phase is the moon in", "whats the moon phase"),
             ("how long does it take to get to the train station", "directions to the train station"), ("is the supermarket still open", "is the nearest supermarket open"),
         ] {
             assert_eq!(super::in_other_words(said).as_deref(), Some(meant), "{said}");

@@ -603,6 +603,8 @@ pub fn page(id: &Id, know: &Know) -> Page {
                     here.push(leads("camera", "Show him something", Act::Opens(Id::Show)));
                     here.push(leads("character.bubble", "Interpreter", Act::Opens(Id::Interpret)));
                     here.push(leads("fork.knife", "Cook along", Act::Opens(Id::Cook)));
+                    here.push(leads("rectangle.on.rectangle.angled", "Make flashcards", Act::Fills("Make flashcards about ")));
+                    here.push(does("questionmark.bubble", "Quiz me on my flashcards", Act::Asks("Quiz me on my flashcards")));
                 }
                 here.push(leads("viewfinder", "Scan a code or a page", Act::Opens(Id::Scan)));
                 here.push(leads("dumbbell", "Workout", Act::Opens(Id::Workout)));

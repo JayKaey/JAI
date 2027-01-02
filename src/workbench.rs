@@ -240,6 +240,20 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
             import["text"] = json!(text);
             bench.cards.tool(tools, &import)
         }
+        "manage_flashcards" if args["action"] == "make" => {
+            if crate::platform::hands_off() {
+                return Ok("A test makes no cards, Sir.".into());
+            }
+            let (deck, from, cards) = crate::card_maker::make(tools, args).await?;
+            let at = chrono::Utc::now().timestamp();
+            for (front, back) in &cards {
+                bench.cards.add(&deck, front, back, at)?;
+            }
+            let all: Vec<String> = cards.iter().map(|(front, back)| format!("{front}\n    {back}")).collect();
+            crate::kit::show_text("flashcards_made", &format!("FLASHCARDS // {}", deck.to_uppercase()), &format!("{}\n\nFrom {from}", all.join("\n\n")), [480.0, 560.0]);
+            tools.focus.note_offer(crate::focus::PendingOffer { tool: "manage_flashcards".into(), args: json!({ "action": "quiz", "deck": deck }), terminate: None });
+            Ok(crate::features::spoken(&format!("{} cards added to {deck}, from {from}.\n{}", cards.len(), all.join("\n")), &format!("{} cards on {deck}, Sir, out of {from}. Shall I quiz you?", crate::kit_notes::capitalised(&crate::hud_board::number_words(cards.len())))))
+        }
         "manage_flashcards" => bench.cards.tool(tools, args),
         "lookup_formula" => {
             let said = crate::formula_sheet::run_tool(args)?;
@@ -496,6 +510,9 @@ pub fn route_text(text: &str) -> Option<Route> {
     if let Some(c) = CARD_SIDES.captures(&s).or_else(|| CARD_QUESTION.captures(&s)).or_else(|| CARD_ADD.captures(&s)) {
         let deck = c.get(1).map(|m| original(m.as_str()));
         return verbatim("manage_flashcards", json!({ "action": "add", "front": original(&c[2]), "back": original(&c[3]), "deck": deck }));
+    }
+    if let Some(args) = crate::card_maker::command(&s) {
+        return verbatim("manage_flashcards", args);
     }
     if let Some(c) = CARD_SHOT.captures(&s) {
         return verbatim("manage_flashcards", json!({ "action": "from_screenshot", "deck": c.get(1).map(|m| original(m.as_str())) }));

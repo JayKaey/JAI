@@ -197,7 +197,7 @@ impl Deck {
         self.set_asking(Some((card.id, deck.map(str::to_string))));
         let (due, _) = self.counts(deck, at);
         let board = format!("**{}** — box {} of 5, {due} due\n\n## {}", card.deck, card.level, card.front);
-        Some(Reply::say(format!("Card ({} due, box {}): {}", due, card.level, card.front), format!("{lead}{}", card.front)).with_board(board))
+        Some(Reply::say(format!("Card ({} due, box {}): {}", due, card.level, card.front), format!("{lead}{}", crate::card_maker::said(&card.front))).with_board(board))
     }
 
     /// The `manage_flashcards` tool: the reply, and the flashcard block on the board when the
@@ -340,7 +340,8 @@ pub fn tool_definition() -> Value {
         "name": "manage_flashcards",
         "description": "Flashcards with spaced repetition (five boxes; a right answer returns after 1, 2, 4, 8, 16 days, a wrong one after ten minutes). action add (front, back, deck), quiz (asks the next due card; deck optional), answer (answer: Sir's words, or correct: true/false when he judges himself), reveal (shows the back), next (skips), stop, due (what is due per deck), from_screenshot (reads a vocabulary list in his latest screenshot, or the picture at path, and adds a card per line: 'make flashcards from my screenshot').",
         "parameters": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["add", "quiz", "answer", "reveal", "next", "stop", "due", "from_screenshot"]},
+            "action": {"type": "string", "enum": ["add", "make", "quiz", "answer", "reveal", "next", "stop", "due", "from_screenshot"]},
+            "topic": {"type": "string", "description": "make: what the new cards are about."},
             "path": {"type": "string", "description": "from_screenshot: a picture instead of the latest screenshot."},
             "front": {"type": "string", "description": "add: the question or term."},
             "back": {"type": "string", "description": "add: the answer."},

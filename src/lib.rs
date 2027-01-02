@@ -41,6 +41,8 @@ mod apps;
 mod brain;
 mod briefing;
 mod calc;
+mod air;
+mod card_maker;
 mod calendar_client;
 mod camera_feed;
 mod room_camera;

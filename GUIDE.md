@@ -4283,6 +4283,7 @@ take the language model a few seconds.
   on small roads without motorways (`src/ride_planner.rs`, drawn by `src/gui_ride.rs`). Of three or four rounds the public Valhalla router
   makes, each towards another side, he takes the one with the most bends, the right length and little ridden twice, and says whether rain is
   likely. "Another ride", "send the ride to my phone" (a link for its map), "save the ride" (a GPX file in Documents/Rides).
+- **The air.** "How's the air quality?", "How much pollen is there today?": the European index and what flies, as the widgets for them show it.
 - **The sky tonight.** "Are there northern lights tonight?" gives the strongest hours of the night from NOAA's forecast against what it
   takes where you live; "Is the ISS visible tonight?" opens its passes. "Tell me when there are northern lights" has him
   look each evening and say so when they may be seen from home (off at first).
@@ -4291,6 +4292,9 @@ take the language model a few seconds.
   over, the to-do list. Where he can help he asks, and a yes does it.
 - **Links in an order.** "Play this on my TV https://…", "open …", "send … to my phone", "save … for later",
   "what is this video about …", or the link alone. A YouTube link goes to the TV's own app.
+- **Flashcards about anything.** "Make flashcards about photosynthesis", "make me twenty flashcards on the French Revolution", "mach mir
+  Karteikarten über die Zelle", "make flashcards from what I copied": out of Wikipedia's article or the copied text (`src/card_maker.rs`).
+  Each card is a sentence of it with a gap; the language model only chooses the sentence and the word, so nothing on a card is made up.
 - **Plan my day.** Today's events, WebUntis lessons, due reminders and flashcards, with the free
   gaps until 21:00 filled by proposed blocks on a PLAN // TODAY card. "Accept the plan" turns the
   blocks still ahead into reminders.
