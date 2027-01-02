@@ -95,6 +95,9 @@ pub const RELEASES: &[Release] = &[
         date: "2027-01-02",
         name: "He sings",
         entries: &[
+            new("He counts your reps", "“Count my squats”: the camera watches, he counts aloud and tells you when you beat your best.", "count_reps"),
+            better("He takes things as you say them", "“Play my liked songs”, “is my PC okay?”, “how long to school?”, “mach Regen an”, and more."),
+            fixed("“Zeig mir den Drucker”", "It is your own now, no picture of some printer. And “mach Regen an” makes it rain."),
             new("He cooks along", "“Let's cook pancakes”: what it needs, then step by step at your pace, with the timers.", "cook_along"),
             added("“Are there northern lights tonight?”", "From the space weather forecast: what is expected, and what it takes where you live."),
             better("“Is the ISS visible tonight?”", "He shows when you can see it. And “block distractions for an hour” works too."),
@@ -4613,6 +4616,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "Everything he shows is built anew, the way the films' designers built Stark's screens. Structure is white: frames, rules and text. Your yellow is kept for what is live, selected or measured, and red for faults alone. Lines of light have a white-hot middle and a real glow that falls off through yellow into amber. Every window is numbered, opens about the core and is tied to it by a line, and nothing appears at once: a window is a spark, then a line, then a frame, then its rows.",
         say: &["Jay, switch to the black and white theme.", "Jay, make the interface yellow.   (your yellow, any time)", "Jay, set theme to arc reactor.   (or hot rod, gamma, vibranium, ember, graphite)"],
         know: "Every mark reads something real: the core's scale ring is the clock, the white ticks round it are your voice, the line under a window says what it is and how old. The themes you saved before still load, and so does a theme named in your settings from before today.",
+    },
+    Explanation {
+        id: "count_reps",
+        title: "He counts your reps",
+        what: "Say what you are about to do and stand in front of the webcam: once you stand still for a moment he begins, and counts each one aloud. Squats, push-ups, sit-ups, pull-ups, lunges, burpees, jumping jacks, shoulder presses and curls. When you pause for nine seconds, or say “stop counting”, he tells you how many it were, and by how much you beat your best. “How many squats did I do this week?” adds them up.",
+        say: &["Jay, count my squats.", "Jay, count my push-ups.", "Jay, stop counting.", "Jay, how many push-ups did I do today?", "Jay, zähl meine Liegestütze."],
+        know: "He has to see you from the head to the hips, and for curls and jumping jacks your arms. The picture is read on this PC and kept nowhere; only the number of each set is. Walking into place and getting up afterwards do not count.",
     },
     Explanation {
         id: "cook_along",

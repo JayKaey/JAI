@@ -249,7 +249,7 @@ pub async fn about_selection(ctx: &ToolContext, text: &str, another: Option<Stri
 /// "Fix the grammar of this", "make this more formal", "shorten this", "put this in English",
 /// "korrigiere das hier", "mach das hier förmlicher": the selection rewritten in its place.
 static REWRITE: LazyLock<Regex> = LazyLock::new(|| {
-    const SEL: &str = r"this|(?:my\s+|the\s+)?clipboard|what\s+i\s+(?:just\s+)?copied|the\s+selection|the\s+selected\s+text|what\s+i\s+(?:selected|marked|highlighted)|my\s+text";
+    const SEL: &str = r"this(?:\s+(?:text|sentence|paragraph|message))?|that\s+(?:text|sentence|paragraph|message)|the\s+copied\s+text|the\s+text\s+i\s+(?:copied|selected|marked)|(?:my\s+|the\s+)?clipboard|what\s+i\s+(?:just\s+)?copied|the\s+selection|the\s+selected\s+text|what\s+i\s+(?:selected|marked|highlighted)|my\s+text";
     const SEL_DE: &str = r"das\s+hier|(?:die|meine)\s+zwischenablage|die\s+auswahl|die\s+markierung|den\s+markierten\s+text|das\s+markierte|meinen\s+text";
     const TONE: &str = r"(?:more\s+|less\s+)?(?:formal|polite|casual|friendly|professional|concise)|informal|politer|friendlier|simpler|clearer|nicer|better";
     re(&format!(

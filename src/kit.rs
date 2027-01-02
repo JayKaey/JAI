@@ -446,7 +446,7 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == crate::esp32::TOOL && crate::esp32::only_looks(action))
             || (name == crate::printer_link::TOOL && crate::printer_link::only_looks(action))
             || (matches!(name, crate::smart_home::TOOL | crate::room_camera::TOOL) && action == "setup")
-            || (name == crate::room_camera::TOOL && (matches!(action, "describe" | "recall" | "fingers" | "holding" | "look" | "people" | "history" | "gesture_list" | "hand") || action == "game" && args["score"] == true))
+            || (name == crate::room_camera::TOOL && (matches!(action, "describe" | "recall" | "fingers" | "holding" | "look" | "people" | "history" | "gesture_list" | "hand" | "reps") || action == "game" && args["score"] == true))
             || (name == crate::party_lyrics::TOOL && action == "export_status")
             || (name == crate::loans::TOOL && action == "history")
             || (name == crate::call_mode::TOOL && args["who"] == true)

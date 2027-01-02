@@ -1642,6 +1642,10 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     away_mode::start(app.tools().clone(), shutdown.clone());
     // His eyes: he watches on where Sir had him watch.
     room_camera::begin(app.tools());
+    room_camera::speaks({
+        let speaker = app.clone();
+        Box::new(move |word| speaker.says_a_word(word))
+    });
     // (A monitor that was dark when he ended without a word.)
     tokio::task::spawn_blocking(dark_screens::give_back);
     printer_link::start(app.tools().pim.config().vault().clone());

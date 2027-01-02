@@ -481,6 +481,7 @@ fn workout(know: &Know) -> Vec<Group> {
         group("Rest", rest, ""),
         group("Your best", best, under),
         group("Coming up", coming, ""),
+        group("He counts along", vec![does("figure.strengthtraining.functional", "Squats", Act::Asks("Count my squats")), does("figure.core.training", "Push-ups", Act::Asks("Count my push-ups")), does("figure.jumprope", "Jumping jacks", Act::Asks("Count my jumping jacks"))], "In front of the PC's webcam."),
     ]
 }
 

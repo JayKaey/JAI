@@ -4272,6 +4272,9 @@ take the language model a few seconds.
   link: from its subtitles, which yt-dlp fetches without the film (`src/video_words.rs`).
 - **This day.** "What happened on this day?", "What happened on the 20th of July?", "Who was born on this day?":
   three of Wikipedia's list aloud, all of it on a card.
+- **Counting reps.** "Count my squats", "count my push-ups", "zähl meine Liegestütze": the webcam reads how far you go down and up (or the
+  arms), against how broad you stand there, and he counts aloud (`src/room_reps.rs`). Nine seconds without another one, or "stop counting", ends the
+  set; "how many squats did I do this week?" adds them up.
 - **Cooking along.** "Let's cook pancakes", "cook a risotto with me", "lass uns Kartoffelsuppe kochen": he takes a recipe from
   the BBC's open list of ten thousand (for a German dish, or one that is not in it, from a page of
   the web that marks its parts for machines), says what it needs and goes through it: "next step", "go back a step", "step 3",

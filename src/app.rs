@@ -3902,6 +3902,15 @@ impl Jai {
         self.set_state("listening", "Listening — go ahead, Sir");
     }
 
+    /// A word at once, and no more: no turn, nothing in the chat ("Twelve.", while he counts along).
+    pub fn says_a_word(&self, word: &str) {
+        if self.tools().modality.gate(Trigger::System, word).speaks() {
+            let generation = self.inner.tts.stop();
+            self.inner.tts.speak(word, generation);
+            self.inner.tts.finish(generation);
+        }
+    }
+
     /// A fixed line outside of an LLM turn (greeting, alerts, tests), spoken when Sir's reply
     /// mode allows it for `trigger` and always shown in the chat.
     pub fn speak_standalone(&self, text: &str, opens_window: bool, trigger: Trigger) {

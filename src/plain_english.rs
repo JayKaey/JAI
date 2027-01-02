@@ -1392,6 +1392,22 @@ fn in_other_words(s: &str) -> Option<String> {
             (r"^(?:(?:show|give)(?: me)?|set|start|make|put up|begin) (?:a |an |the |my )?(?:timer|countdown|count down|clock) (?:until|till|to|for) (?:the )?new years?(?: eve| day)?$".into(), "start a countdown to new year"),
             (r"^(?:can (?:i|we)|will (?:i|we)) see the (?:iss|(?:international )?space station)(?: (?:here|tonight|today|tomorrow|now))*$|^(?:is|will|does) the (?:iss|(?:international )?space station) (?:be )?(?:visible|fly(?:ing)?(?: over| by)?|pass(?:ing)?(?: over| by)?|come (?:over|by))(?: (?:us|here|tonight|today|tomorrow|now))*$".into(), "when can i see the iss"),
             (r"^block (?:all |my |the )*distract(?:ions|ing (?:apps|sites|websites|programs|games)) for (?P<t>.+)$".into(), "start a focus session for $t"),
+            // (From a sweep of three hundred sentences as one says them, 2027-01-02.)
+            (r"^(?:play|start|shuffle|put on|spiele?) (?:all )?(?:my|meine) (?:liked|saved|gelikten) (?:songs|tracks|music|lieder)$".into(), "play my liked songs playlist"),
+            (r"^(?:how long|how much time) (?:does it take|do i need|will it take|will i need)(?: me)?(?: to (?:get|go|drive|walk|cycle))? to (?:my |the )?school(?: today| tomorrow| now)?$|^how long (?:to get to|is (?:the|my) (?:way|drive|walk|ride) to) (?:my |the )?school$|^wie lange (?:brauche ich|dauert es|dauert der weg) (?:zur|bis zur|in die) schule$".into(), "when do i have to leave for school"),
+            (r"^how long does it take(?: me)? to (?:get|go) to (the (?:(?:train |bus |central )?station|airport|city cent(?:re|er)|centre|town|mall|hospital|library|gym|beach|cinema|supermarket))$".into(), "directions to $1"),
+            (r"^(?:check|scan) (?:my|the) (?:pc|computer)(?: for (?:problems|errors|issues))?$|^is (?:my|the) (?:pc|computer) (?:ok|okay|fine|healthy|alright|all right)$|^is everything (?:ok|okay|fine|alright|all right) with (?:my|the) (?:pc|computer)$|^ist (?:mein|der) pc (?:ok|okay|in ordnung)$".into(), "how is my pc doing"),
+            (r"^how fast is (?:my|the) (?:internet|download|upload|connection|wifi|wi fi|wlan)(?: speed| connection)?(?: right now| now)?$|^wie schnell ist (?:mein|das) (?:internet|wlan)(?: gerade)?$".into(), "run a speed test"),
+            (r"^what size (?:does|is|has) (?:the |my )?(?:folder )?(.+?)(?: folder)?(?: have)?$".into(), "how big is my $1 folder"),
+            (r"^(?:make|plan|build|give) (?:me )?a (?:study|revision|learning) plan for (?:my |the )?(?:maths?|physics|chemistry|biology|english|german|french|spanish|latin|history|geography|politics|economics|computer science)$|^(?:mach|mache|erstelle?)(?: mir)? einen lernplan(?: für \p{L}+)?$".into(), "make me a study plan"),
+            (r"^(?:time me|start timing(?: me)?|clock me|stopp(?:e)? (?:die|meine) zeit)$".into(), "start the stopwatch"),
+            (r"^how much filament (?:is|s)(?: still)? (?:left|there|on the spool)$|^wie viel filament (?:ist|habe ich) noch(?: da| übrig)?$".into(), "show my spools"),
+            (r"^(?:mach|mache|schalte?) (?:den |das )?regen(?:geräusche?)? an$|^(?:lass|lasse) es regnen$".into(), "play rain sounds"),
+            (r"^(?:make|play) the video (?:a bit |a little )?(?:faster|quicker)$|^speed up the video$".into(), "play the video at 1.5x speed"),
+            (r"^(?:make|play) the video (?:a bit |a little )?slower$|^slow down the video$".into(), "play the video at 0.75x speed"),
+            (r"^(?:is|when does|when is|until when is|how long is) the (supermarket|pharmacy|bakery|post office|library|drugstore|gym|cinema)(?: still)? (?:open|close|closed|closing)(?: until| today| now)*$".into(), "is the nearest $1 open"),
+            (r"^(?:put|add|show|place|pin) (?:the |a )?(.+ (?:price|rate)) (?:on|to) (?:my |the )?(?:desktop|screen|wallpaper)$".into(), "make a widget with the $1"),
+            (r"^(?:who (?:wrote|messaged)(?: to)? me|do i have (?:any |new )?messages|read (?:me )?my messages|did (?:anyone|somebody) (?:write|message)(?: to)? me) (?:on|in) discord$".into(), "any messages on discord"),
             (r"^(?:fight|paint|fine|mind|sign) ((?:my|the) [\p{L} ]+?) (?:with|in|on) (?:your|the) (?:camera|webcam)$".into(), "find $1 with your camera"),
             (r"^(?:fight|fine) (my \p{L}+(?: \p{L}+)?)$".into(), "find $1"),
             (r"^((?:de)?activate .+) j$".into(), "$1"),
@@ -1809,6 +1825,28 @@ pub fn plainly(s: &str, original: &str) -> Option<(String, bool)> {
 
 #[cfg(test)]
 mod tests {
+    /// A sweep of three hundred sentences as one says them: those he had not read, or read as something else (2027-01-02).
+    #[test]
+    fn as_one_says_it() {
+        for (said, tool, part) in [
+            ("play my liked songs", "control_music", "liked songs"),
+            ("is my PC okay", "get_system_status", "{}"), ("how fast is my internet", "diagnose_network_and_ping", "full"),
+            ("what size does the folder documents have", "file_helper", "documents"), ("make me a study plan for maths", "school_day", "study_plan"), ("time me", "create_or_update_widget", "stopwatch"),
+            ("how much filament is left", "print_desk", "spools"), ("zeig mir den Drucker", "printer_link", "status"), ("mach Regen an", "focus_sounds", "rain"), ("make the video faster", "control_youtube", "150"),
+            ("put the bitcoin price on my desktop", "screen_widgets", "bitcoin"), ("who wrote to me on discord", "check_all_communications", "{}"),
+        ] {
+            let to = crate::phrasings::route(said).map(|(tool, args)| format!("{tool} {args}")).unwrap_or_default();
+            assert!(to.starts_with(tool) && to.contains(part), "{said}: {to}");
+        }
+        // (What the model puts into words is no call yet: how it is said there.)
+        for (said, meant) in [
+            ("how long does it take to school", "when do i have to leave for school"), ("wie lange brauche ich zur schule", "when do i have to leave for school"),
+            ("how long does it take to get to the train station", "directions to the train station"), ("is the supermarket still open", "is the nearest supermarket open"),
+        ] {
+            assert_eq!(super::in_other_words(said).as_deref(), Some(meant), "{said}");
+        }
+    }
+
     /// Kinds of sentences that ten days of his log had and he did not read (2027-01-02).
     #[test]
     fn what_ten_days_had_missed() {

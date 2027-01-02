@@ -1014,7 +1014,7 @@ pub fn command(s: &str) -> Option<Value> {
     let s = s.strip_prefix("jay ").unwrap_or(s);
     let s = s.strip_prefix("please ").or_else(|| s.strip_prefix("bitte ")).unwrap_or(s);
     let s = s.strip_suffix(" please").or_else(|| s.strip_suffix(" bitte")).unwrap_or(s);
-    one_less(s).or_else(|| order(s)).or_else(|| question(s)).or_else(|| target(s))
+    super::reps::command(s).or_else(|| one_less(s)).or_else(|| order(s)).or_else(|| question(s)).or_else(|| target(s))
 }
 
 /// Whether it tells him to stop watching in words that need no name before them. ("Look away!"

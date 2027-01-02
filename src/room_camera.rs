@@ -32,6 +32,8 @@ pub mod photo;
 mod reads;
 #[path = "room_remote.rs"]
 mod remote;
+#[path = "room_reps.rs"]
+mod reps;
 #[path = "room_steer.rs"]
 mod steer;
 #[path = "room_tapo.rs"]
@@ -104,6 +106,11 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 fn session() -> Option<Arc<Session>> {
     lock(&SESSION).clone()
+}
+
+/// How a number he counts reaches his voice.
+pub fn speaks(word: Box<dyn Fn(&str) + Send + Sync>) {
+    reps::install(word);
 }
 
 pub fn is_open() -> bool {
@@ -1015,7 +1022,7 @@ pub fn definition() -> Value {
     json!({"type":"function","function":{"name":TOOL,
         "description":"His eyes: the webcam and a Tapo camera in the room. watch: observe Sir all the time without a window, until stop. fingers: count the fingers he holds up. holding: say what he has in his hand or holds up. look: answer a question about what the camera shows (what is he doing, wearing). people: is he alone, who is here, is he sitting or standing, is he slouching, how is his posture, is his headset on. upright: he sits up straight now, his good posture. describe: what can you see. history: when did he leave, how long was he away, who was in the room, what did he show. photo: take a photo or selfie of him with the webcam and keep it. game: play rock, paper, scissors with him. gestures: control the PC with his hands, on or off. gesture_list: see and edit all his hand gestures. hand: how well his hand is seen, why hand control or a gesture does not work. teach_gesture: a hand gesture of his own (make a fist, swipe left, draw a shape) gives an order; without gesture he shows it. calibrate: learn where his screens are, so his finger points at the right place (uncalibrate: forget it). videos: pause a video while he is out of the room, on or off. learn / unlearn: remember or forget a face. share: let Discord use the camera at the same time. Locate opens the clearest live view and highlights an object. Recall its last known location. Never request credentials.",
         "parameters":{"type":"object","required":["action"],"additionalProperties":false,"properties":{
-            "action":{"type":"string","enum":["setup","remove_camera","watch","preview","hide","status","describe","people","upright","fingers","holding","look","history","photo","game","gestures","gesture_list","forget_gesture","hand","teach_gesture","calibrate","uncalibrate","videos","learn","unlearn","share","aim","follow","find","locate","recall","clear_locations","forget","manual","stop"]},
+            "action":{"type":"string","enum":["setup","remove_camera","watch","preview","hide","status","describe","people","upright","reps","fingers","holding","look","history","photo","game","gestures","gesture_list","forget_gesture","hand","teach_gesture","calibrate","uncalibrate","videos","learn","unlearn","share","aim","follow","find","locate","recall","clear_locations","forget","manual","stop"]},
             "overview":{"type":"boolean","description":"Show both views together in preview."},
             "show":{"type":"boolean","description":"watch: open the camera's window as well."},
             "on":{"type":"boolean","description":"gestures, videos, calibrate: on or off."},
@@ -1833,6 +1840,13 @@ pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
             return Ok(if target == ME { "I've forgotten your face.".into() } else { format!("I've forgotten the face of {}.", crate::kit_notes::capitalised(target)) });
         }
         "share" => return share().await,
+        "reps" => {
+            if args["question"].is_string() || target == "stop" {
+                return reps::without_a_look(args);
+            }
+            let (session, camera) = glance(tools).await?;
+            return reps::begin(session, args, camera);
+        }
         "fingers" | "holding" | "look" | "people" | "describe" | "learn" => {
             let (session, _after) = glance(tools).await?;
             if matches!(action, "fingers" | "holding") {
