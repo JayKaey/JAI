@@ -128,6 +128,11 @@ fn jpeg(image: &ColorImage, part: Rect) -> Option<Vec<u8>> {
     Some(bytes.into_inner())
 }
 
+/// Loaded ahead, where a question is about to come.
+pub(super) async fn opens(cfg: &JaiConfig, dir: &Path) -> Result<(), String> {
+    engine(cfg, dir).await.map(|_| ())
+}
+
 /// What the model says to `question` about this part of a picture.
 pub(super) async fn ask(cfg: &JaiConfig, dir: &Path, image: &ColorImage, part: Rect, question: &str) -> Result<String, String> {
     let picture = jpeg(image, part).ok_or("there is no picture")?;

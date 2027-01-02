@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use crate::holo::{self, Face};
 use crate::config::{ConfigStore, JaiConfig};
 use crate::interface::InterfaceSettings;
-use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, FontId, Layout, Rect, RichText, Rounding, Sense, Ui};
+use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, FontId, Layout, Rect, RichText, Rounding, Sense, Ui, Vec2};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -514,17 +514,20 @@ fn body(ui: &mut Ui, iface: &InterfaceSettings, flags: &[bool]) -> Option<Out> {
                         }
                     }
                     Control::Theme => {
-                        // A leaning swatch for each ready-made theme and his six newest own ones:
-                        // its accent over its deep tone; the one in use stands full size on a
-                        // rule of its own light.
-                        ui.spacing_mut().item_spacing.x = 3.0;
+                        // A leaning swatch for each ready-made theme and his six newest own ones,
+                        // in as many lines as they need: its accent over its deep tone; the one in
+                        // use stands full size on a rule of its own light.
                         let own = crate::theme_store::custom_themes();
-                        // (For a finger as large as the row has room for them.)
-                        let side = if far::far() { ((ui.available_width() + 3.0) / (own.len().min(6) + crate::holo_theme::PRESETS.len()) as f32 - 3.0).clamp(18.0, 34.0) } else { 22.0 };
-                        let swatches = own.iter().rev().take(6).map(|t| (t.key(), t.name.clone(), t.theme()));
-                        for (name, label, palette) in swatches.chain(crate::holo_theme::PRESETS.iter().rev().map(|(name, _, look)| (name.to_string(), crate::holo_theme::label(name), *look))) {
-                            let palette = &palette;
-                            let (rect, response) = ui.allocate_exact_size(vec2(side, side), Sense::click());
+                        let all: Vec<_> = (crate::holo_theme::PRESETS.iter().map(|(name, _, look)| (name.to_string(), crate::holo_theme::label(name), *look)))
+                            .chain(own.iter().skip(own.len().saturating_sub(6)).map(|t| (t.key(), t.name.clone(), t.theme())))
+                            .collect();
+                        // (For a finger larger.)
+                        let side = if far::far() { 34.0 } else { 22.0 };
+                        let across = (((ui.available_width().min(if under { width } else { control }) + 3.0) / (side + 3.0)) as usize).clamp(1, all.len());
+                        let (grid, _) = ui.allocate_exact_size(vec2(across as f32, all.len().div_ceil(across) as f32) * (side + 3.0) - Vec2::splat(3.0), Sense::hover());
+                        for (k, (name, label, palette)) in all.into_iter().enumerate() {
+                            let rect = Rect::from_min_size(grid.min + vec2((k % across) as f32, (k / across) as f32) * (side + 3.0), Vec2::splat(side));
+                            let response = ui.interact(rect, ui.id().with(("theme", &name)), Sense::click());
                             let chosen = iface.hud_palette == name;
                             let p = ui.painter();
                             let swatch = rect.shrink2(vec2(1.0, if response.hovered() || chosen { 2.0 } else { 5.0 }));

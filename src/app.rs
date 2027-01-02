@@ -1389,6 +1389,7 @@ impl Jai {
             || crate::journal::running()
             || crate::drill::running()
             || crate::interpreter::running()
+            || crate::animal_game::running()
             || crate::song_quiz::running()
     }
 
@@ -1988,6 +1989,10 @@ impl Jai {
     /// What a phone has heard of a sentence while its speaker pauses: where that is a whole order already, and from `afar` one
     /// that calls him. Of anything else nothing is kept, and the whole sentence is heard anew at its end.
     pub async fn hear_so_far(&self, pcm: Vec<f32>, afar: bool) -> Option<String> {
+        // (What he is to interpret is waited for to its end.)
+        if crate::interpreter::running() {
+            return None;
+        }
         if afar && (!crate::vram_guard::voice_wake_allowed() || self.inner.config.read(|c| crate::name_ear::knows(&c.wake_words)) && name_heard(&pcm).await == Verdict::No) {
             return None;
         }
@@ -2017,11 +2022,17 @@ impl Jai {
         }
         let since = CALLED.lock().unwrap_or_else(|e| e.into_inner()).take().filter(|at| at.elapsed() < Duration::from_secs(12));
         let called = since.is_some();
-        if !called && self.inner.config.read(|c| crate::name_ear::knows(&c.wake_words)) && name_heard(&pcm).await == Verdict::No {
+        if !called && !crate::interpreter::running() && self.inner.config.read(|c| crate::name_ear::knows(&c.wake_words)) && name_heard(&pcm).await == Verdict::No {
             self.sounded_afar(pcm, false, ear).await;
             return Ok(String::new());
         }
         let ms = (pcm.len() / 16) as u32;
+        // (While he interprets, whoever speaks there speaks to the other one: no name before it.)
+        if crate::interpreter::running() {
+            let heard = self.inner.stt.transcribe_unwritten(pcm, ms).await?;
+            crate::interpreter::hears(&heard.text, &heard.language);
+            return Ok(heard.text);
+        }
         let mut heard = self.inner.stt.overhear(pcm.clone(), ms, |text| called || self.may_be_named(text)).await?;
         // (Once more without the music or the others' talk over it.)
         if !called && !self.may_be_named(&heard.text) {
@@ -3118,7 +3129,7 @@ impl Jai {
             return;
         }
         // The maths drill and the song quiz: a number or a song Sir says is his answer.
-        if let Some(line) = typed_voice.then(|| crate::drill::heard(&transcript.text).or_else(|| crate::song_quiz::heard(&transcript.text))).flatten() {
+        if let Some(line) = typed_voice.then(|| crate::drill::heard(&transcript.text).or_else(|| crate::song_quiz::heard(&transcript.text)).or_else(|| crate::animal_game::heard(&transcript.text))).flatten() {
             crate::hud_lines::speech_over();
             crate::hud_lines::settled(&transcript.text);
             self.speak_standalone(&line, true, Trigger::Input(InputSource::Voice));
@@ -3704,7 +3715,7 @@ impl Jai {
         }
         // The maths drill's or the song quiz's answer, typed (a spoken one was taken in
         // `process_utterance`).
-        if let Some(line) = brain.is_none().then(|| crate::drill::heard(&text).or_else(|| crate::song_quiz::heard(&text))).flatten() {
+        if let Some(line) = brain.is_none().then(|| crate::drill::heard(&text).or_else(|| crate::song_quiz::heard(&text)).or_else(|| crate::animal_game::heard(&text))).flatten() {
             self.speak_standalone(&line, true, Trigger::Input(source));
             return;
         }

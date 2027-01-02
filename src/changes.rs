@@ -95,6 +95,12 @@ pub const RELEASES: &[Release] = &[
         date: "2027-01-02",
         name: "He sings",
         entries: &[
+            new("Eight new themes", "Four in black, grey and white, two of them with yellow, and four in colours of their own.", "more_themes"),
+            new("He guesses your animal", "“Guess my animal”: you think of one, he finds it by yes and no. Or he thinks and you ask.", "animal_game"),
+            added("A letter to your future self", "“Write a letter to my future self: … Open it in a year”: he gives it to you that day."),
+            added("The interpreter in his app", "More, then Interpreter: lay the phone between you, and it says everything in both languages."),
+            better("Show him something, faster", "His picture model loads while you take the photo: the first answer in 5 seconds, not 20."),
+            fixed("“Start a countdown to my birthday”", "He knows that day now, or says that he doesn't. He had looked for an app so named."),
             new("An alarm that goes by your day", "As long before your first lesson as you like, every day anew. Free days stay quiet.", "adaptive_alarm"),
             better_see("Your next alarm on the lock screen", "A widget like Apple's own: below the clock, or beside the date above it.", "phone_alarm"),
             fixed("The Dynamic Island wears your colour", "Alarms and timers take the colour you pick in the app, also those you had set before."),
@@ -2524,6 +2530,13 @@ pub const RELEASES: &[Release] = &[
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
+        id: "animal_game",
+        title: "He guesses your animal",
+        what: "Think of an animal and answer his questions with yes or no: each one is chosen so that it halves what is left, so he needs about seven. The other way round he thinks of one, and you ask whether it can fly or is bigger than a person, until you name it.",
+        say: &["Jay, guess my animal.", "Jay, think of an animal.", "Jay, let's play twenty questions."],
+        know: "He knows 62 animals. One wrong answer he forgives. “I give up” ends a round, and nothing of it needs the language model.",
+    },
+    Explanation {
         id: "interpreter",
         title: "Your interpreter",
         what: "He stands between two people and says everything again in the other one's language, without his name before it. He hears which of the two languages it is. Both lines stand on a card, and it works the same when you talk to him in his app.",
@@ -4592,6 +4605,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "Everything he shows is built anew, the way the films' designers built Stark's screens. Structure is white: frames, rules and text. Your yellow is kept for what is live, selected or measured, and red for faults alone. Lines of light have a white-hot middle and a real glow that falls off through yellow into amber. Every window is numbered, opens about the core and is tied to it by a line, and nothing appears at once: a window is a spark, then a line, then a frame, then its rows.",
         say: &["Jay, switch to the black and white theme.", "Jay, make the interface yellow.   (your yellow, any time)", "Jay, set theme to arc reactor.   (or hot rod, gamma, vibranium, ember, graphite)"],
         know: "Every mark reads something real: the core's scale ring is the clock, the white ticks round it are your voice, the line under a window says what it is and how old. The themes you saved before still load, and so does a theme named in your settings from before today.",
+    },
+    Explanation {
+        id: "more_themes",
+        title: "Eight new themes",
+        what: "Black, grey and white: Gunmetal is plain grey light without a colour. Black Gold is your yellow over grey, White Gold is white light with yellow behind it, and War Machine is steel with a red behind it. In colours of their own: Dusk (peach over violet), Aurora (green over violet), Nebula (pale blue over pink) and Viper (lime over green).",
+        say: &["Jay, switch to the black gold theme.", "Jay, switch to the white gold theme.", "Jay, use the gunmetal theme.   (or war machine, dusk, aurora, nebula, viper)", "Jay, next theme."],
+        know: "They stand in the settings under LOOK, in the theme menu of the HUD and in his phone app, and a window or a widget can wear one of its own. Your own theme stays until you choose another.",
     },
     Explanation {
         id: "two_cores",

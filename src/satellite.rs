@@ -1325,6 +1325,12 @@ async fn handle<S: crate::ws_client::Io + 'static>(mut stream: S, app: Jai, peer
                 Some(_) => respond_json(&mut stream, "404 Not Found", &json!({ "error": "no such file" })).await,
             }
         }
+        // The camera opens for a question that the picture model answers: it is loaded while the photo is taken.
+        ("GET", "/api/look") => {
+            let eyes = tools.clone();
+            tokio::spawn(async move { crate::room_camera::opens_eyes(&eyes).await });
+            respond_json(&mut stream, "200 OK", &json!({ "ok": true })).await;
+        }
         // His day on one page, and homework ticked off there.
         ("GET", "/api/today") => respond_json(&mut stream, "200 OK", &crate::today::page(&tools).await).await,
         ("POST", "/api/today") => {

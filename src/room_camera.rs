@@ -1296,6 +1296,13 @@ fn showing() -> bool {
     })
 }
 
+/// His picture model is loaded ahead of a question (a phone's camera is open for one).
+pub(crate) async fn opens_eyes(tools: &ToolContext) {
+    if let Err(why) = eyes::opens(&tools.config.snapshot(), &models(tools)).await {
+        tracing::info!("[EYES] Not loaded ahead: {why}");
+    }
+}
+
 /// What his picture model says to `question` about a picture; `otherwise`: what he says when it has no answer.
 pub(crate) async fn about_picture(tools: &ToolContext, picture: &image::RgbaImage, question: &str, otherwise: &str) -> Result<String, String> {
     let picture = ColorImage::from_rgba_unmultiplied([picture.width() as usize, picture.height() as usize], picture);

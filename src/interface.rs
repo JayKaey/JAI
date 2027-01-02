@@ -1137,7 +1137,8 @@ pub fn configure(current: &InterfaceSettings, args: &Value) -> Result<Configured
         done.push(format!("core {cmd:?}"));
     }
     if let Some(name) = str_arg(args, &["hud_palette", "palette", "hud_theme"]) {
-        match crate::holo_theme::preset_name(name) {
+        // ("Next theme": the one after his.)
+        match if name == "next" { Some(crate::holo_theme::next_preset(&s.hud_palette)) } else { crate::holo_theme::preset_name(name) } {
             Some(preset) => {
                 s.hud_palette = preset.to_string();
                 done.push(format!("HUD theme {preset}"));
@@ -1281,7 +1282,7 @@ pub fn spoken_ack(args: &Value, now: &InterfaceSettings) -> String {
     if let Some(open) = flag("mixer_view") {
         return if open { "The mixer is open, Sir." } else { "Mixer closed, Sir." }.into();
     }
-    if let Some(preset) = text(&["hud_palette", "palette", "hud_theme"]).and_then(crate::holo_theme::preset_name) {
+    if let Some(preset) = text(&["hud_palette", "palette", "hud_theme"]).and_then(|n| crate::holo_theme::preset_name(if n == "next" { &now.hud_palette } else { n })) {
         return format!("{} it is, Sir.", spoken_theme(preset));
     }
     if args.get("span_all_monitors").is_some_and(|v| !v.is_null()) {
@@ -1789,7 +1790,7 @@ pub fn tool_definition() -> Value {
             "always_on_top": {"type": "boolean"},
             "fullscreen": {"type": "boolean"},
             "core_view": {"type": "boolean", "description": "The 3D sphere of your source modules ('show me your core')."},
-            "hud_palette": {"type": "string", "enum": ["stark_gold", "mono", "arc_reactor", "hot_rod", "gamma", "vibranium", "neon_rose", "ember", "graphite"], "description": "The whole HUD's colour theme; a plain colour is accent_color."},
+            "hud_palette": {"type": "string", "enum": crate::holo_theme::PRESETS.iter().map(|(name, _, _)| *name).chain(["next"]).collect::<Vec<_>>(), "description": "The whole HUD's colour theme; a plain colour is accent_color."},
             "create_theme": {"type": "object", "description": "Design, save and apply a named theme ('a theme called Cyberpunk with neon yellow borders').", "properties": {"name": {"type": "string"}, "description": {"type": "string", "description": "Sir's colours per role and/or a mood."}, "core_primary": {"type": "string"}, "core_secondary": {"type": "string"}, "window_border": {"type": "string"}, "background_tint": {"type": "string"}}},
             "save_theme": {"type": "string", "description": "Save the current look under this name."},
             "load_theme": {"type": "string", "description": "Apply a saved theme by name."},
@@ -1882,6 +1883,7 @@ mod tests {
         assert_eq!(apply(json!({"accent_color": "red"})).hud_palette, "hot_rod");
         assert_eq!(apply(json!({"accent_color": "#12AB34"})).hud_palette, "custom:#12AB34");
         assert_eq!(apply(json!({"theme": "mark 42"})).hud_palette, "hot_rod");
+        assert_eq!(apply(json!({"hud_palette": "next"})).hud_palette, "mono", "the one after his yellow");
         // "Make the interface black": only light shows on black glass.
         assert_eq!(apply(json!({"accent_color": "black"})).hud_palette, "mono");
         assert_eq!(apply(json!({"accent_color": "#050505"})).hud_palette, "mono");

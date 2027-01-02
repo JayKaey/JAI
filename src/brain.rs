@@ -5305,6 +5305,8 @@ pub(crate) fn before_the_sound(text: &str) -> Option<(&'static str, Value)> {
     // (An order with a link in it before all that reads words.)
     crate::links::route(text)
         .map(|route| (route.tool, route.args))
+        // ("Write a message to my future self" is for nobody's WhatsApp.)
+        .or_else(|| crate::future_self::command(text).map(|a| ("reminders", a)))
         .or_else(|| crate::telephone::command(text).map(|a| (crate::telephone::TOOL, a)))
         // ("Put a clock on the TV": beside him, and no view over him.)
         .or_else(|| crate::tiles::command(text).map(|a| (crate::tiles::TOOL, a)))

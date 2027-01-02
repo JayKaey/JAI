@@ -84,6 +84,7 @@ pub fn own() -> Option<crate::pages::Id> {
         "lists" => Id::Lists,
         "today" => Id::Today,
         "show" => Id::Show,
+        "interpret" => Id::Interpret,
         "where" => Id::Where,
         "devices" => Id::Devices,
         "password" => Id::Password,

@@ -1058,7 +1058,7 @@ fn in_other_words(s: &str) -> Option<String> {
     const ONCE: &str = r"(?:the moment|the second|the minute|as soon as|once|when)";
     const STRIKES: &str = r"(?:it(?:s| is| turns| strikes| hits| gets)|the clock (?:strikes|hits|turns))";
     const VERY: &str = r"(?:(?:so|really|very|pretty|quite|way|far|kind of|kinda|a bit|a little|super|extremely|much) )";
-    const COLOURED: &str = r"(?:red|dark|light|black and white|black|white|yellow|gold|golden|blue|green|purple|violet|pink|orange|gr[ae]y|mono|arc reactor|hot rod|gamma|vibranium|neon rose|ember|graphite|stark gold)";
+    const COLOURED: &str = r"(?:red|dark|light|black and white|black gold|white gold|black|white|yellow|gold|golden|blue|green|purple|violet|pink|orange|gr[ae]y|mono|arc reactor|hot rod|gamma|vibranium|neon rose|ember|graphite|gunmetal|war machine|dusk|aurora|nebula|viper|stark gold)";
     // (Asked for every sentence: all of them in one go, and only the one that matches is made a pattern of its own.)
     static SAID: LazyLock<(regex::RegexSet, Vec<(String, OnceLock<Regex>, &str)>)> = LazyLock::new(|| {
         let rows = [
@@ -1385,7 +1385,8 @@ fn in_other_words(s: &str) -> Option<String> {
             (r"^(?:find|search for|look up|look for|get|give)(?: me)? (?:a|an|some) ((?:(?:good|easy|quick|simple|cheap|healthy) )?(?:\S+ ){1,3})recipes?$".into(), "google ${1}recipe"),
             (r"^(?:find|search for|look up|look for|get|give)(?: me)? (?:a|an|some) ((?:(?:good|easy|quick|simple|cheap|healthy) )?recipes? for .+)$".into(), "google $1"),
             (r"^(?:suche?|finde?|gib|zeige?)(?: mir)? (?:ein(?:faches)? )?(rezept für .+)$".into(), "google $1"),
-            (r"^how (?:do|can) i change (?:your|the) (?:colou?rs?|theme|look)$|^(?:show me your|what|which) themes(?: do you have| are there| can you wear)?$|^change your (?:colou?rs?|look)$".into(), "change the theme"),
+            (r"^(?:(?:show|list|name|open)(?: me)?(?: all)?(?: of)? (?:your |the )?|(?:what|which) )themes(?: do you have| are there| can you wear| do you know)?$|^(?:what|which) (?:other )?themes (?:have you got|can i choose(?: from)?)$".into(), "open the look settings"),
+            (r"^how (?:do|can) i change (?:your|the) (?:colou?rs?|theme|look)$|^change your (?:colou?rs?|look)$".into(), "change the theme"),
             (r"^(?:get rid of|shut) this window$".into(), "close this window"),
             (format!(r"^(?:i think )?(?:i need|i want|set|start|make|give me|put on|stelle?|ich brauche|mache?|starte)(?: me| mir| mal)? (?:a|the|another|einen|den) timer (?:for|für) (?:(?:the|my|die|den|das|meinen?) )?({KITCHEN})(?: for| auf| of| von)? ({LONG})$"), "set a $1 timer for $2"),
             (r"^(?:shut|power|fahre?|schalte?) (?:everything|alles)(?: down| off| runter| herunter| aus)((?: in| at| um) .+)?$".into(), "shut down the pc$1"),

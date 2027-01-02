@@ -2272,11 +2272,15 @@ fn discord_call_command(s: &str) -> Option<&'static str> {
 }
 
 /// "Switch to the arc cyan theme", "stark gold theme", "Theme Ultraviolet", "nimm das Emerald
-/// Matrix Theme": one of the eight HUD presets by name.
+/// Matrix Theme": one of the HUD presets by name.
 fn theme_preset_request(s: &str) -> Option<&'static str> {
     static MONO: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:go|i want (?:it|everything)(?: all)?|(?:make|turn) (?:it|everything|yourself)(?: all)?|ich will(?: es| alles)?(?: in)?|mach (?:es|alles))\s+(?:(?:in\s+)?black\s+and\s+white|schwarz\s*-?\s*wei(?:ß|ss))$"));
     if MONO.is_match(s) {
         return Some("mono");
+    }
+    static NEXT: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:switch|change|go)(?: to)?\s+|(?:use|take|try|give me|show me|wear|nimm|zeig(?:e)?(?: mir)?)\s+|(?:wechsle|schalte|geh)\s+(?:zum|auf das)\s+)?(?:the\s+|an?\s+|das\s+|ein\s+)?(?:next|another|other|different|nächste[sn]?|andere[sn]?)\s+(?:colou?r\s+)?(?:theme|thema|farbschema)$"));
+    if NEXT.is_match(s) {
+        return Some("next");
     }
     if !(s.contains("theme") || s.contains("palette") || s.contains("thema") || s.contains("farbschema")) {
         return None;
@@ -8162,6 +8166,16 @@ mod tests {
             ("Stell das Theme auf Gamma", "gamma"),
             ("switch to the arc cyan theme", "arc_reactor"),
             ("graphite theme", "graphite"),
+            ("switch to the black gold theme", "black_gold"),
+            ("use the black and yellow theme", "black_gold"),
+            ("switch to the black and white with yellow theme", "white_gold"),
+            ("the gun metal theme", "gunmetal"),
+            ("Stell das Theme auf Schwarz Gelb", "black_gold"),
+            ("set theme to war machine", "war_machine"),
+            ("switch to the northern lights theme", "aurora"),
+            ("next theme", "next"),
+            ("switch to the next theme", "next"),
+            ("Nächstes Theme", "next"),
         ] {
             assert_eq!(hud(text), Some(json!({"hud_palette": theme})), "{text}");
         }

@@ -4,7 +4,7 @@
 use crate::fireworks::{self, chance, Kind, Rocket};
 use crate::holo::{self, lit, Face, Light, NORTH};
 use crate::holo_motion::{ease_out_cubic, phase};
-use crate::holo_theme::PRESETS;
+use crate::holo_theme::{to_hsv, Theme, PRESETS};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Pos2, Rect, Ui, Vec2};
 use std::f32::consts::TAU;
 use std::time::Duration;
@@ -24,7 +24,9 @@ fn colours(n: u32) -> [Color32; 2] {
         0 => [own.accent(), own.deep()],
         2 => [own.ink(), own.accent()],
         _ => {
-            let (_, _, t) = &PRESETS[2 + (chance(n, 9) * (PRESETS.len() - 3) as f32) as usize];
+            let bright = |t: &Theme| [t.accent, t.deep].iter().all(|c| to_hsv(*c).1 > 0.3);
+            let coloured = PRESETS.iter().skip(1).filter(|(_, _, t)| bright(t));
+            let (_, _, t) = coloured.clone().nth((chance(n, 9) * coloured.count() as f32) as usize).unwrap_or(&PRESETS[0]);
             [t.accent(), t.deep()]
         }
     }

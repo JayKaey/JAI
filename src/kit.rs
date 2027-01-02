@@ -75,6 +75,7 @@ pub const TOOLS: &[&str] = &[
     crate::tones::TOOL,
     crate::drill::TOOL,
     crate::sing::TOOL,
+    crate::animal_game::TOOL,
     crate::video_words::TOOL,
     crate::interpreter::TOOL,
     crate::this_day::TOOL,
@@ -178,6 +179,7 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::finish_together::command(s, original).map(|a| (crate::finish_together::TOOL, a)))
         .or_else(|| crate::drill::command(s).map(|a| (crate::drill::TOOL, a)))
         .or_else(|| crate::sing::command(s, original).map(|a| (crate::sing::TOOL, a)))
+        .or_else(|| crate::animal_game::command(s).map(|a| (crate::animal_game::TOOL, a)))
         .or_else(|| crate::video_words::command(original).map(|a| (crate::video_words::TOOL, a)))
         .or_else(|| crate::interpreter::command(s).map(|a| (crate::interpreter::TOOL, a)))
         .or_else(|| crate::this_day::command(s).map(|a| (crate::this_day::TOOL, a)))
@@ -346,6 +348,7 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::tones::TOOL => crate::tones::run(args),
         crate::drill::TOOL => crate::drill::run(args),
         crate::sing::TOOL => crate::sing::run(ctx, args).await,
+        crate::animal_game::TOOL => crate::animal_game::run(args),
         crate::video_words::TOOL => crate::video_words::run(ctx, args).await,
         crate::interpreter::TOOL => crate::interpreter::run(args),
         crate::this_day::TOOL => crate::this_day::run(args).await,
@@ -482,7 +485,7 @@ pub fn stays_inside(name: &str, args: &Value) -> bool {
         || (name == crate::printing::TOOL && matches!(action, "set_spool" | "used"))
         || (name == crate::esp32::TOOL && matches!(action, "select" | "port" | "add" | "omit" | "pin" | "disconnect"))
         || (name == "games" && matches!(action, "after" | "routine" | "forget_routine" | "bedtime" | "play_limit" | "watch_download"))
-        || matches!(name, "countdowns" | "notebook" | "privacy_board" | "pronunciation_coach" | "say_like" | "known_guest" | "subtitle_place" | "block_places" | "notification_history" | "scheduled_order" | "grades" | "put_away" | "birthdays" | crate::focus_sounds::TOOL | crate::tones::TOOL | crate::drill::TOOL | crate::song_quiz::TOOL | crate::sing::TOOL | crate::interpreter::TOOL | crate::shown_picture::TOOL | crate::voice_memos::TOOL | crate::journal::TOOL | crate::habits::TOOL | crate::desktop_notes::TOOL | crate::chess::TOOL | crate::target_practice::TOOL | crate::light_pen::TOOL)
+        || matches!(name, "countdowns" | "notebook" | "privacy_board" | "pronunciation_coach" | "say_like" | "known_guest" | "subtitle_place" | "block_places" | "notification_history" | "scheduled_order" | "grades" | "put_away" | "birthdays" | crate::focus_sounds::TOOL | crate::tones::TOOL | crate::drill::TOOL | crate::song_quiz::TOOL | crate::sing::TOOL | crate::animal_game::TOOL | crate::interpreter::TOOL | crate::shown_picture::TOOL | crate::voice_memos::TOOL | crate::journal::TOOL | crate::habits::TOOL | crate::desktop_notes::TOOL | crate::chess::TOOL | crate::target_practice::TOOL | crate::light_pen::TOOL)
         || (name == crate::day_plan::TOOL && action == "accept")
         || (name == crate::read_later::TOOL && matches!(action, "save" | "remove" | "clear"))
         || (name == "accounts" && action == "close")

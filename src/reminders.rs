@@ -42,6 +42,8 @@ pub fn spoken_when(due: DateTime<Local>, now: DateTime<Local>) -> String {
         1 if (due.hour(), due.minute()) == (0, 0) => "at midnight".into(),
         1 if crate::pim::is_tomorrow(due.date_naive(), now.naive_local()) => format!("tomorrow at {time}"),
         1..=6 => format!("on {} at {time}", due.format("%A")),
+        // (Nearly a year on, the day alone would be taken for this one.)
+        300.. => format!("on {} at {time}", due.format("%-d %B %Y")),
         _ => format!("on {} at {time}", due.format("%-d %B")),
     }
 }

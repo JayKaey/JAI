@@ -526,7 +526,7 @@ async function themes() {
     wear(chosen.colours); if (chosen.id) keeps("jai_my_theme", chosen.colours);
     $("themes").replaceChildren(...all.map(t => {
       const b = document.createElement("button"), i = document.createElement("i"), end = document.createElement("span"); end.className = "end";
-      if (t.colours && t.colours.accent) b.style.setProperty("--of", t.colours.accent);
+      if (t.colours && t.colours.accent) { b.style.setProperty("--of", t.colours.accent); i.style.background = t.colours.deep; }
       // (The PC names them in capitals.)
       b.append(i, t.id ? t.label.toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase()) : t.label, end); b.className = t === chosen ? "on" : "";
       b.onclick = () => { picked = t.id; try { localStorage.setItem("jai_phone_theme", picked); } catch (e) {} themes(); };

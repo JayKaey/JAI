@@ -1951,6 +1951,16 @@ impl Screen {
                 lies_over(Some("talk"));
                 talking::chat(what);
             }
+            Act::Interprets("", _) => {
+                talking::frees(false);
+                lies_over(Some("talk"));
+                talking::chat("Stop interpreting");
+            }
+            Act::Interprets(mine, theirs) => {
+                lies_over(Some("talk"));
+                talking::chat(&format!("Interpret between {mine} and {theirs}"));
+                talking::frees(true);
+            }
             Act::Fills(what) => {
                 writes(what);
             }
@@ -2014,6 +2024,10 @@ impl Screen {
                 self.presentViewController_animated_completion(&from, true, None);
             }
             Act::Photo | Act::Words | Act::Paper | Act::Looks(_) => {
+                // (He gets his picture model ready while the photo is taken.)
+                if matches!(act, Act::Looks("" | "What is this?")) {
+                    with_the_pc(|pc| { let _ = pc.ask("GET", "/api/look", None, Duration::from_secs(10)); None }, |_| {});
+                }
                 if let Act::Looks(what) = act {
                     if !what.is_empty() {
                         self.ivars().typed.borrow_mut().insert("ask".into(), what.into());

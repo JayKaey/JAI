@@ -4255,6 +4255,10 @@ take the language model a few seconds.
   cat", "Sing these words: …", "Hum something"; then "Sing it again", "faster", "slower", "higher", "lower",
   "to another tune". The tune is composed here: stressed syllables on the beat, the tones of the chord where it
   counts, and the last line home on the keynote. He only sings his own songs and your words.
+- **Animal game.** "Guess my animal" (he asks, you say yes or no), "Think of an animal" or "Twenty questions" (you
+  ask, he answers), "I give up" (`src/animal_game.rs`, one table, no language model).
+- **A letter to your future self.** "Write a letter to my future self: … Open it in a year" (or on a date; a year where
+  none is named), "Tell me in two years that …": a reminder of that day at ten (`src/future_self.rs`).
 - **Interpreter.** "Be my interpreter for Spanish", "Interpret between German and Italian": whatever is said, in
   whatever voice, he says in the other language, until "Stop interpreting" or ten quiet minutes. Whisper has only
   those two languages to choose from meanwhile (`src/interpreter.rs`).

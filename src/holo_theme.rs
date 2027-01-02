@@ -34,8 +34,8 @@ const fn theme(accent: u32, deep: u32, ink: u32, void: u32, alert: u32) -> Theme
     Theme { accent: rgb(accent), deep: rgb(deep), ink: rgb(ink), void: rgb(void), alert: rgb(alert) }
 }
 
-/// The presets, his yellow first.
-pub const PRESETS: [(&str, &str, Theme); 9] = [
+/// The presets, his yellow first; the greys stand together at the end.
+pub const PRESETS: [(&str, &str, Theme); 17] = [
     ("stark_gold", "STARK GOLD", theme(0xFFD400, 0xFF8A00, 0xEEF3F7, 0x020304, 0xFF3B30)),
     ("mono", "MONO", theme(0xFFFFFF, 0x8E99A3, 0xF4F6F8, 0x000000, 0xFF3B30)),
     ("arc_reactor", "ARC REACTOR", theme(0x5CE1FF, 0x2B7CFF, 0xEAF6FF, 0x01040A, 0xFF4D3D)),
@@ -44,7 +44,15 @@ pub const PRESETS: [(&str, &str, Theme); 9] = [
     ("vibranium", "VIBRANIUM", theme(0xB89CFF, 0x5B6CFF, 0xF1EEFF, 0x030208, 0xFF4D6A)),
     ("neon_rose", "NEON ROSE", theme(0xFF5FB0, 0xA040FF, 0xFFF0F8, 0x050205, 0xFFE000)),
     ("ember", "EMBER", theme(0xFF7A1A, 0xFF2D2D, 0xFFF3EA, 0x050302, 0xFFE000)),
+    ("dusk", "DUSK", theme(0xFFB088, 0x8A4DFF, 0xFFF3EE, 0x040206, 0xFF3B4A)),
+    ("aurora", "AURORA", theme(0x3DFFC0, 0x7A5CFF, 0xEBFBF6, 0x010405, 0xFF4D3D)),
+    ("nebula", "NEBULA", theme(0x86A8FF, 0xFF4FB8, 0xEEF2FF, 0x02020A, 0xFFE000)),
+    ("viper", "VIPER", theme(0xC8FF2E, 0x1FA850, 0xF5FBE8, 0x020401, 0xFF4D3D)),
     ("graphite", "GRAPHITE", theme(0x9FB4C8, 0x5F7388, 0xD5DEE6, 0x000000, 0xFF3B30)),
+    ("gunmetal", "GUNMETAL", theme(0xC4C4C4, 0x6E6E6E, 0xF2F2F2, 0x000000, 0xFF3B30)),
+    ("black_gold", "BLACK GOLD", theme(0xFFD400, 0x7C8084, 0xF4F4F4, 0x000000, 0xFF3B30)),
+    ("white_gold", "WHITE GOLD", theme(0xFFFFFF, 0xFFAA00, 0xF4F4F4, 0x000000, 0xFF3B30)),
+    ("war_machine", "WAR MACHINE", theme(0xD2D6DA, 0xE0281E, 0xF2F4F6, 0x000000, 0xFFE000)),
 ];
 
 pub const DEFAULT_PRESET: &str = "stark_gold";
@@ -118,6 +126,17 @@ pub fn preset_for_word(word: &str) -> Option<&'static str> {
         "orange" | "amber" | "bernstein" | "solar" | "sunset" | "sonnenuntergang" | "hulkbuster" => "ember",
         "grey" | "gray" | "grau" | "steel" | "stahl" | "graphit" | "stealth" | "stealth obsidian" | "obsidian" | "dark" | "darker" | "dunkel" | "dunkler" | "night"
         | "nacht" => "graphite",
+        "black and gold" | "gold and black" | "black and yellow" | "yellow and black" | "schwarz gold" | "schwarz und gold" | "schwarz gelb" | "schwarz und gelb"
+        | "black gray and yellow" | "black grey and yellow" => "black_gold",
+        "white and gold" | "gold and white" | "white and yellow" | "yellow and white" | "weiß gold" | "weiß und gold" | "weiß gelb" | "weiß und gelb" | "black white and yellow"
+        | "black and white with yellow" | "black and white and yellow" | "schwarz weiß gelb" | "schwarz weiß und gelb" => "white_gold",
+        "gun metal" | "black and gray" | "black and grey" | "gray and white" | "grey and white" | "white and gray" | "white and grey" | "black gray and white"
+        | "black grey and white" | "schwarz grau" | "schwarz und grau" | "grau weiß" | "grau und weiß" => "gunmetal",
+        "rhodey" | "black and red" | "red and black" | "gray and red" | "grey and red" | "schwarz rot" | "schwarz und rot" | "grau rot" => "war_machine",
+        "northern lights" | "polar lights" | "polarlicht" | "polarlichter" | "nordlicht" | "nordlichter" => "aurora",
+        "galaxy" | "galaxie" | "nebel" => "nebula",
+        "snake" | "schlange" | "toxic" => "viper",
+        "twilight" | "dämmerung" | "abenddämmerung" => "dusk",
         _ => return None,
     })
 }
@@ -406,7 +425,7 @@ mod tests {
             assert_eq!(preset_for_word(word), Some(now), "{word}");
         }
         assert_eq!(preset_for_word("louder"), None);
-        assert_eq!(next_preset("graphite"), "stark_gold");
+        assert_eq!(next_preset("war_machine"), "stark_gold");
         assert_eq!(label("jai_gold"), "STARK GOLD");
         assert_eq!(label("theme:deep_sea"), "DEEP SEA");
     }
@@ -430,6 +449,16 @@ mod tests {
             assert!(contrast([muted.r(), muted.g(), muted.b()], t.void) >= 4.5, "{name}: muted text");
             assert_ne!(t.alert, t.accent, "{name}");
             assert_ne!(t.deep, t.accent, "{name}");
+        }
+    }
+
+    #[test]
+    fn no_two_presets_look_alike() {
+        let far = |a: [u8; 3], b: [u8; 3]| (0..3).map(|i| a[i].abs_diff(b[i]) as u32).sum::<u32>();
+        for (k, (name, _, t)) in PRESETS.iter().enumerate() {
+            for (other, _, o) in &PRESETS[..k] {
+                assert!(far(t.accent, o.accent) + far(t.deep, o.deep) >= 90, "{name} and {other}");
+            }
         }
     }
 

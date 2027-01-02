@@ -13,6 +13,8 @@ pub enum Id {
     Today,
     /// A photo and a question about it.
     Show,
+    /// Between which two languages he interprets.
+    Interpret,
     Settings,
     /// One group of his settings ("LOOK").
     His(String),
@@ -115,6 +117,8 @@ pub enum Act {
     Words,
     /// The camera, for a photo he is asked this about ("": what stands in the page's own line).
     Looks(&'static str),
+    /// He interprets between these two, hands-free; or ("", "") no longer.
+    Interprets(&'static str, &'static str),
     File,
     LogsOut,
     /// The timers in place of the alarms, or back.
@@ -557,6 +561,7 @@ pub fn page(id: &Id, know: &Know) -> Page {
             if sir {
                 if pc {
                     here.push(leads("camera", "Show him something", Act::Opens(Id::Show)));
+                    here.push(leads("character.bubble", "Interpreter", Act::Opens(Id::Interpret)));
                 }
                 here.push(leads("viewfinder", "Scan a code or a page", Act::Opens(Id::Scan)));
                 here.push(leads("dumbbell", "Workout", Act::Opens(Id::Workout)));
@@ -727,6 +732,14 @@ pub fn page(id: &Id, know: &Know) -> Page {
             ("Scan", vec![group("", rows, &know.note)])
         }
         Id::Today => ("Today", today(know.of(TODAY))),
+        Id::Interpret => {
+            let of = |mine: &'static str, theirs: &[&'static str]| theirs.iter().map(|one| does("character.bubble", one, Act::Interprets(mine, one))).collect();
+            ("Interpreter", vec![
+                group("", vec![does("stop.circle", "Stop interpreting", Act::Interprets("", ""))], &format!("Lay the {} between you and talk, both of you. He says everything in the other language.", know.device)),
+                group("You speak German", of("German", &["English", "French", "Spanish", "Italian", "Dutch", "Portuguese"]), ""),
+                group("You speak English", of("English", &["French", "Spanish", "Italian", "Dutch", "Portuguese"]), ""),
+            ])
+        }
         Id::Show => {
             let ask = [("questionmark.circle", "What is this?"), ("text.viewfinder", "What does it say?"), ("character.book.closed", "Translate it"), ("lightbulb", "Explain it"), ("function", "Solve it")];
             ("Show him something", vec![
@@ -1434,6 +1447,14 @@ mod tests {
         let colours = page(&Id::Colours, &k);
         assert!(matches!(&colours.groups[0].rows[..], [Row::Key { on: Mark::None, .. }, Row::Key { on: Mark::Chosen, name, .. }] if name == "Mono"));
         assert_eq!(names(&page(&Id::Lists, &know(&[]))), ["No lists yet."]);
+    }
+
+    #[test]
+    fn he_interprets_between_two_languages() {
+        let page = page(&Id::Interpret, &know(&[]));
+        assert_eq!(page.groups.iter().map(|g| g.rows.len()).collect::<Vec<_>>(), [1, 6, 5]);
+        assert!(matches!(&page.groups[1].rows[2], Row::Key { name, act: Act::Interprets("German", "Spanish"), .. } if name == "Spanish"));
+        assert!(page.groups[0].note.contains("phone"));
     }
 
     #[test]

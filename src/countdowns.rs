@@ -48,7 +48,18 @@ pub fn command(s: &str) -> Option<Value> {
     // ("Count down to Christmas": the name is the day.)
     let date = match ["date", "date2", "date3"].iter().find_map(|g| c.name(g)) {
         Some(day) => crate::calc::parse_date(day.as_str(), today, Some(today))?.0,
-        None => crate::calc::parse_date(what, today, Some(today))?.0,
+        None => match crate::calc::parse_date(what, today, Some(today)) {
+            Some(day) => day.0,
+            // ("… to my birthday", "… to Max's birthday": he has noted it, or says that he hasn't. An app was looked for.)
+            None => {
+                let whose = what.strip_suffix("birthday").or_else(|| what.strip_suffix("geburtstag"))?.trim();
+                let whose = if matches!(whose, "my" | "mein" | "meinem" | "meinen") { "you" } else { whose.trim_end_matches(" s").trim_end_matches('s') };
+                let Some((_, month, day, _)) = crate::kit_notes::birthdays().into_iter().find(|(name, ..)| name.eq_ignore_ascii_case(whose)) else {
+                    return Some(json!({"action": "no_birthday", "name": whose}));
+                };
+                crate::kit_notes::next_birthday(today, month, day)
+            }
+        },
     };
     let name = key_of(what);
     (!name.is_empty()).then(|| json!({"action": "set", "name": name, "mine": what.split_whitespace().next().is_some_and(|w| matches!(w, "my" | "meine" | "meiner" | "meinem" | "meinen" | "mein")), "date": date.format("%Y-%m-%d").to_string()}))
@@ -122,6 +133,10 @@ pub fn run(args: &Value) -> Result<String, String> {
     let today = chrono::Local::now().date_naive();
     match args["action"].as_str().unwrap_or("show") {
         "new_year" | "fireworks" | "end_show" => crate::fireworks::run(args),
+        "no_birthday" => match args["name"].as_str() {
+            Some("you") | None => Err("You have not told me your birthday yet, Sir.".into()),
+            Some(name) => Err(format!("I don't know {name}'s birthday, Sir.")),
+        },
         "set" => {
             let name = args["name"].as_str().filter(|n| !n.is_empty()).ok_or("What shall I count down to, Sir?")?;
             let date = args["date"].as_str().and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()).ok_or("Which day is it, Sir?")?;
@@ -166,6 +181,15 @@ mod tests {
 
     /// Sir chose them on 2026-11-22: "how many days until Christmas?", "count down to my exam
     /// on 12 March". Kept, counted, listed, asked after and dropped again.
+    #[test]
+    fn a_birthday_is_a_day_he_knows_or_says_he_does_not() {
+        let _kit = crate::kit::test_lock();
+        assert_eq!(command("start a countdown to my birthday").map(|a| a["action"].clone()).filter(|a| a == "set" || a == "no_birthday").is_some(), true);
+        assert_eq!(command("count down to nobody i knows birthday").map(|a| a["action"].clone()), Some(json!("no_birthday")));
+        assert!(run(&json!({"action": "no_birthday", "name": "max"})).unwrap_err().contains("max's birthday"));
+        assert_eq!(command("count down to lunch"), None, "no day at all");
+    }
+
     #[test]
     fn a_countdown_is_set_counted_and_dropped() {
         let _kit = crate::kit::test_lock();
